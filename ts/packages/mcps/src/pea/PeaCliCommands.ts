@@ -4,6 +4,7 @@ import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import {
+  canonicalRouteInput,
   capabilityKindSchema,
   capabilityOpensPlace,
   doCapabilityKindOf,
@@ -17,16 +18,16 @@ import type { PodList } from "@pe/host-contracts/operation-types";
 import { readCatalog } from "./capability-tools.ts";
 import {
   ScriptingTools,
-  callHostDoRaw,
+  cliDo,
   doTarget,
   parseCliPermissionMode,
+  readCliStdin,
   readPlaceOpening,
-  recoverCliDo,
   resolveCliScriptContent,
+  samePendingTarget,
   scriptClientTimeoutMs,
   unwrapDoOutcome,
 } from "../shared/scripting.ts";
-import type { ScriptExecuteInput } from "../shared/scripting.ts";
 import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
 import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
 
@@ -35,6 +36,17 @@ export interface PeaCliCommandOptions {
   workspaceKey?: string;
   timeoutMs?: number;
 }
+
+const readFileMissingOk = (path: string) => {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+const pendingConflict = (id: string | undefined) =>
+  Error(`Action '${id}' has an unacknowledged immutable request`);
 
 export class PeaCliCommands {
   constructor(private readonly options: PeaCliCommandOptions = {}) {}
@@ -187,7 +199,9 @@ export class PeaCliCommands {
       run: async (ctx) => {
         // The URL is disclosed BEFORE the fetch (on stderr, so --json stays one object): a bare
         // `fetch failed` with no URL was the 2026-08-19/20 dead end.
-        const hostBaseUrl = this.resolveHostBaseUrl(ctx.values.host);
+        const hostBaseUrl = resolveHostBaseUrl(
+          asOptionalString(ctx.values.host) ?? this.options.hostBaseUrl,
+        );
         console.error(`host ${hostBaseUrl}`);
         const catalog = await readCatalog(hostBaseUrl, {
           bridgeSessionId: asOptionalString(ctx.values.bridgeSessionId),
@@ -262,41 +276,44 @@ export class PeaCliCommands {
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
         const target = doTarget(scope);
-        const inline =
-          firstNonBlank(ctx.values.request) && !firstNonBlank(ctx.values.requestFile)
-            ? (JSON.parse(firstNonBlank(ctx.values.request)!) as Record<string, unknown>)
-            : undefined;
-        let result = actionId
-          ? await recoverCliDo({
-              hostBaseUrl: scope.hostBaseUrl,
-              id: actionId,
+        const mode = asOptionalString(ctx.values.mode) as "safe" | "full" | undefined;
+        const result = await cliDo({
+          hostBaseUrl: scope.hostBaseUrl,
+          actionId,
+          timeoutMs: this.options.timeoutMs,
+          resolve: async (pending) => {
+            if (pending) {
+              const rawInline = firstNonBlank(ctx.values.request);
+              const rawFile = firstNonBlank(ctx.values.requestFile);
+              if (rawInline && rawFile)
+                throw new Error("Provide either --request or --request-file, not both.");
+              const rawText = rawInline ?? (rawFile ? readFileMissingOk(rawFile) : undefined);
+              if (
+                pending.key !== doKey ||
+                (mode && pending.mode !== mode) ||
+                !samePendingTarget(target, pending.target) ||
+                (rawText !== undefined &&
+                  canonicalRouteInput(JSON.parse(rawText)) !==
+                    canonicalRouteInput(pending.input ?? {}))
+              )
+                throw pendingConflict(actionId);
+              return pending;
+            }
+            const input = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
+              | Record<string, unknown>
+              | undefined;
+            const opening = capabilityOpensPlace(doKey)
+              ? await readPlaceOpening(scope.hostBaseUrl, actionId)
+              : undefined;
+            return {
               key: doKey,
-              target,
-              partialInput: inline,
-              fullInput: inline !== undefined,
-              timeoutMs: this.options.timeoutMs,
-            })
-          : undefined;
-        if (!result) {
-          const opens = capabilityOpensPlace(doKey);
-          const opening = opens
-            ? await readPlaceOpening(scope.hostBaseUrl, actionId ?? crypto.randomUUID())
-            : undefined;
-          result = await callHostDoRaw(
-            scope.hostBaseUrl,
-            {
-              key: doKey,
-              input: (inline ?? parseOptionalJson(ctx.values.request, ctx.values.requestFile)) as
-                | Record<string, unknown>
-                | undefined,
-              mode: asOptionalString(ctx.values.mode) as "safe" | "full" | undefined,
-              id: actionId ?? (opens ? undefined : crypto.randomUUID()),
-              opening,
-              target,
-            },
-            this.options.timeoutMs,
-          );
-        }
+              ...(input !== undefined && { input }),
+              ...(mode && { mode }),
+              ...(opening && { opening }),
+              ...(target && { target }),
+            };
+          },
+        });
         console.log(JSON.stringify(result, null, 2));
       },
     });
@@ -356,48 +373,64 @@ export class PeaCliCommands {
           const timeoutSeconds = asOptionalNumber(ctx.values.timeoutSeconds);
           const actionId = asOptionalString(ctx.values.actionId);
           const scope = this.documentScope(ctx.values);
-          const recovered = actionId
-            ? await recoverCliDo({
-                hostBaseUrl: scope.hostBaseUrl,
-                id: actionId,
-                key: "op:scripting.execute",
-                target: doTarget(scope),
-                partialInput: {
-                  ...(firstNonBlank(ctx.values.scriptContent) && {
-                    scriptContent: firstNonBlank(ctx.values.scriptContent),
-                  }),
-                  ...(sourcePath && { sourcePath }),
-                  ...(ctx.explicit.workspace && { workspaceKey: ctx.values.workspace }),
-                  ...(sourceName && { sourceName }),
-                  ...(permissionMode && { permissionMode }),
-                  ...(timeoutSeconds !== undefined && { timeoutSeconds }),
-                },
-                timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(timeoutSeconds),
-              })
-            : undefined;
-          let result = recovered
-            ? (unwrapDoOutcome(
-                "op:scripting.execute",
-                recovered,
-              ) as HostOpResponse<"scripting.execute">)
-            : undefined;
-          if (!result) {
-            const scriptContent = await resolveCliScriptContent(ctx.values);
-            if (!scriptContent && !sourcePath)
-              throw new Error("Provide --file, --stdin, --script-content, or --source-path.");
-            if (scriptContent && sourcePath)
-              throw new Error(
-                "Provide inline content (--file/--stdin/--script-content) or --source-path, not both.",
-              );
-            result = await this.createScriptingTools(ctx.values, timeoutSeconds).execute({
-              scriptContent,
-              sourcePath,
-              workspaceKey: ctx.values.workspace,
-              sourceName,
-              permissionMode,
-              timeoutSeconds,
-            } satisfies ScriptExecuteInput);
-          }
+          const target = doTarget(scope);
+          const outcome = await cliDo({
+            hostBaseUrl: scope.hostBaseUrl,
+            actionId,
+            timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(timeoutSeconds),
+            resolve: async (pending) => {
+              if (pending) {
+                const stored = (pending.input ?? {}) as Record<string, unknown>;
+                const checks: Array<[string, unknown]> = [
+                  ["sourcePath", sourcePath],
+                  ["workspaceKey", ctx.explicit.workspace ? ctx.values.workspace : undefined],
+                  ["sourceName", sourceName],
+                  ["permissionMode", permissionMode],
+                  ["timeoutSeconds", timeoutSeconds],
+                ];
+                const inline = firstNonBlank(ctx.values.scriptContent);
+                const file = firstNonBlank(ctx.values.file);
+                if ([inline, file, ctx.values.stdin === true].filter(Boolean).length > 1)
+                  throw new Error("Provide only one of --script-content, --file, or --stdin.");
+                const explicitContent =
+                  inline ??
+                  (file
+                    ? readFileMissingOk(file)
+                    : ctx.values.stdin === true
+                      ? (await readCliStdin()) || undefined
+                      : undefined);
+                if (
+                  pending.key !== "op:scripting.execute" ||
+                  !samePendingTarget(target, pending.target) ||
+                  checks.some(([k, v]) => v !== undefined && stored[k] !== v) ||
+                  (explicitContent !== undefined && stored.scriptContent !== explicitContent)
+                )
+                  throw pendingConflict(actionId);
+                return pending;
+              }
+              const scriptContent = await resolveCliScriptContent(ctx.values);
+              if (!scriptContent && !sourcePath)
+                throw new Error("Provide --file, --stdin, --script-content, or --source-path.");
+              if (scriptContent && sourcePath)
+                throw new Error(
+                  "Provide inline content (--file/--stdin/--script-content) or --source-path, not both.",
+                );
+              const body: Record<string, unknown> = {
+                workspaceKey:
+                  ctx.values.workspace ?? resolveWorkspaceKey(this.options.workspaceKey),
+                ...(scriptContent && { scriptContent }),
+                ...(sourcePath && { sourcePath }),
+                ...(sourceName && { sourceName }),
+                ...(permissionMode && { permissionMode }),
+                ...(timeoutSeconds !== undefined && { timeoutSeconds }),
+              };
+              return { key: "op:scripting.execute", input: body, ...(target && { target }) };
+            },
+          });
+          const result = unwrapDoOutcome(
+            "op:scripting.execute",
+            outcome,
+          ) as HostOpResponse<"scripting.execute">;
           if (result.status !== "Succeeded") process.exitCode = 1;
           if (ctx.values.json) process.stdout.write(`${JSON.stringify(result)}\n`);
           else writeScriptExecution(result);
@@ -495,27 +528,22 @@ export class PeaCliCommands {
     });
   }
 
-  /**
-   * The CLI's one document address is the key (ADR 0060). Host Do resolves it to the exact
-   * session, open id and fence at submit time, so retries recover before current target lookup.
-   */
   private documentScope(values: Record<string, unknown>) {
     return {
-      hostBaseUrl: this.resolveHostBaseUrl(values.host),
+      hostBaseUrl: resolveHostBaseUrl(asOptionalString(values.host) ?? this.options.hostBaseUrl),
       bridgeSessionId: asOptionalString(values.bridgeSessionId),
       documentKey: firstNonBlank(values.documentKey),
     };
   }
 
-  private createScriptingTools(
-    values: Record<string, unknown>,
-    scriptTimeoutSeconds?: number,
-  ): ScriptingTools {
+  private createScriptingTools(values: Record<string, unknown>): ScriptingTools {
     return new ScriptingTools({
       ...this.documentScope(values),
       actionId: asOptionalString(values.actionId),
-      timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(scriptTimeoutSeconds),
-      workspaceKey: this.resolveWorkspaceKey(values.workspace),
+      timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(undefined),
+      workspaceKey: resolveWorkspaceKey(
+        asOptionalString(values.workspace) ?? this.options.workspaceKey,
+      ),
     });
   }
 
@@ -524,14 +552,6 @@ export class PeaCliCommands {
       ...this.documentScope(values),
       requestId: asOptionalString(values.actionId),
     });
-  }
-
-  private resolveHostBaseUrl(value?: unknown): string {
-    return resolveHostBaseUrl(asOptionalString(value) ?? this.options.hostBaseUrl);
-  }
-
-  private resolveWorkspaceKey(value?: unknown): string {
-    return resolveWorkspaceKey(asOptionalString(value) ?? this.options.workspaceKey);
   }
 }
 
@@ -619,10 +639,13 @@ function writeScriptPodList(result: PodList) {
 }
 
 function parseLogTarget(target: unknown): HostLogTarget {
-  const value = (asOptionalString(target) ?? "all").toLowerCase();
-  if (value === "host") return HostLogTarget.Host;
-  if (value === "revit") return HostLogTarget.Revit;
-  if (value === "all") return HostLogTarget.All;
+  const map: Record<string, HostLogTarget> = {
+    host: HostLogTarget.Host,
+    revit: HostLogTarget.Revit,
+    all: HostLogTarget.All,
+  };
+  const found = map[(asOptionalString(target) ?? "all").toLowerCase()];
+  if (found !== undefined) return found;
   throw new Error("Unknown log target. Expected host, revit, or all.");
 }
 

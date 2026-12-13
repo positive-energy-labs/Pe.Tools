@@ -1,8 +1,14 @@
 /// <reference lib="dom" />
 /// <reference types="vite-plus/client" />
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import type { ActionAdmission, Caller } from "@pe/host-contracts/agent";
+import type { ActionAdmission, Caller, CapabilityActRequest } from "@pe/host-contracts/agent";
 export type InvocationRecord = { id: string; admission?: ActionAdmission; sentAt?: string };
+export type CliDoOutboxRecord = {
+  readonly actionId: string;
+  readonly firstSentAt: string;
+  readonly request: CapabilityActRequest;
+  readonly contextHash: string;
+};
 
 export type RequestPrincipal =
   | { readonly kind: "local" }
@@ -36,6 +42,19 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
   if (value) localStorage.setItem(slot, JSON.stringify(value));
   else localStorage.removeItem(slot);
 }
+const doSlot = (base: string, id: string) => `pe-do-outbox:${base.replace(/\/+$/, "")}:${id}`;
+export const readDoOutbox = (base: string, id: string): CliDoOutboxRecord | undefined => {
+  const raw = localStorage.getItem(doSlot(base, id));
+  return raw ? (JSON.parse(raw) as CliDoOutboxRecord) : undefined;
+};
+export const writeDoOutbox = (
+  base: string,
+  id: string,
+  value?: Omit<CliDoOutboxRecord, "contextHash">,
+): void =>
+  value
+    ? localStorage.setItem(doSlot(base, id), JSON.stringify({ ...value, contextHash: "browser" }))
+    : localStorage.removeItem(doSlot(base, id));
 
 /**
  * The page's own origin only, carrying the runtime owner the host's identity gate requires of

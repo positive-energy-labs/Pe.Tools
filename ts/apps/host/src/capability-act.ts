@@ -5,6 +5,7 @@ import {
   actionAdmissionSchema,
   actionControls,
   actionReceiptSchema,
+  canonicalRouteInput,
   capabilityActOutcomeSchema,
   capabilityPrincipals,
   documentActTargetSchema,
@@ -51,10 +52,12 @@ import {
   Refused,
   RequestIdentity,
   RunRegistry,
+  sha256Hex,
   writer,
   type ActionJournal,
   type RequestIdentityValue,
   type RevitFleet,
+  type Sha256,
 } from "@pe/host-core";
 import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -79,8 +82,32 @@ export const actRefusal = (
   refused: true,
   code,
   reason,
-  ...(actionId && { actionId }),
+  ...(actionId && z.uuid().safeParse(actionId).success ? { actionId } : {}),
 });
+
+const canonicalDoTarget = (target: CapabilityActRequest["target"]): unknown =>
+  !target || target.kind === "host"
+    ? { kind: "host" }
+    : target.kind === "document"
+      ? {
+          kind: "document",
+          key: target.key,
+          ...(target.session ? { session: target.session } : {}),
+        }
+      : target;
+
+const doRequestIntentSha = (request: CapabilityActRequest): Sha256 => {
+  const kind = doCapabilityKindOf(request.key);
+  return sha256Hex(
+    canonicalRouteInput({
+      do: 1,
+      key: request.key,
+      mode: kind === "script" ? (request.mode ?? "safe") : (request.mode ?? null),
+      target: canonicalDoTarget(request.target),
+      input: request.input ?? {},
+    }),
+  );
+};
 
 /** Resolve an operation's door and needs purely from linked contracts — zero catalog enrichment. */
 export function resolveOperationIntent(key: string) {
@@ -163,6 +190,7 @@ function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
 }
 
 export type CapabilityActOptions = {
+  readonly actionId?: string;
   readonly sentAt?: string;
   readonly timeoutMs?: number;
   readonly onResolvedTarget?: (target: ExecutionTarget) => void;
@@ -200,6 +228,9 @@ const waitBudgetMs = (op: string, input: Record<string, unknown>, override?: num
   (op === "scripting.execute"
     ? ((typeof input.timeoutSeconds === "number" ? input.timeoutSeconds : 600) + 90) * 1000
     : 30_000);
+
+const asWriter = (identity: RequestIdentityValue, runs: RunRegistry["Service"]) =>
+  writer(identity).pipe(Effect.provideService(RunRegistry, runs));
 
 export async function actCapability(
   request: CapabilityActRequest,
@@ -248,6 +279,7 @@ export async function actCapability(
 
   try {
     if (kind === "tool" || kind === "page") {
+      await run(asWriter(identity, runs));
       if (!request.opening)
         return actRefusal("capability.open-failed", "Open the tool again with the current host.");
       const document =
@@ -302,10 +334,7 @@ export async function actCapability(
             return yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`);
           return ck === "action.read"
             ? v
-            : (yield* journal.cancel(
-                id,
-                yield* writer(identity).pipe(Effect.provideService(RunRegistry, runs)),
-              )).receipt;
+            : (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
         }),
       );
       return executionOutcome(key, receipt);
@@ -319,37 +348,61 @@ export async function actCapability(
       ...(input.input !== undefined && { input: input.input }),
       ...(input.timeoutSeconds !== undefined && { timeoutSeconds: input.timeoutSeconds }),
     };
+    const explicitActionId = options?.actionId ?? request.id;
+    const intentSha = doRequestIntentSha(request);
+    const preIntent = kind === "op" ? resolveOperationIntent(operation) : undefined;
+    const isCommandLike =
+      kind === "script" || kind === "revit" || !preIntent || preIntent.door === "command";
 
-    // Journal-owned early recovery runs BEFORE target/input validation, preflight, and script lookup.
-    if (request.id) {
+    // Journal-owned early recovery runs BEFORE writer(identity), target/input validation, preflight,
+    // and script expansion (single source of truth for replay, foreign-caller, and discard fencing).
+    if (explicitActionId && (isCommandLike || options?.sentAt !== undefined)) {
       const parsedCmd = cmd?.input.safeParse(input);
+      const wantInput = (parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>;
       const row = await run(
-        journal
-          .recover({
-            id: request.id,
-            key:
-              kind === "revit"
-                ? "revit.apply.command.execute"
-                : kind === "script"
-                  ? key
-                  : operation,
-            input:
-              kind === "revit"
-                ? { commandId: key.slice(6) }
-                : kind === "script"
-                  ? {
-                      ...scriptInput,
-                      ...(request.mode === "full" ? {} : { permissionMode: "ReadOnly" }),
-                    }
-                  : ((parsedCmd?.success ? parsedCmd.data : input) as Record<string, unknown>),
-            target,
-            ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
-            resolveScript: retainedScriptIntent,
-          })
-          .pipe(Effect.provideService(RequestIdentity, identity)),
+        journal.recover(explicitActionId, intentSha, caller, {
+          ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
+          matchesLegacy: (stored) => {
+            const b =
+              stored.target.kind === "unavailable-original"
+                ? stored.target.original
+                : stored.target;
+            const okT =
+              !target || target.kind === "host"
+                ? b.kind === "host"
+                : target.kind === "document"
+                  ? b.kind === "document" &&
+                    b.key === target.key &&
+                    (!target.session || b.session === target.session)
+                  : canonicalRouteInput(target) === canonicalRouteInput(b);
+            if (!okT) return false;
+            if (kind === "revit")
+              return (
+                stored.key === "revit.apply.command.execute" &&
+                stored.input.commandId === key.slice(6)
+              );
+            if (kind === "script")
+              return Boolean(
+                retainedScriptIntent(
+                  key,
+                  {
+                    ...scriptInput,
+                    ...(request.mode === "full" ? {} : { permissionMode: "ReadOnly" }),
+                  },
+                  stored.input,
+                ),
+              );
+            return (
+              stored.key === operation &&
+              canonicalRouteInput(stored.input) === canonicalRouteInput(wantInput)
+            );
+          },
+        }),
       );
       if (row) return executionOutcome(key, await settle(row));
     }
+
+    if (isCommandLike) await run(asWriter(identity, runs));
 
     let payload: Record<string, unknown> = cmd
       ? (cmd.input.parse(input) as Record<string, unknown>)
@@ -433,24 +486,7 @@ export async function actCapability(
 
     const docTarget = resolvedDoc ? ({ kind: "document", ...resolvedDoc } as const) : undefined;
     if (intent.door !== "command") {
-      let data: unknown;
-      if (intent.door === "cancel") {
-        const { requestId } = z.object({ requestId: z.string().min(1) }).parse(payload);
-        data = await run(owners.cancelNativeOp(requestId, identity));
-      } else if (intent.door === "schedule-read") {
-        data = await run(owners.readSchedule(operation, payload, resolvedDoc));
-      } else if (intent.door === "family-read") {
-        const { scope: rawScope, ...value } = payload;
-        data = await run(
-          owners.readFamily(operation, value, workKeySchema.parse(rawScope), resolvedDoc),
-        );
-      } else if (intent.door === "instances-read") {
-        const req = sdkReadingSchema.parse({
-          kind: "sdk",
-          ...instancesReading.input.parse(payload),
-        });
-        data = await run(ports.readInstances(req));
-      } else {
+      if (intent.door === "call") {
         const answer = await run(
           owners.callRead({
             key: operation,
@@ -461,9 +497,28 @@ export async function actCapability(
           }),
         );
         if (answer.target) options?.onResolvedTarget?.(answer.target);
-        data = answer.value;
+        return executionOutcome(key, answer.value);
       }
-      return executionOutcome(key, data);
+      const { scope: rawScope, ...familyValue } = payload;
+      const eff =
+        intent.door === "cancel"
+          ? owners.cancelNativeOp(
+              z.object({ requestId: z.string().min(1) }).parse(payload).requestId,
+              identity,
+            )
+          : intent.door === "schedule-read"
+            ? owners.readSchedule(operation, payload, resolvedDoc)
+            : intent.door === "family-read"
+              ? owners.readFamily(
+                  operation,
+                  familyValue,
+                  workKeySchema.parse(rawScope),
+                  resolvedDoc,
+                )
+              : ports.readInstances(
+                  sdkReadingSchema.parse({ kind: "sdk", ...instancesReading.input.parse(payload) }),
+                );
+      return executionOutcome(key, await run(eff));
     }
 
     const asked = operation === "sheet.plan" ? workHandleSchema.safeParse(payload.work) : null;
@@ -512,7 +567,7 @@ export async function actCapability(
     const admitted = await run(
       owners.executeCommand(
         actionAdmissionSchema.parse({
-          id: request.id ?? randomUUID(),
+          id: explicitActionId ?? randomUUID(),
           key: operation,
           target: admissionTarget,
           input: payload,
@@ -520,8 +575,8 @@ export async function actCapability(
         identity,
         {
           wait: false,
+          intentSha,
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
-          ...(target?.kind === "sdk-session" && { requestedTarget: target }),
         },
       ),
     );

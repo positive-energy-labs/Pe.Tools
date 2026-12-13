@@ -160,8 +160,6 @@ interface Draft {
   readonly key: string;
   readonly caller: Caller;
   readonly target: ExecutionTarget;
-  /** Original caller-supplied target selector (e.g. SDK session selector) preserved for replay. */
-  readonly requestedTarget?: ExecutionTarget;
   readonly input: Record<string, unknown>;
   readonly startedAt: string;
   readonly basis: null;
@@ -179,10 +177,13 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = ({ requestedTarget: _, ...r }: Draft): ActionReceipt =>
-  r as unknown as ActionReceipt;
-const asFactReceipt = ({ claims: _, requestedTarget: __, ...r }: Draft): ActionReceipt =>
-  r as unknown as ActionReceipt;
+const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asFactReceipt = ({ claims: _, ...r }: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const rawAdmissionHash = (a: {
+  readonly key: string;
+  readonly target: ExecutionTarget;
+  readonly input: Record<string, unknown>;
+}): Sha256 => sha256Hex(canonicalJson({ key: a.key, target: a.target, input: a.input }));
 
 const CANCELLED = 499;
 const encoder = new TextEncoder();
@@ -1524,7 +1525,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
           key: cmd.key,
           caller,
           target: bound.target ?? options?.target ?? { kind: "host" },
-          ...(options?.requestedTarget && { requestedTarget: options.requestedTarget }),
           input:
             input !== null && typeof input === "object" && !Array.isArray(input)
               ? (input as Record<string, unknown>)
@@ -1757,14 +1757,12 @@ export const makeJournal = (options: JournalOptions = {}) =>
         options?: {
           readonly resent?: boolean;
           readonly sentAt?: string;
-          readonly requestedTarget?: ExecutionTarget;
+          readonly intentSha?: Sha256;
         },
       ) =>
         Effect.gen(function* () {
           const { caller } = by;
-          const intentSha = sha256Hex(
-            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
-          );
+          const intentSha = options?.intentSha ?? rawAdmissionHash(admission);
           // Replay first (P-076): an already-recorded id returns its stored receipt even if the
           // sending device clock is >5 min ahead or the database was later discarded.
           const prior = yield* db
@@ -1820,7 +1818,6 @@ export const makeJournal = (options: JournalOptions = {}) =>
             key: admission.key,
             caller,
             target,
-            ...(options?.requestedTarget && { requestedTarget: options.requestedTarget }),
             input: admission.input,
             startedAt: iso(at),
             basis: null,
@@ -1881,63 +1878,54 @@ export const makeJournal = (options: JournalOptions = {}) =>
         }),
 
       execute,
-      recover: (req) =>
+      recover: (id, intentSha, caller, options) =>
         Effect.gen(function* () {
-          const { caller } = yield* RequestIdentity;
-          const fail = (problem: string, status: number, message: string) =>
-            new Refused({ problem, status, message });
           const stored = yield* db
             .read((tx) =>
               tx
-                .select({ json: command.receiptJson })
+                .select({ intentSha: command.intentSha, json: command.receiptJson })
                 .from(command)
-                .where(eq(command.id, req.id))
+                .where(eq(command.id, id))
                 .get(),
             )
             .pipe(Effect.mapError(storage));
           if (!stored) {
-            if (!req.resent) return undefined;
             const fence = yield* db.fence.pipe(Effect.mapError(storage));
-            if (!fence.open) return yield* fail("journal.discarded", 409, fence.reason);
+            if (!fence.open)
+              return yield* new Refused({
+                problem: "journal.discarded",
+                message: fence.reason,
+                status: 409,
+              });
             const bad = checkResendTimestamp(
-              req.id,
-              req,
+              id,
+              options,
               yield* Clock.currentTimeMillis,
               fence.discardedAt,
             );
-            return bad ? yield* bad : undefined;
+            return bad ? yield* bad : null;
           }
           const draft = parseDraft(stored.json);
+          const reused = () =>
+            new Refused({
+              problem: "action.id-reused",
+              message: `Action id ${id} already names a different command`,
+              status: 409,
+            });
           if (authorOf(draft.caller) !== authorOf(caller))
-            return yield* fail(
-              "context.foreign-caller",
-              403,
-              "Original command belongs to another caller",
-            );
-          const t = req.target;
-          if (!t && draft.target.kind === "document")
-            return yield* fail("target.missing", 409, "Target choose: missing. Pass documentKey.");
-          const s = req.resolveScript?.(req.key, req.input, draft.input);
-          const sameTarget =
-            !t ||
-            (t.kind === "document"
-              ? draft.target.kind === "document" &&
-                draft.target.key === t.key &&
-                (!t.session || draft.target.session === t.session)
-              : canonicalJson(t) === canonicalJson(draft.target) ||
-                (draft.requestedTarget !== undefined &&
-                  canonicalJson(t) === canonicalJson(draft.requestedTarget)));
-          if (
-            !sameTarget ||
-            draft.key !== (s?.key ?? req.key) ||
-            canonicalJson(draft.input) !== canonicalJson(s?.input ?? req.input)
-          )
-            return yield* fail(
-              "action.id-reused",
-              409,
-              `Action '${req.id}' already holds a different intent`,
-            );
-          return asReceipt(draft);
+            return yield* visible(caller, draft.caller)
+              ? new Refused({
+                  problem: "context.foreign-caller",
+                  message: "Original command belongs to another caller",
+                  status: 403,
+                })
+              : reused();
+          const receipt = asReceipt(draft);
+          const matched =
+            stored.intentSha === intentSha ||
+            (stored.intentSha === rawAdmissionHash(draft) &&
+              options?.matchesLegacy?.(receipt) === true);
+          return matched ? receipt : yield* reused();
         }),
       wait,
 

@@ -513,6 +513,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
           path: builtin?.path ?? work.admittedRoutes().find((e) => e.key === route)?.address,
         };
       };
+      const rawHeaderId = request.headers.get("x-pe-action-id");
+      const headerActionId = rawHeaderId?.trim() || undefined;
+      if (
+        (rawHeaderId !== null &&
+          (!headerActionId ||
+            headerActionId.length > 256 ||
+            /[\u0000-\u001f\u007f]/.test(headerActionId))) ||
+        (body.id && headerActionId && body.id !== headerActionId)
+      )
+        return json(
+          { error: "Invalid or conflicting x-pe-action-id", code: "capability.invalid-action-id" },
+          400,
+        );
       let resolvedTarget: ExecutionTarget | undefined;
       const outcome = await actCapability(
         body,
@@ -553,6 +566,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           },
         },
         {
+          actionId: body.id ?? headerActionId,
           sentAt: request.headers.get(ADMISSION_RESEND_HEADER) ?? undefined,
           onResolvedTarget: (target) => {
             resolvedTarget = target;
@@ -561,6 +575,11 @@ export function createPeRoutes(options: PeRoutesOptions) {
       );
       if (outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded")
         return json({ ...outcome, notDispatched: true }, 503);
+      if (outcome.kind === "refused" && outcome.code.startsWith("run."))
+        return json(
+          { ...outcome, notDispatched: true },
+          outcome.code === "run.stopped" ? 409 : 403,
+        );
       return resolvedTarget
         ? Response.json(outcome, { headers: resolvedTargetHeaders(resolvedTarget) })
         : json(outcome);

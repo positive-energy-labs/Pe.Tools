@@ -210,7 +210,7 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly resent?: boolean;
         readonly sentAt?: string;
-        readonly requestedTarget?: ExecutionTarget;
+        readonly intentSha?: Sha256;
       },
     ) => Effect.Effect<ActionReceipt, Refused>;
     /** Binds, checks claims & held acts, admits, runs, and conditionally retires a typed `Command`. */
@@ -221,7 +221,6 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly id?: string;
         readonly target?: ExecutionTarget;
-        readonly requestedTarget?: ExecutionTarget;
         readonly intentSha?: Sha256;
         readonly wait?: boolean;
         readonly resent?: boolean;
@@ -229,19 +228,17 @@ export class ActionJournal extends Context.Service<
       },
     ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
     /** Authoritative pre-target recovery by original action ID (regardless of visibility). */
-    readonly recover: (request: {
-      readonly id: string;
-      readonly key: string;
-      readonly input: Record<string, unknown>;
-      readonly target?: ExecutionTarget;
-      readonly resent?: boolean;
-      readonly sentAt?: string;
-      readonly resolveScript?: (
-        k: string,
-        i: Record<string, unknown>,
-        s: Record<string, unknown>,
-      ) => { readonly key: string; readonly input: Record<string, unknown> } | undefined;
-    }) => Effect.Effect<ActionReceipt | undefined, Refused, RequestIdentity>;
+    readonly recover: (
+      id: string,
+      intentSha: Sha256,
+      caller: Caller,
+      options?: {
+        readonly resent?: boolean;
+        readonly sentAt?: string;
+        /** Legacy raw-/actions matcher; invoked only when author matches and stored hash is raw admission hash. */
+        readonly matchesLegacy?: (stored: ActionReceipt) => boolean;
+      },
+    ) => Effect.Effect<ActionReceipt | null, Refused>;
     /** Resolves at the terminal row. Survives the caller's interruption: the journal owns the work. */
     readonly wait: (id: string) => Effect.Effect<ActionReceipt, Refused>;
     /** Only rows the caller may see. */

@@ -95,21 +95,16 @@ export class HostRpcCaller {
         capture: id && url ? { id, url } : undefined,
       };
     } catch (raw) {
-      const error =
+      const status = raw instanceof HostCallError ? raw.status : 0;
+      const message =
         raw instanceof HostCallError
-          ? raw
-          : new HostCallError(`${key}: POST ${base}/call failed: ${String(raw)}`, 0, {
-              operationKey: key,
-              title: String(raw),
-              status: 0,
-            });
-      return {
-        ok: false,
-        key,
-        status: error.status,
-        message: error.message,
-        problem: error.problem,
-      };
+          ? raw.message
+          : `${key}: POST ${base}/call failed: ${String(raw)}`;
+      const problem =
+        raw instanceof HostCallError
+          ? raw.problem
+          : { operationKey: key, title: String(raw), status: 0 };
+      return { ok: false, key, status, message, problem };
     }
   }
 }

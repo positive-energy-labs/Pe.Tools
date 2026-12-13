@@ -443,6 +443,15 @@ type ReadCallInput = {
   readonly identity: RequestIdentityValue;
 };
 
+const refuseMutationOnCall = (caller: Caller, key: string) =>
+  caller.kind === "page"
+    ? refuse("grant.context-cannot-hold", 403, `Pages cannot invoke '${key}' through /call.`)
+    : refuse(
+        "operation.mutation",
+        409,
+        "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+      );
+
 const runReadOperation = (
   aps: ReturnType<typeof makeAutodeskSignIn>,
   pointers: ThreadPointers,
@@ -467,18 +476,7 @@ const runReadOperation = (
       );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
-      if ((localOp.effects?.length ?? 0) > 0)
-        return yield* caller.kind === "page"
-          ? refuse(
-              "grant.context-cannot-hold",
-              403,
-              `Pages cannot invoke mutating operation '${key}' through /call.`,
-            )
-          : refuse(
-              "operation.mutation",
-              409,
-              "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-            );
+      if ((localOp.effects?.length ?? 0) > 0) return yield* refuseMutationOnCall(caller, key);
       const parsed = localOp.request
         ? yield* Schema.decodeUnknownEffect(
             localOp.request as Schema.Codec<unknown, unknown, never, never>,
@@ -495,14 +493,7 @@ const runReadOperation = (
       return { value: value ?? null };
     }
     if (isTsOnlyOperationKey(key)) {
-      if (!hasLocalReadEntry(key))
-        return yield* caller.kind === "page"
-          ? refuse("grant.context-cannot-hold", 403, `Pages cannot invoke '${key}' through /call.`)
-          : refuse(
-              "operation.mutation",
-              409,
-              "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-            );
+      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
       return {
         value: (yield* localReadEntries[key]({ request, scope, identity, aps, pointers })) ?? null,
       };

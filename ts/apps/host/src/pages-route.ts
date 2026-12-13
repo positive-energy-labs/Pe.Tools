@@ -24,6 +24,7 @@ import { Effect, FiberSet, Option, Stream } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -1138,6 +1139,10 @@ export function createPagesHandler(
           return problem(400, "expectedDocument names another document than target");
         return chosen.key;
       };
+      const viewSession =
+        caller.kind === "page"
+          ? caller.load?.view?.session
+          : readSessionScope(Object.fromEntries(request.headers)).bridgeSessionId;
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
         if (!body.success)
@@ -1174,6 +1179,7 @@ export function createPagesHandler(
           "/call",
           {
             ...(key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) }),
+            ...(!key && viewSession && { [HOST_RPC_BRIDGE_SESSION_HEADER]: viewSession }),
             ...(expected && {
               [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
             }),
@@ -1218,7 +1224,8 @@ export function createPagesHandler(
         });
       const intent = opKey ? resolveOperationIntent(opKey) : undefined;
       const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
-      const sendAct = (target: unknown) => {
+      const opens = kind === "tool" || kind === "page";
+      const sendAct = (target: unknown, readOnly = false) => {
         const sent = capabilityActRequestSchema.safeParse({
           key: doKey,
           input,
@@ -1229,15 +1236,23 @@ export function createPagesHandler(
           opening,
         });
         if (!sent.success) return problem(400, "Invalid Do request");
-        return cross(request.signal, page, capabilityActPath, {}, sent.data, identity);
+        const actId = readOnly && identity ? { ...identity, readOnly: true } : identity;
+        return cross(request.signal, page, capabilityActPath, {}, sent.data, actId);
       };
-      // Documentless Page reads & Host commands never grab the focused model; documentless
-      // native session reads omit `target` so Host's sole-session selection applies (B1-04).
-      if (key === null && isRead) {
+      const sessionTarget = viewSession
+        ? { kind: "session" as const, session: viewSession }
+        : undefined;
+      if (key === null) {
         if (expected) return stalePageAct(at);
-        return await sendAct(intent.needs === "nothing" ? { kind: "host" } : undefined);
-      }
-      if (opKey && !expected && intent?.needs === "nothing" && !isRead)
+        if (isRead)
+          return await sendAct(intent.needs === "nothing" ? { kind: "host" } : sessionTarget, true);
+        if (opens)
+          return opening
+            ? await sendAct(sessionTarget ?? { kind: "host" })
+            : problem(400, "Open the tool again from the current Page.");
+        if (intent?.needs === "nothing") return await sendAct({ kind: "host" });
+        if (intent?.needs === "session" && sessionTarget) return await sendAct(sessionTarget);
+      } else if (opKey && !expected && !isRead && intent?.needs === "nothing")
         return await sendAct({ kind: "host" });
       const sessions = await sessionsFor(caller);
       const exact = resolvePageTarget(key, sessions, expected);
@@ -1246,24 +1261,22 @@ export function createPagesHandler(
         if (intent.needs === "nothing")
           return await sendAct(
             resolution.kind === "resolved" ? resolution.target : { kind: "document", key: key! },
+            true,
           );
         if (intent.needs === "session")
           return await sendAct(
             resolution.kind === "resolved" && resolution.target.kind === "document"
               ? { kind: "session", session: resolution.target.session }
-              : undefined,
+              : sessionTarget,
+            true,
           );
         return resolution.kind !== "resolved"
           ? unresolved(at, resolution)
-          : await sendAct(resolution.target);
+          : await sendAct(resolution.target, true);
       }
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
-      // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
-      const opens = kind === "tool" || kind === "page";
       if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected) return await sendAct(resolution.target);
-      // A document mutation names the exact opening it read first (pe.documentAct), so a reopen
-      // between the read and the act is refused rather than written.
       if (
         (resolution.target.kind === "document" || expected) &&
         !sameAct(expected, lifetimeOf(resolution))
@@ -1273,6 +1286,7 @@ export function createPagesHandler(
         expected
           ? { ...resolution.target, kind: "document" as const, ...expected }
           : resolution.target,
+        isRead,
       );
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);

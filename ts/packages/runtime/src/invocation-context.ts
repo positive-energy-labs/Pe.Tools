@@ -8,11 +8,16 @@ import {
 } from "@pe/host-contracts/contracts";
 import { resolveLaneAndRoot, runtimeRoot } from "./runtime-owner.ts";
 import { z } from "zod";
-import { actionAdmissionSchema } from "@pe/host-contracts/agent";
+import { actionAdmissionSchema, capabilityActRequestSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { InvocationContext, InvocationRecord } from "./invocation-context.browser.ts";
+import type {
+  CliDoOutboxRecord,
+  InvocationContext,
+  InvocationRecord,
+} from "./invocation-context.browser.ts";
 export type {
+  CliDoOutboxRecord,
   InvocationContext,
   RequestPrincipal,
   InvocationRecord,
@@ -109,19 +114,28 @@ const outboxKind = stateKind({
   place: (_service: string, _hash: string) => "Pending action",
   segments: (service: string, hash: string) => [service, "invocation-outbox", `${hash}.json`],
 });
+const unlinkMissingOk = (path: string) => {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+};
+const assertOutboxOwner = (id: string, contextHash: string | undefined) => {
+  if (contextHash !== capturedContextHash())
+    throw Error(
+      `Unacknowledged action '${id}' belongs to a different or unproven captured caller context; its original bytes remain retained`,
+    );
+};
 /** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const bound = boundOutbox(slot);
   if (bound) return bound.get(slot);
-  const file = outboxFile(slot);
-  const read = readFile(file);
+  const read = readFile(outboxFile(slot));
   if (read.kind === "unavailable") throw read.error;
   if (read.kind === "missing") return undefined;
   const { contextHash, ...record } = read.value;
-  if (record.admission && contextHash !== capturedContextHash())
-    throw Error(
-      `Unacknowledged action '${record.id}' belongs to a different or unproven captured caller context; its original bytes remain retained`,
-    );
+  if (record.admission) assertOutboxOwner(record.id, contextHash);
   return record;
 }
 export function writeOutbox(slot: string, value?: InvocationRecord): void {
@@ -132,20 +146,52 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
     return;
   }
   const file = outboxFile(slot);
-  const path = file.path;
   // Clearing or acknowledging pending bytes cannot transfer their original causal authority.
   readOutbox(slot);
-  if (!value) {
-    try {
-      unlinkSync(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    return;
-  }
+  if (!value) return unlinkMissingOk(file.path);
   updateState(file, () =>
     value.admission ? { ...value, contextHash: capturedContextHash() } : value,
   );
+}
+
+const doOutboxKind = stateKind({
+  schema: z.object({
+    actionId: z.string().min(1),
+    firstSentAt: z.string().min(1),
+    request: capabilityActRequestSchema,
+    contextHash: z.string().min(1),
+  }),
+  place: (_service: string, _hash: string) => "Pending Do action",
+  segments: (service: string, hash: string) => [service, "do-outbox", `${hash}.json`],
+});
+const doOutboxFile = (hostBaseUrl: string, actionId: string) =>
+  doOutboxKind.in(
+    stateTree(runtimeRoot()),
+    resolveLaneAndRoot().serviceName,
+    createHash("sha256")
+      .update(JSON.stringify([hostBaseUrl.replace(/\/+$/, ""), actionId]))
+      .digest("hex"),
+  );
+/** Reads a caller-bound CLI Do outbox record; fails closed if another context owns it. */
+export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutboxRecord | undefined {
+  if (hostOrigins.has(hostBaseUrl)) return undefined;
+  const read = readFile(doOutboxFile(hostBaseUrl, actionId));
+  if (read.kind === "unavailable") throw read.error;
+  if (read.kind === "missing") return undefined;
+  assertOutboxOwner(read.value.actionId, read.value.contextHash);
+  return read.value;
+}
+/** Atomically writes or clears a caller-bound CLI Do outbox record under the isolated runtime root. */
+export function writeDoOutbox(
+  hostBaseUrl: string,
+  actionId: string,
+  value?: Omit<CliDoOutboxRecord, "contextHash">,
+): void {
+  if (hostOrigins.has(hostBaseUrl)) return;
+  readDoOutbox(hostBaseUrl, actionId);
+  const file = doOutboxFile(hostBaseUrl, actionId);
+  if (!value) return unlinkMissingOk(file.path);
+  updateState(file, () => ({ ...value, contextHash: capturedContextHash() }));
 }
 
 /* ── The one fetch ────────────────────────────────────────────────────────────────────────── */

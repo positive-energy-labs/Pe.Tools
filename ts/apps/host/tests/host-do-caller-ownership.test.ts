@@ -19,7 +19,15 @@
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import {
   createServer,
   request as nodeHttpRequest,
@@ -224,12 +232,17 @@ async function bootHost(options: {
     });
   await settle(Queue.offer(sseQueue, makeDocFrame()));
 
+  const rosterQueue = await settle(
+    Queue.unbounded<{
+      readonly sessions: ReadonlyArray<RevitSessionRef>;
+      readonly complete: true;
+    }>(),
+  );
+  await settle(Queue.offer(rosterQueue, { sessions: [makeSessionRef()], complete: true }));
   const transportLayer = Layer.succeed(
     RevitTransport,
     RevitTransport.of({
-      roster: Stream.make({ sessions: [makeSessionRef()], complete: true }).pipe(
-        Stream.concat(Stream.never),
-      ),
+      roster: Stream.fromQueue(rosterQueue),
       events: () => Stream.fromQueue(sseQueue),
       exchange: (sessionId, request) => {
         const res = options.exchange(sessionId, request);
@@ -338,8 +351,30 @@ async function bootHost(options: {
     throw new Error("Timed out waiting for documents to close");
   };
 
+  const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
+    await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
+    const wantIds = sessions
+      .map((s) => s.sessionId)
+      .sort()
+      .join(",");
+    const waitUntil = Date.now() + 5_000;
+    while (Date.now() < waitUntil) {
+      const roster = await settle(fleet.roster);
+      if (
+        roster.sessions
+          .map((s) => s.sessionId)
+          .sort()
+          .join(",") === wantIds
+      )
+        return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error(`Timed out waiting for sessions [${wantIds}]`);
+  };
+
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    serviceName: hostOwnership.serviceName,
     isolatedRoot,
     stateDir,
     userHome,
@@ -351,6 +386,7 @@ async function bootHost(options: {
     currentFence: () => currentFence,
     reopenDocument,
     closeDocuments,
+    setSessions,
     close: async () => {
       await claimed.handle.release();
       server.closeAllConnections();
@@ -1315,20 +1351,35 @@ process.exit(1);
     }
   });
 
-  test("B1-01: real lost HTTP ack + process restart + journal discard automatically resends persisted firstSentAt from durable outbox for BOTH pea host call AND pea script execute (no forged headers)", async () => {
+  test("B1-01 (Falsifier a): lost TCP ack + restart + journal discard resends persisted firstSentAt from do-outbox for pea host call (incl. named script:@ in full mode & legacy non-UUID) and pea script execute, keeping outbox intact across 3rd retry", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     let dropDoRequests = true;
-    const seenResendHeaders: Array<{ url: string; header: string | undefined }> = [];
+    const seenHeaders: Array<{ url: string; resend?: string; actionId?: string }> = [];
     const host = await bootHost({
+      setupHomes: ({ userHome }) => {
+        const podDir = join(userHome, "Pods", "b1-01-named-pod");
+        mkdirSync(join(podDir, "src"), { recursive: true });
+        writeFileSync(
+          join(podDir, "pod.json"),
+          JSON.stringify({
+            id: "b1-01-named-pod",
+            name: "B1-01 Named Pod",
+            version: "1.0.0",
+            entrypoints: [{ sourcePath: "src/Fix.cs", name: "Fix" }],
+          }),
+        );
+        writeFileSync(join(podDir, "src", "Fix.cs"), 'WriteLine("named-full");');
+      },
       exchange: defaultScriptExchange(dispatched),
       onRequest: (req) => {
         if (req.method === "POST" && req.url?.startsWith("/pe/do")) {
           const resend = req.headers[ADMISSION_RESEND_HEADER];
-          seenResendHeaders.push({
+          const aid = req.headers["x-pe-action-id"];
+          seenHeaders.push({
             url: req.url,
-            header: Array.isArray(resend) ? resend[0] : resend,
+            resend: Array.isArray(resend) ? resend[0] : resend,
+            actionId: Array.isArray(aid) ? aid[0] : aid,
           });
-          // Simulate REAL TCP disconnect before HTTP acknowledgement until the first process exits.
           if (dropDoRequests) {
             req.socket.destroy();
             return true;
@@ -1365,134 +1416,141 @@ process.exit(1);
           db.close();
         }
       };
+      const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
+      const listOutboxFiles = () => (existsSync(outboxDir) ? readdirSync(outboxDir) : []);
 
-      // --- Path A: pea host call real lost ack -> simulated process restart -> journal discard ---
-      const callId = randomUUID();
-      const cliA1 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 400 });
-      const callCmd1 = cliA1.hostCommand().subCommands.call;
+      // --- Path A: pea host call with named script:@... in FULL mode -> lost ack -> journal discard + doc reopen -> 2nd & 3rd retry ---
+      const namedId = randomUUID();
       await expect(
-        callCmd1.run({
-          values: {
-            host: host.baseUrl,
-            key: "scripting.execute",
-            actionId: callId,
-            documentKey: DOC_KEY,
-            request: JSON.stringify({
-              scriptContent: 'WriteLine("lost-ack-call");',
-              permissionMode: "WriteTransaction",
-            }),
-          },
-          explicit: {},
-          positionals: [],
-          commandPath: ["host", "call"],
-        } as never),
+        new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 350 })
+          .hostCommand()
+          .subCommands.call.run({
+            values: {
+              host: host.baseUrl,
+              key: "script:@b1-01-named-pod/src/Fix.cs",
+              mode: "full",
+              actionId: namedId,
+              documentKey: DOC_KEY,
+            },
+            explicit: {},
+            positionals: [],
+            commandPath: ["host", "call"],
+          } as never),
       ).rejects.toThrow();
 
-      // Capture the first-send timestamp that the outbox persisted (Wait 20ms then discard journal).
-      await new Promise((r) => setTimeout(r, 20));
-      const discardAtCall = new Date().toISOString();
-      discardJournal(discardAtCall);
-      dropDoRequests = false;
-      const beforeCallRetryHeaders = seenResendHeaders.length;
+      // Verify full typed Do record (preserving mode: "full") persisted in do-outbox!
+      const namedFiles = listOutboxFiles();
+      expect(namedFiles.length).toBeGreaterThanOrEqual(1);
+      const savedNamed = namedFiles
+        .map((f) => JSON.parse(readFileSync(join(outboxDir, f), "utf8")) as Record<string, unknown>)
+        .find((r) => r.actionId === namedId);
+      expect(savedNamed).toBeTruthy();
+      expect((savedNamed?.request as { mode?: string; key?: string })?.mode).toBe("full");
+      expect((savedNamed?.request as { key?: string })?.key).toBe(
+        "script:@b1-01-named-pod/src/Fix.cs",
+      );
 
-      // Simulated process restart: brand-new PeaCliCommands instance, NO manually set header!
-      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
-      const cliA2 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 });
-      await cliA2.hostCommand().subCommands.call.run({
-        values: {
-          host: host.baseUrl,
-          key: "scripting.execute",
-          actionId: callId,
-          documentKey: DOC_KEY,
-          request: JSON.stringify({
-            scriptContent: 'WriteLine("lost-ack-call");',
-            permissionMode: "WriteTransaction",
-          }),
-        },
-        explicit: {},
-        positionals: [],
-        commandPath: ["host", "call"],
-      } as never);
-      console.log = origLog;
-      const callRetryOutcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
-      expect(callRetryOutcome.kind, logs.at(-1)).toBe("refused");
-      if (callRetryOutcome.kind === "refused")
-        expect(callRetryOutcome.code).toBe("journal.discarded");
-      const callResendHeader = seenResendHeaders
-        .slice(beforeCallRetryHeaders)
-        .find((h) => h.header)?.header;
-      expect(
-        callResendHeader,
-        "durable outbox must automatically attach original firstSentAt",
-      ).toBeTruthy();
-      expect(Date.parse(callResendHeader!)).toBeLessThanOrEqual(Date.parse(discardAtCall));
+      await new Promise((r) => setTimeout(r, 20));
+      const discardAtNamed = new Date().toISOString();
+      discardJournal(discardAtNamed);
+      await host.reopenDocument("open-b1-01-reopened", 2);
+      dropDoRequests = false;
+
+      // 2nd AND 3rd retries across simulated restarts MUST BOTH refuse journal.discarded & retain outbox!
+      for (const attempt of [2, 3]) {
+        const before = seenHeaders.length;
+        console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+        await new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 })
+          .hostCommand()
+          .subCommands.call.run({
+            values: {
+              host: host.baseUrl,
+              key: "script:@b1-01-named-pod/src/Fix.cs",
+              mode: "full",
+              actionId: namedId,
+              documentKey: DOC_KEY,
+            },
+            explicit: {},
+            positionals: [],
+            commandPath: ["host", "call"],
+          } as never);
+        console.log = origLog;
+        const outcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+        expect(outcome.kind, `attempt ${attempt}: ${logs.at(-1)}`).toBe("refused");
+        if (outcome.kind === "refused") expect(outcome.code).toBe("journal.discarded");
+        const sent = seenHeaders.slice(before).find((h) => h.resend);
+        expect(sent?.resend, `attempt ${attempt} resend header`).toBe(savedNamed?.firstSentAt);
+        expect(Date.parse(sent!.resend!)).toBeLessThanOrEqual(Date.parse(discardAtNamed));
+      }
       expect(countCommands()).toBe(0);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
-      // --- Path B: pea script execute real lost ack -> simulated process restart -> journal discard ---
+      // --- Path B: pea script execute with LEGACY NON-UUID --action-id -> lost ack -> journal discard -> 2nd & 3rd retry ---
       dropDoRequests = true;
-      const scriptId = randomUUID();
-      const cliB1 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 400 });
+      const legacyScriptId = "legacy-script-01";
       await expect(
-        cliB1.scriptCommand().subCommands.execute.run({
-          values: {
-            host: host.baseUrl,
-            actionId: scriptId,
-            documentKey: DOC_KEY,
-            workspace: "default",
-            scriptContent: 'WriteLine("lost-ack-script");',
-            permissionMode: "WriteTransaction",
-            json: false,
-            stdin: false,
-          },
-          explicit: { workspace: true },
-          positionals: [],
-          commandPath: ["script", "execute"],
-        } as never),
+        new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 350 })
+          .scriptCommand()
+          .subCommands.execute.run({
+            values: {
+              host: host.baseUrl,
+              actionId: legacyScriptId,
+              documentKey: DOC_KEY,
+              workspace: "default",
+              scriptContent: 'WriteLine("lost-ack-legacy-script");',
+              permissionMode: "WriteTransaction",
+              json: false,
+              stdin: false,
+            },
+            explicit: { workspace: true },
+            positionals: [],
+            commandPath: ["script", "execute"],
+          } as never),
       ).rejects.toThrow();
 
       await new Promise((r) => setTimeout(r, 20));
       const discardAtScript = new Date().toISOString();
       discardJournal(discardAtScript);
       dropDoRequests = false;
-      const beforeScriptRetryHeaders = seenResendHeaders.length;
 
-      // Simulated process restart: brand-new PeaCliCommands instance, NO manually set header!
-      const cliB2 = new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 });
-      process.stdout.write = ((chunk: string | Uint8Array) => {
-        stdoutChunks.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write;
-      process.exitCode = undefined;
-      await cliB2.scriptCommand().subCommands.execute.run({
-        values: {
-          host: host.baseUrl,
-          actionId: scriptId,
-          documentKey: DOC_KEY,
-          workspace: "default",
-          scriptContent: 'WriteLine("lost-ack-script");',
-          permissionMode: "WriteTransaction",
-          json: true,
-          stdin: false,
-        },
-        explicit: { workspace: true },
-        positionals: [],
-        commandPath: ["script", "execute"],
-      } as never);
-      process.stdout.write = origStdoutWrite;
-      process.exitCode = undefined;
-      const scriptRetryJson = JSON.parse(stdoutChunks.join("").trim()) as {
-        refusal?: { code?: string };
-      };
-      expect(scriptRetryJson.refusal?.code, stdoutChunks.join("")).toBe("journal.discarded");
-      const scriptResendHeader = seenResendHeaders
-        .slice(beforeScriptRetryHeaders)
-        .find((h) => h.header)?.header;
-      expect(
-        scriptResendHeader,
-        "durable outbox must attach original firstSentAt on script retry",
-      ).toBeTruthy();
-      expect(Date.parse(scriptResendHeader!)).toBeLessThanOrEqual(Date.parse(discardAtScript));
+      for (const attempt of [2, 3]) {
+        const before = seenHeaders.length;
+        stdoutChunks.length = 0;
+        process.stdout.write = ((chunk: string | Uint8Array) => {
+          stdoutChunks.push(String(chunk));
+          return true;
+        }) as typeof process.stdout.write;
+        process.exitCode = undefined;
+        await new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 5_000 })
+          .scriptCommand()
+          .subCommands.execute.run({
+            values: {
+              host: host.baseUrl,
+              actionId: legacyScriptId,
+              documentKey: DOC_KEY,
+              workspace: "default",
+              scriptContent: 'WriteLine("lost-ack-legacy-script");',
+              permissionMode: "WriteTransaction",
+              json: true,
+              stdin: false,
+            },
+            explicit: { workspace: true },
+            positionals: [],
+            commandPath: ["script", "execute"],
+          } as never);
+        process.stdout.write = origStdoutWrite;
+        process.exitCode = undefined;
+        const scriptRetryJson = JSON.parse(stdoutChunks.join("").trim()) as {
+          refusal?: { code?: string };
+        };
+        expect(scriptRetryJson.refusal?.code, `attempt ${attempt}: ${stdoutChunks.join("")}`).toBe(
+          "journal.discarded",
+        );
+        const sent = seenHeaders.slice(before).find((h) => h.resend);
+        expect(sent?.actionId, `attempt ${attempt} legacy x-pe-action-id`).toBe(legacyScriptId);
+        expect(sent?.resend).toBeTruthy();
+        expect(Date.parse(sent!.resend!)).toBeLessThanOrEqual(Date.parse(discardAtScript));
+      }
       expect(countCommands()).toBe(0);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
     } finally {
@@ -1506,7 +1564,7 @@ process.exit(1);
     }
   });
 
-  test("B1-02: journal-owned early recovery replays identical SDK-selected session mutation (NOT action.id-reused) and refuses invisible foreign caller without target or script lookup", async () => {
+  test("B1-02 (Falsifiers b & c): SDK-selected session replays after session disconnect/replace (conflicting selector refuses action.id-reused); invisible foreign caller refuses action.id-reused without leak; visible CLI human reusing Pea ID refuses context.foreign-caller", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const peaBearerA = "b1-02-pea-thread-a";
     const peaBearerB = "b1-02-pea-thread-b";
@@ -1552,9 +1610,14 @@ process.exit(1);
       exchange: defaultScriptExchange(dispatched),
     });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
+    const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
+    process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
+    const logs: string[] = [];
+    const origLog = console.log;
     try {
-      // 1. SDK-selected session mutation completes once, then identical same-caller replay
-      //    recovers the original receipt (0 extra dispatches, NOT action.id-reused!).
+      // 1. SDK-selected session mutation completes once, then we REPLACE the Revit session with a
+      //    different bridge session / SDK ID -> identical retry STILL replays original receipt
+      //    (0 extra dispatches, NOT action.id-reused!), while conflicting selector refuses action.id-reused!
       const sdkActionId = randomUUID();
       const sdkReqBody = JSON.stringify({
         id: sdkActionId,
@@ -1568,11 +1631,19 @@ process.exit(1);
         body: sdkReqBody,
       });
       expect(first.status, first.text).toBe(200);
-      const firstOutcome = JSON.parse(first.text) as CapabilityActOutcome;
-      expect(firstOutcome.kind, first.text).toBe("executed");
+      expect((JSON.parse(first.text) as CapabilityActOutcome).kind).toBe("executed");
       expect(
         dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
       ).toHaveLength(1);
+
+      // Disconnect/replace Revit session so live roster resolution for SDK_SESSION_ID would fail!
+      await host.setSessions([
+        {
+          ...makeSessionRef(),
+          sessionId: "revit-b1-replaced-session",
+          sdkSessionId: "sdk-b1-replaced",
+        },
+      ]);
 
       const replay = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
@@ -1585,15 +1656,44 @@ process.exit(1);
       if (replayOutcome.kind === "executed" && replayOutcome.result.kind === "receipt") {
         expect(replayOutcome.result.receipt.id).toBe(sdkActionId);
         expect(replayOutcome.result.receipt.state).toBe("succeeded");
+        expect(replayOutcome.result.receipt.target).toEqual({
+          kind: "session",
+          session: SESSION_ID,
+        });
       }
       expect(
         dispatched.filter((d) => d.key === "revit.apply.parameters-service-cache.refresh"),
       ).toHaveLength(1);
 
+      // Conflicting SDK selector on the same actionId -> immediate action.id-reused!
+      const conflictSel = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify({
+          id: sdkActionId,
+          key: "op:revit.apply.parameters-service-cache.refresh",
+          target: { kind: "sdk-session", selection: { id: "sdk-other" } },
+          input: {},
+        }),
+      });
+      expect(conflictSel.status, conflictSel.text).toBe(200);
+      const conflictOutcome = JSON.parse(conflictSel.text) as CapabilityActOutcome;
+      expect(conflictOutcome.kind).toBe("refused");
+      if (conflictOutcome.kind === "refused") expect(conflictOutcome.code).toBe("action.id-reused");
+
+      // Restore original session and re-emit open document snapshot for step 2.
+      await host.setSessions([makeSessionRef()]);
+      await host.reopenDocument("open-b1-02-restored", 2);
+
       // 2. Invisible foreign caller: Pea Thread A runs a named script:@... action; then we CLOSE
-      //    the document AND DELETE the Pod script file on disk; Pea Thread B (invisible in
-      //    journal.read!) retries that actionId -> MUST immediately refuse context.foreign-caller
-      //    (NOT target.closed and NOT capability.unavailable!).
+      //    the document AND DELETE the Pod script file on disk:
+      //    (i) Pea Thread B (invisible to Thread A) retries -> MUST refuse `action.id-reused`
+      //        (no receipt leak, no `context.foreign-caller` oracle, no target/script lookup!).
+      //    (ii) Local/CLI human (who CAN view via GET /actions?id=) reusing Pea's actionId via
+      //         BOTH `POST /pe/do` AND `pea host call --action-id` -> MUST refuse `context.foreign-caller`
+      //         (NEVER returning Pea's receipt as a Do replay!).
+      //    (iii) Same caller (Pea Thread A) retrying after Pod source deleted on disk -> STILL replays
+      //          settled receipt via `doIntentSha` BEFORE `ports.script`!
       const foreignActionId = randomUUID();
       const mcpA = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerA}` });
       const runA = await mcpA.callTool("pe_do", {
@@ -1604,10 +1704,11 @@ process.exit(1);
       });
       expect(runA.isError, runA.text).toBe(false);
 
-      // Close ALL open documents and delete the script file on disk!
+      // Close ALL open documents and DELETE the Pod script file on disk!
       await host.closeDocuments();
       rmSync(scriptPath);
 
+      // (i) Invisible foreign caller -> action.id-reused (no existence leak!)
       const mcpB = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearerB}` });
       const retryB = await mcpB.callTool("pe_do", {
         actionId: foreignActionId,
@@ -1617,8 +1718,57 @@ process.exit(1);
       });
       expect(retryB.isError, retryB.text).toBe(true);
       const refusalB = (retryB.parsed as { refusal?: { code?: string } }).refusal;
-      expect(refusalB?.code, retryB.text).toBe("context.foreign-caller");
+      expect(refusalB?.code, retryB.text).toBe("action.id-reused");
+
+      // (ii) Visible CLI human via BOTH raw POST /pe/do and `pea host call` -> context.foreign-caller!
+      const humanDirect = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify({
+          id: foreignActionId,
+          key: "script:@b1-02-foreign-pod/src/Run.cs",
+          target: { kind: "document", key: DOC_KEY },
+          mode: "full",
+        }),
+      });
+      expect(humanDirect.status).toBe(200);
+      const humanDirectOutcome = JSON.parse(humanDirect.text) as CapabilityActOutcome;
+      expect(humanDirectOutcome.kind).toBe("refused");
+      if (humanDirectOutcome.kind === "refused")
+        expect(humanDirectOutcome.code).toBe("context.foreign-caller");
+
+      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+      await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
+        values: {
+          host: host.baseUrl,
+          key: "script:@b1-02-foreign-pod/src/Run.cs",
+          mode: "full",
+          actionId: foreignActionId,
+          documentKey: DOC_KEY,
+        },
+        explicit: {},
+        positionals: [],
+        commandPath: ["host", "call"],
+      } as never);
+      console.log = origLog;
+      const humanCliOutcome = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
+      expect(humanCliOutcome.kind, logs.at(-1)).toBe("refused");
+      if (humanCliOutcome.kind === "refused")
+        expect(humanCliOutcome.code).toBe("context.foreign-caller");
+
+      // (iii) Same caller (Pea Thread A) replays settled Pod script even after doc closed & Pod deleted!
+      const retryA = await mcpA.callTool("pe_do", {
+        actionId: foreignActionId,
+        key: "script:@b1-02-foreign-pod/src/Run.cs",
+        documentKey: DOC_KEY,
+        mode: "full",
+      });
+      expect(retryA.isError, retryA.text).toBe(false);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
     } finally {
+      console.log = origLog;
+      if (prevHostCtx === undefined) delete process.env[HOST_CONTEXT_VARIABLE];
+      else process.env[HOST_CONTEXT_VARIABLE] = prevHostCtx;
       retireContext(cliCtx);
       await host.close();
     }
@@ -1830,15 +1980,80 @@ process.exit(1);
       expect(dispatched.some((d) => d.key === "ducts.tables" && d.sessionId === SESSION_ID)).toBe(
         true,
       );
+
+      // 4. With 2 Revit sessions connected, a documentless Revit-strip Page with load.view.session
+      //    routes directly to that session (never failing session-ambiguous!), and a read-only
+      //    Page load can still run read queries while mutations refuse auth.read-only (P-107).
+      const sessionB = "revit-b1-session-b";
+      await host.setSessions([
+        makeSessionRef(),
+        { ...makeSessionRef(), sessionId: sessionB, sdkSessionId: "sdk-b1-session-b" },
+      ]);
+      const stripLoad = reveal(
+        mintPageLoad(
+          `page:@pages/${slug}`,
+          null,
+          Date.now(),
+          { id: "view-b1-04-strip", surface: "revit-strip", session: sessionB },
+          true,
+        ),
+      );
+      const stripReadRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
+        method: "POST",
+        headers: {
+          origin: "null",
+          "content-type": "application/json",
+          [PAGE_LOAD_HEADER]: stripLoad,
+        },
+        body: JSON.stringify({ key: "op:ducts.tables", input: {} }),
+      });
+      expect(stripReadRes.status, stripReadRes.text).toBe(200);
+      expect((JSON.parse(stripReadRes.text) as CapabilityActOutcome).kind).toBe("executed");
+      expect(dispatched.some((d) => d.key === "ducts.tables" && d.sessionId === sessionB)).toBe(
+        true,
+      );
+
+      // Read-only Page load trying a session mutation refuses auth.read-only!
+      const stripMutRes = await rawHttp(`${host.baseUrl}/pages/${slug}/act`, {
+        method: "POST",
+        headers: {
+          origin: "null",
+          "content-type": "application/json",
+          [PAGE_LOAD_HEADER]: stripLoad,
+        },
+        body: JSON.stringify({ key: "op:revit.apply.parameters-service-cache.refresh", input: {} }),
+      });
+      expect(stripMutRes.status, stripMutRes.text).toBe(200);
+      const stripMutOutcome = JSON.parse(stripMutRes.text) as CapabilityActOutcome;
+      expect(stripMutOutcome.kind, stripMutRes.text).toBe("refused");
+      if (stripMutOutcome.kind === "refused") expect(stripMutOutcome.code).toBe("auth.read-only");
     } finally {
       retireContext(cliCtx);
       await host.close();
     }
   });
 
-  test("B1-05: pea script execute AND pea host call recover explicit --action-id BEFORE reading local files and accept legacy non-UUID action IDs while refusing contradicting flags", async () => {
+  test("B1-05 (Falsifiers d & e): pending outbox tolerates deleted --file/omitted --stdin & refuses modified file; legacy non-UUID via x-pe-action-id & conflict 400; address-only reopen replay vs fresh stale-fence refusal", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
-    const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
+    let dropNextDoResponse = false;
+    const host = await bootHost({
+      exchange: (sessionId, req) => {
+        const reply = defaultScriptExchange(dispatched)(sessionId, req);
+        return reply;
+      },
+      onRequest: (req, res) => {
+        // Intercept HTTP response write AFTER the host executes & commits the row in pe.db!
+        if (dropNextDoResponse && req.method === "POST" && req.url?.startsWith("/pe/do")) {
+          const origEnd = res.end.bind(res);
+          res.end = ((..._args: unknown[]) => {
+            req.socket.destroy();
+            return res;
+          }) as typeof res.end;
+          void origEnd;
+        }
+        return false;
+      },
+    });
     const cliCtx = mintContext({ kind: "human", via: "cli" });
     const prevHostCtx = process.env[HOST_CONTEXT_VARIABLE];
     process.env[HOST_CONTEXT_VARIABLE] = reveal(cliCtx);
@@ -1847,89 +2062,56 @@ process.exit(1);
     const origLog = console.log;
     const origStdoutWrite = process.stdout.write.bind(process.stdout);
     try {
-      const cli = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
-      const realScriptFile = join(host.isolatedRoot, "RealScript.cs");
-      const realReqFile = join(host.isolatedRoot, "real-req.json");
-      writeFileSync(realScriptFile, 'WriteLine("legacy-script-ok");');
-      writeFileSync(
-        realReqFile,
-        JSON.stringify({
-          scriptContent: 'WriteLine("legacy-call-ok");',
-          permissionMode: "WriteTransaction",
-        }),
-      );
+      const outboxDir = join(stateTree(host.stateDir).state, host.serviceName, "do-outbox");
+      const hasOutboxFor = (id: string) =>
+        existsSync(outboxDir) &&
+        readdirSync(outboxDir).some(
+          (f) =>
+            (JSON.parse(readFileSync(join(outboxDir, f), "utf8")) as { actionId?: string })
+              .actionId === id,
+        );
 
-      // 1. Run pea script execute under a legacy non-UUID actionId with a real local file.
+      // 1. Legacy non-UUID `pea script execute --file <tmp>` where host commits row in pe.db
+      //    then drops the HTTP response (lost ack!). Outbox remains pending.
       const legacyScriptId = "legacy-script-act-1";
-      process.stdout.write = ((chunk: string | Uint8Array) => {
-        stdoutChunks.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write;
-      await cli.scriptCommand().subCommands.execute.run({
-        values: {
-          host: host.baseUrl,
-          actionId: legacyScriptId,
-          documentKey: DOC_KEY,
-          workspace: "default",
-          file: realScriptFile,
-          permissionMode: "WriteTransaction",
-          json: true,
-          stdin: false,
-        },
-        explicit: { workspace: true },
-        positionals: [],
-        commandPath: ["script", "execute"],
-      } as never);
-      process.stdout.write = origStdoutWrite;
-      const scriptRun1 = JSON.parse(stdoutChunks.join("").trim()) as {
-        status?: string;
-        output?: string;
-      };
-      expect(scriptRun1.status, stdoutChunks.join("")).toBe("Succeeded");
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
-
-      // Delete the local file AND retry pea script execute with a missing --file path ->
-      // MUST recover original receipt BEFORE reading --file (no ENOENT, 0 extra dispatches)!
-      rmSync(realScriptFile);
-      stdoutChunks.length = 0;
-      process.stdout.write = ((chunk: string | Uint8Array) => {
-        stdoutChunks.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write;
-      await cli.scriptCommand().subCommands.execute.run({
-        values: {
-          host: host.baseUrl,
-          actionId: legacyScriptId,
-          documentKey: DOC_KEY,
-          workspace: "default",
-          file: join(host.isolatedRoot, "DOES-NOT-EXIST.cs"),
-          permissionMode: "WriteTransaction",
-          json: true,
-          stdin: false,
-        },
-        explicit: { workspace: true },
-        positionals: [],
-        commandPath: ["script", "execute"],
-      } as never);
-      process.stdout.write = origStdoutWrite;
-      const scriptRun2 = JSON.parse(stdoutChunks.join("").trim()) as {
-        status?: string;
-        output?: string;
-      };
-      expect(scriptRun2.status, stdoutChunks.join("")).toBe("Succeeded");
-      expect(scriptRun2.output).toBe(scriptRun1.output);
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
-
-      // Contradicting explicit flag (--permission-mode ReadOnly vs stored WriteTransaction) MUST refuse!
+      const tmpScriptFile = join(host.isolatedRoot, "Ephemeral.cs");
+      writeFileSync(tmpScriptFile, 'WriteLine("legacy-script-ok");');
+      dropNextDoResponse = true;
       await expect(
-        cli.scriptCommand().subCommands.execute.run({
+        new PeaCliCommands({ hostBaseUrl: host.baseUrl, timeoutMs: 450 })
+          .scriptCommand()
+          .subCommands.execute.run({
+            values: {
+              host: host.baseUrl,
+              actionId: legacyScriptId,
+              documentKey: DOC_KEY,
+              workspace: "default",
+              file: tmpScriptFile,
+              permissionMode: "WriteTransaction",
+              json: false,
+              stdin: false,
+            },
+            explicit: { workspace: true },
+            positionals: [],
+            commandPath: ["script", "execute"],
+          } as never),
+      ).rejects.toThrow();
+      dropNextDoResponse = false;
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+      expect(hasOutboxFor(legacyScriptId)).toBe(true);
+
+      // While outbox is active: modifying <tmpScriptFile> MUST refuse BEFORE sending HTTP & keep outbox!
+      const beforeModifiedHttp = dispatched.length;
+      writeFileSync(tmpScriptFile, 'WriteLine("TAMPERED");');
+      await expect(
+        new PeaCliCommands({ hostBaseUrl: host.baseUrl }).scriptCommand().subCommands.execute.run({
           values: {
             host: host.baseUrl,
             actionId: legacyScriptId,
             documentKey: DOC_KEY,
             workspace: "default",
-            file: join(host.isolatedRoot, "DOES-NOT-EXIST.cs"),
-            permissionMode: "ReadOnly",
+            file: tmpScriptFile,
+            permissionMode: "WriteTransaction",
             json: false,
             stdin: false,
           },
@@ -1937,18 +2119,60 @@ process.exit(1);
           positionals: [],
           commandPath: ["script", "execute"],
         } as never),
-      ).rejects.toThrow(/different intent or target/i);
+      ).rejects.toThrow(/unacknowledged immutable request/i);
+      expect(dispatched.length).toBe(beforeModifiedHttp);
+      expect(hasOutboxFor(legacyScriptId)).toBe(true);
 
-      // 2. Run pea host call under a legacy non-UUID actionId with a real --request-file.
+      // Delete <tmpScriptFile> AND reopen document under new fence F2!
+      // Retry with missing --file (and no --stdin) MUST recover settled receipt via active outbox
+      // with 0 extra dispatches AND clean up outbox on terminal settlement!
+      rmSync(tmpScriptFile);
+      const oldFence = host.currentFence();
+      await host.reopenDocument("open-b1-05-reopened", 2);
+      stdoutChunks.length = 0;
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      await new PeaCliCommands({ hostBaseUrl: host.baseUrl })
+        .scriptCommand()
+        .subCommands.execute.run({
+          values: {
+            host: host.baseUrl,
+            actionId: legacyScriptId,
+            documentKey: DOC_KEY,
+            workspace: "default",
+            file: tmpScriptFile,
+            permissionMode: "WriteTransaction",
+            json: true,
+            stdin: false,
+          },
+          explicit: { workspace: true },
+          positionals: [],
+          commandPath: ["script", "execute"],
+        } as never);
+      process.stdout.write = origStdoutWrite;
+      const recoveredScript = JSON.parse(stdoutChunks.join("").trim()) as {
+        status?: string;
+        output?: string;
+      };
+      expect(recoveredScript.status, stdoutChunks.join("")).toBe("Succeeded");
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
+      expect(hasOutboxFor(legacyScriptId)).toBe(false);
+
+      // 2. Legacy non-UUID `pea host call` via x-pe-action-id + conflicting body.id/header 400!
       const legacyCallId = "legacy-call-act-1";
       console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
-      await cli.hostCommand().subCommands.call.run({
+      await new PeaCliCommands({ hostBaseUrl: host.baseUrl }).hostCommand().subCommands.call.run({
         values: {
           host: host.baseUrl,
           key: "scripting.execute",
           actionId: legacyCallId,
           documentKey: DOC_KEY,
-          requestFile: realReqFile,
+          request: JSON.stringify({
+            scriptContent: 'WriteLine("legacy-call-ok");',
+            permissionMode: "WriteTransaction",
+          }),
         },
         explicit: {},
         positionals: [],
@@ -1957,31 +2181,41 @@ process.exit(1);
       console.log = origLog;
       const callRun1 = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
       expect(callRun1.kind, logs.at(-1)).toBe("executed");
+      if (callRun1.kind === "executed" && callRun1.result.kind === "receipt") {
+        expect(callRun1.result.receipt.id).toBe(legacyCallId);
+      }
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
 
-      // Delete the request file AND retry pea host call with missing --request-file ->
-      // MUST recover original receipt BEFORE reading --request-file (no ENOENT, 0 extra dispatches)!
-      rmSync(realReqFile);
-      console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
-      await cli.hostCommand().subCommands.call.run({
-        values: {
-          host: host.baseUrl,
-          key: "scripting.execute",
-          actionId: legacyCallId,
-          documentKey: DOC_KEY,
-          requestFile: join(host.isolatedRoot, "DOES-NOT-EXIST.json"),
+      // Conflicting body.id + x-pe-action-id MUST refuse HTTP 400!
+      const conflictHeader = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+          "x-pe-action-id": "different-legacy-id",
         },
-        explicit: {},
-        positionals: [],
-        commandPath: ["host", "call"],
-      } as never);
-      console.log = origLog;
-      const callRun2 = JSON.parse(logs.at(-1) ?? "{}") as CapabilityActOutcome;
-      expect(callRun2.kind, logs.at(-1)).toBe("executed");
-      if (callRun2.kind === "executed" && callRun2.result.kind === "receipt") {
-        expect(callRun2.result.receipt.id).toBe(legacyCallId);
-        expect(callRun2.result.receipt.state).toBe("succeeded");
-      }
+        body: JSON.stringify({
+          id: randomUUID(),
+          key: "op:host.status",
+          input: {},
+        }),
+      });
+      expect(conflictHeader.status, conflictHeader.text).toBe(400);
+
+      // 3. Fresh dispatch with stale pinned fence (oldFence) MUST refuse without dispatching!
+      const staleFresh = await rawHttp(`${host.baseUrl}/pe/do`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(cliCtx) },
+        body: JSON.stringify({
+          id: randomUUID(),
+          key: "op:scripting.execute",
+          target: { kind: "document", key: DOC_KEY, fence: oldFence },
+          input: { scriptContent: 'WriteLine("stale");', permissionMode: "WriteTransaction" },
+        }),
+      });
+      expect(staleFresh.status, staleFresh.text).toBe(200);
+      const staleFreshOutcome = JSON.parse(staleFresh.text) as CapabilityActOutcome;
+      expect(staleFreshOutcome.kind, staleFresh.text).toBe("refused");
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(2);
     } finally {
       console.log = origLog;

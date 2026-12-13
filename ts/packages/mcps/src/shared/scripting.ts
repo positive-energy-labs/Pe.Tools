@@ -2,80 +2,37 @@ import { readFile } from "node:fs/promises";
 import z from "zod";
 import {
   ADMISSION_RESEND_HEADER,
-  actionAdmissionSchema,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
   capabilityActRequestSchema,
   documentKeySchema,
-  type ActionReceipt,
   type CapabilityActOutcome,
+  type CapabilityActRequest,
   type ExecutionTarget,
 } from "@pe/host-contracts/agent";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import type { HostOpResponse, HostSessionScope } from "@pe/host-contracts/operation-types";
 import { readPeError } from "@pe/host-contracts/pe-api";
-import {
-  ActionResultError,
-  actionResult,
-  readAction,
-  submitAction,
-  waitForAction,
-} from "@pe/product-catalog/client/actions";
+import { ActionResultError, actionResult } from "@pe/product-catalog/client/actions";
 import { firstNonBlank } from "@pe/product-catalog/client/cli-values";
-import { retainedScriptIntent } from "@pe/product-catalog/client/script-intent";
 import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
-import { contextFetch as fetch, readOutbox, writeOutbox } from "@pe/runtime/context";
+import {
+  contextFetch as fetch,
+  readDoOutbox,
+  writeDoOutbox,
+  type CliDoOutboxRecord,
+} from "@pe/runtime/context";
 
-// Defaults live in the C# request DTO (ExecuteRevitScriptRequest) — this layer passes values
-// through untouched so there is exactly one source of truth for scripting semantics.
 export const scriptExecuteInputSchema = z.object({
-  scriptContent: z
-    .string()
-    .optional()
-    .describe(
-      'Trusted in-process C# snippet. Prefer Execute-body statements such as WriteLine("..."); optional leading using directives are allowed. A full public sealed class deriving PeScriptContainer with public override void Execute() is also allowed. Mutually exclusive with sourcePath.',
-    ),
-  sourcePath: z
-    .string()
-    .optional()
-    .describe(
-      "Workspace-relative .cs path of a pod entrypoint declared in pod.json, for example src/SampleScript.cs. Mutually exclusive with scriptContent.",
-    ),
-  workspaceKey: z
-    .string()
-    .optional()
-    .describe("Pe scripting workspace (pod) key. Defaults to the runtime workspace."),
-  sourceName: z
-    .string()
-    .optional()
-    .describe("Synthetic source filename used for inline trace files and compile diagnostics."),
-  permissionMode: z
-    .enum(["ReadOnly", "WriteTransaction", "NoTransaction"])
-    .optional()
-    .describe(
-      "Host default is ReadOnly: changes are discarded. Use WriteTransaction for document edits. Use NoTransaction only for APIs such as Document.SaveAs that reject an open transaction; it has no rollback guard.",
-    ),
-  timeoutSeconds: z
-    .number()
-    .int()
-    .min(1)
-    .max(3600)
-    .optional()
-    .describe(
-      "Cooperative execution timeout (host default 600s). Scripts must check ct / ThrowIfCancelled() to be interruptible.",
-    ),
+  scriptContent: z.string().optional(),
+  sourcePath: z.string().optional(),
+  workspaceKey: z.string().optional(),
+  sourceName: z.string().optional(),
+  permissionMode: z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]).optional(),
+  timeoutSeconds: z.number().int().min(1).max(3600).optional(),
 });
-
-export const scriptBootstrapInputSchema = z.object({
-  workspaceKey: z
-    .string()
-    .optional()
-    .describe("Pe scripting workspace (pod) key. Defaults to the runtime workspace."),
-});
-
-const opCancelInputSchema = z.object({
-  requestId: z.string().describe("The requestId the in-flight operation was sent under."),
-});
+export const scriptBootstrapInputSchema = z.object({ workspaceKey: z.string().optional() });
+const opCancelInputSchema = z.object({ requestId: z.string() });
 
 export type ScriptRuntimeContext = HostSessionScope & {
   hostBaseUrl: string;
@@ -84,71 +41,29 @@ export type ScriptRuntimeContext = HostSessionScope & {
   timeoutSeconds?: number;
   timeoutMs?: number;
 };
-
 export type ScriptExecuteInput = z.input<typeof scriptExecuteInputSchema>;
 export type ScriptBootstrapInput = z.input<typeof scriptBootstrapInputSchema>;
 export type OpCancelInput = z.input<typeof opCancelInputSchema>;
 
-const UNCERTAIN = new Set([
+const KEEP_OUTBOX_REFUSALS = new Set([
   "capability.pending",
   "capability.post-unconfirmed",
   "journal.discarded",
-  "journal.future-send",
+  "journal.storage",
+  "host.inproc-unavailable",
 ]);
-const slotOf = (base: string, id: string) => `pe-cli-do:${base}:${id}`;
+const TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled", "incomplete"]);
+const ACTION_ID_HEADER = "x-pe-action-id";
 const isUuid = (id: string) => z.uuid().safeParse(id).success;
-const clearBox = (slot?: string, id?: string) => {
-  if (slot && id && readOutbox(slot)?.id === id) writeOutbox(slot);
-};
-function assertIntent(
-  id: string,
-  stored: Pick<ActionReceipt, "key" | "target" | "input">,
-  key: string,
-  target: ExecutionTarget | undefined,
-  partial?: Record<string, unknown>,
-  full = false,
-) {
-  const b = stored.target.kind === "unavailable-original" ? stored.target.original : stored.target;
-  const okTarget =
-    !target ||
-    (target.kind === "document"
-      ? b.kind === "document" &&
-        b.key === target.key &&
-        (!target.session || b.session === target.session)
-      : canonicalRouteInput(target) === canonicalRouteInput(b));
-  const s = key.startsWith("script:")
-    ? retainedScriptIntent(key, partial ?? {}, stored.input)
-    : undefined;
-  const want = s ? s.input : partial;
-  const okKey =
-    (!key.startsWith("script:") || Boolean(s)) &&
-    (stored.key === (s ? s.key : key.replace(/^op:/, "")) || stored.key === key);
-  const okInput =
-    !want ||
-    (full
-      ? canonicalRouteInput(stored.input) === canonicalRouteInput(want)
-      : key.startsWith("script:") ||
-        Object.entries(want).every(
-          ([k, v]) => canonicalRouteInput(stored.input[k]) === canonicalRouteInput(v),
-        ));
-  if (!okTarget || !okKey || !okInput)
-    throw Error(`Action '${id}' already holds a different intent or target`);
-}
-const toOutcome = (id: string, row: ActionReceipt | { state: "detached" }): CapabilityActOutcome =>
-  row.state === "detached"
-    ? {
-        kind: "refused",
-        refused: true,
-        code: "capability.pending",
-        reason: `Action '${id}' is still running.`,
-        actionId: id,
-      }
-    : { kind: "executed", result: { kind: "receipt", receipt: row } };
 
 /** Mint a Place opening identity from `/pe/places` for capabilities that open a tool or Page. */
-export const readPlaceOpening = async (hostBaseUrl: string, requestId: string) => {
+export const readPlaceOpening = async (hostBaseUrl: string, requestId?: string) => {
   const { hostStart, ticket } = await createPeClient(hostBaseUrl, fetch).call("places.get", {});
-  return { requestId, hostStart, ticket };
+  return {
+    requestId: (requestId && z.uuid().safeParse(requestId).data) ?? crypto.randomUUID(),
+    hostStart,
+    ticket,
+  };
 };
 
 /** Unwrap a Host Do outcome into its result value or throw the typed refusal / detached error. */
@@ -169,146 +84,152 @@ export function unwrapDoOutcome(key: string, outcome: CapabilityActOutcome): unk
     : actionResult(outcome.result.receipt);
 }
 
-/** Caller-authorized pre-read recovery by original action ID (UUID or legacy non-UUID). */
-export async function recoverCliDo(o: {
-  hostBaseUrl: string;
-  id: string;
+/** Compare an explicit CLI target against a pending outbox target (bare doc keys ignore fence). */
+export const samePendingTarget = (
+  want: ExecutionTarget | undefined,
+  stored: ExecutionTarget | undefined,
+): boolean => {
+  if (!want) return true;
+  if (!stored) return false;
+  if (want.kind === "document" && stored.kind === "document")
+    return want.key === stored.key && (!want.session || want.session === stored.session);
+  return canonicalRouteInput(want) === canonicalRouteInput(stored);
+};
+
+export type HostDoWireBody = {
+  id?: string;
   key: string;
   target?: ExecutionTarget;
-  partialInput?: Record<string, unknown>;
-  fullInput?: boolean;
-  timeoutMs?: number;
-}): Promise<CapabilityActOutcome | undefined> {
-  const slot = slotOf(o.hostBaseUrl, o.id);
-  const pending = readOutbox(slot);
-  const row = await readAction(o.id, o.hostBaseUrl);
-  if (row) {
-    assertIntent(o.id, row, o.key, o.target, o.partialInput, o.fullInput);
-    const settled =
-      row.state === "running"
-        ? await waitForAction(o.id, o.hostBaseUrl, o.timeoutMs ?? 30_000)
-        : row;
-    if (settled.state !== "detached") clearBox(slot, o.id);
-    return toOutcome(o.id, settled);
-  }
-  if (!pending?.admission) return undefined;
-  assertIntent(o.id, pending.admission, o.key, o.target, o.partialInput, o.fullInput);
-  return callHostDoRaw(
-    o.hostBaseUrl,
-    { id: o.id, key: o.key, target: pending.admission.target, input: pending.admission.input },
-    o.timeoutMs,
-  );
+  input?: Record<string, unknown>;
+  mode?: "safe" | "full";
+  surface?: CapabilityActRequest["surface"];
+  opening?: z.input<typeof capabilityActRequestSchema>["opening"];
+};
+
+function prepareDoWire(body: HostDoWireBody) {
+  const { id, ...rest } = body;
+  const input = rest.input
+    ? (JSON.parse(JSON.stringify(rest.input)) as Record<string, unknown>)
+    : undefined;
+  return {
+    id,
+    request: capabilityActRequestSchema.parse({
+      ...rest,
+      ...(input !== undefined && { input }),
+      ...(id && isUuid(id) && { id }),
+    }),
+  };
 }
 
-/** Send one Host Do request with caller-bound durable outbox custody and first-send resend header. */
+async function postDo(
+  hostBaseUrl: string,
+  request: CapabilityActRequest,
+  timeoutMs: number,
+  headers?: Record<string, string>,
+) {
+  const res = await createPeClient(hostBaseUrl, fetch).response(
+    "capabilities.act",
+    { body: request },
+    {
+      signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+      ...(headers && Object.keys(headers).length ? { headers } : {}),
+    },
+  );
+  if (!res.ok) {
+    const f = await readPeError(res);
+    const d = f.details as { refusal?: unknown } | undefined;
+    return {
+      ok: false as const,
+      status: res.status,
+      error: Object.assign(Error(f.message), d?.refusal ? { refusal: d.refusal } : {}),
+    };
+  }
+  return { ok: true as const, outcome: capabilityActOutcomeSchema.parse(await res.json()) };
+}
+
+/** Send one Host Do request directly (UUID in `body.id`, legacy non-UUID in `x-pe-action-id`). */
 export async function callHostDoRaw(
   hostBaseUrl: string,
-  body: {
-    id?: string;
-    key: string;
-    target?: ExecutionTarget;
-    input?: Record<string, unknown>;
-    mode?: "safe" | "full";
-    opening?: z.input<typeof capabilityActRequestSchema>["opening"];
-  },
+  body: HostDoWireBody,
   timeoutMs = 30_000,
 ): Promise<CapabilityActOutcome> {
-  const { id } = body;
-  const opKey = body.key.replace(/^op:/, "");
-  const input = body.input
-    ? (JSON.parse(JSON.stringify(body.input)) as Record<string, unknown>)
-    : {};
-  const slot = id ? slotOf(hostBaseUrl, id) : undefined;
-  if (id && !isUuid(id)) {
-    let target: ExecutionTarget = body.target ?? { kind: "host" };
-    if (target.kind === "document" && !("fence" in target && target.fence)) {
-      const { key, session } = target;
-      const { sessions } = await new HostRpcCaller({ hostBaseUrl }).call("bridge.sessions.list");
-      const m = sessions.flatMap((s) =>
-        (s.openDocuments ?? []).flatMap((d) =>
-          d.key === key && (!session || s.sessionId === session) && d.fence
-            ? [{ kind: "document" as const, key, session: s.sessionId, fence: d.fence }]
-            : [],
-        ),
-      );
-      if (m.length !== 1) throw Error(`Document '${key}' is not open.`);
-      target = m[0]!;
-    }
-    return toOutcome(
-      id,
-      await submitAction(
-        actionAdmissionSchema.parse({ id, key: opKey, target, input }),
-        hostBaseUrl,
-        timeoutMs,
-        slot,
-      ),
-    );
-  }
-  const pending = slot ? readOutbox(slot) : undefined;
-  if (pending?.admission && id)
-    assertIntent(id, pending.admission, body.key, body.target, input, true);
-  const sentAt = pending?.sentAt ?? new Date().toISOString();
-  let resent = Boolean(pending?.admission);
-  if (slot && id && !resent)
-    writeOutbox(slot, {
-      id,
-      sentAt,
-      admission: actionAdmissionSchema.parse({
-        id,
-        key: body.key,
-        target: body.target ?? { kind: "host" },
-        input,
-      }),
-    });
-  const parsed = capabilityActRequestSchema.parse({ ...body, ...(body.input && { input }) });
-  const deadline = Date.now() + timeoutMs;
-  for (; ; resent = true) {
-    let res: Response;
+  const { id, request } = prepareDoWire(body);
+  const res = await postDo(
+    hostBaseUrl,
+    request,
+    timeoutMs,
+    id && !isUuid(id) ? { [ACTION_ID_HEADER]: id } : undefined,
+  );
+  if (!res.ok) throw res.error;
+  return res.outcome;
+}
+
+/**
+ * Shared out-of-process CLI Do runner with caller-bound durable `do-outbox` custody.
+ * Persists full typed Do intent + `firstSentAt` before first send, sends `ADMISSION_RESEND_HEADER`
+ * on retries across restarts, and clears the outbox only on definitive settlement or clean
+ * first-send pre-dispatch refusal.
+ */
+export async function cliDo(o: {
+  hostBaseUrl: string;
+  actionId?: string;
+  timeoutMs?: number;
+  resolve: (pending: CliDoOutboxRecord["request"] | undefined) => Promise<HostDoWireBody>;
+}): Promise<CapabilityActOutcome> {
+  const pending = o.actionId ? readDoOutbox(o.hostBaseUrl, o.actionId) : undefined;
+  const resolved = await o.resolve(pending?.request);
+  const actionId = o.actionId ?? resolved.id ?? crypto.randomUUID();
+  const { request: parsedNoId } = prepareDoWire({ ...resolved, id: undefined });
+  const firstSentAt = pending?.firstSentAt ?? new Date().toISOString();
+  let wasResend = Boolean(pending);
+  if (!pending)
+    writeDoOutbox(o.hostBaseUrl, actionId, { actionId, firstSentAt, request: parsedNoId });
+  const wireBody = isUuid(actionId)
+    ? capabilityActRequestSchema.parse({ ...parsedNoId, id: actionId })
+    : parsedNoId;
+  const deadline = Date.now() + (o.timeoutMs ?? 30_000);
+  for (; ; wasResend = true) {
+    let res: Awaited<ReturnType<typeof postDo>>;
     try {
-      res = await createPeClient(hostBaseUrl, fetch).response(
-        "capabilities.act",
-        { body: parsed },
-        {
-          signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-          ...(resent && { headers: { [ADMISSION_RESEND_HEADER]: sentAt } }),
-        },
-      );
-    } catch (error) {
-      if (Date.now() < deadline && id) {
+      res = await postDo(o.hostBaseUrl, wireBody, deadline - Date.now(), {
+        ...(!isUuid(actionId) && { [ACTION_ID_HEADER]: actionId }),
+        ...(wasResend && { [ADMISSION_RESEND_HEADER]: firstSentAt }),
+      });
+    } catch {
+      if (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 250));
         continue;
       }
-      if (id)
-        throw new ActionResultError({ state: "detached", id, key: opKey, acceptance: "unknown" });
-      throw error;
+      throw new ActionResultError({
+        state: "detached",
+        id: actionId,
+        key: parsedNoId.key.replace(/^op:/, ""),
+        acceptance: "unknown",
+      });
     }
     if (!res.ok) {
-      const f = await readPeError(res);
-      const d = f.details as { refusal?: unknown; notDispatched?: unknown } | undefined;
-      if (d?.notDispatched === true) clearBox(slot, id);
-      throw Object.assign(Error(f.message), d?.refusal ? { refusal: d.refusal } : {});
+      if (!wasResend && res.status >= 400 && res.status < 500)
+        writeDoOutbox(o.hostBaseUrl, actionId);
+      throw res.error;
     }
-    const out = capabilityActOutcomeSchema.parse(await res.json());
-    if (
-      out.kind === "refused"
-        ? !UNCERTAIN.has(out.code)
-        : out.kind !== "executed" ||
-          out.result.kind === "immediate" ||
-          out.result.receipt.state !== "running"
-    )
-      clearBox(slot, id);
+    const { outcome: out } = res;
+    const settled =
+      out.kind === "opened" ||
+      out.kind === "posted" ||
+      (out.kind === "executed" &&
+        (out.result.kind === "immediate" || TERMINAL_STATES.has(out.result.receipt.state)));
+    if (settled || (!wasResend && out.kind === "refused" && !KEEP_OUTBOX_REFUSALS.has(out.code)))
+      writeDoOutbox(o.hostBaseUrl, actionId);
     return out;
   }
 }
 
-/** Send one Host Do request with durable outbox custody and unwrap the execution result. */
-export async function callHostDo(
+/** Send one Host Do request directly and unwrap its execution result. */
+export const callHostDo = async (
   hostBaseUrl: string,
-  body: Parameters<typeof callHostDoRaw>[1],
+  body: HostDoWireBody,
   timeoutMs = 30_000,
-): Promise<unknown> {
-  return unwrapDoOutcome(body.key, await callHostDoRaw(hostBaseUrl, body, timeoutMs));
-}
+): Promise<unknown> => unwrapDoOutcome(body.key, await callHostDoRaw(hostBaseUrl, body, timeoutMs));
 
 /** Convert a flat session/document scope into a typed Host Do target. */
 export const doTarget = (scope: HostSessionScope): ExecutionTarget | undefined =>
@@ -332,44 +253,59 @@ export class ScriptingTools {
     key: K,
     input: Record<string, unknown> = {},
   ): Promise<ScriptingResponses[K]> {
-    const id = this.context.actionId ?? (key === "op.cancel" ? undefined : crypto.randomUUID());
     const target = doTarget(this.context);
-    return callHostDo(
-      this.context.hostBaseUrl,
-      { key: `op:${key}`, input, ...(id && { id }), ...(target && { target }) },
-      this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds),
-    ) as Promise<ScriptingResponses[K]>;
+    const timeoutMs = this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds);
+    if (key === "op.cancel")
+      return callHostDo(
+        this.context.hostBaseUrl,
+        { key: `op:${key}`, input, ...(target && { target }) },
+        timeoutMs,
+      ) as Promise<ScriptingResponses[K]>;
+    return cliDo({
+      hostBaseUrl: this.context.hostBaseUrl,
+      actionId: this.context.actionId,
+      timeoutMs,
+      resolve: async (pending) => {
+        const wantKey = `op:${key}`;
+        if (pending) {
+          if (
+            pending.key !== wantKey ||
+            !samePendingTarget(target, pending.target) ||
+            canonicalRouteInput(pending.input ?? {}) !== canonicalRouteInput(input)
+          )
+            throw Error(
+              `Action '${this.context.actionId}' has an unacknowledged immutable request`,
+            );
+          return pending;
+        }
+        return { key: wantKey, input, ...(target && { target }) };
+      },
+    }).then((out) => unwrapDoOutcome(`op:${key}`, out)) as Promise<ScriptingResponses[K]>;
   }
 
   execute(input: ScriptExecuteInput) {
     if (input.scriptContent != null && input.sourcePath != null)
-      throw new Error(
-        "Provide either scriptContent (inline C#) or sourcePath (a pod entrypoint under src/), not both.",
-      );
+      throw new Error("Provide either scriptContent (inline C#) or sourcePath, not both.");
     const body: Record<string, unknown> = {
       workspaceKey: input.workspaceKey ?? this.context.workspaceKey,
     };
     for (const [k, v] of Object.entries(input)) if (v != null && k !== "workspaceKey") body[k] = v;
     return this.act("scripting.execute", body);
   }
-
   cancel(input: OpCancelInput) {
     return this.act("op.cancel", { requestId: input.requestId });
   }
-
   bootstrap(input: ScriptBootstrapInput) {
     return this.act("scripting.workspace.bootstrap", {
       workspaceKey: input.workspaceKey ?? this.context.workspaceKey,
     });
   }
-
   listPods() {
     return new HostRpcCaller({
       ...this.context,
       timeoutMs: this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds),
     }).call("pod.list");
   }
-
   static fromContext(context: ScriptRuntimeContext): ScriptingTools {
     return new ScriptingTools({
       ...context,
@@ -419,7 +355,7 @@ export function parseCliPermissionMode(
   );
 }
 
-async function readCliStdin(): Promise<string> {
+export async function readCliStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks).toString("utf8");

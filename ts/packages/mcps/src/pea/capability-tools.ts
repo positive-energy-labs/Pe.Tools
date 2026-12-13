@@ -9,10 +9,7 @@ import {
   sdkSessionSelectionSchema,
   type JsonValue,
   actionControls,
-  familyReads,
-  instancesReading,
   machineAttachments,
-  scheduleReads,
   familiesRouteState,
   routeAddress,
   routeFacingSchema,
@@ -21,7 +18,6 @@ import {
   familyCatalogRequest,
   refusalSchema,
   workKey,
-  workKeySchema,
   readWorks,
   statelessReadResponse,
   workHandleSchema,
@@ -29,8 +25,6 @@ import {
   WORK_TIMELINE_READ,
   type ActionReceipt,
   type CapabilityActOutcome,
-  type FamilyReadKey,
-  type ScheduleReadKey,
   capabilityCatalogSchema,
   capabilityOpensPlace,
   doCapabilityKindOf,
@@ -53,9 +47,7 @@ import {
   fileAddressSchema,
   workQuery,
 } from "@pe/host-contracts/agent";
-import { controlAction, receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
-import { readFamilyCapture } from "@pe/product-catalog/client/family-reads";
-import { readScheduleCapture } from "@pe/product-catalog/client/schedule-reads";
+import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
 import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
 import { callHostDoRaw, readPlaceOpening } from "../shared/scripting.ts";
 import z from "zod";
@@ -71,6 +63,7 @@ const requireDocumentKey = (needs: string, key: string | undefined) => {
 };
 
 async function openToolPlace(
+  hostBaseUrl: string,
   client: ReturnType<typeof createPeClient>,
   thread: string,
   route: string,
@@ -80,11 +73,9 @@ async function openToolPlace(
 ): Promise<
   { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
-  const { hostStart, ticket } = await client.call("places.get", {});
+  const opening = await readPlaceOpening(hostBaseUrl);
   const body = {
-    requestId: crypto.randomUUID(),
-    hostStart,
-    ticket,
+    ...opening,
     thread,
     ...(target && { target: target.key }),
     ...(subject && { subject }),
@@ -132,6 +123,19 @@ function routeWorkScope(
   };
 }
 
+const PE_FIND_KEYS = [
+  "key",
+  "kind",
+  "title",
+  "description",
+  "needs",
+  "mutates",
+  "principal",
+  "input",
+  "package",
+  "projection",
+] as const;
+
 export const peFind = createTool({
   id: "pe_find",
   description:
@@ -174,16 +178,7 @@ export const peFind = createTool({
       sources: catalog.sources,
       diagnostics: catalog.diagnostics,
       matches: rows.map((r) => ({
-        key: r.key,
-        kind: r.kind,
-        title: r.title,
-        description: r.description,
-        needs: r.needs,
-        mutates: r.mutates,
-        principal: r.principal,
-        input: r.input,
-        package: r.package,
-        projection: r.projection,
+        ...Object.fromEntries(PE_FIND_KEYS.map((k) => [k, r[k]])),
         ...(r.kind === "document" && { observedAt: documentsObservedAt }),
       })),
     };
@@ -306,15 +301,7 @@ export const peDo = createTool({
         return "Use pe_read for this key. Do runs operations, scripts, Pages, tools or Revit commands.";
       });
     try {
-      const seed = parsed.actionId ?? requestIdentity(context);
-      const principal = context.host.caller;
-      const ns = principal?.kind === "pea" ? principal.thread : (principal?.kind ?? "cli");
-      const hex = createHash("sha256")
-        .update(JSON.stringify([ns, seed]))
-        .digest("hex");
-      const id =
-        z.uuid().safeParse(seed).data ??
-        `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const id = parsed.actionId ?? derivedDoId(context);
       const opening = capabilityOpensPlace(key)
         ? await readPlaceOpening(context.host.baseUrl, id)
         : undefined;
@@ -324,11 +311,7 @@ export const peDo = createTool({
         mode: parsed.mode,
         id,
         opening,
-        target: documentKey
-          ? { kind: "document", key: documentKey, session }
-          : target && "kind" in target
-            ? target
-            : target && { kind: "sdk-session", selection: target },
+        target: toDoTarget(target, documentKey, session),
       });
       return formatDoOutcome(key, outcome);
     } catch (error) {
@@ -375,9 +358,6 @@ async function executeTool(
   const contribution = parseContributionKey(input.key);
   if (input.key.startsWith("op:")) {
     try {
-      const key = input.key.slice(3);
-      if (key === "family.temporary.acquire")
-        throw Error("family.temporary.acquire has no turn-owned release on the harness lane.");
       const scope = transportScope(input.target);
       const catalog = await readCatalog(host.baseUrl, scope);
       if ("isError" in catalog) return catalog;
@@ -385,84 +365,22 @@ async function executeTool(
       if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
       const refused = gate(row);
       if (refused) throw Error(refused);
+      if (row.needs === "nothing" && input.target !== undefined)
+        throw Error("This capability needs no Revit target.");
+      if (row.needs === "session" && input.target && "kind" in input.target)
+        throw Error("A session capability takes SDK id or pid");
+      requireDocumentKey(row.needs, documentTarget(input.target)?.key);
       const payload = (coerceJsonObject(input.input) ?? {}) as Record<string, unknown>;
-      if (key === "action.read") {
-        const receipt = await controlAction("action.read", payload, host.baseUrl);
-        return {
-          ok: true,
-          key: input.key,
-          kind: "op",
-          target: receiptTarget(receipt),
-          result: receiptForModel(receipt),
-        };
-      }
-      const readScope = readOperationScope(row.needs, input.target);
-      const docKey = documentKeySchema.safeParse(readScope.documentKey).data;
-      const target: ResolvedTarget = {
-        session: readScope.bridgeSessionId ?? null,
-        ...(docKey && { documentKey: docKey }),
-      };
-      if (Object.hasOwn(familyReads, key)) {
-        const { scope: rawScope, ...value } = payload;
-        return {
-          ok: true,
-          key: input.key,
-          kind: "op",
-          target,
-          result: await readFamilyCapture(
-            key as FamilyReadKey,
-            value,
-            workKeySchema.parse(rawScope),
-            docKey,
-            host.baseUrl,
-            readScope.bridgeSessionId,
-          ),
-        };
-      }
-      if (Object.hasOwn(scheduleReads, key))
-        return {
-          ok: true,
-          key: input.key,
-          kind: "op",
-          target,
-          result: await readScheduleCapture(
-            key as ScheduleReadKey,
-            payload,
-            docKey,
-            host.baseUrl,
-            readScope.bridgeSessionId,
-          ),
-        };
-      if (key === "instances.read") {
-        const entries = Object.entries(instancesReading.input.parse(payload)).flatMap(([k, v]) =>
-          v === undefined ? [] : [[k, typeof v === "object" ? JSON.stringify(v) : String(v)]],
-        );
-        const r = await fetch(
-          `${host.baseUrl}/instances/readings?${new URLSearchParams(entries)}`,
-          {
-            signal: AbortSignal.timeout(input.timeoutSeconds * 1000),
-          },
-        );
-        if (!r.ok) throw Error(await r.text());
-        return {
-          ok: true,
-          key: input.key,
-          kind: "op",
-          target: unresolvedTarget(),
-          result: await r.json(),
-        };
-      }
-      const call = await new HostRpcCaller({
-        hostBaseUrl: host.baseUrl,
-        ...readScope,
-        timeoutMs: input.timeoutSeconds * 1000,
-      }).callOperation(key, Object.keys(payload).length ? payload : undefined);
+      const outcome = await callHostDoRaw(
+        host.baseUrl,
+        { key: input.key, input: payload, target: toDoTarget(input.target) },
+        input.timeoutSeconds * 1000,
+      );
+      const doc = documentTarget(input.target);
       return {
-        ok: call.ok,
-        key: input.key,
         kind: "op",
-        target,
-        result: call.ok ? call.response : call,
+        target: { session: doc?.session ?? null, ...(doc && { documentKey: doc.key }) },
+        ...formatDoOutcome(input.key, outcome),
       };
     } catch (error) {
       return refuseError(input.key, error);
@@ -557,19 +475,14 @@ function formatDoOutcome(key: string, outcome: CapabilityActOutcome, rawScript =
   return {
     ok: receipt.state === "succeeded" || Object.hasOwn(actionControls, key.slice(3)),
     key,
-    target: receiptTarget(receipt),
+    target: {
+      session: receipt.target.kind === "session" ? receipt.target.session : null,
+      ...(receipt.target.kind === "document" ? { documentKey: receipt.target.key } : {}),
+    } satisfies ResolvedTarget,
     result:
       !rawScript && receipt.key === "scripting.execute" && receipt.state === "succeeded"
         ? scriptResultForModel(receipt)
         : receiptForModel(receipt),
-  };
-}
-
-/** A receipt names its document by the key it was admitted on; only a session act names a session. */
-function receiptTarget(row: ActionReceipt): ResolvedTarget {
-  return {
-    session: row.target.kind === "session" ? row.target.session : null,
-    ...(row.target.kind === "document" ? { documentKey: row.target.key } : {}),
   };
 }
 
@@ -691,6 +604,7 @@ async function dispatch(
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
             const answer = await openToolPlace(
+              host.baseUrl,
               client,
               viewThread,
               route,
@@ -807,9 +721,12 @@ async function dispatch(
             (c) => c.key === "op:revit.catalog.loaded-families",
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
+          const doc = documentTarget(input.target);
+          if (!doc) throw Error("Target choose: missing. Pass documentKey from pe_find.");
           const res = (await new HostRpcCaller({
             hostBaseUrl: host.baseUrl,
-            ...readOperationScope(catalogRow.needs, input.target),
+            documentKey: doc.key,
+            bridgeSessionId: doc.session,
             timeoutMs: input.timeoutSeconds * 1000,
           }).call(
             "revit.catalog.loaded-families",
@@ -917,20 +834,6 @@ function scriptResultForModel(action: Extract<ActionReceipt, { state: "succeeded
   };
 }
 
-function readOperationScope(needs: string, override: RunInput["target"]): HostSessionScope {
-  if (needs === "nothing") {
-    if (override !== undefined) throw Error("This capability needs no Revit target.");
-    return {};
-  }
-  if (needs === "session") {
-    if (override && "kind" in override) throw Error("A session capability takes SDK id or pid");
-    return { session: override };
-  }
-  const document = documentTarget(override);
-  if (!document) throw Error("Target choose: missing. Pass documentKey from pe_find.");
-  return { documentKey: document.key, bridgeSessionId: document.session };
-}
-
 async function routeWrite(
   host: PeaToolHost,
   route: string,
@@ -951,14 +854,10 @@ async function routeWrite(
 function parseTarget(value: unknown): ResolvedTarget | null {
   if (typeof value === "string") return { session: null, documentKey: value };
   if (!value || typeof value !== "object") return null;
-  const { session, key, documentKey } = value as {
-    session?: unknown;
-    key?: unknown;
-    documentKey?: unknown;
-  };
-  const doc = documentKey ?? key;
+  const v = value as Record<string, unknown>;
+  const doc = v.documentKey ?? v.key;
   return {
-    session: typeof session === "string" ? session : null,
+    session: typeof v.session === "string" ? v.session : null,
     ...(typeof doc === "string" && { documentKey: doc }),
   };
 }
@@ -1081,6 +980,17 @@ export async function readCatalog(
   }
 }
 
+const toDoTarget = (
+  target: RunInput["target"],
+  documentKey?: RunInput["documentKey"],
+  session?: string,
+) =>
+  documentKey
+    ? { kind: "document" as const, key: documentKey, session }
+    : target && "kind" in target
+      ? target
+      : target && { kind: "sdk-session" as const, selection: target };
+
 const refuse = (key: string, content: string) => ({
   isError: true,
   ok: false,
@@ -1093,6 +1003,19 @@ const refuseError = (key: string, error: unknown) => {
   return refusal
     ? { ...refuse(key, JSON.stringify({ refusal })), refusal }
     : refuse(key, message(error));
+};
+
+const derivedDoId = (context: McpToolContext): string => {
+  const seed = requestIdentity(context);
+  const p = context.host.caller;
+  const ns = p?.kind === "pea" ? p.thread : (p?.kind ?? "cli");
+  const h = createHash("sha256")
+    .update(JSON.stringify([ns, seed]))
+    .digest("hex");
+  return (
+    z.uuid().safeParse(seed).data ??
+    `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+  );
 };
 
 const requestIdentity = (context: McpToolContext): string =>

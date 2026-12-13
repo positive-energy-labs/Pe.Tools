@@ -37,6 +37,7 @@ function requestPermission(pathname: string, method: string): DoorPermission {
       pathname === "/api/revit/receipts")
   )
     return "read";
+  if (method === "POST" && pathname === "/pe/do") return "operation";
   // `pathname` is normalized once; never double-decode route params.
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, pathname, {
     decodeParams: false,

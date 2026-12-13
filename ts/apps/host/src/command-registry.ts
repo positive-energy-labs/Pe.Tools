@@ -27,6 +27,7 @@ import {
   type Command as CoreCommand,
   type CommandRetirementPlan,
   type HeldActionKind,
+  type Sha256,
   type StepRunner,
   type Writer,
 } from "@pe/host-core";
@@ -734,7 +735,7 @@ export interface CommandRuntime {
       readonly wait?: boolean;
       readonly resent?: boolean;
       readonly sentAt?: string;
-      readonly requestedTarget?: ExecutionTarget;
+      readonly intentSha?: Sha256;
     },
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
