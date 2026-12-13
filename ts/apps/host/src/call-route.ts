@@ -841,110 +841,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
         `${localKey} is not wired for gateway local dispatch`,
       );
     });
-  const hostNativeRead: HostNativeRead["Service"] = {
-    resolve: (request: NativeReadInput) =>
-      Effect.gen(function* () {
-        const scope = request.admittedFence
-          ? { ...request.scope, documentFence: request.admittedFence }
-          : request.scope;
-        const resolved = yield* fleetResolveSession(fleet, scope).pipe(
-          Effect.mapError(
-            (error) =>
-              new InvalidRead({
-                message: said(error),
-                status: 409,
-                problem: "read.target",
-              }),
-          ),
-        );
-        const representation =
-          isRecord(request.input) &&
-          request.input.contextRepresentation !== undefined &&
-          request.input.contextRepresentation !== "overview"
-            ? ("detail" as const)
-            : ("overview" as const);
-        return {
-          operationKey: request.key,
-          processIncarnation: {
-            pid: resolved.processId,
-            startedAt: resolved.processStartUtcUnixMs,
-          },
-          openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
-          normalizedInput: canonicalJson(
-            Schema.decodeUnknownSync(Schema.Json)(request.input ?? {}),
-          ),
-          freshnessGeneration: resolved.fleetDocument
-            ? documentFreshnessVersion(resolved.fleetDocument)
-            : sessionFreshnessVersion(resolved.session),
-          representation,
-        };
-      }),
-    read: (request: NativeReadInput) =>
-      Effect.gen(function* () {
-        const started = Date.now();
-        const internalIdentity = yield* InternalRequestIdentity;
-        const scope = request.admittedFence
-          ? { ...request.scope, documentFence: request.admittedFence }
-          : request.scope;
-        const resolved = yield* fleetResolveSession(fleet, scope).pipe(
-          Effect.mapError(
-            (error) =>
-              new InvalidRead({
-                message: said(error),
-                status: 409,
-                problem: "read.target",
-              }),
-          ),
-        );
-        const target: ExecutionTarget = resolved.document
-          ? { kind: "document", ...resolved.document, session: resolved.sessionId }
-          : { kind: "session", session: resolved.sessionId };
-        const coreIdentity: RequestIdentityValue = {
-          requestId: internalIdentity.requestId,
-          caller: internalIdentity.caller as Caller,
-          readOnly: true,
-        };
-        // A route or command read through `HostNativeRead` names no derived command (D-015).
-        const answer = yield* revitRead
-          .native(request.key as CatalogReadKey, {
-            via: null,
-            request: (request.input ?? {}) as never,
-            target,
-          })
-          .pipe(
-            Effect.provide(FeedDepsNoopLayer),
-            Effect.provideService(RequestIdentity, coreIdentity),
-            Effect.mapError(
-              (error) =>
-                new InvalidRead({
-                  message: error.message,
-                  status: error.status,
-                  problem: error.problem,
-                }),
-            ),
-          );
-        return {
-          value: answer.body as Schema.Json,
-          nativeRequestId: internalIdentity.requestId,
-          actualTarget: {
-            processIncarnation: {
-              pid: resolved.processId,
-              startedAt: resolved.processStartUtcUnixMs,
-            },
-            openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
-          },
-          freshness: {
-            freshnessGeneration:
-              answer.version ??
-              (resolved.fleetDocument
-                ? documentFreshnessVersion(resolved.fleetDocument)
-                : sessionFreshnessVersion(resolved.session)),
-          },
-          cost: { elapsed: Date.now() - started },
-          outcome: "native-acknowledged" as const,
-        };
-      }),
-  };
 
   const commandRuntime = bindCommandRuntime(
     journal,
@@ -960,8 +856,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homes,
       homesServices,
       pagePreviewCapturer,
-      nativeRead: hostNativeRead,
-      nativeReads: { kind: "recorded" },
     },
     localDispatch,
     composition?.origin,
