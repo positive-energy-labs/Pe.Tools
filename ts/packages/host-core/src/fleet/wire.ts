@@ -5,6 +5,7 @@ import {
   documentLineageEventSchema,
   nativeReceiptSchema,
   observedSchema,
+  sameOpenFence,
   touchedSchema,
   type Address,
   type DocumentActTarget,
@@ -228,6 +229,17 @@ export const isUnknownRequestFrame = (
   frame.requestId === requestId &&
   frame.verdict === "refused" &&
   frame.code === BridgeWireCodes.UnknownRequest;
+
+// ProductOpDispatcher.ResolveSdkDocument (ProductOpDispatcher.cs:187–198) enforces the
+// requested fence before execution. Pe.Revit.Sdk 0.1.0-beta.242 omits ranOn on success
+// (DocRoutes.cs:1033–1046). Any supplied report must identify that exact opening.
+export function acceptsReportedOpening(
+  target: DocumentActTarget,
+  report: ReportedOpening,
+): boolean {
+  if (report.ranOn === null) return !report.ranOnMalformed;
+  return report.ranOn.key === target.key && sameOpenFence(report.ranOn.fence, target.fence);
+}
 
 function decodeReportedOpening(value: unknown): ReportedOpening {
   if (value === undefined) return { ranOn: null };

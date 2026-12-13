@@ -72,6 +72,7 @@ const sseSnapshot = (
     readonly isActive: boolean;
     readonly changeRevision: number;
     readonly keyEpoch?: number;
+    readonly projectHome?: string;
   }>,
   options?: { readonly event?: string; readonly removedOpenIds?: ReadonlyArray<string> },
 ) =>
@@ -86,6 +87,7 @@ const sseSnapshot = (
       title: d.title,
       isActive: d.isActive,
       changeRevision: d.changeRevision,
+      projectHome: d.projectHome,
     })),
     ...(options?.removedOpenIds ? { removedOpenIds: options.removedOpenIds } : {}),
   });
@@ -2198,26 +2200,30 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     ["different document key", { ranOn: { ...opening, key: DOC_KEY_2 } }, "Failure"],
     ["different opening", { ranOn: makeAct(DOC_KEY_1, "inc-d010", "reopened") }, "Failure"],
   ] as const) {
-    effectTest(`D-010: fenced read with ${confirmation} → ${expected}`, () =>
+    effectTest(`D-010: project.home.get with ${confirmation} → ${expected}`, () =>
       Effect.gen(function* () {
         const session = makeSession("s-d010", 1401);
-        const snapshot = sseSnapshot(opening.fence.incarnationId, 0, [
-          {
-            openId: opening.fence.openId,
-            key: opening.key,
-            title: "Clinic.rvt",
-            isActive: true,
-            changeRevision: 7,
-          },
-        ]);
-        const body = { views: [] };
+        const row = {
+          openId: opening.fence.openId,
+          key: opening.key,
+          title: "Clinic.rvt",
+          isActive: true,
+          changeRevision: 7,
+        };
+        const before = "/projects/original";
+        const body = { path: "/projects/returned" };
+        const frames = yield* Queue.unbounded<string>();
+        yield* Queue.offer(
+          frames,
+          sseSnapshot(opening.fence.incarnationId, 0, [{ ...row, projectHome: before }]),
+        );
         const transport = Layer.succeed(
           RevitTransport,
           RevitTransport.of({
             roster: Stream.make({ sessions: [session], complete: true }).pipe(
               Stream.concat(Stream.never),
             ),
-            events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+            events: () => Stream.fromQueue(frames),
             exchange: (_sessionId, request) => {
               const { requestId, key, target } = JSON.parse(request.body!);
               expect(target).toEqual(opening);
@@ -2241,12 +2247,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const ctx = yield* Layer.build(
           fleetLayer.pipe(Layer.provide(Layer.mergeAll(mem.layer, transport))),
         );
-        yield* Context.get(ctx, RevitFleet).events.pipe(
+        const fleet = Context.get(ctx, RevitFleet);
+        yield* fleet.events.pipe(
           Stream.filter((event) => event.type === "roster" && event.roster.documents.length === 1),
           Stream.runHead,
         );
+        const originalRoster = yield* fleet.roster;
         const answer = yield* Context.get(ctx, RevitRead)
-          .native("revit.context.recent-views", {
+          .native("project.home.get", {
             via: null,
             request: {},
             target: { kind: "document", ...opening },
@@ -2270,6 +2278,36 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             _tag: "Failure",
             failure: { _tag: "Refused", problem: "stale-fence", status: 409 },
           });
+          expect(yield* fleet.roster).toEqual(originalRoster);
+        }
+        const expectedHome = expected === "Success" ? body.path : before;
+        expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
+
+        // Refresh without a home so each snapshot exposes the cached path for its own opening.
+        for (const [seq, key, openId, keyEpoch, home] of [
+          [1, opening.key, row.openId, 1, expectedHome],
+          [2, DOC_KEY_2, row.openId, 1, undefined],
+          [3, opening.key, "reopened", 1, undefined],
+          [4, opening.key, row.openId, 2, undefined],
+        ] as const) {
+          yield* Queue.offer(
+            frames,
+            sseSnapshot(
+              opening.fence.incarnationId,
+              seq,
+              [{ ...row, key, openId, keyEpoch, changeRevision: row.changeRevision + seq }],
+              { event: "snapshot" },
+            ),
+          );
+          yield* fleet.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "roster" &&
+                event.roster.documents[0]?.changeRevision === row.changeRevision + seq,
+            ),
+            Stream.runHead,
+          );
+          expect((yield* fleet.roster).documents[0]!.projectHome).toBe(home);
         }
       }),
     );
