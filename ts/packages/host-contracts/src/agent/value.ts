@@ -9,19 +9,6 @@ export type ReadingLoad = Readonly<{
   slow?: string;
 }>;
 
-export type QueueHolder = Readonly<{
-  requestId: string;
-  operationKey: string;
-  label: string;
-}> | null;
-export const queueHolderSchema = z
-  .object({
-    requestId: z.string(),
-    operationKey: z.string(),
-    label: z.string(),
-  })
-  .nullable();
-
 /**
  * The stateless read door (Seam 1): `reads.value` taking `{read, args}`. The host keeps nothing per
  * reader. `seq` is the last fact the host had committed before it evaluated; `deps` is every

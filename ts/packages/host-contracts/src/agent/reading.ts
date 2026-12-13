@@ -7,15 +7,14 @@ import type { SdkSessionSelection } from "./sdk-session.ts";
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 /**
  * Reading — anything observed from Revit, the host, or disk. One subject, one observation time,
- * one lifecycle. Readings arrive on one stream with gap frames. Receipts, inventory, files and
- * captures are Reading kinds, not nouns. A Reading never writes into Work.
+ * one lifecycle. Receipts, inventory, files and captures are Reading kinds.
  */
 import { z } from "zod";
 export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { workKey, workKeySchema } from "./route-state.ts";
-import { addressSchema, executionTargetSchema, sameAddress } from "./target.ts";
+import { addressSchema, executionTargetSchema } from "./target.ts";
 
 export const NATIVE_BODY_VERSION_HEADER = "x-pe-native-body-version";
 
@@ -27,30 +26,6 @@ export const observationSchema = z.object({
   version: z.string().nullable(),
   observedAt: z.iso.datetime(),
 });
-export type Observation = z.infer<typeof observationSchema>;
-
-/** A persisted read renders only at the document it describes. */
-export const here = <A extends { reading: Observation }>(
-  value: A | null | undefined,
-  at: z.infer<typeof addressSchema> | null,
-): A | null => (value && at && sameAddress(value.reading.at, at) ? value : null);
-
-/** Version drift is meaningful only between readings of the same document. */
-export const superseded = (older: Observation, newer: Observation): boolean =>
-  sameAddress(older.at, newer.at) && older.version !== newer.version;
-
-/**
- * A `families-matrix` snapshot: when the last completed matrix read was taken, and its body's id
- * (`bodyVersion`, the saved observation's content hash). Null until that document and filter are
- * read. An unsaved document has no address, so `at` may be null.
- */
-export const familiesMatrixEnvelopeSchema = z
-  .object({
-    reading: observationSchema.extend({ at: documentKeySchema.nullable() }),
-    bodyVersion: z.string().min(1),
-  })
-  .nullable();
-export type FamiliesMatrixEnvelope = z.infer<typeof familiesMatrixEnvelopeSchema>;
 
 export { familiesReadProgressSchema, type FamiliesReadProgress } from "./families-progress.ts";
 
@@ -151,9 +126,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   /** Session rows joined to their Pe-owned target heads. */
   z.strictObject({ kind: z.literal("families-reading"), work: workKeySchema }),
   /**
-   * The families matrix of one document over one filter, by ENVELOPE only
-   * (`familiesMatrixEnvelopeSchema`): the stream says when the last matrix read completed and which
-   * body it produced; the client fetches the body over RPC when `bodyVersion` moves (MAP ruling 3).
+   * The families matrix envelope identifies the last completed body for this document and filter.
    */
   z.strictObject({
     kind: z.literal("families-matrix"),
@@ -214,17 +187,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
     id: z.string().min(1).optional(),
   }),
 ]);
-/** What a retained reading's stream carries: the state of the one shared body, never the body. */
-export const retainedReadingEnvelopeSchema = z.strictObject({
-  revision: z.string(),
-  state: z.enum(["idle", "loading", "ready", "stale", "failed", "closed"]),
-  version: z.string().nullable(),
-  target: documentKeySchema.nullable(),
-  /** Set for a session-scoped reading; a document reading is found by its key, on the roster. */
-  session: z.string().nullable(),
-  error: z.string().optional(),
-});
-export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSchema>;
+
 /**
  * Filled only by the generated product assembly, from each declaration's retained readings. A
  * product adds nothing here by hand.
@@ -234,14 +197,6 @@ export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
   | ProductReadings[keyof ProductReadings];
 
-/** One row of a History list: what one retained read produced, and when. */
-export const historyRowsSchema = z.array(
-  z.object({ id: z.string(), at: z.string(), label: z.string() }),
-);
-export type HistoryRow = z.infer<typeof historyRowsSchema>[number];
-
-export const READING_MAX_KEYS = 32;
-export const READING_MAX_REQUEST_BYTES = 16 * 1024;
 export const READING_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 
 export const readingKey = (request: ReadingRequest): string => {

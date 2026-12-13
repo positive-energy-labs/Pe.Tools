@@ -9,11 +9,12 @@ import {
   type ActionReceipt,
   type DocumentKey,
   type HostFactEntry,
+  type RunRef,
   type ShellTimeline,
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
-import { isActiveRun, type SessionView } from "@pe/host-contracts/agent/pea-session";
+import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import { DateTime } from "effect";
@@ -85,7 +86,17 @@ export function shellTimelineLogFact(
 }
 
 type PeaSession = {
-  view: Pick<SessionView, "ref" | "title" | "runs">;
+  view: {
+    ref: RunRef["thread"];
+    title: string;
+    runs: readonly {
+      ref: RunRef;
+      phase: RunPhase;
+      startedAt?: DateTime.Utc;
+      endedAt?: DateTime.Utc;
+      reason?: string;
+    }[];
+  };
   stale?: boolean;
 };
 /**
