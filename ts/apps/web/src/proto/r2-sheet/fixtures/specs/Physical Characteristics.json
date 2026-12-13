@@ -1,0 +1,58 @@
+{
+  "Items": [
+    {
+      "ParameterName": "Dimensions",
+      "ColumnHeaderOverride": "L x W x H",
+      "HeaderGroup": "Physical",
+      "CombinedParameters": [
+        {
+          "ParameterName": "PE_G___Length",
+          "Separator": " x "
+        },
+        {
+          "ParameterName": "PE_G___Width",
+          "Separator": " x "
+        },
+        {
+          "ParameterName": "PE_G___Height",
+          "Separator": ""
+        }
+      ]
+    },
+    {
+      "ParameterName": "PE_G___WeightOperating",
+      "ColumnHeaderOverride": "Operating Weight (lb)",
+      "HeaderGroup": "Physical"
+    },
+    {
+      "ParameterName": "PE_G___Length",
+      "ColumnHeaderOverride": "Length",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_G___Width",
+      "ColumnHeaderOverride": "Width",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_G___Height",
+      "ColumnHeaderOverride": "Height",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    }
+  ]
+}

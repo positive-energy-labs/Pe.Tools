@@ -1,0 +1,28 @@
+{
+  "Items": [
+    {
+      "ParameterName": "PE_E___Voltage",
+      "ColumnHeaderOverride": "Volts",
+      "HeaderGroup": "Electrical",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "PE_E___Phase",
+      "ColumnHeaderOverride": "Ph",
+      "HeaderGroup": "Electrical",
+      "ColumnWidth": 0.04
+    },
+    {
+      "ParameterName": "PE_E___MCA",
+      "ColumnHeaderOverride": "MCA",
+      "HeaderGroup": "Electrical",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "PE_E___MOCP",
+      "ColumnHeaderOverride": "MOCP",
+      "HeaderGroup": "Electrical",
+      "ColumnWidth": 0.05
+    }
+  ]
+}

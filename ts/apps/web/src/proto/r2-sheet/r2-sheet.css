@@ -1,0 +1,339 @@
+/* Round 2 Values plane (`/proto-r2-sheet`): tokens only; every hue holds ground's meaning
+   (pea = Pea, alarm = Revit/disk disagrees, bold = unsaved human stage). Chromium only. */
+
+.r2s-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-gutter);
+  background-color: var(--recess);
+}
+
+/* ---------------------------------------------------------------- top rail & binding bar */
+
+.r2s-topbar {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--spacing-gutter);
+  min-inline-size: 0;
+  block-size: var(--rail-h);
+  padding-inline: var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  background-color: var(--artifact);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.r2s-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--spacing-gutter);
+  min-inline-size: 0;
+  min-block-size: 34px;
+  padding: 4px var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  background-color: var(--page);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.r2s-tabrail {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-gutter);
+  min-inline-size: 0;
+  padding: 4px var(--spacing-gutter);
+  border-block-start: 1px solid var(--line);
+  background-color: var(--artifact);
+  white-space: nowrap;
+}
+
+.r2s-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.r2s-tab:hover {
+  background-color: var(--hover);
+  color: var(--ink);
+}
+.r2s-tab[aria-current="page"] {
+  background-color: var(--page);
+  border-color: var(--ink-2);
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+}
+
+.r2s-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background-color: var(--ink);
+}
+.r2s-dot[data-tone="pea"] {
+  background-color: var(--pea);
+}
+.r2s-dot[data-tone="alarm"] {
+  background-color: var(--alarm);
+}
+
+/* ---------------------------------------------------------------- the sheet & type map */
+
+.r2s-sheet .pe-grid {
+  border: 0;
+  border-radius: 0;
+}
+
+.r2s-head {
+  display: grid;
+  inline-size: 100%;
+  min-inline-size: 0;
+  text-align: start;
+  cursor: pointer;
+  line-height: 14px;
+}
+
+.pe-grid-headcell:has(.r2s-head[data-hidden]) {
+  border-block-end: 1px dashed var(--line-2);
+  color: var(--ink-mute);
+}
+
+/* Sibling rows sharing the active cell's Revit Type (`Type Map` highlight). */
+.pe-grid-row[data-r2s-sibling] > [data-grid-pinned]::after {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  background-color: var(--ink);
+}
+.pe-grid-row[data-r2s-sibling] {
+  background-color: var(--indirect);
+}
+
+/* Opened member rows inside a grouped schedule row. */
+.pe-grid-row[data-r2s-member] > [data-grid-pinned] {
+  padding-inline-start: 22px;
+  color: var(--ink-2);
+}
+
+.r2s-fold {
+  flex: none;
+  min-block-size: 18px;
+  padding-inline: 3px;
+}
+.r2s-fold > i {
+  display: inline-block;
+  font-style: normal;
+  transition: rotate var(--motion-control) var(--ease-settle);
+}
+.r2s-fold[aria-expanded="true"] > i {
+  rotate: 90deg;
+}
+
+/* Persistent target-owned PDF evidence marker that outlives commit. */
+.r2s-ev-pip {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 3px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  color: var(--ink-2);
+  background-color: var(--artifact);
+  cursor: pointer;
+}
+.r2s-ev-pip:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.r2s-ev-pip[data-status="open"] {
+  border-color: var(--pea);
+  color: var(--pea);
+}
+
+/* ---------------------------------------------------------------- the loom & void cells */
+
+.pe-grid-row[data-r2s-section] {
+  background-color: var(--recess);
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+}
+.pe-grid-row[data-r2s-section] > .pe-grid-cell {
+  border-inline-end-color: transparent;
+  overflow: visible;
+  cursor: default;
+}
+
+.r2s-weave {
+  position: absolute;
+  inset-inline-start: 4px;
+  min-block-size: 18px;
+  padding-inline: 5px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  color: var(--ink-mute);
+  font-weight: var(--font-weight-regular);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.r2s-weave:hover {
+  border-color: var(--ink-2);
+  color: var(--ink);
+}
+.r2s-weave[data-on] {
+  color: var(--ink);
+  background-color: var(--page);
+}
+.r2s-weave[data-pending] {
+  font-weight: var(--font-weight-strong);
+  border-style: dashed;
+}
+
+/* Void cell: unwoven band or missing firm parameter on a family (clickable for Standards handoff). */
+.r2s-void {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 4px;
+  background-image: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 7px);
+  border: 0;
+  cursor: pointer;
+}
+.r2s-void:hover {
+  background-image: repeating-linear-gradient(135deg, var(--ink-mute) 0 1px, transparent 1px 6px);
+}
+.r2s-void[data-pending] {
+  background-image: repeating-linear-gradient(135deg, var(--line-2) 0 1px, transparent 1px 4px);
+}
+.r2s-void[data-missing]::after {
+  content: "+";
+  padding-inline: 3px;
+  border-radius: var(--radius);
+  background-color: var(--page);
+  border: 1px dashed var(--line-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  line-height: 14px;
+}
+.r2s-void[data-missing]:hover::after {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- vertical minimap (N8) */
+
+.r2s-minimap {
+  position: relative;
+  flex: none;
+  inline-size: 84px;
+  border-inline-start: 1px solid var(--line);
+  background-color: var(--recess);
+  cursor: crosshair;
+  overflow: hidden;
+}
+.r2s-minimap > i {
+  position: absolute;
+}
+.r2s-minimap-section {
+  inset-inline: 0;
+  border-block-start: 1px solid var(--line-2);
+}
+.r2s-minimap-section::after {
+  content: attr(data-name);
+  position: absolute;
+  inset-inline-end: 2px;
+  font: 9px / 11px var(--font-mono);
+  color: var(--ink-mute);
+}
+.r2s-minimap-mark {
+  min-block-size: 2px;
+  background-color: currentColor;
+}
+.r2s-minimap-mark[data-tone="ink"] {
+  color: var(--ink);
+}
+.r2s-minimap-view {
+  border: 1px solid var(--ink);
+  background-color: var(--hover);
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- PDF crop & page */
+
+.r2s-pdf {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.r2s-pdf > svg {
+  inline-size: 100%;
+  max-block-size: 100%;
+  box-shadow: var(--shadow-well);
+  font-family: var(--font-sans);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.r2s-pdf-paper {
+  fill: var(--artifact);
+}
+.r2s-pdf-rule {
+  stroke: var(--line-2);
+  stroke-width: 0.5;
+}
+.r2s-pdf text {
+  fill: var(--ink);
+}
+.r2s-pdf text[data-markup] {
+  fill: var(--viz-1);
+  font-style: italic;
+}
+.r2s-pdf-box {
+  fill: color-mix(in srgb, var(--pea) 14%, transparent);
+  stroke: var(--pea);
+  stroke-width: 0.7;
+}
+.r2s-pdf g[data-box] {
+  cursor: pointer;
+}
+.r2s-pdf g[data-box="accepted"] .r2s-pdf-box,
+.r2s-pdf g[data-box="committed"] .r2s-pdf-box {
+  fill: transparent;
+}
+.r2s-pdf g[data-active] .r2s-pdf-box {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+
+/* ---------------------------------------------------------------- JSON editor host */
+
+.r2s-json .cm-editor {
+  block-size: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--page);
+}
+
+/* Fix @pe/ui/list sticky head offset inside transform-scrolled blocks. */
+.r2s-root .pe-rows .pe-head {
+  position: relative;
+  inset-block-start: auto;
+}
