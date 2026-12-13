@@ -4,22 +4,38 @@
  * claims, concurrent double-apply refusal, newer-edit survival, partial confirmed retirement on
  * cancel & crash recovery (ADR 0050 / Shape E-B), Stop between steps, and two-instance isolation.
  */
-import { Context, Deferred, Effect, Fiber } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
-import { workWriteCommands, type WorkKey, type WorkPath } from "@pe/host-contracts/agent";
+import {
+  workAdmissionSchema,
+  workWriteCommands,
+  type WorkKey,
+  type WorkPath,
+} from "@pe/host-contracts/agent";
 import {
   ActionJournal,
+  computeWriteSeal,
+  ContentStore,
   defineCommand,
   defineWorkWrite,
+  HomesService,
   isConfirmationToken,
   Refused,
+  resolveOpenDocument,
   RunRegistry,
-  verifyConfirmationToken,
+  sealDiff,
+  sealedMarkProbe,
+  selectPreviewReceipt,
+  valueHashOf,
   WorkRead,
   WorkWrite,
-  type WorkConfirmationToken,
+  workWriteEnvelope,
+  type Command,
+  type ConfirmationToken,
+  type ConfirmedToken,
 } from "../src/index.ts";
+import { homesServiceLayer } from "../src/homes/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   as,
@@ -74,62 +90,140 @@ interface BatchOptions {
     readonly previewRef: string | undefined;
   }) => void;
   readonly overrideTokens?: (
-    minted: ReadonlyArray<WorkConfirmationToken>,
-  ) => ReadonlyArray<WorkConfirmationToken>;
-  readonly captureMinted?: (minted: ReadonlyArray<WorkConfirmationToken>) => void;
+    minted: ReadonlyArray<ConfirmedToken>,
+  ) => ReadonlyArray<ConfirmedToken>;
+  readonly captureMinted?: (minted: ReadonlyArray<ConfirmationToken>) => void;
+  readonly skipIncrementalConfirm?: boolean;
   readonly bindGate?: Deferred.Deferred<void>;
   readonly stepIdPrefix?: string;
 }
 
 function makeBatchPair(options: BatchOptions = {}) {
-  const build = (phase: "preview" | "apply") =>
-    defineWorkWrite<
-      { readonly names: string[]; readonly cells: Record<string, unknown> },
+  const build = (phase: "preview" | "apply") => {
+    const wb =
+      phase === "preview"
+        ? batchContracts["families.batch.preview"].writeBoundary
+        : batchContracts["families.batch"].writeBoundary;
+    const previewOnly = phase === "preview";
+    return defineWorkWrite<
+      z.output<typeof workAdmissionSchema>,
       {
         readonly leaves: ReadonlyArray<{
           readonly name: string;
           readonly stepId: string;
-          readonly token?: WorkConfirmationToken;
+          readonly token?: ConfirmationToken;
         }>;
+        readonly envelope: Parameters<typeof workWriteEnvelope>[0];
       }
     >(
       {
-        key: phase === "preview" ? "families.batch.preview" : "families.batch",
-        writeBoundary:
-          phase === "preview"
-            ? batchContracts["families.batch.preview"].writeBoundary
-            : batchContracts["families.batch"].writeBoundary,
+        key: previewOnly ? "families.batch.preview" : "families.batch",
+        input: workAdmissionSchema,
       },
       {
-        bind: (derived, ctx) =>
+        bind: ({ work }, ctx) =>
           Effect.gen(function* () {
-            options.onBind?.({ admissionId: ctx.admissionId, previewRef: ctx.previewRef });
-            if (phase === "apply" && options.bindGate) yield* Deferred.await(options.bindGate);
+            if (ctx.target?.kind !== "document")
+              return yield* new Refused({
+                problem: "target.document-required",
+                status: 422,
+                message: "Exact document target is required",
+              });
+            const { openDoc, act, sessionId } = yield* resolveOpenDocument(ctx.target);
+            const stored = yield* (yield* WorkRead).get(work.key);
+            if (stored.revision !== work.revision)
+              return yield* new Refused({
+                problem: "work.stale",
+                status: 409,
+                message: `Work revision moved (${work.revision} vs ${stored.revision})`,
+              });
+            const derived = wb.derive(stored.doc) as {
+              readonly names: string[];
+              readonly cells: Record<string, unknown>;
+            };
+            const input = { ...derived, work };
+            const chosen = previewOnly
+              ? null
+              : selectPreviewReceipt(
+                  yield* ctx.readReceipts({ document: act.key }),
+                  wb.previewKey,
+                  act,
+                  ctx.by.caller,
+                  ctx.previewRef,
+                );
+            if (chosen instanceof Refused) return yield* chosen;
+            options.onBind?.({
+              admissionId: ctx.admissionId,
+              previewRef: chosen?.preview.id ?? ctx.previewRef,
+            });
+            if (!previewOnly && options.bindGate) yield* Deferred.await(options.bindGate);
             const prefix = options.stepIdPrefix ?? ctx.admissionId;
-            const minted: WorkConfirmationToken[] = [];
+            const minted: ConfirmationToken[] = [];
             const leaves = derived.names.map((name) => {
               const stepId = `${prefix}:${name}`;
-              if (phase === "apply") {
-                const token = ctx.mintToken(["cells", name], stepId);
+              if (!previewOnly) {
+                const token = ctx.mintConfirmation({
+                  work: work.key,
+                  consumedAt: stored.revision,
+                  path: ["cells", name],
+                  valueHash: valueHashOf(derived.cells[name]),
+                  stepId,
+                });
                 minted.push(token);
                 return { name, stepId, token };
               }
               return { name, stepId };
             });
-            if (phase === "apply") options.captureMinted?.(minted);
-            return {
-              prepared: { leaves },
-              seal: {
-                request: { names: derived.names, cells: derived.cells },
-                evidence: { count: derived.names.length },
+            if (!previewOnly) options.captureMinted?.(minted);
+            const reqPayload = { names: derived.names, cells: derived.cells };
+            const evPayload = { count: derived.names.length };
+            const seal = computeWriteSeal({
+              caller: ctx.by.caller,
+              request: reqPayload,
+              input,
+              work,
+              incarnation: { target: act.key, sessionId, hostIncarnation: ctx.incarnation },
+              documentMark: {
+                key: act.key,
+                fence: act.fence,
+                observedSince: null,
+                changedAt: openDoc.changeRevision,
               },
-              footprint: [{ kind: "document", key: ctx.act.key }],
+              consumed: [],
+              evidence: evPayload,
+            });
+            const changed = previewOnly ? [] : sealDiff(chosen?.seal, seal);
+            if (changed.length > 0)
+              return yield* new Refused({
+                problem: "preview.stale",
+                status: 409,
+                message: `Plan changed; plan again (${changed.join(", ")})`,
+              });
+            return {
+              prepared: {
+                leaves,
+                envelope: {
+                  previewOnly,
+                  derivedRequest: reqPayload,
+                  evidence: evPayload,
+                  input,
+                  seal,
+                },
+              },
+              claims: [],
+              consumes: [...sealedMarkProbe(act.key, chosen?.seal)],
+              footprint: previewOnly ? [] : [{ kind: "document", key: act.key }],
+              target: { kind: "document", key: act.key, fence: act.fence, session: sessionId },
+              previewRef: chosen?.preview.id,
             };
           }),
         run: (prepared, step) =>
           Effect.gen(function* () {
+            if (prepared.envelope.previewOnly) {
+              return { result: workWriteEnvelope(prepared.envelope) };
+            }
             const applied: string[] = [];
-            const confirmed: WorkConfirmationToken[] = [];
+            const confirmed: ConfirmedToken[] = [];
             for (const [idx, leaf] of prepared.leaves.entries()) {
               if (options.pauseBeforeStep === idx && options.pause) {
                 yield* Deferred.succeed(options.pause.reached, undefined);
@@ -145,7 +239,16 @@ function makeBatchPair(options: BatchOptions = {}) {
               });
               if (sent.outcome.kind === "succeeded") {
                 applied.push(leaf.name);
-                if (leaf.token) confirmed.push(leaf.token);
+                if (leaf.token) {
+                  const entry: ConfirmedToken = {
+                    token: leaf.token,
+                    evidence: { kind: "op-attempt", stepId: sent.stepId },
+                  };
+                  confirmed.push(entry);
+                  if (!options.overrideTokens && !options.skipIncrementalConfirm) {
+                    yield* step.confirm([entry]);
+                  }
+                }
               } else if (
                 sent.outcome.kind === "unknown" &&
                 options.pauseOnUnknown &&
@@ -162,10 +265,14 @@ function makeBatchPair(options: BatchOptions = {}) {
               }
             }
             const tokens = options.overrideTokens ? options.overrideTokens(confirmed) : confirmed;
-            return { result: { applied }, confirmedTokens: tokens };
+            return {
+              result: workWriteEnvelope(prepared.envelope, { applied }),
+              confirmedTokens: tokens,
+            };
           }),
       },
     );
+  };
   return { preview: build("preview"), apply: build("apply") };
 }
 
@@ -383,27 +490,35 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const host = yield* bootHost("token-unforgeable");
         const journal = Context.get(host.ctx, ActionJournal);
         const seeded = yield* seedCells(host, { a: 1, b: 2 });
-        let captured: ReadonlyArray<WorkConfirmationToken> = [];
-
         const pair = makeBatchPair({
-          captureMinted: (tokens) => {
-            captured = tokens;
-          },
-          // Attempt to smuggle a forged plain object AND a shallow clone of a real token!
+          // Attempt to smuggle a forged plain object, shallow clone, null-proto clone, and structuredClone!
           overrideTokens: (minted) => {
-            const real = minted[0]!;
+            const first = minted[0]!;
+            const real = first.token;
             const forgedPlain = {
-              workKey: real.workKey,
-              rev: real.rev,
+              work: real.work,
+              consumedAt: real.consumedAt,
               path: [...real.path] as WorkPath,
               valueHash: real.valueHash,
               stepId: real.stepId,
-            } as unknown as WorkConfirmationToken;
-            const forgedClone = { ...real } as unknown as WorkConfirmationToken;
+            } as unknown as ConfirmationToken;
+            const forgedClone = { ...real } as unknown as ConfirmationToken;
+            const nullProtoClone = Object.assign(
+              Object.create(null),
+              real,
+            ) as unknown as ConfirmationToken;
+            const deepClone = structuredClone(real) as unknown as ConfirmationToken;
             expect(isConfirmationToken(real)).toBe(true);
             expect(isConfirmationToken(forgedPlain)).toBe(false);
             expect(isConfirmationToken(forgedClone)).toBe(false);
-            return [forgedPlain, forgedClone];
+            expect(isConfirmationToken(nullProtoClone)).toBe(false);
+            expect(isConfirmationToken(deepClone)).toBe(false);
+            return [
+              { token: forgedPlain, evidence: first.evidence },
+              { token: forgedClone, evidence: first.evidence },
+              { token: nullProtoClone, evidence: first.evidence },
+              { token: deepClone, evidence: first.evidence },
+            ];
           },
         });
 
@@ -430,34 +545,9 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
         expect(applied.state).toBe("succeeded");
-        // Both forged tokens were rejected: zero cells retired!
+        // All forged tokens were rejected: zero cells retired!
         expect(applied.retirements).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1, b: 2 } });
-
-        // Direct verifyConfirmationToken checks against wrong workKey, wrong rev, wrong path, wrong valueHash:
-        const real = captured[0]!;
-        const validLeaf = {
-          stepId: real.stepId,
-          work: real.workKey,
-          consumedAt: real.rev,
-          path: real.path,
-          valueHash: real.valueHash,
-        };
-        expect(verifyConfirmationToken(real, [validLeaf])).not.toBeNull();
-        expect(
-          verifyConfirmationToken(real, [
-            { ...validLeaf, work: { binding: "document", route: "rooms", target: DOC } },
-          ]),
-        ).toBeNull();
-        expect(
-          verifyConfirmationToken(real, [{ ...validLeaf, consumedAt: real.rev + 1 }]),
-        ).toBeNull();
-        expect(
-          verifyConfirmationToken(real, [{ ...validLeaf, path: ["cells", "other"] }]),
-        ).toBeNull();
-        expect(
-          verifyConfirmationToken(real, [{ ...validLeaf, valueHash: "0".repeat(64) as never }]),
-        ).toBeNull();
       }),
   );
 
@@ -585,7 +675,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           pause,
           pauseOnUnknown: true,
           onBeforeStep: (idx) =>
-            idx === 1
+            idx === 2
               ? Effect.sync(() =>
                   booted.controls.revit.failNextExchange(SESSION, "uncertain", {
                     admitBeforeFail: true,
@@ -624,7 +714,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
 
         // Simulate abrupt host crash & restart on the same SQLite DB (in-memory tokens are GONE!).
         const recovered = yield* restart(booted);
-        // Before reconcile: leaf `b` is still open/unknown, so nothing has retired yet.
+        // Before reconcile: leaf `c` is still open/unknown, so nothing has retired yet.
         expect((yield* readCells(recovered)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
         yield* Context.get(recovered.ctx, ActionJournal).reconcile();
         const [after] = yield* as(
@@ -642,12 +732,13 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
             ],
           },
         ]);
-        // Only the 2 evidence-confirmed leaves retired; unexecuted leaf `c` stayed untouched!
+        // Only the 2 durably confirmed & evidenced leaves (`a`, `b`) retired; unconfirmed `c` stayed staged!
         expect((yield* readCells(recovered)).doc).toEqual({ cells: { c: 3 } });
         const rows = yield* attempts(recovered, "cr-apply");
         expect(rows.map((r) => [r.id, r.state])).toEqual([
           ["cr:a", "succeeded"],
           ["cr:b", "succeeded"],
+          ["cr:c", "succeeded"],
         ]);
       }),
   );
@@ -713,7 +804,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         });
         const seedA = yield* seedCells(hostA, { a: 10 });
         const seedB = yield* seedCells(hostB, { a: 20 });
-        let tokenFromA: WorkConfirmationToken | undefined;
+        let tokenFromA: ConfirmationToken | undefined;
         const pairA = makeBatchPair({
           captureMinted: (t) => {
             tokenFromA = t[0];
@@ -764,7 +855,8 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         // Host B's Work is untouched, and Host A's token (valueHash for 10) cannot retire Host B's cell (value 20)!
         expect((yield* readCells(hostB)).doc).toEqual({ cells: { a: 20 } });
         const pairB = makeBatchPair({
-          overrideTokens: () => (tokenFromA ? [tokenFromA] : []),
+          overrideTokens: (minted) =>
+            tokenFromA && minted[0] ? [{ token: tokenFromA, evidence: minted[0].evidence }] : [],
           stepIdPrefix: "iso-b",
         });
         yield* asWrite(
@@ -802,76 +894,60 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
       Effect.gen(function* () {
         const host = yield* bootHost("zero-attempt-evidence");
         const seeded = yield* seedCells(host, { withStep: 1, withoutStep: 2 });
-        const preview = defineWorkWrite<
-          { readonly names: string[]; readonly cells: Record<string, unknown> },
-          Record<string, never>
-        >(
-          {
-            key: "families.batch.preview",
-            writeBoundary: batchContracts["families.batch.preview"].writeBoundary,
-          },
-          {
-            bind: (derived, ctx) =>
-              Effect.succeed({
-                prepared: {},
-                seal: { request: derived, evidence: { count: derived.names.length } },
-                footprint: [{ kind: "document", key: ctx.act.key }],
-              }),
-            run: () => Effect.succeed({}),
-          },
-        );
         const makeZeroAttemptApply = (returnTokens: boolean) =>
           defineWorkWrite<
-            { readonly names: string[]; readonly cells: Record<string, unknown> },
-            { readonly tokens: ReadonlyArray<WorkConfirmationToken> }
+            Record<string, never>,
+            { readonly tokens: ReadonlyArray<ConfirmationToken> }
           >(
+            { key: "families.zero-attempt" },
             {
-              key: "families.batch",
-              writeBoundary: batchContracts["families.batch"].writeBoundary,
-            },
-            {
-              bind: (derived, ctx) =>
+              bind: (_input, ctx) =>
                 Effect.sync(() => ({
                   prepared: {
                     tokens: [
-                      ctx.mintToken(["cells", "withStep"], "never-dispatched-step"),
-                      ctx.mintToken(["cells", "withoutStep"]),
+                      ctx.mintConfirmation({
+                        work: familiesWork,
+                        consumedAt: seeded.revision,
+                        path: ["cells", "withStep"],
+                        valueHash: valueHashOf(1),
+                        stepId: "never-dispatched-step",
+                      }),
+                      ctx.mintConfirmation({
+                        work: familiesWork,
+                        consumedAt: seeded.revision,
+                        path: ["cells", "withoutStep"],
+                        valueHash: valueHashOf(2),
+                      }),
                     ],
                   },
-                  seal: { request: derived, evidence: { count: derived.names.length } },
-                  footprint: [{ kind: "document", key: ctx.act.key }],
+                  claims: [],
+                  consumes: [],
+                  footprint: [],
                 })),
               run: (prepared) =>
                 Effect.succeed(
                   returnTokens
-                    ? { result: { ok: true }, confirmedTokens: prepared.tokens }
+                    ? {
+                        result: { ok: true },
+                        confirmedTokens: prepared.tokens.map((token) => ({
+                          token,
+                          evidence: { kind: "op-attempt", stepId: "never-dispatched-step" },
+                        })),
+                      }
                     : { result: { ok: true } },
                 ),
             },
           );
 
         // Case A: handler omits confirmedTokens and sends 0 attempts.
-        yield* asWrite(
-          host,
-          human,
-        )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            preview,
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "ze-prev-1", target: docTarget },
-          ),
-        );
         const noTokens = yield* asWrite(
           host,
           human,
         )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            makeZeroAttemptApply(false),
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "ze-apply-1", target: docTarget, previewRef: "ze-prev-1" },
-          ),
+          Context.get(host.ctx, ActionJournal).execute(makeZeroAttemptApply(false), {}, by, {
+            id: "ze-apply-1",
+            target: docTarget,
+          }),
         );
         expect(noTokens.state).toBe("succeeded");
         expect(noTokens.retirements).toEqual([]);
@@ -879,27 +955,14 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect((yield* readCells(host)).doc).toEqual({ cells: { withStep: 1, withoutStep: 2 } });
 
         // Case B: handler returns genuine tokens (one with stepId, one without) yet still sent 0 attempts.
-        yield* asWrite(
-          host,
-          human,
-        )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            preview,
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "ze-prev-2", target: docTarget },
-          ),
-        );
         const withTokens = yield* asWrite(
           host,
           human,
         )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            makeZeroAttemptApply(true),
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "ze-apply-2", target: docTarget, previewRef: "ze-prev-2" },
-          ),
+          Context.get(host.ctx, ActionJournal).execute(makeZeroAttemptApply(true), {}, by, {
+            id: "ze-apply-2",
+            target: docTarget,
+          }),
         );
         expect(withTokens.state).toBe("succeeded");
         expect(withTokens.retirements).toEqual([]);
@@ -914,59 +977,63 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
       Effect.gen(function* () {
         const host = yield* bootHost("token-mint-seal");
         const seeded = yield* seedCells(host, { a: 1 });
-        let capturedToken: WorkConfirmationToken | undefined;
+        let capturedToken: ConfirmationToken | undefined;
         let escapedMint:
-          | ((path: readonly string[], stepId?: string) => WorkConfirmationToken)
+          | ((cell: {
+              readonly work: WorkKey;
+              readonly consumedAt: number;
+              readonly path: WorkPath;
+              readonly valueHash: ReturnType<typeof valueHashOf>;
+              readonly stepId?: string;
+            }) => ConfirmationToken)
           | undefined;
 
-        const pair = makeBatchPair({ stepIdPrefix: "tm" });
-        yield* asWrite(
-          host,
-          human,
-        )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            pair.preview,
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "tm-prev", target: docTarget },
-          ),
-        );
-
         const inspectApply = defineWorkWrite<
-          { readonly names: string[]; readonly cells: Record<string, unknown> },
-          { readonly token: WorkConfirmationToken }
+          Record<string, never>,
+          { readonly token: ConfirmationToken }
         >(
+          { key: "families.token-seal" },
           {
-            key: "families.batch",
-            writeBoundary: batchContracts["families.batch"].writeBoundary,
-          },
-          {
-            bind: (derived, ctx) =>
+            bind: (_input, ctx) =>
               Effect.sync(() => {
-                escapedMint = ctx.mintToken;
-                const token = ctx.mintToken(["cells", "a"], "tm:a");
+                escapedMint = ctx.mintConfirmation;
+                const token = ctx.mintConfirmation({
+                  work: familiesWork,
+                  consumedAt: seeded.revision,
+                  path: ["cells", "a"],
+                  valueHash: valueHashOf(1),
+                  stepId: "tm:a",
+                });
                 capturedToken = token;
-                return {
-                  prepared: { token },
-                  seal: {
-                    request: { names: derived.names, cells: derived.cells },
-                    evidence: { count: derived.names.length },
-                  },
-                  footprint: [{ kind: "document", key: ctx.act.key }],
-                };
+                return { prepared: { token }, claims: [], consumes: [], footprint: [] };
               }),
             run: (prepared, step) =>
               Effect.gen(function* () {
-                // Calling escaped mintToken outside bind MUST throw at runtime!
-                expect(() => escapedMint!(["cells", "a"], "tm:a")).toThrow(TypeError);
-                yield* step.native({
+                expect(() =>
+                  escapedMint!({
+                    work: familiesWork,
+                    consumedAt: seeded.revision,
+                    path: ["cells", "a"],
+                    valueHash: valueHashOf(1),
+                    stepId: "tm:a",
+                  }),
+                ).toThrow(/revoked after bind/i);
+                const sent = yield* step.native({
                   key: "families.batch.leaf",
                   sessionId: SESSION,
                   body: { name: "a" },
                   target: { key: DOC, fence },
                   requestId: "tm:a",
                 });
-                return { result: { ok: true }, confirmedTokens: [prepared.token] };
+                return {
+                  result: { ok: true },
+                  confirmedTokens: [
+                    {
+                      token: prepared.token,
+                      evidence: { kind: "op-attempt", stepId: sent.stepId },
+                    },
+                  ],
+                };
               }),
           },
         );
@@ -975,12 +1042,10 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           host,
           human,
         )((by) =>
-          Context.get(host.ctx, ActionJournal).execute(
-            inspectApply,
-            { work: { key: familiesWork, revision: seeded.revision } },
-            by,
-            { id: "tm-apply", target: docTarget, previewRef: "tm-prev" },
-          ),
+          Context.get(host.ctx, ActionJournal).execute(inspectApply, {}, by, {
+            id: "tm-apply",
+            target: docTarget,
+          }),
         );
         expect(done.state).toBe("succeeded");
         expect(capturedToken).toBeDefined();
@@ -1079,6 +1144,770 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(reusedProblem).toBe("action.id-reused");
         // Zero second dispatch!
         expect(host.sent).toEqual(["pi:a"]);
+      }),
+  );
+
+  effectTest(
+    "12. Loop-Breaker Falsifier 1: home_write retires matching firm/pod/project file Work and rejects cross-project, undone, pre-admission, cross-file, doc-bound, and double-spent writes",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("home-write-evidence");
+        const homesCtx = yield* Layer.build(
+          homesServiceLayer.pipe(Layer.provide(Layer.succeedContext(host.ctx))),
+        );
+        const homes = Context.get(homesCtx, HomesService);
+        const journal = Context.get(host.ctx, ActionJournal);
+        const workRead = Context.get(host.ctx, WorkRead);
+        const workWrite = Context.get(host.ctx, WorkWrite);
+
+        const baseHomes = yield* Context.get(host.ctx, ContentStore).homes;
+        const firmHome = baseHomes.find((h) => h.tier === "firm")!;
+        const userHome = baseHomes.find((h) => h.tier === "user")!;
+        const projA = host.controls.content.registerPointer("\\\\server\\Projects\\A", {
+          label: "Proj A",
+        });
+        const projB = host.controls.content.registerPointer("\\\\server\\Projects\\B", {
+          label: "Proj B",
+        });
+
+        const encoder = new TextEncoder();
+        const applyOne = (
+          at: {
+            readonly tier: "user" | "firm" | "project";
+            readonly homeId: string;
+            readonly relPath: string;
+          },
+          text: string,
+          by: Parameters<typeof homes.apply>[1],
+        ) =>
+          homes
+            .apply([{ at, bytes: encoder.encode(text), expect: "any" }], by)
+            .pipe(Effect.map((writes) => writes[0]!));
+        const putFileWork = (key: WorkKey, val: unknown) =>
+          asWrite(
+            host,
+            human,
+          )((by) => workWrite.put(key, { doc: { fields: { x: val } }, expectedRevision: 0 }, by));
+
+        const firmKey: WorkKey = {
+          binding: "file",
+          route: "settings",
+          file: { home: "firm", path: "Settings/ducts.json" },
+        };
+        const podKey: WorkKey = {
+          binding: "file",
+          route: "pods",
+          file: { home: "pod:p1", path: "settings/a.json" },
+        };
+        const projAKey: WorkKey = {
+          binding: "file",
+          route: "settings",
+          file: { home: `project:${projA.homeId}`, path: "Settings/ducts.json" },
+        };
+        const projBKey: WorkKey = {
+          binding: "file",
+          route: "settings",
+          file: { home: `project:${projB.homeId}`, path: "Settings/ducts.json" },
+        };
+
+        // Historical pre-admission home_write (seq 1) must NEVER satisfy a later command!
+        const historical = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          applyOne(
+            { tier: "firm", homeId: firmHome.homeId, relPath: "Settings/ducts.json" },
+            '{"old":1}',
+            by,
+          ),
+        );
+
+        const makeFileSaveCmd = (
+          key: string,
+          workKey: WorkKey,
+          performWrite: (
+            by: Parameters<typeof homes.apply>[1],
+          ) => Effect.Effect<{ readonly seq: number; readonly sha256: string | null }, Refused>,
+        ) =>
+          defineWorkWrite<Record<string, never>, { readonly token: ConfirmationToken }>(
+            { key },
+            {
+              bind: (_input, ctx) =>
+                Effect.gen(function* () {
+                  const stored = yield* (yield* WorkRead).get(workKey);
+                  const val = (stored.doc as { fields?: { x?: unknown } } | null)?.fields?.x;
+                  const token = ctx.mintConfirmation({
+                    work: workKey,
+                    consumedAt: stored.revision,
+                    path: ["fields", "x"],
+                    valueHash: valueHashOf(val),
+                  });
+                  return { prepared: { token }, claims: [], consumes: [], footprint: [] };
+                }),
+              run: (prepared, step) =>
+                Effect.gen(function* () {
+                  const hw = yield* asWrite(host, human)((by) => performWrite(by));
+                  yield* step.confirm([
+                    {
+                      token: prepared.token,
+                      evidence: {
+                        kind: "home-write",
+                        seq: hw.seq,
+                        sha256: hw.sha256 as never,
+                      },
+                    },
+                  ]);
+                  return { result: { seq: hw.seq } };
+                }),
+            },
+          );
+
+        // 1. Pre-admission historical seq rejected (`retirement.unproven`), Work untouched.
+        yield* putFileWork(firmKey, { k: "firm-v1" });
+        const histReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.hist", firmKey, () =>
+              Effect.succeed({ seq: historical.seq, sha256: historical.sha256 }),
+            ),
+            {},
+            by,
+            { id: "hw-hist" },
+          ),
+        );
+        expect(histReceipt.state).toBe("failed");
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({
+          fields: { x: { k: "firm-v1" } },
+        });
+
+        // 2. Real firm Settings/ducts.json write retires firm Work cleanly.
+        let firmWriteSeq = 0;
+        let firmWriteSha: string | null = null;
+        const firmOk = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.firm", firmKey, (wBy) =>
+              applyOne(
+                { tier: "firm", homeId: firmHome.homeId, relPath: "Settings/ducts.json" },
+                '{"k":"firm-v1"}',
+                wBy,
+              ).pipe(
+                Effect.tap((w) =>
+                  Effect.sync(() => {
+                    firmWriteSeq = w.seq;
+                    firmWriteSha = w.sha256;
+                  }),
+                ),
+              ),
+            ),
+            {},
+            by,
+            { id: "hw-firm-ok" },
+          ),
+        );
+        expect(firmOk.state).toBe("succeeded");
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({ fields: {} });
+
+        // 3. Single-spend: a second command citing the SAME already-claimed home_write.seq is rejected!
+        yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          workWrite.put(
+            firmKey,
+            { doc: { fields: { x: { k: "firm-v2" } } }, expectedRevision: 2 },
+            by,
+          ),
+        );
+        const doubleSpend = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.firm.replay", firmKey, () =>
+              Effect.succeed({ seq: firmWriteSeq, sha256: firmWriteSha }),
+            ),
+            {},
+            by,
+            { id: "hw-double-spend" },
+          ),
+        );
+        expect(doubleSpend.state).toBe("failed");
+        expect((yield* as(host, human)(workRead.get(firmKey))).doc).toEqual({
+          fields: { x: { k: "firm-v2" } },
+        });
+
+        // 4. Pod settings file write (`Pods/p1/settings/a.json`) retires `pod:p1` Work cleanly.
+        yield* putFileWork(podKey, { p: 1 });
+        const podOk = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("pod.save", podKey, (wBy) =>
+              applyOne(
+                { tier: "user", homeId: userHome.homeId, relPath: "Pods/p1/settings/a.json" },
+                '{"p":1}',
+                wBy,
+              ),
+            ),
+            {},
+            by,
+            { id: "hw-pod-ok" },
+          ),
+        );
+        expect(podOk.state).toBe("succeeded");
+        expect((yield* as(host, human)(workRead.get(podKey))).doc).toEqual({ fields: {} });
+
+        // 5. Project A write retires Project A Work, while Project A's home_write CANNOT retire Project B Work (same relPath)!
+        yield* putFileWork(projAKey, { p: "A" });
+        yield* putFileWork(projBKey, { p: "B" });
+        const crossProj = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.cross-proj", projBKey, (wBy) =>
+              applyOne(
+                { tier: "project", homeId: projA.homeId, relPath: "Settings/ducts.json" },
+                '{"p":"A-wrong"}',
+                wBy,
+              ),
+            ),
+            {},
+            by,
+            { id: "hw-cross-proj" },
+          ),
+        );
+        expect(crossProj.state).toBe("failed");
+        expect((yield* as(host, human)(workRead.get(projBKey))).doc).toEqual({
+          fields: { x: { p: "B" } },
+        });
+
+        const projAOk = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.proj-a", projAKey, (wBy) =>
+              applyOne(
+                { tier: "project", homeId: projA.homeId, relPath: "Settings/ducts.json" },
+                '{"p":"A"}',
+                wBy,
+              ),
+            ),
+            {},
+            by,
+            { id: "hw-proj-a-ok" },
+          ),
+        );
+        expect(projAOk.state).toBe("succeeded");
+        expect((yield* as(host, human)(workRead.get(projAKey))).doc).toEqual({ fields: {} });
+
+        // 6. Rolled-back (`undone_by_seq !== null`) and cross-file writes are rejected!
+        const undoneReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.undone", projBKey, (wBy) =>
+              Effect.gen(function* () {
+                const w = yield* applyOne(
+                  { tier: "project", homeId: projB.homeId, relPath: "Settings/ducts.json" },
+                  '{"p":"B-undone"}',
+                  wBy,
+                );
+                yield* homes.undo(w.seq, wBy);
+                return w;
+              }),
+            ),
+            {},
+            by,
+            { id: "hw-undone" },
+          ),
+        );
+        expect(undoneReceipt.state).toBe("failed");
+        expect((yield* as(host, human)(workRead.get(projBKey))).doc).toEqual({
+          fields: { x: { p: "B" } },
+        });
+
+        const crossFileReceipt = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          journal.execute(
+            makeFileSaveCmd("settings.cross-file", projBKey, (wBy) =>
+              applyOne(
+                { tier: "project", homeId: projB.homeId, relPath: "Settings/other.json" },
+                '{"other":true}',
+                wBy,
+              ),
+            ),
+            {},
+            by,
+            { id: "hw-cross-file" },
+          ),
+        );
+        expect(crossFileReceipt.state).toBe("failed");
+
+        // 7. Document-bound Work can NEVER cite a home-write!
+        const docSeed = yield* seedCells(host, { a: 1 });
+        const docHomeWriteCmd = defineWorkWrite<
+          Record<string, never>,
+          { readonly token: ConfirmationToken }
+        >(
+          { key: "doc.bad-hw" },
+          {
+            bind: (_input, ctx) =>
+              Effect.sync(() => ({
+                prepared: {
+                  token: ctx.mintConfirmation({
+                    work: familiesWork,
+                    consumedAt: docSeed.revision,
+                    path: ["cells", "a"],
+                    valueHash: valueHashOf(1),
+                  }),
+                },
+                claims: [],
+                consumes: [],
+                footprint: [],
+              })),
+            run: (prepared, step) =>
+              Effect.gen(function* () {
+                const w = yield* asWrite(
+                  host,
+                  human,
+                )((wBy) =>
+                  applyOne(
+                    { tier: "user", homeId: userHome.homeId, relPath: "Settings/ducts.json" },
+                    '{"doc":false}',
+                    wBy,
+                  ),
+                );
+                yield* step.confirm([
+                  {
+                    token: prepared.token,
+                    evidence: { kind: "home-write", seq: w.seq, sha256: w.sha256 },
+                  },
+                ]);
+                return { result: {} };
+              }),
+          },
+        );
+        const docHwRes = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(docHomeWriteCmd, {}, by, { id: "hw-doc-bound" }));
+        expect(docHwRes.state).toBe("failed");
+        expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
+      }),
+  );
+
+  effectTest(
+    "13. Loop-Breaker Falsifier 2: legacy raw Command with 0 attempts and 0 home_write retires 0 cells; unproven step.confirm refuses retirement.unproven",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("legacy-zero-evidence");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const seeded = yield* seedCells(host, { a: 1 });
+
+        const legacyNoop: Command<Record<string, never>, Record<string, never>> = {
+          key: "legacy.noop",
+          bind: () =>
+            Effect.succeed({
+              prepared: {},
+              claims: [],
+              consumes: [],
+              footprint: [],
+              retire: [{ key: familiesWork, consumedAt: seeded.revision, paths: [["cells", "a"]] }],
+            }),
+          run: () => Effect.succeed({ result: "noop" }),
+        };
+        const legacyRes = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(legacyNoop, {}, by, { id: "leg-noop" }));
+        expect(legacyRes.state).toBe("succeeded");
+        expect(legacyRes.retirements).toEqual([]);
+        expect(yield* attempts(host, "leg-noop")).toEqual([]);
+        expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
+
+        // `step.confirm` with nonexistent stepId refuses `retirement.unproven`!
+        let confirmProblem: string | undefined;
+        const badStepCmd = defineWorkWrite<
+          Record<string, never>,
+          { readonly token: ConfirmationToken }
+        >(
+          { key: "bad.step-confirm" },
+          {
+            bind: (_input, ctx) =>
+              Effect.sync(() => ({
+                prepared: {
+                  token: ctx.mintConfirmation({
+                    work: familiesWork,
+                    consumedAt: seeded.revision,
+                    path: ["cells", "a"],
+                    valueHash: valueHashOf(1),
+                  }),
+                },
+                claims: [],
+                consumes: [],
+                footprint: [],
+              })),
+            run: (prepared, step) =>
+              Effect.gen(function* () {
+                const exit = yield* Effect.exit(
+                  step.confirm([
+                    {
+                      token: prepared.token,
+                      evidence: { kind: "op-attempt", stepId: "no-such-step" },
+                    },
+                  ]),
+                );
+                if (Exit.isFailure(exit)) {
+                  const err = exit.cause.reasons[0];
+                  if (err?._tag === "Fail") confirmProblem = (err.error as Refused).problem;
+                }
+                return { result: {} };
+              }),
+          },
+        );
+        const badRes = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(badStepCmd, {}, by, { id: "bad-confirm-1" }));
+        expect(badRes.state).toBe("succeeded");
+        expect(confirmProblem).toBe("retirement.unproven");
+        expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
+      }),
+  );
+
+  effectTest(
+    "14. Loop-Breaker Falsifiers 3 & 4: deterministic mint revocation (sync throw, Effect.fail, interrupt, normal) + deep caller/token immutability + cross-bind rejection",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("mint-revoke-immut");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const seeded = yield* seedCells(host, { a: 1, b: 2 });
+        const sampleCell = () => ({
+          work: familiesWork,
+          consumedAt: seeded.revision,
+          path: ["cells", "a"] as WorkPath,
+          valueHash: valueHashOf(1),
+        });
+
+        // (a) Synchronous throw inside bind() revokes stashed mintConfirmation immediately.
+        let stashedSync: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
+        const syncThrowCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
+          { key: "revoke.sync" },
+          {
+            bind: (_i, ctx) => {
+              stashedSync = ctx.mintConfirmation;
+              throw new Error("sync-boom");
+            },
+            run: () => Effect.succeed({}),
+          },
+        );
+        const syncExit = yield* Effect.exit(
+          asWrite(host, human)((by) => journal.execute(syncThrowCmd, {}, by, { id: "rev-sync" })),
+        );
+        expect(Exit.isFailure(syncExit)).toBe(true);
+        expect(() => stashedSync!(sampleCell())).toThrow(/revoked after bind/i);
+
+        // (b) Effect.fail inside bind() revokes stashed mintConfirmation.
+        let stashedFail: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
+        const failCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
+          { key: "revoke.fail" },
+          {
+            bind: (_i, ctx) => {
+              stashedFail = ctx.mintConfirmation;
+              return Effect.fail(
+                new Refused({ problem: "bind.failed", status: 409, message: "no" }),
+              );
+            },
+            run: () => Effect.succeed({}),
+          },
+        );
+        expect(
+          yield* refusal(
+            asWrite(host, human)((by) => journal.execute(failCmd, {}, by, { id: "rev-fail" })),
+          ),
+        ).toBe("bind.failed");
+        expect(() => stashedFail!(sampleCell())).toThrow(/revoked after bind/i);
+
+        // (c) Fiber interruption mid-bind revokes stashed mintConfirmation.
+        let stashedInt: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
+        const started = yield* Deferred.make<void>();
+        const neverDone = yield* Deferred.make<void>();
+        const intCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
+          { key: "revoke.interrupt" },
+          {
+            bind: (_i, ctx) => {
+              stashedInt = ctx.mintConfirmation;
+              return Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(neverDone)),
+                Effect.as({ prepared: {}, claims: [], consumes: [], footprint: [] }),
+              );
+            },
+            run: () => Effect.succeed({}),
+          },
+        );
+        const fib = yield* Effect.forkChild(
+          asWrite(host, human)((by) => journal.execute(intCmd, {}, by, { id: "rev-int" })),
+        );
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(fib);
+        expect(() => stashedInt!(sampleCell())).toThrow(/revoked after bind/i);
+
+        // (d) Normal completion revokes mintConfirmation + deep immutability of caller inputs & token!
+        let stashedOk: ((c: ReturnType<typeof sampleCell>) => ConfirmationToken) | undefined;
+        let mintedFileToken: ConfirmationToken | undefined;
+        const mutPath = ["cells", "a"];
+        const mutFileWork = {
+          binding: "file" as const,
+          route: "settings",
+          file: { home: "firm" as const, path: "Settings/ducts.json" },
+        };
+        const immutCmd = defineWorkWrite<
+          Record<string, never>,
+          { readonly token: ConfirmationToken }
+        >(
+          { key: "revoke.ok-immut" },
+          {
+            bind: (_i, ctx) =>
+              Effect.sync(() => {
+                stashedOk = ctx.mintConfirmation;
+                const token = ctx.mintConfirmation({
+                  work: familiesWork,
+                  consumedAt: seeded.revision,
+                  path: mutPath,
+                  valueHash: valueHashOf(1),
+                });
+                mintedFileToken = ctx.mintConfirmation({
+                  work: mutFileWork,
+                  consumedAt: 1,
+                  path: ["fields", "x"],
+                  valueHash: valueHashOf("v"),
+                });
+                // Mutate caller-owned objects AFTER minting!
+                mutPath[1] = "b";
+                mutPath.push("extra");
+                (mutFileWork.file as { path: string }).path = "Settings/widened.json";
+                return { prepared: { token }, claims: [], consumes: [], footprint: [] };
+              }),
+            run: (prepared, step) =>
+              Effect.gen(function* () {
+                const sent = yield* step.native({
+                  key: "families.batch.leaf",
+                  sessionId: SESSION,
+                  body: { name: "a" },
+                  target: { key: DOC, fence },
+                  requestId: "immut-step-a",
+                });
+                yield* step.confirm([
+                  { token: prepared.token, evidence: { kind: "op-attempt", stepId: sent.stepId } },
+                ]);
+                return { result: {} };
+              }),
+          },
+        );
+        const okDone = yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(immutCmd, {}, by, { id: "rev-ok" }));
+        expect(okDone.state).toBe("succeeded");
+        expect(() => stashedOk!(sampleCell())).toThrow(/revoked after bind/i);
+        // Only original `["cells", "a"]` retired; mutated `b` stayed intact!
+        expect((yield* readCells(host)).doc).toEqual({ cells: { b: 2 } });
+        // Token and nested work.file / path are deeply frozen and throw TypeError on mutation!
+        expect(mintedFileToken!.work).toEqual({
+          binding: "file",
+          route: "settings",
+          file: { home: "firm", path: "Settings/ducts.json" },
+        });
+        expect(() => {
+          (mintedFileToken!.path as string[]).push("tamper");
+        }).toThrow(TypeError);
+        expect(() => {
+          (mintedFileToken!.work as { file: { path: string } }).file.path = "tamper";
+        }).toThrow(TypeError);
+
+        // Cross-bind token smuggling via step.confirm refuses `retirement.invalid-token`!
+        let smuggleProblem: string | undefined;
+        const smuggleCmd = defineWorkWrite<Record<string, never>, Record<string, never>>(
+          { key: "smuggle.cross-bind" },
+          {
+            bind: (_i, ctx) =>
+              Effect.sync(() => {
+                ctx.mintConfirmation({
+                  work: familiesWork,
+                  consumedAt: 2,
+                  path: ["cells", "b"],
+                  valueHash: valueHashOf(2),
+                });
+                return { prepared: {}, claims: [], consumes: [], footprint: [] };
+              }),
+            run: (_p, step) =>
+              Effect.gen(function* () {
+                const sent = yield* step.native({
+                  key: "families.batch.leaf",
+                  sessionId: SESSION,
+                  body: { name: "b" },
+                  target: { key: DOC, fence },
+                  requestId: "smuggle-b",
+                });
+                const exit = yield* Effect.exit(
+                  step.confirm([
+                    {
+                      token: mintedFileToken!,
+                      evidence: { kind: "op-attempt", stepId: sent.stepId },
+                    },
+                  ]),
+                );
+                if (Exit.isFailure(exit)) {
+                  const err = exit.cause.reasons[0];
+                  if (err?._tag === "Fail") smuggleProblem = (err.error as Refused).problem;
+                }
+                return { result: {} };
+              }),
+          },
+        );
+        yield* asWrite(
+          host,
+          human,
+        )((by) => journal.execute(smuggleCmd, {}, by, { id: "smuggle-1" }));
+        expect(smuggleProblem).toBe("retirement.invalid-token");
+        expect((yield* readCells(host)).doc).toEqual({ cells: { b: 2 } });
+      }),
+  );
+
+  effectTest(
+    "15. Loop-Breaker Falsifiers 5b/5c/5d: leaf-3 failure retires 2/3; crash between leaf-2 confirm & leaf-3 dispatch retires 2/3; crash before any confirm (G13) retires 0/3",
+    () =>
+      Effect.gen(function* () {
+        // 5b. Leaf 3 fails in Revit -> settles `incomplete`, retires exact 2/3 (`a`, `b`), keeps `c` staged.
+        const hostFail = yield* bootHost("leaf3-fail");
+        const seedFail = yield* seedCells(hostFail, { a: 1, b: 2, c: 3 });
+        const failGate = yield* hostFail.controls.revit.holdOp("f3:c");
+        yield* failGate.release({ verdict: "failed" });
+        const pairFail = makeBatchPair({ stepIdPrefix: "f3" });
+        yield* asWrite(
+          hostFail,
+          human,
+        )((by) =>
+          Context.get(hostFail.ctx, ActionJournal).execute(
+            pairFail.preview,
+            { work: { key: familiesWork, revision: seedFail.revision } },
+            by,
+            { id: "f3-prev", target: docTarget },
+          ),
+        );
+        const failRes = yield* asWrite(
+          hostFail,
+          human,
+        )((by) =>
+          Context.get(hostFail.ctx, ActionJournal).execute(
+            pairFail.apply,
+            { work: { key: familiesWork, revision: seedFail.revision } },
+            by,
+            { id: "f3-apply", target: docTarget },
+          ),
+        );
+        expect(failRes.state).toBe("incomplete");
+        expect((yield* readCells(hostFail)).doc).toEqual({ cells: { c: 3 } });
+
+        // 5c. Crash between leaf-2 confirm and leaf-3 dispatch (no open step) -> retires exact 2/3 (`a`, `b`), keeps `c` staged.
+        const hostMid = yield* bootHost("crash-mid-batch");
+        const seedMid = yield* seedCells(hostMid, { a: 1, b: 2, c: 3 });
+        const pauseMid = {
+          reached: yield* Deferred.make<void>(),
+          resume: yield* Deferred.make<void>(),
+        };
+        const pairMid = makeBatchPair({ pauseBeforeStep: 2, pause: pauseMid, stepIdPrefix: "cm" });
+        yield* asWrite(
+          hostMid,
+          human,
+        )((by) =>
+          Context.get(hostMid.ctx, ActionJournal).execute(
+            pairMid.preview,
+            { work: { key: familiesWork, revision: seedMid.revision } },
+            by,
+            { id: "cm-prev", target: docTarget },
+          ),
+        );
+        yield* asWrite(
+          hostMid,
+          human,
+        )((by) =>
+          Context.get(hostMid.ctx, ActionJournal).execute(
+            pairMid.apply,
+            { work: { key: familiesWork, revision: seedMid.revision } },
+            by,
+            { id: "cm-apply", target: docTarget, wait: false },
+          ),
+        );
+        yield* Deferred.await(pauseMid.reached);
+        const recMid = yield* restart(hostMid);
+        yield* Context.get(recMid.ctx, ActionJournal).reconcile();
+        expect((yield* readCells(recMid)).doc).toEqual({ cells: { c: 3 } });
+
+        // 5d. Crash before ANY step.confirm (G13) -> settles `retirements: "unrecorded"`, retires 0/3!
+        const hostG13 = yield* bootHost("crash-g13");
+        const seedG13 = yield* seedCells(hostG13, { a: 1, b: 2, c: 3 });
+        const pauseG13 = {
+          reached: yield* Deferred.make<void>(),
+          resume: yield* Deferred.make<void>(),
+        };
+        const pairG13 = makeBatchPair({
+          pause: pauseG13,
+          pauseOnUnknown: true,
+          skipIncrementalConfirm: true,
+          onBeforeStep: (idx) =>
+            idx === 0
+              ? Effect.sync(() =>
+                  hostG13.controls.revit.failNextExchange(SESSION, "uncertain", {
+                    admitBeforeFail: true,
+                  }),
+                )
+              : Effect.void,
+          stepIdPrefix: "g13",
+        });
+        yield* asWrite(
+          hostG13,
+          human,
+        )((by) =>
+          Context.get(hostG13.ctx, ActionJournal).execute(
+            pairG13.preview,
+            { work: { key: familiesWork, revision: seedG13.revision } },
+            by,
+            { id: "g13-prev", target: docTarget },
+          ),
+        );
+        yield* asWrite(
+          hostG13,
+          human,
+        )((by) =>
+          Context.get(hostG13.ctx, ActionJournal).execute(
+            pairG13.apply,
+            { work: { key: familiesWork, revision: seedG13.revision } },
+            by,
+            { id: "g13-apply", target: docTarget, wait: false },
+          ),
+        );
+        yield* Deferred.await(pauseG13.reached);
+        const recG13 = yield* restart(hostG13);
+        yield* Context.get(recG13.ctx, ActionJournal).reconcile();
+        const [afterG13] = yield* as(
+          recG13,
+          human,
+        )(Context.get(recG13.ctx, ActionJournal).read({ id: "g13-apply" }));
+        expect(afterG13!.state).toBe("unknown");
+        expect(afterG13!.retirements).toBe("unrecorded");
+        expect((yield* readCells(recG13)).doc).toEqual({ cells: { a: 1, b: 2, c: 3 } });
       }),
   );
 });

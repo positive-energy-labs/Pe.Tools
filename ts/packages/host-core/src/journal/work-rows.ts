@@ -21,6 +21,7 @@ import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
 import type { CoreDb } from "../ports.ts";
 import { Refused, type WorkPut, type WorkRetirement, type WorkRoutes } from "../services.ts";
+import { sha256Hex } from "../sha256.ts";
 import {
   canonicalJson,
   changedPaths,
@@ -351,9 +352,12 @@ export function retireWork(
         edit.revision > retirement.consumedAt &&
         edit.record.changes.some((c) => overlaps(c.path, path)),
     );
-  const retired = fulfilled.filter(
-    (path) => valueAt(stored.doc, path) !== undefined && !movedSince(path),
-  );
+  const retired = fulfilled.filter((path, i) => {
+    const cur = valueAt(stored.doc, path);
+    if (cur === undefined || movedSince(path)) return false;
+    const expectedHash = retirement.valueHashes?.[i];
+    return expectedHash === undefined || sha256Hex(canonicalJson(cur)) === expectedHash;
+  });
   for (const edit of history)
     if (
       edit.revision <= retirement.consumedAt &&

@@ -135,22 +135,22 @@ export interface CommandRetirementPlan {
   readonly consumedAt: number;
   readonly paths: ReadonlyArray<WorkPath>;
 }
-/** One bound editable cell leaf persisted in `receipt_json` for runtime and crash recovery. */
-export interface BoundRetirementLeaf {
-  readonly stepId?: string;
+export type WriteEvidence =
+  | { readonly kind: "op-attempt"; readonly stepId: string }
+  | { readonly kind: "home-write"; readonly seq: number; readonly sha256: Sha256 | null };
+export type StepDispatched = Dispatched & { readonly stepId: string };
+export interface RetirementCellSpec {
   readonly work: WorkKey;
   readonly consumedAt: number;
   readonly path: WorkPath;
   readonly valueHash: Sha256;
+  readonly stepId?: string;
 }
-/** Runtime-unforgeable token minted only inside `defineWorkWrite` bind (construction-symbol pattern). */
-export interface WorkConfirmationToken {
-  readonly workKey: WorkKey;
-  readonly rev: number;
-  readonly path: WorkPath;
-  readonly valueHash: Sha256;
-  readonly stepId: string | undefined;
-}
+export type ConfirmationToken = RetirementCellSpec;
+export type ConfirmedToken = {
+  readonly token: ConfirmationToken;
+  readonly evidence: WriteEvidence;
+};
 export interface BindContext {
   readonly by: Writer;
   readonly requestId: string;
@@ -174,7 +174,6 @@ export interface Bound<P> {
   readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
   /** The Work this command consumed: the most a confirmed success may retire atomically with its receipt. */
   readonly retire?: ReadonlyArray<CommandRetirementPlan>;
-  readonly boundRetirements?: ReadonlyArray<BoundRetirementLeaf>;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -185,13 +184,15 @@ export interface StepRunner {
     readonly requestId?: string;
     /** Optional override for derived command provenance; omitted stamps the owning command's `key`. */
     readonly via?: string | null;
-  }) => Effect.Effect<Dispatched, Refused>;
+  }) => Effect.Effect<StepDispatched, Refused>;
   readonly contributed: (step: {
     readonly kind: string;
     readonly key: string;
     readonly input: unknown;
     readonly requestId?: string;
-  }) => Effect.Effect<Dispatched, Refused>;
+  }) => Effect.Effect<StepDispatched, Refused>;
+  /** Durably records token confirmations after verifying real AuthorityDb write evidence in `tx`. */
+  readonly confirm: (entries: ReadonlyArray<ConfirmedToken>) => Effect.Effect<void, Refused>;
 }
 export interface StepRecovery {
   readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched, Refused>;
@@ -204,8 +205,8 @@ export interface CommandRunResult {
   readonly result?: unknown;
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
-  /** Runtime-unforgeable confirmation tokens minted by `defineWorkWrite` bind for verified leaves. */
-  readonly confirmedTokens?: ReadonlyArray<WorkConfirmationToken>;
+  /** Runtime-unforgeable confirmation tokens paired with real write evidence for verified leaves. */
+  readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;
@@ -424,6 +425,8 @@ export interface WorkRetirement {
   readonly consumedAt: number;
   /** Paths confirmed applied (e.g. cell-level `confirmedRetirement` paths). */
   readonly paths: ReadonlyArray<WorkPath>;
+  /** Optional per-path value digests bound at admission; mismatched values never retire. */
+  readonly valueHashes?: ReadonlyArray<Sha256 | undefined>;
   /** Action receipt id whose confirmed outcome retired these cells. */
   readonly receiptId: string;
 }

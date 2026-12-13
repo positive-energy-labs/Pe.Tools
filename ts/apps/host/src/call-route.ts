@@ -407,15 +407,15 @@ const readOnlyScript = (
       );
     const journal = yield* ActionJournal;
     const by = yield* writer(identity);
-    const input = isRecord(request) ? request : {};
-    const scriptCommand = defineCommand(
+    const body = isRecord(request) ? request : {};
+    const cmd = defineCommand(
       { key },
       {
-        bind: (body: Record<string, unknown>) =>
+        bind: (input: Record<string, unknown>) =>
           Effect.gen(function* () {
             const sessionId = target.session || (yield* resolveOpenDocument(target)).sessionId;
             return {
-              prepared: { sessionId, body },
+              prepared: { sessionId, input },
               claims: [],
               consumes: [],
               footprint: [],
@@ -427,7 +427,7 @@ const readOnlyScript = (
             .native({
               key,
               sessionId: p.sessionId,
-              body: p.body,
+              body: p.input,
               target: "fence" in target ? { key: target.key, fence: target.fence } : null,
             })
             .pipe(
@@ -438,7 +438,7 @@ const readOnlyScript = (
       },
     );
     const settled = yield* journal
-      .execute(scriptCommand, input, by, { id: identity.requestId, target, wait: true })
+      .execute(cmd, body, by, { id: identity.requestId, target, wait: true })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     if (settled.state !== "succeeded")
       return yield* refuse(

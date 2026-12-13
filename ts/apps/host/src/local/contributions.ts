@@ -219,34 +219,20 @@ export function classifyRevitCliReply(
   envelope: SdkEnvelopeShape,
   options?: { readonly expectSession?: string; readonly keepEnvelope?: boolean },
 ): AttemptOutcome {
-  const classified = classifySdkEnvelope(
+  const c = classifySdkEnvelope(
     { argv: rawArgv, expectSession: options?.expectSession },
     args,
     requestId,
     envelope,
     options?.keepEnvelope ?? false,
   );
-  switch (classified.kind) {
-    case "ok":
-      return { kind: "succeeded", result: classified.value };
-    case "terminal-error":
-      return classified.outcome === "cancelled"
-        ? { kind: "cancelled" }
-        : {
-            kind: "failed",
-            status: classified.status,
-            message: classified.message,
-            payload: classified.payload,
-          };
-    case "refused":
-      return { kind: "refused", message: classified.message };
-    case "unknown":
-      return {
-        kind: "unknown",
-        dispatched: classified.dispatched,
-        message: classified.message,
-      };
-  }
+  if (c.kind === "ok") return { kind: "succeeded", result: c.value };
+  if (c.kind === "refused") return { kind: "refused", message: c.message };
+  if (c.kind === "unknown")
+    return { kind: "unknown", dispatched: c.dispatched, message: c.message };
+  return c.outcome === "cancelled"
+    ? { kind: "cancelled" }
+    : { kind: "failed", status: c.status, message: c.message, payload: c.payload };
 }
 
 /** Delegate `pe-revit op result` recovery classification to the canonical `sdk-dispatch.ts` owner. */
@@ -264,12 +250,9 @@ export function makeRevitLaunchStep(
     readonly input: unknown;
   }): Effect.fn.Return<AttemptOutcome> {
     const parsed = revitCliStepInput.safeParse(step.input);
-    if (!parsed.success) {
-      return { kind: "refused", message: "Invalid pe-revit step input." };
-    }
-    if (!config) {
+    if (!parsed.success) return { kind: "refused", message: "Invalid pe-revit step input." };
+    if (!config)
       return { kind: "refused", message: "Desktop host config is required to launch pe-revit." };
-    }
     const {
       argv: rawArgv,
       limit,
@@ -279,12 +262,11 @@ export function makeRevitLaunchStep(
       process: proc,
     } = parsed.data;
     if (document || proc) {
-      if (!document || !proc || !options?.verifyDocumentFence) {
+      if (!document || !proc || !options?.verifyDocumentFence)
         return {
           kind: "refused",
           message: "Document and process fence verification is required before running pe-revit.",
         };
-      }
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }

@@ -39,17 +39,12 @@ const preparedSchema = z.object({
 });
 
 type WorkSpec = NonNullable<Tool["work"]> & { schema: z.ZodType<Record<string, unknown>> };
-const workSpec = (
-  route: string,
-  registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
-) =>
+type RouteSpec = import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>;
+const workSpec = (route: string, registeredWork?: RouteSpec) =>
   (registeredWork ??
     (Object.values(tools) as readonly Tool[]).find((tool) => tool.work?.route === route)
       ?.work) as WorkSpec;
-type Workspace = {
-  spec(route: string): import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType> | undefined;
-};
-/** A door bound to one owner has its spec at boot; `ANY_ROUTE` (the sheet pair) resolves the handle's owner. */
+type Workspace = { spec(route: string): RouteSpec | undefined };
 const specFor =
   (route: string, fixed: WorkSpec | undefined, workspace?: Workspace) => (handle: WorkHandle) => {
     if (route !== ANY_ROUTE) return fixed!;
@@ -79,9 +74,7 @@ async function deriveFromWork(
   const roster = await Effect.runPromise(fleet.roster);
   const act = admitted ?? fleetOpenAct(roster, target, observed.session.sessionId);
   if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
-  // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
   const spec = specOf(work);
-  // Each owner also resolves the native incarnation. The address check uses that same bound dependency below.
   const doc = (await ctx.selectWork(spec, work, (_doc, cells) => ({
     cells: cells.filter(({ cell }) => cell.edit).map(({ path }) => path),
     facts: Object.keys(_doc as object)
@@ -96,12 +89,7 @@ const withInput = (ctx: CommandContext, input: Record<string, unknown>): Command
   ...ctx,
   admission: { ...ctx.admission, input },
 });
-
 const intentPrepared = z.object({ input: z.record(z.string(), z.unknown()), value: z.unknown() });
-/**
- * Primitive 1's executor half, for a Work command with no seal (a SessionWrite capture): derive the
- * input from Work, then run the leaf. No preview entry, no seal, no recheck; it writes nothing to the model.
- */
 export function workIntentBoundary(
   executor: CommandExecutor,
   bridge: CommandFleet,
@@ -126,9 +114,9 @@ export function workIntentBoundary(
         prepare: () =>
           Effect.map(
             bindingStep(() => bound.prepare?.()),
-            (value) => ({
+            (v) => ({
               input,
-              value: executor.prepared.parse(value),
+              value: executor.prepared.parse(v),
             }),
           ),
       };
@@ -137,7 +125,6 @@ export function workIntentBoundary(
       const p = intentPrepared.parse(execution.prepared);
       return executor.run(withInput(ctx, p.input), { ...execution, prepared: p.value });
     },
-    // The wrapped executor declares over its own prepared value and the derived input.
     retire: retireWith(executor.retire, (prepared) => intentPrepared.parse(prepared)),
     recover: executor.recover
       ? (step, prepared, target) =>
@@ -174,14 +161,13 @@ export function workWriteBoundary(
   const hooks = definition.writeBoundary;
   if (hooks?.phase !== "preview" && hooks?.phase !== "apply")
     throw Error("Write command requires a preview or apply phase");
-  if (!hooks || typeof hooks.derive !== "function" || typeof hooks.preview !== "function")
+  if (typeof hooks.derive !== "function" || typeof hooks.preview !== "function")
     throw Error("Write command requires typed derive and preview bindings");
   if (!executor.seal) throw Error("Write command requires a producer-owned seal projection");
   const project = executor.seal;
-  const { route } = hooks;
   const specOf = specFor(
-    route,
-    route === ANY_ROUTE ? undefined : workSpec(route, registeredWork),
+    hooks.route,
+    hooks.route === ANY_ROUTE ? undefined : workSpec(hooks.route, registeredWork),
     deps.workspace,
   );
   return {
@@ -190,7 +176,6 @@ export function workWriteBoundary(
     prepared: preparedSchema,
     bind: async (ctx) => {
       const marks = deps.marks!;
-      // The entry is the mode: seal at the plan, recheck at the ModelWrite.
       const previewOnly = hooks.phase === "preview";
       const { work, input, target, observed, act } = await deriveFromWork(
         ctx,
@@ -210,23 +195,19 @@ export function workWriteBoundary(
       const preview = chosen instanceof Refused ? undefined : chosen?.preview;
       const previewSeal = chosen instanceof Refused ? undefined : chosen?.seal;
       const derivedContext = withInput(ctx, input);
-      // Reproduce generated paths and plan references from this exact preview, never a new caller payload.
       derivedContext.admission.id = !previewOnly && preview ? preview.id : ctx.admission.id;
       const bound = await executor.bind(derivedContext);
       const prepare = Effect.fn("WorkWriteBoundary.prepare")(function* () {
         const value = executor.prepared.parse(yield* bindingStep(() => bound.prepare?.()));
         if (!previewOnly && !preview) throw refused("Plan the current Work first", "preview.stale");
-        // The seal names the document mark itself; mark probes (the plan's sealed mark below, a document
-        // read's takenAt) are the journal's dispatch guard and stay out of the hash.
-        const dependencies = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
-          (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
-            item.kind !== "document-mark",
+        const consumed = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
+          (i): i is Exclude<Consumed, { kind: "document-mark" }> => i.kind !== "document-mark",
         );
-        const projection = project(value);
+        const { request, evidence } = project(value);
         yield* io(async () => marks.settled?.());
         const seal = computeWriteSeal({
           caller: ctx.caller,
-          request: projection.request,
+          request,
           input,
           work,
           incarnation: { target, process: observed.process },
@@ -236,8 +217,8 @@ export function workWriteBoundary(
             observedSince: marks.observedSince ?? null,
             changedAt: marks.changedAt(act.key),
           },
-          consumed: dependencies,
-          evidence: projection.evidence,
+          consumed,
+          evidence,
         });
         const changed = sealDiff(previewSeal, seal);
         if (!previewOnly && changed.length)
@@ -247,16 +228,12 @@ export function workWriteBoundary(
           );
         return { input, value, seal, previewOnly };
       });
+      const receiptClaim = preview ? [{ kind: "receipt" as const, id: preview.id }] : [];
       return {
         ...bound,
         consumes: [...(bound.consumes ?? []), ...sealedMarkProbe(target, previewSeal)],
         effects: previewOnly ? [] : bound.effects,
-        claims: previewOnly
-          ? []
-          : [
-              ...(bound.claims ?? []),
-              ...(preview ? [{ kind: "receipt" as const, id: preview.id }] : []),
-            ],
+        claims: previewOnly ? [] : [...(bound.claims ?? []), ...receiptClaim],
         preflight: previewOnly ? undefined : () => Effect.asVoid(prepare()),
         prepare,
       };

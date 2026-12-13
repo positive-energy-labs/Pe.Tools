@@ -182,13 +182,33 @@ const retirementState = z.union([
   z.literal(["none", "undecided", "unrecorded"]),
 ]);
 
-const boundRetirementLeaf = z.strictObject({
-  stepId: z.string().min(1).optional(),
-  work: workKeySchema,
-  consumedAt: z.number().int().nonnegative(),
-  path: workPathSchema,
-  valueHash: z.string().regex(/^[0-9a-f]{64}$/),
-});
+const hexSha = z.string().regex(/^[0-9a-f]{64}$/);
+const writeEvidence = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("op-attempt"), stepId: z.string().min(1) }),
+  z.strictObject({
+    kind: z.literal("home-write"),
+    seq: z.number().int().positive(),
+    sha256: hexSha.nullable(),
+  }),
+]);
+const boundRetirementOf = <W extends z.ZodType>(work: W) =>
+  z.strictObject({
+    mode: z.enum(["tokens", "legacy-plan"]),
+    admittedHomeWriteSeq: z.number().int().nonnegative(),
+    cells: z.array(
+      z.strictObject({
+        stepId: z.string().min(1).optional(),
+        work,
+        consumedAt: z.number().int().nonnegative(),
+        path: workPathSchema,
+        valueHash: hexSha,
+      }),
+    ),
+    confirmed: z.array(
+      z.strictObject({ cellIndex: z.number().int().nonnegative(), evidence: writeEvidence }),
+    ),
+    claimedHomeWrites: z.array(z.number().int().positive()).optional(),
+  });
 
 const actionAttempt = z.object({
   retirements: retirementState,
@@ -197,8 +217,8 @@ const actionAttempt = z.object({
   emitted: z.array(captureRefSchema).optional(),
   /** Optional and never defaulted: selected preview receipt id bound at apply admission. */
   previewRef: z.string().min(1).optional(),
-  /** Optional and never defaulted: bound retirement leaves persisted at admission for recovery. */
-  boundRetirements: z.array(boundRetirementLeaf).optional(),
+  /** Optional and never defaulted: bound retirement state persisted at admission for recovery. */
+  boundRetirement: boundRetirementOf(workKeySchema).optional(),
   id: z.string().min(1),
   key: z.string(),
   outcome: invocationOutcomeSchema.optional(),
@@ -261,7 +281,7 @@ const retainedAttempt = actionAttempt.extend({
       z.literal(["none", "undecided", "unrecorded"]),
     ])
     .default("unrecorded"),
-  boundRetirements: z.array(boundRetirementLeaf.extend({ work: retainedWorkKeySchema })).optional(),
+  boundRetirement: boundRetirementOf(retainedWorkKeySchema).optional(),
   snapshots: z.array(timelineSnapshotSchema.extend({ address: retainedWorkKeySchema })).optional(),
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
