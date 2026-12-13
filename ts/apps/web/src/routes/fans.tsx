@@ -229,8 +229,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                         onPage={pose.setPage}
                         parts={parts}
                         compareDigests
-                        evaluation={calc.evaluation ?? ""}
-                        current={calc.status === "ready"}
                       />
                     )}
                   />

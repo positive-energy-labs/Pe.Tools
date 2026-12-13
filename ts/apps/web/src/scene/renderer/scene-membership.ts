@@ -6,14 +6,13 @@ import {
   type ContextMode,
   type Paint as InstancePaint,
   type PaintOf,
-  type Pick,
   type SceneInstance,
 } from "@pe/web-kernel/scene/types";
-import * as THREE from "three";
+import type * as THREE from "three";
 import { FaceBatches, isGhost, prepareFaceBatches, uploadFaceBatches } from "../face-batches";
 import { OCCLUDER_LAYER } from "../glow";
 import { ID_LAYER, type ElementCode, type IdBuffer } from "../id-pass";
-import { pixelAt, rayAt } from "../picking";
+import { pixelAt } from "../picking";
 import type { PreparedGeometry } from "../prepare-geometry";
 import { planPaint, type ScenePlan } from "../scene-plan";
 import { setVeilField, type VeilField, type VeilUniforms } from "../veil";
@@ -38,12 +37,6 @@ export function createSceneMembership(opts: {
   getBounds: () => Bounds;
   getActiveCamera: () => THREE.Camera;
   getContextMode: () => ContextMode;
-  clipContains: (point: readonly number[]) => boolean;
-  intersectCap: (
-    id: number,
-    ray: THREE.Ray,
-    kept: (point: THREE.Vector3) => boolean,
-  ) => THREE.Vector3 | undefined;
   refreshIds: (shown: THREE.Camera) => void;
   onCommit: (info: {
     preserveLayers: boolean;
@@ -64,8 +57,6 @@ export function createSceneMembership(opts: {
     getBounds,
     getActiveCamera,
     getContextMode,
-    clipContains,
-    intersectCap,
     refreshIds,
     onCommit,
     onClear,
@@ -214,38 +205,6 @@ export function createSceneMembership(opts: {
       const asked = batch;
       const code = await ids.readSoon(pixel.x, pixel.y);
       return asked === batch ? elementOf(code) : null;
-    },
-    /** A click's hit: the element from the id buffer, then the world point where the pointer's
-     * ray first meets that one element's surviving surface (its own triangles or its cut face). */
-    pick: (at: { clientX: number; clientY: number }): Pick | null => {
-      const instance = pickElement(at);
-      const ray = instance && rayAt(canvas, at, getActiveCamera());
-      if (!instance || !ray) return null;
-      const id = batchIdByKey.get(instance.key)!;
-      const kept = (point: THREE.Vector3) => clipContains(point.toArray());
-      let point = batch.pointOn(id, ray, kept);
-      const cut = intersectCap(id, ray, kept);
-      if (
-        cut &&
-        (!point ||
-          cut.distanceToSquared(ray.origin) <
-            new THREE.Vector3(...point).distanceToSquared(ray.origin))
-      )
-        point = cut.toArray();
-      // The pixel is the element's, so a ray that grazes past every triangle still names it:
-      // answer with the ray's closest approach to the element.
-      const box = point ? null : boundsOfInstances(meshes, (i) => i === instance);
-      return {
-        instance,
-        point:
-          point ??
-          ray
-            .closestPointToPoint(
-              new THREE.Vector3(...center(box ?? getBounds())),
-              new THREE.Vector3(),
-            )
-            .toArray(),
-      };
     },
     dispose() {
       batch.disposeExcept();

@@ -1,14 +1,8 @@
-import {
-  projectThrough,
-  rayThrough,
-  type Project,
-  type Ray,
-  type Size,
-} from "@pe/web-kernel/scene/projection";
+import { projectThrough, type Project, type Size } from "@pe/web-kernel/scene/projection";
 import type * as THREE from "three";
 import { CameraStamp, mark, timing } from "./utils";
 
-export type FrameHandler = (project: Project, size: Size, ray: Ray) => void;
+export type FrameHandler = (project: Project, size: Size) => void;
 
 export function createFrameLoop(opts: {
   mount: HTMLElement;
@@ -33,7 +27,7 @@ export function createFrameLoop(opts: {
     if (!onFrame) return;
     const shown = getActiveCamera();
     if (!frameStamp.changed(shown, size.width, size.height)) return;
-    onFrame(projectThrough(shown, size), size, rayThrough(shown, size));
+    onFrame(projectThrough(shown, size), size);
   };
 
   const fence = (started: number) => {

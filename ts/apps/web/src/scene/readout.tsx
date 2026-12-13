@@ -1,6 +1,6 @@
 import { useCallback, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { Docked } from "#/scene/picture/floaters";
+import { Docked } from "#/scene/picture/docks";
 import { Button } from "@pe/ui/write";
 
 /** A notice stands over its line without moving the facts below it. */

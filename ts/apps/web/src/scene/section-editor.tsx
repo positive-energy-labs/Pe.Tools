@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { SceneSection, PlaneViewport } from "@pe/host-contracts/agent";
 import { varOf } from "@pe/ui/ground";
-import { Docked } from "#/scene/picture/floaters";
+import { Docked } from "#/scene/picture/docks";
 import { Button, Cell, OutcomeLine, Switcher } from "@pe/ui/write";
 import { AXIS_LABEL } from "@pe/web-kernel/scene/plane";
 import {

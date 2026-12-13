@@ -292,8 +292,6 @@ function useDuctSystemsScreen(
                               onPage={pose.setPage}
                               parts={parts}
                               compareDigests
-                              evaluation={network.evaluation ?? ""}
-                              current={network.status === "ready"}
                             />
                           )}
                         />

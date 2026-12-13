@@ -1,32 +1,16 @@
-import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useState } from "react";
 import type { DocumentKey, PicturePage } from "@pe/host-contracts/agent";
-import type { Finding, Mark, PlanPicture, XY } from "@pe/host-contracts/agent/slots";
-import { type SubjectKey, useMention } from "@pe/web-kernel/attention";
+import type { PlanPicture, XY } from "@pe/host-contracts/agent/slots";
+import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { ArtifactFrame, Pane } from "@pe/ui/pane";
-import { useElementIndex } from "@pe/web-kernel/element-index";
+import { useMention } from "@pe/web-kernel/attention";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { boundsOf } from "@pe/web-kernel/lib/affine-frame";
-import { boundsOfInstances, boundsOfPoints, center } from "@pe/web-kernel/scene/orbit";
-import {
-  type LayerOption,
-  type PictureLayer,
-  type PictureLine,
-  type PictureOverlayFrame,
-} from "@pe/web-kernel/scene/picture/content";
-import type { SceneMeshes } from "@pe/web-kernel/scene/types";
+import type { LayerOption, PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 import { Picture, type PicturePane } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
-import { subjectName } from "@pe/host-contracts/agent/subject-ref";
 import { DigestChanges, digestOutlines } from "./digest-changes";
-import {
-  elementRefOf,
-  markLayer,
-  resolveFindingMark,
-  type CapturedGeometry,
-  type PictureParts,
-} from "./picture-parts";
 
 const pathOf = (rings: readonly (readonly XY[])[]) =>
   rings
@@ -129,40 +113,14 @@ export function PlanPictureView({
   );
 }
 
-const FINDINGS: LayerOption = { key: "findings", label: "findings" };
-const KERNEL_LAYERS: readonly LayerOption[] = [
-  { key: "meshes", label: "meshes", chord: "M" },
-  FINDINGS,
-];
-
-function capturedOf(
-  meshes: SceneMeshes | null,
-  lines: readonly PictureLine[],
-  marks: readonly Mark[],
-): CapturedGeometry[] {
-  const refs = new Set(
-    marks.flatMap((mark) => (typeof mark.at === "string" ? [mark.at, elementRefOf(mark.at)] : [])),
-  );
-  return [...refs].flatMap((ref) => {
-    const b =
-      (meshes && boundsOfInstances(meshes, (instance) => instance.key === ref)) ??
-      boundsOfPoints(lines.filter((line) => line.key === ref).flatMap((line) => line.points));
-    return b
-      ? [
-          {
-            ref,
-            point: center(b),
-            box: { min: [b.minX, b.minY, b.minZ], max: [b.maxX, b.maxY, b.maxZ] },
-          } satisfies CapturedGeometry,
-        ]
-      : [];
-  });
-}
+const DEFAULT_LAYERS: readonly LayerOption[] = [{ key: "meshes", label: "meshes", chord: "M" }];
+const NO_IDS: readonly number[] = [];
 
 /**
  * Plain 3D model `<Picture>` wrapper over `scene/picture/picture` (ADR 0067, Contract 3).
  * Preserves full camera pose (`sceneView`, `viewport`, `layers`, `context`, `encoding`, `section`,
  * `selected`, `issue`) in TanStack Router search params so 3D deep links survive reload and sharing.
+ * Selection authority stays in the route's `WorkRoute` `AttentionScope`.
  */
 export function ModelPictureView({
   doc,
@@ -171,10 +129,6 @@ export function ModelPictureView({
   onPage,
   parts,
   compareDigests = false,
-  findings = [],
-  scopedRefs = [],
-  evaluation = "",
-  current = true,
 }: {
   readonly doc: DocumentKey | null;
   readonly name: string;
@@ -182,10 +136,6 @@ export function ModelPictureView({
   readonly onPage: (patch: Partial<PicturePage>) => void;
   readonly parts: PictureParts;
   readonly compareDigests?: boolean;
-  readonly findings?: readonly Finding[];
-  readonly scopedRefs?: readonly string[];
-  readonly evaluation?: string;
-  readonly current?: boolean;
 }) {
   const [comparison, setComparison] = useState<{
     doc: DocumentKey | null;
@@ -193,68 +143,19 @@ export function ModelPictureView({
   } | null>(null);
   const changes = comparison?.doc === doc ? comparison.changes : null;
   const outlines = useMemo(() => changes && digestOutlines(changes), [changes]);
-  const elements = useElementIndex();
 
-  const ids = useMemo(
-    () => (page.selected ? page.selected.split(",").filter(Boolean) : []),
-    [page.selected],
-  );
-  const selection = useMemo(
-    () =>
-      Atom.make<ReadonlySet<SubjectKey>>(
-        new Set(ids.filter((id): id is SubjectKey => id.includes(":"))),
-      ),
-    [ids],
-  );
-
-  const scoped = scopedRefs.map((ref) => elements.idOf(elementRefOf(ref))).filter(Number.isFinite);
-  const focusKey = JSON.stringify([scoped, parts.focus?.walked ?? [], parts.focus?.near ?? []]);
-  const focus = useMemo(() => {
-    const [own, walked, near] = JSON.parse(focusKey) as [number[], number[], number[]];
-    return { walked: [...new Set([...own, ...walked])], near };
-  }, [focusKey]);
-
-  const lines = parts.lines;
-  const findingsLayer = useMemo<PictureLayer[]>(
-    () =>
-      findings.length
-        ? [
-            {
-              key: "findings",
-              toggle: FINDINGS.key,
-              draw: ({ meshes }) =>
-                findings.flatMap((finding) => {
-                  const own: Mark = finding.mark ?? { kind: "ring", at: finding.subject };
-                  return (
-                    markLayer(
-                      resolveFindingMark(finding, capturedOf(meshes, lines, [own])),
-                      `finding:${finding.id}`,
-                    ) ?? []
-                  );
-                }),
-            },
-          ]
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(findings), lines],
-  );
+  const walked = parts.focus?.walked;
+  const near = parts.focus?.near;
+  const focus = useMemo(() => ({ walked: walked ?? NO_IDS, near: near ?? NO_IDS }), [walked, near]);
   const layers = useMemo(
-    () => [...(parts.layers ?? []), ...findingsLayer, ...(outlines ? [outlines] : [])],
-    [parts.layers, findingsLayer, outlines],
+    () => (outlines ? [...(parts.layers ?? []), outlines] : parts.layers),
+    [parts.layers, outlines],
   );
-  const options = parts.layerOptions ?? KERNEL_LAYERS;
-  const layerOptions = useMemo(
-    () =>
-      options.some((option) => option.key === FINDINGS.key) ? options : [...options, FINDINGS],
-    [options],
-  );
-  const overlay = (frame: PictureOverlayFrame) => <>{parts.overlay?.(frame)}</>;
 
-  const follows = parts.source ?? { version: evaluation, current };
-  const { focus: _focus, layerOptions: _options, source: _source, label, jump, ...content } = parts;
+  const follows = parts.source ?? { version: "", current: true };
+  const { focus: _focus, layerOptions, source: _source, label, jump, ...content } = parts;
   return (
     <Picture
-      selection={selection}
       source={{
         native: follows.current && doc && follows.version ? doc : null,
         doc,
@@ -270,8 +171,7 @@ export function ModelPictureView({
         ...content,
         focus,
         layers,
-        layerOptions,
-        overlay,
+        layerOptions: layerOptions ?? DEFAULT_LAYERS,
         furniture: {
           ...content.furniture,
           actions: (

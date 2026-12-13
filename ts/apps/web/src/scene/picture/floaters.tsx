@@ -2,10 +2,8 @@
  * The picture pane's two floaters: the orbit globe (`G`, the camera's minimap, drawing the subject's
  * centrelines in unit-sphere space) and the other picture small, where a click swaps the two.
  */
-import { createContext, use, useMemo, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import type { ComponentProps } from "react";
-import { Floater } from "@pe/ui/overlay";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import type { Floater } from "@pe/ui/overlay";
 import type { Key } from "@pe/ui/write";
 import type { PicturePage } from "@pe/host-contracts/agent";
 import { StageGlobe } from "#/scene/stage-globe";
@@ -17,34 +15,6 @@ import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { PictureBounds } from "@pe/web-kernel/scene/framing";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { PictureLine } from "@pe/web-kernel/scene/picture/content";
-
-type Corner = ComponentProps<typeof Floater>["corner"];
-/** The picture field's four corner docks. */
-export const Docks = createContext<Partial<Record<Corner, HTMLElement | null>>>({});
-
-/**
- * Picture furniture in a corner of the field. Floaters sharing a corner stack in its dock in mount
- * order (kit's one yield order), each keeping its own size and fold. The furniture is drawn where it
- * is computed (the model's section controls, the readout), so it reaches the dock by a portal: a
- * placement in the field, not an overlay, which overlay's no-portal rule is about. A notice (no
- * label) is never folded behind a button: it says why the picture is empty or wrong.
- */
-type Furniture = Omit<ComponentProps<typeof Floater>, "corner" | "label"> & { corner: Corner };
-export function Docked(p: Furniture & { label?: string }) {
-  const dock = use(Docks)[p.corner];
-  return dock
-    ? createPortal(
-        <div data-docked className="contents">
-          {p.label ? (
-            <Floater {...p} label={p.label} />
-          ) : (
-            <div className="flex max-w-[50cqi]">{p.children}</div>
-          )}
-        </div>,
-        dock,
-      )
-    : null;
-}
 
 /** One corner floater the picture draws, toggles from its head, and binds a chord to. */
 export type PictureFloater = Pick<ComponentProps<typeof Floater>, "corner" | "resize"> & {
@@ -90,6 +60,7 @@ export function usePictureFloaters({
   hoverGroup,
   swap,
   flat,
+  legend,
 }: {
   picture: PicturePage["picture"];
   pose: OrbitViewport | null;
@@ -102,9 +73,11 @@ export function usePictureFloaters({
   swap: () => void;
   /** The flat picture, drawn small; absent = the picture has one mode and no corner. */
   flat?: { key: string; label: string; small: () => ReactNode };
+  legend?: ReactNode;
 }): PictureFloater[] {
   const [globe, setGlobe] = useState(true);
   const [corner, setCorner] = useState(true);
+  const [legendOpen, setLegendOpen] = useState(true);
   const segments = useMemo(() => drawn.filter((line) => line.points.length > 1), [drawn]);
   // The globe draws the subject's centrelines in unit-sphere space, scaled from its own radius.
   const lines = useMemo(() => {
@@ -163,5 +136,18 @@ export function usePictureFloaters({
           },
         ] satisfies PictureFloater[])
       : []),
+    ...(legend == null || legend === false
+      ? []
+      : ([
+          {
+            key: "legend",
+            label: "legend",
+            says: "Show or hide the legend",
+            corner: "bl",
+            open: legendOpen,
+            toggle: () => setLegendOpen(!legendOpen),
+            body: legend,
+          },
+        ] satisfies PictureFloater[])),
   ] satisfies PictureFloater[];
 }

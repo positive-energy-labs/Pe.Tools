@@ -221,8 +221,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     getBounds: () => bounds,
     getActiveCamera: () => cameraRig.active(),
     getContextMode: () => contextMode,
-    clipContains: clip.contains,
-    intersectCap: caps.intersect,
     refreshIds: passes.refreshIds,
     onClear() {
       marks.clear();
@@ -322,7 +320,6 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     moves: cameraRig.moves,
     pickElement: membership.pickElement,
     pickElementSoon: membership.pickElementSoon,
-    pick: membership.pick,
     pickIssue: issuePicker.pickIssue,
     lightIssue: layerRuntime.lightIssue,
     reach: issuePicker.reach,

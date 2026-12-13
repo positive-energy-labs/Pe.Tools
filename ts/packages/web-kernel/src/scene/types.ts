@@ -1,6 +1,6 @@
 /**
  * The one 3D renderer's vocabulary: what it draws (`SceneMeshes`), what an answer adds on top
- * (`Layer3D`), and what the pointer is over (`Pick`). Coordinates are host internal feet, z up.
+ * (`Layer3D`), and the scene clipping/paint contracts. Coordinates are host internal feet, z up.
  */
 import type * as THREE from "three";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
@@ -136,12 +136,6 @@ export type Layer3D = {
   findings?: readonly string[];
   /** Update imperative materials (uniforms only, never React); true requests another frame. */
   frame?: (group: THREE.Group, at: LayerFrame) => boolean;
-};
-
-/** What the pointer is over: one element, and the world point the ray met it at. */
-export type Pick = {
-  instance: SceneInstance;
-  point: [number, number, number];
 };
 
 /** Up to three extruded even-odd polygons plus an optional world-foot section. Polygon frames

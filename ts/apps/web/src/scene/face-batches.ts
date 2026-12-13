@@ -38,12 +38,6 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 export const isGhost = (paint: Pick<Paint, "tier">, instance: SceneInstance) =>
   paint.tier === "context" && instance.primitive?.kind === "oriented-box";
 
-const triangle = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const;
-const local = new THREE.Ray();
-const met = new THREE.Vector3();
-const matrix = new THREE.Matrix4();
-const inverse = new THREE.Matrix4();
-
 /** Ownership follows the existing render passes, not focus/context membership. All shells and
  * context remain in ONE back-to-front sort; splitting those by owner would corrupt translucency.
  * Ghosts have no address: they keep a shown state and nothing else. */
@@ -81,35 +75,6 @@ export class FaceBatches {
   /** The scene index an element-id pixel names: its batch part and the instance within it. */
   elementAt(translucent: boolean, instance: number): number | undefined {
     return (translucent ? this.translucent : this.depth)?.ids[instance];
-  }
-  /**
-   * Where a ray first meets one element's own triangles, in world feet. The picture's element-id
-   * buffer already answered *which* element; this reads only that element's packed range, so the
-   * point has exactly the drawn float32 rounding. `keep` drops hits a section cut removed.
-   */
-  pointOn(id: number, ray: THREE.Ray, keep: (point: THREE.Vector3) => boolean) {
-    const at = this.addresses[id];
-    if (!at) return null;
-    const { mesh } = at.part;
-    const range = mesh.getGeometryRangeAt(mesh.getGeometryIdAt(at.local))!;
-    const positions = mesh.geometry.getAttribute("position");
-    mesh.getMatrixAt(at.local, matrix).premultiply(mesh.matrixWorld);
-    local.copy(ray).applyMatrix4(inverse.copy(matrix).invert());
-    let nearest = Infinity;
-    let point: [number, number, number] | null = null;
-    const [a, b, c] = triangle;
-    for (let i = range.start; i < range.start + range.count; i += 3) {
-      a.fromBufferAttribute(positions, i);
-      b.fromBufferAttribute(positions, i + 1);
-      c.fromBufferAttribute(positions, i + 2);
-      if (!local.intersectTriangle(a, b, c, false, met)) continue;
-      met.applyMatrix4(matrix);
-      const distance = ray.origin.distanceToSquared(met);
-      if (distance >= nearest || !keep(met)) continue;
-      nearest = distance;
-      point = met.toArray();
-    }
-    return point;
   }
   addTo(scene: THREE.Scene) {
     for (const part of this.parts) scene.add(part.mesh);

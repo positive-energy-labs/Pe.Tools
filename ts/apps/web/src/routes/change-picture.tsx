@@ -248,7 +248,7 @@ function ChangePicture() {
           clipVolume={clipVolume}
           layers={dimension?.layers}
           still={still}
-          onProject={(project, size, _ray, moving) => {
+          onProject={(project, size, moving) => {
             const ratio = Math.round((size.width / size.height) * 100) / 100;
             if (size.height && ratio !== aspect) setAspect(ratio);
             if (!moving) setLabel(dimension ? project(dimension.mid) : null);
