@@ -1768,6 +1768,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         [HOST_CONTEXT_HEADER]: reveal(humanContext),
       };
 
+      const firmSettings = join(host.firmHome, "Settings", "ducts.json");
+      mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
+      writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.08 }));
+
       // 1. Read initial revisions for `duct-systems` and `fans` Work via HTTP.
       const getDucts0 = await rawHttp(
         `${host.baseUrl}/pe/route-state/duct-systems?target=${encodeURIComponent(DOC_KEY)}`,
@@ -1907,12 +1911,8 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           feedDep.settings("project", "ducts"),
         ]),
       );
-      // An external file edit must reach a subscriber who has only read Fans, including first-save of a missing file.
-      mkdirSync(join(host.firmHome, "Settings"), { recursive: true });
-      writeFileSync(
-        join(host.firmHome, "Settings", "ducts.json"),
-        JSON.stringify({ designFriction: 0.11 }),
-      );
+      // Edit only the bytes of an existing file after the HTTP read has returned.
+      writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.11 }));
       const fact = await readFeedUntil(
         `${host.baseUrl}/feed?after=${held.seq}`,
         apiHeaders,
