@@ -92,7 +92,6 @@ import { InvalidRead, type DoorFailure, httpProblems, isDoorFailure } from "./ht
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { localHistory } from "./reads/history-routes.ts";
-import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
@@ -137,7 +136,6 @@ export interface HostWork {
   /** Bound here to the thread service so the call route dispatches pointers into thread meta. */
   pointers?: ThreadPointerPort;
   /** Bound here to the engine's session views so the Timeline reads Pea runs from them. */
-  peaSessions?: PeaSessionPort;
 }
 
 export interface PeRoutesOptions {

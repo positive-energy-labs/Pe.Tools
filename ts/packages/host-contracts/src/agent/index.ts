@@ -14,7 +14,6 @@ export * from "./input-lane.ts";
 export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
-export type { WorkJournalDoor, WorkJournalScope } from "./work-journal-door.ts";
 export { workFeedFailureMessage } from "./work-journal-door.ts";
 export type { WorkFeedFailure } from "./work-journal-door.ts";
 export * from "./history.ts";

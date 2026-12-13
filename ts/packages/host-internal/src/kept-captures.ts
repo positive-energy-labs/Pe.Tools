@@ -104,62 +104,6 @@ export class KeptCaptures<T extends Kept> {
     return this.live.states.get(keyOf(target)) ?? { kind: "empty", target };
   }
 
-  readonly refresh = Effect.fn("KeptCaptures.refresh")(function* <A, E, R, E2, R2>(
-    this: KeptCaptures<T>,
-    target: DocumentKey,
-    collect: Effect.Effect<A & { readonly capture: Omit<T, "id"> }, E, R>,
-    current: Effect.Effect<boolean, E2, R2>,
-  ) {
-    const keepCapture = (value: Omit<T, "id">) => this.keep(value);
-    const live = this.live;
-    const { states, generations, refreshing } = live;
-    const key = keyOf(target);
-    const generation = generations.get(key) ?? 0;
-    const fenced = () => (generations.get(key) ?? 0) !== generation;
-    const previous = previousOf(this.status(target));
-    refreshing.set(key, (refreshing.get(key) ?? 0) + 1);
-    states.set(key, { kind: "reading", target, ...previous });
-    const assertCurrent = Effect.gen(function* () {
-      if (fenced() || !(yield* current))
-        return yield* Effect.fail(
-          new Error("Snapshot target or generation changed before publication."),
-        );
-    });
-    return yield* Effect.gen(function* () {
-      const result = yield* collect;
-      yield* assertCurrent;
-      const capture = yield* Effect.try({
-        try: () => keepCapture(result.capture),
-        catch: (error) => error,
-      });
-      yield* assertCurrent;
-      states.set(key, { kind: "ready", target, captureId: capture.id });
-      return { result, capture };
-    }).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() => {
-          const left = (refreshing.get(key) ?? 1) - 1;
-          if (left) refreshing.set(key, left);
-          else refreshing.delete(key);
-          live.changed();
-          if (Exit.isSuccess(exit) || left || fenced()) return;
-          const error = Cause.hasInterrupts(exit.cause)
-            ? Error("Snapshot read was cancelled.")
-            : Cause.squash(exit.cause);
-          states.set(key, {
-            kind: "failed",
-            target,
-            error:
-              typeof error === "object" && error !== null && "message" in error
-                ? String(error.message)
-                : String(error),
-            ...previous,
-          });
-        }),
-      ),
-    );
-  });
-
   async saved(id: string): Promise<T> {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
     const { text } = await this.savedText(id);
@@ -226,54 +170,6 @@ export class KeptCaptures<T extends Kept> {
     }
     return out;
   }
-
-  private keep(value: Omit<T, "id">): T {
-    const id = sha256Hex(Buffer.from(JSON.stringify(value), "utf8"));
-    const capture = this.schema.parse({ id, ...value });
-    const serialized = JSON.stringify(capture);
-    if (this.db && this.cas) {
-      const payload = Buffer.from(serialized, "utf8");
-      const put = this.cas.putBytes(payload);
-      const stamp = new Date().toISOString();
-      const nowMs = Date.now();
-      this.db.db.transaction(
-        (tx) => {
-          tx.insert(blob)
-            .values({
-              sha256: put.sha256,
-              kind: "capture",
-              sizeBytes: put.sizeBytes,
-              createdMs: nowMs,
-              lastSeenMs: nowMs,
-            })
-            .onConflictDoUpdate({ target: blob.sha256, set: { lastSeenMs: nowMs } })
-            .returning({ sha256: blob.sha256 })
-            .all();
-          tx.insert(reading)
-            .values({
-              id: `${this.readingKind}:${id}`,
-              kind: this.readingKind,
-              scopeKey: this.kind,
-              blobSha: put.sha256,
-              state: "ready",
-              capturedAt: stamp,
-              completedAt: stamp,
-              metadataJson: "{}",
-            })
-            .onConflictDoUpdate({
-              target: reading.id,
-              set: { blobSha: put.sha256, completedAt: stamp },
-            })
-            .returning({ id: reading.id })
-            .all();
-        },
-        { behavior: "immediate" },
-      );
-      return capture;
-    }
-    this.live.memory.set(id, serialized);
-    return capture;
-  }
 }
 
 /** Every declared kind of one store, each with one live state for the store's life. */
@@ -331,9 +227,3 @@ export class CaptureKinds {
     ).pipe(Effect.asVoid);
   }
 }
-
-export const captured = <K extends string, T extends Kept>(
-  store: { readonly kept: CaptureKinds },
-  product: { readonly captures: Readonly<Record<K, z.ZodType<T>>> },
-  kind: NoInfer<K>,
-) => store.kept.of(kind, product.captures[kind]);

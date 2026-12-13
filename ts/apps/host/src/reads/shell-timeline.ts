@@ -104,24 +104,6 @@ type PeaSession = {
   };
   stale?: boolean;
 };
-/**
- * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
- * views and keeps nothing of its own, so the lane is empty while no engine is bound.
- */
-function peaSessionPort() {
-  let bound: (() => readonly PeaSession[]) | undefined;
-  const listeners = new Set<() => void>();
-  return {
-    bind: (sessions: () => readonly PeaSession[]) => void (bound = sessions),
-    read: () => bound?.() ?? [],
-    changed: () => listeners.forEach((notify) => notify()),
-    subscribe(notify: () => void) {
-      listeners.add(notify);
-      return () => void listeners.delete(notify);
-    },
-  };
-}
-export type PeaSessionPort = ReturnType<typeof peaSessionPort>;
 
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
