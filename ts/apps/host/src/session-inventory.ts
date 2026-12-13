@@ -19,7 +19,7 @@ import {
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
 import { RevitFleet, type FleetRoster } from "@pe/host-core";
-import { matchRosterDocument } from "@pe/host-internal/target-homes";
+import { matchRosterDocument, type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { HostFacts } from "./host-facts.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
@@ -31,16 +31,17 @@ export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 /** Decode explicit session/document scope headers sent by the UI, CLI, or a Page. */
 export function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
   const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
-  const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const key =
+    rawKey === undefined ? undefined : documentKeySchema.parse(decodeURIComponent(rawKey));
   const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
-  if (key !== undefined && !key) throw Error("Pass one document key");
   return {
-    ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
+    ...(key === undefined ? {} : { documentKey: key }),
     ...(fence === undefined
       ? {}
       : {
           documentFence: documentActTargetSchema.parse({
-            key: key && decodeURIComponent(key),
+            key,
             fence: JSON.parse(decodeURIComponent(fence)),
           }).fence,
         }),
@@ -104,10 +105,13 @@ interface Inventory {
   readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
 }
 
-function resolveSessionInRoster(
+export function resolveSessionInRoster(
   roster: FleetRoster,
   scope: HostSessionScope,
-): Effect.Effect<{ readonly sessionId: string }, InvalidRead> {
+): Effect.Effect<
+  { readonly sessionId: string; readonly document?: TargetDocumentRow },
+  InvalidRead
+> {
   if (!scope.bridgeSessionId && !scope.documentKey && !scope.session) {
     return Effect.fail(
       new InvalidRead({
@@ -160,7 +164,7 @@ function resolveSessionInRoster(
         }),
       );
     }
-    return Effect.succeed({ sessionId: doc.sessionId });
+    return Effect.succeed({ sessionId: doc.sessionId, document: doc });
   }
   if (candidates.length === 1) return Effect.succeed({ sessionId: candidates[0]!.sessionId });
   return Effect.fail(

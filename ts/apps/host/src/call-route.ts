@@ -8,6 +8,7 @@ import {
   nativePrincipals,
   receiptsForWork,
   actionStatusSchema,
+  openFenceSchema,
   sdkSessionSelectionSchema,
   workKeySchema,
   type ActionReceipt,
@@ -21,7 +22,12 @@ import {
   HOST_RPC_ORIGIN_HEADER,
   HOST_RPC_SDK_SESSION_HEADER,
 } from "@pe/host-contracts/contracts";
-import type { TsOnlyOperationKey, TsOnlyRequest } from "@pe/host-contracts/operation-types";
+import type {
+  HostSessionScope,
+  TsOnlyOperationKey,
+  TsOnlyOperationSchemas,
+  TsOnlyRequest,
+} from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
   AuthorityDb,
@@ -80,10 +86,22 @@ import {
 } from "./gateway-catalog.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
-import { getHostStatus, listBridgeSessions, openShellPath, tailLogs } from "./local-ops.ts";
+import {
+  getBridgeSessionSummary,
+  getHostStatus,
+  listBridgeSessions,
+  openShellPath,
+  tailLogs,
+} from "./local-ops.ts";
 import { capturePackage } from "./packages.ts";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
+import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
+import {
+  HOST_RPC_DOCUMENT_FENCE_HEADER,
+  readSessionScope,
+  resolveSessionInRoster,
+} from "./session-inventory.ts";
 import {
   listPods,
   listRuns,
@@ -159,12 +177,17 @@ const writerOf = (identity: RequestIdentityValue) => writer(identity);
 /** What the request's transport headers name (never its body): a document, a session, or none. */
 function headerTarget(
   headers: Readonly<Record<string, string | undefined>>,
+  rawFence?: string,
 ): ExecutionTarget | undefined {
   const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
   const session = headers[HOST_RPC_BRIDGE_SESSION_HEADER]?.trim() || undefined;
   if (rawKey) {
     const key = documentKeySchema.parse(decodeURIComponent(rawKey));
-    return { kind: "document", key, ...(session ? { session } : {}) };
+    const fence =
+      rawFence === undefined
+        ? undefined
+        : openFenceSchema.parse(JSON.parse(decodeURIComponent(rawFence)));
+    return { kind: "document", key, ...(session ? { session } : {}), ...(fence ? { fence } : {}) };
   }
   if (session) return { kind: "session", session };
   const sdk = headers[HOST_RPC_SDK_SESSION_HEADER];
@@ -238,7 +261,7 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
 
 type LocalCall = {
   readonly request: unknown;
-  readonly target: ExecutionTarget | undefined;
+  readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly aps: ReturnType<typeof makeAutodeskSignIn>;
   readonly pointers: ThreadPointers | undefined;
@@ -248,15 +271,9 @@ type LocalCall = {
  * The homes a host-local call reads, resolving a targeted document's project home from `@pe/host-core`
  * `RevitFleet`'s roster (`FleetDocument.projectHome`).
  */
-const homesOf = ({ target }: LocalCall) =>
+const homesOf = ({ scope }: LocalCall) =>
   Effect.gen(function* () {
-    if (target?.kind !== "document") return {} as { readonly pointer?: string | null };
-    const fleet = yield* RevitFleet;
-    return yield* targetHomes(fleet, {
-      documentKey: target.key,
-      bridgeSessionId: target.session,
-      ...("fence" in target && target.fence ? { documentFence: target.fence } : {}),
-    });
+    return yield* targetHomes(yield* RevitFleet, scope);
   });
 
 const pointerOwner = (pointers: ThreadPointers | undefined) =>
@@ -277,13 +294,14 @@ const sessionRows = Effect.gen(function* () {
   return yield* listBridgeSessions(fleet.roster);
 });
 
-/**
- * Read-only host-local entries served directly on `/call`.
- * Every mutating host-local op (`host.shell.open`, `settings.tiers.write`, `pod.member.write`,
- * `pod.member.save`, `aps.auth.login`, `aps.auth.logout`, `pointers.point`, `pointers.dismiss`)
- * is retired on `/call` and runs exclusively through `/actions` behind `ActionJournal` + `Writer`
- * (P-062).
- */
+type ReadOnlyLocalOperationKey = {
+  [K in TsOnlyOperationKey]: TsOnlyOperationSchemas[K] extends { effect: infer E }
+    ? E extends "Read"
+      ? K
+      : never
+    : K;
+}[TsOnlyOperationKey];
+
 const localReadEntries = {
   "pointers.list": (call: LocalCall) =>
     Effect.gen(function* () {
@@ -303,6 +321,23 @@ const localReadEntries = {
       };
     }),
   "bridge.sessions.list": () => sessionRows,
+  "bridge.sessions.summary": ({ scope }: LocalCall) =>
+    Effect.gen(function* () {
+      const roster = yield* (yield* RevitFleet).roster;
+      const sessionId =
+        Object.keys(scope).length === 0 && roster.sessions.length <= 1
+          ? roster.sessions[0]?.sessionId
+          : (yield* resolveSessionInRoster(roster, scope)).sessionId;
+      return yield* getBridgeSessionSummary(roster, sessionId);
+    }),
+  "toolbar.ribbon.read": ({ request, scope }: LocalCall) =>
+    Effect.gen(function* () {
+      return yield* readRibbon(
+        yield* decodeRequest("toolbar.ribbon.read", request),
+        scope,
+        yield* RevitFleet,
+      );
+    }),
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
   "pod.list": (call: LocalCall) =>
@@ -345,8 +380,9 @@ const localReadEntries = {
     Effect.flatMap(decodeRequest("aps.auth.token", call.request), (input) =>
       autodeskCall(() => call.aps.token(input)),
     ),
-} satisfies Partial<
-  Record<TsOnlyOperationKey, (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>>
+} satisfies Record<
+  ReadOnlyLocalOperationKey,
+  (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>
 >;
 
 const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
@@ -461,12 +497,6 @@ const callHandler = (
       try: () => admitAnonymousCall(caller, key),
       catch: (error) => error,
     });
-    const entry = operationDeclaration(key) ?? {};
-    const named = yield* Effect.try({
-      try: () => headerTarget(req.headers),
-      catch: (error) => invalid(key, said(error)),
-    });
-
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
       if ((localOp.effects?.length ?? 0) > 0) {
@@ -516,16 +546,19 @@ const callHandler = (
           409,
           "Submit the original exact admission to /actions; raw mutation dispatch is retired",
         );
-      const value = yield* localReadEntries[key]({
-        request,
-        target: named,
-        identity,
-        aps,
-        pointers,
+      const scope = yield* Effect.try({
+        try: () => readSessionScope(req.headers),
+        catch: (error) => invalid(key, said(error)),
       });
+      const value = yield* localReadEntries[key]({ request, scope, identity, aps, pointers });
       return Response.jsonUnsafe(value ?? null);
     }
 
+    const entry = operationDeclaration(key) ?? {};
+    const named = yield* Effect.try({
+      try: () => headerTarget(req.headers, req.headers[HOST_RPC_DOCUMENT_FENCE_HEADER]),
+      catch: (error) => invalid(key, said(error)),
+    });
     if (entry.saved || entry.snapshot)
       return yield* refuse(
         "operation.unavailable",

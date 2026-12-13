@@ -16,9 +16,15 @@ import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Context, Deferred, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import { expect, test } from "vite-plus/test";
-import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
+import {
+  builtinLocalCatalog,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+  hostSessionSummaryDataSchema,
+  ribbonReadDataSchema,
+} from "@pe/host-contracts/operation-types";
 import { makeHttpLive } from "../src/app.ts";
 
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
@@ -189,6 +195,55 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       body: JSON.stringify({ key: "host.status" }),
     });
     expect(cleanCall.status).toBe(200);
+
+    const call = (key: string, headers?: Record<string, string>) =>
+      fetch(`${base}/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-pe-context": terminal, ...headers },
+        body: JSON.stringify({ key }),
+      });
+
+    const ribbon = await call("toolbar.ribbon.read");
+    expect.soft(ribbon.status, "toolbar.ribbon.read").toBe(200);
+    if (ribbon.ok) {
+      const data = Schema.decodeUnknownSync(ribbonReadDataSchema)(await ribbon.json());
+      expect(data.projectHome).toBe("no-project");
+      expect(data.tiers.map(({ tier }) => tier).sort()).toEqual(["firm", "project", "user"]);
+    }
+
+    const summary = await call("bridge.sessions.summary");
+    expect.soft(summary.status, "bridge.sessions.summary").toBe(200);
+    if (summary.ok) {
+      const data = Schema.decodeUnknownSync(hostSessionSummaryDataSchema)(await summary.json());
+      expect(data).toMatchObject({
+        bridgeIsConnected: false,
+        sessionId: null,
+        activeDocument: null,
+        openDocumentCount: 0,
+      });
+    }
+
+    const absentSession = await call("bridge.sessions.summary", {
+      [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment",
+    });
+    expect(absentSession.status).toBe(503);
+    expect(await absentSession.json()).toMatchObject({
+      error: { message: "No connected Revit session matches the requested selector." },
+    });
+    const absentDocument = await call("toolbar.ribbon.read", {
+      [HOST_RPC_DOCUMENT_KEY_HEADER]: "doc-missing",
+    });
+    expect(absentDocument.status).toBe(409);
+    expect(await absentDocument.json()).toMatchObject({
+      error: { message: expect.stringContaining("The requested document opening is unavailable.") },
+    });
+
+    for (const { key, effect } of builtinLocalCatalog) {
+      if (effect === "Read") continue;
+      const mutation = await call(key);
+      expect(mutation.status, key).toBe(409);
+      expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
+    }
 
     // (3) static: /a.txt serves, and an unknown no-extension route falls back to index.html.
     const asset = await fetch(`${base}/a.txt`);

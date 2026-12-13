@@ -1,6 +1,4 @@
 import { readdirSync } from "node:fs";
-import { Effect } from "effect";
-import type { RevitFleet } from "@pe/host-core";
 import { join } from "node:path";
 import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, tierHome } from "@pe/host-internal/settings-files";
@@ -8,15 +6,6 @@ import { productPodsRoots, readPackage, type PodsRoots } from "./packages.ts";
 import type { DocumentRow } from "./session-inventory.ts";
 
 type OpenModels = readonly Pick<DocumentRow, "projectHome">[];
-
-/** The models every connected Revit session has open: what resolves a `project:<id>` home. */
-const bridgeOpenModels = (fleet: Pick<RevitFleet["Service"], "roster">): Promise<OpenModels> =>
-  // effect-edge: island, phase 5
-  Effect.runPromise(fleet.roster).then((roster) =>
-    roster.documents.map((doc) => ({
-      projectHome: (doc as { readonly projectHome?: string | null }).projectHome ?? null,
-    })),
-  );
 
 /**
  * The one file-home resolver a runtime owns (ADR 0071 Seam 3): its open models and its Pods roots.

@@ -175,7 +175,10 @@ export function getHostStatus(
   });
 }
 
-function getBridgeSessionSummary(bridge: HostBridgeSessionView) {
+export function getBridgeSessionSummary(roster: FleetRoster, sessionId: string | undefined) {
+  const bridge = fleetRosterViews(roster).find((row) => row.sessionId === sessionId) ?? {
+    connected: false,
+  };
   const s = bridge.state;
   const sharedParametersFilename = s?.sharedParametersFilename ?? null;
   return Effect.succeed({
