@@ -1875,6 +1875,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         writeFileSync(userSettings, JSON.stringify({ designFriction: 0.23 }), { mode: 0o600 });
         chmodSync(userSettings, 0o000);
       }
+      seenRosterLabelParams.length = 0;
       const pressures = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1926,6 +1927,19 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           failure: { problem: "home.denied", status: 403 },
         });
 
+        // The Settings screen needs the first Machine census frame from this host.
+        await expect
+          .poll(
+            async () =>
+              (
+                await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+                  method: "POST",
+                  headers: apiHeaders,
+                  body: JSON.stringify({ read: "host.resource", args: { kind: "machine" } }),
+                })
+              ).status,
+          )
+          .toBe(200);
         const settings = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
           method: "POST",
           headers: apiHeaders,
