@@ -227,30 +227,31 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const persistClassifiedWire = Effect.fn("RevitFleet.persistClassifiedWire")(function* (
         rawBytes: Uint8Array,
-        classified: ClassifiedWireReply,
+        {
+          storeEvidence,
+          requiresEvidence,
+          awaitsSettlement: _awaitsSettlement,
+          ...reply
+        }: ClassifiedWireReply,
       ): Effect.fn.Return<Dispatched> {
         let evidence: BlobRef | null = null;
-        if (classified.storeEvidence && rawBytes.byteLength > 0) {
+        if (storeEvidence && rawBytes.byteLength > 0) {
           const stored = yield* Effect.result(blobs.put(rawBytes, true));
           if (stored._tag === "Success") {
             evidence = stored.success;
-          } else if (classified.requiresEvidence) {
+          } else if (requiresEvidence) {
             return unknownDispatched(
               true,
               "Failed to persist verified native wire evidence in BlobStore.",
             );
           }
-        } else if (classified.requiresEvidence) {
+        } else if (requiresEvidence) {
           return unknownDispatched(
             true,
             "Cannot certify a terminal native outcome from empty wire bytes.",
           );
         }
-        return {
-          outcome: classified.outcome,
-          ranOn: classified.ranOn,
-          evidence,
-        };
+        return { ...reply, evidence };
       });
 
       const decodeAndPersistWire = Effect.fn("RevitFleet.decodeAndPersistWire")(function* (

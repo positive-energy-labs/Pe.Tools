@@ -17,11 +17,11 @@ export type RevitOpKey = keyof HostOps;
 export type RevitOpRequest<K extends RevitOpKey> = HostOps[K]["request"];
 export type RevitOpResponse<K extends RevitOpKey> = HostOps[K]["response"];
 
-export interface TypedDispatched<K extends RevitOpKey> extends Omit<Dispatched, "outcome"> {
+export type TypedDispatched<K extends RevitOpKey> = Dispatched & {
   readonly outcome:
     | { readonly kind: "succeeded"; readonly result: RevitOpResponse<K> }
     | Exclude<Dispatched["outcome"], { readonly kind: "succeeded" }>;
-}
+};
 
 /**
  * Typed generated `RevitOps` Effect client over `RevitFleet` and `RevitRead`.

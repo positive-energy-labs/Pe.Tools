@@ -595,6 +595,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         });
         expect(typedReply.outcome.kind).toBe("succeeded");
         expect(typedReply.ranOn).toBeNull();
+        expect(typedReply.ranOnMalformed).toBeUndefined();
       }),
   );
 
@@ -2191,7 +2192,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
   const opening = makeAct(DOC_KEY_1, "inc-d010", "open-d010");
   for (const [confirmation, replyFields, expected] of [
     ["matching ranOn", { ranOn: opening }, "Success"],
-    ["omitted ranOn", {}, "Failure"],
+    ["omitted ranOn", {}, "Success"],
     ["null ranOn", { ranOn: null }, "Failure"],
     ["malformed ranOn", { ranOn: { key: opening.key } }, "Failure"],
     ["different document key", { ranOn: { ...opening, key: DOC_KEY_2 } }, "Failure"],

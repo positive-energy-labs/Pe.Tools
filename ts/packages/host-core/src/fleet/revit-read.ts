@@ -223,12 +223,16 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
 
       switch (dispatched.outcome.kind) {
         case "succeeded": {
+          // ProductOpDispatcher.ResolveSdkDocument (ProductOpDispatcher.cs:187–198) enforces the
+          // fence before execution. Pe.Revit.Sdk 0.1.0-beta.242 omits ranOn on success
+          // (DocRoutes.cs:1033–1046), so only a malformed or conflicting report refuses this read.
           if (
             args.target.kind === "document" &&
             "fence" in args.target &&
-            (!dispatched.ranOn ||
-              dispatched.ranOn.key !== args.target.key ||
-              !sameOpenFence(dispatched.ranOn.fence, args.target.fence))
+            (dispatched.ranOnMalformed ||
+              (dispatched.ranOn !== null &&
+                (dispatched.ranOn.key !== args.target.key ||
+                  !sameOpenFence(dispatched.ranOn.fence, args.target.fence))))
           ) {
             return yield* new Refused({
               problem: "stale-fence",
