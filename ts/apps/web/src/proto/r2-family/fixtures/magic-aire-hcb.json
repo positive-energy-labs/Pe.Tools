@@ -1,0 +1,1909 @@
+{
+  "$schema": "http://127.0.0.1:63237/schemas/settings/FamilyFoundry/models.json",
+  "family": {
+    "name": "Magic Aire_HCB Series_Horizontal Air Handlers",
+    "category": "MechanicalEquipment",
+    "template": "Unknown",
+    "placement": "OneLevelBased"
+  },
+  "builtIns": [
+    "Assembly Code",
+    "Cost",
+    "Default Elevation",
+    "Description",
+    "Export Type to IFC As",
+    "Keynote",
+    "Manufacturer",
+    "Model",
+    "Type Comments",
+    "Type IFC Predefined Type",
+    "Type Image",
+    "URL"
+  ],
+  "datums": {
+    "Ref. Level": {
+      "normal": "Z",
+      "isLevel": true
+    },
+    "Center (Front/Back)": {
+      "normal": "Y"
+    },
+    "Reference Plane": {
+      "normal": "Z"
+    },
+    "Center (Left/Right)": {
+      "normal": "X"
+    }
+  },
+  "settings": {
+    "alwaysVertical": true,
+    "partType": "Normal",
+    "omniClass": "23.75.00.00"
+  },
+  "parameters": {
+    "PE_E___ApparentPower": {
+      "shared": true,
+      "sharedGuid": "967dc00c-0a2c-4afa-a974-2111a349b3f4",
+      "sharedSpecId": "autodesk.spec.aec.electrical:apparentPower-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "formula": "PE_E___Voltage * PE_E___MCA * 0.8 * if(PE_E___NumberOfPoles = 3, sqrt(3), 1)"
+    },
+    "PE_E___FLA": {
+      "shared": true,
+      "sharedGuid": "844d8c3e-752e-40df-997e-5182eb7de76e",
+      "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Full Load Amps"
+    },
+    "PE_E___Frequency": {
+      "shared": true,
+      "sharedGuid": "03338f70-2406-4126-be8e-4486f810cb4b",
+      "sharedSpecId": "autodesk.spec.aec.electrical:frequency-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Frequency (Hz)"
+    },
+    "PE_E___LoadClassification": {
+      "shared": true,
+      "sharedGuid": "061af392-9e8e-4c3a-b6d4-0fd12e2c170e",
+      "sharedSpecId": "autodesk.spec.aec.electrical:loadClassification-1.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Categorizes electrical loads into types, enabling detailed panel schedules, accurate demand factor application, and energy analysis. "
+    },
+    "PE_E___LRA": {
+      "shared": true,
+      "sharedGuid": "f46230d0-22b8-49e4-953a-75e4a4e01c6c",
+      "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Locked Rotor Amps"
+    },
+    "PE_E___MCA": {
+      "shared": true,
+      "sharedGuid": "7b298396-c984-40f2-9199-a25b6584873b",
+      "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+      "isInstance": false,
+      "tooltip": "PE's parameter for minimum circuit ampacity."
+    },
+    "PE_E___MOCP": {
+      "shared": true,
+      "sharedGuid": "cff04531-ae76-4e47-8766-39bb4f32bb1d",
+      "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+      "isInstance": false,
+      "tooltip": "PE's parameter for maximum overcurrent protection."
+    },
+    "PE_E___NumberOfPoles": {
+      "shared": true,
+      "sharedGuid": "96c7b1e1-0bf5-444b-a9a4-0fe1e30f442d",
+      "sharedSpecId": "autodesk.spec.aec:numberOfPoles-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "formula": "if(PE_E___Voltage > 150 V, if(PE_E___Voltage = 277 V, 1, 2), 1)"
+    },
+    "PE_E___Phase": {
+      "shared": true,
+      "sharedGuid": "33bbdc64-ccb9-49dd-8a87-6ce2bf91a6ca",
+      "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Device is single or three phase"
+    },
+    "PE_E___Voltage": {
+      "shared": true,
+      "sharedGuid": "3655d934-7866-44a6-a50e-276047d2c371",
+      "sharedSpecId": "autodesk.spec.aec.electrical:potential-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+      "isInstance": false,
+      "tooltip": "PE's parameter for the “pressure” from an electrical circuit’s power source that pushes charged electrons (current) through a conducting loop (circuit), enabling them to do work such as illuminating a light. Measured in Volts (V)."
+    },
+    "PE_G_Dim_Height1": {
+      "shared": true,
+      "sharedGuid": "753cb921-3f32-43f3-b9c4-a23c8e3fa639",
+      "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "PE's first parameter for height."
+    },
+    "PE_G_Dim_Length1": {
+      "shared": true,
+      "sharedGuid": "01345221-f65a-489e-9259-2f9a6cd08035",
+      "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "PE's first parameter for length."
+    },
+    "PE_G_Dim_Width1": {
+      "shared": true,
+      "sharedGuid": "692091cc-1e3d-47e6-a7c5-9336c3149419",
+      "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "PE's first parameter for width."
+    },
+    "PE_G___Controller": {
+      "shared": true,
+      "sharedGuid": "aad499e0-8671-4a62-bd8d-d4a5d962c677",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The device or system controlling this equipment instance"
+    },
+    "PE_G___Description": {
+      "shared": true,
+      "sharedGuid": "e836c78e-e87a-4962-949a-44543c1c927d",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "PE's parameter to describe the type of a piece of equipment."
+    },
+    "PE_G___Fluid": {
+      "shared": true,
+      "sharedGuid": "7c06b47e-f476-41ab-bbff-dbbfad898556",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The fluid or fluid mixture used"
+    },
+    "PE_G___Location": {
+      "shared": true,
+      "sharedGuid": "2dce774f-c9ef-46f9-a9a9-21633fe8de1f",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true
+    },
+    "PE_G___Manufacturer": {
+      "shared": true,
+      "sharedGuid": "b30e4be4-e973-4ffe-8bad-060c0b98de30",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false
+    },
+    "PE_G___Model": {
+      "shared": true,
+      "sharedGuid": "d404bd54-c15a-4d3d-8cbc-f7d5c7cc513b",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false
+    },
+    "PE_G___NotesInstance": {
+      "shared": true,
+      "sharedGuid": "c033dcf0-7ba5-4a5e-8e9d-5d5ffdea1353",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "For instance-based notes"
+    },
+    "PE_G___NotesType": {
+      "shared": true,
+      "sharedGuid": "29366f49-0e86-44dc-b3b5-9fd89ff54652",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "For type-based notes."
+    },
+    "PE_G___SoundLevel": {
+      "shared": true,
+      "sharedGuid": "fad6a9f8-21d5-4d58-9394-fbd00bbe4a7e",
+      "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The sound level of equipment, measured in decibels."
+    },
+    "PE_G___TagInstance": {
+      "shared": true,
+      "sharedGuid": "36414fcc-3330-4f07-bb76-b6724f9ece4f",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true
+    },
+    "PE_G___TagType": {
+      "shared": true,
+      "sharedGuid": "98efa2c0-19a5-4467-afde-8e24ab92ea0b",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false
+    },
+    "PE_G___URL": {
+      "shared": true,
+      "sharedGuid": "09f212c8-2159-43e1-a86d-927769baca2f",
+      "sharedSpecId": "autodesk.spec.string:url-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "URL for the product, ideally for to its spec sheet specifically."
+    },
+    "PE_G___Weight": {
+      "shared": true,
+      "sharedGuid": "e9728bc1-a63c-437f-a7eb-0efbd275fa39",
+      "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Weight"
+    },
+    "PE_M_Fan_AirFlow": {
+      "shared": true,
+      "sharedGuid": "94bcf998-c087-4678-aba3-5400c4da1b61",
+      "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Fan air flow rate (CFM)"
+    },
+    "PE_M_Fan_AirFlowMax": {
+      "shared": true,
+      "sharedGuid": "20935a02-6932-49f8-bb64-089e25e5866a",
+      "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Fan maximum air flow rate (CFM)"
+    },
+    "PE_M_Fan_AirFlowMin": {
+      "shared": true,
+      "sharedGuid": "3a48e15b-f7cf-4fe9-9547-203fad0f4937",
+      "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Fan minimum air flow rate (CFM)"
+    },
+    "PE_M_Fan_ExternalStaticPressure": {
+      "shared": true,
+      "sharedGuid": "979525d1-8996-47a5-9e57-fcd2873b3abf",
+      "sharedSpecId": "autodesk.spec.aec.hvac:pressure-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false
+    },
+    "PE_M_Fan_Filter": {
+      "shared": true,
+      "sharedGuid": "a3c44f5c-a702-423c-9d81-a4330ec2d3be",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Fan filter rating (eg. \"MERV 13\")"
+    },
+    "PE_M_PerfCool_CapacityDesignLatent": {
+      "shared": true,
+      "sharedGuid": "c414e55a-9071-4049-8248-e6ce7f034171",
+      "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Latent cooling capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfCool_CapacityDesignSensible": {
+      "shared": true,
+      "sharedGuid": "28a7fcfc-4940-4970-bcce-3e0eab08cd66",
+      "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Sensible cooling capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfCool_CapacityDesignTotal": {
+      "shared": true,
+      "sharedGuid": "4869defb-13b2-4b3e-921a-3e1a2c37a050",
+      "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Total cooling capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfCool_CapacityRated": {
+      "shared": true,
+      "sharedGuid": "37020952-e030-41ff-a12f-b676c3dd7c79",
+      "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Manufacturer's standardized rating under AHRI 440/441 test conditions (typically 80°F DB/67°F WB entering air, 45°F entering water). Often called \"nominal\" too."
+    },
+    "PE_M_PerfHeat_CapacityDesignLatent": {
+      "shared": true,
+      "sharedGuid": "ae983c50-cf58-4bd1-8c7d-3fc43761a3be",
+      "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Latent heating capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfHeat_CapacityDesignSensible": {
+      "shared": true,
+      "sharedGuid": "b998d165-2af6-4cc1-b250-41d70af80c2b",
+      "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Sensible heating capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfHeat_CapacityDesignTotal": {
+      "shared": true,
+      "sharedGuid": "c795735a-8dde-423d-b335-d12679a8a569",
+      "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "Total heating capacity delivered at the project's specific design conditions"
+    },
+    "PE_M_PerfHeat_CapacityRated": {
+      "shared": true,
+      "sharedGuid": "bfc802ec-f6ed-43ec-a5fc-38008d9f1b23",
+      "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": false,
+      "tooltip": "Manufacturer's standardized rating under AHRI 440/441 test conditions (typically 80°F DB/67°F WB entering air, 45°F entering water). Often called \"nominal\" too."
+    },
+    "PE_M___ServesEquip": {
+      "shared": true,
+      "sharedGuid": "2098e422-932f-4ebf-9962-8944d2de6cee",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The equipment this equipment serves"
+    },
+    "PE_M___ServesRoom": {
+      "shared": true,
+      "sharedGuid": "4a78ed10-3805-4698-8137-008d9c0212da",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The room a piece of equipment serves"
+    },
+    "PE_M___ServesSystem": {
+      "shared": true,
+      "sharedGuid": "d04233ad-734c-46d8-a4f4-abdcb83b1dd5",
+      "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+      "sharedVisible": true,
+      "sharedUserModifiable": true,
+      "isInstance": true,
+      "tooltip": "The system a piece of equipment serves."
+    },
+    "Return Opening Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Return Opening Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Return Opening Top Offset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Supply Opening Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Supply Opening Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Supply Opening Side Offset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Supply Opening Top Offset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Depth": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Top Offset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Side Offset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Control Box Inner Edge": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false,
+      "formula": "Control Box Side Offset + Control Box Width"
+    },
+    "Drain Offset From Return": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Drain Elevation": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Drain Connection Size": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box": {
+      "dataType": "YesNo",
+      "propertiesGroup": "autodesk.parameter.group:constraints-1.0.0",
+      "isInstance": true
+    },
+    "Mixing Box OA Top": {
+      "dataType": "YesNo",
+      "propertiesGroup": "autodesk.parameter.group:constraints-1.0.0",
+      "isInstance": true,
+      "tooltip": "Yes = outside air opening on top; No = bottom."
+    },
+    "Mixing Box OA Bottom Shown": {
+      "dataType": "YesNo",
+      "propertiesGroup": "autodesk.parameter.group:constraints-1.0.0",
+      "isInstance": true,
+      "formula": "and(Mixing Box, not(Mixing Box OA Top))"
+    },
+    "Mixing Box OA Top Shown": {
+      "dataType": "YesNo",
+      "propertiesGroup": "autodesk.parameter.group:constraints-1.0.0",
+      "isInstance": true,
+      "formula": "and(Mixing Box, Mixing Box OA Top)"
+    },
+    "Mixing Box Model": {
+      "dataType": "Text",
+      "propertiesGroup": "autodesk.parameter.group:general-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Length": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Duct Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Duct Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Mixing Box Opening Inset": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Return Collar Position": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": true,
+      "formula": "if(Mixing Box, PE_G_Dim_Length1 + Mixing Box Length, PE_G_Dim_Length1)"
+    },
+    "Return Connection Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": true,
+      "formula": "if(Mixing Box, Mixing Box Duct Width, Return Opening Width)"
+    },
+    "Return Connection Height": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": true,
+      "formula": "if(Mixing Box, Mixing Box Duct Height, Return Opening Height)"
+    },
+    "Return Connection Elevation": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": true,
+      "formula": "if(Mixing Box, if(Mixing Box OA Top, Mixing Box Height - Mixing Box Opening Inset - Mixing Box Duct Height, Mixing Box Opening Inset), PE_G_Dim_Height1 - Return Opening Top Offset - Return Opening Height)"
+    },
+    "Clearance Side Depth": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Clearance Electrical Width": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Clearance Electrical Depth": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Clearance Bottom Depth": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false
+    },
+    "Clearance Bottom Elevation": {
+      "dataType": "Length",
+      "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+      "isInstance": false,
+      "formula": "-Clearance Bottom Depth"
+    }
+  },
+  "types": {
+    "HCB 04": {
+      "PE_G_Dim_Length1": "38.1in",
+      "PE_G_Dim_Width1": "30.3in",
+      "PE_G_Dim_Height1": "14.0in",
+      "Return Opening Width": "21.9in",
+      "Return Opening Height": "12.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "8.5in",
+      "Supply Opening Height": "8.2in",
+      "Supply Opening Side Offset": "10.8in",
+      "Supply Opening Top Offset": "0.8in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "0.8in",
+      "Control Box Side Offset": "1.0in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB04H",
+      "Mixing Box Length": "20.0in",
+      "Mixing Box Width": "24.0in",
+      "Mixing Box Height": "14.0in",
+      "Mixing Box Duct Width": "21.0in",
+      "Mixing Box Duct Height": "8.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "400 CFM",
+      "PE_M_PerfCool_CapacityRated": "12000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 12x24 (1)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB04",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 06": {
+      "PE_G_Dim_Length1": "38.1in",
+      "PE_G_Dim_Width1": "30.3in",
+      "PE_G_Dim_Height1": "14.0in",
+      "Return Opening Width": "21.9in",
+      "Return Opening Height": "12.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "8.5in",
+      "Supply Opening Height": "8.2in",
+      "Supply Opening Side Offset": "10.8in",
+      "Supply Opening Top Offset": "0.8in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "0.8in",
+      "Control Box Side Offset": "1.0in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB06H",
+      "Mixing Box Length": "20.0in",
+      "Mixing Box Width": "24.0in",
+      "Mixing Box Height": "14.0in",
+      "Mixing Box Duct Width": "21.0in",
+      "Mixing Box Duct Height": "8.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "600 CFM",
+      "PE_M_PerfCool_CapacityRated": "18000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 12x24 (1)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB06",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 08": {
+      "PE_G_Dim_Length1": "38.1in",
+      "PE_G_Dim_Width1": "37.8in",
+      "PE_G_Dim_Height1": "18.0in",
+      "Return Opening Width": "27.5in",
+      "Return Opening Height": "16.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "8.5in",
+      "Supply Opening Height": "10.5in",
+      "Supply Opening Side Offset": "14.6in",
+      "Supply Opening Top Offset": "1.2in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "2.8in",
+      "Control Box Side Offset": "0.7in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB08H",
+      "Mixing Box Length": "24.0in",
+      "Mixing Box Width": "26.5in",
+      "Mixing Box Height": "17.7in",
+      "Mixing Box Duct Width": "24.0in",
+      "Mixing Box Duct Height": "12.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "800 CFM",
+      "PE_M_PerfCool_CapacityRated": "24000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 16x32 (1)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB08",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 12": {
+      "PE_G_Dim_Length1": "38.1in",
+      "PE_G_Dim_Width1": "37.8in",
+      "PE_G_Dim_Height1": "18.0in",
+      "Return Opening Width": "27.5in",
+      "Return Opening Height": "16.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "8.5in",
+      "Supply Opening Height": "10.5in",
+      "Supply Opening Side Offset": "14.6in",
+      "Supply Opening Top Offset": "1.2in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "2.8in",
+      "Control Box Side Offset": "0.7in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB12H",
+      "Mixing Box Length": "24.0in",
+      "Mixing Box Width": "26.5in",
+      "Mixing Box Height": "17.7in",
+      "Mixing Box Duct Width": "24.0in",
+      "Mixing Box Duct Height": "12.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "1200 CFM",
+      "PE_M_PerfCool_CapacityRated": "36000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 16x32 (1)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB12",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 16": {
+      "PE_G_Dim_Length1": "42.1in",
+      "PE_G_Dim_Width1": "46.3in",
+      "PE_G_Dim_Height1": "22.0in",
+      "Return Opening Width": "35.9in",
+      "Return Opening Height": "20.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "14.9in",
+      "Supply Opening Height": "13.8in",
+      "Supply Opening Side Offset": "15.6in",
+      "Supply Opening Top Offset": "1.0in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "4.8in",
+      "Control Box Side Offset": "1.0in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB16H",
+      "Mixing Box Length": "25.0in",
+      "Mixing Box Width": "34.0in",
+      "Mixing Box Height": "20.5in",
+      "Mixing Box Duct Width": "31.0in",
+      "Mixing Box Duct Height": "13.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "1600 CFM",
+      "PE_M_PerfCool_CapacityRated": "48000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 20x20 (2)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB16",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 20": {
+      "PE_G_Dim_Length1": "42.1in",
+      "PE_G_Dim_Width1": "46.3in",
+      "PE_G_Dim_Height1": "22.0in",
+      "Return Opening Width": "35.9in",
+      "Return Opening Height": "20.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "14.9in",
+      "Supply Opening Height": "13.8in",
+      "Supply Opening Side Offset": "15.6in",
+      "Supply Opening Top Offset": "1.0in",
+      "Control Box Width": "8.2in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "4.8in",
+      "Control Box Side Offset": "1.0in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB20H",
+      "Mixing Box Length": "25.0in",
+      "Mixing Box Width": "34.0in",
+      "Mixing Box Height": "20.5in",
+      "Mixing Box Duct Width": "31.0in",
+      "Mixing Box Duct Height": "13.0in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "2000 CFM",
+      "PE_M_PerfCool_CapacityRated": "60000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 20x20 (2)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB20",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0)."
+    },
+    "HCB 30": {
+      "PE_G_Dim_Length1": "60.6in",
+      "PE_G_Dim_Width1": "59.3in",
+      "PE_G_Dim_Height1": "34.0in",
+      "Return Opening Width": "47.9in",
+      "Return Opening Height": "32.2in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "13.4in",
+      "Supply Opening Height": "16.3in",
+      "Supply Opening Side Offset": "22.4in",
+      "Supply Opening Top Offset": "8.0in",
+      "Control Box Width": "8.5in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "4.2in",
+      "Control Box Side Offset": "0.0in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Model": "MBB30H",
+      "Mixing Box Length": "31.0in",
+      "Mixing Box Width": "37.0in",
+      "Mixing Box Height": "32.5in",
+      "Mixing Box Duct Width": "30.1in",
+      "Mixing Box Duct Height": "24.1in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_M_Fan_AirFlow": "3000 CFM",
+      "PE_M_PerfCool_CapacityRated": "90000 Btu/h",
+      "PE_M_Fan_Filter": "2in Pleated MERV 8 or 4in Pleated MERV 13, 16x25 (4)",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Model": "HCB30",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#",
+      "PE_G___NotesType": "MCA, MOCP and FLA are per order from the Magic 4 selection; not published, left blank (0). Sheet lists sizes 30/40 as three-phase only (208-230V / 460V 3ph); modeled single-phase per PE direction."
+    },
+    "HCB 40": {
+      "PE_G_Dim_Length1": "60.6in",
+      "PE_G_Dim_Width1": "59.3in",
+      "PE_G_Dim_Height1": "34.0in",
+      "Return Opening Top Offset": "1in",
+      "Supply Opening Width": "13.4in",
+      "Supply Opening Height": "16.3in",
+      "Supply Opening Side Offset": "22.4in",
+      "Supply Opening Top Offset": "8.0in",
+      "Control Box Width": "8.5in",
+      "Control Box Height": "12.5in",
+      "Control Box Depth": "5.3in",
+      "Control Box Top Offset": "4.2in",
+      "Drain Offset From Return": "14.5in",
+      "Drain Elevation": "1.25in",
+      "Drain Connection Size": "0.75in",
+      "Mixing Box Length": "31.0in",
+      "Mixing Box Width": "37.0in",
+      "Mixing Box Height": "32.5in",
+      "Mixing Box Duct Width": "30.1in",
+      "Mixing Box Duct Height": "24.1in",
+      "Mixing Box Opening Inset": "4.7in",
+      "Clearance Side Depth": "36in",
+      "Clearance Electrical Width": "11in",
+      "Clearance Electrical Depth": "41in",
+      "Clearance Bottom Depth": "6in",
+      "PE_E___Voltage": "208 V",
+      "PE_E___Phase": "1",
+      "PE_E___Frequency": "60 Hz",
+      "PE_G___Manufacturer": "Magic Aire",
+      "PE_G___Description": "Horizontal Air Handler, Direct Drive ECM",
+      "PE_G___URL": "https://www.magicaire.com/wp-content/uploads/2014/01/HCB-Submittal-1.3-5-20-2026.pdf",
+      "PE_G___TagInstance": "AHU-#"
+    }
+  },
+  "refPlanes": {
+    "Unit Left": {
+      "normal": "MinusX",
+      "at": "1.262500ft",
+      "isReference": "Left"
+    },
+    "Unit Right": {
+      "normal": "PlusX",
+      "at": "1.262500ft",
+      "isReference": "Right"
+    },
+    "Unit Return Face": {
+      "normal": "PlusY",
+      "at": "1.587500ft",
+      "isReference": "Back"
+    },
+    "Unit Supply Face": {
+      "normal": "MinusY",
+      "at": "1.587500ft",
+      "isReference": "Front"
+    },
+    "Unit Top": {
+      "normal": "PlusZ",
+      "at": "1.166667ft",
+      "isReference": "Top"
+    },
+    "Supply Opening Left": {
+      "normal": "PlusX",
+      "at": "-0.362500ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Opening Right": {
+      "normal": "PlusX",
+      "at": "0.345833ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Opening Top": {
+      "normal": "PlusZ",
+      "at": "1.100000ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Opening Bottom": {
+      "normal": "PlusZ",
+      "at": "0.416667ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Collar Face": {
+      "normal": "MinusY",
+      "at": "1.670833ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Left": {
+      "normal": "PlusX",
+      "at": "-0.912500ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Right": {
+      "normal": "PlusX",
+      "at": "0.912500ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Bottom": {
+      "normal": "PlusZ",
+      "at": "0.066667ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Top": {
+      "normal": "PlusZ",
+      "at": "1.083333ft",
+      "isReference": "WeakReference"
+    },
+    "Return Collar Base": {
+      "normal": "PlusY",
+      "at": "1.587500ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Face": {
+      "normal": "PlusY",
+      "at": "1.670833ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Left": {
+      "normal": "PlusX",
+      "at": "-1.000000ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Right": {
+      "normal": "PlusX",
+      "at": "1.000000ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Top": {
+      "normal": "PlusZ",
+      "at": "1.166667ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Rear": {
+      "normal": "PlusY",
+      "at": "3.254167ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Duct Left": {
+      "normal": "PlusX",
+      "at": "-0.875000ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box Duct Right": {
+      "normal": "PlusX",
+      "at": "0.875000ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box OA Rear Edge": {
+      "normal": "PlusY",
+      "at": "2.862500ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box OA Front Edge": {
+      "normal": "PlusY",
+      "at": "2.195833ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box OA Bottom Face": {
+      "normal": "MinusZ",
+      "at": "0.083333ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box OA Top Face": {
+      "normal": "PlusZ",
+      "at": "1.250000ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Outer": {
+      "normal": "PlusX",
+      "at": "-1.179167ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Inner": {
+      "normal": "PlusX",
+      "at": "-0.495833ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Top": {
+      "normal": "PlusZ",
+      "at": "1.100000ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Bottom": {
+      "normal": "PlusZ",
+      "at": "0.058333ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Face": {
+      "normal": "MinusY",
+      "at": "2.029167ft",
+      "isReference": "WeakReference"
+    },
+    "Drain Connection": {
+      "normal": "PlusY",
+      "at": "0.379167ft",
+      "isReference": "WeakReference"
+    },
+    "Drain Center": {
+      "normal": "PlusZ",
+      "at": "0.104167ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Opening Center X": {
+      "normal": "PlusX",
+      "at": "-0.008333ft",
+      "isReference": "WeakReference"
+    },
+    "Supply Opening Center Z": {
+      "normal": "PlusZ",
+      "at": "0.758333ft",
+      "isReference": "WeakReference"
+    },
+    "Return Connection Center": {
+      "normal": "PlusZ",
+      "at": "0.575000ft",
+      "isReference": "WeakReference"
+    },
+    "Mixing Box OA Center": {
+      "normal": "PlusY",
+      "at": "2.529167ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Center X": {
+      "normal": "PlusX",
+      "at": "-0.837500ft",
+      "isReference": "WeakReference"
+    },
+    "Control Box Center Z": {
+      "normal": "PlusZ",
+      "at": "0.579167ft",
+      "isReference": "WeakReference"
+    }
+  },
+  "refLines": {},
+  "dimensions": {
+    "eq-unit-x": {
+      "between": [
+        "Unit Left",
+        "Center (Left/Right)",
+        "Unit Right"
+      ],
+      "view": "RefLevel",
+      "equality": true
+    },
+    "unit-width": {
+      "between": [
+        "Unit Left",
+        "Unit Right"
+      ],
+      "label": "PE_G_Dim_Width1",
+      "view": "RefLevel"
+    },
+    "eq-unit-y": {
+      "between": [
+        "Unit Return Face",
+        "Center (Front/Back)",
+        "Unit Supply Face"
+      ],
+      "view": "RefLevel",
+      "equality": true
+    },
+    "unit-length": {
+      "between": [
+        "Unit Return Face",
+        "Unit Supply Face"
+      ],
+      "label": "PE_G_Dim_Length1",
+      "view": "RefLevel"
+    },
+    "unit-height": {
+      "between": [
+        "Ref. Level",
+        "Unit Top"
+      ],
+      "label": "PE_G_Dim_Height1",
+      "view": "Front"
+    },
+    "supply-side": {
+      "between": [
+        "Unit Left",
+        "Supply Opening Left"
+      ],
+      "label": "Supply Opening Side Offset",
+      "view": "Front"
+    },
+    "supply-width": {
+      "between": [
+        "Supply Opening Left",
+        "Supply Opening Right"
+      ],
+      "label": "Supply Opening Width",
+      "view": "Front"
+    },
+    "supply-top": {
+      "between": [
+        "Unit Top",
+        "Supply Opening Top"
+      ],
+      "label": "Supply Opening Top Offset",
+      "view": "Front"
+    },
+    "supply-height": {
+      "between": [
+        "Supply Opening Top",
+        "Supply Opening Bottom"
+      ],
+      "label": "Supply Opening Height",
+      "view": "Front"
+    },
+    "supply-collar": {
+      "between": [
+        "Unit Supply Face",
+        "Supply Collar Face"
+      ],
+      "view": "RefLevel",
+      "locked": "0.083333ft"
+    },
+    "eq-return-x": {
+      "between": [
+        "Return Connection Left",
+        "Center (Left/Right)",
+        "Return Connection Right"
+      ],
+      "view": "Back",
+      "equality": true
+    },
+    "return-width": {
+      "between": [
+        "Return Connection Left",
+        "Return Connection Right"
+      ],
+      "label": "Return Connection Width",
+      "view": "Back"
+    },
+    "return-elev": {
+      "between": [
+        "Ref. Level",
+        "Return Connection Bottom"
+      ],
+      "label": "Return Connection Elevation",
+      "view": "Back"
+    },
+    "return-height": {
+      "between": [
+        "Return Connection Bottom",
+        "Return Connection Top"
+      ],
+      "label": "Return Connection Height",
+      "view": "Back"
+    },
+    "return-collar-pos": {
+      "between": [
+        "Unit Supply Face",
+        "Return Collar Base"
+      ],
+      "label": "Return Collar Position",
+      "view": "RefLevel"
+    },
+    "return-collar": {
+      "between": [
+        "Return Collar Base",
+        "Return Connection Face"
+      ],
+      "view": "RefLevel",
+      "locked": "0.083333ft"
+    },
+    "eq-mb-x": {
+      "between": [
+        "Mixing Box Left",
+        "Center (Left/Right)",
+        "Mixing Box Right"
+      ],
+      "view": "RefLevel",
+      "equality": true
+    },
+    "mb-width": {
+      "between": [
+        "Mixing Box Left",
+        "Mixing Box Right"
+      ],
+      "label": "Mixing Box Width",
+      "view": "RefLevel"
+    },
+    "mb-height": {
+      "between": [
+        "Ref. Level",
+        "Mixing Box Top"
+      ],
+      "label": "Mixing Box Height",
+      "view": "Back"
+    },
+    "mb-length": {
+      "between": [
+        "Unit Return Face",
+        "Mixing Box Rear"
+      ],
+      "label": "Mixing Box Length",
+      "view": "RefLevel"
+    },
+    "eq-mb-duct-x": {
+      "between": [
+        "Mixing Box Duct Left",
+        "Center (Left/Right)",
+        "Mixing Box Duct Right"
+      ],
+      "view": "RefLevel",
+      "equality": true
+    },
+    "mb-duct-width": {
+      "between": [
+        "Mixing Box Duct Left",
+        "Mixing Box Duct Right"
+      ],
+      "label": "Mixing Box Duct Width",
+      "view": "RefLevel"
+    },
+    "mb-oa-inset": {
+      "between": [
+        "Mixing Box Rear",
+        "Mixing Box OA Rear Edge"
+      ],
+      "label": "Mixing Box Opening Inset",
+      "view": "RefLevel"
+    },
+    "mb-oa-depth": {
+      "between": [
+        "Mixing Box OA Rear Edge",
+        "Mixing Box OA Front Edge"
+      ],
+      "label": "Mixing Box Duct Height",
+      "view": "RefLevel"
+    },
+    "mb-oa-bottom": {
+      "between": [
+        "Ref. Level",
+        "Mixing Box OA Bottom Face"
+      ],
+      "view": "Back",
+      "locked": "0.083333ft"
+    },
+    "mb-oa-top": {
+      "between": [
+        "Mixing Box Top",
+        "Mixing Box OA Top Face"
+      ],
+      "view": "Back",
+      "locked": "0.083333ft"
+    },
+    "cb-inner": {
+      "between": [
+        "Unit Left",
+        "Control Box Inner"
+      ],
+      "label": "Control Box Inner Edge",
+      "view": "Front"
+    },
+    "cb-width": {
+      "between": [
+        "Control Box Outer",
+        "Control Box Inner"
+      ],
+      "label": "Control Box Width",
+      "view": "Front"
+    },
+    "cb-top": {
+      "between": [
+        "Unit Top",
+        "Control Box Top"
+      ],
+      "label": "Control Box Top Offset",
+      "view": "Front"
+    },
+    "cb-height": {
+      "between": [
+        "Control Box Top",
+        "Control Box Bottom"
+      ],
+      "label": "Control Box Height",
+      "view": "Front"
+    },
+    "cb-depth": {
+      "between": [
+        "Unit Supply Face",
+        "Control Box Face"
+      ],
+      "label": "Control Box Depth",
+      "view": "RefLevel"
+    },
+    "drain-y": {
+      "between": [
+        "Unit Return Face",
+        "Drain Connection"
+      ],
+      "label": "Drain Offset From Return",
+      "view": "RefLevel"
+    },
+    "drain-z": {
+      "between": [
+        "Ref. Level",
+        "Drain Center"
+      ],
+      "label": "Drain Elevation",
+      "view": "Left"
+    },
+    "eq-supply-cx": {
+      "between": [
+        "Supply Opening Left",
+        "Supply Opening Center X",
+        "Supply Opening Right"
+      ],
+      "view": "Front",
+      "equality": true
+    },
+    "eq-supply-cz": {
+      "between": [
+        "Supply Opening Bottom",
+        "Supply Opening Center Z",
+        "Supply Opening Top"
+      ],
+      "view": "Front",
+      "equality": true
+    },
+    "eq-return-cz": {
+      "between": [
+        "Return Connection Bottom",
+        "Return Connection Center",
+        "Return Connection Top"
+      ],
+      "view": "Back",
+      "equality": true
+    },
+    "eq-mb-oa-c": {
+      "between": [
+        "Mixing Box OA Rear Edge",
+        "Mixing Box OA Center",
+        "Mixing Box OA Front Edge"
+      ],
+      "view": "RefLevel",
+      "equality": true
+    },
+    "eq-cb-cx": {
+      "between": [
+        "Control Box Outer",
+        "Control Box Center X",
+        "Control Box Inner"
+      ],
+      "view": "Front",
+      "equality": true
+    },
+    "eq-cb-cz": {
+      "between": [
+        "Control Box Bottom",
+        "Control Box Center Z",
+        "Control Box Top"
+      ],
+      "view": "Front",
+      "equality": true
+    }
+  },
+  "forms": {
+    "cabinet": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Ref. Level",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Unit Right"
+            },
+            {
+              "kind": "Line",
+              "on": "Unit Supply Face"
+            },
+            {
+              "kind": "Line",
+              "on": "Unit Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Unit Return Face"
+            }
+          ]
+        }
+      ],
+      "start": "Ref. Level",
+      "end": "Unit Top"
+    },
+    "supply-collar": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Center (Front/Back)",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Supply Opening Right"
+            },
+            {
+              "kind": "Line",
+              "on": "Supply Opening Bottom"
+            },
+            {
+              "kind": "Line",
+              "on": "Supply Opening Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Supply Opening Top"
+            }
+          ]
+        }
+      ],
+      "start": "Unit Supply Face",
+      "end": "Supply Collar Face"
+    },
+    "return-connection": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Center (Front/Back)",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Return Connection Bottom"
+            },
+            {
+              "kind": "Line",
+              "on": "Return Connection Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Return Connection Top"
+            },
+            {
+              "kind": "Line",
+              "on": "Return Connection Right"
+            }
+          ]
+        }
+      ],
+      "start": "Return Connection Face",
+      "end": "Return Collar Base"
+    },
+    "control-box": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Center (Front/Back)",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Control Box Inner"
+            },
+            {
+              "kind": "Line",
+              "on": "Control Box Bottom"
+            },
+            {
+              "kind": "Line",
+              "on": "Control Box Outer"
+            },
+            {
+              "kind": "Line",
+              "on": "Control Box Top"
+            }
+          ]
+        }
+      ],
+      "start": "Unit Supply Face",
+      "end": "Control Box Face"
+    },
+    "mixing-box": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Ref. Level",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Mixing Box Right"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box Rear"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Unit Return Face"
+            }
+          ]
+        }
+      ],
+      "start": "Ref. Level",
+      "end": "Mixing Box Top",
+      "visible": "param:Mixing Box"
+    },
+    "mixing-box-oa-bottom": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Ref. Level",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Mixing Box Duct Right"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box OA Rear Edge"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box Duct Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box OA Front Edge"
+            }
+          ]
+        }
+      ],
+      "start": "Mixing Box OA Bottom Face",
+      "end": "Ref. Level",
+      "visible": "param:Mixing Box OA Bottom Shown"
+    },
+    "mixing-box-oa-top": {
+      "kind": "Extrusion",
+      "visibility": {
+        "planRcp": true,
+        "frontBack": true,
+        "leftRight": true,
+        "onlyWhenCut": false,
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      },
+      "sketchPlane": "Mixing Box Top",
+      "profile": [
+        {
+          "curves": [
+            {
+              "kind": "Line",
+              "on": "Mixing Box Duct Right"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box OA Rear Edge"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box Duct Left"
+            },
+            {
+              "kind": "Line",
+              "on": "Mixing Box OA Front Edge"
+            }
+          ]
+        }
+      ],
+      "start": "Mixing Box Top",
+      "end": "Mixing Box OA Top Face",
+      "visible": "param:Mixing Box OA Top Shown"
+    }
+  },
+  "nested": {
+    "clearance-side-controls": {
+      "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "host": "Ref. Level",
+      "align": [
+        {
+          "instance": "Right",
+          "to": "Unit Left"
+        },
+        {
+          "instance": "Front",
+          "to": "Unit Supply Face"
+        }
+      ],
+      "associate": {
+        "Length": "param:Clearance Side Depth",
+        "Width": "param:PE_G_Dim_Length1",
+        "Height": "param:PE_G_Dim_Height1"
+      }
+    },
+    "clearance-side-opposite": {
+      "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "host": "Ref. Level",
+      "align": [
+        {
+          "instance": "Left",
+          "to": "Unit Right"
+        },
+        {
+          "instance": "Front",
+          "to": "Unit Supply Face"
+        }
+      ],
+      "associate": {
+        "Length": "param:Clearance Side Depth",
+        "Width": "param:PE_G_Dim_Length1",
+        "Height": "param:PE_G_Dim_Height1"
+      }
+    },
+    "clearance-electrical": {
+      "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "host": "Ref. Level",
+      "align": [
+        {
+          "instance": "Left",
+          "to": "Unit Left"
+        },
+        {
+          "instance": "Back",
+          "to": "Unit Supply Face"
+        }
+      ],
+      "associate": {
+        "Length": "param:Clearance Electrical Width",
+        "Width": "param:Clearance Electrical Depth",
+        "Height": "param:PE_G_Dim_Height1"
+      }
+    },
+    "clearance-bottom": {
+      "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+      "host": "Ref. Level",
+      "align": [
+        {
+          "instance": "Left",
+          "to": "Unit Left"
+        },
+        {
+          "instance": "Front",
+          "to": "Unit Supply Face"
+        }
+      ],
+      "associate": {
+        "Length": "param:PE_G_Dim_Width1",
+        "Width": "param:PE_G_Dim_Length1",
+        "Height": "param:Clearance Bottom Depth",
+        "Elevation from Level": "param:Clearance Bottom Elevation"
+      }
+    }
+  },
+  "arrays": {},
+  "connectors": {
+    "duct-supplyair": {
+      "domain": "Duct",
+      "systemType": "SupplyAir",
+      "on": "Supply Collar Face",
+      "at": [
+        "Supply Opening Center X",
+        "Supply Opening Center Z"
+      ],
+      "shape": "Rectangular",
+      "width": "param:Supply Opening Width",
+      "height": "param:Supply Opening Height",
+      "flowDirection": "Out",
+      "flowConfiguration": "Preset",
+      "lossMethod": "NotDefined"
+    },
+    "duct-returnair": {
+      "domain": "Duct",
+      "systemType": "ReturnAir",
+      "on": "Return Connection Face",
+      "at": [
+        "Center (Left/Right)",
+        "Return Connection Center"
+      ],
+      "shape": "Rectangular",
+      "width": "param:Return Connection Width",
+      "height": "param:Return Connection Height",
+      "flowDirection": "In",
+      "flowConfiguration": "Preset",
+      "lossMethod": "NotDefined"
+    },
+    "duct-outsideair-bottom": {
+      "domain": "Duct",
+      "systemType": "OtherAir",
+      "on": "Mixing Box OA Bottom Face",
+      "at": [
+        "Center (Left/Right)",
+        "Mixing Box OA Center"
+      ],
+      "shape": "Rectangular",
+      "width": "param:Mixing Box Duct Width",
+      "height": "param:Mixing Box Duct Height",
+      "flowDirection": "In",
+      "flowConfiguration": "Preset",
+      "lossMethod": "NotDefined"
+    },
+    "duct-outsideair-top": {
+      "domain": "Duct",
+      "systemType": "OtherAir",
+      "on": "Mixing Box OA Top Face",
+      "at": [
+        "Center (Left/Right)",
+        "Mixing Box OA Center"
+      ],
+      "shape": "Rectangular",
+      "width": "param:Mixing Box Duct Width",
+      "height": "param:Mixing Box Duct Height",
+      "flowDirection": "In",
+      "flowConfiguration": "Preset",
+      "lossMethod": "NotDefined"
+    },
+    "pipe-drain": {
+      "domain": "Pipe",
+      "systemType": "Sanitary",
+      "on": "Unit Left",
+      "at": [
+        "Drain Center",
+        "Drain Connection"
+      ],
+      "shape": "Round",
+      "diameter": "param:Drain Connection Size",
+      "flowDirection": "Out",
+      "flowConfiguration": "Calculated",
+      "lossMethod": "NotDefined"
+    },
+    "electrical-powerbalanced": {
+      "domain": "Electrical",
+      "systemType": "PowerBalanced",
+      "on": "Control Box Face",
+      "at": [
+        "Control Box Center X",
+        "Control Box Center Z"
+      ],
+      "associate": {
+        "Apparent Power": "param:PE_E___ApparentPower",
+        "Voltage": "param:PE_E___Voltage",
+        "Number of Poles": "param:PE_E___NumberOfPoles"
+      }
+    }
+  },
+  "details": {},
+  "lookupTables": {}
+}

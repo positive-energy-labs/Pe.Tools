@@ -1,0 +1,421 @@
+/* Round 2 Synthesis Plane 2: Structure (/proto-r2-family)
+   Pure house tokens — drafting-grade CAD linework, PDF proof overlays, 5-station rail. */
+
+.r2f-window {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.r2f-situation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px var(--spacing-gutter);
+  min-block-size: 36px;
+  padding: 4px var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  background: var(--artifact);
+}
+
+.r2f-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font: var(--text-small) / 1.3 var(--font-sans);
+  text-decoration: none;
+}
+
+.r2f-nav-link:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.r2f-nav-link[aria-current="page"] {
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+  background: var(--select);
+}
+
+.r2f-live-dot {
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 999px;
+  background: var(--done);
+}
+
+.r2f-live-dot[data-off] {
+  background: var(--ink-mute);
+}
+
+/* Drafting-grade CAD orthographic drawing */
+.r2f-drawing {
+  position: relative;
+  min-block-size: 0;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.r2f-drawing svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+
+.r2f-drawing [data-shape] {
+  cursor: pointer;
+}
+
+.r2f-drawing [data-shape] rect,
+.r2f-drawing [data-shape] path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.r2f-drawing [data-shape="cab"] rect {
+  fill: var(--artifact);
+}
+
+.r2f-drawing [data-shape="open"] rect,
+.r2f-drawing [data-shape="open"] path {
+  fill: var(--recess);
+}
+
+.r2f-drawing [data-shape="acc"] rect {
+  fill: var(--page);
+  stroke-width: 1.1;
+}
+
+.r2f-drawing [data-shape="clear"] rect {
+  fill: transparent;
+  stroke: var(--ink-mute);
+  stroke-width: 1;
+  stroke-dasharray: var(--dash-void);
+}
+
+.r2f-drawing [data-ghost] rect {
+  fill: none;
+  stroke: var(--ink-mute);
+  stroke-dasharray: var(--dash-seam);
+}
+
+.r2f-drawing [data-shape]:hover rect,
+.r2f-drawing [data-shape]:hover path {
+  fill: color-mix(in srgb, var(--ink) 7%, var(--artifact));
+}
+
+.r2f-drawing [data-shape][data-active] rect,
+.r2f-drawing [data-shape][data-active] path {
+  fill: var(--select);
+  stroke: var(--commit);
+  stroke-width: 2;
+}
+
+.r2f-shape-label {
+  fill: var(--ink-2);
+  font: var(--text-small) / 1 var(--font-sans);
+  pointer-events: none;
+}
+
+.r2f-centerline {
+  stroke: var(--ink-mute);
+  stroke-width: 0.75;
+  stroke-dasharray: var(--dash-reference);
+  pointer-events: none;
+}
+
+.r2f-dim {
+  cursor: pointer;
+  outline: none;
+}
+
+.r2f-dim line,
+.r2f-dim path {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+  fill: none;
+}
+
+.r2f-dim text {
+  fill: var(--ink);
+  font: var(--text-small) / 1 var(--font-mono);
+}
+
+.r2f-dim-plate {
+  fill: var(--page);
+  stroke: none;
+}
+
+.r2f-dim[data-kind="estimated"] line {
+  stroke-dasharray: var(--dash-seam);
+}
+
+.r2f-dim[data-kind="estimated"] .r2f-dim-plate {
+  stroke: var(--ink-mute);
+  stroke-dasharray: var(--dash-seam);
+}
+
+.r2f-dim[data-kind="ungrounded"] :is(line, path) {
+  stroke: var(--caution);
+}
+
+.r2f-dim[data-kind="ungrounded"] text {
+  fill: var(--caution);
+}
+
+.r2f-dim[data-off] :is(line, path) {
+  stroke: var(--alarm);
+}
+
+.r2f-dim[data-off] text {
+  fill: var(--alarm);
+}
+
+.r2f-dim:is(:hover, :focus-visible) .r2f-dim-plate {
+  fill: color-mix(in srgb, var(--ink) 8%, var(--page));
+}
+
+.r2f-dim[data-sel] .r2f-dim-plate {
+  fill: color-mix(in srgb, var(--ink) 16%, var(--page));
+  stroke: var(--ink);
+  stroke-dasharray: none;
+}
+
+.r2f-dim[data-sel] :is(line, path) {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.r2f-port {
+  cursor: pointer;
+  outline: none;
+}
+
+.r2f-port circle {
+  fill: var(--page);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.r2f-port path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.r2f-port .r2f-port-dot,
+.r2f-arrowhead {
+  fill: var(--ink);
+  stroke: none;
+}
+
+.r2f-port:is(:hover, :focus-visible) circle:first-of-type {
+  fill: color-mix(in srgb, var(--ink) 12%, var(--page));
+}
+
+.r2f-port[data-sel] circle:first-of-type {
+  stroke: var(--commit);
+  stroke-width: 2.8;
+}
+
+.r2f-port[data-dangling] circle:first-of-type {
+  stroke: var(--alarm);
+  fill: color-mix(in srgb, var(--alarm) 14%, var(--page));
+  stroke-dasharray: var(--dash-seam);
+}
+
+.r2f-port[data-dangling] path,
+.r2f-port[data-dangling] .r2f-port-dot {
+  stroke: var(--alarm);
+  fill: var(--alarm);
+}
+
+/* 5-station Foundry bottom rail */
+.r2f-loop {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.r2f-station + .r2f-station {
+  border-inline-start-width: 1px;
+}
+
+/* Proof Sheet PDF canvas & SVG/box overlays */
+.r2f-sheet {
+  position: relative;
+  overflow: clip;
+  inline-size: 100%;
+  background: white;
+  box-shadow: 0 0 0 1px var(--edge);
+}
+
+.r2f-sheet img {
+  display: block;
+  inline-size: 100%;
+  user-select: none;
+}
+
+.r2f-sheet-scroll {
+  padding: var(--spacing-gutter);
+  background: var(--recess);
+}
+
+.r2f-sheet-scroll[data-zoom="2x"] > .r2f-sheet {
+  inline-size: 200%;
+}
+
+.r2f-sheet-svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.r2f-region,
+.r2f-reach,
+.r2f-spot {
+  position: absolute;
+  border-radius: var(--radius);
+  --paper-ink: #211d18;
+}
+
+.r2f-region {
+  cursor: pointer;
+  background: transparent;
+  outline: 1px solid color-mix(in srgb, var(--paper-ink) 24%, transparent);
+}
+
+.r2f-region[data-source="refined"] {
+  outline-style: dashed;
+}
+
+.r2f-region:is(:hover, [data-hot]) {
+  outline: 2px solid var(--commit);
+  background: color-mix(in srgb, var(--commit) 10%, transparent);
+}
+
+.r2f-reach {
+  pointer-events: none;
+  outline: 2px solid var(--pea);
+  background: color-mix(in srgb, var(--pea) 12%, transparent);
+}
+
+.r2f-spot {
+  pointer-events: none;
+  outline: 2px solid var(--commit);
+  outline-offset: 2px;
+}
+
+.r2f-spot[data-source="refined"] {
+  outline-style: dashed;
+}
+
+.r2f-sheet[data-spot] .r2f-spot:first-of-type {
+  box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--paper-ink) 32%, transparent);
+}
+
+.r2f-key-solid,
+.r2f-key-dashed {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 9px;
+  vertical-align: baseline;
+  outline: 1px solid var(--ink-2);
+}
+
+.r2f-key-dashed {
+  outline-style: dashed;
+}
+
+.r2f-pages {
+  border-inline-end: 1px solid var(--line);
+}
+
+.r2f-page-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--spacing-row);
+  padding-inline: var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.r2f-page-tab:hover {
+  background-color: var(--hover);
+}
+
+.r2f-page-tab[aria-current="page"] {
+  background-color: var(--select);
+  font-weight: var(--font-weight-strong);
+}
+
+.r2f-letters {
+  column-gap: var(--spacing-gutter);
+}
+
+.r2f-letter-row {
+  min-block-size: var(--spacing-row);
+  cursor: pointer;
+}
+
+.r2f-letter-row:hover,
+.r2f-proposal:hover,
+.r2f-gap:hover {
+  background-color: var(--hover);
+}
+
+.r2f-letter-row[aria-selected="true"],
+.r2f-proposal[aria-selected="true"],
+.r2f-gap[aria-selected="true"] {
+  background-color: var(--select);
+}
+
+.r2f-proposal {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.r2f-proposal[data-verdict="dropped"] .r2f-proposal-body {
+  color: var(--ink-mute);
+  text-decoration: line-through;
+}
+
+.r2f-gap {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+}
+
+.r2f-mark {
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+.r2f-pill-btn {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1px 6px;
+  font: var(--text-small) / 1.4 var(--font-sans);
+  background: transparent;
+  color: var(--ink);
+}
+
+.r2f-pill-btn:hover {
+  background: var(--hover);
+}
+
+.r2f-pill-btn[aria-pressed="true"] {
+  background: var(--select);
+  border-color: var(--ink-2);
+  font-weight: var(--font-weight-strong);
+}
