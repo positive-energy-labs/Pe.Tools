@@ -1,5 +1,5 @@
 import { requireHostMount } from "./command-registry.ts";
-import { execHostFile } from "@pe/host-internal/host-child";
+import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
@@ -241,6 +241,73 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     yield* Deferred.succeed(handleDeferred, handle);
     return { handle, claim };
   });
+
+/** Vite is a child of the claimed dev host. Closing the plugin scope retires both. */
+export const startCheckoutFrontend = Effect.fn("HostLifecycle.startCheckoutFrontend")(function* (
+  config: DesktopHostConfigValue,
+  handle: ServiceHostHandle,
+  ready: Deferred.Deferred<string>,
+  requestShutdown: () => void,
+) {
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const directory = join(config.sourceRoot!, "ts", "apps", "host");
+      const child = spawnHostChild(
+        "Dev frontend",
+        process.execPath,
+        [join(directory, "scripts", "dev-web.ts")],
+        {
+          cwd: directory,
+          stdio: ["ignore", "inherit", "inherit", "ipc"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            PE_SERVICE_LEASE_PATH: undefined,
+            PE_SERVICE_LEASE_TOKEN: undefined,
+          },
+        },
+      );
+      let retiring = false;
+      const fail = (error: Error) => {
+        if (retiring) return;
+        console.error("Dev frontend failed", error.message);
+        if (process.connected) process.send?.("frontend-failed");
+        requestShutdown();
+      };
+      const timeout = setTimeout(() => fail(Error("Frontend did not start within 180s")), 180_000);
+      const closed = new Promise<void>((done) =>
+        child.once("close", () => {
+          clearTimeout(timeout);
+          done();
+          fail(Error("Frontend process exited"));
+        }),
+      );
+      child.once("error", fail);
+      child.once("message", (url) => {
+        clearTimeout(timeout);
+        if (typeof url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
+          return fail(Error("Invalid checkout frontend origin"));
+        Deferred.doneUnsafe(ready, Effect.succeed(url));
+      });
+      child.send({
+        port: handle.serviceFile.port,
+        sourceRoot: config.sourceRoot,
+        name: config.serviceName,
+        instanceId: handle.serviceFile.instanceId,
+        publish: process.env.PE_DEV_NO_TRAY !== "1",
+      });
+      return async () => {
+        retiring = true;
+        clearTimeout(timeout);
+        const kill = setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
+        if (child.connected) child.disconnect();
+        await closed;
+        clearTimeout(kill);
+      };
+    }),
+    (dispose) => Effect.promise(dispose),
+  );
+});
 
 /**
  * Graceful self-shutdown authorized by the SDK claim's per-launch token (`x-pe-service-token` header

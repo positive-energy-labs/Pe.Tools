@@ -20,7 +20,6 @@ const [file] = await Promise.race([
         port: number;
         sourceRoot: string;
         name: string;
-        hostPid: number;
         publish: boolean;
         instanceId: string;
       },
@@ -68,7 +67,7 @@ try {
       frontendStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   console.log(
-    `Dev checkout: ${sourceRoot}\nBrowser: ${url}\nBackend: ${baseUrl} (pid ${file.hostPid})`,
+    `Dev checkout: ${sourceRoot}\nBrowser: ${url}\nBackend: ${baseUrl} (pid ${process.ppid})`,
   );
   if (process.connected)
     await new Promise<void>((resolve, reject) =>

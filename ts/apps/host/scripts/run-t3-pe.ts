@@ -175,6 +175,7 @@ const env = {
   // The dev lane's static web root (src/static-spa.ts).
   PE_TOOLS_WEB_DIST: source ? undefined : inputs.web.path,
   PE_DEV_FRONTEND: frontend ? "1" : undefined,
+  PE_DEV_NO_TRAY: values["no-tray"] ? "1" : undefined,
   PE_DEV_SUPERVISED: "1",
   PE_DEV_NO_REVIT: config.revit ? undefined : "1",
   PE_DEV_TAKE_OVER_HOST: values["take-over-host"] ? "1" : undefined,
@@ -305,19 +306,16 @@ const child = spawn(process.execPath, args, {
   windowsHide: true,
 });
 console.log(`T3 server pid=${child.pid}`);
-let web: ReturnType<typeof spawn> | undefined;
 let stopping = false;
 let failed = false;
 const stop = () => {
   if (stopping) return;
   stopping = true;
   // A disconnect before the plugin loads has no graceful handler yet.
-  for (const owned of [child, web]) {
-    if (!owned || owned.exitCode !== null || owned.signalCode !== null) continue;
-    const timeout = setTimeout(() => owned.kill(), 8_000).unref();
-    owned.once("exit", () => clearTimeout(timeout));
+  if (child.exitCode === null && child.signalCode === null) {
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 12_000).unref();
+    child.once("exit", () => clearTimeout(timeout));
   }
-  if (web?.connected) web.disconnect();
   if (child.connected) child.disconnect();
 };
 const failChild = (error: Error) => {
@@ -326,6 +324,7 @@ const failChild = (error: Error) => {
   stop();
 };
 child.on("message", (claim) => {
+  if (claim === "frontend-failed") return failChild(Error("Checkout frontend exited"));
   if (claim === "retired") {
     if (process.connected) process.send?.("retired");
     stop();
@@ -335,48 +334,20 @@ child.on("message", (claim) => {
     stopping ||
     !claim ||
     typeof claim !== "object" ||
-    !("port" in claim) ||
-    claim.port !== listen ||
-    !("sourceRoot" in claim) ||
-    claim.sourceRoot !== config.sourceRoot ||
-    !("instanceId" in claim) ||
-    !("name" in claim) ||
-    claim.name !== config.serviceName
+    !("claimed" in claim) ||
+    typeof claim.claimed !== "string"
   )
     return;
   releaseTakeover?.();
   if (values.open) {
     void discoverService(config.rootPath, config.serviceName)
       .then((owner) => {
-        if (!owner || owner.instanceId !== claim.instanceId)
+        if (!owner || owner.instanceId !== claim.claimed)
           throw Error("The new host no longer owns its claim.");
         return requestFromOwner(owner, "/admin/window");
       })
       .catch((error: Error) => console.error(error.message));
   }
-  if (!frontend || web) return;
-  web = spawn(process.execPath, [join(hostDir, "scripts", "dev-web.ts")], {
-    cwd: hostDir,
-    env: { ...env, PE_SERVICE_LEASE_PATH: undefined, PE_SERVICE_LEASE_TOKEN: undefined },
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
-    windowsHide: true,
-  });
-  const readyTimeout = setTimeout(
-    () => failChild(Error("Dev frontend did not start within 180s")),
-    180_000,
-  );
-  web.once("message", (url) => {
-    clearTimeout(readyTimeout);
-    if (typeof url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
-      return failChild(Error("Invalid dev frontend address"));
-    if (child.connected) child.send(url);
-  });
-  web.once("error", failChild);
-  web.once("exit", () => {
-    clearTimeout(readyTimeout);
-    if (!stopping) failChild(Error("Dev frontend exited"));
-  });
-  web.send({ ...claim, publish: !values["no-tray"], hostPid: child.pid });
 });
 // T3's desktop envelope (DesktopBackendBootstrap). It reads fd 0 once and closes it; T3 derives
 // the rotating owner token from the secret, and only Pe's loopback sign-in door asks for one.

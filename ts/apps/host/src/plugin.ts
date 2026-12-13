@@ -27,7 +27,7 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
+import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
 import { hostUpdateLifecycle } from "./update-route.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -432,17 +432,9 @@ export default async function registerPePlugin(
     ).pipe(Effect.provide(serviceLayer));
 
     if (config.lane === "dev" && process.env.PE_DEV_SUPERVISED === "1") {
-      const setFrontend = (url: unknown) => {
-        if (webUrl && typeof url === "string" && /^http:\/\/127\.0\.0\.1:\d+$/.test(url))
-          Deferred.doneUnsafe(webUrl, Effect.succeed(url));
-      };
-      process.on("message", setFrontend);
       process.once("disconnect", requestShutdown);
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          process.off("message", setFrontend);
-          process.off("disconnect", requestShutdown);
-        }),
+        Effect.sync(() => process.off("disconnect", requestShutdown)),
       );
       if (!process.connected) setImmediate(requestShutdown);
     }
@@ -532,13 +524,13 @@ export default async function registerPePlugin(
       Effect.tap(({ handle }) =>
         Effect.sync(() => {
           if (process.env.PE_DEV_SUPERVISED === "1" && process.connected)
-            process.send?.({
-              port,
-              name: config.serviceName,
-              sourceRoot: config.sourceRoot,
-              instanceId: handle.serviceFile.instanceId,
-            });
+            process.send?.({ claimed: handle.serviceFile.instanceId });
         }),
+      ),
+      Effect.tap(({ handle }) =>
+        runtime.webUrl
+          ? startCheckoutFrontend(config, handle, runtime.webUrl, requestShutdown)
+          : Effect.void,
       ),
       Effect.provide(runtime.serviceLayer),
       Scope.provide(pluginScope),

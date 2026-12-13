@@ -108,12 +108,10 @@ if ($matches.Count -gt 1) { throw 'More than one verified dev host belongs to th
 if ($matches.Count -eq 1) {
     $match = $matches[0]
     $frontendScript = [IO.Path]::GetFullPath((Join-Path $checkoutRoot 'ts/apps/host/scripts/dev-web.ts'))
-    # T3 and Vite are children of the same checkout launcher.
-    $hostServer = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $match.Record.pid)
-    $frontendProcesses = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $hostServer.ParentProcessId) | Where-Object {
+    $frontendProcesses = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $match.Record.pid) | Where-Object {
         $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($frontendScript, [StringComparison]::OrdinalIgnoreCase) -ge 0
     })
-    if ($frontendProcesses.Count -ne 1) { throw 'The verified dev host has no unique checkout frontend.' }
+    if ($frontendProcesses.Count -ne 1) { throw 'The verified dev host has no unique checkout frontend child.' }
     Add-Type -AssemblyName System.Net.Http
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect = $false
