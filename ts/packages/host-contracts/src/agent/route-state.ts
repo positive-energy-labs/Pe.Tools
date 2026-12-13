@@ -1,4 +1,4 @@
-import { authorSchema, type Author } from "./author.ts";
+import type { Author } from "./author.ts";
 import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 /** Shared Work schemas and semantic commands. The host stamps authorship and checks revisions.
  * Authored edits and optional suggestions use one model for human and Pea. External effects
@@ -220,10 +220,6 @@ export const routeNeeds = (
   spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">,
 ): "document" | "nothing" => (spec.scopeKind === "file" ? "nothing" : "document");
 
-/** The document type a spec's schema parses to. */
-export type RouteDocOf<TSpec> =
-  TSpec extends RouteStateSpec<infer TSchema> ? z.infer<TSchema> : never;
-
 /** A segment-array patch. Omit `value` to delete. Host-issued restore may replace the root at []. */
 export const routeStatePatchSchema = z.strictObject({
   path: z.array(z.union([z.string(), z.number()]), {
@@ -237,8 +233,6 @@ const historyMetaSchema: z.ZodType<JsonValue> = z.json();
 /** The host write door's history-detail refusals; every reader names them from here. */
 export const historyMetaRefusalCodes = ["invalid_meta", "meta_too_large"] as const;
 export type HistoryMetaRefusalCode = (typeof historyMetaRefusalCodes)[number];
-export const isHistoryMetaRefusalCode = (code: unknown): code is HistoryMetaRefusalCode =>
-  (historyMetaRefusalCodes as readonly unknown[]).includes(code);
 /** Serialized history detail ceiling at the host write door. */
 export const HISTORY_META_MAX_BYTES = 4096;
 
@@ -285,30 +279,6 @@ export type WorkWriteAck = {
   replay?: true;
   /** Recovery keeps the unparsed envelope at this host-owned location. */
 };
-
-/** The wire form of an accepted write: what the host stamped, validated where a browser receives it. */
-export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
-  key: workKeySchema,
-  kind: z.enum(["apply", "restore", "publish"]),
-  by: authorSchema,
-  actor: z.lazy(() => shellTimelineActorSchema),
-  eventScope: z.strictObject({ document: documentKeySchema }).nullable(),
-  press: z.string().min(1).nullable(),
-  step: z.string().min(1).optional(),
-  label: z.string().trim().min(1).optional(),
-  /** Route presentation; never inverse, authorship, or authority. */
-  meta: historyMetaSchema.optional(),
-  detail: z.literal("unavailable").optional(),
-  receiptId: z.string().min(1).optional(),
-  restoreOf: z.number().int().positive().optional(),
-  base: z.number().int().nonnegative(),
-  revision: z.number().int().nonnegative(),
-  patches: z.array(routeStatePatchSchema),
-  inverse: z.array(routeStatePatchSchema),
-  undoable: z.boolean(),
-  at: z.number(),
-  replay: z.literal(true).optional(),
-});
 
 /**
  * The one stored Work edit (`work_edit.record_json`): what changed, leaf by leaf, and who changed it.
@@ -427,24 +397,6 @@ export type RouteStateWriteResult =
 /** A refused write's prose: the route's error, or the Families door's `agentHint`. */
 export const refusalText = (refused: Extract<RouteStateWriteResult, { ok: false }>): string =>
   "agentHint" in refused ? refused.agentHint : refused.error;
-
-/* ── Bindings (substrate-owned doc segment) ────────────────────────────────── */
-
-/** A route document's named external bindings (a profile, a settings file). The Revit session is
- * never a binding: it is part of the Target the document is keyed under. */
-export const bindSchema = z.object({ id: z.string(), label: z.string() });
-export type Bind = z.infer<typeof bindSchema>;
-export const routeBindingsSchema = z.object({}).catchall(bindSchema).default({});
-
-/** Parse a raw route document; null when absent or invalid. */
-export function parseRouteDoc<TSchema extends z.ZodType>(
-  raw: unknown,
-  spec: RouteStateSpec<TSchema>,
-): z.infer<TSchema> | null {
-  if (raw == null) return null;
-  const result = spec.schema.safeParse(raw);
-  return result.success ? result.data : null;
-}
 
 export function message(error: unknown): string {
   // A ZodError's own message is its issue list as pretty JSON, which a catalog `sources` line then repeats on every call.

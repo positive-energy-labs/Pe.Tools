@@ -33,9 +33,6 @@ const CALLER_META = {
   confidence: z.enum(["high", "low"]).nullish(),
 };
 const CHANGE_META = { ...CALLER_META, by: authorSchema };
-/** Host-only tombstone for a cell whose original bytes were retained by the store. */
-export const invalidCellSchema = z.strictObject({ invalid: z.string().min(1) });
-export type InvalidCell = z.output<typeof invalidCellSchema>;
 const valueCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, extra: E) =>
   z
     .object({
@@ -81,24 +78,6 @@ const callerEdit = <V extends z.ZodType, E extends z.ZodRawShape>(
   deletable
     ? deletableRung(value).extend(CALLER_META).extend(extend).strict().refine(oneWrite, ONE_WRITE)
     : valueRung(value).extend(CALLER_META).extend(extend).strict().refine(oneWrite, ONE_WRITE);
-
-/** Caller Work retains domain fields, but only the metadata admitted by draftEditSchema. */
-type CallerEdit<E> = E extends object
-  ? Omit<E, "by"> & {
-      [K in Exclude<keyof Change, keyof z.output<ReturnType<typeof draftEditSchema>>>]?: never;
-    }
-  : E;
-export type CallerWorkValue<T> = T extends readonly unknown[]
-  ? { [K in keyof T]: CallerWorkValue<T[K]> }
-  : T extends object
-    ? {
-        [K in keyof T]: K extends "invalid"
-          ? never
-          : K extends "edit"
-            ? CallerEdit<T[K]>
-            : CallerWorkValue<T[K]>;
-      }
-    : T;
 
 /** One staged edit; domain metadata (`extend`) may ride on it. */
 export function draftCellSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
@@ -181,113 +160,6 @@ export function cellPatches(
         ? edit(null)
         : [];
   }
-}
-
-/**
- * An aggregate clear (header, row, group, a Chat count) is one write over many keys, so one refusal
- * covers every covered key. Keys with nothing staged or a lock are skipped with a reason.
- */
-export function clearAll(
-  cells: Record<string, CellLike>,
-  keys: readonly string[],
-  ctx: { cellsPath: readonly string[]; lockOf?: (key: string) => string | null },
-): {
-  patches: RouteStatePatch[];
-  covered: string[];
-  skipped: { key: string; reason: "locked" | "no-edit" }[];
-} {
-  const patches: RouteStatePatch[] = [];
-  const covered: string[] = [];
-  const skipped: { key: string; reason: "locked" | "no-edit" }[] = [];
-  for (const key of keys) {
-    const cell = cells[key] ?? {};
-    if (cell.edit == null) skipped.push({ key, reason: "no-edit" });
-    else if (ctx.lockOf?.(key)) skipped.push({ key, reason: "locked" });
-    else {
-      covered.push(key);
-      patches.push(...cellPatches(ctx.cellsPath, key, cell, { kind: "clear" }));
-    }
-  }
-  return { patches, covered, skipped };
-}
-
-export interface CellGroup {
-  path: string[];
-  /** Cells with a staged value. */
-  staged: number;
-  /** Staged cells whose last writer is Pea. */
-  byPea: number;
-  locked: number;
-  /**
-   * What the group stages: one value (and one baseline, when every baseline agrees), or how many
-   * distinct values there are. Null when nothing unlocked is staged.
-   */
-  digest:
-    | { single: { from?: unknown; to: unknown } }
-    | { many: { count: number; examples: unknown[] } }
-    | null;
-}
-
-// ponytail: three examples per group; widen when Chat's wording asks for more.
-const EXAMPLES = 3;
-
-/** Distinct values, by canonical JSON, in first-seen order. */
-const distinct = (values: unknown[]) => [
-  ...new Map(values.map((value) => [canonicalRouteInput(value), value])).values(),
-];
-
-/**
- * Chat-scale counts of staged cells, grouped by the route's own address path: the batch view of the
- * same cells the route draws in place. Unstaged cells are not counted; a deletion reads null.
- */
-export function summarize(
-  cells: Record<string, CellLike>,
-  ctx: {
-    groupOf: (key: string) => string[];
-    baselineOf: (key: string) => unknown;
-    lockOf?: (key: string) => string | null;
-  },
-): { groups: CellGroup[] } {
-  type Tally = Omit<CellGroup, "digest"> & { to: unknown[]; from: unknown[] };
-  const groups = new Map<string, Tally>();
-  for (const [key, cell] of Object.entries(cells)) {
-    if (cell.edit == null) continue;
-    const path = ctx.groupOf(key);
-    const id = JSON.stringify(path);
-    let group = groups.get(id);
-    if (!group) {
-      group = { path, staged: 0, byPea: 0, locked: 0, to: [], from: [] };
-      groups.set(id, group);
-    }
-    group.staged += 1;
-    if (cell.edit.by === "pea") group.byPea += 1;
-    if (ctx.lockOf?.(key)) group.locked += 1;
-    else {
-      group.to.push(cell.edit.delete === true ? null : cell.edit.value);
-      group.from.push(ctx.baselineOf(key));
-    }
-  }
-  return {
-    groups: [...groups.values()].map(({ to, from, ...group }) => {
-      const values = distinct(to);
-      const baselines = distinct(from);
-      return {
-        ...group,
-        digest: !values.length
-          ? null
-          : values.length === 1
-            ? {
-                single: {
-                  ...(baselines.length === 1 && baselines[0] !== undefined
-                    ? { from: baselines[0] }
-                    : {}),
-                  to: values[0],
-                },
-              }
-            : { many: { count: values.length, examples: values.slice(0, EXAMPLES) } },
-      };
-    }),
-  };
 }
 
 export function editedEntries<TCell extends CellLike>(

@@ -17,4 +17,3 @@ export const blobUploadSchema = z.strictObject({
       "Expected base64 bytes",
     ),
 });
-export type BlobUpload = z.infer<typeof blobUploadSchema>;

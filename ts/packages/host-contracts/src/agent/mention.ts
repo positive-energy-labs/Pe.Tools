@@ -260,6 +260,3 @@ export function mentionOf(
     },
   };
 }
-
-/** The text a mention leaves in the prompt: `@Title`, readable to a person and to Pea. */
-export const mentionToken = (mention: Pick<Mention, "title">) => `@${mention.title}`;

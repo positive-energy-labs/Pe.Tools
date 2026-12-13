@@ -1,4 +1,3 @@
-import { commandTable } from "./command-axes.ts";
 import { sheetCommands } from "./slots/sheet-command.ts";
 import { workIntent, workWriteCommands } from "./write-intent.ts";
 import { instancesActions, instancesReading, instancesSessionSelection } from "./instances.ts";
@@ -221,10 +220,3 @@ export const withHostActions = <const C extends Record<string, Command>>(
   ...hostActionTail,
 });
 export const builtinHostActions = withHostActions(builtinCommands, builtinLocalCatalog);
-type PlannedRow = Extract<(typeof commandTable)[keyof typeof commandTable], { plan: string }>;
-export type SemanticPreviewKey = PlannedRow["plan"];
-const previews = new Set<string>(
-  Object.values(commandTable).flatMap((row) => ("plan" in row ? [row.plan] : [])),
-);
-/** The plan half of a Work write: its receipt is review evidence, never a commit. */
-export const isWritePreviewKey = (key: string): boolean => previews.has(key);

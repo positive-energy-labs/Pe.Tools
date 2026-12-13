@@ -1,4 +1,3 @@
-import { writeIntentSchema } from "./write-intent.ts";
 /**
  * /schedules document — collaborative state for editing schedule cells.
  *
@@ -10,7 +9,6 @@ import { writeIntentSchema } from "./write-intent.ts";
  * native transaction.
  */
 import { z } from "zod";
-import { draftCellSchema } from "./draft.ts";
 
 /**
  * A measured cell's staged rung: the number as Revit rendered it in the column's display unit, and
@@ -24,10 +22,6 @@ export const measuredValueSchema = z.object({
   display: z.string().optional(),
 });
 export type MeasuredValue = z.infer<typeof measuredValueSchema>;
-
-/** A cell holds text, or — on a measured column — a number with the unit it was staged in. */
-export const scheduleCellValueSchema = z.union([z.string(), measuredValueSchema]);
-export type ScheduleCellValue = z.infer<typeof scheduleCellValueSchema>;
 
 /** Forge unit ids are transport identities; display their unit name, never the namespace/version. */
 const unitLabel = (unit: string): string => {
@@ -56,10 +50,6 @@ export const showCellValue = (value: unknown): string => {
   return JSON.stringify(value);
 };
 
-/** Trichotomy cell — no provenance extension (schedule cells have no PDF source). */
-export const scheduleGridCellSchema = draftCellSchema(scheduleCellValueSchema);
-export type ScheduleGridCell = z.infer<typeof scheduleGridCellSchema>;
-
 /* ── Catalog (revit.catalog.schedules, Summary) — every schedule in the document ── */
 
 export const scheduleCatalogEntrySchema = z.object({
@@ -71,7 +61,6 @@ export const scheduleCatalogEntrySchema = z.object({
   rowCount: z.number().int().default(0),
   isPlacedOnSheet: z.boolean().default(false),
 });
-export type ScheduleCatalogEntry = z.infer<typeof scheduleCatalogEntrySchema>;
 
 export const scheduleCatalogSchema = z.object({
   documentTitle: z.string().nullish(),
@@ -92,7 +81,6 @@ export const scheduleColumnSchema = z.object({
     .object({ definition: z.object({ dataTypeId: z.string().nullish() }).nullish() })
     .nullish(),
 });
-export type ScheduleColumn = z.infer<typeof scheduleColumnSchema>;
 
 /**
  * One native parameter behind a rendered cell: the reviewed evidence `schedule.cells.apply` compares
@@ -111,7 +99,6 @@ export const scheduleCellBindingTargetSchema = z.object({
   scope: z.string().nullish(),
   displayValue: z.string().nullish(),
 });
-export type ScheduleCellBindingTarget = z.infer<typeof scheduleCellBindingTargetSchema>;
 
 /**
  * That the column measures something, and the unit it renders, read from Revit with the binding
@@ -149,7 +136,6 @@ export const scheduleCellBindingSchema = z.object({
   /** The unit this column renders, when it measures anything. */
   displayUnit: measuredDisplayUnitSchema.nullish(),
 });
-export type ScheduleCellBinding = z.infer<typeof scheduleCellBindingSchema>;
 
 export const scheduleRowSchema = z.object({
   rowNumber: z.number().int(),
@@ -158,7 +144,6 @@ export const scheduleRowSchema = z.object({
   subjectIds: z.array(z.number().int()).default([]),
   bindings: z.array(scheduleCellBindingSchema).default([]),
 });
-export type ScheduleRow = z.infer<typeof scheduleRowSchema>;
 
 export const scheduleGridSnapshotSchema = z.object({
   scheduleId: z.number().int(),
@@ -170,27 +155,3 @@ export const scheduleGridSnapshotSchema = z.object({
   truncated: z.boolean().default(false),
   takenAt: z.string().nullish(),
 });
-export type ScheduleGridSnapshot = z.infer<typeof scheduleGridSnapshotSchema>;
-
-/* ── The document ──────────────────────────────────────────────────────────── */
-
-/** Authored Work for one schedule subject. Readings are immutable references, not editable facts. */
-export const scheduleGridDocumentSchema = z.object({
-  writeIntent: writeIntentSchema.optional(),
-  basis: z
-    .object({
-      captureId: z.string().regex(/^[a-f0-9]{64}$/),
-      /**
-       * Staged cells whose binding moved when a re-read or a push readback rebound this basis: staged
-       * over a value the person never saw. `was` is the display value they reviewed against (null
-       * when the old basis can't say). Push refuses them per cell; staging or unstaging a key drops it.
-       */
-      stale: z.array(z.object({ key: z.string(), was: z.string().nullable() })).optional(),
-    })
-    .nullish()
-    .meta({ title: "schedule reading", internal: true }),
-  cells: z.record(z.string(), scheduleGridCellSchema).default({}),
-  /** When the Reading these staged rungs rest on was taken, on the host's clock. The change mark compares against this. */
-  takenAt: z.string().nullable().default(null).meta({ title: "capture time", internal: true }),
-});
-export type ScheduleGridDocument = z.infer<typeof scheduleGridDocumentSchema>;

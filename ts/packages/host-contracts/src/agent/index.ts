@@ -56,8 +56,6 @@ export * from "./input-lane.ts";
 export * from "./route-types.ts";
 export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
-export { workFeedFailureMessage } from "./work-journal-door.ts";
-export type { NativeOutcome, WorkFeedFailure } from "./work-journal-door.ts";
 export * from "./history.ts";
 export * from "./work-timeline.ts";
 
@@ -65,7 +63,7 @@ export * from "./native-output-read.ts";
 export * from "./pods-actions.ts";
 export * from "./tiered-setting.ts";
 
-export { blobRefSchema, blobUploadSchema, type BlobRef, type BlobUpload } from "./blob-ref.ts";
+export { blobRefSchema, blobUploadSchema, type BlobRef } from "./blob-ref.ts";
 
 export * from "./subject-ref.ts";
 export {

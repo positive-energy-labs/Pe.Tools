@@ -39,7 +39,6 @@ export const nativeAdapterSchema = z.strictObject({
   native: nativeMessageSchema,
 });
 export type RendererMessage = z.infer<typeof rendererMessageSchema>;
-export type NativeMessage = z.infer<typeof nativeMessageSchema>;
 export interface NativeMessageEvent {
   data: unknown;
 }

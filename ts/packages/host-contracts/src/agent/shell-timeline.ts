@@ -10,7 +10,6 @@ export const SHELL_TIMELINE_READ = "shell.timeline";
 export const SHELL_TIMELINE_LIMIT = 500;
 
 export const shellTimelineArgsSchema = z.strictObject({ document: documentKeySchema });
-export type ShellTimelineArgs = z.infer<typeof shellTimelineArgsSchema>;
 
 const targetSchema = z.discriminatedUnion("kind", [
   z.strictObject({

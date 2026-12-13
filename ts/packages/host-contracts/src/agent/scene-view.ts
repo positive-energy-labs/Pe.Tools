@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { INVALID, type Codec } from "./page-keys.ts";
 import { spaceCutsSchema } from "./space-view.ts";
 
 const finite = z.number().finite();
@@ -42,13 +41,3 @@ export const sceneViewSchema = z.object({
 });
 export type SceneSection = z.infer<typeof sceneSectionSchema>;
 export type SceneView = z.infer<typeof sceneViewSchema>;
-export const sceneViewCodec: Codec<SceneView> = {
-  encode: (value) => JSON.stringify(value),
-  decode: (text) => {
-    try {
-      return JSON.parse(text) as SceneView;
-    } catch {
-      return INVALID;
-    }
-  },
-};

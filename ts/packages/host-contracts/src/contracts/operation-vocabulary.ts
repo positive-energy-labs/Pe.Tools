@@ -8,7 +8,6 @@ export const isReadEffect = (effect: string): boolean =>
   effect === "Read" || effect === "TransactRead";
 
 export const hostOperationIntentSchema = Schema.Literals(["Read", "Mutate"]);
-export type HostOperationIntent = Schema.Schema.Type<typeof hostOperationIntentSchema>;
 
 export const hostOperationCostTierSchema = Schema.Literals([
   "Cheap",
@@ -36,16 +35,6 @@ export type HostOperationNeeds = Schema.Schema.Type<typeof hostOperationNeedsSch
 /** Source vocabulary of C# OpActor; product eligibility projects to actual principals. */
 export const hostOperationActorSchema = Schema.Literals(["any", "human"]);
 export type HostOperationActor = Schema.Schema.Type<typeof hostOperationActorSchema>;
-
-export const hostErrorKindSchema = Schema.Literals([
-  "Disconnected",
-  "BridgeBusy",
-  "InvalidRequest",
-  "Conflict",
-  "CatalogLookup",
-  "HostFailure",
-]);
-export type HostErrorKind = Schema.Schema.Type<typeof hostErrorKindSchema>;
 
 export const hostOperationRequestExampleSchema = Schema.Struct({
   name: Schema.String,

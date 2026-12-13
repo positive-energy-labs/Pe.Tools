@@ -20,7 +20,6 @@ export const pagePublicationSchema = z.strictObject({
   title: z.string().trim().min(1).max(200),
   html: z.string().min(1).max(2_000_000),
 });
-export type PagePublication = z.infer<typeof pagePublicationSchema>;
 export const pagePublicationResultSchema = z.strictObject({
   ok: z.literal(true),
   kind: z.literal("page"),

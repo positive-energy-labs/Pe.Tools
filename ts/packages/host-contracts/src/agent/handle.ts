@@ -60,8 +60,6 @@ export type CatalogReadKey = {
 export type InternalReadKey = {
   [K in CatalogReadKey]: Safety[K] extends { internal: true } ? K : never;
 }[CatalogReadKey];
-/** Catalog Reads any read surface may call without derived-command provenance. */
-export type PublicReadKey = Exclude<CatalogReadKey, InternalReadKey>;
 /**
  * The derived-command provenance a native read must carry: an internal Read names its owner, so
  * `null` (or nothing) does not compile for one; every other Read may say `null`.
@@ -126,8 +124,6 @@ function rows(schema: z.ZodType, path: readonly string[]): boolean {
   return child instanceof z.ZodType && rows(child, rest);
 }
 const used = new WeakMap<AnyReadHandle, readonly string[]>();
-/** The keys a contract said it uses; the host joins them to bodies when the read registers. */
-export const usesOf = (h: AnyReadHandle): readonly string[] => used.get(h) ?? [];
 /**
  * A route read's contract: schemas the browser and the host share, axes joined from what it uses.
  * `input` is the host's input, `target` included; the browser door supplies `target` from the mount.

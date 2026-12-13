@@ -8,7 +8,6 @@ export const parameterIdentitySchema = z.object({
   sharedGuid: z.string().nullish(),
   parameterElementId: z.number().nullish(),
 });
-export type ParameterIdentity = z.infer<typeof parameterIdentitySchema>;
 import type { RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
 
@@ -21,7 +20,6 @@ export const parameterReferenceSchema = z.object({
   name: z.string().nullish(),
   sharedGuid: z.string().nullish(),
 });
-export type ParameterReference = z.infer<typeof parameterReferenceSchema>;
 
 export const parameterLinkDefinitionSchema = z.object({
   id: z.string(),
@@ -38,7 +36,6 @@ export const parameterLinkDefinitionSchema = z.object({
     .nullish(),
   reducer: z.enum(["first", "min", "max"]).default("first"),
 });
-export type ParameterLinkDefinition = z.infer<typeof parameterLinkDefinitionSchema>;
 
 export const parameterLinkAssignmentSchema = z.object({
   id: z.string(),
@@ -46,7 +43,6 @@ export const parameterLinkAssignmentSchema = z.object({
   enabled: z.boolean().default(true),
   sourceElementUniqueIds: z.array(z.string()).default([]),
 });
-export type ParameterLinkAssignment = z.infer<typeof parameterLinkAssignmentSchema>;
 
 export const parameterLinkProfileSchema = z.object({
   formatVersion: z.number().int().default(1),
@@ -64,7 +60,6 @@ export const parameterLinkValueSchema = z.object({
   elementIdValue: z.number().int().nullish(),
   displayValue: z.string().nullish(),
 });
-export type ParameterLinkValue = z.infer<typeof parameterLinkValueSchema>;
 
 export const parameterLinkWriteSchema = z.object({
   definitionId: z.string(),
@@ -80,7 +75,6 @@ export const parameterLinkWriteSchema = z.object({
   proposedValue: parameterLinkValueSchema,
   changed: z.boolean(),
 });
-export type ParameterLinkWrite = z.infer<typeof parameterLinkWriteSchema>;
 
 export const parameterLinkIssueSchema = z.object({
   code: z.string(),
@@ -91,7 +85,6 @@ export const parameterLinkIssueSchema = z.object({
   sourceElementUniqueId: z.string().nullish(),
   targetElementUniqueId: z.string().nullish(),
 });
-export type ParameterLinkIssue = z.infer<typeof parameterLinkIssueSchema>;
 
 export const parameterLinkEvaluationSchema = z.object({
   writes: z.array(parameterLinkWriteSchema).default([]),
@@ -100,7 +93,6 @@ export const parameterLinkEvaluationSchema = z.object({
   targetElementCount: z.number().int().default(0),
   changedWriteCount: z.number().int().default(0),
 });
-export type ParameterLinkEvaluation = z.infer<typeof parameterLinkEvaluationSchema>;
 
 export const parameterLinksRuntimeStatusSchema = z.object({
   hasStoredProfile: z.boolean(),
@@ -108,7 +100,6 @@ export const parameterLinksRuntimeStatusSchema = z.object({
   activeDefinitionCount: z.number().int(),
   activeAssignmentCount: z.number().int(),
 });
-export type ParameterLinksRuntimeStatus = z.infer<typeof parameterLinksRuntimeStatusSchema>;
 
 export const parameterLinksDataSchema = z.object({
   profile: parameterLinkProfileSchema.nullish(),
@@ -117,7 +108,6 @@ export const parameterLinksDataSchema = z.object({
   profileChanged: z.boolean(),
   appliedWriteCount: z.number().int(),
 });
-export type ParameterLinksData = z.infer<typeof parameterLinksDataSchema>;
 
 /**
  * Parameter Links Work: one StateCell per authored id (ADR 0030 rules 2 and 8), so a person and Pea
@@ -145,7 +135,6 @@ export const parameterLinksReadingSchema = z.object({
   profileChanged: z.boolean(),
   appliedWriteCount: z.number().int(),
 });
-export type ParameterLinksReading = z.infer<typeof parameterLinksReadingSchema>;
 
 export const parameterLinksRouteState = {
   route: "parameter-links",

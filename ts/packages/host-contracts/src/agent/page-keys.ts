@@ -137,22 +137,9 @@ export const modeKey = <const M extends readonly [string, ...string[]]>(
   initial: M[number],
 ) => z.enum(modes).default(initial as never);
 
-/**
- * The layers on, as names of `layers`; the default is the `on` set a picture opens with, so the
- * address stays bare until a person flips one, and an empty list is none on. An unknown name makes
- * the whole value unreadable (the default).
- */
-export const layersKey = <const L extends readonly [string, ...string[]]>(
-  layers: L,
-  on: readonly L[number][],
-) => z.array(z.enum(layers)).default(layers.filter((layer) => on.includes(layer)) as never);
-
 /** `on` with one layer flipped, in `layers` order. */
 export const toggleLayer = <L extends readonly string[]>(
   layers: L,
   on: readonly L[number][],
   layer: L[number],
 ): L[number][] => layers.filter((item) => (item === layer) !== on.includes(item));
-
-/** The page's subject: an id or a name the route resolves; empty = none. */
-export const subjectKey = () => z.string().default("");

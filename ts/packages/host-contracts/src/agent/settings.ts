@@ -61,34 +61,6 @@ export const podMemberFile = (member: PodMember): FileAddress => ({
   path: member.path,
 });
 
-export const settingsValidationIssueSchema = z.looseObject({
-  message: z.string(),
-  severity: z.string().nullish(),
-  path: z.string().nullish(),
-});
-
-const settingsValidationSchema = z.object({
-  isValid: z.boolean(),
-  issues: z.array(settingsValidationIssueSchema).default([]),
-});
-export type SettingsValidation = z.infer<typeof settingsValidationSchema>;
-
-export const settingsSnapshotSchema = z.object({
-  member: podMemberSchema,
-  sha256: z.string().nullable(),
-  observedAt: z.iso.datetime().optional(),
-  /** Raw JSON text as stored in the pod — the save target. */
-  rawContent: z.string(),
-  /** Composed content (directives resolved), display-only. */
-  composedContent: z.string().nullish(),
-  /** The fragments composition consumed, by installed pod id. */
-  dependencies: z
-    .array(z.object({ id: z.string(), path: z.string(), sha256: z.string() }))
-    .optional(),
-  validation: settingsValidationSchema.nullish(),
-});
-export type SettingsSnapshot = z.infer<typeof settingsSnapshotSchema>;
-
 /* ── The document ──────────────────────────────────────────────────────────── */
 
 /** The saved bytes a file Work's edits stage over, and the file they were read from. */
@@ -97,7 +69,6 @@ export const settingsBasisSchema = z.object({
   rawContent: z.string(),
   sha256: z.string().min(1),
 });
-export type SettingsBasis = z.infer<typeof settingsBasisSchema>;
 const fileWorkDocumentSchema = z.object({
   basis: settingsBasisSchema.nullable().default(null).meta({ title: "file read", internal: true }),
   fields: z.record(z.string(), settingsFieldStateSchema).default({}),

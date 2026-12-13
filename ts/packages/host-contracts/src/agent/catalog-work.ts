@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
-import type { WorkHandle, WorkPath } from "./command.ts";
+import type { WorkPath } from "./command.ts";
 import type { ActionReadingKey } from "./reading.ts";
 import { draftCellSchema } from "./draft.ts";
 import { authorSchema, type Author } from "./author.ts";
@@ -327,12 +327,3 @@ export const catalogWorkCommands = {
   ...catalogWorkCommand("data-tables", "data-table.apply", ["schedules"]),
   ...catalogWorkCommand("parameter-links", "parameter-links.apply", ["parameter-links"]),
 };
-/** A cell another route owns: edited here, journaled through the owner's handle, labelled from it. */
-export interface ForeignCell {
-  owner: WorkHandle;
-  from: `/${string}`;
-  path: WorkPath;
-}
-
-/** Where a cell's value comes from. A receipt retires a ruling from `work` into `model-store`; a design value it retires is read live from the model (ADR 0053). */
-export type CellLayer = "work" | "model-store";

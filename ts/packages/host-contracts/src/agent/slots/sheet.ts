@@ -167,12 +167,6 @@ export interface SheetSlot<
   readonly note?: (read: any) => string | null;
 }
 
-/** The cell's address: a binding name, and the row for a per-subject binding (a SubjectRef code, or the binding's own row key). */
-export interface CellAddress {
-  readonly binding: string;
-  readonly row?: string;
-}
-
 /**
  * Where the drawn value came from: Work, model-store receipts, the model, a home tier or default.
  * `user`, `project` and `firm` name the home that served it; a home that was not
@@ -304,24 +298,6 @@ export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodTy
   if (domain.kind === "options") return z.string().min(1);
   return schemaOf(domain);
 }
-export const sheetSlotData = (slot: SheetSlot): SheetSlotData =>
-  sheetSlotDataSchema.parse({
-    ...(slot.draft ? { draft: true } : {}),
-    bindings: Object.fromEntries(
-      Object.entries(slot.bindings).map(([name, b]) => [
-        name,
-        {
-          home: b.home,
-          domain: domainData(b.domain),
-          per: b.per,
-          ...(b.label ? { label: b.label } : {}),
-          ...(b.default !== undefined ? { default: b.default } : {}),
-        },
-      ]),
-    ),
-  });
-export const writesRevit = (data: SheetSlotData) =>
-  Object.values(data.bindings).some((b) => b.home.at === "parameter" || b.home.at === "store");
 
 /* ── The host-computed 7-axis cell (wire-safe) ─────────────────────────────── */
 
@@ -351,7 +327,6 @@ export const cellDriftSchema = z.strictObject({
   modelDrift: driftEvidenceSchema,
   stagedDiffersFromModel: driftEvidenceSchema,
 });
-export type CellDrift = z.output<typeof cellDriftSchema>;
 /**
  * Every value Pea can touch (ADR 0030 rule 8), as the one cell Host, Pea and Browser all project:
  * current, model, pending author, drift, freshness and source. Data only, no callbacks.

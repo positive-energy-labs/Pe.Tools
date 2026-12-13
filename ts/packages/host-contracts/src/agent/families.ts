@@ -8,7 +8,7 @@ import { type RouteStateSpec } from "./route-state.ts";
 import { showCellValue } from "./schedule-grid-data.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 import { decode, subjectCode, type SubjectRefCode } from "./subject-ref.ts";
-export { familiesReadProgressSchema, type FamiliesReadProgress } from "./families-progress.ts";
+export { familiesReadProgressSchema } from "./families-progress.ts";
 
 import { draftCellSchema } from "./draft.ts";
 
@@ -66,7 +66,6 @@ export const ffReceiptSchema = z.object({
   errors: z.array(z.string()),
   artifactDirectory: z.string().nullish(),
 });
-export type FfReceipt = z.infer<typeof ffReceiptSchema>;
 
 /** What `families.capture` saw, per family, beside the members it filed; a failure files nothing. */
 export const familiesCaptureEvidenceSchema = z.object({
@@ -85,7 +84,6 @@ export const familiesCaptureEvidenceSchema = z.object({
     }),
   ),
 });
-export type FamiliesCaptureEvidence = z.infer<typeof familiesCaptureEvidenceSchema>;
 
 export const familyExecutionOptionsSchema = z
   .object({
@@ -95,7 +93,6 @@ export const familyExecutionOptionsSchema = z
     suppressWarnings: z.boolean().optional(),
   })
   .strict();
-export type FamilyExecutionOptions = z.infer<typeof familyExecutionOptionsSchema>;
 
 export const appliedScopeSchema = z.object({
   categoryNames: z.array(z.string()),
@@ -287,7 +284,6 @@ export function familyStagedPatch(
 }
 
 export const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
-export type FamilyFilterCell = z.infer<typeof familyFilterCellSchema>;
 
 /** Supplied Family Foundry patch bytes. Native schema and semantic validation remain FF's job. */
 export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
@@ -310,7 +306,6 @@ export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((s
   }
 }, "Supply JSON for the native Family Foundry patches schema");
 export const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
-export type FamiliesPatchCell = z.infer<typeof familiesPatchCellSchema>;
 
 /** Who held a family back. The route door checks it is the writer, so it is never just claimed. */
 export const exclusionAuthorSchema = authorSchema;
@@ -446,5 +441,3 @@ export type FamiliesObservationSummary = Omit<FamiliesObservation, "result"> & {
   typeCount: number;
   issueCount: number;
 };
-
-export const FAMILIES_DEFAULT_QUERY = "!empty !absent";

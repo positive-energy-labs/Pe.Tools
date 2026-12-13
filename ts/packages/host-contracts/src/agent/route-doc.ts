@@ -118,37 +118,6 @@ const suppliedInvalid = (value: unknown): boolean =>
     : isRecord(value) &&
       (Object.hasOwn(value, "invalid") || Object.values(value).some(suppliedInvalid));
 
-/** Replace a container when its keys change, so inverse replay preserves key order as well. */
-export function routeDocDelta(
-  before: unknown,
-  after: unknown,
-  path: RouteStatePatch["path"] = [],
-  keyedFields: readonly string[] = [],
-): RouteStatePatch[] {
-  if (JSON.stringify(before) === JSON.stringify(after)) return [];
-  // Keyed Work records have identity by key. Do not widen deletion/insertion history
-  // to the entire map merely to preserve object enumeration order.
-  if (
-    path.length === 1 &&
-    keyedFields.includes(String(path[0])) &&
-    isRecord(before) &&
-    isRecord(after)
-  )
-    return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) =>
-      routeDocDelta(before[key], after[key], [...path, key]),
-    );
-
-  if (
-    isRecord(before) &&
-    isRecord(after) &&
-    JSON.stringify(Object.keys(before)) === JSON.stringify(Object.keys(after))
-  )
-    return Object.keys(before).flatMap((key) =>
-      routeDocDelta(before[key], after[key], [...path, key], keyedFields),
-    );
-  return [{ path, ...(after === undefined ? {} : { value: structuredClone(after) }) }];
-}
-
 function checkRevision(
   envelope: Pick<RouteEnvelope<unknown>, "revision">,
   expectedRevision: number,

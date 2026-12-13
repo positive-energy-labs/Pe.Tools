@@ -1,15 +1,6 @@
 import { z } from "zod";
 import { documentActTargetSchema } from "./document-key.ts";
 
-/**
- * Where a runtime's inputs come from (ADR 0031): the one lane host and shell share. `Store` is a
- * host-opened capability; a browser holds only its {@link SourceProvenance}, never a store or path.
- */
-export type InputLane<Store> =
-  | { readonly kind: "live"; readonly captureStore?: Store }
-  | { readonly kind: "fixture"; readonly name: string }
-  | { readonly kind: "recording"; readonly recordingStore: Store; readonly at: string | null };
-
 /** Input kinds a historical body may need; a recording serves only the kinds its bundle covers. */
 export const inputKinds = [
   "native",
@@ -22,7 +13,6 @@ export const inputKinds = [
   "receipts",
   "resource",
 ] as const;
-export type InputKind = (typeof inputKinds)[number];
 
 /**
  * Where automatic capture stopped: `at` is the failed attempt's ordinal (1-based, in start order).
@@ -36,7 +26,6 @@ export const truncationSchema = z.strictObject({
   op: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/),
   reason: z.enum(["full", "io", "encoding", "unsupported", "setup", "observer", "backlog"]),
 });
-export type Truncation = z.infer<typeof truncationSchema>;
 
 /** The lane as surfaces may show it. A recording names its build, catalog and partial coverage. */
 // TODO: Phase8 migrates this canonical schema and its header consumers together to native Effect.

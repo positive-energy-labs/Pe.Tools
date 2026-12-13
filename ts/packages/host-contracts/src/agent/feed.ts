@@ -121,9 +121,6 @@ export type FeedFact = z.infer<typeof feedFactSchema>;
 
 export const feedCursorSchema = z.strictObject({ seq: z.number().int().nonnegative() });
 
-/** The reading key every value read from one Revit document is out of date under when it changes. */
-export const documentReadingKey = (document: DocumentKey): string => feedDep.document(document);
-
 /** A held stateless read is stale under a fact after its `seq` that names a dep it holds. */
 export const staleUnder = (
   held: { readonly seq: number; readonly deps: readonly string[] },

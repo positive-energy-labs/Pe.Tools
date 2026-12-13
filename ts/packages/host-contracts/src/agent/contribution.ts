@@ -126,14 +126,12 @@ export const packageMemberSchema = z.strictObject({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   sizeBytes: z.number().int().nonnegative(),
 });
-export type PackageMember = z.infer<typeof packageMemberSchema>;
 export const packageDiagnosticSchema = z.strictObject({
   code: z.string().min(1),
   message: z.string(),
   severity: z.enum(["error", "warning", "info"]),
   path: z.string().optional(),
 });
-export type PackageDiagnostic = z.infer<typeof packageDiagnosticSchema>;
 
 /**
  * What a Page needs to open (ADR 0062), declared in its HTML as `<meta name="pe-needs" content="…">`.
@@ -146,7 +144,6 @@ export const capabilityProjectionSchema = z.strictObject({
   pane: z.string().min(1).optional(),
   pageNeeds: pageNeedsSchema.optional(),
 });
-export type CapabilityProjection = z.infer<typeof capabilityProjectionSchema>;
 /** Exact admitted revision: scripts commit to the source bundle; other rows to their entry bytes. */
 export const contributionSourceSchema = z.strictObject({
   id: namespaceIdSchema,
@@ -176,7 +173,6 @@ export const contributionProjectionSchema = z
     ({ key, icon }) => icon === undefined || parseContributionKey(key)?.kind === "script",
     "Only script entrypoints declare a Pod icon",
   );
-export type ContributionProjection = z.infer<typeof contributionProjectionSchema>;
 
 export function contributionSourcePath(reference: ContributionReference): string {
   if (reference.kind === "page") return `${reference.path}/index.html`;

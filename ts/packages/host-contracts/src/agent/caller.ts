@@ -151,8 +151,7 @@ export const refusalCodes = [
   "page.other-document",
   "wrong-model",
 ] as const;
-export type RefusalCode = (typeof refusalCodes)[number];
-/** Request admission refuses before any door runs, with one of these or a `RefusalCode`. */
+/** Request admission refuses before any door runs, with one of these or a code from `refusalCodes`. */
 export const identityRefusalCodes = [
   "identity.path",
   "identity.host",
@@ -163,7 +162,6 @@ export const identityRefusalCodes = [
   "runtime.owner-mismatch",
   "runtime.owner-missing",
 ] as const;
-export type AdmissionRefusalCode = RefusalCode | (typeof identityRefusalCodes)[number];
 
 /** Every door refuses with this shape: its own name, the reason, and what the person can do. */
 export const refusalSchema = z.strictObject({

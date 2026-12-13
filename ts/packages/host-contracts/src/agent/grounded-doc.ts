@@ -35,8 +35,3 @@ export const parsedDocViewSchema = z.object({
   blocks: z.array(groundedBlockSchema),
   images: z.array(docImageSchema),
 });
-export type DocBBox = z.infer<typeof docBBoxSchema>;
-export type GroundedBlock = z.infer<typeof groundedBlockSchema>;
-export type ParsedPage = z.infer<typeof parsedPageSchema>;
-export type DocImage = z.infer<typeof docImageSchema>;
-export type ParsedDocView = z.infer<typeof parsedDocViewSchema>;

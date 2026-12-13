@@ -25,13 +25,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { derivedStoreOf, sha256Hex, derivedName, type DerivedStore } from "./store-values.ts";
 export { sha256Hex, derivedKey, derivedName } from "./store-values.ts";
 import { mintStatePath } from "../store-paths.ts";
-import { GeneratedFile, StoredFile } from "./kinds.ts";
+import { StoredFile } from "./kinds.ts";
 import type { HomeWrite } from "../storage-types.ts";
 import type { DerivedFile } from "./kinds.ts";
 import type {
@@ -56,19 +55,6 @@ const temporaryPath = (path: string) => path + "." + randomUUID() + ".tmp";
 /** Drop only unpublished staging files produced by the atomic state writer. */
 export const isStateTemporary = (name: string) =>
   /^.+\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.tmp$/.test(name);
-export async function scanStateDirectory(directory: string, clean = false): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
-    if (errno(error) === "ENOENT") return [];
-    throw error;
-  });
-  const names: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() && isStateTemporary(entry.name)) {
-      if (clean) await rm(join(directory, entry.name), { force: true });
-    } else names.push(entry.name);
-  }
-  return names;
-}
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
 /** A state file over its kind's `maxBytes`: never read past the limit, never written over it. */
@@ -172,13 +158,6 @@ function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false
     removeFile(temporary);
     throw error;
   }
-}
-
-/** Build output has no authored bytes to preserve. Publish atomically only when bytes differ. */
-export function writeGenerated(file: GeneratedFile, bytes: Uint8Array | string): void {
-  GeneratedFile.assert(file);
-  if (readOrNull(file.path)?.equals(Buffer.from(bytes))) return;
-  writeAtomic(file.path, bytes);
 }
 
 /**
@@ -479,43 +458,6 @@ export function read<T>(
   }
 }
 
-/** Read small state files without blocking the host while a file is held. */
-export async function readAsync<T>(file: StoredFile<T, "state">) {
-  StoredFile.assert(file, ["state"]);
-  const result = await readStateAsync(
-    file.path,
-    (bytes) => decodeStored(file, bytes),
-    file.kind.onInvalid,
-    file.kind.maxBytes,
-  );
-  return result.kind === "ok" ? result.value : result;
-}
-
-/** Authored files can live on a shared drive. Read their bytes without blocking the caller. */
-export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: AbortSignal) {
-  StoredFile.assert(file, ["home"]);
-  const { path } = file;
-  for (let attempt = 0; ; attempt++) {
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(path, { signal });
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (errno(error) === "ENOENT") return { kind: "missing" } as const;
-      if (attempt >= 3 || !TRANSIENT.has(errno(error)))
-        return { kind: "kept", reason: message(error) } as const;
-      await delay(25 * 2 ** attempt, undefined, { signal });
-      continue;
-    }
-    signal?.throwIfAborted();
-    try {
-      return decodeStored(file, bytes);
-    } catch (error) {
-      return { kind: "kept", reason: message(error) } as const;
-    }
-  }
-}
-
 /**
  * The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the
  * file must not exist). Pass `{ restPrior: false }` only when the caller has already rested the
@@ -629,18 +571,6 @@ export function stateMarker(path: string) {
       });
     },
   };
-}
-
-/** Publish complete state only if the path is absent, including across host processes. */
-export function createState<T>(file: StoredFile<T, "state">, value: T): boolean {
-  StoredFile.assert(file, ["state"]);
-  try {
-    writeAtomic(file.path, JSON.stringify(value), true);
-    return true;
-  } catch (error) {
-    if (errno(error) === "EEXIST") return false;
-    throw error;
-  }
 }
 
 /** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
@@ -759,29 +689,6 @@ export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
 
 const removeFile = (path: string) => rmSync(path, { force: true });
 
-/** The structured diagnostic timeline retains a bounded tail by design. */
-export async function appendLinesBounded<T>(
-  log: StoredLog<T>,
-  values: readonly T[],
-  maxLines: number,
-): Promise<void> {
-  if (!Number.isSafeInteger(maxLines) || maxLines < 1)
-    throw Error("Log line limit must be positive");
-  if (updating.has(log.path)) throw Error("Nested state update at " + log.path);
-  updating.add(log.path);
-  const temporary = temporaryPath(log.path);
-  try {
-    const prior =
-      stateValue(await readStateAsync(log.path, (bytes) => decodeLines(log, bytes))) ?? [];
-    const lines = [...prior, ...values].slice(-maxLines).map((value) => JSON.stringify(value));
-    await mkdir(dirname(log.path), { recursive: true });
-    await writeFile(temporary, lines.join("\n") + "\n", { flag: "wx" });
-    await rename(temporary, log.path);
-  } finally {
-    updating.delete(log.path);
-    await rm(temporary, { force: true });
-  }
-}
 /** The file a key names in a derived folder, proven by its own hash; see `readDerived`. */
 export const readDerivedIn = <P extends HomePath | StatePath>(
   dir: DerivedDir<P>,
@@ -803,28 +710,4 @@ export const rest = (
 ): { sha256: string; blob: StatePath } => {
   const sha256 = sha256Hex(bytes);
   return { sha256, blob: restBlob(machine.blobs, sha256, Buffer.from(bytes)) };
-};
-/** Read content-addressed evidence through the same state boundary. */
-export const rested = (
-  machine: StateRoot,
-  sha256: string,
-):
-  | { kind: "ok"; bytes: Buffer }
-  | { kind: "missing" }
-  | { kind: "corrupt" }
-  | Extract<StateRead<never>, { kind: "unavailable" }> => {
-  if (!/^[0-9a-f]{64}$/.test(sha256)) return { kind: "corrupt" };
-  let rejected = false;
-  const read = readState<{ kind: "ok"; bytes: Buffer }>(
-    mintStatePath(join(machine.blobs, "sha256", sha256)),
-    (bytes) => {
-      if (sha256Hex(bytes) !== sha256) {
-        rejected = true;
-        throw Error("Blob hash does not match its address");
-      }
-      return { kind: "ok", bytes };
-    },
-  );
-  if (rejected) return { kind: "corrupt" };
-  return read.kind === "ok" ? read.value : read;
 };

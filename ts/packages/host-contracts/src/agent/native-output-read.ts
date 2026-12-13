@@ -38,12 +38,6 @@ export const nativeOutputSchema = <K extends HostOperationKey>(
   (isViewImage(key)
     ? (image.get(key) ?? image.set(key, viewImage(key)).get(key)!)
     : nativeResponseSchema(key)) as z.ZodType<NativeReadOutput<K>>;
-export function nativeOutputAssets(key: string, value: unknown): string[] {
-  if (!isViewImage(key)) return [];
-  const result = captureReceiptSchema.nullable().parse((value as { capture: unknown }).capture);
-  if (!result) return [];
-  return [result.sha];
-}
 
 /**
  * A native read's one input and one value (CONTRACTS.md, "The native handle's input"): the op's

@@ -18,7 +18,6 @@ export const FAMILY_PATCH_SCHEMA = "/schemas/settings/FamilyFoundry/patches.json
 export const scheduleApplyInputSchema = z.strictObject({
   member: podMemberSchema.optional(),
 });
-export type ScheduleApplyInput = z.infer<typeof scheduleApplyInputSchema>;
 
 export const scheduleMemberReceiptSchema = z.object({
   pod: packageIdSchema,
@@ -53,7 +52,6 @@ export const scheduleCaptureInputSchema = z.strictObject({
   scheduleId: z.number().int(),
   path: packageMemberPathSchema.optional(),
 });
-export type ScheduleCaptureInput = z.infer<typeof scheduleCaptureInputSchema>;
 
 export const scheduleCaptureResultSchema = z.object({
   executionContext: documentActTargetSchema,
@@ -104,4 +102,3 @@ export const podsActions = {
     result: scheduleCaptureResultSchema,
   },
 } as const satisfies Record<string, Command>;
-export type PodsActionKey = keyof typeof podsActions;

@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
-import { homeKind, read, readHomeAsync } from "./kinds.ts";
+import { homeKind, read } from "./kinds.ts";
 import type { StateRoot, Stored } from "../storage-types.ts";
 import {
   minimumKnownCredentialLength,
@@ -19,11 +19,6 @@ import {
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
 /** `posthog.api-key` is the dev lane's ingest key: a firm file may carry it, a coworker never needs it. */
 export type KeyRole = (typeof keyRoles)[number] | "posthog.api-key";
-/** The model key each lab harness spends. */
-export const harnessKeyRole = {
-  claude: "anthropic.api-key",
-  codex: "openai.api-key",
-} as const satisfies Record<string, KeyRole>;
 
 // Eight characters excludes placeholders and is a lower bound, not a provider format check.
 export const minimumInferenceKeyLength = minimumKnownCredentialLength;
@@ -49,15 +44,6 @@ export function sharedKeys(machine: StateRoot): SharedKeys {
   const root = firmHome().root;
   if (root === null) return { refused: "no-shared-root" };
   return interpretKeys(read(keysKind.in({ root, tier: "firm", machine })));
-}
-
-export async function sharedKeysAsync(
-  machine: StateRoot,
-  root: string | null,
-  signal?: AbortSignal,
-): Promise<SharedKeys> {
-  if (root === null) return { refused: "no-shared-root" };
-  return interpretKeys(await readHomeAsync(keysKind.in({ root, tier: "firm", machine }), signal));
 }
 
 function interpretKeys(result: Stored<Record<string, string>>): SharedKeys {

@@ -58,47 +58,6 @@ export const machineFileHandle = (name: keyof typeof machineFiles): NativeHome<"
  * give again is not stored (rung 1), and a fact not applied yet is a cell no command lands (rung 2).
  * Rungs 3 to 6 are the constructors. No bound-parameter constructor exists until a product needs one.
  */
-export const platformHomes = [
-  {
-    key: "Work",
-    kind: "work",
-    rung: 2,
-    cost: {
-      readsPerCommand: "One Work document",
-      placesThatCanDisagree: "One per Work member",
-      setupBeforeFirstUse: "None",
-      writeBorrows: "Nothing in the model",
-      sizeLimit: "No model record limit",
-      seenInRevit: "Nothing until applied",
-    },
-  },
-  {
-    key: "Route address",
-    kind: "url",
-    rung: null,
-    cost: {
-      readsPerCommand: "None",
-      placesThatCanDisagree: "One per URL",
-      setupBeforeFirstUse: "None",
-      writeBorrows: "Nothing in the model",
-      sizeLimit: "URL length",
-      seenInRevit: "Nothing",
-    },
-  },
-  {
-    key: "Route layout",
-    kind: "browser storage",
-    rung: null,
-    cost: {
-      readsPerCommand: "None",
-      placesThatCanDisagree: "One per browser and route",
-      setupBeforeFirstUse: "None",
-      writeBorrows: "Nothing in the model",
-      sizeLimit: "Browser storage quota",
-      seenInRevit: "Nothing",
-    },
-  },
-] as const;
 
 /** Rung 3: a standard of the firm or the project, in a home file by tier. */
 export const homeFile = (

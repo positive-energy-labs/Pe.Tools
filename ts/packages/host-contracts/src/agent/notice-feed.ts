@@ -6,11 +6,9 @@ import { retainedBasisSchema } from "./receipt-evidence.ts";
 /** In the order the eye takes them; waits and working lead and never fold. */
 export const NOTICE_GROUPS = ["waits", "working", "interrupted", "failed", "unread"] as const;
 export const noticeGroupSchema = z.enum(NOTICE_GROUPS);
-export type NoticeGroup = z.infer<typeof noticeGroupSchema>;
 
 /** The door a row opens, when a press answers it instead of only landing on it. */
 export const noticeActSchema = z.strictObject({ kind: z.literal("automatic-updates") });
-export type NoticeAct = z.infer<typeof noticeActSchema>;
 
 export const noticeRowSchema = z.strictObject({
   /** Stable per subject: `action:<id>`, `work:<id>`, `machine:<line>`, `stored:<path>:<sha256>`. */

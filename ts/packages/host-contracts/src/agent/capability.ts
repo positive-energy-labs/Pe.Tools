@@ -39,9 +39,6 @@ export function capabilityPrincipals(
 
 export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
 export type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
-const doCapabilityKindSchema = z.enum(DO_CAPABILITY_KINDS);
-export const isDoCapabilityKind = (kind: string): kind is DoCapabilityKind =>
-  doCapabilityKindSchema.safeParse(kind).success;
 
 export const capabilityKindSchema = z.enum([
   "op",
@@ -75,9 +72,6 @@ export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
   }
   return null;
 }
-export const doCapabilityKeySchema = z
-  .string()
-  .refine((key) => doCapabilityKindOf(key) !== null, "Expected a canonical Do key");
 
 export const capabilityAssetPathSchema = z
   .string()

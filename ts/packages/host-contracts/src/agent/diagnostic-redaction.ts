@@ -136,9 +136,6 @@ const orderedSecrets = (values: Iterable<string>) =>
     .filter((value) => value.length >= minimumKnownCredentialLength)
     .sort((left, right) => right.length - left.length);
 
-export const maskKnownSecretsInText = (text: string) =>
-  maskLiterals(text, orderedSecrets(currentDiagnosticSecrets()));
-
 function maskLogRecord(text: string, known: readonly string[]) {
   const numbers = /"(?:\\.|[^"\\])*"|([\[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g;
   let result = "";
@@ -178,10 +175,6 @@ const redactOutputPatterns = (text: string) =>
         : match,
     ),
   );
-
-/** Terminal sign-in output crosses a separate HTTP response and can contain a sign-in URL. */
-export const redactSignInOutput = (text: string, knownValues: readonly string[]) =>
-  redactOutputPatterns(redactKnownValues(text, knownValues));
 
 function redactValues(text: string, knownValues: Iterable<string>) {
   text = redactTokens(redactKnownValues(text, knownValues, true));
