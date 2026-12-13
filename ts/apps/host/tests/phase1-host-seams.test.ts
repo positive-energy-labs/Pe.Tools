@@ -137,6 +137,28 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     expect(fenceChecked).toBe(1);
     expect(outcome).toEqual({ kind: "refused", message: "The document key or open fence changed" });
 
+    // W2-C1-SDK-FENCE: default options (no verifyDocumentFence) MUST fail closed before spawning!
+    const unverifiedStep = makeRevitLaunchStep("pe-revit-cli", {
+      lane: "dev",
+      sourceRoot: "/nonexistent-must-not-spawn",
+      revitState: { kind: "machine" },
+    });
+    const closedOutcome = await settle(
+      unverifiedStep.dispatch({
+        requestId: "req-fence-missing-verifier",
+        key: "instances.save",
+        input: {
+          argv: ["doc", "save", "--request-id", SDK_REQUEST_ID],
+          document: doc,
+          process: proc,
+        },
+      }),
+    );
+    expect(closedOutcome).toEqual({
+      kind: "refused",
+      message: "Document and process fence verification is required before running pe-revit.",
+    });
+
     // Reusable SDK reply classifier honors `keepEnvelope` and `expectSession: "absent"`.
     const rawArgv = ["session", "start", "--year", "2026", "--request-id", SDK_REQUEST_ID];
     const args = ["session", "start", "--year", "2026", "--request-id", "req-1"];

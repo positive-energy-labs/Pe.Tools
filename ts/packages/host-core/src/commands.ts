@@ -6,49 +6,40 @@ import { Effect } from "effect";
 import type { z } from "zod";
 import { sameCaller, workAdmissionSchema, writePreviewSchema } from "@pe/host-contracts/agent";
 import type * as A from "@pe/host-contracts/agent";
-import type { RequestIdentity, Sha256 } from "./ports.ts";
+import type { RequestIdentity } from "./ports.ts";
 import { Refused, RevitRead, WorkRead } from "./services.ts";
 import type * as S from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 import { canonicalJson, sameJson, valueAt } from "./journal/json.ts";
 
-const tokenAuthority = Symbol("work-confirmation-token");
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
 
-class WorkConfirmationTokenImpl implements S.WorkConfirmationToken {
-  readonly #leaf: S.BoundRetirementLeaf;
-  readonly workKey: A.WorkKey;
-  readonly rev: number;
-  readonly path: A.WorkPath;
-  readonly valueHash: Sha256;
-  readonly stepId: string | undefined;
-  private constructor(leaf: S.BoundRetirementLeaf, authority: symbol) {
-    if (authority !== tokenAuthority) throw new TypeError("Unforgeable confirmation token");
-    this.#leaf = { ...leaf, path: Object.freeze([...leaf.path]) };
-    this.workKey = leaf.work;
-    this.rev = leaf.consumedAt;
-    this.path = this.#leaf.path;
-    this.valueHash = leaf.valueHash;
-    this.stepId = leaf.stepId;
-    Object.freeze(this);
-  }
-  static mint = (leaf: S.BoundRetirementLeaf): S.WorkConfirmationToken =>
-    new WorkConfirmationTokenImpl(leaf, tokenAuthority);
-  static inspect = (v: unknown): S.BoundRetirementLeaf | null =>
-    typeof v === "object" && v !== null && #leaf in v
-      ? { ...(v as WorkConfirmationTokenImpl).#leaf }
-      : null;
-}
+const tokenLeaves = new WeakMap<object, S.BoundRetirementLeaf>();
+const mintLeafToken = (leaf: S.BoundRetirementLeaf): S.WorkConfirmationToken => {
+  const path = Object.freeze([...leaf.path]);
+  const stored: S.BoundRetirementLeaf = { ...leaf, path };
+  const token = Object.freeze(
+    Object.assign(Object.create(null) as Record<string, unknown>, {
+      workKey: leaf.work,
+      rev: leaf.consumedAt,
+      path,
+      valueHash: leaf.valueHash,
+      stepId: leaf.stepId,
+    }),
+  ) as unknown as S.WorkConfirmationToken;
+  tokenLeaves.set(token, stored);
+  return token;
+};
 
 export const isConfirmationToken = (v: unknown): v is S.WorkConfirmationToken =>
-  WorkConfirmationTokenImpl.inspect(v) !== null;
+  typeof v === "object" && v !== null && tokenLeaves.has(v);
 
 export const verifyConfirmationToken = (
   token: unknown,
   bound: ReadonlyArray<S.BoundRetirementLeaf>,
 ): S.BoundRetirementLeaf | null => {
-  const l = WorkConfirmationTokenImpl.inspect(token);
+  const l = typeof token === "object" && token !== null ? tokenLeaves.get(token) : undefined;
   if (!l) return null;
   return (
     bound.find(
@@ -311,7 +302,9 @@ export function defineWorkWrite<D = Record<string, unknown>, P = unknown>(
         : selectPreviewReceipt(receipts, wb.previewKey, act, ctx.by.caller, ctx.previewRef);
       if (chosen instanceof Refused) return yield* chosen;
       const leaves: S.BoundRetirementLeaf[] = [];
+      let bindActive = true;
       const mintToken = (path: A.WorkPath, stepId?: string): S.WorkConfirmationToken => {
+        if (!bindActive) throw new TypeError("Confirmation tokens may only be minted during bind");
         if (previewOnly) throw new TypeError("Cannot mint confirmation tokens during preview");
         const val = valueAt(stored.doc, path);
         if (val === undefined) throw new TypeError(`Absent Work path ${path.join(".")}`);
@@ -323,19 +316,27 @@ export function defineWorkWrite<D = Record<string, unknown>, P = unknown>(
           valueHash: sha256Hex(canonicalJson(val)),
         };
         leaves.push(leaf);
-        return WorkConfirmationTokenImpl.mint(leaf);
+        return mintLeafToken(leaf);
       };
-      const p = yield* handlers.bind(input as D, {
-        ...ctx,
-        previewRef: chosen?.preview.id ?? ctx.previewRef,
-        work,
-        doc: stored.doc,
-        revision: stored.revision,
-        act,
-        sessionId,
-        phase: wb.phase,
-        mintToken,
-      });
+      const p = yield* handlers
+        .bind(input as D, {
+          ...ctx,
+          previewRef: chosen?.preview.id ?? ctx.previewRef,
+          work,
+          doc: stored.doc,
+          revision: stored.revision,
+          act,
+          sessionId,
+          phase: wb.phase,
+          mintToken,
+        })
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              bindActive = false;
+            }),
+          ),
+        );
       const mark = handlers.observeDocumentMark
         ? yield* handlers.observeDocumentMark(act)
         : { observedSince: null, changedAt: openDoc.changeRevision };

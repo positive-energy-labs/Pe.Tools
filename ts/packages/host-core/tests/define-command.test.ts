@@ -795,4 +795,290 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         expect(leafNames).toHaveLength(3);
       }),
   );
+
+  effectTest(
+    "9. W2-C1-RETIRE-EVIDENCE: zero-attempt success (with or without stepId or returned tokens) never retires staged Work",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("zero-attempt-evidence");
+        const seeded = yield* seedCells(host, { withStep: 1, withoutStep: 2 });
+        const preview = defineWorkWrite<
+          { readonly names: string[]; readonly cells: Record<string, unknown> },
+          Record<string, never>
+        >(
+          {
+            key: "families.batch.preview",
+            writeBoundary: batchContracts["families.batch.preview"].writeBoundary,
+          },
+          {
+            bind: (derived, ctx) =>
+              Effect.succeed({
+                prepared: {},
+                seal: { request: derived, evidence: { count: derived.names.length } },
+                footprint: [{ kind: "document", key: ctx.act.key }],
+              }),
+            run: () => Effect.succeed({}),
+          },
+        );
+        const makeZeroAttemptApply = (returnTokens: boolean) =>
+          defineWorkWrite<
+            { readonly names: string[]; readonly cells: Record<string, unknown> },
+            { readonly tokens: ReadonlyArray<WorkConfirmationToken> }
+          >(
+            {
+              key: "families.batch",
+              writeBoundary: batchContracts["families.batch"].writeBoundary,
+            },
+            {
+              bind: (derived, ctx) =>
+                Effect.sync(() => ({
+                  prepared: {
+                    tokens: [
+                      ctx.mintToken(["cells", "withStep"], "never-dispatched-step"),
+                      ctx.mintToken(["cells", "withoutStep"]),
+                    ],
+                  },
+                  seal: { request: derived, evidence: { count: derived.names.length } },
+                  footprint: [{ kind: "document", key: ctx.act.key }],
+                })),
+              run: (prepared) =>
+                Effect.succeed(
+                  returnTokens
+                    ? { result: { ok: true }, confirmedTokens: prepared.tokens }
+                    : { result: { ok: true } },
+                ),
+            },
+          );
+
+        // Case A: handler omits confirmedTokens and sends 0 attempts.
+        yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            preview,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "ze-prev-1", target: docTarget },
+          ),
+        );
+        const noTokens = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            makeZeroAttemptApply(false),
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "ze-apply-1", target: docTarget, previewRef: "ze-prev-1" },
+          ),
+        );
+        expect(noTokens.state).toBe("succeeded");
+        expect(noTokens.retirements).toEqual([]);
+        expect(yield* attempts(host, "ze-apply-1")).toEqual([]);
+        expect((yield* readCells(host)).doc).toEqual({ cells: { withStep: 1, withoutStep: 2 } });
+
+        // Case B: handler returns genuine tokens (one with stepId, one without) yet still sent 0 attempts.
+        yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            preview,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "ze-prev-2", target: docTarget },
+          ),
+        );
+        const withTokens = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            makeZeroAttemptApply(true),
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "ze-apply-2", target: docTarget, previewRef: "ze-prev-2" },
+          ),
+        );
+        expect(withTokens.state).toBe("succeeded");
+        expect(withTokens.retirements).toEqual([]);
+        expect(yield* attempts(host, "ze-apply-2")).toEqual([]);
+        expect((yield* readCells(host)).doc).toEqual({ cells: { withStep: 1, withoutStep: 2 } });
+      }),
+  );
+
+  effectTest(
+    "10. W2-C1-TOKEN-MINT: genuine token exposes no constructor, prototype, or callable mint, and escaped mintToken fails after bind",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("token-mint-seal");
+        const seeded = yield* seedCells(host, { a: 1 });
+        let capturedToken: WorkConfirmationToken | undefined;
+        let escapedMint:
+          | ((path: readonly string[], stepId?: string) => WorkConfirmationToken)
+          | undefined;
+
+        const pair = makeBatchPair({ stepIdPrefix: "tm" });
+        yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            pair.preview,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "tm-prev", target: docTarget },
+          ),
+        );
+
+        const inspectApply = defineWorkWrite<
+          { readonly names: string[]; readonly cells: Record<string, unknown> },
+          { readonly token: WorkConfirmationToken }
+        >(
+          {
+            key: "families.batch",
+            writeBoundary: batchContracts["families.batch"].writeBoundary,
+          },
+          {
+            bind: (derived, ctx) =>
+              Effect.sync(() => {
+                escapedMint = ctx.mintToken;
+                const token = ctx.mintToken(["cells", "a"], "tm:a");
+                capturedToken = token;
+                return {
+                  prepared: { token },
+                  seal: {
+                    request: { names: derived.names, cells: derived.cells },
+                    evidence: { count: derived.names.length },
+                  },
+                  footprint: [{ kind: "document", key: ctx.act.key }],
+                };
+              }),
+            run: (prepared, step) =>
+              Effect.gen(function* () {
+                // Calling escaped mintToken outside bind MUST throw at runtime!
+                expect(() => escapedMint!(["cells", "a"], "tm:a")).toThrow(TypeError);
+                yield* step.native({
+                  key: "families.batch.leaf",
+                  sessionId: SESSION,
+                  body: { name: "a" },
+                  target: { key: DOC, fence },
+                  requestId: "tm:a",
+                });
+                return { result: { ok: true }, confirmedTokens: [prepared.token] };
+              }),
+          },
+        );
+
+        const done = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            inspectApply,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "tm-apply", target: docTarget, previewRef: "tm-prev" },
+          ),
+        );
+        expect(done.state).toBe("succeeded");
+        expect(capturedToken).toBeDefined();
+        expect(Object.getPrototypeOf(capturedToken)).toBeNull();
+        expect(typeof (capturedToken as { constructor?: unknown }).constructor).toBe("undefined");
+        expect(Object.isFrozen(capturedToken)).toBe(true);
+        for (const v of Object.values(capturedToken as unknown as Record<string, unknown>)) {
+          expect(typeof v).not.toBe("function");
+        }
+        // Copies (even null-prototype copies) are rejected at runtime.
+        const nullProtoClone = Object.assign(Object.create(null), capturedToken);
+        expect(isConfirmationToken(capturedToken)).toBe(true);
+        expect(isConfirmationToken({ ...capturedToken })).toBe(false);
+        expect(isConfirmationToken(nullProtoClone)).toBe(false);
+      }),
+  );
+
+  effectTest(
+    "11. W2-C1-PREVIEW-INTENT: resubmitting same actionId with a different explicit previewRef refuses action.id-reused",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("preview-intent-sha");
+        const seeded = yield* seedCells(host, { a: 1 });
+        const pair = makeBatchPair({ stepIdPrefix: "pi" });
+
+        // Two distinct succeeded previews for the same Work revision.
+        const p1 = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            pair.preview,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "pi-prev-1", target: docTarget },
+          ),
+        );
+        const p2 = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            pair.preview,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "pi-prev-2", target: docTarget },
+          ),
+        );
+        expect(p1.state).toBe("succeeded");
+        expect(p2.state).toBe("succeeded");
+
+        // Apply preview 1 under actionId `pi-apply`.
+        const first = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            pair.apply,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "pi-apply", target: docTarget, previewRef: "pi-prev-1" },
+          ),
+        );
+        expect(first.state).toBe("succeeded");
+        expect(host.sent).toEqual(["pi:a"]);
+
+        // Resubmitting SAME actionId with SAME previewRef replays the first receipt cleanly.
+        const sameReplay = yield* asWrite(
+          host,
+          human,
+        )((by) =>
+          Context.get(host.ctx, ActionJournal).execute(
+            pair.apply,
+            { work: { key: familiesWork, revision: seeded.revision } },
+            by,
+            { id: "pi-apply", target: docTarget, previewRef: "pi-prev-1" },
+          ),
+        );
+        expect(sameReplay.id).toBe("pi-apply");
+        expect(sameReplay.state).toBe("succeeded");
+
+        // Resubmitting SAME actionId with DIFFERENT explicit previewRef MUST refuse action.id-reused!
+        const reusedProblem = yield* refusal(
+          asWrite(
+            host,
+            human,
+          )((by) =>
+            Context.get(host.ctx, ActionJournal).execute(
+              pair.apply,
+              { work: { key: familiesWork, revision: seeded.revision } },
+              by,
+              { id: "pi-apply", target: docTarget, previewRef: "pi-prev-2" },
+            ),
+          ),
+        );
+        expect(reusedProblem).toBe("action.id-reused");
+        // Zero second dispatch!
+        expect(host.sent).toEqual(["pi:a"]);
+      }),
+  );
 });

@@ -717,20 +717,17 @@ function selectVerifiedLeaves(
   bound: ReadonlyArray<BoundRetirementLeaf>,
   evidenced: ReadonlySet<string>,
   tokens: ReadonlyArray<import("../services.ts").WorkConfirmationToken> | undefined,
-  requireStepEvidence: boolean,
+  requireTokens: boolean,
 ): BoundRetirementLeaf[] {
   const candidates =
-    tokens !== undefined
-      ? tokens
+    requireTokens || tokens !== undefined
+      ? (tokens ?? [])
           .map((t) => verifyConfirmationToken(t, bound))
           .filter((l): l is BoundRetirementLeaf => l !== null)
       : bound;
   return candidates.filter(
     (l) =>
-      !alreadyRetired(draft.retirements, l) &&
-      (l.stepId !== undefined
-        ? evidenced.has(l.stepId)
-        : !requireStepEvidence && (draft.steps.length === 0 || evidenced.size > 0)),
+      l.stepId !== undefined && evidenced.has(l.stepId) && !alreadyRetired(draft.retirements, l),
   );
 }
 
@@ -1382,7 +1379,7 @@ export const makeJournal = () =>
                   boundLeaves,
                   evidenced,
                   answer?.confirmedTokens,
-                  false,
+                  true,
                 );
                 draft.retirements = v.length
                   ? mergeRetirements(
@@ -1395,7 +1392,8 @@ export const makeJournal = () =>
                       : []
                     : "none";
               } else {
-                const confirmed = narrowed(plan, answer?.confirmedRetirement);
+                const confirmed =
+                  evidenced.size > 0 ? narrowed(plan, answer?.confirmedRetirement) : [];
                 draft.retirements = confirmed.length
                   ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
                   : plan.length
@@ -1407,14 +1405,14 @@ export const makeJournal = () =>
               draft.state === "cancelled" ||
               draft.state === "failed"
             ) {
-              // ADR 0050 / Shape E-B exception: recover verified outcomes from a cancelled or partially
-              // failed batch by retiring step-evidenced bound leaves only; preserve unknowns & newer edits.
+              // ADR 0050 / Shape E-B addendum: retire only per-cell step-evidenced bound leaves;
+              // preserve unknowns, unconfirmed leaves, and newer Work edits.
               const v = selectVerifiedLeaves(
                 draft,
                 boundLeaves,
                 evidenced,
                 answer?.confirmedTokens,
-                true,
+                false,
               );
               if (v.length)
                 draft.retirements = mergeRetirements(
@@ -1513,11 +1511,12 @@ export const makeJournal = () =>
         const intentSha =
           options?.intentSha ??
           sha256Hex(
-            canonicalJson(
-              options?.target !== undefined
-                ? { key: cmd.key, target: options.target, input }
-                : { key: cmd.key, input },
-            ),
+            canonicalJson({
+              key: cmd.key,
+              ...(options?.target !== undefined ? { target: options.target } : {}),
+              ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+              input,
+            }),
           );
         const answer = (receipt: ActionReceipt) =>
           options?.wait === false ? Effect.succeed(receipt) : wait(id);

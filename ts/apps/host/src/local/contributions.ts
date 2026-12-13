@@ -278,7 +278,13 @@ export function makeRevitLaunchStep(
       document,
       process: proc,
     } = parsed.data;
-    if (document && proc && options?.verifyDocumentFence) {
+    if (document || proc) {
+      if (!document || !proc || !options?.verifyDocumentFence) {
+        return {
+          kind: "refused",
+          message: "Document and process fence verification is required before running pe-revit.",
+        };
+      }
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }
