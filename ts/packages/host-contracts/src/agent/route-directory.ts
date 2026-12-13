@@ -63,15 +63,8 @@ export function appRouteByPath(path: string): AppRoute | undefined {
   );
 }
 export function appRouteByKey(key: string): AppRoute | undefined {
-  return ROUTE_DIRECTORY.find((route) => route.key === key || route.path.slice(1) === key);
+  return ROUTE_DIRECTORY.find((route) => route.key === key);
 }
-export function routePath(key: string): string {
-  return appRouteByKey(key)?.path ?? `/${key}`;
-}
-export function routeKey(path: string): string {
-  return ROUTE_DIRECTORY.find((route) => route.path === path)?.key ?? path.slice(1);
-}
-
 /**
  * What one surface's shell may do. The app bar and the router read this record and never branch
  * on the surface name: a surface ruling is a change to this data, not a new `if`.

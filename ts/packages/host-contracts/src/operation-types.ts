@@ -699,97 +699,6 @@ export const settingsTiersWrittenSchema = Schema.Struct({
   at: Schema.String,
 });
 
-export const builtinLocalSchemas = {
-  "toolbar.ribbon.read": { request: ribbonReadRequestSchema, response: ribbonReadDataSchema },
-  "settings.tiers.read": {
-    request: settingsTiersReadRequestSchema,
-    response: settingsTiersDataSchema,
-  },
-  "settings.tiers.write": {
-    request: settingsTiersWriteRequestSchema,
-    response: settingsTiersWrittenSchema,
-  },
-  "aps.auth.login": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-  },
-  "aps.auth.logout": {
-    request: Schema.Struct({}),
-    response: apsLogoutResultSchema,
-  },
-  "aps.auth.status": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-  },
-  "aps.auth.token": {
-    request: apsTokenRequestSchema,
-    response: apsTokenResultSchema,
-  },
-  "bridge.sessions.list": {
-    response: bridgeSessionsListSchema,
-  },
-  "bridge.sessions.summary": {
-    response: hostSessionSummaryDataSchema,
-  },
-  "host.status": {
-    response: hostProbeDataSchema,
-  },
-  "host.shell.open": {
-    request: hostShellOpenRequestSchema,
-    response: hostShellOpenDataSchema,
-  },
-  "pointers.point": { request: pointersPointRequestSchema, response: pointersDataSchema },
-  "pointers.list": { request: pointersThreadRequestSchema, response: pointersDataSchema },
-  "pointers.dismiss": { request: pointersDismissRequestSchema, response: pointersDataSchema },
-  "host.topology": {
-    response: hostTopologyDataSchema,
-  },
-  "logs.tail": {
-    request: hostLogsRequestSchema,
-    response: hostLogsDataSchema,
-  },
-  "pod.list": {
-    request: podListRequestSchema,
-    response: Schema.Union([podListResponseSchema, podListIdentityResponseSchema]),
-  },
-  "pod.capture": {
-    request: podCaptureRequestSchema,
-    response: podCaptureResponseSchema,
-  },
-  "pod.export": {
-    request: podExportRequestSchema,
-    response: podExportResponseSchema,
-  },
-  "pod.import": {
-    request: podImportRequestSchema,
-    response: podImportResponseSchema,
-  },
-  "pod.promote": {
-    request: podPromoteRequestSchema,
-    response: podPromoteResponseSchema,
-  },
-  "pod.runs": {
-    request: podRunsRequestSchema,
-    response: podRunsResponseSchema,
-  },
-  "pod.member.read": {
-    request: podMemberSchema,
-    response: podMemberReadResponseSchema,
-  },
-  "pod.member.write": {
-    request: podMemberWriteRequestSchema,
-    response: podMemberWrittenSchema,
-  },
-  "pod.member.save": {
-    request: podMemberSaveRequestSchema,
-    response: podMemberWrittenSchema,
-  },
-  "pod.member.compose": {
-    request: podMemberComposeRequestSchema,
-    response: podMemberComposeResponseSchema,
-  },
-} as const;
-
 /**
  * The platform's own local operations. A product's keys are declared by the generated operations
  * table, which spreads each product's schemas beside these; this package names no product.
@@ -818,18 +727,6 @@ export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
   readonly origin: "host-local";
   readonly principal?: readonly ("human" | "pea")[];
 };
-
-/**
- * Discovery metadata for the TS-only (host-local) ops so `GET /ops` lists them next to the Revit
- * bridge ops — pe_find, the pea `operations` command, and the web ops page all read
- * that one catalog. These ops dispatch locally (call-route.ts) and don't need a Revit session.
- *
- * `origin:"host-local"` marks them so host-typegen SKIPS them: their request/response types are the
- * hand-authored schemas above (builtinLocalSchemas), not generated from the live catalog, and the
- * entries carry no request/response schema JSON. Keep exactly one entry per builtinLocalSchemas
- * key — the index test asserts full coverage.
- */
-export { builtinLocalCatalog } from "./pe-api.ts";
 
 /**
  * Strict key space for the typed client surface: only keys the checked-in
