@@ -42,7 +42,6 @@ import {
   StepFailure,
   type CommandContext,
   type CommandExecutor,
-  type CommandFleet,
   type CommandRegistry,
   type HostOffer,
   type HostOffers,
@@ -249,7 +248,7 @@ export function makeHostOffer(
 
 /** Composed once for this exact runtime. Invocation-local facts live only in bind/prepare. */
 function commandRegistry(
-  fleet: CommandFleet,
+  fleet: RevitFleet["Service"],
   offer: Offer,
   deps: CommandDependencies,
   local: GatewayLocal,
@@ -309,9 +308,7 @@ function commandRegistry(
     if (!step.process) throw Error("No exact native process was captured for this step");
     // effect-edge: island, phase 5
     const dispatched = await Effect.runPromise(
-      readNativeReceipt(step.id, step.process).pipe(
-        Effect.provideService(RevitFleet, fleet as RevitFleet["Service"]),
-      ),
+      readNativeReceipt(step.id, step.process).pipe(Effect.provideService(RevitFleet, fleet)),
     );
     const { outcome } = dispatched;
     const { id, key, kind, input, process: proc } = step;

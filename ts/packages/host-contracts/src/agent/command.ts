@@ -119,6 +119,7 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   ),
   observed("sdk-installation", { year: z.string() }, sdkInstallationSchema),
   observed("sdk-idle", {}, z.literal(true)),
+  observed("document-write-seq", { key: documentKeySchema }, z.int().nonnegative()),
 ]);
 export type Consumed = z.infer<typeof consumedSchema>;
 export const claimSchema = z.discriminatedUnion("kind", [
@@ -126,9 +127,14 @@ export const claimSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("session-slot"), selector: z.unknown() }),
   z.strictObject({
     kind: z.literal("parameter-target"),
-    documentKey: z.string().min(1),
+    documentKey: documentKeySchema,
     ownerUniqueId: z.string().min(1),
-    parameterKey: z.string().min(1),
+    // Names are display labels. Only a resolved native identity can own a parameter.
+    parameterKey: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("builtin"), id: z.int32().negative() }),
+      z.strictObject({ kind: z.literal("shared"), guid: z.guid().toLowerCase() }),
+      z.strictObject({ kind: z.literal("definition"), id: z.int().positive() }),
+    ]),
   }),
   z.strictObject({ kind: z.literal("reconciliation"), id: z.string() }),
 ]);

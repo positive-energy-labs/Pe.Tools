@@ -877,6 +877,171 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
+  for (const scenario of ["write then write", "read then write", "cancel queued write"] as const)
+    effectTest(`queue departure without any SSE: ${scenario}`, () =>
+      Effect.gen(function* () {
+        const { a } = yield* bootTwoHosts(
+          {
+            name: "queue",
+            core: { fleet: { maxQueuePerSession: 1 } },
+            wrapTransport: (base) =>
+              Effect.succeed({
+                ...base,
+                exchange: (session, request) =>
+                  base.exchange(session, request).pipe(
+                    Effect.map((reply) => {
+                      if (request.path !== "/op/run") return reply;
+                      const frame = JSON.parse(decoder.decode(reply.body));
+                      const touched =
+                        frame.key === "long.read"
+                          ? { kind: "none" }
+                          : {
+                              kind: "wrote",
+                              transactions: ["apply"],
+                              added: 0,
+                              modified: 1,
+                              deleted: 0,
+                            };
+                      return jsonWire(reply.status, { ...frame, touched });
+                    }),
+                  ),
+              }),
+          },
+          { name: "independent" },
+        );
+        yield* a.controls.revit.addSession(makeSession(SESSION, 3101));
+        const by = yield* mintWriter(a, yield* identifyOn(a, OWNER));
+        const fleet = Context.get(a.ctx, RevitFleet);
+        const journal = Context.get(a.ctx, ActionJournal);
+        const target = { key: DOC, fence: FENCE };
+        const command: Command<string, string> = {
+          key: "parameters.apply",
+          bind: (rid) =>
+            Effect.succeed({
+              prepared: rid,
+              target: { kind: "document", ...target },
+              claims: [{ kind: "receipt", id: rid === "retry" ? "plan-C" : `plan-${rid}` }],
+              consumes: [
+                {
+                  kind: "document-write-seq",
+                  probe: { key: DOC },
+                  expected: fleet.writeSequence(DOC),
+                },
+              ],
+              footprint: [],
+            }),
+          run: (requestId, step) =>
+            step
+              .native({
+                key: requestId === "R" ? "long.read" : "parameters.apply.op",
+                sessionId: SESSION,
+                target,
+                body: {},
+                requestId,
+              })
+              .pipe(Effect.map((answer) => ({ result: answer.outcome }))),
+        };
+        const first = scenario === "write then write" ? "B" : "R";
+        const held = yield* a.controls.revit.holdOp(first);
+        const start = (id: string) => executeCommand(a, command, id, by, { id, wait: false });
+        yield* start(first);
+        yield* Deferred.await(held.started);
+        yield* start("C");
+        yield* settle(attemptRows(a, "C").pipe(Effect.map((rows) => rows.length === 1)));
+        expect(yield* attemptRows(a, "C")).toMatchObject([
+          { state: "pending", dispatchedMs: null },
+        ]);
+        // Prove C occupies the only waiting slot before releasing the first POST.
+        const overflow = yield* Effect.forkChild(
+          fleet.dispatch({
+            requestId: "overflow",
+            intentSha: sha256Hex("overflow"),
+            sessionId: SESSION,
+            key: "overflow",
+            target,
+            body: {},
+            via: null,
+          }),
+        );
+        yield* settle(
+          attemptRows(a, "C").pipe(
+            Effect.map(([row]) => overflow.pollUnsafe() !== undefined || row?.state !== "pending"),
+          ),
+        );
+        expect(yield* attemptRows(a, "C")).toMatchObject([{ state: "pending" }]);
+        const full = yield* Fiber.join(overflow);
+        expect(full.outcome).toMatchObject({
+          kind: "refused",
+          message: expect.stringContaining("queue is full"),
+        });
+        if (scenario === "cancel queued write") yield* fleet.cancel("C");
+        yield* held.release();
+        expect((yield* journal.wait(first)).state).toBe("succeeded");
+        const last = yield* journal.wait("C");
+        if (scenario === "cancel queued write") {
+          expect(last).toMatchObject({ state: "cancelled", notDispatched: true });
+          expect(yield* attemptRows(a, "C")).toMatchObject([{ dispatchedMs: null }]);
+          yield* start("retry");
+          expect((yield* journal.wait("retry")).state).toBe("succeeded");
+        } else if (scenario === "write then write") {
+          expect(last).toMatchObject({
+            state: "failed",
+            status: 409,
+            notDispatched: true,
+            refusal: { kind: "stale", consumed: [{ kind: "document-write-seq" }] },
+          });
+          expect(yield* attemptRows(a, "C")).toMatchObject([
+            { state: "refused", dispatchedMs: null },
+          ]);
+        } else expect(last.state).toBe("succeeded");
+        expect(a.exchanges.map((r) => JSON.parse(r.body!).requestId)).toEqual(
+          first === "B" ? ["B"] : ["R", scenario === "cancel queued write" ? "retry" : "C"],
+        );
+        expect(fleet.writeSequence(DOC)).toBe(1);
+        expect(fleet.writeSequence(documentKeySchema.parse("other"))).toBe(0);
+      }),
+    );
+
+  effectTest("a replacement incarnation on the same session cannot settle the old write", () =>
+    Effect.gen(function* () {
+      const { a } = yield* bootTwoHosts(
+        { name: "restart", core: { fleet: { maxSettlementPolls: 0 } } },
+        { name: "independent" },
+      );
+      yield* openDocument(a, 3101);
+      const by = yield* mintWriter(a, yield* identifyOn(a, OWNER));
+      const fleet = Context.get(a.ctx, RevitFleet);
+      const journal = Context.get(a.ctx, ActionJournal);
+      const command: Command<string, string> = {
+        key: "parameters.apply",
+        bind: (id) =>
+          Effect.succeed({
+            prepared: id,
+            claims: [{ kind: "session-slot", selector: SESSION }],
+            consumes: [],
+            footprint: [],
+          }),
+        run: (requestId, step) =>
+          Effect.gen(function* () {
+            const target = (yield* fleet.roster).documents[0]!.act;
+            yield* step.native({ requestId, target, sessionId: SESSION, key: "apply", body: {} });
+            return {};
+          }),
+      };
+      const run = (id: string) => executeCommand(a, command, id, by, { id });
+      a.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+      expect((yield* run("old")).state).toBe("unknown");
+      expect(yield* Effect.flip(run("blocked"))).toMatchObject({ problem: "action.claimed" });
+      const next = sseSnapshot(0, 1).replaceAll(FENCE.incarnationId, "inc-2");
+      yield* a.controls.revit.pushEvent(SESSION, next);
+      yield* settle(fleet.roster.pipe(Effect.map((r) => r.sessions[0]?.incarnationId === "inc-2")));
+      expect((yield* run("fresh")).state).toBe("succeeded");
+      yield* journal.reconcile();
+      expect((yield* journal.wait("old")).state).toBe("unknown");
+      expect(a.exchanges.map((request) => request.method)).toEqual(["POST", "POST"]);
+    }),
+  );
+
   effectTest("a document change while queued refuses the write before stamp or transport", () =>
     Effect.gen(function* () {
       const { a } = yield* bootTwoHosts({ name: "dispatch" }, { name: "independent" });
@@ -911,7 +1076,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                   kind: "parameter-target",
                   documentKey: DOC,
                   ownerUniqueId: "fan",
-                  parameterKey: "flow",
+                  parameterKey: { kind: "definition", id: 1234 },
                 },
               ],
               consumes: [

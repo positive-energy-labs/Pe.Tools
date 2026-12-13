@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import type { RevitFleet } from "@pe/host-core";
 import { createHash } from "node:crypto";
 import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
@@ -243,7 +244,7 @@ const retireWith = (
 /** Keep native derivation/recovery in its owner; admit only authored, revisioned Work. */
 export function workWriteBoundary(
   executor: CommandExecutor,
-  bridge: CommandFleet,
+  bridge: RevitFleet["Service"],
   deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
   registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */
@@ -281,6 +282,13 @@ export function workWriteBoundary(
         specOf,
         bridge,
       );
+      // Bind once before native preparation. The seal hashes this same fact on plan and
+      // apply, and the journal rechecks it at queue departure without waiting for SSE.
+      const sequence: Consumed = {
+        kind: "document-write-seq",
+        probe: { key: target },
+        expected: bridge.writeSequence(target),
+      };
       const previews = ctx.read
         .receipts()
         .filter(
@@ -315,7 +323,7 @@ export function workWriteBoundary(
         if (!previewOnly && !preview) throw refused("Plan the current Work first", "preview.stale");
         // The seal names the document mark itself; mark probes (the plan's sealed mark below, a document
         // read's takenAt) are the journal's dispatch guard and stay out of the hash.
-        const dependencies = [...ctx.consumed, ...(bound.consumes ?? [])].filter(
+        const dependencies = [...ctx.consumed, ...(bound.consumes ?? []), sequence].filter(
           (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
             item.kind !== "document-mark",
         );
@@ -364,6 +372,7 @@ export function workWriteBoundary(
           ...(bound.consumes ?? []),
           ...(plannedMark
             ? [
+                sequence,
                 {
                   kind: "document-mark" as const,
                   probe: {

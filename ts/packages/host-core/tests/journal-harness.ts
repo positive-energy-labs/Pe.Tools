@@ -6,7 +6,7 @@
  */
 import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
-import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
+import { Context, Effect, Exit, Layer, Option, Ref, Scope, Semaphore, Stream } from "effect";
 import type { ActionAdmission, Caller, DocumentKey } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
@@ -113,8 +113,13 @@ const wireFleet = (
         evidence: null,
       });
       return RevitFleet.of({
+        // This journal-only wire never emits touched evidence. Queue sequencing uses the
+        // production fleet in gate3-full-scenarios.
+        writeSequence: () => 0,
         roster: Effect.gen(function* () {
-          return { sessions: [], documents: yield* Ref.get(documents), complete: true };
+          const head = yield* Stream.runHead(transport.roster);
+          const roster = Option.getOrElse(head, () => ({ sessions: [], complete: false }));
+          return { ...roster, documents: yield* Ref.get(documents) };
         }),
         events: Stream.empty,
         dispatch: (attempt) =>

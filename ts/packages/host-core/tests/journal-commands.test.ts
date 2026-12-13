@@ -6,7 +6,7 @@
  */
 import { Context, Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
-import type { Claim, WorkKey } from "@pe/host-contracts/agent";
+import { claimSchema, documentKeySchema, type Claim, type WorkKey } from "@pe/host-contracts/agent";
 import type { Writer } from "../src/index.ts";
 import {
   ActionJournal,
@@ -53,6 +53,7 @@ interface Prepared {
   readonly plan: CommandRetirementPlan | null;
 }
 interface Options {
+  readonly opening?: { sessionId: string; fence: typeof fence };
   readonly held?: HeldActionKind;
   /** Bind declares a retirement plan over every family cell in Work, consumed at its revision. */
   readonly retire?: boolean;
@@ -83,6 +84,7 @@ const refuse = (problem: string, message: string) => new Refused({ problem, mess
 
 /** A real typed command: one native step per request id, in order, on the test session. */
 const makeCommand = (key: string, options: Options = {}) => {
+  const opening = options.opening ?? { sessionId: SESSION, fence };
   const calls = { bind: 0, run: 0, recover: 0 };
   const confirmed = (plan: CommandRetirementPlan | null, result: unknown) =>
     options.perFamily && plan
@@ -110,7 +112,7 @@ const makeCommand = (key: string, options: Options = {}) => {
           claims: input.claims ?? [],
           consumes: [],
           footprint: [],
-          target: { kind: "document", key: DOC, fence },
+          target: { kind: "document", key: DOC, fence: opening.fence },
           ...(options.held && {
             held: { kind: options.held, message: "This act is the person's to release." },
           }),
@@ -130,9 +132,9 @@ const makeCommand = (key: string, options: Options = {}) => {
           }
           const native = step.native({
             key: `${key}.op`,
-            sessionId: SESSION,
+            sessionId: opening.sessionId,
             body: { n: prepared.input.n ?? 0 },
-            target: { key: DOC, fence },
+            target: { key: DOC, fence: opening.fence },
             requestId: rid,
           });
           const swallowed = options.swallowed;
@@ -340,22 +342,32 @@ describe("ActionJournal.execute on in-process hosts", () => {
           kind: "parameter-target",
           documentKey: DOC,
           ownerUniqueId: "fan-1",
-          parameterKey: "flow",
+          parameterKey: { kind: "shared", guid: "e370d960-697e-4489-92ea-4f07d558167f" },
         };
         const queue = (id: string, claim: Claim) =>
           execute(host, command, { rids: [id], claims: [claim] }, { id, wait: false });
         const first = yield* host.controls.revit.holdOp("active");
-        yield* queue("active", { ...target, parameterKey: "pressure" });
+        yield* queue("active", { ...target, parameterKey: { kind: "builtin", id: -1001203 } });
         yield* Deferred.await(first.started);
         yield* queue("queued", target);
         expect(host.controls.revit.executionCount(SESSION, "queued")).toBe(0);
-        expect(yield* Effect.flip(queue("conflict", target))).toMatchObject({
+        const alias: Claim = {
+          ...target,
+          parameterKey: { kind: "shared", guid: "E370D960-697E-4489-92EA-4F07D558167F" },
+        };
+        expect(yield* Effect.flip(queue("conflict", alias))).toMatchObject({
           problem: "action.claimed",
           status: 409,
           evidence: { kind: "claimed", by: "queued", claim: target },
         });
         yield* queue("neighbor", { ...target, ownerUniqueId: "fan-2" });
-        yield* queue("another-model", { ...target, documentKey: "doc:b" });
+        yield* queue("another-model", { ...target, documentKey: documentKeySchema.parse("doc:b") });
+        for (const parameterKey of [
+          "flow",
+          { kind: "shared", guid: "bad" },
+          { kind: "definition", id: -1 },
+        ])
+          expect(claimSchema.safeParse({ ...target, parameterKey }).success).toBe(false);
         yield* first.release();
         for (const id of ["active", "queued", "neighbor", "another-model"])
           expect((yield* journal.wait(id)).state).toBe("succeeded");
@@ -375,7 +387,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
             kind: "parameter-target",
             documentKey: DOC,
             ownerUniqueId: "fan-1",
-            parameterKey: "flow",
+            parameterKey: { kind: "definition", id: 1234 },
           },
           { kind: "receipt", id: "single-use" },
         ];
@@ -384,7 +396,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
         expect(lost.state).toBe("unknown");
         const retry = (host: Host, claim: Claim) =>
           execute(host, command, { rids: [claim.kind], claims: [claim] }, { id: claim.kind });
-        yield* first.controls.revit.setRoster({ sessions: [], complete: true });
+        yield* first.controls.revit.setRoster({ sessions: [], complete: false });
         const booted = yield* restart(first);
         const journal = Context.get(booted.ctx, ActionJournal);
         yield* journal.reconcile();
@@ -395,7 +407,7 @@ describe("ActionJournal.execute on in-process hosts", () => {
             status: 409,
             evidence: { kind: "claimed", by: "holder", claim },
           });
-        yield* booted.controls.revit.addSession(session(SESSION));
+        yield* booted.controls.revit.setRoster({ sessions: [session(SESSION)], complete: true });
         yield* journal.reconcile();
         expect((yield* journal.wait("holder")).state).toBe("succeeded");
         for (const claim of claims.slice(0, 2))
@@ -404,6 +416,65 @@ describe("ActionJournal.execute on in-process hosts", () => {
           problem: "action.receipt-consumed",
         });
         expect(booted.controls.revit.executionCount(SESSION, "lost")).toBe(1);
+      }),
+  );
+
+  effectTest(
+    "only a complete replacement roster releases an unknown write's targets, never its receipt",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("crash");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const targets: Claim[] = [
+          { kind: "session-slot", selector: { year: 2026 } },
+          {
+            kind: "parameter-target",
+            documentKey: DOC,
+            ownerUniqueId: "fan-1",
+            parameterKey: { kind: "definition", id: 1234 },
+          },
+        ];
+        const receipt: Claim = { kind: "receipt", id: "old-plan" };
+        const first = makeCommand("parameters.apply").command;
+        host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        const lost = yield* execute(
+          host,
+          first,
+          { rids: ["lost"], claims: [...targets, receipt] },
+          { id: "holder" },
+        );
+        expect(lost.state).toBe("unknown");
+        const next = makeCommand("parameters.apply", {
+          opening: {
+            sessionId: "replacement",
+            fence: { ...fence, incarnationId: "inc-2", openId: "open-2" },
+          },
+        }).command;
+        const retry = (id: string, claims: Claim[]) =>
+          execute(host, next, { rids: [id], claims }, { id });
+        const replacement = session("replacement");
+        for (const roster of [
+          { sessions: [session(SESSION), replacement], complete: true },
+          { sessions: [replacement], complete: false },
+        ]) {
+          yield* host.controls.revit.setRoster(roster);
+          for (const claim of targets)
+            expect(yield* Effect.flip(retry("blocked", [claim]))).toMatchObject({
+              problem: "action.claimed",
+              evidence: { kind: "claimed", claim, by: "holder" },
+            });
+        }
+        yield* host.controls.revit.setRoster({ sessions: [replacement], complete: true });
+        yield* journal.reconcile();
+        expect((yield* retry("fresh", targets)).state).toBe("succeeded");
+        expect(host.controls.revit.executionCount("replacement", "fresh")).toBe(1);
+        expect(yield* Effect.flip(retry("spent", [receipt]))).toMatchObject({
+          problem: "action.receipt-consumed",
+        });
+        expect(yield* journal.wait("holder")).toMatchObject({ state: "unknown" });
+        expect(yield* attempts(host, "holder")).toMatchObject([{ state: "open" }]);
+        yield* host.controls.revit.setRoster({ sessions: [replacement], complete: false });
+        expect((yield* retry("still-free", targets)).state).toBe("succeeded");
       }),
   );
 

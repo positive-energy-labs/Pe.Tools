@@ -70,7 +70,8 @@ export interface FleetDocument {
   readonly isModified?: boolean;
 }
 export interface FleetRoster {
-  readonly sessions: ReadonlyArray<RevitSessionRef>;
+  /** The events stream attests the opening incarnation even when no document is open. */
+  readonly sessions: ReadonlyArray<RevitSessionRef & { readonly incarnationId?: string }>;
   readonly documents: ReadonlyArray<FleetDocument>;
   /** Attested Save As / key-epoch lineage events observed across connected sessions. */
   readonly lineage?: ReadonlyArray<DocumentLineageEvent>;
@@ -108,6 +109,8 @@ export class RevitFleet extends Context.Service<
   RevitFleet,
   {
     readonly roster: Effect.Effect<FleetRoster>;
+    /** Local write settlements, visible to the next dispatch even before DocumentChanged. */
+    readonly writeSequence: (key: DocumentKey) => number;
     /** Current roster first, then every change. */
     readonly events: Stream.Stream<FleetEvent>;
     /** Waits its turn in the session's serial slot. Never retries; `unknown` is an honest answer. */
@@ -192,9 +195,9 @@ export interface CommandRunResult {
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
 }
-/** Work, receipts and retained captures are checked against the journal's own stores. */
+/** The journal checks its own stores and the fleet's synchronous write sequence directly. */
 export type ProbeConsumed = (
-  fact: Exclude<Consumed, { kind: "work" | "receipt" | "capture" }>,
+  fact: Exclude<Consumed, { kind: "work" | "receipt" | "capture" | "document-write-seq" }>,
 ) => Effect.Effect<boolean | (() => boolean), Refused>;
 export interface Command<I, P = unknown> {
   /** A returned predicate runs synchronously inside the dispatch stamp transaction. */

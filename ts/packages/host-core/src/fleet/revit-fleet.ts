@@ -1,4 +1,8 @@
-import type { DocumentActTarget, DocumentLineageEvent } from "@pe/host-contracts/agent";
+import type {
+  DocumentActTarget,
+  DocumentKey,
+  DocumentLineageEvent,
+} from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireFields,
@@ -167,6 +171,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const sessionWaiters = new Map<string, Array<Deferred.Deferred<void>>>();
       const activeAttempts = new Map<string, ActiveAttempt>();
       const settledAttempts = new Map<string, SettledAttempt>();
+      const writes = new Map<DocumentKey, number>();
+      const writeSequence = (key: DocumentKey) => writes.get(key) ?? 0;
       let transportComplete = true;
 
       const wakeSessionWaiters = (predicate: (sessionId: string) => boolean) =>
@@ -204,7 +210,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           lineage.push(...entry.lineage);
         }
         return {
-          sessions: sortedSessions.map((entry) => entry.ref),
+          sessions: sortedSessions.map(({ ref, cursor }) =>
+            cursor ? { ...ref, incarnationId: cursor.incarnationId } : ref,
+          ),
           documents,
           ...(lineage.length ? { lineage } : {}),
           complete: transportComplete && !anyStreamLost,
@@ -496,11 +504,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               const exit = yield* Effect.exit(
                 restore(
                   Effect.gen(function* () {
+                    const cancelled = () => job.active.state === "cancelled-before-dispatch";
+                    if (cancelled()) return cancelledDispatched;
                     const refusal = job.attempt.beforeDispatch
                       ? yield* job.attempt.beforeDispatch
                       : null;
-                    if (job.active.state === "cancelled-before-dispatch")
-                      return cancelledDispatched;
+                    if (cancelled()) return cancelledDispatched;
                     if (refusal) return { ...refusedDispatched(refusal.message), refusal };
                     job.active.state = "dispatched";
                     return yield* executeJobOnWire(entry, job);
@@ -515,6 +524,19 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       true,
                       "Revit fleet worker stopped while awaiting native attempt.",
                     );
+              // The next job can leave this queue before any SSE consumer sees this write.
+              const { outcome } = settled;
+              const key = settled.ranOn?.key ?? job.attempt.target?.key;
+              if (
+                key &&
+                ((outcome.kind === "unknown" && outcome.dispatched) ||
+                  ("touched" in outcome &&
+                    outcome.touched &&
+                    ["wrote", "unknown", "unauthorized", "restoreFailed"].includes(
+                      outcome.touched.kind,
+                    )))
+              )
+                writes.set(key, writeSequence(key) + 1);
               job.active.state = "settled";
               activeAttempts.delete(job.active.requestId);
               rememberSettled(
@@ -712,7 +734,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
-        transportComplete = next.complete;
+        // A partially installed snapshot must never prove that an incarnation ended.
+        transportComplete = false;
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
 
         for (const [sessionId, entry] of [...sessions.entries()]) {
@@ -737,6 +760,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           }
         }
 
+        transportComplete = next.complete;
         yield* Deferred.succeed(rosterReady, undefined);
         yield* wakeSessionWaiters((sid) => sessions.has(sid));
         if (sessionWaiters.size > 0) {
@@ -987,6 +1011,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       return RevitFleet.of({
         roster,
+        writeSequence,
         events,
         dispatch,
         opState,

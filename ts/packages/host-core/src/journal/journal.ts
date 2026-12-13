@@ -41,6 +41,7 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
+import { claimSchema } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
 import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-journal.ts";
@@ -73,6 +74,7 @@ import {
   type CommandRetirementPlan,
   type CommandRunResult,
   type Dispatched,
+  type FleetRoster,
   type ProbeConsumed,
   type StepRecovery,
   type StepRunner,
@@ -196,6 +198,7 @@ const RETIRE_NS = "journal.retire";
  * an `admit` row (whose steps are its whole plan).
  */
 const EXECUTE_NS = "journal.execute";
+const claimsSchema = claimSchema.array();
 const blocked = {
   failed: "An earlier step did not succeed, so this step was never sent.",
   restart:
@@ -547,18 +550,19 @@ function record(
 }
 
 /**
- * An uncertain write still owns its targets across restarts. A receipt is single-use even
+ * An uncertain write owns targets until its native session ends. A receipt is single-use even
  * after reconciliation, unless the command was provably refused before any dispatch stamp.
  */
-function heldClaims(draft: Draft): ReadonlyArray<Claim> {
+function heldClaims(db: CoreDb, draft: Draft): ReadonlyArray<Claim> {
   const spent = !(
     (draft.state === "failed" || draft.state === "cancelled") &&
     draft.notDispatched === true &&
     !draft.steps.some((step) => step.dispatchedAt)
   );
-  return draft.claims.filter((claim) =>
-    claim.kind === "receipt" ? spent : draft.state === "running" || draft.state === "unknown",
-  );
+  const exclusive =
+    draft.state === "running" ||
+    (draft.state === "unknown" && !executeMark(db, draft.id)?.released);
+  return draft.claims.filter((claim) => (claim.kind === "receipt" ? spent : exclusive));
 }
 
 /** The first of `claims` another stored row still holds, as a refusal; null when all are free. */
@@ -571,7 +575,7 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
     .all()
     .map(({ json }) => JSON.parse(json) as Draft);
   for (const holder of holders)
-    for (const held of heldClaims(holder)) {
+    for (const held of heldClaims(db, holder)) {
       const claim = claims.find((wanted) => sameJson(wanted, held));
       if (!claim) continue;
       const consumed = claim.kind === "receipt" && holder.state !== "running";
@@ -655,8 +659,55 @@ const executeMark = (db: CoreDb, id: string) => {
     .from(kv)
     .where(and(eq(kv.ns, EXECUTE_NS), eq(kv.key, id)))
     .get();
-  return row ? (JSON.parse(row.value) as { readonly ran: boolean }) : null;
+  return row
+    ? (JSON.parse(row.value) as { readonly ran: boolean; readonly released?: true })
+    : null;
 };
+
+/** Death ends exclusivity, never proves a result. Record it beside the run marker so a later
+ * incomplete roster cannot reacquire the lock or recover the attempt from a replacement process. */
+function releaseEndedClaims(db: CoreDb, roster: FleetRoster) {
+  if (!roster.complete) return;
+  const rows = db
+    .select({ json: command.receiptJson })
+    .from(command)
+    .innerJoin(kv, and(eq(kv.ns, EXECUTE_NS), eq(kv.key, command.id)))
+    .where(
+      and(
+        eq(command.state, "unknown"),
+        sql`json_extract(${kv.value}, '$.released') IS NULL`,
+        sql`json_array_length(${command.receiptJson}, '$.claims') > 0`,
+      ),
+    )
+    .all();
+  for (const { json } of rows) {
+    const draft = parseDraft(json);
+    if (!draft.claims.some((claim) => claim.kind !== "receipt")) continue;
+    const open = draft.steps.filter((step) => step.state === "unknown");
+    if (!open.length) continue;
+    const ended = open.every((step) => {
+      const session = step.session ?? sessionOf(draft.target);
+      if (step.via || !step.dispatchedAt || !session) return false;
+      const live = roster.sessions.find((ref) => ref.sessionId === session);
+      if (!live) return true;
+      if (!live.incarnationId) return false;
+      const attempt = db
+        .select({ fence: opAttempt.openFence })
+        .from(opAttempt)
+        .where(and(eq(opAttempt.commandId, draft.id), eq(opAttempt.id, step.id)))
+        .get();
+      if (!attempt?.fence) return false;
+      const { incarnationId } = JSON.parse(attempt.fence) as DocumentActTarget["fence"];
+      return !!incarnationId && incarnationId !== live.incarnationId;
+    });
+    if (ended)
+      db.update(kv)
+        .set({ value: sql`json_set(${kv.value}, '$.released', json('true'))` })
+        .where(and(eq(kv.ns, EXECUTE_NS), eq(kv.key, draft.id)))
+        .returning({ key: kv.key })
+        .all();
+  }
+}
 const unsettled = (draft: Draft) =>
   draft.steps.some((step) => step.state === "running" || step.state === "unknown");
 /** Keeps the mark while a step is unsettled (`ran` once the run returned); drops it after. */
@@ -844,6 +895,8 @@ export const makeJournal = (options: JournalOptions = {}) =>
       const row = load(tx, id);
       const step = row?.draft.steps.find((s) => s.id === stepId);
       if (!row || !step || (step.state !== "running" && step.state !== "unknown")) return false;
+      // A complete roster may have retired the original session during this recovery read.
+      if (via === "recovery" && executeMark(tx, id)?.released) return false;
       const trusted = sha !== null;
       const unproven = { state: "unknown" as const, error: blocked.unproven, status: 503 };
       const evidenceFields = (
@@ -1160,6 +1213,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const checks: Array<(tx: CoreDb) => boolean> = [];
         for (const fact of facts) {
           switch (fact.kind) {
+            case "document-write-seq":
+              checks.push(() => fleet.writeSequence(fact.probe.key) === fact.expected);
+              break;
             case "work": {
               const { handle, paths, edits } = fact.probe;
               checks.push((tx) => {
@@ -1492,6 +1548,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
             const row = load(tx, id);
             if (!row || (row.draft.state !== "running" && row.draft.state !== "unknown"))
               return null;
+            if (row.draft.state === "unknown" && executeMark(tx, id)?.released) return null;
             const { draft } = row;
             decide(draft);
             if (Exit.isFailure(exit) && draft.state === "succeeded") {
@@ -1653,6 +1710,14 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
         const plan = bound.retire ?? [];
+        // Bindings supply plain objects. Normalize GUID spelling before comparison and storage.
+        const claims = claimsSchema.safeParse(bound.claims);
+        if (!claims.success)
+          return yield* new Refused({
+            problem: "action.invalid-claim",
+            message: claims.error.message,
+            status: 422,
+          });
         const draft: Draft = {
           id,
           key: cmd.key,
@@ -1666,7 +1731,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
           basis: null,
           effects: bound.footprint,
           consumes: bound.consumes,
-          claims: bound.claims,
+          claims: claims.data,
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
@@ -1677,11 +1742,13 @@ export const makeJournal = (options: JournalOptions = {}) =>
         // Admission and the fork share one uninterruptible region: an admitted row always has its run.
         const admitted = yield* Effect.uninterruptible(
           Effect.gen(function* () {
+            const roster = draft.claims.length ? yield* fleet.roster : null;
             const result = yield* db
               .tx("journal.execute", (tx) => {
                 const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
+                if (roster) releaseEndedClaims(tx, roster);
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
                 record(tx, draft, intentSha, runRef, at, onFact);
@@ -1792,9 +1859,16 @@ export const makeJournal = (options: JournalOptions = {}) =>
 
     const reconcile = (sessionId?: string) =>
       Effect.gen(function* () {
+        const roster = yield* fleet.roster;
+        if (roster.complete)
+          yield* db.tx("journal.release-ended", (tx) => releaseEndedClaims(tx, roster));
         // `execute` rows this process parked `unknown`: their own `recover` settles them.
         for (const [id, park] of [...parked]) {
-          if (executing.has(id)) continue; // another recovery of this row is in flight
+          if (yield* db.read((tx) => executeMark(tx, id)?.released)) {
+            parked.delete(id);
+            continue;
+          }
+          if (executing.has(id) || !parked.has(id)) continue;
           executing.add(id);
           yield* resume(id, park);
         }
@@ -1829,7 +1903,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
             });
             continue;
           }
-          const row = yield* db.read((tx) => load(tx, attempt.commandId));
+          const row = yield* db.read((tx) =>
+            executeMark(tx, attempt.commandId)?.released ? null : load(tx, attempt.commandId),
+          );
           const step = row?.draft.steps.find((s) => s.id === attempt.id);
           if (!row || !step) continue;
           const session = step.session ?? sessionOf(row.draft.target);
