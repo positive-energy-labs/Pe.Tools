@@ -720,7 +720,7 @@ export const builtinLocalSchemas = {
     effect: "SessionWrite",
     displayName: "Promote Page to Pod",
     description:
-      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts, exported and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; its binding and event log do not travel. Returns the promoted Page's key.",
+      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; its binding and event log do not travel. Returns the promoted Page's key.",
     costTier: "Mutation",
     requestTypeName: "PodPromoteRequest",
     responseTypeName: "PodPromote",

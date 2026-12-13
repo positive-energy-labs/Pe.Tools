@@ -7,11 +7,6 @@ import { fleetResolveSession } from "./fleet-helpers.ts";
 import { requireScriptSuccess } from "./operation-script.ts";
 import { projectFolderSchema } from "./project-home-action.ts";
 
-const capturedArchiveSchema = z.strictObject({
-  bytesBase64: z.string(),
-  locator: z.string(),
-  folder: z.string().optional(),
-});
 const promotedPageSchema = z.strictObject({
   id: z.string(),
   page: z.string(),
@@ -22,13 +17,6 @@ const promotedPageSchema = z.strictObject({
 export const preparedGatewaySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("host-leaf"),
-    archive: capturedArchiveSchema.optional(),
-    export: z
-      .object({
-        bytesBase64: z.string(),
-        result: z.object({ archivePath: z.string() }).passthrough(),
-      })
-      .optional(),
     promote: promotedPageSchema.optional(),
     settingPath: z.string().optional(),
   }),

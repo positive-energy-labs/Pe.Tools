@@ -13,12 +13,8 @@ export {
   ScriptingTools,
   bootstrapScriptWorkspace,
   executeScriptViaHost,
-  exportScriptPod,
-  importScriptPod,
   scriptBootstrapInputSchema,
   scriptExecuteInputSchema,
-  scriptPodExportInputSchema,
-  scriptPodImportInputSchema,
 } from "./shared/scripting.ts";
 export { peaAgentInstructions } from "./pea/instructions.ts";
 export {

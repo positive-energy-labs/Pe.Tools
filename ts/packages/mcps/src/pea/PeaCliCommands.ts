@@ -3,7 +3,6 @@ import { isPeRouteId, createPeClient } from "@pe/product-catalog/catalog";
 import { resolveDocumentScope, type AdmissionContext } from "@pe/product-catalog/node/admission";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import {
   capabilityKindSchema,
@@ -67,23 +66,18 @@ export class PeaCliCommands {
   scriptCommand() {
     return define({
       name: "script",
-      description:
-        "Bootstrap, execute, import, and export Pe.Revit scripting workspaces and Pods through the host.",
+      description: "Bootstrap a scripting workspace, list Pods, and run or cancel Revit scripts.",
       examples: [
         "pea script bootstrap",
         "pea script list",
         "pea script execute --source-path src\\SampleScript.cs",
         "pea script cancel --request-id <id>",
-        "pea script export --pod panel-audit --output .\\panel-audit.zip",
-        "pea script import --archive .\\panel-audit.zip",
       ].join("\n"),
       subCommands: {
         bootstrap: this.scriptBootstrapCommand(),
         list: this.scriptPodListCommand(),
         execute: this.scriptExecuteCommand(),
         cancel: this.scriptCancelCommand(),
-        export: this.scriptPodExportCommand(),
-        import: this.scriptPodImportCommand(),
       },
       run: () => {
         console.log("Run `pea script --help` to list script commands.");
@@ -451,58 +445,6 @@ export class PeaCliCommands {
           workspaceKey: ctx.values.workspace,
         });
         writeScriptBootstrap(result);
-      },
-    });
-  }
-
-  private scriptPodImportCommand() {
-    return define({
-      name: "import",
-      description: "Import a Pod zip archive into Pods in the content home.",
-      args: {
-        host: commonArgs.host,
-        actionId: commonArgs.actionId,
-        archive: { type: "string", description: "Path to the Pod zip archive to import." },
-        folder: {
-          type: "string",
-          description: "Local folder name under Pods/. Omit to use the pod.json id.",
-        },
-      },
-      toKebab: true,
-      run: async (ctx) => {
-        const archivePath = firstNonBlank(ctx.values.archive);
-        if (!archivePath) throw new Error("Provide --archive <path.zip>.");
-        const result = await this.createScriptingTools(ctx.values).importPod({
-          archivePath,
-          folder: firstNonBlank(ctx.values.folder),
-        });
-        console.log(`pod    ${result.id}`);
-        console.log(`folder ${result.folder}`);
-      },
-    });
-  }
-
-  private scriptPodExportCommand() {
-    return define({
-      name: "export",
-      description:
-        "Export an installed pod as a portable zip archive with its foreign fragments vendored.",
-      args: {
-        host: commonArgs.host,
-        actionId: commonArgs.actionId,
-        pod: { type: "string", description: "Manifest id of the pod to export." },
-        output: { type: "string", description: "Path of the .zip archive to write." },
-      },
-      toKebab: true,
-      run: async (ctx) => {
-        const pod = firstNonBlank(ctx.values.pod);
-        const output = firstNonBlank(ctx.values.output);
-        if (!pod || !output) throw new Error("Provide --pod <id> and --output <path.zip>.");
-        const result = await this.createScriptingTools(ctx.values).exportPod({
-          pod,
-          archivePath: resolve(output),
-        });
-        console.log(`archive ${result.archivePath}`);
       },
     });
   }
