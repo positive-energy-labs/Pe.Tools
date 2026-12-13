@@ -9,7 +9,7 @@
  * One Layer builds all four, so Stop (`RunRegistry.apply`) reaches `cancelRun` and every write
  * door reads the same run book synchronously inside its own transaction, with no Layer cycle.
  */
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -68,15 +68,17 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
+  type BoundRetirementLeaf,
   type CommandRetirementPlan,
   type CommandRunResult,
   type Dispatched,
   type StepRecovery,
   type StepRunner,
 } from "../services.ts";
+import { verifyConfirmationToken } from "../commands.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
-import { canonicalJson, sameJson, workAddress } from "./json.ts";
+import { canonicalJson, sameJson, valueAt, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
   authorOf,
@@ -136,6 +138,8 @@ interface Draft {
   steps: Step[];
   state: CommandState;
   retirements: ActionReceipt["retirements"];
+  previewRef?: string;
+  boundRetirements?: ReadonlyArray<BoundRetirementLeaf>;
   cancellationRequested?: true;
   result?: unknown;
   error?: string;
@@ -175,7 +179,6 @@ const blocked = {
     "The host restarted before this step was sent; a recovered action only settles what was sent.",
   unproven:
     "Revit's answer carried no verified evidence; the step stays open until its op state is read.",
-  unrouted: "This step has no Revit session or runner on this host, so it was never sent.",
   stranded:
     "The host stopped before this command finished; its sent steps are settled, but what it would have done next is unknown.",
 };
@@ -643,21 +646,152 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
       .all();
 }
 
-/**
- * An `execute` row no live process owns: the `Command` (and its `recover` and per-family
- * retirement) died with the process. Settled steps still settle, but a run that never returned
- * cannot conclude success, and no success retires: the evidence stays, the cells stay for the
- * person (`unrecorded`: no retirement authority).
- */
-function strand(db: CoreDb, draft: Draft) {
+const verifiedStepIds = (db: CoreDb, commandId: string, extra?: string) =>
+  new Set([
+    ...db
+      .select({ id: opAttempt.id })
+      .from(opAttempt)
+      .where(
+        and(
+          eq(opAttempt.commandId, commandId),
+          eq(opAttempt.state, "succeeded"),
+          isNotNull(opAttempt.evidenceSha),
+        ),
+      )
+      .all()
+      .map((r) => r.id),
+    ...(extra ? [extra] : []),
+  ]);
+
+const alreadyRetired = (existing: ActionReceipt["retirements"], leaf: BoundRetirementLeaf) =>
+  Array.isArray(existing) &&
+  existing.some((e) => sameJson(e.work, leaf.work) && e.paths.some((p) => sameJson(p, leaf.path)));
+
+function mergeRetirements(
+  existing: ActionReceipt["retirements"],
+  added: ActionReceipt["retirements"],
+): ActionReceipt["retirements"] {
+  if (!Array.isArray(existing) || !Array.isArray(added))
+    return Array.isArray(existing) ? existing : added;
+  const out = existing.map((e) => ({ ...e, paths: e.paths.map((p) => [...p]) }));
+  for (const next of added) {
+    const target = out.find((e) => sameJson(e.work, next.work));
+    if (!target) out.push({ ...next, paths: next.paths.map((p) => [...p]) });
+    else
+      for (const p of next.paths)
+        if (!target.paths.some((ep) => sameJson(ep, p))) target.paths.push([...p]);
+  }
+  return out;
+}
+
+function retireVerifiedLeaves(
+  db: CoreDb,
+  draft: Pick<Draft, "id" | "caller">,
+  leaves: ReadonlyArray<BoundRetirementLeaf>,
+  routes: WorkRoutes["Service"],
+  at: number,
+  onFact?: FactCollector,
+): ActionReceipt["retirements"] {
+  const grouped = new Map<
+    string,
+    { readonly key: WorkKey; readonly consumedAt: number; readonly paths: WorkPath[] }
+  >();
+  const docs = new Map<string, unknown>();
+  for (const leaf of leaves) {
+    const k = canonicalJson({ work: leaf.work, consumedAt: leaf.consumedAt });
+    const doc = docs.has(k)
+      ? docs.get(k)
+      : (docs.set(k, readWork(db, leaf.work, routes).doc), docs.get(k));
+    const val = valueAt(doc, leaf.path);
+    if (val === undefined || sha256Hex(canonicalJson(val)) !== leaf.valueHash) continue;
+    const g =
+      grouped.get(k) ??
+      (grouped.set(k, { key: leaf.work, consumedAt: leaf.consumedAt, paths: [] }), grouped.get(k)!);
+    if (!g.paths.some((p) => sameJson(p, leaf.path))) g.paths.push(leaf.path);
+  }
+  return grouped.size ? retireCells(db, draft, [...grouped.values()], routes, at, onFact) : [];
+}
+
+function selectVerifiedLeaves(
+  draft: Draft,
+  bound: ReadonlyArray<BoundRetirementLeaf>,
+  evidenced: ReadonlySet<string>,
+  tokens: ReadonlyArray<import("../services.ts").WorkConfirmationToken> | undefined,
+  requireStepEvidence: boolean,
+): BoundRetirementLeaf[] {
+  const candidates =
+    tokens !== undefined
+      ? tokens
+          .map((t) => verifyConfirmationToken(t, bound))
+          .filter((l): l is BoundRetirementLeaf => l !== null)
+      : bound;
+  return candidates.filter(
+    (l) =>
+      !alreadyRetired(draft.retirements, l) &&
+      (l.stepId !== undefined
+        ? evidenced.has(l.stepId)
+        : !requireStepEvidence && (draft.steps.length === 0 || evidenced.size > 0)),
+  );
+}
+
+const queryVisibleReceipts = (
+  db: CoreDb,
+  query: {
+    readonly id?: string;
+    readonly document?: import("@pe/host-contracts/agent").DocumentKey;
+  },
+  caller: Caller,
+): ActionReceipt[] =>
+  db
+    .select({ json: command.receiptJson })
+    .from(command)
+    .where(
+      and(
+        query.id === undefined ? undefined : eq(command.id, query.id),
+        query.document === undefined
+          ? undefined
+          : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
+      ),
+    )
+    .orderBy(desc(command.firstSeq))
+    .limit(500)
+    .all()
+    .map(({ json }) => parseDraft(json))
+    .filter((d) => visible(caller, d.caller))
+    .map(asReceipt);
+
+/** Settles an unowned `execute` row: step-bound evidenced leaves still retire; others stay `unrecorded`. */
+function strand(
+  db: CoreDb,
+  draft: Draft,
+  routes: WorkRoutes["Service"],
+  at: number,
+  onFact?: FactCollector,
+  extraEvidencedStepId?: string,
+) {
   const mark = executeMark(db, draft.id);
   if (!mark || draft.state === "running") return;
   if (draft.state === "succeeded" && !mark.ran) {
     delete draft.result;
     Object.assign(draft, { state: "unknown", error: blocked.stranded, status: 503 });
   }
-  if (draft.state === "succeeded" || draft.retirements === "undecided")
+  const stepBound = (draft.boundRetirements ?? []).filter((l) => l.stepId !== undefined);
+  if (stepBound.length > 0) {
+    const evidenced = verifiedStepIds(db, draft.id, extraEvidencedStepId);
+    const confirmed = stepBound.filter(
+      (l) => evidenced.has(l.stepId!) && !alreadyRetired(draft.retirements, l),
+    );
+    if (confirmed.length) {
+      draft.retirements = mergeRetirements(
+        draft.retirements,
+        retireVerifiedLeaves(db, draft, confirmed, routes, at, onFact),
+      );
+    } else if (draft.retirements === "undecided" && !unsettled(draft)) {
+      draft.retirements = [];
+    }
+  } else if (draft.state === "succeeded" || draft.retirements === "undecided") {
     draft.retirements = "unrecorded";
+  }
   remark(db, draft, mark.ran);
 }
 
@@ -874,7 +1008,15 @@ export const makeJournal = () =>
       if (via === "recovery") blockPending(row.draft, blocked.restart);
       // A live `execute` run concludes its own command (`finish`); a stranded one is `strand`ed.
       const state = decide(row.draft, executing.has(id));
-      if (!owned(id)) strand(tx, row.draft);
+      if (!owned(id))
+        strand(
+          tx,
+          row.draft,
+          workRoutes,
+          at,
+          onFact,
+          next.state === "succeeded" && sha && trusted ? stepId : undefined,
+        );
       save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
       return state === "running";
     }
@@ -1226,15 +1368,59 @@ export const makeJournal = () =>
               });
               if (draft.retirements === "undecided") draft.retirements = [];
             }
+            const evidenced = verifiedStepIds(tx, id);
+            const boundLeaves = draft.boundRetirements ?? [];
+            const answer = Exit.isSuccess(exit) ? exit.value : undefined;
             if (draft.state === "succeeded") {
-              const answer = Exit.isSuccess(exit) ? exit.value : {};
-              if (answer.result !== undefined) draft.result = answer.result;
-              const confirmed = narrowed(plan, answer.confirmedRetirement);
-              draft.retirements = confirmed.length
-                ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
-                : plan.length
-                  ? []
-                  : "none";
+              if (answer?.result !== undefined) draft.result = answer.result;
+              if (
+                answer?.confirmedTokens !== undefined ||
+                (boundLeaves.length > 0 && answer?.confirmedRetirement === undefined)
+              ) {
+                const v = selectVerifiedLeaves(
+                  draft,
+                  boundLeaves,
+                  evidenced,
+                  answer?.confirmedTokens,
+                  false,
+                );
+                draft.retirements = v.length
+                  ? mergeRetirements(
+                      draft.retirements,
+                      retireVerifiedLeaves(tx, draft, v, workRoutes, at, onFact),
+                    )
+                  : boundLeaves.length || plan.length
+                    ? Array.isArray(draft.retirements)
+                      ? draft.retirements
+                      : []
+                    : "none";
+              } else {
+                const confirmed = narrowed(plan, answer?.confirmedRetirement);
+                draft.retirements = confirmed.length
+                  ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
+                  : plan.length
+                    ? []
+                    : "none";
+              }
+            } else if (
+              draft.state === "incomplete" ||
+              draft.state === "cancelled" ||
+              draft.state === "failed"
+            ) {
+              // ADR 0050 / Shape E-B exception: recover verified outcomes from a cancelled or partially
+              // failed batch by retiring step-evidenced bound leaves only; preserve unknowns & newer edits.
+              const v = selectVerifiedLeaves(
+                draft,
+                boundLeaves,
+                evidenced,
+                answer?.confirmedTokens,
+                true,
+              );
+              if (v.length)
+                draft.retirements = mergeRetirements(
+                  draft.retirements,
+                  retireVerifiedLeaves(tx, draft, v, workRoutes, at, onFact),
+                );
             }
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
@@ -1357,7 +1543,16 @@ export const makeJournal = () =>
         if (resendRefusal) return yield* resendRefusal;
 
         const bound = yield* cmd
-          .bind(input, { by, requestId: by.requestId })
+          .bind(input, {
+            by,
+            requestId: by.requestId,
+            admissionId: id,
+            ...(options?.target !== undefined ? { target: options.target } : {}),
+            ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+            incarnation: db.incarnation,
+            readReceipts: (query) =>
+              db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie),
+          })
           .pipe(Effect.provideService(RequestIdentity, by));
         // Two-guard held acts (ADR 0038 / ADR 0052): refused before any row, run or Revit call.
         if (bound.held)
@@ -1371,6 +1566,8 @@ export const makeJournal = () =>
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
         const plan = bound.retire ?? [];
+        const boundRetirements = bound.boundRetirements;
+        const previewRef = bound.previewRef ?? options?.previewRef;
         const draft: Draft = {
           id,
           key: cmd.key,
@@ -1388,7 +1585,9 @@ export const makeJournal = () =>
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: plan.length ? "undecided" : "none",
+          retirements: plan.length || (boundRetirements?.length ?? 0) > 0 ? "undecided" : "none",
+          ...(previewRef !== undefined ? { previewRef } : {}),
+          ...(boundRetirements?.length ? { boundRetirements } : {}),
           state: "running",
           steps: [],
         };
@@ -1542,7 +1741,7 @@ export const makeJournal = () =>
               if (!row || row.draft.state !== "running") return;
               blockPending(row.draft, blocked.restart);
               decide(row.draft);
-              strand(tx, row.draft);
+              strand(tx, row.draft, workRoutes, at, onFact);
               save(tx, row, at, undefined, onFact);
             });
             continue;
@@ -1594,7 +1793,7 @@ export const makeJournal = () =>
             const row = load(tx, id);
             if (!row || row.draft.state !== "running") return;
             decide(row.draft);
-            strand(tx, row.draft);
+            strand(tx, row.draft, workRoutes, at, onFact);
             save(tx, row, at, undefined, onFact);
           });
           yield* announce([id]);
@@ -1645,28 +1844,7 @@ export const makeJournal = () =>
       read: (query) =>
         Effect.gen(function* () {
           const { caller } = yield* RequestIdentity;
-          const rows = yield* db
-            .read((tx) =>
-              tx
-                .select({ json: command.receiptJson })
-                .from(command)
-                .where(
-                  and(
-                    query.id === undefined ? undefined : eq(command.id, query.id),
-                    query.document === undefined
-                      ? undefined
-                      : sql`json_extract(${command.receiptJson}, '$.target.key') = ${query.document}`,
-                  ),
-                )
-                .orderBy(desc(command.firstSeq))
-                .limit(500)
-                .all(),
-            )
-            .pipe(Effect.orDie);
-          return rows
-            .map(({ json }) => parseDraft(json))
-            .filter((draft) => visible(caller, draft.caller))
-            .map(asReceipt);
+          return yield* db.read((tx) => queryVisibleReceipts(tx, query, caller)).pipe(Effect.orDie);
         }),
 
       cancel: (id, by) =>

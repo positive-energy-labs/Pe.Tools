@@ -135,9 +135,33 @@ export interface CommandRetirementPlan {
   readonly consumedAt: number;
   readonly paths: ReadonlyArray<WorkPath>;
 }
+/** One bound editable cell leaf persisted in `receipt_json` for runtime and crash recovery. */
+export interface BoundRetirementLeaf {
+  readonly stepId?: string;
+  readonly work: WorkKey;
+  readonly consumedAt: number;
+  readonly path: WorkPath;
+  readonly valueHash: Sha256;
+}
+/** Runtime-unforgeable token minted only inside `defineWorkWrite` bind (construction-symbol pattern). */
+export interface WorkConfirmationToken {
+  readonly workKey: WorkKey;
+  readonly rev: number;
+  readonly path: WorkPath;
+  readonly valueHash: Sha256;
+  readonly stepId: string | undefined;
+}
 export interface BindContext {
   readonly by: Writer;
   readonly requestId: string;
+  readonly admissionId: string;
+  readonly target?: ExecutionTarget;
+  readonly previewRef?: string;
+  readonly incarnation: string;
+  readonly readReceipts: (query: {
+    readonly id?: string;
+    readonly document?: DocumentKey;
+  }) => Effect.Effect<ReadonlyArray<ActionReceipt>>;
 }
 export interface Bound<P> {
   readonly prepared: P;
@@ -145,13 +169,12 @@ export interface Bound<P> {
   readonly consumes: ReadonlyArray<Consumed>;
   readonly footprint: Footprint;
   readonly target?: ExecutionTarget;
+  readonly previewRef?: string;
   /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
   readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
-  /**
-   * The Work this command consumed, each at its revision: the most a confirmed success may retire,
-   * atomically with its receipt in the journal's settle transaction.
-   */
+  /** The Work this command consumed: the most a confirmed success may retire atomically with its receipt. */
   readonly retire?: ReadonlyArray<CommandRetirementPlan>;
+  readonly boundRetirements?: ReadonlyArray<BoundRetirementLeaf>;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -181,6 +204,8 @@ export interface CommandRunResult {
   readonly result?: unknown;
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
+  /** Runtime-unforgeable confirmation tokens minted by `defineWorkWrite` bind for verified leaves. */
+  readonly confirmedTokens?: ReadonlyArray<WorkConfirmationToken>;
 }
 export interface Command<I, P = unknown> {
   readonly key: string;
@@ -209,6 +234,7 @@ export class ActionJournal extends Context.Service<
       options?: {
         readonly id?: string;
         readonly target?: ExecutionTarget;
+        readonly previewRef?: string;
         readonly intentSha?: Sha256;
         readonly wait?: boolean;
         readonly resent?: boolean;

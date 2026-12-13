@@ -160,6 +160,8 @@ export interface Command<I = unknown, R = unknown> {
     /** Only a sealed Work write previews; a SessionWrite capture has none. */
     preview?(request: unknown): unknown;
   };
+  /** Explicit callable write-boundary phase & preview link metadata (replaces suffix classification). */
+  writeBoundary?: import("./write-intent.ts").WriteBoundaryBinding;
   announce?: true;
   /** Trusted semantic eligibility for once-per-Work automatic baseline adoption. */
   autoAdopt?: true;

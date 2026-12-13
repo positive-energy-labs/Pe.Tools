@@ -9,7 +9,6 @@ import {
   type ActionReceipt,
   type ActionStep,
   type DocumentActTarget,
-  type ExecutionTarget,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -356,7 +355,8 @@ function commandRegistry(
   };
   const ownExecutors = new Set(Object.keys(implementations));
   for (const [key, definition] of Object.entries(commands)) {
-    const boundary = (definition as { writeBoundary?: WriteBoundaryBinding }).writeBoundary;
+    const boundary: WriteBoundaryBinding | undefined =
+      "writeBoundary" in definition ? definition.writeBoundary : undefined;
     if (boundary?.phase !== "preview" || implementations[key]) continue;
     const write = implementations[boundary.key];
     if (!write) throw Error(`Preview ${key} has no write executor ${boundary.key}`);
@@ -389,7 +389,10 @@ function commandRegistry(
               fleet,
               deps,
               catalogWorkSpecs[boundary.route as keyof typeof catalogWorkSpecs],
-              ownExecutors.has(key) && boundary.phase === "preview" && !entry.sealOnly,
+              ownExecutors.has(key) &&
+                boundary.phase === "preview" &&
+                !boundary.synthesized &&
+                !entry.sealOnly,
             )
           : entry;
     if (modelWrite && wrapped.boundary !== "work")

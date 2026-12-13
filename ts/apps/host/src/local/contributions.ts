@@ -1,4 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
+import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
@@ -196,7 +197,19 @@ export function makeLocalMcpTools(options: LocalMcpToolsOptions): ReadonlyArray<
 const revitCliStepInput = z.object({
   argv: z.array(z.string()).min(1),
   limit: z.enum(["2 minutes", "15 minutes"]).optional(),
+  expectSession: z.string().optional(),
+  keepEnvelope: z.boolean().optional(),
+  document: documentActTargetSchema.optional(),
+  process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
 });
+
+export interface RevitCliStepOptions {
+  /** Pre-send exact-process/document fence checked immediately before spawning `pe-revit`. */
+  readonly verifyDocumentFence?: (
+    process: { readonly pid: number; readonly processStartUtc: string },
+    document: DocumentActTarget,
+  ) => Effect.Effect<void, { readonly message: string }>;
+}
 
 /** Map the canonical `sdk-dispatch.ts` envelope classification into a portable `AttemptOutcome`. */
 export function classifyRevitCliReply(
@@ -204,8 +217,15 @@ export function classifyRevitCliReply(
   args: readonly string[],
   requestId: string,
   envelope: SdkEnvelopeShape,
+  options?: { readonly expectSession?: string; readonly keepEnvelope?: boolean },
 ): AttemptOutcome {
-  const classified = classifySdkEnvelope({ argv: rawArgv }, args, requestId, envelope);
+  const classified = classifySdkEnvelope(
+    { argv: rawArgv, expectSession: options?.expectSession },
+    args,
+    requestId,
+    envelope,
+    options?.keepEnvelope ?? false,
+  );
   switch (classified.kind) {
     case "ok":
       return { kind: "succeeded", result: classified.value };
@@ -230,17 +250,13 @@ export function classifyRevitCliReply(
 }
 
 /** Delegate `pe-revit op result` recovery classification to the canonical `sdk-dispatch.ts` owner. */
-export function classifyRevitCliOpState(
-  requestId: string,
-  envelope: SdkEnvelopeShape<SdkOpRead>,
-): AttemptOutcome {
-  return classifySdkOpState(requestId, envelope);
-}
+export const classifyRevitCliOpState = classifySdkOpState;
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */
 export function makeRevitLaunchStep(
   kind = "pe-revit-cli",
   config?: SdkCliLaunchConfig,
+  options?: RevitCliStepOptions,
 ): StepContribution {
   const dispatch = Effect.fn("DesktopRevitLaunchStep.dispatch")(function* (step: {
     readonly requestId: string;
@@ -254,21 +270,29 @@ export function makeRevitLaunchStep(
     if (!config) {
       return { kind: "refused", message: "Desktop host config is required to launch pe-revit." };
     }
-    const rawArgv = parsed.data.argv;
+    const {
+      argv: rawArgv,
+      limit,
+      expectSession,
+      keepEnvelope,
+      document,
+      process: proc,
+    } = parsed.data;
+    if (document && proc && options?.verifyDocumentFence) {
+      const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
+      if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
+    }
     const args = rawArgv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
-    const spawned = yield* sdkEnvelope<unknown>(
-      config,
-      args,
-      parsed.data.limit ?? "15 minutes",
-    ).pipe(
+    const spawned = yield* sdkEnvelope<unknown>(config, args, limit ?? "15 minutes").pipe(
       Effect.mapError((error) => error.message),
       Effect.result,
     );
-
-    if (spawned._tag === "Failure") {
+    if (spawned._tag === "Failure")
       return { kind: "unknown", dispatched: true, message: spawned.failure };
-    }
-    return classifyRevitCliReply(rawArgv, args, step.requestId, spawned.success);
+    return classifyRevitCliReply(rawArgv, args, step.requestId, spawned.success, {
+      expectSession,
+      keepEnvelope,
+    });
   });
 
   const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
@@ -306,6 +330,7 @@ export interface DesktopContributionsOptions {
   readonly steps?: ReadonlyArray<StepContribution>;
   readonly localMcp: LocalMcpToolsOptions;
   readonly revitCliConfig?: SdkCliLaunchConfig;
+  readonly revitCliStepOptions?: RevitCliStepOptions;
 }
 
 /** Convenience `HostContributions` Layer bundling desktop tools, `pe-revit` CLI step, and optional routes. */
@@ -315,6 +340,8 @@ export function desktopContributionsLayer(
   return Layer.succeed(HostContributions, {
     routes: options.routes ?? [],
     tools: options.tools ?? makeLocalMcpTools(options.localMcp),
-    steps: options.steps ?? [makeRevitLaunchStep("pe-revit-cli", options.revitCliConfig)],
+    steps: options.steps ?? [
+      makeRevitLaunchStep("pe-revit-cli", options.revitCliConfig, options.revitCliStepOptions),
+    ],
   });
 }

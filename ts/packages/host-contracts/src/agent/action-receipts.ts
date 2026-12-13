@@ -182,11 +182,23 @@ const retirementState = z.union([
   z.literal(["none", "undecided", "unrecorded"]),
 ]);
 
+const boundRetirementLeaf = z.strictObject({
+  stepId: z.string().min(1).optional(),
+  work: workKeySchema,
+  consumedAt: z.number().int().nonnegative(),
+  path: workPathSchema,
+  valueHash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
 const actionAttempt = z.object({
   retirements: retirementState,
   snapshots: z.array(timelineSnapshotSchema).optional(),
   /** Optional and never defaulted: a receipt written before this field decodes without it. */
   emitted: z.array(captureRefSchema).optional(),
+  /** Optional and never defaulted: selected preview receipt id bound at apply admission. */
+  previewRef: z.string().min(1).optional(),
+  /** Optional and never defaulted: bound retirement leaves persisted at admission for recovery. */
+  boundRetirements: z.array(boundRetirementLeaf).optional(),
   id: z.string().min(1),
   key: z.string(),
   outcome: invocationOutcomeSchema.optional(),
@@ -249,6 +261,7 @@ const retainedAttempt = actionAttempt.extend({
       z.literal(["none", "undecided", "unrecorded"]),
     ])
     .default("unrecorded"),
+  boundRetirements: z.array(boundRetirementLeaf.extend({ work: retainedWorkKeySchema })).optional(),
   snapshots: z.array(timelineSnapshotSchema.extend({ address: retainedWorkKeySchema })).optional(),
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),

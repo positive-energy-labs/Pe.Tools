@@ -78,6 +78,8 @@ export interface WriteBoundaryBinding extends WorkIntentBinding {
   /** The plan entry (Read or rolled-back TransactRead) whose sealed receipt the write rechecks. */
   previewKey: string;
   phase: "preview" | "apply";
+  /** True when the preview entry is synthesized from the apply entry and owes no separate body. */
+  synthesized?: boolean;
   preview(request: unknown): unknown;
 }
 
@@ -123,13 +125,14 @@ type IntentEntry<D extends Command> = Omit<D, "input" | "work"> & {
   work: { route: string; bind: (input: unknown, handle: WorkHandle) => { work: WorkHandle } };
 };
 
-type WriteEntry<D extends Command, P extends WriteBoundaryBinding["phase"]> = Omit<
-  IntentEntry<D>,
-  "result"
-> & {
+type WriteEntry<
+  D extends Command,
+  P extends WriteBoundaryBinding["phase"],
+  S extends boolean = false,
+> = Omit<IntentEntry<D>, "result" | "writeBoundary"> & {
   result: ReturnType<typeof writeCommandResultSchema<NonNullable<D["result"]>>>;
   derivation: Pick<WriteBoundaryBinding, "derive" | "preview">;
-  writeBoundary: WriteBoundaryBinding & { phase: P };
+  writeBoundary: WriteBoundaryBinding & { phase: P; synthesized: S };
 };
 
 /** A plan commits nothing, so its entry names no home: the homes table cannot list it as a writer. */
@@ -215,18 +218,31 @@ export function workWriteCommands<
       ? unknown
       : { previewInputMustEqualApplyInput: never });
   } = {},
-): { [P in K]: WriteEntry<C, "apply"> } & {
-  [P in [PK] extends [never] ? `${K}.preview` : PK]: WriteEntry<Plan<PC>, "preview">;
+): { [P in K]: WriteEntry<C, "apply", false> } & {
+  [P in [PK] extends [never] ? `${K}.preview` : PK]: WriteEntry<
+    Plan<PC>,
+    "preview",
+    [PK] extends [never] ? true : false
+  >;
 } {
   const intent = bindIntent(route, key, definition, options);
   const derivation = { derive: intent.derive, preview: (request: unknown) => request };
   type PreviewKey = [PK] extends [never] ? `${K}.preview` : PK;
   const previewKey = (options.preview?.key ?? `${key}.preview`) as PreviewKey;
-  const entry = <D extends Command, const P extends WriteBoundaryBinding["phase"]>(
+  const entry = <
+    D extends Command,
+    const P extends WriteBoundaryBinding["phase"],
+    const S extends boolean,
+  >(
     source: D,
     phase: P,
-  ): WriteEntry<D, P> => {
-    const { result: _result, ...metadata } = intentEntry(source, route, intent, !options.derive);
+    synthesized: S,
+  ): WriteEntry<D, P, S> => {
+    const {
+      result: _result,
+      writeBoundary: _wb,
+      ...metadata
+    } = intentEntry(source, route, intent, !options.derive);
     return {
       ...metadata,
       ...(phase === "preview" && "writes" in metadata && { writes: {} }),
@@ -236,6 +252,7 @@ export function workWriteCommands<
         ...intent,
         previewKey: previewKey as string,
         phase,
+        synthesized,
         preview: derivation.preview,
       },
     };
@@ -250,9 +267,9 @@ export function workWriteCommands<
     ...(axes ? { axes: { ...axes, effect: previewEffect } } : {}),
   }) as PC;
   return {
-    [key]: entry(definition, "apply"),
-    [previewKey]: entry(previewDefinition, "preview"),
-  } as { [P in K]: WriteEntry<C, "apply"> } & {
-    [P in PreviewKey]: WriteEntry<Plan<PC>, "preview">;
+    [key]: entry(definition, "apply", false),
+    [previewKey]: entry(previewDefinition, "preview", !options.preview),
+  } as { [P in K]: WriteEntry<C, "apply", false> } & {
+    [P in PreviewKey]: WriteEntry<Plan<PC>, "preview", [PK] extends [never] ? true : false>;
   };
 }
