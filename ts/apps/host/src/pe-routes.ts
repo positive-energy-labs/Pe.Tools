@@ -200,7 +200,7 @@ function etagMatches(header: string | null, etag: string): boolean {
  * Startup retention cap for `<stateRoot>/cache/space-scenes`. Evicts oldest `.bin` files when total
  * size exceeds `maxBytes`. Never invoked inside GET handlers (GET routes stay strictly side-effect-free).
  */
-export async function pruneSpaceSceneCache(
+async function pruneSpaceSceneCache(
   dir: string,
   maxBytes = DEFAULT_SCENE_CACHE_MAX_BYTES,
 ): Promise<number> {
