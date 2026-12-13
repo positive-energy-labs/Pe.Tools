@@ -1,4 +1,4 @@
-import type { DocumentLineageEvent } from "@pe/host-contracts/agent";
+import type { DocumentActTarget, DocumentLineageEvent } from "@pe/host-contracts/agent";
 import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import {
   Context,
@@ -30,6 +30,7 @@ import {
   type FleetRoster,
 } from "../services.ts";
 import {
+  acceptsReportedOpening,
   classifyWireReply,
   decodeDocumentActTarget,
   decodeDocumentAddress,
@@ -106,7 +107,7 @@ interface SlotJob {
 interface SessionEntry {
   ref: RevitSessionRef;
   readonly documents: Map<string, FleetDocument>;
-  readonly projectHomes: Map<string, string | null>;
+  readonly projectHomes: Map<string, { readonly openId: string; readonly path: string | null }>;
   lineage: DocumentLineageEvent[];
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
   streamLost: boolean;
@@ -115,7 +116,8 @@ interface SessionEntry {
   readonly notify: Queue.Queue<void>;
 }
 
-const projectHomeKey = (incarnationId: string, openId: string) => `${incarnationId}:${openId}`;
+const projectHomeKey = ({ key, fence }: DocumentActTarget) =>
+  JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
 
 const projectHomeResultPath = (result: unknown): string | null | undefined => {
   if (typeof result !== "object" || result === null || !("path" in result)) return undefined;
@@ -227,30 +229,31 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const persistClassifiedWire = Effect.fn("RevitFleet.persistClassifiedWire")(function* (
         rawBytes: Uint8Array,
-        classified: ClassifiedWireReply,
+        {
+          storeEvidence,
+          requiresEvidence,
+          awaitsSettlement: _awaitsSettlement,
+          ...reply
+        }: ClassifiedWireReply,
       ): Effect.fn.Return<Dispatched> {
         let evidence: BlobRef | null = null;
-        if (classified.storeEvidence && rawBytes.byteLength > 0) {
+        if (storeEvidence && rawBytes.byteLength > 0) {
           const stored = yield* Effect.result(blobs.put(rawBytes, true));
           if (stored._tag === "Success") {
             evidence = stored.success;
-          } else if (classified.requiresEvidence) {
+          } else if (requiresEvidence) {
             return unknownDispatched(
               true,
               "Failed to persist verified native wire evidence in BlobStore.",
             );
           }
-        } else if (classified.requiresEvidence) {
+        } else if (requiresEvidence) {
           return unknownDispatched(
             true,
             "Cannot certify a terminal native outcome from empty wire bytes.",
           );
         }
-        return {
-          outcome: classified.outcome,
-          ranOn: classified.ranOn,
-          evidence,
-        };
+        return { ...reply, evidence };
       });
 
       const decodeAndPersistWire = Effect.fn("RevitFleet.decodeAndPersistWire")(function* (
@@ -259,7 +262,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         expected: {
           readonly requestId: string;
           readonly key?: string;
-          readonly fallbackTarget: Attempt["target"];
           readonly isRecoveryRead: boolean;
         },
       ): Effect.fn.Return<Dispatched> {
@@ -392,7 +394,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const classified = classifyWireReply(frame, status, {
             requestId: attempt.requestId,
             key: attempt.key,
-            fallbackTarget: attempt.target,
             isRecoveryRead: !isPost,
           });
 
@@ -481,25 +482,20 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 settled.outcome.kind === "succeeded" &&
                 (job.attempt.key === "project.home.get" || job.attempt.key === "project.home.set")
               ) {
-                const ranTarget = settled.ranOn ?? job.attempt.target;
-                const homePath = projectHomeResultPath(settled.outcome.result);
-                if (ranTarget && homePath !== undefined) {
-                  const cacheKey = projectHomeKey(
-                    ranTarget.fence.incarnationId,
-                    ranTarget.fence.openId,
-                  );
-                  if (entry.projectHomes.get(cacheKey) !== homePath) {
-                    entry.projectHomes.set(cacheKey, homePath);
-                    const currentDoc = entry.documents.get(ranTarget.fence.openId);
+                const target = job.attempt.target;
+                const path = projectHomeResultPath(settled.outcome.result);
+                if (target && path !== undefined && acceptsReportedOpening(target, settled)) {
+                  const openId = target.fence.openId;
+                  const cacheKey = projectHomeKey(target);
+                  if (entry.projectHomes.get(cacheKey)?.path !== path) {
+                    entry.projectHomes.set(cacheKey, { openId, path });
+                    const current = entry.documents.get(openId);
                     if (
-                      currentDoc &&
-                      currentDoc.act.fence.incarnationId === ranTarget.fence.incarnationId &&
-                      !currentDoc.isFamilyDocument
+                      current &&
+                      !current.isFamilyDocument &&
+                      projectHomeKey(current.act) === cacheKey
                     ) {
-                      entry.documents.set(ranTarget.fence.openId, {
-                        ...currentDoc,
-                        projectHome: homePath,
-                      });
+                      entry.documents.set(openId, { ...current, projectHome: path });
                       yield* publishEvent({ type: "roster", roster: buildRoster() });
                     }
                   }
@@ -556,9 +552,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     entry.documents.clear();
                     entry.lineage = [...frameLineage];
                   } else {
-                    for (const removedId of frame.removedOpenIds ?? []) {
-                      entry.documents.delete(removedId);
-                      entry.projectHomes.delete(projectHomeKey(frame.incarnationId, removedId));
+                    if (frame.removedOpenIds?.length) {
+                      const removed = new Set(frame.removedOpenIds);
+                      for (const id of removed) entry.documents.delete(id);
+                      for (const [key, home] of entry.projectHomes) {
+                        if (removed.has(home.openId)) entry.projectHomes.delete(key);
+                      }
                     }
                     if (frameLineage.length) {
                       entry.lineage.push(...frameLineage);
@@ -570,15 +569,16 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     const act = decodeDocumentActTarget(row.key, row.fence);
                     if (!act) continue;
                     const isFamily = row.isFamily ?? row.isFamilyDocument;
-                    const homeCacheKey = projectHomeKey(frame.incarnationId, row.openId);
+                    const homeCacheKey = projectHomeKey(act);
                     if (row.projectHome !== undefined) {
-                      entry.projectHomes.set(homeCacheKey, row.projectHome);
+                      entry.projectHomes.set(homeCacheKey, {
+                        openId: row.openId,
+                        path: row.projectHome,
+                      });
                     }
                     const cachedProjectHome = isFamily
                       ? null
-                      : entry.projectHomes.has(homeCacheKey)
-                        ? entry.projectHomes.get(homeCacheKey)
-                        : undefined;
+                      : entry.projectHomes.get(homeCacheKey)?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
                     const doc: FleetDocument = {
@@ -867,7 +867,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const { status, body } = exchangeResult.success;
         return yield* decodeAndPersistWire(body, status, {
           requestId,
-          fallbackTarget: null,
           isRecoveryRead: true,
         });
       });

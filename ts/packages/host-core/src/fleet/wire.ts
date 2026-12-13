@@ -5,6 +5,7 @@ import {
   documentLineageEventSchema,
   nativeReceiptSchema,
   observedSchema,
+  sameOpenFence,
   touchedSchema,
   type Address,
   type DocumentActTarget,
@@ -18,6 +19,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { Schema } from "effect";
 import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
+import type { ReportedOpening } from "../services.ts";
 
 export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
 
@@ -228,16 +230,32 @@ export const isUnknownRequestFrame = (
   frame.verdict === "refused" &&
   frame.code === BridgeWireCodes.UnknownRequest;
 
-export interface ClassifiedWireReply {
+// ProductOpDispatcher.ResolveSdkDocument (ProductOpDispatcher.cs:187–198) enforces the
+// requested fence before execution. Pe.Revit.Sdk 0.1.0-beta.242 omits ranOn on success
+// (DocRoutes.cs:1033–1046). Any supplied report must identify that exact opening.
+export function acceptsReportedOpening(
+  target: DocumentActTarget,
+  report: ReportedOpening,
+): boolean {
+  if (report.ranOn === null) return !report.ranOnMalformed;
+  return report.ranOn.key === target.key && sameOpenFence(report.ranOn.fence, target.fence);
+}
+
+function decodeReportedOpening(value: unknown): ReportedOpening {
+  if (value === undefined) return { ranOn: null };
+  const parsed = documentActTargetSchema.safeParse(value);
+  return parsed.success ? { ranOn: parsed.data } : { ranOn: null, ranOnMalformed: true };
+}
+
+export type ClassifiedWireReply = ReportedOpening & {
   readonly outcome: AttemptOutcome;
-  readonly ranOn: DocumentActTarget | null;
   /** True when the outcome is terminal and MUST have persisted wire evidence in BlobStore. */
   readonly requiresEvidence: boolean;
   /** True when the wire reply is matched and its raw bytes are worth storing in BlobStore. */
   readonly storeEvidence: boolean;
   /** True when Revit says the attempt is still unsettled (`started`/`running`/`abandoned`/post-dispatch `timed-out`) and the per-session serial slot must stay held. */
   readonly awaitsSettlement: boolean;
-}
+};
 
 export function classifyWireReply(
   frame: OpWireFrame,
@@ -245,7 +263,6 @@ export function classifyWireReply(
   expected: {
     readonly requestId: string;
     readonly key?: string;
-    readonly fallbackTarget: DocumentActTarget | null;
     readonly isRecoveryRead: boolean;
   },
 ): ClassifiedWireReply {
@@ -305,10 +322,7 @@ export function classifyWireReply(
   }
 
   const effective = promoteLateFrame(frame, expected.requestId, expected.key);
-  const parsedRanOn =
-    effective.ranOn !== undefined
-      ? documentActTargetSchema.safeParse(effective.ranOn).data
-      : undefined;
+  const opening = decodeReportedOpening(effective.ranOn);
 
   if (isUnresolvedFrame(effective)) {
     return {
@@ -317,7 +331,7 @@ export function classifyWireReply(
         dispatched: true,
         message: effective.detail ?? `Revit has not settled this attempt (${effective.verdict}).`,
       },
-      ranOn: parsedRanOn ?? null,
+      ...opening,
       requiresEvidence: false,
       storeEvidence: false,
       awaitsSettlement: awaitsSettlement(effective),
@@ -392,7 +406,7 @@ export function classifyWireReply(
         result: effective.result ?? null,
         ...stepEvidence,
       },
-      ranOn: parsedRanOn ?? expected.fallbackTarget,
+      ...opening,
       requiresEvidence: true,
       storeEvidence: true,
       awaitsSettlement: false,
@@ -402,7 +416,7 @@ export function classifyWireReply(
   if (effective.verdict === "cancelled") {
     return {
       outcome: { kind: "cancelled", ...stepEvidence },
-      ranOn: parsedRanOn ?? null,
+      ...opening,
       requiresEvidence: true,
       storeEvidence: true,
       awaitsSettlement: false,
@@ -417,7 +431,7 @@ export function classifyWireReply(
       ...(effective.result !== undefined ? { payload: effective.result } : {}),
       ...stepEvidence,
     },
-    ranOn: parsedRanOn ?? null,
+    ...opening,
     requiresEvidence: true,
     storeEvidence: true,
     awaitsSettlement: false,

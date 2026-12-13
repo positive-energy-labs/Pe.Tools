@@ -72,6 +72,7 @@ const sseSnapshot = (
     readonly isActive: boolean;
     readonly changeRevision: number;
     readonly keyEpoch?: number;
+    readonly projectHome?: string;
   }>,
   options?: { readonly event?: string; readonly removedOpenIds?: ReadonlyArray<string> },
 ) =>
@@ -86,6 +87,7 @@ const sseSnapshot = (
       title: d.title,
       isActive: d.isActive,
       changeRevision: d.changeRevision,
+      projectHome: d.projectHome,
     })),
     ...(options?.removedOpenIds ? { removedOpenIds: options.removedOpenIds } : {}),
   });
@@ -594,7 +596,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           target: makeAct(DOC_KEY_1, "inc-5", "open-5", 2),
         });
         expect(typedReply.outcome.kind).toBe("succeeded");
-        expect(typedReply.ranOn).toEqual(makeAct(DOC_KEY_1, "inc-5", "open-5", 2));
+        expect(typedReply.ranOn).toBeNull();
+        expect(typedReply.ranOnMalformed).toBeUndefined();
       }),
   );
 
@@ -2034,7 +2037,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d010" });
         const encoder = new TextEncoder();
         let walkCall = 0;
-        let ranOn: DocumentActTarget | undefined;
         const sseQueue = yield* Queue.unbounded<string>();
         const s1 = makeSession("s-d010", 1401);
         yield* Queue.offer(
@@ -2088,7 +2090,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     key: payload.key,
                     verdict: "ok",
                     result: body,
-                    ranOn,
                   }),
                 ),
               });
@@ -2187,19 +2188,130 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           })
           .pipe(Effect.provide(readEnv));
         expect(sessionRead.version).toBe(sessionFreshnessVersion(s1));
-
-        // A successful reply for a different opening cannot be published as a fenced capture.
-        ranOn = makeAct(DOC_KEY_1, "inc-d010", "reopened");
-        const mismatched = yield* read
-          .native("ducts.snapshot.walk", {
-            via: null,
-            request: {} as never,
-            target: { kind: "document", ...roster.documents[0]!.act },
-          })
-          .pipe(Effect.provide(readEnv), Effect.result);
-        expect(mismatched).toMatchObject({ _tag: "Failure", failure: { problem: "stale-fence" } });
       }),
   );
+
+  const opening = makeAct(DOC_KEY_1, "inc-d010", "open-d010");
+  for (const [confirmation, replyFields, expected] of [
+    ["matching ranOn", { ranOn: opening }, "Success"],
+    ["omitted ranOn", {}, "Success"],
+    ["null ranOn", { ranOn: null }, "Failure"],
+    ["malformed ranOn", { ranOn: { key: opening.key } }, "Failure"],
+    ["different document key", { ranOn: { ...opening, key: DOC_KEY_2 } }, "Failure"],
+    ["different opening", { ranOn: makeAct(DOC_KEY_1, "inc-d010", "reopened") }, "Failure"],
+  ] as const) {
+    effectTest(`D-010: project.home.get with ${confirmation} → ${expected}`, () =>
+      Effect.gen(function* () {
+        const session = makeSession("s-d010", 1401);
+        const row = {
+          openId: opening.fence.openId,
+          key: opening.key,
+          title: "Clinic.rvt",
+          isActive: true,
+          changeRevision: 7,
+        };
+        const before = "/projects/original";
+        const body = { path: "/projects/returned" };
+        const frames = yield* Queue.unbounded<string>();
+        yield* Queue.offer(
+          frames,
+          sseSnapshot(opening.fence.incarnationId, 0, [{ ...row, projectHome: before }]),
+        );
+        const transport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [session], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(frames),
+            exchange: (_sessionId, request) => {
+              const { requestId, key, target } = JSON.parse(request.body!);
+              expect(target).toEqual(opening);
+              // SDK beta.242 OpRoutes.Frame emits the base fields and omits ranOn.
+              const frame = {
+                requestId,
+                key,
+                verdict: "ok",
+                result: body,
+                touched: { kind: "none" },
+                ...replyFields,
+              };
+              return Effect.succeed({
+                status: 200,
+                body: new TextEncoder().encode(JSON.stringify(frame)),
+              });
+            },
+          }),
+        );
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d010-fence" });
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provide(Layer.mergeAll(mem.layer, transport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        yield* fleet.events.pipe(
+          Stream.filter((event) => event.type === "roster" && event.roster.documents.length === 1),
+          Stream.runHead,
+        );
+        const originalRoster = yield* fleet.roster;
+        const answer = yield* Context.get(ctx, RevitRead)
+          .native("project.home.get", {
+            via: null,
+            request: {},
+            target: { kind: "document", ...opening },
+          })
+          .pipe(
+            Effect.provideService(FeedDeps, { record: () => Effect.void }),
+            Effect.provideService(RequestIdentity, {
+              requestId: "req-d010",
+              caller: { kind: "human", via: "local" },
+              readOnly: true,
+            }),
+            Effect.result,
+          );
+        if (expected === "Success") {
+          expect(answer).toMatchObject({
+            _tag: "Success",
+            success: { body, version: "doc:inc-d010:open-d010:1:7" },
+          });
+        } else {
+          expect(answer).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "Refused", problem: "stale-fence", status: 409 },
+          });
+          expect(yield* fleet.roster).toEqual(originalRoster);
+        }
+        const expectedHome = expected === "Success" ? body.path : before;
+        expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
+
+        // Refresh without a home so each snapshot exposes the cached path for its own opening.
+        for (const [seq, key, openId, keyEpoch, home] of [
+          [1, opening.key, row.openId, 1, expectedHome],
+          [2, DOC_KEY_2, row.openId, 1, undefined],
+          [3, opening.key, "reopened", 1, undefined],
+          [4, opening.key, row.openId, 2, undefined],
+        ] as const) {
+          yield* Queue.offer(
+            frames,
+            sseSnapshot(
+              opening.fence.incarnationId,
+              seq,
+              [{ ...row, key, openId, keyEpoch, changeRevision: row.changeRevision + seq }],
+              { event: "snapshot" },
+            ),
+          );
+          yield* fleet.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "roster" &&
+                event.roster.documents[0]?.changeRevision === row.changeRevision + seq,
+            ),
+            Stream.runHead,
+          );
+          expect((yield* fleet.roster).documents[0]!.projectHome).toBe(home);
+        }
+      }),
+    );
+  }
 
   effectTest(
     "16. P-109: RevitRead.native stamps pre-dispatch document revision so an in-flight DocumentChanged never mislabels revision 1 data as revision 2",

@@ -85,13 +85,16 @@ export interface Attempt {
   /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call`; `RevitRead.native` forwards its caller's `via`). */
   readonly via: string | null;
 }
-export interface Dispatched {
+/** Only a decoded wire target confirms an opening. An explicit invalid field survives as malformed. */
+export type ReportedOpening =
+  | { readonly ranOn: DocumentActTarget; readonly ranOnMalformed?: never }
+  | { readonly ranOn: null; readonly ranOnMalformed?: true };
+
+export type Dispatched = ReportedOpening & {
   readonly outcome: AttemptOutcome;
-  /** The exact open the reply confirmed; null when it confirmed none. */
-  readonly ranOn: DocumentActTarget | null;
   /** Verified native evidence, already in `BlobStore`. */
   readonly evidence: BlobRef | null;
-}
+};
 export class RevitFleet extends Context.Service<
   RevitFleet,
   {

@@ -20,6 +20,7 @@ import {
   type RevitReadArgs,
 } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import { acceptsReportedOpening } from "./wire.ts";
 
 /** Authoritative document freshness token from Revit's open fence + `DocumentChanged` revision. */
 export function documentFreshnessVersion(doc: FleetDocument): string {
@@ -226,9 +227,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
           if (
             args.target.kind === "document" &&
             "fence" in args.target &&
-            (!dispatched.ranOn ||
-              dispatched.ranOn.key !== args.target.key ||
-              !sameOpenFence(dispatched.ranOn.fence, args.target.fence))
+            !acceptsReportedOpening(args.target, dispatched)
           ) {
             return yield* new Refused({
               problem: "stale-fence",
