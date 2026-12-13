@@ -35,7 +35,7 @@ import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/fe
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { channel } from "node:diagnostics_channel";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,7 +80,7 @@ import {
   type WireRequest,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { openPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
@@ -416,13 +416,15 @@ async function bootLiveHost(options: {
     revitRead,
     emitDocumentChanged,
     close: async () => {
+      server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
       await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
       if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
       else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
-      rmSync(isolatedRoot, { recursive: true, force: true });
+      closeSharedPeDb(dbPath);
+      // makeIsolatedTempDir owns directory removal after the file releases its shared handles.
     },
   };
 }

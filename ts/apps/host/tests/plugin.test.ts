@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import WebSocket from "ws";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { PAGE_LIBRARY_SOURCES } from "../src/page-library-sources.ts";
 import { claimsPeHttpPath, claimsPeWsPath, type T3PluginAuthResult } from "../src/plugin.ts";
 import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
 
@@ -124,6 +125,24 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
   expect(claimsPeWsPath("/ws")).toBe(false);
   expect(claimsPeWsPath("/_t3/ws")).toBe(false);
 });
+
+test("bundled dev host serves every Page library from the checkout", async () => {
+  expect(hostOwnership.lane).toBe("dev");
+  const mod = await loadBundledPlugin();
+  const harness = createMockPluginServer(() => ({ kind: "absent" }));
+  await mod.default(harness.host);
+  try {
+    const { base } = await harness.listen();
+    for (const name of Object.keys(PAGE_LIBRARY_SOURCES)) {
+      const response = await fetch(`${base}/pages/${name}`);
+      const body = await response.text();
+      expect.soft(response.status, name).toBe(200);
+      expect.soft(body.trim().length, name).toBeGreaterThan(0);
+    }
+  } finally {
+    await harness.closeAll();
+  }
+}, 30_000);
 
 test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & guest isolation, serves HTTP/MCP/WS, writes schemaVersion 3 receipt, handles /admin/shutdown, and closes DBs cleanly", async () => {
   const mod = await loadBundledPlugin();

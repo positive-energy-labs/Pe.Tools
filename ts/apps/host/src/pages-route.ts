@@ -108,22 +108,25 @@ import { nativeViews, type NativeViews } from "./page-native-view.ts";
 import { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
 
+type PageLibraryConfig = Pick<
+  DesktopHostConfigValue,
+  "lane" | "executablePath" | "sourceRoot" | "serviceName"
+>;
+
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
  * staged under `<exeDir>/pages` when installed (`scripts/stage-web.ts`).
  */
-const assetPath = (
-  name: string,
-  config: Pick<DesktopHostConfigValue, "lane" | "executablePath"> = resolveDesktopHostConfig(),
-) => {
+const assetPath = (name: string, config: PageLibraryConfig = resolveDesktopHostConfig()) => {
   const source = Object.entries(PAGE_LIBRARY_SOURCES).find(([file]) => file === name)?.[1];
   if (!source) throw Error(`Unknown Page library ${name}`);
-  return config.lane === "installed"
-    ? join(dirname(config.executablePath), "pages", name)
+  if (config.lane === "installed") return join(dirname(config.executablePath), "pages", name);
+  return config.sourceRoot
+    ? resolve(config.sourceRoot, "ts", "apps", "host", "src", source)
     : fileURLToPath(new URL(source, import.meta.url));
 };
 
-const asset = (name: string, config?: Pick<DesktopHostConfigValue, "lane" | "executablePath">) => {
+const asset = (name: string, config?: PageLibraryConfig) => {
   try {
     return readFileSync(assetPath(name, config), "utf8");
   } catch (error) {
@@ -158,12 +161,7 @@ const pageGlyphs = () => {
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
   });
 };
-const servedPe = (
-  config: Pick<
-    DesktopHostConfigValue,
-    "lane" | "executablePath" | "serviceName"
-  > = resolveDesktopHostConfig(),
-) => {
+const servedPe = (config: PageLibraryConfig = resolveDesktopHostConfig()) => {
   const source = asset("pe.js", config);
   if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
   const rendered = source
@@ -184,10 +182,7 @@ const servedPe = (
 };
 
 /** A host library by URL, or null: serving and publication read the same bytes. */
-export const pageLibrary = (
-  path: string,
-  config?: Pick<DesktopHostConfigValue, "lane" | "executablePath" | "serviceName">,
-): string | null => {
+export const pageLibrary = (path: string, config?: PageLibraryConfig): string | null => {
   if (path === "/pages/pe.js") return servedPe(config);
   if (path === "/pages/pe.css")
     return `${asset("ui/pe-ui.css", config)}\n${asset("pe.css", config)}`;
