@@ -1,4 +1,5 @@
 import { reveal } from "@pe/host-contracts/credential-read";
+import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
@@ -23,6 +24,7 @@ import { Effect, FiberSet, Option, Stream } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -1130,6 +1132,17 @@ export function createPagesHandler(
       return undefined;
     });
     try {
+      const bindDoc = (expected: DocumentActTarget | undefined) => {
+        const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
+        if (chosen instanceof Response) return chosen;
+        if (expected && chosen.key !== expected.key)
+          return problem(400, "expectedDocument names another document than target");
+        return chosen.key;
+      };
+      const viewSession =
+        caller.kind === "page"
+          ? caller.load?.view?.session
+          : readSessionScope(Object.fromEntries(request.headers)).bridgeSessionId;
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
         if (!body.success)
@@ -1141,11 +1154,7 @@ export function createPagesHandler(
           !decl ||
           !axes ||
           (axes.effect !== "Read" && axes.effect !== "TransactRead") ||
-          bare === "host.shell.open" ||
-          bare.startsWith("aps.auth.") ||
-          bare.startsWith("pointers.") ||
-          bare.startsWith("settings.tiers.") ||
-          bare.startsWith("pod.member.")
+          isPageDeniedOperation(bare)
         ) {
           return refused({
             code: "grant.context-cannot-hold",
@@ -1154,15 +1163,11 @@ export function createPagesHandler(
           });
         }
         const expected = body.data.expectedDocument;
-        const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
-        if (chosen instanceof Response) return chosen;
-        const key = chosen.key;
-        if (expected && key !== expected.key)
-          return problem(400, "expectedDocument names another document than target");
+        const key = bindDoc(expected);
+        if (key instanceof Response) return key;
         const resolution = resolvePageTarget(key, await sessionsFor(caller));
         if (resolution.kind !== "resolved") return unresolved(at, resolution);
-        const ref = lifetimeOf(resolution);
-        if (expected && !sameAct(expected, ref)) return stalePageAct(at);
+        if (expected && !sameAct(expected, lifetimeOf(resolution))) return stalePageAct(at);
         const readOnlyIdentity: RequestIdentityValue = {
           requestId: identity?.requestId ?? randomUUID(),
           caller,
@@ -1174,6 +1179,7 @@ export function createPagesHandler(
           "/call",
           {
             ...(key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) }),
+            ...(!key && viewSession && { [HOST_RPC_BRIDGE_SESSION_HEADER]: viewSession }),
             ...(expected && {
               [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
             }),
@@ -1187,7 +1193,6 @@ export function createPagesHandler(
         if (expected && response.ok) {
           const answeredKey = response.headers.get("x-pe-resolved-document-key");
           const fence = response.headers.get("x-pe-resolved-fence");
-          // Exact reads use the lifetime that answered, including a reused retained reply.
           const answered =
             answeredKey && fence
               ? documentActTargetSchema.safeParse({
@@ -1204,59 +1209,85 @@ export function createPagesHandler(
         return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
       const { input, mode, id, opening, expectedDocument: expected } = body.data;
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
-      const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
-      if (chosen instanceof Response) return chosen;
-      const key = chosen.key;
-      if (expected && key !== expected.key)
-        return problem(400, "expectedDocument names another document than target");
+      const key = bindDoc(expected);
+      if (key instanceof Response) return key;
       // One act resolver: every Page act is a Do key, run by `capabilities.act` as this Page.
       const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
       const kind = doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
+      const opKey = kind === "op" ? doKey.slice(3) : undefined;
+      if (opKey && isPageDeniedOperation(opKey))
+        return refused({
+          code: "grant.context-cannot-hold",
+          door: at,
+          reason: `Refused at ${at}: a Page cannot invoke '${opKey}'.`,
+        });
+      const intent = opKey ? resolveOperationIntent(opKey) : undefined;
+      const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
+      const opens = kind === "tool" || kind === "page";
+      const sendAct = (target: unknown, readOnly = false) => {
+        const sent = capabilityActRequestSchema.safeParse({
+          key: doKey,
+          input,
+          surface,
+          ...(target !== undefined ? { target } : {}),
+          mode,
+          id,
+          opening,
+        });
+        if (!sent.success) return problem(400, "Invalid Do request");
+        const actId = readOnly && identity ? { ...identity, readOnly: true } : identity;
+        return cross(request.signal, page, capabilityActPath, {}, sent.data, actId);
+      };
+      const sessionTarget = viewSession
+        ? { kind: "session" as const, session: viewSession }
+        : undefined;
+      if (key === null) {
+        if (expected) return stalePageAct(at);
+        if (isRead)
+          return await sendAct(intent.needs === "nothing" ? { kind: "host" } : sessionTarget, true);
+        if (opens)
+          return opening
+            ? await sendAct(sessionTarget ?? { kind: "host" })
+            : problem(400, "Open the tool again from the current Page.");
+        if (intent?.needs === "nothing") return await sendAct({ kind: "host" });
+        if (intent?.needs === "session" && sessionTarget) return await sendAct(sessionTarget);
+      } else if (opKey && !expected && !isRead && intent?.needs === "nothing")
+        return await sendAct({ kind: "host" });
       const sessions = await sessionsFor(caller);
       const exact = resolvePageTarget(key, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);
+      if (isRead && !expected) {
+        if (intent.needs === "nothing")
+          return await sendAct(
+            resolution.kind === "resolved" ? resolution.target : { kind: "document", key: key! },
+            true,
+          );
+        if (intent.needs === "session")
+          return await sendAct(
+            resolution.kind === "resolved" && resolution.target.kind === "document"
+              ? { kind: "session", session: resolution.target.session }
+              : sessionTarget,
+            true,
+          );
+        return resolution.kind !== "resolved"
+          ? unresolved(at, resolution)
+          : await sendAct(resolution.target, true);
+      }
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
-      // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
-      const opens = kind === "tool" || kind === "page";
       if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
-      if (opens && !expected)
-        return await cross(
-          request.signal,
-          page,
-          capabilityActPath,
-          {},
-          {
-            key: doKey,
-            input,
-            surface,
-            id,
-            opening,
-            target: resolution.target,
-          },
-          identity,
-        );
-      // A document act names the exact opening it read first (pe.documentAct), so a reopen between
-      // the read and the act is refused rather than written.
+      if (opens && !expected) return await sendAct(resolution.target);
       if (
         (resolution.target.kind === "document" || expected) &&
         !sameAct(expected, lifetimeOf(resolution))
       )
         return stalePageAct(at);
-      const target = expected
-        ? { ...resolution.target, kind: "document" as const, ...expected }
-        : resolution.target;
-      const sent = capabilityActRequestSchema.safeParse({
-        key: doKey,
-        input,
-        surface,
-        target,
-        mode,
-        id,
-        opening,
-      });
-      if (!sent.success) return problem(400, "Invalid Do request");
-      return await cross(request.signal, page, capabilityActPath, {}, sent.data, identity);
+      return await sendAct(
+        expected
+          ? { ...resolution.target, kind: "document" as const, ...expected }
+          : resolution.target,
+        isRead,
+      );
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;

@@ -177,11 +177,23 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (draft: Draft): ActionReceipt => draft as unknown as ActionReceipt;
-/** Strip internal `claims` when projecting a receipt onto `host_fact` for `/feed` (`persistedReceiptSchema`). */
-const asFactReceipt = (draft: Draft): ActionReceipt => {
-  const { claims: _claims, ...receipt } = draft;
-  return receipt as unknown as ActionReceipt;
+const asReceipt = (r: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const asFactReceipt = ({ claims: _, ...r }: Draft): ActionReceipt => r as unknown as ActionReceipt;
+const rawAdmissionHash = (a: {
+  readonly key: string;
+  readonly target: ExecutionTarget;
+  readonly input: Record<string, unknown>;
+}): Sha256 => sha256Hex(canonicalJson({ key: a.key, target: a.target, input: a.input }));
+const isLegacyAdmissionHash = (storedSha: string, draft: Draft): boolean => {
+  const t = draft.target;
+  if (
+    storedSha === rawAdmissionHash({ key: draft.key, target: t, input: draft.input }) ||
+    storedSha === sha256Hex(canonicalJson({ key: draft.key, input: draft.input }))
+  )
+    return true;
+  if (t.kind !== "document" || !t.session) return false;
+  const { session: _, ...noSession } = t;
+  return storedSha === rawAdmissionHash({ key: draft.key, target: noSession, input: draft.input });
 };
 
 const CANCELLED = 499;
@@ -447,6 +459,21 @@ function requestCancel(
   return { receipt: row.draft, inFlight, queued };
 }
 
+const reusedRefusal = (id: string) =>
+  new Refused({
+    problem: "action.id-reused",
+    message: `Action id ${id} already names a different command`,
+    status: 409,
+  });
+const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
+  visible(caller, owner)
+    ? new Refused({
+        problem: "context.foreign-caller",
+        message: "Original command belongs to another caller",
+        status: 403,
+      })
+    : reusedRefusal(id);
+
 /** Intent dedupe: the stored row when `id` replays the same intent by the same caller, else refused. */
 function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
   const stored = db
@@ -456,26 +483,11 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     .get();
   if (!stored) return null;
   const draft = parseDraft(stored.json);
-  if (authorOf(draft.caller) !== authorOf(caller)) {
-    return {
-      kind: "refused" as const,
-      refused: new Refused({
-        problem: "context.foreign-caller",
-        message: "Original command belongs to another caller",
-        status: 403,
-      }),
-    };
-  }
+  if (authorOf(draft.caller) !== authorOf(caller))
+    return { kind: "refused" as const, refused: foreignCallerRefusal(id, caller, draft.caller) };
   return stored.intentSha === intentSha
     ? { kind: "replay" as const, draft }
-    : {
-        kind: "refused" as const,
-        refused: new Refused({
-          problem: "action.id-reused",
-          message: `Action id ${id} already names a different command`,
-          status: 409,
-        }),
-      };
+    : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
 
 /** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
@@ -1753,13 +1765,15 @@ export const makeJournal = (options: JournalOptions = {}) =>
       admit: (
         admission: ActionAdmission,
         by: Writer,
-        options?: { readonly resent?: boolean; readonly sentAt?: string },
+        options?: {
+          readonly resent?: boolean;
+          readonly sentAt?: string;
+          readonly intentSha?: Sha256;
+        },
       ) =>
         Effect.gen(function* () {
           const { caller } = by;
-          const intentSha = sha256Hex(
-            canonicalJson({ key: admission.key, target: admission.target, input: admission.input }),
-          );
+          const intentSha = options?.intentSha ?? rawAdmissionHash(admission);
           // Replay first (P-076): an already-recorded id returns its stored receipt even if the
           // sending device clock is >5 min ahead or the database was later discarded.
           const prior = yield* db
@@ -1875,6 +1889,43 @@ export const makeJournal = (options: JournalOptions = {}) =>
         }),
 
       execute,
+      recover: (id, intentSha, caller, options) =>
+        Effect.gen(function* () {
+          const stored = yield* db
+            .read((tx) =>
+              tx
+                .select({ intentSha: command.intentSha, json: command.receiptJson })
+                .from(command)
+                .where(eq(command.id, id))
+                .get(),
+            )
+            .pipe(Effect.mapError(storage));
+          if (!stored) {
+            const fence = yield* db.fence.pipe(Effect.mapError(storage));
+            if (!fence.open)
+              return yield* new Refused({
+                problem: "journal.discarded",
+                message: fence.reason,
+                status: 409,
+              });
+            const bad = checkResendTimestamp(
+              id,
+              options,
+              yield* Clock.currentTimeMillis,
+              fence.discardedAt,
+            );
+            return bad ? yield* bad : null;
+          }
+          const draft = parseDraft(stored.json);
+          if (authorOf(draft.caller) !== authorOf(caller))
+            return yield* foreignCallerRefusal(id, caller, draft.caller);
+          const receipt = asReceipt(draft);
+          const matched =
+            stored.intentSha === intentSha ||
+            (isLegacyAdmissionHash(stored.intentSha, draft) &&
+              options?.matchesLegacy?.(receipt) === true);
+          return matched ? receipt : yield* reusedRefusal(id);
+        }),
       wait,
 
       read: (query) =>

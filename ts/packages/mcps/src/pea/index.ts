@@ -5,15 +5,16 @@ import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
 import { peDo, peFeedback, peFind, pePageAppend, peRead } from "./capability-tools.ts";
-import { resolveDocumentScope } from "@pe/product-catalog/node/admission";
 import { browserTools } from "./browser-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export { PeaCliCommands } from "./PeaCliCommands.ts";
 
 const captureView = createCaptureViewTool(async (host, documentKey, session) => {
-  const hostBaseUrl = host.baseUrl;
-  const scope = await resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId: session });
-  return new HostRpcCaller({ hostBaseUrl, ...scope });
+  return new HostRpcCaller({
+    hostBaseUrl: host.baseUrl,
+    documentKey,
+    ...(session ? { bridgeSessionId: session } : {}),
+  });
 });
 
 /**
@@ -29,10 +30,12 @@ async function documentProjectHome(
   hostBaseUrl: string,
   documentKey: string,
 ): Promise<string | null> {
-  const scope = await resolveDocumentScope(documentKey, { hostBaseUrl });
-  const { tiers } = await new HostRpcCaller({ hostBaseUrl, ...scope }).call("settings.tiers.read", {
-    owner: "read-document",
-  });
+  const { tiers } = await new HostRpcCaller({ hostBaseUrl, documentKey }).call(
+    "settings.tiers.read",
+    {
+      owner: "read-document",
+    },
+  );
   return tiers.find((tier) => tier.tier === "project")?.home ?? null;
 }
 

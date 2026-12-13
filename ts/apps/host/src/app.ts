@@ -19,6 +19,7 @@ import {
   identify,
   makeSharedInProcDoor,
   PrincipalVerifier,
+  Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
@@ -88,6 +89,7 @@ import {
   pagePreflight,
 } from "./page-identity.ts";
 import { nativeViews } from "./page-native-view.ts";
+import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
@@ -115,6 +117,12 @@ const rawNodeRequest = (
 
 const STATIC_PUBLIC_PATH =
   /^\/(?:assets\/|favicon\.ico$|manifest\.(?:json|webmanifest)$|robots\.txt$|[^/]+\.(?:ico|svg|png|webmanifest|txt)$)/i;
+/** Exact host-served Page libraries (never a prefix wildcard over scratch Pages named `ui`). */
+const PAGE_LIBRARY_PATHS = new Set(
+  Object.keys(PAGE_LIBRARY_SOURCES).map((file) => `/pages/${file}`),
+);
+const isStaticPublicRead = (documentRead: boolean, pathname: string) =>
+  documentRead && (STATIC_PUBLIC_PATH.test(pathname) || PAGE_LIBRARY_PATHS.has(pathname));
 
 const readCookieValue = (cookieHeader: string | undefined, name: string): string | undefined => {
   if (!cookieHeader) return undefined;
@@ -383,7 +391,7 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const staticResource = STATIC_PUBLIC_PATH.test(pathname);
+          const staticResource = isStaticPublicRead(documentRead, pathname);
           if (
             !navigation &&
             !staticResource &&
@@ -433,7 +441,7 @@ export const coreRequestIdentityMiddleware = (
           directLoopback &&
           browser &&
           cookieRequest &&
-          !STATIC_PUBLIC_PATH.test(pathname) &&
+          !isStaticPublicRead(documentRead, pathname) &&
           !isPea &&
           !isClientReadOnly &&
           req.method !== "OPTIONS"
@@ -745,7 +753,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 
-      const callRoutes = yield* makeCallRoute({
+      const { routes: callRoutes, owners: callOwners } = yield* makeCallRoute({
         origin: baseUrl,
         readRuntime,
         workspace,
@@ -753,6 +761,16 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         families: revit ? yield* FamiliesReader : undefined,
       });
       const sdkReadings = yield* makeSdkReadings(currentMachine);
+      const instancesRead = revit
+        ? sdkReadings
+        : () =>
+            Effect.fail(
+              new Refused({
+                problem: "revit.unavailable",
+                status: 503,
+                message: "Revit unavailable.",
+              }),
+            );
       const revitRoutes = revit
         ? Layer.mergeAll(
             settingsSchemaRoute,
@@ -795,7 +813,13 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         adminWindowRoute(inProcProxy),
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(sdkReadings({ kind: "sdk", read: "recents" }), hostWork, readRuntime),
+        peRoutesLayer(
+          sdkReadings({ kind: "sdk", read: "recents" }),
+          hostWork,
+          readRuntime,
+          callOwners,
+          instancesRead,
+        ),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl

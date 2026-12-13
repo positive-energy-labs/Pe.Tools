@@ -20,6 +20,7 @@ import {
   RequestIdentity,
   RevitFleet,
   RevitTransport,
+  sha256Hex,
   writer,
   type AttemptOutcome,
   type StepContribution,
@@ -1240,17 +1241,59 @@ describe("journal + Stop on two in-process hosts", () => {
           points.some((p) => p.reason.kind === "write" && p.reason.receipt === "p069-write"),
         ).toBe(true);
 
-        // 12c. Foreign caller replaying same id + intent refused 403 context.foreign-caller!
-        const foreignBy = yield* writer({
-          requestId: "req-foreign",
+        // 12c. B1-10: ActionJournal.recover, journal.admit, and journal.execute share ONE
+        // ownership refusal decision: invisible foreign caller (tailnet) -> 409 action.id-reused
+        // (no existence oracle leak); visible foreign caller (cli) -> 403 context.foreign-caller.
+        const invisibleForeignBy = yield* writer({
+          requestId: "req-foreign-tailnet",
           caller: { kind: "human", via: "tailnet", device: "other-device" },
           readOnly: false,
         }).pipe(Effect.provide(ctx));
-        const foreignReplay = yield* Effect.flip(
-          journal.admit(writeAdmission, foreignBy).pipe(Effect.provide(ctx)),
-        );
-        expect(foreignReplay.problem).toBe("context.foreign-caller");
-        expect(foreignReplay.status).toBe(403);
+        const visibleForeignBy = yield* writer({
+          requestId: "req-foreign-cli",
+          caller: { kind: "human", via: "cli" },
+          readOnly: false,
+        }).pipe(Effect.provide(ctx));
+        const dummySha = sha256Hex("b1-10-parity");
+        const dummyCmd = {
+          key: writeAdmission.key,
+          bind: () =>
+            Effect.succeed({
+              target: writeAdmission.target,
+              footprint: [],
+              prepared: null,
+              claims: [],
+              consumes: [],
+            }),
+          run: () => Effect.succeed({ result: { ok: true } }),
+        };
+        for (const [label, by, expectedProblem, expectedStatus] of [
+          ["invisible-tailnet", invisibleForeignBy, "action.id-reused", 409],
+          ["visible-cli", visibleForeignBy, "context.foreign-caller", 403],
+        ] as const) {
+          const fromRecover = yield* Effect.flip(
+            journal.recover(writeAdmission.id, dummySha, by.caller).pipe(Effect.provide(ctx)),
+          );
+          const fromAdmit = yield* Effect.flip(
+            journal.admit(writeAdmission, by).pipe(Effect.provide(ctx)),
+          );
+          const fromExecute = yield* Effect.flip(
+            journal
+              .execute(dummyCmd, writeAdmission.input, by, {
+                id: writeAdmission.id,
+                target: writeAdmission.target,
+              })
+              .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx)),
+          );
+          for (const [entry, refusal] of [
+            ["recover", fromRecover],
+            ["admit", fromAdmit],
+            ["execute", fromExecute],
+          ] as const) {
+            expect(refusal.problem, `${label}:${entry}`).toBe(expectedProblem);
+            expect(refusal.status, `${label}:${entry}`).toBe(expectedStatus);
+          }
+        }
         expect(docFence.openId).toBe("open-1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),

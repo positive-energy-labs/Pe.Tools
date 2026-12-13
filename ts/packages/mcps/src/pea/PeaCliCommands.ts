@@ -1,12 +1,10 @@
 import { contextFetch } from "@pe/runtime/context";
 import { isPeRouteId, createPeClient } from "@pe/product-catalog/catalog";
-import { resolveDocumentScope, type AdmissionContext } from "@pe/product-catalog/node/admission";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import {
   capabilityKindSchema,
-  capabilityActRequestSchema,
   capabilityOpensPlace,
   doCapabilityKindOf,
   capabilityNeedsSchema,
@@ -19,18 +17,35 @@ import type { PodList } from "@pe/host-contracts/operation-types";
 import { readCatalog } from "./capability-tools.ts";
 import {
   ScriptingTools,
+  assertPendingDoMatch,
+  cliDo,
+  doTarget,
   parseCliPermissionMode,
+  readCliStdin,
+  readPlaceOpening,
   resolveCliScriptContent,
   scriptClientTimeoutMs,
+  unwrapDoOutcome,
 } from "../shared/scripting.ts";
-import type { ScriptExecuteInput } from "../shared/scripting.ts";
 import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
 import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
 
 export interface PeaCliCommandOptions {
   hostBaseUrl?: string;
   workspaceKey?: string;
+  timeoutMs?: number;
 }
+
+const readFileMissingOk = (path: string) => {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+};
+const pendingConflict = (id: string | undefined) =>
+  Error(`Action '${id}' has an unacknowledged immutable request`);
 
 export class PeaCliCommands {
   constructor(private readonly options: PeaCliCommandOptions = {}) {}
@@ -183,7 +198,9 @@ export class PeaCliCommands {
       run: async (ctx) => {
         // The URL is disclosed BEFORE the fetch (on stderr, so --json stays one object): a bare
         // `fetch failed` with no URL was the 2026-08-19/20 dead end.
-        const hostBaseUrl = this.resolveHostBaseUrl(ctx.values.host);
+        const hostBaseUrl = resolveHostBaseUrl(
+          asOptionalString(ctx.values.host) ?? this.options.hostBaseUrl,
+        );
         console.error(`host ${hostBaseUrl}`);
         const catalog = await readCatalog(hostBaseUrl, {
           bridgeSessionId: asOptionalString(ctx.values.bridgeSessionId),
@@ -242,14 +259,12 @@ export class PeaCliCommands {
       run: async (ctx) => {
         const key = firstNonBlank(ctx.values.key);
         if (!key) throw new Error("Provide --key <operation.key>.");
-        const request = parseOptionalJson(ctx.values.request, ctx.values.requestFile);
-        const context: AdmissionContext = {
-          ...this.documentScope(ctx.values),
-          actionId: asOptionalString(ctx.values.actionId),
-        };
+        const scope = this.documentScope(ctx.values);
+        const actionId = asOptionalString(ctx.values.actionId);
         const routeId = key.replace(/^http:/, "");
         if (isPeRouteId(routeId) || key.startsWith("http:")) {
-          const result = await createPeClient(context.hostBaseUrl, contextFetch).invoke(
+          const request = parseOptionalJson(ctx.values.request, ctx.values.requestFile);
+          const result = await createPeClient(scope.hostBaseUrl, contextFetch).invoke(
             routeId,
             request,
           );
@@ -259,27 +274,42 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
-        const client = createPeClient(context.hostBaseUrl, contextFetch);
-        const body = capabilityActRequestSchema.parse({
-          key: doKey,
-          input: request,
-          mode: ctx.values.mode,
-          id: context.actionId,
-          ...(capabilityOpensPlace(doKey) && {
-            opening: {
-              requestId: context.actionId ?? crypto.randomUUID(),
-              ...(await client
-                .call("places.get", {})
-                .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
-            },
-          }),
-          target: context.documentKey
-            ? { kind: "document", key: context.documentKey, session: context.bridgeSessionId }
-            : context.bridgeSessionId
-              ? { kind: "session", session: context.bridgeSessionId }
-              : undefined,
+        const target = doTarget(scope);
+        const mode = asOptionalString(ctx.values.mode) as "safe" | "full" | undefined;
+        const result = await cliDo({
+          hostBaseUrl: scope.hostBaseUrl,
+          actionId,
+          timeoutMs: this.options.timeoutMs,
+          resolve: async (pending) => {
+            if (pending) {
+              const rawInline = firstNonBlank(ctx.values.request);
+              const rawFile = firstNonBlank(ctx.values.requestFile);
+              if (rawInline && rawFile)
+                throw new Error("Provide either --request or --request-file, not both.");
+              const rawText = rawInline ?? (rawFile ? readFileMissingOk(rawFile) : undefined);
+              return assertPendingDoMatch(actionId, pending, {
+                key: doKey,
+                mode,
+                target,
+                input: rawText !== undefined ? JSON.parse(rawText) : undefined,
+                hasInput: rawText !== undefined,
+              });
+            }
+            const input = parseOptionalJson(ctx.values.request, ctx.values.requestFile) as
+              | Record<string, unknown>
+              | undefined;
+            const opening = capabilityOpensPlace(doKey)
+              ? await readPlaceOpening(scope.hostBaseUrl, actionId)
+              : undefined;
+            return {
+              key: doKey,
+              ...(input !== undefined && { input }),
+              ...(mode && { mode }),
+              ...(opening && { opening }),
+              ...(target && { target }),
+            };
+          },
         });
-        const result = await client.call("capabilities.act", { body });
         console.log(JSON.stringify(result, null, 2));
       },
     });
@@ -333,47 +363,95 @@ export class PeaCliCommands {
       ].join("\n"),
       run: async (ctx) => {
         try {
-          const scriptContent = await resolveCliScriptContent(ctx.values);
           const sourcePath = firstNonBlank(ctx.values.sourcePath);
-          if (!scriptContent && !sourcePath)
-            throw new Error("Provide --file, --stdin, --script-content, or --source-path.");
-          if (scriptContent && sourcePath)
-            throw new Error(
-              "Provide inline content (--file/--stdin/--script-content) or --source-path, not both.",
-            );
-
-          const timeoutSeconds = asOptionalNumber(ctx.values.timeoutSeconds);
-          // TODO: Manual D drive-7 verdict F: without --json, "Target document lifetime or kind differs from the command contract"; "The same call with --json succeeds." Prove the target-selection difference.
-          const result = await this.createScriptingTools(ctx.values, timeoutSeconds).execute({
-            scriptContent,
-            sourcePath,
-            workspaceKey: ctx.values.workspace,
-            sourceName: firstNonBlank(ctx.values.sourceName),
-            permissionMode: parseCliPermissionMode(ctx.values.permissionMode),
-            timeoutSeconds,
-          } satisfies ScriptExecuteInput);
+          const sourceName = firstNonBlank(ctx.values.sourceName);
+          const permissionMode = parseCliPermissionMode(ctx.values.permissionMode);
+          const timeoutSeconds =
+            typeof ctx.values.timeoutSeconds === "number" &&
+            Number.isFinite(ctx.values.timeoutSeconds)
+              ? ctx.values.timeoutSeconds
+              : undefined;
+          const actionId = asOptionalString(ctx.values.actionId);
+          const scope = this.documentScope(ctx.values);
+          const target = doTarget(scope);
+          const outcome = await cliDo({
+            hostBaseUrl: scope.hostBaseUrl,
+            actionId,
+            timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(timeoutSeconds),
+            resolve: async (pending) => {
+              if (pending) {
+                assertPendingDoMatch(actionId, pending, { key: "op:scripting.execute", target });
+                const stored = (pending.input ?? {}) as Record<string, unknown>;
+                const inline = firstNonBlank(ctx.values.scriptContent);
+                const file = firstNonBlank(ctx.values.file);
+                if ([inline, file, ctx.values.stdin === true].filter(Boolean).length > 1)
+                  throw Error("Provide only one of --script-content, --file, or --stdin.");
+                const scriptContent =
+                  inline ??
+                  (file
+                    ? readFileMissingOk(file)
+                    : ctx.values.stdin === true
+                      ? (await readCliStdin()) || undefined
+                      : undefined);
+                const want: Record<string, unknown> = {
+                  sourcePath,
+                  workspaceKey: ctx.explicit.workspace ? ctx.values.workspace : undefined,
+                  sourceName,
+                  permissionMode,
+                  timeoutSeconds,
+                  scriptContent,
+                };
+                if (Object.entries(want).some(([k, v]) => v !== undefined && stored[k] !== v))
+                  throw pendingConflict(actionId);
+                return pending;
+              }
+              const scriptContent = await resolveCliScriptContent(ctx.values);
+              if (!scriptContent && !sourcePath)
+                throw Error("Provide --file, --stdin, --script-content, or --source-path.");
+              if (scriptContent && sourcePath)
+                throw Error(
+                  "Provide inline content (--file/--stdin/--script-content) or --source-path, not both.",
+                );
+              return {
+                key: "op:scripting.execute",
+                input: {
+                  workspaceKey:
+                    ctx.values.workspace ?? resolveWorkspaceKey(this.options.workspaceKey),
+                  ...(scriptContent && { scriptContent }),
+                  ...(sourcePath && { sourcePath }),
+                  ...(sourceName && { sourceName }),
+                  ...(permissionMode && { permissionMode }),
+                  ...(timeoutSeconds !== undefined && { timeoutSeconds }),
+                },
+                ...(target && { target }),
+              };
+            },
+          });
+          const result = unwrapDoOutcome(
+            "op:scripting.execute",
+            outcome,
+          ) as HostOpResponse<"scripting.execute">;
           if (result.status !== "Succeeded") process.exitCode = 1;
           if (ctx.values.json) process.stdout.write(`${JSON.stringify(result)}\n`);
           else writeScriptExecution(result);
         } catch (error) {
           if (!ctx.values.json) throw error;
           process.exitCode = 1;
-          const action = error instanceof ActionResultError ? error.action : undefined;
+          const a = error instanceof ActionResultError ? error.action : undefined;
           process.stdout.write(
             `${JSON.stringify({
               error: error instanceof Error ? error.message : String(error),
-              ...(action
-                ? {
-                    actionId: action.id,
-                    state: action.state,
-                    ...("status" in action ? { status: action.status } : {}),
-                    ...("evidence" in action && action.evidence
-                      ? { evidence: { result: scriptFailureDiagnostics(action.evidence.result) } }
-                      : {}),
-                    ...("acceptance" in action ? { acceptance: action.acceptance } : {}),
-                  }
-                : {}),
-              ...(error instanceof Error && "refusal" in error ? { refusal: error.refusal } : {}),
+              ...(a && {
+                actionId: a.id,
+                state: a.state,
+                ...("status" in a && { status: a.status }),
+                ...("evidence" in a &&
+                  a.evidence && {
+                    evidence: { result: scriptFailureDiagnostics(a.evidence.result) },
+                  }),
+                ...("acceptance" in a && { acceptance: a.acceptance }),
+              }),
+              ...(error instanceof Error && "refusal" in error && { refusal: error.refusal }),
             })}\n`,
           );
         }
@@ -449,57 +527,30 @@ export class PeaCliCommands {
     });
   }
 
-  /**
-   * The CLI's one document address is the key (ADR 0060). Reads send it alone; an act resolves it
-   * to the exact session, open id and fence at submit time, so a caller never types a lifetime.
-   */
-  private documentScope(values: Record<string, unknown>): AdmissionContext {
-    const hostBaseUrl = this.resolveHostBaseUrl(values.host);
-    const bridgeSessionId = asOptionalString(values.bridgeSessionId);
-    const documentKey = firstNonBlank(values.documentKey);
-    if (!documentKey) return { hostBaseUrl, bridgeSessionId };
+  private documentScope(values: Record<string, unknown>) {
     return {
-      hostBaseUrl,
-      documentKey,
-      bridgeSessionId,
-      resolveTarget: () => resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId }),
+      hostBaseUrl: resolveHostBaseUrl(asOptionalString(values.host) ?? this.options.hostBaseUrl),
+      bridgeSessionId: asOptionalString(values.bridgeSessionId),
+      documentKey: firstNonBlank(values.documentKey),
     };
   }
 
-  private createScriptingTools(
-    values: Record<string, unknown>,
-    scriptTimeoutSeconds?: number,
-  ): ScriptingTools {
+  private createScriptingTools(values: Record<string, unknown>): ScriptingTools {
     return new ScriptingTools({
       ...this.documentScope(values),
       actionId: asOptionalString(values.actionId),
-      timeoutMs: scriptClientTimeoutMs(scriptTimeoutSeconds),
-      workspaceKey: this.resolveWorkspaceKey(values.workspace),
+      timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(undefined),
+      workspaceKey: resolveWorkspaceKey(
+        asOptionalString(values.workspace) ?? this.options.workspaceKey,
+      ),
     });
   }
 
-  private createHostRpcCaller(
-    values: Record<string, unknown>,
-    scriptTimeoutSeconds?: number,
-  ): HostRpcCaller {
-    const { hostBaseUrl, bridgeSessionId, documentKey } = this.documentScope(values);
+  private createHostRpcCaller(values: Record<string, unknown>): HostRpcCaller {
     return new HostRpcCaller({
-      hostBaseUrl,
-      bridgeSessionId,
-      documentKey,
+      ...this.documentScope(values),
       requestId: asOptionalString(values.actionId),
-      ...(scriptTimeoutSeconds != null
-        ? { timeoutMs: scriptClientTimeoutMs(scriptTimeoutSeconds) }
-        : {}),
     });
-  }
-
-  private resolveHostBaseUrl(value?: unknown): string {
-    return resolveHostBaseUrl(asOptionalString(value) ?? this.options.hostBaseUrl);
-  }
-
-  private resolveWorkspaceKey(value?: unknown): string {
-    return resolveWorkspaceKey(asOptionalString(value) ?? this.options.workspaceKey);
   }
 }
 
@@ -531,72 +582,56 @@ const commonArgs = {
   },
 } as const;
 
-function asOptionalNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
 function writeHostStatus({ host, sessions }: HostOpResponse<"host.topology">) {
-  console.log(`host      ${host.runtimeIdentity}`);
-  console.log(`bridge    ${host.bridgeIsConnected ? "connected" : "disconnected"}`);
+  console.log(
+    `host      ${host.runtimeIdentity}\nbridge    ${host.bridgeIsConnected ? "connected" : "disconnected"}`,
+  );
   if (!sessions.length) console.log("session   none");
-  for (const session of sessions) {
-    console.log(`session   ${session.sessionId}`);
-    console.log(`revit     ${session.revitVersion ?? "unknown"}`);
-    console.log(`documents ${session.openDocumentCount}`);
-    if (session.activeDocumentTitle) console.log(`active    ${session.activeDocumentTitle}`);
+  for (const s of sessions) {
+    console.log(
+      `session   ${s.sessionId}\nrevit     ${s.revitVersion ?? "unknown"}\ndocuments ${s.openDocumentCount}`,
+    );
+    if (s.activeDocumentTitle) console.log(`active    ${s.activeDocumentTitle}`);
   }
 }
 
 function writeLogs(logs: HostOpResponse<"logs.tail">) {
-  for (const file of logs.files) {
-    console.log(`== ${file.label} ==`);
-    console.log(file.filePath);
-    if (file.lines.length) console.log(file.lines.join("\n"));
+  for (const f of logs.files) {
+    console.log(`== ${f.label} ==\n${f.filePath}`);
+    if (f.lines.length) console.log(f.lines.join("\n"));
   }
 }
 
-function writeScriptExecution(result: HostOpResponse<"scripting.execute">) {
-  console.log(`status    ${result.status}`);
-  console.log(`execution ${result.executionId}`);
-  console.log(`revit     ${result.revitVersion}`);
-  if (result.containerTypeName) console.log(`container ${result.containerTypeName}`);
-  if (result.output) console.log(result.output.trimEnd());
-  if (result.data !== undefined && result.data !== null)
-    console.log(`data      ${JSON.stringify(result.data, null, 2)}`);
-  for (const diagnostic of result.diagnostics ?? [])
-    console.error(`${diagnostic.severity} ${diagnostic.stage}: ${diagnostic.message}`);
+function writeScriptExecution(r: HostOpResponse<"scripting.execute">) {
+  console.log(`status    ${r.status}\nexecution ${r.executionId}\nrevit     ${r.revitVersion}`);
+  if (r.containerTypeName) console.log(`container ${r.containerTypeName}`);
+  if (r.output) console.log(r.output.trimEnd());
+  if (r.data !== undefined && r.data !== null)
+    console.log(`data      ${JSON.stringify(r.data, null, 2)}`);
+  for (const d of r.diagnostics ?? []) console.error(`${d.severity} ${d.stage}: ${d.message}`);
 }
 
-function writeScriptBootstrap(result: HostOpResponse<"scripting.workspace.bootstrap">) {
-  console.log(`workspace key ${result.workspaceKey}`);
-  console.log(`product home ${result.productHomePath}`);
-  console.log(`workspace    ${result.workspaceRootPath}`);
-  console.log(`project      ${result.projectFilePath}`);
-  console.log(`pod          ${result.podManifestPath}`);
+function writeScriptBootstrap(r: HostOpResponse<"scripting.workspace.bootstrap">) {
+  console.log(
+    `workspace key ${r.workspaceKey}\nproduct home ${r.productHomePath}\nworkspace    ${r.workspaceRootPath}\nproject      ${r.projectFilePath}\npod          ${r.podManifestPath}`,
+  );
 }
 
 function writeScriptPodList(result: PodList) {
   for (const pod of result.pods) {
     console.log(`${pod.id}  ${pod.name} v${pod.version}  ${pod.folder}`);
-    for (const entrypoint of pod.entrypoints)
-      console.log(`  ${entrypoint.sourcePath}${entrypoint.name ? `  ${entrypoint.name}` : ""}`);
-    for (const diagnostic of pod.diagnostics)
-      console.error(`  ${diagnostic.severity} ${diagnostic.path}: ${diagnostic.message}`);
+    for (const e of pod.entrypoints) console.log(`  ${e.sourcePath}${e.name ? `  ${e.name}` : ""}`);
+    for (const d of pod.diagnostics) console.error(`  ${d.severity} ${d.path}: ${d.message}`);
   }
   if (!result.pods.length) console.log("(no pods found — run `pea script bootstrap`)");
 }
 
 function parseLogTarget(target: unknown): HostLogTarget {
-  switch ((asOptionalString(target) ?? "all").toLowerCase()) {
-    case "host":
-      return HostLogTarget.Host;
-    case "revit":
-      return HostLogTarget.Revit;
-    case "all":
-      return HostLogTarget.All;
-    default:
-      throw new Error("Unknown log target. Expected host, revit, or all.");
-  }
+  const found = { host: HostLogTarget.Host, revit: HostLogTarget.Revit, all: HostLogTarget.All }[
+    (asOptionalString(target) ?? "all").toLowerCase()
+  ];
+  if (found !== undefined) return found;
+  throw Error("Unknown log target. Expected host, revit, or all.");
 }
 
 function parseOptionalJson(value: unknown, file: unknown): unknown {
@@ -610,22 +645,21 @@ function parseOptionalJson(value: unknown, file: unknown): unknown {
 /** Failure stdout is diagnostic evidence, not a source/assembly/data dump; actionId recovers the receipt. */
 function scriptFailureDiagnostics(value: unknown) {
   if (!value || typeof value !== "object") return undefined;
-  const result: Record<string, unknown> = Object.fromEntries(
-    Object.entries(value).filter(([key]) => ["status", "executionId", "diagnostics"].includes(key)),
+  const result = Object.fromEntries(
+    Object.entries(value).filter(
+      ([k]) => k === "status" || k === "executionId" || k === "diagnostics",
+    ),
   );
   if (Array.isArray(result.diagnostics) && result.diagnostics.length > 64) {
-    result.diagnosticsTotal = result.diagnostics.length;
-    result.diagnosticsTruncated = true;
-    const priority = (diagnostic: unknown) => {
-      const severity =
-        diagnostic && typeof diagnostic === "object" && "severity" in diagnostic
-          ? diagnostic.severity
-          : undefined;
-      return severity === "Error" ? 0 : severity === "Warning" ? 1 : 2;
-    };
-    result.diagnostics = [...result.diagnostics]
-      .sort((a: unknown, b: unknown) => priority(a) - priority(b))
-      .slice(0, 64);
+    const rank = (d: unknown) =>
+      ((s) => (s === "Error" ? 0 : s === "Warning" ? 1 : 2))(
+        d && typeof d === "object" && "severity" in d ? d.severity : undefined,
+      );
+    Object.assign(result, {
+      diagnosticsTotal: result.diagnostics.length,
+      diagnosticsTruncated: true,
+      diagnostics: [...result.diagnostics].sort((a, b) => rank(a) - rank(b)).slice(0, 64),
+    });
   }
   return result;
 }

@@ -4,9 +4,9 @@ import { httpProblems } from "./http-problems.ts";
 import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
-  actionAdmissionSchema,
   feedDep,
   type FeedDep,
+  type SdkReading,
   discoveryMachine,
   shellTimelineArgsSchema,
 } from "@pe/host-contracts/agent";
@@ -19,28 +19,24 @@ import {
   HomeRead,
   HomesService,
   ReadDoor,
-  Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
   RunRegistry,
   WorkRead,
-  writer,
-  type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { homeLogLines } from "@pe/host-contracts/node/product-paths";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
-import { bindHostOrigin } from "@pe/runtime/context";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { ShellBasis } from "@pe/host-contracts/agent";
+import type { CallRouteOwners } from "./call-route.ts";
 import {
   acquireContentRoots,
   contentHomes,
   contentHomesFound,
   observeContentRoots,
 } from "./content-roots.ts";
-import { inProcHandler } from "./mcp-route.ts";
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
@@ -85,6 +81,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
+  callOwners: CallRouteOwners,
+  readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -106,6 +104,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const callbacks = yield* FiberSet.make();
   const forkCallback = yield* FiberSet.runtime(callbacks)();
   const runRouteEffect = yield* FiberSet.runtimePromise(callbacks)();
+  const runPort = async <A, E>(work: Effect.Effect<A, E>): Promise<A> => {
+    const result = await runRouteEffect(Effect.result(work));
+    if (result._tag === "Success") return result.success;
+    throw result.failure;
+  };
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
@@ -483,49 +486,17 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
     capabilityAct: {
-      // Every internal capabilityAct hop (`resolveDocumentScope`, `runCapability`, `/call`,
-      // `/actions`, `/ops`) binds a private `*.pe.invalid` origin backed by the host's in-process
-      // door under the caller's own `RequestIdentity` — zero unauthenticated loopback HTTP (D-005).
-      hostBaseUrl: (caller) => {
-        const inProc = readRuntime.inProc;
-        if (!inProc) {
-          throw new Refused({
-            problem: "host.inproc-unavailable",
-            status: 503,
-            message: "The in-process Pe door is unavailable for capability execution.",
-          });
-        }
-        const readOnly =
-          caller.kind === "anonymous" ||
-          (caller.kind === "external-mcp" && caller.label === "t3-client");
-        const id: RequestIdentityValue = Object.freeze({
-          requestId: randomUUID(),
-          caller,
-          readOnly,
-        });
-        return bindHostOrigin(inProcHandler(inProc, id));
-      },
+      run: runPort,
+      owners: callOwners,
+      fleet,
+      journal,
+      runs,
+      workspace: hostWork.workspace,
+      readInstances,
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
         return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
       },
-      postRevit: (id, target, commandId, identity) =>
-        runRouteEffect(
-          Effect.gen(function* () {
-            // The press's own Writer: a read-only identity or a stopped Pea run posts nothing.
-            const by = yield* writer(identity).pipe(Effect.provideService(RunRegistry, runs));
-            const row = yield* journal.admit(
-              actionAdmissionSchema.parse({
-                id,
-                key: "revit.apply.command.execute",
-                target,
-                input: { commandId },
-              }),
-              by,
-            );
-            return row.state === "running" ? yield* journal.wait(id) : row;
-          }),
-        ),
       script: async (key, scope, page) =>
         resolvePodActScript(key, page, scope.documentKey ? await scopedPointer(scope) : undefined),
     },
@@ -625,12 +596,14 @@ export const peRoutesLayer = (
   readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
+  callOwners: CallRouteOwners,
+  readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
       const { routes, history, machineSpec, register, plugins, shell, inventoryInput } =
-        yield* makeHostPeRoutes(readRecents, hostWork, readRuntime);
+        yield* makeHostPeRoutes(readRecents, hostWork, readRuntime, callOwners, readInstances);
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),

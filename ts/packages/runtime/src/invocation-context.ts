@@ -1,6 +1,7 @@
 import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { randomUUID, createHash } from "node:crypto";
-import { unlinkSync } from "node:fs";
+import { linkSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
@@ -8,11 +9,16 @@ import {
 } from "@pe/host-contracts/contracts";
 import { resolveLaneAndRoot, runtimeRoot } from "./runtime-owner.ts";
 import { z } from "zod";
-import { actionAdmissionSchema } from "@pe/host-contracts/agent";
+import { actionAdmissionSchema, capabilityActRequestSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { InvocationContext, InvocationRecord } from "./invocation-context.browser.ts";
+import type {
+  CliDoOutboxRecord,
+  InvocationContext,
+  InvocationRecord,
+} from "./invocation-context.browser.ts";
 export type {
+  CliDoOutboxRecord,
   InvocationContext,
   RequestPrincipal,
   InvocationRecord,
@@ -109,19 +115,28 @@ const outboxKind = stateKind({
   place: (_service: string, _hash: string) => "Pending action",
   segments: (service: string, hash: string) => [service, "invocation-outbox", `${hash}.json`],
 });
+const unlinkMissingOk = (path: string) => {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+};
+const assertOutboxOwner = (id: string, contextHash: string | undefined) => {
+  if (contextHash !== capturedContextHash())
+    throw Error(
+      `Unacknowledged action '${id}' belongs to a different or unproven captured caller context; its original bytes remain retained`,
+    );
+};
 /** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const bound = boundOutbox(slot);
   if (bound) return bound.get(slot);
-  const file = outboxFile(slot);
-  const read = readFile(file);
+  const read = readFile(outboxFile(slot));
   if (read.kind === "unavailable") throw read.error;
   if (read.kind === "missing") return undefined;
   const { contextHash, ...record } = read.value;
-  if (record.admission && contextHash !== capturedContextHash())
-    throw Error(
-      `Unacknowledged action '${record.id}' belongs to a different or unproven captured caller context; its original bytes remain retained`,
-    );
+  if (record.admission) assertOutboxOwner(record.id, contextHash);
   return record;
 }
 export function writeOutbox(slot: string, value?: InvocationRecord): void {
@@ -132,20 +147,76 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
     return;
   }
   const file = outboxFile(slot);
-  const path = file.path;
   // Clearing or acknowledging pending bytes cannot transfer their original causal authority.
   readOutbox(slot);
-  if (!value) {
-    try {
-      unlinkSync(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    return;
-  }
+  if (!value) return unlinkMissingOk(file.path);
   updateState(file, () =>
     value.admission ? { ...value, contextHash: capturedContextHash() } : value,
   );
+}
+
+const doOutboxKind = stateKind({
+  schema: z.object({
+    actionId: z.string().min(1),
+    firstSentAt: z.string().min(1),
+    request: capabilityActRequestSchema,
+    contextHash: z.string().min(1),
+  }),
+  place: (_service: string, _hash: string) => "Pending Do action",
+  segments: (service: string, hash: string) => [service, "do-outbox", `${hash}.json`],
+});
+const doOutboxFile = (hostBaseUrl: string, actionId: string) =>
+  doOutboxKind.in(
+    stateTree(runtimeRoot()),
+    resolveLaneAndRoot().serviceName,
+    createHash("sha256")
+      .update(JSON.stringify([hostBaseUrl.replace(/\/+$/, ""), actionId]))
+      .digest("hex"),
+  );
+/** Reads a caller-bound CLI Do outbox record; fails closed if another context owns it. */
+export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutboxRecord | undefined {
+  if (hostOrigins.has(hostBaseUrl)) return undefined;
+  const read = readFile(doOutboxFile(hostBaseUrl, actionId));
+  if (read.kind === "unavailable") throw read.error;
+  if (read.kind === "missing") return undefined;
+  assertOutboxOwner(read.value.actionId, read.value.contextHash);
+  return read.value;
+}
+/** Atomically reserves a caller-bound Do outbox slot (temp + hard-link `EEXIST`); never overwrites. */
+export function claimDoOutbox(
+  hostBaseUrl: string,
+  actionId: string,
+  value: Omit<CliDoOutboxRecord, "contextHash">,
+): { readonly claimed: boolean; readonly record: CliDoOutboxRecord } {
+  const record = { ...value, contextHash: capturedContextHash() };
+  if (hostOrigins.has(hostBaseUrl)) return { claimed: true, record };
+  const { path } = doOutboxFile(hostBaseUrl, actionId);
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  try {
+    for (let i = 0; i < 3; i++) {
+      try {
+        linkSync(tmp, path);
+        return { claimed: true, record };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const existing = readDoOutbox(hostBaseUrl, actionId);
+        if (existing) return { claimed: false, record: existing };
+      }
+    }
+    throw Error(`Action '${actionId}' outbox slot could not be claimed exclusively`);
+  } finally {
+    unlinkMissingOk(tmp);
+  }
+}
+/** Clears a CLI Do outbox record ONLY when owner `contextHash` and `firstSentAt` still match. */
+export function clearDoOutbox(hostBaseUrl: string, actionId: string, firstSentAt: string): void {
+  if (
+    !hostOrigins.has(hostBaseUrl) &&
+    readDoOutbox(hostBaseUrl, actionId)?.firstSentAt === firstSentAt
+  )
+    unlinkMissingOk(doOutboxFile(hostBaseUrl, actionId).path);
 }
 
 /* ── The one fetch ────────────────────────────────────────────────────────────────────────── */

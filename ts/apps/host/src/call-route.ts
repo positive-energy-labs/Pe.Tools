@@ -11,9 +11,12 @@ import {
   receiptsForWork,
   actionStatusSchema,
   workKeySchema,
+  type ActionAdmission,
   type ActionReceipt,
   type Caller,
+  type DocumentActTarget,
   type ExecutionTarget,
+  type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
@@ -39,6 +42,7 @@ import {
   RevitRead,
   RhvacRunner,
   RunRegistry,
+  WorkRead,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
@@ -62,6 +66,7 @@ import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
 import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
+import { isPageDeniedOperation } from "./capability-act.ts";
 import {
   bindCommandRuntime,
   hostDoor,
@@ -186,7 +191,7 @@ function nativeTarget(
 }
 
 /** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
-function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
+export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
   if (target.kind === "document")
     return {
       ...(target.session ? { "x-pe-resolved-session": target.session } : {}),
@@ -430,43 +435,48 @@ const originClass = (caller: Caller) =>
           ? "external"
           : "system";
 
-const callHandler = (
+type ReadCallInput = {
+  readonly key: string;
+  readonly request: unknown;
+  readonly scope: HostSessionScope;
+  readonly named: ExecutionTarget | undefined;
+  readonly identity: RequestIdentityValue;
+};
+
+const refuseMutationOnCall = (caller: Caller, key: string) =>
+  caller.kind === "page"
+    ? refuse("grant.context-cannot-hold", 403, `Pages cannot invoke '${key}' through /call.`)
+    : refuse(
+        "operation.mutation",
+        409,
+        "Submit the original exact admission to /actions; raw mutation dispatch is retired",
+      );
+
+const runReadOperation = (
   aps: ReturnType<typeof makeAutodeskSignIn>,
   pointers: ThreadPointers,
   offer: Offer,
 ) =>
-  Effect.fn("Call.operation")(function* (req: HttpServerRequest.HttpServerRequest) {
-    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
-    const identity = yield* RequestIdentity;
+  Effect.fn("Call.readOperation")(function* ({
+    key,
+    request,
+    scope,
+    named,
+    identity,
+  }: ReadCallInput) {
     const { caller } = identity;
-    // Lenient by ruling (queue-provenance §1): origin is attribution, not authorization.
-    yield* Effect.annotateCurrentSpan({
-      origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
-      originClass: originClass(caller),
-    });
-    const { key, request } = yield* callBody(req);
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
-    yield* Effect.try({
-      try: () => admitAnonymousCall(caller, key),
-      catch: (error) => error,
-    });
+    yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
+    if (caller.kind === "page" && isPageDeniedOperation(key))
+      return yield* refuse(
+        "grant.context-cannot-hold",
+        403,
+        `Pages cannot invoke '${key}' through /call.`,
+      );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
-      if ((localOp.effects?.length ?? 0) > 0) {
-        if (caller.kind === "page") {
-          return yield* refuse(
-            "grant.context-cannot-hold",
-            403,
-            `Pages cannot invoke mutating operation '${key}' through /call.`,
-          );
-        }
-        return yield* refuse(
-          "operation.mutation",
-          409,
-          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-        );
-      }
+      if ((localOp.effects?.length ?? 0) > 0) return yield* refuseMutationOnCall(caller, key);
       const parsed = localOp.request
         ? yield* Schema.decodeUnknownEffect(
             localOp.request as Schema.Codec<unknown, unknown, never, never>,
@@ -480,46 +490,21 @@ const callHandler = (
           Effect.provideService(RhvacRunner, rhvacRunner),
           Effect.provideService(RequestIdentity, identity),
         );
-      return Response.jsonUnsafe(value ?? null);
+      return { value: value ?? null };
     }
-
     if (isTsOnlyOperationKey(key)) {
-      if (
-        caller.kind === "page" &&
-        (!hasLocalReadEntry(key) || key.startsWith("aps.auth.") || key.startsWith("pointers."))
-      ) {
-        return yield* refuse(
-          "grant.context-cannot-hold",
-          403,
-          `Pages cannot invoke '${key}' through /call.`,
-        );
-      }
-      if (!hasLocalReadEntry(key))
-        return yield* refuse(
-          "operation.mutation",
-          409,
-          "Submit the original exact admission to /actions; raw mutation dispatch is retired",
-        );
-      const scope = yield* Effect.try({
-        try: () => readSessionScope(req.headers),
-        catch: (error) => invalid(key, said(error)),
-      });
-      const value = yield* localReadEntries[key]({ request, scope, identity, aps, pointers });
-      return Response.jsonUnsafe(value ?? null);
+      if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
+      return {
+        value: (yield* localReadEntries[key]({ request, scope, identity, aps, pointers })) ?? null,
+      };
     }
-
     const entry = operationDeclaration(key) ?? {};
-    const named = yield* Effect.try({
-      try: () => readExecutionTarget(req.headers, "native"),
-      catch: (error) => invalid(key, said(error)),
-    });
     if (entry.saved || entry.snapshot)
       return yield* refuse(
         "operation.unavailable",
         409,
         `${key} is a product body that is not served on this host yet.`,
       );
-
     const native = nativeDispatchDeclaration(key);
     if (!native)
       return yield* refuse(
@@ -534,7 +519,9 @@ const callHandler = (
     });
     const reads = native.effect === "Read" || native.effect === "TransactRead";
     const result = reads
-      ? yield* nativeRead(key, native.needs, request, named)
+      ? yield* nativeRead(key, native.needs, request, named).pipe(
+          Effect.provideService(RequestIdentity, identity),
+        )
       : entry.script &&
           consentedRead(caller, key, request, named?.kind === "document" ? named : undefined)
         ? yield* readOnlyScript(identity, key, request, named)
@@ -548,14 +535,7 @@ const callHandler = (
       yield* Effect.tryPromise({
         try: () =>
           Promise.resolve(
-            emitter.run(
-              {
-                request,
-                value: result.value,
-                target: result.target,
-              } as never,
-              offer,
-            ),
+            emitter.run({ request, value: result.value, target: result.target } as never, offer),
           ),
         catch: () => undefined,
       }).pipe(
@@ -563,12 +543,7 @@ const callHandler = (
         Effect.ignore,
       );
     }
-    return Response.jsonUnsafe(result.value ?? null, {
-      headers: {
-        ...resolvedTargetHeaders(result.target),
-        "x-pe-native-request-id": identity.requestId,
-      },
-    });
+    return { value: result.value ?? null, target: result.target };
   });
 
 /* ── /actions ────────────────────────────────────────────────────────────────────────────── */
@@ -898,6 +873,41 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     ),
   );
 
+  const familyReader: Parameters<typeof readFamily>[1] = {
+    workspace: composition.workspace,
+    captures: familiesStore,
+    run: (effect, options) => runPods({}, effect, options),
+    projectReader: (t) => projectReader(fleet, t, marks),
+  };
+  const readFamilyDirect = (
+    key: string,
+    input: unknown,
+    scope: WorkKey,
+    target?: DocumentActTarget & { readonly session?: string },
+  ) =>
+    Effect.tryPromise({
+      try: () => readFamily({ key, input, scope, target }, familyReader),
+      catch: (e) => refuse("family.read", 409, said(e)),
+    });
+  const readScheduleDirect = (
+    key: string,
+    input: unknown,
+    target?: DocumentActTarget & { readonly session?: string },
+  ) =>
+    Effect.tryPromise({
+      try: () => readSchedule({ key, input, target }, cache, fleet),
+      catch: (e) => refuse("schedule.read", 409, said(e)),
+    });
+  const docTargetFromHeaders = (headers: HttpServerRequest.HttpServerRequest["headers"]) =>
+    Effect.map(fleet.roster, (roster) => {
+      const named = readExecutionTarget(headers, "native-key");
+      const doc =
+        named?.kind === "document"
+          ? roster.documents.find((d) => d.act.key === named.key)
+          : undefined;
+      return doc ? { ...doc.act, session: doc.sessionId } : undefined;
+    });
+
   const familyDoor = requireHostMount("*", "/family/readings", "Reading");
   const familyReadings = HttpRouter.add(
     familyDoor.method,
@@ -908,27 +918,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           const body = yield* req.json;
           if (!isRecord(body) || typeof body.key !== "string")
             return yield* invalid("family.read", "A Family read key is required");
-          const named = readExecutionTarget(req.headers, "native-key");
-          const roster = yield* fleet.roster;
-          const targetDoc =
-            named?.kind === "document"
-              ? roster.documents.find((d) => d.act.key === named.key)
-              : undefined;
-          const target = targetDoc ? { ...targetDoc.act, session: targetDoc.sessionId } : undefined;
-          const value = yield* Effect.tryPromise({
-            try: () =>
-              readFamily(
-                { key: body.key as string, input: body.input, scope: body.scope, target },
-                {
-                  workspace: composition.workspace,
-                  captures: familiesStore,
-                  run: (effect, options) => runPods({}, effect, options),
-                  projectReader: (target) => projectReader(fleet, target, marks),
-                },
-              ),
-            catch: (error) => refuse("family.read", 409, said(error)),
-          });
-          return Response.jsonUnsafe(value);
+          return Response.jsonUnsafe(
+            yield* readFamilyDirect(
+              body.key,
+              body.input,
+              body.scope as WorkKey,
+              yield* docTargetFromHeaders(req.headers),
+            ),
+          );
         }
         const query = new URL(req.url, "http://host").searchParams;
         const value = yield* Effect.tryPromise({
@@ -953,19 +950,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const body = yield* req.json;
         if (!isRecord(body) || typeof body.key !== "string")
           return yield* invalid("schedule.read", "Schedule read key required");
-        const named = readExecutionTarget(req.headers, "native-key");
-        const roster = yield* fleet.roster;
-        const targetDoc =
-          named?.kind === "document"
-            ? roster.documents.find((d) => d.act.key === named.key)
-            : undefined;
-        const target = targetDoc ? { ...targetDoc.act, session: targetDoc.sessionId } : undefined;
-        const value = yield* Effect.tryPromise({
-          try: () =>
-            readSchedule({ key: body.key as string, input: body.input, target }, cache, fleet),
-          catch: (error) => refuse("schedule.read", 409, said(error)),
-        });
-        return Response.jsonUnsafe(value);
+        return Response.jsonUnsafe(
+          yield* readScheduleDirect(body.key, body.input, yield* docTargetFromHeaders(req.headers)),
+        );
       }),
     ),
   );
@@ -1006,20 +993,91 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     );
   });
 
+  const executeRead = runReadOperation(aps, composition.pointers, offer);
+  const serviceContext = yield* Effect.context<
+    | Effect.Services<ReturnType<typeof executeRead>>
+    | ActionJournal
+    | RunRegistry
+    | HomeRead
+    | WorkRead
+  >();
+  const callRead = (input: ReadCallInput) =>
+    executeRead(input).pipe(
+      Effect.provide(FeedDepsNoopLayer),
+      Effect.provideContext(serviceContext),
+    );
+  const tryHeader = <A>(key: string, f: () => A) =>
+    Effect.try({ try: f, catch: (e) => invalid(key, said(e)) });
+  const callDoor = Effect.fn("Call.operation")(function* (
+    req: HttpServerRequest.HttpServerRequest,
+  ) {
+    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    const identity = yield* RequestIdentity;
+    yield* Effect.annotateCurrentSpan({
+      origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
+      originClass: originClass(identity.caller),
+    });
+    const { key, request } = yield* callBody(req);
+    const tsOnly = isTsOnlyOperationKey(key);
+    const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
+    const named =
+      !tsOnly && !Object.hasOwn(productLocal, key)
+        ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
+        : undefined;
+    const { value, target } = yield* callRead({ key, request, scope, named, identity });
+    return target
+      ? Response.jsonUnsafe(value, {
+          headers: {
+            ...resolvedTargetHeaders(target),
+            "x-pe-native-request-id": identity.requestId,
+          },
+        })
+      : Response.jsonUnsafe(value);
+  });
+  const owners = {
+    executeCommand: (
+      admission: ActionAdmission,
+      identity: RequestIdentityValue,
+      options?: Parameters<CommandRuntime["execute"]>[2],
+    ): Effect.Effect<ActionReceipt, Refused> =>
+      Effect.flatMap(writer(identity), (by) => commandRuntime.execute(admission, by, options)).pipe(
+        Effect.provide(FeedDepsNoopLayer),
+        Effect.provideContext(serviceContext),
+      ),
+    callRead,
+    cancelNativeOp: (requestId: string, identity: RequestIdentityValue) =>
+      writer(identity).pipe(
+        Effect.andThen(fleet.cancel(requestId)),
+        Effect.as({
+          cancelled: true,
+          requestId,
+          message: `Signalled cancellation for '${requestId}'.`,
+        }),
+        Effect.provideContext(serviceContext),
+      ),
+    readFamily: readFamilyDirect,
+    readSchedule: readScheduleDirect,
+  };
+
   const declaredHttpLayer = declaredHttp.reduce<Layer.Layer<never, never, HttpRouter.HttpRouter>>(
     (acc, layer) => Layer.merge(acc, layer),
     Layer.empty as Layer.Layer<never, never, HttpRouter.HttpRouter>,
   );
 
-  return Layer.mergeAll(
-    route("operation.call", "Command", callHandler(aps, composition.pointers, offer)),
-    route("actions.admit", "Command", actionsAdmit(commandRuntime)),
-    route("actions.read", "Reading", actionsRead),
-    route("action.cancel", "Act", actionCancel),
-    blobUploadRoute,
-    familiesReadings,
-    familyReadings,
-    scheduleReadings,
-    declaredHttpLayer,
-  );
+  return {
+    owners,
+    routes: Layer.mergeAll(
+      route("operation.call", "Command", callDoor),
+      route("actions.admit", "Command", actionsAdmit(commandRuntime)),
+      route("actions.read", "Reading", actionsRead),
+      route("action.cancel", "Act", actionCancel),
+      blobUploadRoute,
+      familiesReadings,
+      familyReadings,
+      scheduleReadings,
+      declaredHttpLayer,
+    ),
+  };
 });
+
+export type CallRouteOwners = Effect.Success<ReturnType<typeof makeCallRoute>>["owners"];

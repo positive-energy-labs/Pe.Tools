@@ -1,0 +1,625 @@
+/**
+ * Real-`p3` Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
+ * - Serves a published HTML Page framed inside a host shell under the real `ADR 0062`
+ *   opaque-origin CSP sandbox (`window.origin === "null"`).
+ * - Records every real HTTP request arriving at the booted Host server from Chromium.
+ * - Proves:
+ *   1. `<pe-do>` op mutation (`op:scripting.execute`) sends **exactly 1 `page.act` and 0 `page.call`**,
+ *      settles `succeeded`, and dispatches to Revit.
+ *   2. `<pe-do>` op queries (`op:revit.context.summary` + `op:host.status`) send **1 `page.act`
+ *      and 0 `page.call`** each and answer with live data.
+ *   3. Denied op (`op:aps.auth.status`) is refused on `<pe-do>` AND refused (`grant.context-cannot-hold`)
+ *      when invoked through `pe.do("op:aps.auth.status")` (`page.act`), with 0 `page.call`.
+ *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
+ */
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer, request as nodeHttpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NodeHttpServer } from "@effect/platform-node";
+import { openBrowser } from "@pe/browser";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTRACT_VERSION,
+  hostProcessIdentity,
+} from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import {
+  claimServiceHost,
+  type ServiceHostHandle,
+} from "@pe/host-contracts/node/service-credentials";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  ActionJournal,
+  RevitFleet,
+  RevitTransport,
+  type RevitSessionRef,
+  type WireRequest,
+} from "@pe/host-core";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
+import { HttpRouter } from "effect/http";
+import { expect, test } from "vite-plus/test";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { settle } from "./effect-test.ts";
+
+const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-page-do-browser");
+const DOC_FENCE = { incarnationId: "inc-page-do", openId: "open-page-do-1", keyEpoch: 1 };
+const SESSION_ID = "revit-page-do-session";
+const encoder = new TextEncoder();
+
+const jsonReply = (payload: unknown, status = 200) => ({
+  status,
+  body: encoder.encode(JSON.stringify(payload)),
+});
+
+function rawHttp(
+  url: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const req = nodeHttpRequest(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
+        );
+      },
+    );
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
+const PAGE_HTML = `<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Page Do Witness</title><script>window.__errs=[];window.addEventListener("error",(e)=>window.__errs.push(e.message));</script><script src="/pages/pe.js"></script></head>
+  <body>
+    <h1>Page Do Witness</h1>
+    <pe-do id="do-mutate" key="op:scripting.execute" input='{"scriptContent":"WriteLine(\\"browser-ok\\");","permissionMode":"WriteTransaction"}'>Run Script</pe-do>
+    <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
+    <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
+    <pe-do id="do-denied" key="op:aps.auth.status">APS Auth</pe-do>
+    <script>
+      const events = [];
+      window.addEventListener("pe-do", (event) => {
+        events.push({ id: event.target?.id ?? null, detail: event.detail });
+      });
+      const snapshot = () => ({
+        origin: window.origin,
+        hasPe: typeof window.pe === "object",
+        errs: window.__errs ?? [],
+        mutateState: document.querySelector("#do-mutate")?.getAttribute("data-state") ?? null,
+        docQueryState: document.querySelector("#do-doc-query")?.getAttribute("data-state") ?? null,
+        hostQueryState: document.querySelector("#do-host-query")?.getAttribute("data-state") ?? null,
+        deniedState: document.querySelector("#do-denied")?.getAttribute("data-state") ?? null,
+        events,
+      });
+      window.addEventListener("message", async (msg) => {
+        const { reqId, action, selector } = msg.data ?? {};
+        if (!reqId) return;
+        let payload;
+        try {
+          if (action === "snapshot") {
+            payload = snapshot();
+          } else if (action === "click") {
+            const el = document.querySelector(selector);
+            (el.querySelector("button") ?? el).click();
+            payload = { clicked: selector };
+          } else if (action === "probeDeniedAct") {
+            try {
+              const result = await window.pe.do("op:aps.auth.status", {});
+              payload = { ok: true, result };
+            } catch (error) {
+              payload = { ok: false, message: error?.message ?? String(error), refusal: error?.refusal ?? null };
+            }
+          } else if (action === "probeDeniedCallMutation") {
+            try {
+              const result = await window.pe.read("scripting.execute", {
+                scriptContent: 'WriteLine("nope");',
+                permissionMode: "WriteTransaction",
+              });
+              payload = { ok: true, result };
+            } catch (error) {
+              payload = { ok: false, message: error?.message ?? String(error), status: error?.status ?? null };
+            }
+          }
+        } catch (error) {
+          payload = { error: error?.message ?? String(error) };
+        }
+        window.parent.postMessage({ reqId, payload }, "*");
+      });
+    </script>
+  </body>
+</html>`;
+
+const SHELL_HTML = `<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Host Shell</title></head>
+  <body>
+    <iframe id="page-frame" src="/pages/page-do-witness/?target=${encodeURIComponent(DOC_KEY)}" style="width:800px;height:600px"></iframe>
+    <script>
+      let nextReq = 1;
+      const pending = new Map();
+      window.addEventListener("message", (event) => {
+        const { reqId, payload } = event.data ?? {};
+        if (reqId && pending.has(reqId)) {
+          const resolve = pending.get(reqId);
+          pending.delete(reqId);
+          resolve(payload);
+        }
+      });
+      window.__askPage = (action, selector) =>
+        new Promise((resolve, reject) => {
+          const frame = document.querySelector("#page-frame");
+          if (!frame?.contentWindow) return reject(new Error("iframe missing"));
+          const reqId = nextReq++;
+          const timer = setTimeout(() => {
+            pending.delete(reqId);
+            reject(new Error("iframe reply timeout"));
+          }, 1500);
+          pending.set(reqId, (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          });
+          frame.contentWindow.postMessage({ reqId, action, selector }, "*");
+        });
+    </script>
+  </body>
+</html>`;
+
+test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op queries answer via act, denied ops refuse through act, and pe.call stays read-only", async () => {
+  const dispatchedOps: string[] = [];
+  const wireRequests: Array<{ method: string; path: string; status?: number }> = [];
+  const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-b1-page-do-browser-"));
+  const stateDir = join(isolatedRoot, "state");
+  const userHome = join(isolatedRoot, "user-home");
+  const firmHome = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools");
+  const webRoot = join(isolatedRoot, "web-shell");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(userHome, { recursive: true });
+  mkdirSync(firmHome, { recursive: true });
+  mkdirSync(webRoot, { recursive: true });
+  writeFileSync(join(webRoot, "index.html"), SHELL_HTML);
+
+  const prevProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
+  const prevSharedRoot = process.env.PE_TOOLS_SHARED_ROOT;
+  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
+  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
+
+  const baseOwnership = resolveDesktopHostConfig();
+  const hostOwnership = {
+    ...baseOwnership,
+    rootPath: stateDir,
+    stateTree: () => stateTree(stateDir),
+  };
+  const scope = Scope.makeUnsafe();
+  const server = createServer();
+  let port = 0;
+  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+  const readRuntime: DesktopReadRuntime = {};
+  const dbPath = desktopPeDbPath(hostOwnership);
+  const sseQueue = await settle(Queue.unbounded<string>());
+  await settle(
+    Queue.offer(
+      sseQueue,
+      JSON.stringify({
+        incarnationId: DOC_FENCE.incarnationId,
+        seq: 0,
+        documents: [
+          {
+            openId: DOC_FENCE.openId,
+            key: DOC_KEY,
+            fence: DOC_FENCE,
+            title: "Hospital.rvt",
+            path: "/models/Hospital.rvt",
+            isActive: true,
+            isFamilyDocument: false,
+            changeRevision: 1,
+            projectHome: null,
+          },
+        ],
+      }),
+    ),
+  );
+
+  const sessionRef: RevitSessionRef = {
+    sessionId: SESSION_ID,
+    process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-page-do" },
+    year: 2026,
+    sdkSessionId: "sdk-page-do",
+    buildStamp: "page-do-test",
+    selector: { lane: "dev", serviceName: "page-do-test", sourceRoot: null, installedRoot: null },
+  };
+
+  const transportLayer = Layer.succeed(
+    RevitTransport,
+    RevitTransport.of({
+      roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
+        Stream.concat(Stream.never),
+      ),
+      events: () => Stream.fromQueue(sseQueue),
+      exchange: (_sessionId: string, request: WireRequest) => {
+        const body = request.body ? JSON.parse(request.body) : {};
+        const opKey = String(body.key ?? body.operationKey ?? "");
+        const requestId = String(body.requestId ?? randomUUID());
+        dispatchedOps.push(opKey);
+        if (opKey === "host.ops.catalog") {
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                hostContractVersion: HOST_CONTRACT_VERSION,
+                keys: ["host.ops.catalog", "scripting.execute", "revit.context.summary"],
+              },
+            }),
+          );
+        }
+        if (opKey === "scripting.execute") {
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              touched: { kind: "wrote", created: [], modified: [77], deleted: [] },
+              result: {
+                status: "Succeeded",
+                output: "browser-ok",
+                diagnostics: [],
+                revitVersion: "2026",
+                targetFramework: "net8.0-windows",
+                executionId: requestId,
+              },
+            }),
+          );
+        }
+        if (opKey === "revit.context.summary") {
+          return Effect.succeed(
+            jsonReply({
+              requestId,
+              key: opKey,
+              verdict: "ok",
+              result: {
+                documentTitle: "Hospital.rvt",
+                activeViewName: "Level 1",
+                isFamilyDocument: false,
+              },
+            }),
+          );
+        }
+        return Effect.succeed(jsonReply({ requestId, key: opKey, verdict: "ok", result: {} }));
+      },
+    }),
+  );
+
+  const coreLayer = desktopHostLayer(hostOwnership, {
+    readRuntime,
+    ports: {
+      authorityDb: { path: dbPath },
+      cacheDb: { path: join(stateDir, "cache.db") },
+      blobs: { rootDir: join(stateDir, "blobs") },
+      revitTransportLayer: transportLayer,
+      principalVerifier: { port: () => port },
+    },
+  });
+  const { routes, services } = makePeAppLayer(
+    {
+      config: hostOwnership,
+      coreLayer,
+      readRuntime,
+      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
+      lifecycle: { handle },
+      webRoot,
+    },
+    () => port,
+  );
+  const fullServices = services.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+  );
+  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+  const serviceLayer = Layer.succeedContext(serviceContext);
+  const httpEffect = await settle(
+    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+  );
+  const handler = await settle(
+    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+  );
+  server.on("request", (req, res) => {
+    const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    const entry: { method: string; path: string; status?: number } = {
+      method: req.method ?? "GET",
+      path,
+    };
+    wireRequests.push(entry);
+    res.on("finish", () => {
+      entry.status = res.statusCode;
+    });
+    handler(req, res);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  port = addr && typeof addr !== "string" ? addr.port : 0;
+
+  const claimed = await claimServiceHost(productRoot(baseOwnership), {
+    name: hostOwnership.serviceName,
+    port,
+    version: "0.0.0-test",
+    lane: hostOwnership.lane,
+    sourceRoot: hostOwnership.sourceRoot ?? undefined,
+    executablePath: process.execPath,
+    shutdown: hostProcessIdentity.shutdownPath,
+    health: hostProcessIdentity.healthPath,
+    policy: { evicts: [] },
+  });
+  if (!claimed.claimed) throw new Error("Failed to claim test service host");
+  Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
+
+  const fleet = Context.get(serviceContext, RevitFleet);
+  const journal = Context.get(serviceContext, ActionJournal);
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const roster = await settle(fleet.roster);
+    if (roster.documents.some((d) => d.act.key === DOC_KEY)) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const humanCtx = mintContext({ kind: "human", via: "local" });
+  try {
+    const pubId = randomUUID();
+    const pubRes = await rawHttp(`${baseUrl}/actions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_CONTEXT_HEADER]: reveal(humanCtx),
+      },
+      body: JSON.stringify({
+        id: pubId,
+        key: "page.publish",
+        target: { kind: "host" },
+        input: {
+          kind: "page",
+          slug: "page-do-witness",
+          title: "Page Do Witness",
+          html: PAGE_HTML,
+        },
+      }),
+    });
+    expect([200, 202], pubRes.text).toContain(pubRes.status);
+    const pubReceipt = await settle(journal.wait(pubId));
+    expect(pubReceipt.state).toBe("succeeded");
+
+    const browser = await openBrowser({ mode: "headless" });
+    try {
+      const page = await browser.page();
+      const errors: string[] = [];
+      page.subscribe(({ method, params }) => {
+        if (method === "Runtime.exceptionThrown") {
+          const event = params as {
+            exceptionDetails?: { text?: string; exception?: { description?: string } };
+          };
+          errors.push(
+            event.exceptionDetails?.exception?.description ??
+              event.exceptionDetails?.text ??
+              "exception",
+          );
+        }
+      });
+      await page.send("Runtime.enable");
+
+      const nav = await page.send("Page.navigate", { url: `${baseUrl}/` });
+      expect(nav.errorText).toBeUndefined();
+
+      type PageSnapshot = {
+        origin: string;
+        hasPe: boolean;
+        mutateState: string | null;
+        docQueryState: string | null;
+        hostQueryState: string | null;
+        deniedState: string | null;
+        events: Array<{
+          id: string | null;
+          detail: { state: string; receipt?: { result?: unknown } };
+        }>;
+      };
+
+      const askPage = async <T>(action: string, selector: string | null = null): Promise<T> =>
+        JSON.parse(
+          await page.evaluate(
+            async ({ a, s }: { a: string; s: string | null }) =>
+              JSON.stringify(
+                await (
+                  window as unknown as {
+                    __askPage: (action: string, selector: string | null) => Promise<unknown>;
+                  }
+                ).__askPage(a, s),
+              ),
+            { a: action, s: selector },
+          ),
+        ) as T;
+
+      // Wait for the sandboxed Page iframe to boot pe.js and resolve all <pe-do> buttons.
+      await expect
+        .poll(
+          async () => {
+            try {
+              const snap = await askPage<PageSnapshot & { errs?: string[] }>("snapshot");
+              return {
+                origin: snap.origin,
+                hasPe: snap.hasPe,
+                errs: snap.errs ?? [],
+                mutateState: snap.mutateState,
+                docQueryState: snap.docQueryState,
+                hostQueryState: snap.hostQueryState,
+                deniedState: snap.deniedState,
+                wire: wireRequests.filter((r) => r.path.includes("pe.js")).slice(-3),
+              };
+            } catch {
+              return { waiting: true, wire: wireRequests.slice(-8) };
+            }
+          },
+          { timeout: 6_000 },
+        )
+        .toEqual({
+          origin: "null",
+          hasPe: true,
+          errs: [],
+          mutateState: "ready",
+          docQueryState: "ready",
+          hostQueryState: "ready",
+          deniedState: "ready",
+          wire: [{ method: "GET", path: "/pages/pe.js", status: 200 }],
+        });
+
+      const countDoor = (suffix: "/act" | "/call") =>
+        wireRequests.filter(
+          (r) => r.method === "POST" && r.path === `/pages/page-do-witness${suffix}`,
+        ).length;
+
+      // 1. Click <pe-do id="do-mutate"> (op:scripting.execute): MUST send 1 page.act and 0 page.call!
+      wireRequests.length = 0;
+      await askPage("click", "#do-mutate");
+      await expect
+        .poll(
+          async () =>
+            (await askPage<PageSnapshot>("snapshot")).events.find((e) => e.id === "do-mutate")
+              ?.detail.state ?? null,
+          { timeout: 15_000 },
+        )
+        .toBe("succeeded");
+      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
+      expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
+
+      // 2. Click <pe-do id="do-doc-query"> (op:revit.context.summary): MUST send 1 page.act and 0 page.call!
+      wireRequests.length = 0;
+      await askPage("click", "#do-doc-query");
+      await expect
+        .poll(
+          async () => {
+            const found = (await askPage<PageSnapshot>("snapshot")).events.find(
+              (e) => e.id === "do-doc-query",
+            );
+            return found
+              ? { state: found.detail.state, result: found.detail.receipt?.result }
+              : null;
+          },
+          { timeout: 15_000 },
+        )
+        .toMatchObject({
+          state: "succeeded",
+          result: { documentTitle: "Hospital.rvt", activeViewName: "Level 1" },
+        });
+      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
+
+      // 3. Click <pe-do id="do-host-query"> (op:host.status): documentless op query via act (1 act, 0 call)!
+      wireRequests.length = 0;
+      await askPage("click", "#do-host-query");
+      await expect
+        .poll(
+          async () =>
+            (await askPage<PageSnapshot>("snapshot")).events.find((e) => e.id === "do-host-query")
+              ?.detail.state ?? null,
+          { timeout: 15_000 },
+        )
+        .toBe("succeeded");
+      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
+
+      // 4. Click <pe-do id="do-denied" key="op:aps.auth.status"> -> 1 page.act, 0 page.call, refused!
+      wireRequests.length = 0;
+      await askPage("click", "#do-denied");
+      await expect
+        .poll(
+          async () => {
+            const found = (await askPage<PageSnapshot>("snapshot")).events.find(
+              (e) => e.id === "do-denied",
+            );
+            return found
+              ? {
+                  state: found.detail.state,
+                  error: (found.detail as { error?: string | null }).error ?? null,
+                }
+              : null;
+          },
+          { timeout: 10_000 },
+        )
+        .toMatchObject({
+          state: "refused",
+          error: expect.stringMatching(
+            /aps\.auth\.status|cannot invoke|grant\.context-cannot-hold/i,
+          ),
+        });
+      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
+
+      // 4b. Also invoke `pe.do("op:aps.auth.status")` directly -> 1 page.act, 0 page.call, refused!
+      wireRequests.length = 0;
+      const deniedAct = await askPage<{
+        ok: boolean;
+        message?: string;
+        refusal?: { code?: string } | null;
+      }>("probeDeniedAct");
+      expect(deniedAct.ok).toBe(false);
+      expect(deniedAct.message).toMatch(
+        /aps\.auth\.status|cannot invoke|grant\.context-cannot-hold/i,
+      );
+      expect(countDoor("/act")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
+
+      // 5. Raw mutation via `pe.read("scripting.execute", ...)` -> refused 403 on read-only page.call door!
+      wireRequests.length = 0;
+      const deniedCall = await askPage<{
+        ok: boolean;
+        message?: string;
+        status?: number | null;
+      }>("probeDeniedCallMutation");
+      expect(deniedCall.ok).toBe(false);
+      expect(deniedCall.message).toMatch(/Read|grant\.context-cannot-hold|403/i);
+      expect(countDoor("/call")).toBe(1);
+      expect(countDoor("/act")).toBe(0);
+      expect(dispatchedOps.filter((k) => k === "scripting.execute")).toHaveLength(1);
+
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    retireContext(humanCtx);
+    await claimed.handle.release();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
+    if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
+    else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
+    if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+    closeSharedPeDb(dbPath);
+  }
+}, 60_000);
