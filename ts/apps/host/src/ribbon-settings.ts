@@ -2,7 +2,6 @@ import { dirname, resolve } from "node:path";
 import { Effect } from "effect";
 import {
   SETTING_TIERS,
-  documentKeySchema,
   pageKeySchema,
   parseContributionKey,
   type SettingTier,
@@ -12,7 +11,6 @@ import type { HostSessionScope, TsOnlyRequest } from "@pe/host-contracts/operati
 import type { RevitFleet } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
-import { matchRosterDocument, type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { contentHomes, contentRootsReady } from "./content-roots.ts";
 import { listPackages, productPodsRoots } from "./packages.ts";
 import { requirePackageEnabled } from "./package-lifecycle.ts";
@@ -23,6 +21,7 @@ import {
   scopedPageUrl,
   type PageDescriptor,
 } from "./page-libraries.ts";
+import { resolveSessionInRoster } from "./session-inventory.ts";
 
 class RibbonRefusal extends Error {}
 
@@ -103,27 +102,21 @@ async function readRibbonTier(
 
 export const readRibbon = Effect.fn("Toolbar.readRibbon")(function* (
   { picker }: TsOnlyRequest<"toolbar.ribbon.read">,
-  scope: HostSessionScope | undefined,
+  scope: HostSessionScope,
   fleet: Pick<RevitFleet["Service"], "roster">,
 ) {
-  const key = documentKeySchema.safeParse(scope?.documentKey).data;
-  const target: TargetDocumentRow | undefined = key
-    ? matchRosterDocument(
-        (yield* fleet.roster).documents.filter(
-          ({ sessionId }) => !scope?.bridgeSessionId || sessionId === scope.bridgeSessionId,
+  const target = scope.documentKey
+    ? (yield* resolveSessionInRoster(yield* fleet.roster, scope).pipe(
+        Effect.mapError(
+          () =>
+            new LocalOpError(
+              "toolbar.ribbon.read",
+              "The requested document opening is unavailable.",
+              409,
+            ),
         ),
-        key,
-        scope?.documentFence,
-      )
+      )).document
     : undefined;
-  if (scope?.documentKey && !target)
-    return yield* Effect.fail(
-      new LocalOpError(
-        "toolbar.ribbon.read",
-        "The requested document opening is unavailable.",
-        409,
-      ),
-    );
   const project = target && target.isFamilyDocument !== true ? target : undefined;
   const pointer = project?.projectHome ?? null;
   return yield* Effect.tryPromise({

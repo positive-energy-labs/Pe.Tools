@@ -97,7 +97,11 @@ import { capturePackage } from "./packages.ts";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
-import { HOST_RPC_DOCUMENT_FENCE_HEADER, resolveSessionInRoster } from "./session-inventory.ts";
+import {
+  HOST_RPC_DOCUMENT_FENCE_HEADER,
+  readSessionScope,
+  resolveSessionInRoster,
+} from "./session-inventory.ts";
 import {
   listPods,
   listRuns,
@@ -257,7 +261,7 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
 
 type LocalCall = {
   readonly request: unknown;
-  readonly target: ExecutionTarget | undefined;
+  readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly aps: ReturnType<typeof makeAutodeskSignIn>;
   readonly pointers: ThreadPointers | undefined;
@@ -267,23 +271,10 @@ type LocalCall = {
  * The homes a host-local call reads, resolving a targeted document's project home from `@pe/host-core`
  * `RevitFleet`'s roster (`FleetDocument.projectHome`).
  */
-const homesOf = ({ target }: LocalCall) =>
+const homesOf = ({ scope }: LocalCall) =>
   Effect.gen(function* () {
-    if (target?.kind !== "document") return {} as { readonly pointer?: string | null };
-    return yield* targetHomes(yield* RevitFleet, scopeOf(target));
+    return yield* targetHomes(yield* RevitFleet, scope);
   });
-
-function scopeOf(target: ExecutionTarget | undefined): HostSessionScope {
-  if (target?.kind === "document")
-    return {
-      documentKey: target.key,
-      bridgeSessionId: target.session,
-      ...("fence" in target ? { documentFence: target.fence } : {}),
-    };
-  if (target?.kind === "session") return { bridgeSessionId: target.session };
-  if (target?.kind === "sdk-session") return { session: target.selection };
-  return {};
-}
 
 const pointerOwner = (pointers: ThreadPointers | undefined) =>
   pointers
@@ -330,20 +321,20 @@ const localReadEntries = {
       };
     }),
   "bridge.sessions.list": () => sessionRows,
-  "bridge.sessions.summary": ({ target }: LocalCall) =>
+  "bridge.sessions.summary": ({ scope }: LocalCall) =>
     Effect.gen(function* () {
       const roster = yield* (yield* RevitFleet).roster;
       const sessionId =
-        !target && roster.sessions.length <= 1
+        Object.keys(scope).length === 0 && roster.sessions.length <= 1
           ? roster.sessions[0]?.sessionId
-          : (yield* resolveSessionInRoster(roster, scopeOf(target))).sessionId;
+          : (yield* resolveSessionInRoster(roster, scope)).sessionId;
       return yield* getBridgeSessionSummary(roster, sessionId);
     }),
-  "toolbar.ribbon.read": ({ request, target }: LocalCall) =>
+  "toolbar.ribbon.read": ({ request, scope }: LocalCall) =>
     Effect.gen(function* () {
       return yield* readRibbon(
         yield* decodeRequest("toolbar.ribbon.read", request),
-        scopeOf(target),
+        scope,
         yield* RevitFleet,
       );
     }),
@@ -506,12 +497,6 @@ const callHandler = (
       try: () => admitAnonymousCall(caller, key),
       catch: (error) => error,
     });
-    const entry = operationDeclaration(key) ?? {};
-    const named = yield* Effect.try({
-      try: () => headerTarget(req.headers, req.headers[HOST_RPC_DOCUMENT_FENCE_HEADER]),
-      catch: (error) => invalid(key, said(error)),
-    });
-
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
       if ((localOp.effects?.length ?? 0) > 0) {
@@ -561,16 +546,19 @@ const callHandler = (
           409,
           "Submit the original exact admission to /actions; raw mutation dispatch is retired",
         );
-      const value = yield* localReadEntries[key]({
-        request,
-        target: named,
-        identity,
-        aps,
-        pointers,
+      const scope = yield* Effect.try({
+        try: () => readSessionScope(req.headers),
+        catch: (error) => invalid(key, said(error)),
       });
+      const value = yield* localReadEntries[key]({ request, scope, identity, aps, pointers });
       return Response.jsonUnsafe(value ?? null);
     }
 
+    const entry = operationDeclaration(key) ?? {};
+    const named = yield* Effect.try({
+      try: () => headerTarget(req.headers, req.headers[HOST_RPC_DOCUMENT_FENCE_HEADER]),
+      catch: (error) => invalid(key, said(error)),
+    });
     if (entry.saved || entry.snapshot)
       return yield* refuse(
         "operation.unavailable",

@@ -44,6 +44,7 @@ import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
+  HOST_RPC_SDK_SESSION_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -890,9 +891,24 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           headers: { ...cliHeaders, ...targetHeaders },
           body: JSON.stringify({ key }),
         });
-      for (const headers of [undefined, { [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID }]) {
+      const exactSession = makeSessionRef();
+      const summaryScopes: Array<Record<string, string> | undefined> = [
+        undefined,
+        { [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID },
+        {
+          [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify({
+            session: exactSession.sdkSessionId,
+            processIncarnation: {
+              pid: exactSession.process.id,
+              startedAt: exactSession.process.startUtcUnixMs,
+            },
+          }),
+        },
+      ];
+      for (const headers of summaryScopes) {
         const summary = await call("bridge.sessions.summary", headers);
-        expect(summary.status).toBe(200);
+        expect.soft(summary.status, JSON.stringify(headers)).toBe(200);
+        if (!summary.ok) continue;
         expect(
           Schema.decodeUnknownSync(hostSessionSummaryDataSchema)(await summary.json()),
         ).toMatchObject({
@@ -902,6 +918,12 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           openDocumentCount: 2,
         });
       }
+      const conflictingSelectors = {
+        [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
+        [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify({ id: "different-sdk-session" }),
+      };
+      const conflictingSummary = await call("bridge.sessions.summary", conflictingSelectors);
+      expect.soft(conflictingSummary.status, "conflicting summary selectors").toBe(503);
 
       const ribbon = (keyEpoch: number) =>
         call("toolbar.ribbon.read", {
@@ -923,6 +945,11 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           message: expect.stringContaining("The requested document opening is unavailable."),
         },
       });
+      const conflictingRibbon = await call("toolbar.ribbon.read", {
+        ...conflictingSelectors,
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(DOC_KEY),
+      });
+      expect.soft(conflictingRibbon.status, "conflicting ribbon selectors").toBe(409);
 
       // 4a. Catalog Work routes (`parameter-links` & `data-tables`) are mounted and reachable!
       const plGet = await fetch(
