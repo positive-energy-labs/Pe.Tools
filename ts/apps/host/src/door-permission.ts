@@ -17,7 +17,7 @@ import {
 import { matchPeRoute } from "@pe/product-catalog/catalog";
 import { Effect } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { refusalHeaders } from "./gateway-catalog.ts";
+import { refusalJson } from "./http-problems.ts";
 import { normalizePePath } from "./pe-path.ts";
 
 export type DoorPermission = PeRoutePermission | "service" | "mcp";
@@ -141,19 +141,11 @@ export const doorPermissionMiddleware = HttpRouter.middleware(
       const identity = yield* RequestIdentity;
       const pathname = normalizePePath(req.originalUrl) ?? req.url.split("?")[0] ?? "/";
       const permission = requestPermission(pathname, req.method);
-      const refusal = yield* admitDoorPermission(identity, permission, req.method, pathname).pipe(
-        Effect.as(undefined),
-        Effect.catch((error) => Effect.succeed(error)),
+      const admission = yield* Effect.result(
+        admitDoorPermission(identity, permission, req.method, pathname),
       );
-      if (refusal) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            error: refusal.message,
-            refusal: { code: refusal.problem, detail: refusal.message },
-          },
-          { status: refusal.status, headers: refusalHeaders(refusal.problem) },
-        );
-      }
+      if (admission._tag === "Failure")
+        return HttpServerResponse.jsonUnsafe(...refusalJson("permission", admission.failure));
       return yield* handler;
     }),
   { global: true },

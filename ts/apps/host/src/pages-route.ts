@@ -1,10 +1,5 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import {
-  operationDeclaration,
-  peMountKind,
-  requireHostMount,
-  requirePeMount,
-} from "./command-registry.ts";
+import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
   acquireContentRoots,
@@ -82,7 +77,8 @@ import {
   PAGE_LOAD_QUERY,
   type PageLoad,
 } from "./page-identity.ts";
-import { pairedDevice, refusalHeaders } from "./gateway-catalog.ts";
+import { refusalHeaders } from "./http-problems.ts";
+import { pairedDevice } from "./gateway-catalog.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
   activePackages,
@@ -1769,11 +1765,7 @@ export const pagesRoute = (
       yield* router.add(files.method, files.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
-        const declared = requirePeMount(
-          route.method,
-          route.path,
-          peMountKind(route.method, route.path),
-        );
+        const declared = requirePeMount(route.method, route.path);
         yield* router.add(
           declared.method,
           declared.path,
