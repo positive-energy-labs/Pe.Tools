@@ -1,6 +1,7 @@
 import type { NavigationReceipt, RouteFacing } from "@pe/host-contracts/agent";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
 import {
+  ADMISSION_RESEND_HEADER,
   appRouteByKey,
   appRouteMount,
   bindWork,
@@ -26,6 +27,7 @@ import {
   workHandle,
   type Caller,
   type DocumentKey,
+  type ExecutionTarget,
   type JsonValue,
   type PlaceOpenIdentity,
   type ShellActResult,
@@ -76,6 +78,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import type { HomesServices } from "./home-apply.ts";
+import { resolvedTargetHeaders } from "./call-route.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
@@ -126,16 +129,7 @@ interface PeRoutesOptions {
   navigation: NavigationSources;
   turnElementNames: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
-  capabilityAct: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages"> & {
-    /** Posts a Revit command press under the pressing request's own identity (its `Writer`). */
-    postRevit(
-      id: string,
-      target: Parameters<CapabilityActPorts["postRevit"]>[1],
-      commandId: string,
-      identity: RequestIdentityValue,
-      parent?: string,
-    ): ReturnType<CapabilityActPorts["postRevit"]>;
-  };
+  capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon: (hash: string) => Buffer | null;
   contributionRead: (key: string, sha256?: string) => unknown;
@@ -510,57 +504,62 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "capabilities.act": async ({ body, caller, invocation }) => {
+    "capabilities.act": async ({ body, request, invocation }) => {
       const { capabilityAct } = options;
-      const outcome = await actCapability(body, caller, {
-        ...capabilityAct,
-        postRevit: (actionId, target, commandId) =>
-          capabilityAct.postRevit(
-            actionId,
-            target,
-            commandId,
-            invocation.identity,
-            invocation.identity.requestId,
-          ),
-        tool: (route) => {
-          const builtin = appRouteByKey(route);
-          return builtin
-            ? builtin.key === route && isDoToolRoute(builtin)
-              ? { address: builtin.path }
-              : undefined
-            : work.admittedRoutes().find((entry) => entry.key === route);
-        },
-        open: async ({ route, document, fields, identity }, sent, principal) => {
-          const builtin = appRouteByKey(route);
-          const path =
-            builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
-          if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-          if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
-            return actRefusal(
-              "capability.no-surface",
-              "This tool is unavailable in the Revit pane.",
+      let resolvedTarget: ExecutionTarget | undefined;
+      const outcome = await actCapability(
+        body,
+        invocation.identity,
+        {
+          ...capabilityAct,
+          tool: (route) => {
+            const builtin = appRouteByKey(route);
+            return builtin
+              ? builtin.key === route && isDoToolRoute(builtin)
+                ? { address: builtin.path }
+                : undefined
+              : work.admittedRoutes().find((entry) => entry.key === route);
+          },
+          open: async ({ route, document, fields, identity }, sent, principal) => {
+            const builtin = appRouteByKey(route);
+            const path =
+              builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
+            if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
+            if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
+              return actRefusal(
+                "capability.no-surface",
+                "This tool is unavailable in the Revit pane.",
+              );
+            const facing = routeFacingSchema.optional().parse(sent.input?.facing);
+            const result = await openPlace(
+              identity,
+              route,
+              document,
+              fields,
+              principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
+              principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
             );
-          const facing = routeFacingSchema.optional().parse(sent.input?.facing);
-          const result = await openPlace(
-            identity,
-            route,
-            document,
-            fields,
-            principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
-            principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
-          );
-          if (!result.ok)
-            return actRefusal(result.reason ?? "capability.open-failed", result.error);
-          return {
-            kind: "opened",
-            place: result.place,
-            revision: result.revision,
-            href: `${path}?place=${result.place.id}`,
-          };
+            if (!result.ok)
+              return actRefusal(result.reason ?? "capability.open-failed", result.error);
+            return {
+              kind: "opened",
+              place: result.place,
+              revision: result.revision,
+              href: `${path}?place=${result.place.id}`,
+            };
+          },
         },
-      });
-      return outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded"
-        ? json({ ...outcome, notDispatched: true }, 503)
+        {
+          sentAt: request.headers.get(ADMISSION_RESEND_HEADER) ?? undefined,
+          onResolvedTarget: (target) => {
+            resolvedTarget = target;
+          },
+        },
+      );
+      if (outcome.kind === "refused" && outcome.code === "pod.discovery.exceeded")
+        return json({ ...outcome, notDispatched: true }, 503);
+      return resolvedTarget
+        ? Response.json(outcome, { headers: resolvedTargetHeaders(resolvedTarget) })
         : json(outcome);
     },
 

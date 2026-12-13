@@ -9,6 +9,7 @@ import {
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import type { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { callHostDo, doTarget } from "./scripting.ts";
 import type { NativeReadOutput } from "@pe/host-contracts/agent/native-output-read";
 
 const captureViewInputSchema = z.object({
@@ -115,18 +116,34 @@ export function createCaptureViewTool(
       if (!input.documentKey)
         return { text: "A model view capture needs documentKey.", isError: true };
       const caller = await createHostRpcCaller(host, input.documentKey, input.session);
-      // A focus commits a temporary crop, so it is the SessionWrite twin; no focus is the read.
-      const result = await caller.callOperation(
-        input.focus ? "revit.context.view-image.focus" : "revit.context.view-image",
-        {
-          target: input.target,
-          focus: input.focus,
-          marginPercent: input.marginPercent,
-          pixelSize: input.pixelSize,
-        },
-      );
-      if (!result.ok) return { text: `capture_view failed: ${result.message}`, isError: true };
-      const data = result.response as RevitViewImageData;
+      const viewRequest = {
+        target: input.target,
+        focus: input.focus,
+        marginPercent: input.marginPercent,
+        pixelSize: input.pixelSize,
+      };
+      // A focus commits a temporary crop (SessionWrite -> Host Do); no focus is a plain read (/call).
+      let data: RevitViewImageData;
+      let headerCapture: { id: string; url: string } | undefined;
+      if (input.focus) {
+        try {
+          data = (await callHostDo(host.baseUrl, {
+            key: "op:revit.context.view-image.focus",
+            input: viewRequest,
+            target: doTarget({ documentKey: input.documentKey, bridgeSessionId: input.session }),
+          })) as RevitViewImageData;
+        } catch (error) {
+          return {
+            text: `capture_view failed: ${error instanceof Error ? error.message : String(error)}`,
+            isError: true,
+          };
+        }
+      } else {
+        const result = await caller.callOperation("revit.context.view-image", viewRequest);
+        if (!result.ok) return { text: `capture_view failed: ${result.message}`, isError: true };
+        data = result.response as RevitViewImageData;
+        headerCapture = result.capture;
+      }
       const exclusions = (data.notDrawn ?? [])
         .map((item) => `${item.elementId}: ${item.reasons.join(", ")}`)
         .join("; ");
@@ -137,7 +154,7 @@ export function createCaptureViewTool(
       if (data.refused)
         return { text: `capture_view refused: ${exclusions}.${restoreWarning}`, isError: true };
       // The read names its capture in headers; the focused command carries it on its result.
-      const capture = result.capture ?? data?.capture;
+      const capture = headerCapture ?? data?.capture;
       if (!capture)
         return { text: "capture_view: the host answered without keeping a capture", isError: true };
       const extras = [

@@ -414,25 +414,6 @@
     }
   };
 
-  /**
-   * An op asks the read door first: `/call` never dispatches a mutation, so a discovery 503 there is asked again.
-   * Only its typed "this is a mutation" refusal sends the one act. Other keys are acts and go straight to `act`.
-   */
-  const opAct = async (key, input, expectedDocument, canOpen) => {
-    if (key.includes(":") && !key.startsWith("op:"))
-      return act(key, input, expectedDocument, undefined, canOpen);
-    const r = await whenDiscovered(() =>
-      client.response("page.call", doorInput({ key, request: input, expectedDocument })),
-    );
-    if (r.ok) return { state: "succeeded", result: await json(r) };
-    const wire = await r.json().catch(() => null);
-    const answer = wire?.error?.details ?? wire;
-    // A document that resolves to no one open document stops here; it is not a mutation.
-    if (!(r.status === 409 && answer?.notDispatched && !answer.resolution))
-      return fail(r, answer ?? "");
-    return act(key, input, expectedDocument, undefined, canOpen);
-  };
-
   /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
     if (key.startsWith("script:"))
@@ -440,7 +421,7 @@
         ...input,
         expectedDocument: expectedDocument ?? input.expectedDocument,
       });
-    const row = await opAct(key, input, expectedDocument);
+    const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -1148,10 +1129,7 @@
               else if (row.needs !== "session")
                 throw Error("This Page has no open document to act on.");
             }
-            const receipt =
-              row.kind === "script"
-                ? await act(row.key, input, expectedDocument, mode, isCurrent)
-                : await opAct(row.key, input, expectedDocument, isCurrent);
+            const receipt = await act(row.key, input, expectedDocument, mode, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
             const why = run?.diagnostics

@@ -4,13 +4,16 @@ import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { peRoutes } from "@pe/product-catalog/catalog";
 import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
-import { scriptSourceBundleRevision } from "@pe/host-contracts/node/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import {
   sdkSessionSelectionSchema,
   type JsonValue,
   actionControls,
+  familyReads,
+  instancesReading,
+  machineAttachments,
+  scheduleReads,
   familiesRouteState,
   routeAddress,
   routeFacingSchema,
@@ -19,24 +22,19 @@ import {
   familyCatalogRequest,
   refusalSchema,
   workKey,
+  workKeySchema,
   readWorks,
   statelessReadResponse,
   workHandleSchema,
   workTimelineSchema,
   WORK_TIMELINE_READ,
   type ActionReceipt,
-  type DetachedAction,
-  actionReceiptSchema,
+  type FamilyReadKey,
+  type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
-import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
-import {
-  runCapability,
-  readCapabilityIntent,
-  requireDocumentKey,
-  resolveDocumentScope,
-  resolveOpenDocument,
-  type CapabilityIntent,
-} from "@pe/product-catalog/node/admission";
+import { controlAction, receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
+import { readFamilyCapture } from "@pe/product-catalog/client/family-reads";
+import { readScheduleCapture } from "@pe/product-catalog/client/schedule-reads";
 import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
 import z from "zod";
 import {
@@ -63,11 +61,7 @@ import {
   fileAddressSchema,
   workQuery,
 } from "@pe/host-contracts/agent";
-import {
-  HostRpcCaller,
-  type HostOperationCallResult,
-  type ResolvedTarget,
-} from "@pe/product-catalog/node/host-rpc-caller";
+import { HostRpcCaller, type ResolvedTarget } from "@pe/product-catalog/node/host-rpc-caller";
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { coerceJsonObject } from "../shared/coerce.ts";
 import { peSourceTree } from "./source-tree.ts";
@@ -120,17 +114,32 @@ function fileWorkKey(address: string, route: string) {
   return key;
 }
 
-async function routeWorkScope(
-  host: PeaToolHost,
+function requireDocumentKey(needs: string, key: string | undefined): void {
+  if (needs !== "nothing" && needs !== "session" && !documentKeySchema.safeParse(key).success)
+    throw Error("Target choose: missing. Pass documentKey from pe_find.");
+}
+
+function routeWorkScope(
   target: DocumentRequest,
-): Promise<{ query: string; target: ResolvedTarget }> {
-  const scope = await resolveOpenDocument(target.key, {
-    hostBaseUrl: host.baseUrl,
-    bridgeSessionId: target.session,
-  });
+  catalog?: CapabilityCatalog,
+): { query: string; target: ResolvedTarget } {
+  const matches = catalog
+    ? machineAttachments(catalog.machine).flatMap((attachment) =>
+        (attachment.documents ?? [])
+          .filter(
+            (doc) =>
+              doc.key === target.key && (!target.session || attachment.session === target.session),
+          )
+          .map(() => attachment.session),
+      )
+    : [];
+  if (matches.length > 1)
+    throw Error(
+      `Document key '${target.key}' is ambiguous: more than one open document reports it. Pass session from pe_find to choose one Revit session.`,
+    );
   return {
     query: new URLSearchParams({ target: target.key }).toString(),
-    target: { session: scope.session, documentKey: target.key },
+    target: { session: matches[0] ?? target.session ?? null, documentKey: target.key },
   };
 }
 
@@ -356,13 +365,7 @@ export const peDo = createTool({
         target: receiptTarget(receipt),
         result:
           receipt.key === "scripting.execute" && receipt.state === "succeeded"
-            ? scriptResultForModel({
-                ok: true,
-                key: receipt.key,
-                elapsedMs: 0,
-                response: receipt.result,
-                action: receipt,
-              })
+            ? scriptResultForModel(receipt)
             : receiptForModel(receipt),
       };
     } catch (error) {
@@ -407,78 +410,90 @@ async function executeTool(
       target: { kind: "document", key: input.documentKey, session: input.session },
     };
   const contribution = parseContributionKey(input.key);
-  const requestId = input.actionId ?? requestIdentity(context);
   if (input.key.startsWith("op:")) {
-    let target: ResolvedTarget = { session: null };
-    let door: CapabilityIntent["door"] | undefined;
     try {
       const key = input.key.slice(3);
       if (key === "family.temporary.acquire")
         throw Error("family.temporary.acquire has no turn-owned release on the harness lane.");
-      let intent: CapabilityIntent | undefined;
-      {
-        const catalog = await readCatalog(host.baseUrl, transportScope(input.target));
-        if ("isError" in catalog) return catalog;
-        const row = catalog.capabilities.find((row) => row.key === input.key);
-        if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
-        const refused = gate(row);
-        if (refused) throw Error(refused);
-        intent = await readCapabilityIntent(
-          key,
-          { hostBaseUrl: host.baseUrl, ...transportScope(input.target) },
-          { needs: row.needs, mutates: row.mutates },
-        );
+      const scope = transportScope(input.target);
+      const catalog = await readCatalog(host.baseUrl, scope);
+      if ("isError" in catalog) return catalog;
+      const row = catalog.capabilities.find((candidate) => candidate.key === input.key);
+      if (!row) throw Error(`Unknown capability '${input.key}'. Find keys with pe_find.`);
+      const refused = gate(row);
+      if (refused) throw Error(refused);
+      const payload = (coerceJsonObject(input.input) ?? {}) as Record<string, unknown>;
+      if (key === "action.read") {
+        const receipt = await controlAction("action.read", payload, host.baseUrl);
+        return {
+          ok: true,
+          key: input.key,
+          kind: "op",
+          target: receiptTarget(receipt),
+          result: receiptForModel(receipt),
+        };
       }
-      const result = await runCapability(
-        key,
-        (coerceJsonObject(input.input) ?? {}) as Record<string, unknown>,
-        {
+      const readScope = readOperationScope(row.needs, input.target);
+      const docKey = documentKeySchema.safeParse(readScope.documentKey).data;
+      const defaultTarget: ResolvedTarget = {
+        session: readScope.bridgeSessionId ?? null,
+        ...(docKey ? { documentKey: docKey } : {}),
+      };
+      let result: unknown;
+      let target: ResolvedTarget = defaultTarget;
+      let elapsedMs: number | undefined;
+      let ok = true;
+      if (Object.hasOwn(familyReads, key)) {
+        const { scope: rawScope, ...value } = payload;
+        result = await readFamilyCapture(
+          key as FamilyReadKey,
+          value,
+          workKeySchema.parse(rawScope),
+          docKey,
+          host.baseUrl,
+          readScope.bridgeSessionId,
+        );
+      } else if (Object.hasOwn(scheduleReads, key)) {
+        result = await readScheduleCapture(
+          key as ScheduleReadKey,
+          payload,
+          docKey,
+          host.baseUrl,
+          readScope.bridgeSessionId,
+        );
+      } else if (key === "instances.read") {
+        const query = new URLSearchParams(
+          Object.entries(instancesReading.input.parse(payload))
+            .filter(([, value]) => value !== undefined)
+            .map(([k, value]) => [
+              k,
+              typeof value === "object" ? JSON.stringify(value) : String(value),
+            ]),
+        );
+        const response = await fetch(`${host.baseUrl}/instances/readings?${query}`, {
+          signal: AbortSignal.timeout(input.timeoutSeconds * 1000),
+        });
+        if (!response.ok) throw Error(await response.text());
+        target = unresolvedTarget();
+        result = await response.json();
+      } else {
+        const call = await new HostRpcCaller({
           hostBaseUrl: host.baseUrl,
-          actionId: requestId,
-          receipt: true,
+          ...readScope,
           timeoutMs: input.timeoutSeconds * 1000,
-          ...transportScope(input.target),
-          resolveTarget: async ({ needs, door: selectedDoor }) => {
-            door = selectedDoor;
-            const selected = await operationTarget(host, needs, input.target);
-            target = { session: selected.bridgeSessionId ?? null };
-            return selected;
-          },
-        },
-        intent,
-      );
-      const action = actionReceiptSchema.safeParse(result).data;
-      const call = door === "call" ? (result as HostOperationCallResult) : undefined;
+        }).callOperation(key, Object.keys(payload).length ? payload : undefined);
+        ok = call.ok;
+        target = call.resolvedTarget ?? defaultTarget;
+        result = call.ok ? call.response : call;
+        elapsedMs = call.elapsedMs;
+      }
       return {
-        ok:
-          Object.hasOwn(actionControls, key) ||
-          (action ? action.state === "succeeded" : (call?.ok ?? true)),
+        ok,
         key: input.key,
         kind: "op",
-        target: action ? receiptTarget(action) : (call?.resolvedTarget ?? target),
-        result:
-          key === "scripting.execute"
-            ? scriptResultForModel(
-                action?.state === "succeeded"
-                  ? { ok: true, key, elapsedMs: 0, response: action.result, action }
-                  : {
-                      ok: false,
-                      key,
-                      elapsedMs: 0,
-                      message: action ? `${action.id}: ${action.state}` : "Outcome pending",
-                      problem: result,
-                      action: action ?? (result as DetachedAction),
-                      nextSteps: ["Read/recover the original receipt."],
-                    },
-              )
-            : call
-              ? call.ok
-                ? call.response
-                : call
-              : action
-                ? receiptForModel(result)
-                : result,
-        ...(call ? { elapsedMs: call.elapsedMs } : {}),
+        target,
+        result,
+        ...(elapsedMs !== undefined ? { elapsedMs } : {}),
       };
     } catch (error) {
       const refusal = refusalSchema.safeParse((error as { refusal?: unknown })?.refusal).data;
@@ -537,12 +552,6 @@ async function executeTool(
     return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
-  // TODO: docs/features/routes/LEDGER.md#s7-eaaaf0f792 a temporary document needs an owner that releases it when the harness turn ends.
-  if (row.key === "op:family.temporary.acquire")
-    return refuse(
-      row.key,
-      "family.temporary.acquire has no turn-owned release on the harness lane.",
-    );
   if (
     input.target !== undefined &&
     row.kind !== "op" &&
@@ -622,7 +631,6 @@ async function dispatch(
   }
   switch (row.kind) {
     case "op":
-      throw Error("Operation capabilities use the shared invocation adapter");
     case "tool":
     case "revit":
       throw Error(`This Pea door does not handle ${row.key}.`);
@@ -808,7 +816,7 @@ async function dispatch(
       const scope = file
         ? { query: new URLSearchParams(workQuery(file)).toString(), target: unresolvedTarget() }
         : document
-          ? await routeWorkScope(host, document)
+          ? routeWorkScope(document, catalog)
           : { query: "", target: unresolvedTarget() };
       if (parsed.member === undefined) {
         const result = peaWorkValue(
@@ -834,7 +842,7 @@ async function dispatch(
             (candidate) => candidate.key === "op:revit.catalog.loaded-families",
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
-          const target = await operationTarget(host, catalogRow.needs, input.target);
+          const target = readOperationScope(catalogRow.needs, input.target);
           const catalogResult = await new HostRpcCaller({
             hostBaseUrl: host.baseUrl,
             ...target,
@@ -906,30 +914,17 @@ function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
 
 async function contributionRead(host: PeaToolHost, row: Capability) {
   if (!row.package) throw Error("Contribution has no admitted source");
-  // Named runs follow edits even while the inventory row is cached. Explicit HTTP pins
-  // and sealed Work keep their revision; a named run validates the current whole bundle.
-  const script = row.kind === "script";
-  const query = new URLSearchParams({
-    key: row.key,
-    ...(!script ? { sha256: row.package.sha256 } : {}),
-  });
   const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
-    query: Object.fromEntries(query),
+    query: { key: row.key, sha256: row.package.sha256 },
   });
   const answer = (await response.json()) as {
     content: string;
     bytesBase64: string;
     sha256: string;
-    folder?: string;
-    sourceBundle?: { files: { path: string; bytesBase64: string }[] };
     error?: string;
   };
-  const revision = script
-    ? answer.sourceBundle && scriptSourceBundleRevision(answer.sourceBundle)
-    : row.package.sha256;
-  if (!response.ok || !revision || answer.sha256 !== revision)
+  if (!response.ok || answer.sha256 !== row.package.sha256)
     throw Error(answer.error ?? "Admitted contribution revision unavailable");
-  if (script) row.package = { ...row.package, sha256: revision };
   return answer;
 }
 
@@ -948,18 +943,18 @@ function transportScope(target: RunInput["target"]): HostSessionScope {
  * A succeeded script returns its output once: the durable action repeats it with the captured source
  * bundle, so the model gets a pointer to the complete receipt instead. Failures pass through whole.
  */
-function scriptResultForModel(result: HostOperationCallResult): unknown {
-  if (!result.ok || result.action?.state !== "succeeded") return result;
-  const { action, ...call } = result;
-  const response = call.response as
+function scriptResultForModel(action: Extract<ActionReceipt, { state: "succeeded" }>): unknown {
+  const response = action.result as
     | { status?: string; diagnostics?: { stage?: string; severity?: string }[] }
     | undefined;
   const diagnostics = response?.diagnostics;
   return {
-    ...call,
-    ...(response?.status === "Succeeded" && diagnostics
-      ? {
-          response: {
+    ok: true,
+    key: action.key,
+    elapsedMs: 0,
+    response:
+      response?.status === "Succeeded" && diagnostics
+        ? {
             ...response,
             // Successful reference resolution is noise; the receipt keeps every diagnostic.
             diagnostics: diagnostics.filter(
@@ -970,19 +965,14 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
               counts[stage] = (counts[stage] ?? 0) + 1;
               return counts;
             }, {}),
-          },
-        }
-      : {}),
+          }
+        : action.result,
     action: { id: action.id, state: action.state },
     fullReceipt: { key: "op:action.read", input: { id: action.id } },
   };
 }
 
-async function operationTarget(
-  host: PeaToolHost,
-  needs: string,
-  override: RunInput["target"],
-): Promise<HostSessionScope> {
+function readOperationScope(needs: string, override: RunInput["target"]): HostSessionScope {
   if (needs === "nothing") {
     if (override !== undefined) throw Error("This capability needs no Revit target.");
     return {};
@@ -993,18 +983,14 @@ async function operationTarget(
   }
   const document = documentTarget(override);
   if (!document) throw Error("Target choose: missing. Pass documentKey from pe_find.");
-  return resolveDocumentScope(
-    document.key,
-    { hostBaseUrl: host.baseUrl, bridgeSessionId: document.session },
-    capabilityNeedsSchema.parse(needs),
-  );
+  return { documentKey: document.key, bridgeSessionId: document.session };
 }
 
 /** An authored patch uses the revision observed by its caller. */
 async function routeWrite(
   host: PeaToolHost,
   route: string,
-  scope: Awaited<ReturnType<typeof routeWorkScope>>,
+  scope: ReturnType<typeof routeWorkScope>,
   expectedRevision: number,
   body: Record<string, unknown>,
 ): Promise<Outcome> {

@@ -1,8 +1,16 @@
 import { readFile } from "node:fs/promises";
 import z from "zod";
-import type { HostOpResponse } from "@pe/host-contracts/operation-types";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { runCapability, type AdmissionContext } from "@pe/product-catalog/node/admission";
+import {
+  ADMISSION_RESEND_HEADER,
+  capabilityActOutcomeSchema,
+  capabilityActRequestSchema,
+} from "@pe/host-contracts/agent";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
+import type { HostOpResponse, HostSessionScope } from "@pe/host-contracts/operation-types";
+import { readPeError } from "@pe/host-contracts/pe-api";
+import { ActionResultError, actionResult } from "@pe/product-catalog/client/actions";
+import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { contextFetch as fetch } from "@pe/runtime/context";
 
 // Defaults live in the C# request DTO (ExecuteRevitScriptRequest) — this layer passes values
 // through untouched so there is exactly one source of truth for scripting semantics.
@@ -58,24 +66,107 @@ const opCancelInputSchema = z.object({
 export type ScriptRuntimeContext = HostSessionScope & {
   hostBaseUrl: string;
   workspaceKey: string;
+  actionId?: string;
   timeoutSeconds?: number;
+  timeoutMs?: number;
 };
 
 export type ScriptExecuteInput = z.input<typeof scriptExecuteInputSchema>;
 export type ScriptBootstrapInput = z.input<typeof scriptBootstrapInputSchema>;
 export type OpCancelInput = z.input<typeof opCancelInputSchema>;
 
-export class ScriptingTools {
-  constructor(
-    private readonly context: AdmissionContext & Pick<ScriptRuntimeContext, "workspaceKey">,
-  ) {}
+/** Send one Host Do (`capabilities.act`) request with original-ID resend on transport loss. */
+export async function callHostDo(
+  hostBaseUrl: string,
+  body: Omit<z.input<typeof capabilityActRequestSchema>, "input"> & {
+    input?: Record<string, unknown>;
+  },
+  timeoutMs = 30_000,
+): Promise<unknown> {
+  const parsed = capabilityActRequestSchema.parse({
+    ...body,
+    ...(body.input !== undefined && { input: JSON.parse(JSON.stringify(body.input)) }),
+  });
+  const deadline = Date.now() + timeoutMs;
+  const sentAt = new Date().toISOString();
+  const key = parsed.key.slice(3);
+  for (let resent = false; ; resent = true) {
+    let response: Response;
+    try {
+      response = await createPeClient(hostBaseUrl, fetch).response(
+        "capabilities.act",
+        { body: parsed },
+        {
+          signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+          ...(resent && { headers: { [ADMISSION_RESEND_HEADER]: sentAt } }),
+        },
+      );
+    } catch (error) {
+      if (Date.now() < deadline && parsed.id) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      if (parsed.id)
+        throw new ActionResultError({
+          state: "detached",
+          id: parsed.id,
+          key,
+          acceptance: "unknown",
+        });
+      throw error;
+    }
+    if (!response.ok) {
+      const failure = await readPeError(response);
+      const refusal = (failure.details as { refusal?: unknown } | undefined)?.refusal;
+      throw Object.assign(Error(failure.message), refusal ? { refusal } : {});
+    }
+    const outcome = capabilityActOutcomeSchema.parse(await response.json());
+    if (outcome.kind === "refused") {
+      if (outcome.code === "capability.pending" && outcome.actionId)
+        throw new ActionResultError({
+          state: "detached",
+          id: outcome.actionId,
+          key,
+          acceptance: "admitted",
+        });
+      throw Object.assign(Error(outcome.reason), { refusal: outcome });
+    }
+    if (outcome.kind !== "executed") throw Error(`Unexpected Do outcome '${outcome.kind}'.`);
+    return outcome.result.kind === "immediate"
+      ? outcome.result.data
+      : actionResult(outcome.result.receipt);
+  }
+}
 
-  /** The process context crosses the host gate even for ReadOnly execution; this is no confinement boundary. */
-  private run<K extends keyof ScriptingResponses>(
+/** Convert a flat session/document scope into a typed Host Do target. */
+export const doTarget = (scope: HostSessionScope) =>
+  scope.documentKey
+    ? {
+        kind: "document" as const,
+        key: scope.documentKey,
+        ...(scope.bridgeSessionId && { session: scope.bridgeSessionId }),
+        ...(scope.documentFence && { fence: scope.documentFence }),
+      }
+    : scope.bridgeSessionId
+      ? { kind: "session" as const, session: scope.bridgeSessionId }
+      : scope.session && ("id" in scope.session || "pid" in scope.session)
+        ? { kind: "sdk-session" as const, selection: scope.session }
+        : undefined;
+
+export class ScriptingTools {
+  constructor(private readonly context: ScriptRuntimeContext) {}
+
+  private act<K extends Exclude<keyof ScriptingResponses, "pod.list">>(
     key: K,
     input: Record<string, unknown> = {},
   ): Promise<ScriptingResponses[K]> {
-    return runCapability(key, input, this.context) as Promise<ScriptingResponses[K]>;
+    const id = this.context.actionId ?? (key === "op.cancel" ? undefined : crypto.randomUUID());
+    const target = doTarget(this.context);
+    return callHostDo(
+      this.context.hostBaseUrl,
+      { key: `op:${key}`, input, ...(id && { id }), ...(target && { target }) },
+      this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds),
+    ) as Promise<ScriptingResponses[K]>;
   }
 
   execute(input: ScriptExecuteInput) {
@@ -86,7 +177,7 @@ export class ScriptingTools {
 
     // Omit nullish optional keys: the admission input is compared byte for byte against the
     // original intent, and an explicit `undefined` is not the same request as an absent key.
-    return this.run("scripting.execute", {
+    return this.act("scripting.execute", {
       ...(input.scriptContent != null ? { scriptContent: input.scriptContent } : {}),
       ...(input.sourcePath != null ? { sourcePath: input.sourcePath } : {}),
       workspaceKey: input.workspaceKey ?? this.context.workspaceKey,
@@ -97,27 +188,30 @@ export class ScriptingTools {
   }
 
   cancel(input: OpCancelInput) {
-    return this.run("op.cancel", { requestId: input.requestId });
+    return this.act("op.cancel", { requestId: input.requestId });
   }
 
   bootstrap(input: ScriptBootstrapInput) {
-    return this.run("scripting.workspace.bootstrap", {
+    return this.act("scripting.workspace.bootstrap", {
       workspaceKey: input.workspaceKey ?? this.context.workspaceKey,
     });
   }
 
   listPods() {
-    return this.run("pod.list");
+    return new HostRpcCaller({
+      hostBaseUrl: this.context.hostBaseUrl,
+      bridgeSessionId: this.context.bridgeSessionId,
+      documentKey: this.context.documentKey,
+      documentFence: this.context.documentFence,
+      session: this.context.session,
+      timeoutMs: this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds),
+    }).call("pod.list");
   }
 
   static fromContext(context: ScriptRuntimeContext): ScriptingTools {
     return new ScriptingTools({
-      hostBaseUrl: context.hostBaseUrl,
-      bridgeSessionId: context.bridgeSessionId,
-      documentKey: context.documentKey,
-      documentFence: context.documentFence,
-      timeoutMs: scriptClientTimeoutMs(context.timeoutSeconds),
-      workspaceKey: context.workspaceKey,
+      ...context,
+      timeoutMs: context.timeoutMs ?? scriptClientTimeoutMs(context.timeoutSeconds),
     });
   }
 }

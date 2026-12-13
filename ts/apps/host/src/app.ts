@@ -19,6 +19,7 @@ import {
   identify,
   makeSharedInProcDoor,
   PrincipalVerifier,
+  Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
@@ -745,7 +746,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 
-      const callRoutes = yield* makeCallRoute({
+      const { routes: callRoutes, owners: callOwners } = yield* makeCallRoute({
         origin: baseUrl,
         readRuntime,
         workspace,
@@ -753,6 +754,16 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         families: revit ? yield* FamiliesReader : undefined,
       });
       const sdkReadings = yield* makeSdkReadings(currentMachine);
+      const instancesRead = revit
+        ? sdkReadings
+        : () =>
+            Effect.fail(
+              new Refused({
+                problem: "revit.unavailable",
+                status: 503,
+                message: "Revit instance readings are unavailable on this host.",
+              }),
+            );
       const revitRoutes = revit
         ? Layer.mergeAll(
             settingsSchemaRoute,
@@ -795,7 +806,13 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         adminWindowRoute(inProcProxy),
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(sdkReadings({ kind: "sdk", read: "recents" }), hostWork, readRuntime),
+        peRoutesLayer(
+          sdkReadings({ kind: "sdk", read: "recents" }),
+          hostWork,
+          readRuntime,
+          callOwners,
+          instancesRead,
+        ),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl

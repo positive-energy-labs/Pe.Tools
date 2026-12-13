@@ -1,4 +1,5 @@
 import { reveal } from "@pe/host-contracts/credential-read";
+import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
@@ -1141,11 +1142,7 @@ export function createPagesHandler(
           !decl ||
           !axes ||
           (axes.effect !== "Read" && axes.effect !== "TransactRead") ||
-          bare === "host.shell.open" ||
-          bare.startsWith("aps.auth.") ||
-          bare.startsWith("pointers.") ||
-          bare.startsWith("settings.tiers.") ||
-          bare.startsWith("pod.member.")
+          isPageDeniedOperation(bare)
         ) {
           return refused({
             code: "grant.context-cannot-hold",
@@ -1213,6 +1210,29 @@ export function createPagesHandler(
       const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
       const kind = doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
+      if (kind === "op" && isPageDeniedOperation(doKey.slice(3)))
+        return refused({
+          code: "grant.context-cannot-hold",
+          door: at,
+          reason: `Refused at ${at}: a Page cannot invoke '${doKey.slice(3)}'.`,
+        });
+      // Documentless Host operations (`needs === "nothing"`) run on `{ kind: "host" }` without
+      // requiring a document fence or ever grabbing the focused Revit model.
+      const hostScoped =
+        kind === "op" && !expected && resolveOperationIntent(doKey.slice(3))?.needs === "nothing";
+      if (hostScoped) {
+        const sent = capabilityActRequestSchema.safeParse({
+          key: doKey,
+          input,
+          surface,
+          target: { kind: "host" },
+          mode,
+          id,
+          opening,
+        });
+        if (!sent.success) return problem(400, "Invalid Do request");
+        return await cross(request.signal, page, capabilityActPath, {}, sent.data, identity);
+      }
       const sessions = await sessionsFor(caller);
       const exact = resolvePageTarget(key, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolvePageTarget(key, sessions);

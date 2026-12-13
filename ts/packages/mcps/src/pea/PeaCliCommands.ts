@@ -1,6 +1,5 @@
 import { contextFetch } from "@pe/runtime/context";
 import { isPeRouteId, createPeClient } from "@pe/product-catalog/catalog";
-import { resolveDocumentScope, type AdmissionContext } from "@pe/product-catalog/node/admission";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
@@ -19,6 +18,7 @@ import type { PodList } from "@pe/host-contracts/operation-types";
 import { readCatalog } from "./capability-tools.ts";
 import {
   ScriptingTools,
+  doTarget,
   parseCliPermissionMode,
   resolveCliScriptContent,
   scriptClientTimeoutMs,
@@ -243,13 +243,11 @@ export class PeaCliCommands {
         const key = firstNonBlank(ctx.values.key);
         if (!key) throw new Error("Provide --key <operation.key>.");
         const request = parseOptionalJson(ctx.values.request, ctx.values.requestFile);
-        const context: AdmissionContext = {
-          ...this.documentScope(ctx.values),
-          actionId: asOptionalString(ctx.values.actionId),
-        };
+        const scope = this.documentScope(ctx.values);
+        const actionId = asOptionalString(ctx.values.actionId);
         const routeId = key.replace(/^http:/, "");
         if (isPeRouteId(routeId) || key.startsWith("http:")) {
-          const result = await createPeClient(context.hostBaseUrl, contextFetch).invoke(
+          const result = await createPeClient(scope.hostBaseUrl, contextFetch).invoke(
             routeId,
             request,
           );
@@ -259,25 +257,21 @@ export class PeaCliCommands {
           return;
         }
         const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
-        const client = createPeClient(context.hostBaseUrl, contextFetch);
+        const client = createPeClient(scope.hostBaseUrl, contextFetch);
         const body = capabilityActRequestSchema.parse({
           key: doKey,
           input: request,
           mode: ctx.values.mode,
-          id: context.actionId,
+          id: actionId,
           ...(capabilityOpensPlace(doKey) && {
             opening: {
-              requestId: context.actionId ?? crypto.randomUUID(),
+              requestId: actionId ?? crypto.randomUUID(),
               ...(await client
                 .call("places.get", {})
                 .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
             },
           }),
-          target: context.documentKey
-            ? { kind: "document", key: context.documentKey, session: context.bridgeSessionId }
-            : context.bridgeSessionId
-              ? { kind: "session", session: context.bridgeSessionId }
-              : undefined,
+          target: doTarget(scope),
         });
         const result = await client.call("capabilities.act", { body });
         console.log(JSON.stringify(result, null, 2));
@@ -450,19 +444,14 @@ export class PeaCliCommands {
   }
 
   /**
-   * The CLI's one document address is the key (ADR 0060). Reads send it alone; an act resolves it
-   * to the exact session, open id and fence at submit time, so a caller never types a lifetime.
+   * The CLI's one document address is the key (ADR 0060). Host Do resolves it to the exact
+   * session, open id and fence at submit time, so retries recover before current target lookup.
    */
-  private documentScope(values: Record<string, unknown>): AdmissionContext {
-    const hostBaseUrl = this.resolveHostBaseUrl(values.host);
-    const bridgeSessionId = asOptionalString(values.bridgeSessionId);
-    const documentKey = firstNonBlank(values.documentKey);
-    if (!documentKey) return { hostBaseUrl, bridgeSessionId };
+  private documentScope(values: Record<string, unknown>) {
     return {
-      hostBaseUrl,
-      documentKey,
-      bridgeSessionId,
-      resolveTarget: () => resolveDocumentScope(documentKey, { hostBaseUrl, bridgeSessionId }),
+      hostBaseUrl: this.resolveHostBaseUrl(values.host),
+      bridgeSessionId: asOptionalString(values.bridgeSessionId),
+      documentKey: firstNonBlank(values.documentKey),
     };
   }
 

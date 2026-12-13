@@ -10,6 +10,9 @@
     "./client/actions": "./src/client/action-client.ts",
     "./client/automatic-updates": "./src/client/rpc-client.ts",
     "./client/cli-values": "./src/client/cli-values.ts",
+    "./client/family-reads": "./src/client/family-read-client.ts",
+    "./client/schedule-reads": "./src/client/schedule-client.ts",
+    "./client/script-intent": "./src/client/script-intent.ts",
     "./contracts": "./src/product-contracts.generated.ts",
     "./guides": "./src/guides.generated.ts",
     "./node/capabilities": "./src/node/capabilities.ts",
@@ -29,7 +32,6 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "effect": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
