@@ -60,11 +60,13 @@ public static class Scene {
                     throw new ArgumentException($"Element {id} lies outside the region; a scene's focus elements must lie inside it.");
         // Plan a conservative bounding-box reach before any focus capture (including mesh fallbacks).
         var plannedMembers = new List<(long Id, Aabb Box, XYZ[] Corners)>();
-        foreach (var id in ids) {
-            if (document.GetElement(id.ToElementId()) is not { } element || world.Partitions[0].SceneBounds(element) is not { } box) continue;
-            var run = ReadRun(element, Transform.Identity);
-            if (run is not null) box = Oriented.Bounds(run);
-            plannedMembers.Add((id, box, run is null ? Corners(box.Expand(request.ContextPaddingFt)) : Corners(run, request.ContextPaddingFt)));
+        using (var identity = Transform.Identity) {
+            foreach (var id in ids) {
+                if (document.GetElement(id.ToElementId()) is not { } element || world.Partitions[0].SceneBounds(element) is not { } box) continue;
+                var run = ReadRun(element, identity);
+                if (run is not null) box = Oriented.Bounds(run);
+                plannedMembers.Add((id, box, run is null ? Corners(box.Expand(request.ContextPaddingFt)) : Corners(run, request.ContextPaddingFt)));
+            }
         }
         var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, Union);
         var plannedReach = Reach(plannedMembers, request.ContextPaddingFt, out var plannedDetached);
@@ -111,10 +113,10 @@ public static class Scene {
             LinkedGeometryStore.Geometry captured;
             try {
                 // A straddling element takes the native crop so its outside solids spend no scene budget.
-                // The pack accepts only whole, uncropped link-frame records.
+                // Eligible whole elements (links and clean saved host elements) share the geometry store.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
-                if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
-                    captured = partition.ReadScene(element, budget)!;
+                if (whole && partition.ReadScene(element, budget, oriented.Meshes) is { } cached) {
+                    captured = cached;
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
@@ -301,7 +303,8 @@ public static class Scene {
                     var partition = plan.Source;
                     budget.Check();
                     var read = Timed("reach", () => partition.Load(plan,
-                        context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes));
+                        absorbRunInsulation: context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes,
+                        excludeDemolished: true));
                     reads[partition] = (read, 0, 0);
                     broad += read.Counted;
                     foreach (var element in read.Kept) {
@@ -368,7 +371,7 @@ public static class Scene {
             world.AcquisitionRequested = !overview;
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,
-                triangles, elements, ids.ToList(), omitted, evidence.Sources.Select(source => {
+                triangles, elements, ids.OrderBy(id => id).ToList(), omitted, evidence.Sources.Select(source => {
                     var p = world.Partitions.SingleOrDefault(p => p.Placement == source.Placement);
                     var unread = world.Unread.FirstOrDefault(u => u.UniqueId == source.Placement.LinkUniqueId);
                     return new SceneSource(source.Placement, source.DocumentKey ?? "", p is not null ? p.LinkInstanceId : unread.LinkInstanceId,
@@ -385,7 +388,7 @@ public static class Scene {
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
             foreach (var partition in world.Partitions) partition.CloseScene();
-            oriented.Meshes.Entries.Clear();
+            oriented.Meshes.Clear();
         }
     }
 
@@ -441,9 +444,10 @@ public static class Scene {
     ///     host's value equals the insulation's own Thickness on 4,294 Chadds duct and 3,267/3,267 pipe insulations
     ///     with a readable parameter (probe-o, clone copy, 2026-10-28). Four duct hosts have no parameter. Null when none.
     /// </summary>
-    public static double? InsulationThicknessFt(Element host) =>
-        host.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS) is { HasValue: true } p
-        && p.AsDouble() is var t and > 0 ? t : null;
+    public static double? InsulationThicknessFt(Element host) {
+        using var p = host.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS);
+        return p is { HasValue: true } && p.AsDouble() is var t and > 0 ? t : null;
+    }
 
     internal static SceneRun? ReadRun(Element element, Transform transform) => Oriented.Run(element, transform);
 

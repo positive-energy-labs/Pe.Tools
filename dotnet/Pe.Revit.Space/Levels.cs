@@ -11,8 +11,7 @@ public static class Levels {
         SceneLevelScope? Scope);
 
     public static SceneLevels Read(Document host, System.Threading.CancellationToken cancellationToken = default) {
-        using var process = Process.GetCurrentProcess();
-        var startBytes = process.PrivateMemorySize64;
+        var startBytes = SceneBudget.SamplePrivateBytes();
         var clock = Stopwatch.StartNew();
         var sources = new List<SceneLevelSource>();
         var planes = new List<(XYZ Point, XYZ Normal, List<SceneLevelMember> Members)>();
@@ -34,11 +33,13 @@ public static class Levels {
                     if (document.GetElement(id) is not Level level) { data.Missing.Add(id.Value()); continue; }
                     // FOOTGUN: Level.Elevation uses the selected base point. Cleremont differs by 737 ft;
                     // one linked file even mixes bases. ProjectElevation alone shares the geometry frame.
-                    var scopeId = level.get_Parameter(BuiltInParameter.DATUM_VOLUME_OF_INTEREST)?.AsElementId();
+                    using var scopeParam = level.get_Parameter(BuiltInParameter.DATUM_VOLUME_OF_INTEREST);
+                    var scopeId = scopeParam?.AsElementId();
                     var scope = scopeId is not null && document.GetElement(scopeId) is { } box
                         ? new SceneLevelScope(box.Id.Value(), box.Name) : null;
+                    using var storyParam = level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY);
                     data.Levels.Add(new Datum(level.Id.Value(), level.UniqueId, level.Name, level.ProjectElevation,
-                        level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() == 1, scope));
+                        storyParam?.AsInteger() == 1, scope));
                 }
                 documents.Add(document, data);
             }
@@ -56,7 +57,8 @@ public static class Levels {
             }
         }
 
-        Read(host, null, host.Title, Transform.Identity, "loaded", null);
+        using (var identity = Transform.Identity)
+            Read(host, null, host.Title, identity, "loaded", null);
         using var links = new FilteredElementCollector(host);
         var linkIds = links.OfClass(typeof(RevitLinkInstance)).ToElementIds();
         foreach (var id in linkIds.OrderBy(id => id.Value())) {
@@ -75,16 +77,18 @@ public static class Levels {
                 if (host.GetElement(instance.GetTypeId()) is RevitLinkType type) {
                     // Cloud links have a load status but no external file reference (Manuella).
                     var fileStatus = type.GetLinkedFileStatus();
-                    status = fileStatus == LinkedFileStatus.Unloaded ? "unloaded" : "unavailable";
+                    status = fileStatus is LinkedFileStatus.Unloaded or LinkedFileStatus.LocallyUnloaded
+                        or LinkedFileStatus.InClosedWorkset ? "unloaded" : "unavailable";
                     reason = $"Link document is {fileStatus}.";
                 }
             }
-            Read(linked, instance.Id.Value(), instance.Name, instance.GetTotalTransform(), status, reason);
+            using var xf = instance.GetTotalTransform();
+            Read(linked, instance.Id.Value(), instance.Name, xf, status, reason);
         }
         clock.Stop();
-        process.Refresh();
+        var endBytes = SceneBudget.SamplePrivateBytes();
         return new SceneLevels(sources, planes.OrderBy(p => p.Point.Z).Select(p => new SceneLevelPlane(
             new[] { p.Point.X, p.Point.Y, p.Point.Z }, new[] { p.Normal.X, p.Normal.Y, p.Normal.Z }, p.Members)).ToList(),
-            new SceneLevelWork(clock.Elapsed.TotalMilliseconds, startBytes, process.PrivateMemorySize64));
+            new SceneLevelWork(clock.Elapsed.TotalMilliseconds, startBytes, endBytes));
     }
 }

@@ -11,7 +11,12 @@ internal static class Ingest {
     internal sealed class SymbolMeshes {
         internal readonly Dictionary<(string, string, ViewDetailLevel), (Tri[] Triangles, bool Solid)> Entries = new();
         internal int TriangleCount { get; set; }
+        internal void Clear() {
+            this.Entries.Clear();
+            this.TriangleCount = 0;
+        }
     }
+
     /// <summary>Model categories that carry no obstacle geometry but poison the world AABB.
     /// Proven on projectA: four 3D view crop boxes stretch host X across 13,860 ft.</summary>
     private static readonly HashSet<long> Denied = [
@@ -30,12 +35,6 @@ internal static class Ingest {
         IncludeNonVisibleObjects = false,
     };
 
-    private static readonly Options CoarseOpts = new() {
-        DetailLevel = ViewDetailLevel.Coarse,
-        ComputeReferences = false,
-        IncludeNonVisibleObjects = false,
-    };
-
     /// <summary>The retry for missing or incomplete bodies. Proven on Chadds 2026-09-26: all
     /// 4,707 pipe fittings, 72 plumbing fixtures and 50 conduit fittings have a Solid only at Fine.</summary>
     private static readonly Options FineOpts = new() {
@@ -44,12 +43,11 @@ internal static class Ingest {
         IncludeNonVisibleObjects = false,
     };
 
-    /// <summary>The category gate. Managed-side by design this round.
-    /// ponytail: a collector-side ElementMulticategoryFilter would skip element expansion; the
-    /// spike measured the managed skip at 2.2 s warm over 309 k elements, which the ingest can pay.</summary>
+    /// <summary>The category gate. Excludes secondary design options and non-model/denied categories.</summary>
     public static bool Allowed(Element e) {
         var c = e.Category;
         return (!e.ViewSpecific || e is ImportInstance) && e is not SpatialElement
+            && e.DesignOption is not { IsPrimary: false }
             && c is not null && c.CategoryType == CategoryType.Model && !Denied.Contains(c.Id.Value());
     }
 
@@ -60,9 +58,9 @@ internal static class Ingest {
     ///     layer, so a filter can name a layer and a Handle can report one. Returns the row count.
     /// </summary>
     public static int Element(Element e, int source, int firstPrim, List<Tri> sink, Transform xf, List<PrimRow> rows, GeometryRead read,
-        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, bool coarse = false, SymbolMeshes? symbols = null) {
+        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, SymbolMeshes? symbols = null) {
         var added = 0;
-        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, coarse, symbols, read);
+        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, symbols, read);
         if (solid is not null) {
             rows.Add(solid);
             added++;
@@ -73,15 +71,17 @@ internal static class Ingest {
     }
 
     /// <summary>The solid and mesh half: one row, or null when the element tessellates to nothing.</summary>
-    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, bool coarse, SymbolMeshes? symbols, GeometryRead miss) {
+    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss) {
+        // View-specific imports sit in drafting/view coordinates, never the 3D model frame.
+        if (e.ViewSpecific) return null;
         var start = sink.Count;
         var sawSolid = false;
-        Read(e, coarse ? CoarseOpts : Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss);
+        Read(e, Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss);
         var box = TriangleBounds(sink, start);
         var body = sink.Count > start ? ElementBounds(e, xf) : null;
         // A cuff is a solid too. Retry when it spans less than half the body's longest axis;
         // a region-rejected solid still avoids the second walk. Keep Medium if Fine is worse or absent.
-        if (!coarse && (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5)) {
+        if (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5) {
             var fine = new List<Tri>();
             var fineSolid = false;
             Read(e, FineOpts, xf, prim, fine, ref fineSolid, region, budget, symbols, miss);
@@ -121,8 +121,8 @@ internal static class Ingest {
         var nativeBefore = budget?.NativeTriangles ?? 0;
         try { using (ge) {
             budget?.AfterNative();
-            // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
-            if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, region, false, budget, symbols,
+            // Flip winding whenever the caller's transform reflects space, matching LinkedGeometryStore.Place.
+            if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, region, xf.HasReflection, budget, symbols,
                 symbols is null ? "" : PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
         catch (OperationCanceledException) { throw; }
@@ -146,27 +146,27 @@ internal static class Ingest {
                 case Solid s:
                     budget?.Native();
                     using (var faces = s.Faces) {
-                    budget?.AfterNative();
-                    if (faces.Size == 0) break;
-                    sawSolid = true;
-                    if (region is { } bounds && !Overlaps(s, xf, bounds)) { miss.Outside = true; break; }
-                    foreach (Face f in faces) {
-                        using (f) {
-                        Mesh? m;
-                        budget?.Native();
-                        try {
-                            m = f.Triangulate();
-                        } catch {
-                            miss.Failed = true; miss.Reason = AcquisitionReason.Triangulate;
-                            continue;
-                        }
+                        budget?.AfterNative();
+                        if (faces.Size == 0) break;
+                        sawSolid = true;
+                        if (region is { } bounds && !Overlaps(s, xf, bounds)) { miss.Outside = true; break; }
+                        foreach (Face f in faces) {
+                            using (f) {
+                                Mesh? m;
+                                budget?.Native();
+                                try {
+                                    m = f.Triangulate();
+                                } catch {
+                                    miss.Failed = true; miss.Reason = AcquisitionReason.Triangulate;
+                                    continue;
+                                }
 
-                        using (m) {
-                            budget?.AfterNative();
-                            if (m is not null) Emit(m, xf, prim, outp, reverseWinding, budget);
+                                using (m) {
+                                    budget?.AfterNative();
+                                    if (m is not null) Emit(m, xf, prim, outp, reverseWinding, budget);
+                                }
+                            }
                         }
-                        }
-                    }
                     }
                     break;
                 case Mesh mm:
@@ -195,27 +195,26 @@ internal static class Ingest {
                     }
 
                     using (inner) {
-                    budget?.AfterNative();
-                    if (inner is not null) {
-                        if (symbols is null)
-                            Walk(inner, toHost, prim, outp, ref sawSolid, region, reverseWinding ^ local.HasReflection, budget, null, document, detail, miss);
-                        else {
-                            var triangles = new List<Tri>();
-                            var solid = false;
-                            var symbolMiss = new GeometryRead();
-                            Walk(inner, Transform.Identity, 0, triangles, ref solid, null, false, budget, symbols, document, detail, symbolMiss);
-                            miss.Failed |= symbolMiss.Failed;
-                            if (symbolMiss.Failed) miss.Reason = symbolMiss.Reason;
-                            var value = triangles.ToArray();
-                            // A failed symbol read is not cached: the next instance of it must report the failure too.
-                            if (!symbolMiss.Failed) {
-                                symbols.Entries.Add(key, (value, solid));
-                                symbols.TriangleCount += value.Length;
+                        budget?.AfterNative();
+                        if (inner is not null) {
+                            if (symbols is null)
+                                Walk(inner, toHost, prim, outp, ref sawSolid, region, reverseWinding ^ local.HasReflection, budget, null, document, detail, miss);
+                            else {
+                                var triangles = new List<Tri>();
+                                var solid = false;
+                                var symbolMiss = new GeometryRead();
+                                using var identity = Transform.Identity;
+                                Walk(inner, identity, 0, triangles, ref solid, null, false, budget, symbols, document, detail, symbolMiss);
+                                miss.Failed |= symbolMiss.Failed;
+                                if (symbolMiss.Failed) miss.Reason = symbolMiss.Reason;
+                                var value = triangles.ToArray();
+                                // A failed symbol read is not cached: the next instance of it must report the failure too.
+                                if (!symbolMiss.Failed && symbols.Entries.TryAdd(key, (value, solid)))
+                                    symbols.TriangleCount += value.Length;
+                                Place(value, toHost, prim, outp, reverseWinding ^ local.HasReflection);
+                                sawSolid |= solid;
                             }
-                            Place(value, toHost, prim, outp, reverseWinding ^ local.HasReflection);
-                            sawSolid |= solid;
                         }
-                    }
                     }
                     break;
                 }
@@ -224,15 +223,38 @@ internal static class Ingest {
     }
 
     private static void Place(Tri[] triangles, Transform transform, int prim, List<Tri> sink, bool reverse) {
-        Vector3 Point(Vector3 p) => P(transform, new XYZ(p.X, p.Y, p.Z));
-        foreach (var t in triangles) sink.Add(new Tri {
-            A = Point(t.A), B = Point(reverse ? t.C : t.B), C = Point(reverse ? t.B : t.C), Prim = prim
-        });
+        if (transform.IsIdentity) {
+            foreach (var t in triangles) sink.Add(new Tri {
+                A = t.A, B = reverse ? t.C : t.B, C = reverse ? t.B : t.C, Prim = prim
+            });
+            return;
+        }
+        var o = transform.Origin;
+        var bx = transform.BasisX;
+        var by = transform.BasisY;
+        var bz = transform.BasisZ;
+        double ox = o.X, oy = o.Y, oz = o.Z;
+        double xx = bx.X, xy = bx.Y, xz = bx.Z;
+        double yx = by.X, yy = by.Y, yz = by.Z;
+        double zx = bz.X, zy = bz.Y, zz = bz.Z;
+        foreach (var t in triangles) {
+            var a = TransformPoint(t.A);
+            var b = TransformPoint(reverse ? t.C : t.B);
+            var c = TransformPoint(reverse ? t.B : t.C);
+            sink.Add(new Tri { A = a, B = b, C = c, Prim = prim });
+        }
+
+        Vector3 TransformPoint(Vector3 p) => new(
+            (float)(ox + (p.X * xx) + (p.Y * yx) + (p.Z * zx)),
+            (float)(oy + (p.X * xy) + (p.Y * yy) + (p.Z * zy)),
+            (float)(oz + (p.X * xz) + (p.Y * yz) + (p.Z * zz)));
     }
 
     private static Aabb? ElementBounds(Element element, Transform xf) {
-        try { return element.get_BoundingBox(null) is { } bounds ? Bounds(bounds, xf) : null; }
-        catch { return null; }
+        try {
+            using var bounds = element.get_BoundingBox(null);
+            return bounds is null ? null : Bounds(bounds, xf);
+        } catch { return null; }
     }
 
     private static Aabb TriangleBounds(List<Tri> triangles, int start) {
@@ -243,18 +265,26 @@ internal static class Ingest {
     }
 
     private static Aabb Bounds(BoundingBoxXYZ bounds, Transform transform) {
-        var toHost = transform.Multiply(bounds.Transform);
+        using var local = bounds.Transform;
+        using var toHost = transform.Multiply(local);
+        var min = bounds.Min;
+        var max = bounds.Max;
         var box = Aabb.Empty;
-        foreach (var x in new[] { bounds.Min.X, bounds.Max.X })
-        foreach (var y in new[] { bounds.Min.Y, bounds.Max.Y })
-        foreach (var z in new[] { bounds.Min.Z, bounds.Max.Z })
-            box = box.Include(P(toHost, new XYZ(x, y, z)));
+        box = box.Include(P(toHost, new XYZ(min.X, min.Y, min.Z)));
+        box = box.Include(P(toHost, new XYZ(max.X, min.Y, min.Z)));
+        box = box.Include(P(toHost, new XYZ(min.X, max.Y, min.Z)));
+        box = box.Include(P(toHost, new XYZ(max.X, max.Y, min.Z)));
+        box = box.Include(P(toHost, new XYZ(min.X, min.Y, max.Z)));
+        box = box.Include(P(toHost, new XYZ(max.X, min.Y, max.Z)));
+        box = box.Include(P(toHost, new XYZ(min.X, max.Y, max.Z)));
+        box = box.Include(P(toHost, new XYZ(max.X, max.Y, max.Z)));
         return box;
     }
 
     private static bool Overlaps(Solid solid, Transform transform, Aabb region) {
         try {
-            return Bounds(solid.GetBoundingBox(), transform).Overlaps(region);
+            using var bounds = solid.GetBoundingBox();
+            return Bounds(bounds, transform).Overlaps(region);
         } catch {
             // Missing native bounds must retain the geometry, never erase context.
             return true;
@@ -263,16 +293,21 @@ internal static class Ingest {
 
     private static void Emit(Mesh m, Transform xf, int prim, List<Tri> outp, bool reverseWinding, SceneBudget? budget) {
         // Revit vertices are shared by triangles. Cross the native XYZ boundary once per vertex.
-        budget?.Mesh(m.NumTriangles, outp.Count);
+        var numTriangles = m.NumTriangles;
+        budget?.Mesh(numTriangles, outp.Count);
         budget?.Native();
-        var vertices = m.Vertices.Select(vertex => P(xf, vertex)).ToArray();
+        var rawVertices = m.Vertices;
+        var vertices = new Vector3[rawVertices.Count];
+        for (var i = 0; i < vertices.Length; i++) vertices[i] = P(xf, rawVertices[i]);
         budget?.AfterNative();
-        for (var i = 0; i < m.NumTriangles; i++) {
+        var i1 = reverseWinding ? 2 : 1;
+        var i2 = reverseWinding ? 1 : 2;
+        for (var i = 0; i < numTriangles; i++) {
             var t = m.get_Triangle(i);
             var tri = new Tri {
                 A = vertices[t.get_Index(0)],
-                B = vertices[t.get_Index(reverseWinding ? 2 : 1)],
-                C = vertices[t.get_Index(reverseWinding ? 1 : 2)],
+                B = vertices[t.get_Index(i1)],
+                C = vertices[t.get_Index(i2)],
                 Prim = prim,
             };
             if (!tri.IsDegenerate) outp.Add(tri);
@@ -310,52 +345,58 @@ internal static class Ingest {
         var captured = new List<CapturedCurve>();
         var failures = new List<CurveCaptureFailure>();
         var doc = ii.Document;
-        ReadCurves(ii, captured, failures);
-        if (failures.Count > 0) { read.Failed = true; read.Reason = AcquisitionReason.GeometryRead; }
-        var byLayer = captured.GroupBy(c => c.Layer, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Select(c => c.Points).ToList(), StringComparer.OrdinalIgnoreCase);
-        if (byLayer.Count == 0) return 0;
+        try {
+            ReadCurves(ii, captured, failures);
+            if (failures.Count > 0) { read.Failed = true; read.Reason = AcquisitionReason.GeometryRead; }
+            var byLayer = captured.GroupBy(c => c.Layer, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Select(c => c.Points).ToList(), StringComparer.OrdinalIgnoreCase);
+            if (byLayer.Count == 0) return 0;
 
-        var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
-            .Select(l => (l.ProjectElevation, l.Name)).ToList();
-        var added = 0;
-        foreach (var pair in byLayer.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) {
-            var prim = firstPrim + added;
-            var start = sink.Count;
-            var reasons = new List<string>();
-            var tallest = 0.0;
-            void Note(string r) { if (!reasons.Contains(r)) reasons.Add(r); }
+            List<(double ProjectElevation, string Name)> levels;
+            using (var levelCollector = new FilteredElementCollector(doc))
+                levels = levelCollector.OfClass(typeof(Level)).Cast<Level>()
+                    .Select(l => (l.ProjectElevation, l.Name)).ToList();
+            var added = 0;
+            foreach (var pair in byLayer.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) {
+                var prim = firstPrim + added;
+                var start = sink.Count;
+                var reasons = new List<string>();
+                var tallest = 0.0;
+                void Note(string r) { if (!reasons.Contains(r)) reasons.Add(r); }
 
-            foreach (var poly in pair.Value) {
-                var band = Band(levels, poly);
-                Note(band.Reason);
-                if (band.Span > 1.0) Note($"non-flat polyline, z span {band.Span:F2} ft");
-                if (band.Height > tallest) tallest = band.Height;
-                for (var i = 0; i + 1 < poly.Count; i++) {
-                    var a = poly[i];
-                    var b = poly[i + 1];
-                    if (Math.Abs(a.X - b.X) < 1e-7 && Math.Abs(a.Y - b.Y) < 1e-7) continue;
-                    var pa = P(xf, a);
-                    var pb = P(xf, b);
-                    var qa = P(xf, new XYZ(a.X, a.Y, band.TopZ));
-                    var qb = P(xf, new XYZ(b.X, b.Y, band.TopZ));
-                    var t1 = new Tri { A = pa, B = pb, C = qb, Prim = prim };
-                    var t2 = new Tri { A = pa, B = qb, C = qa, Prim = prim };
-                    if (!t1.IsDegenerate) sink.Add(t1);
-                    if (!t2.IsDegenerate) sink.Add(t2);
+                foreach (var poly in pair.Value) {
+                    var band = Band(levels, poly);
+                    Note(band.Reason);
+                    if (band.Span > 1.0) Note($"non-flat polyline, z span {band.Span:F2} ft");
+                    if (band.Height > tallest) tallest = band.Height;
+                    for (var i = 0; i + 1 < poly.Count; i++) {
+                        var a = poly[i];
+                        var b = poly[i + 1];
+                        if (Math.Abs(a.X - b.X) < 1e-7 && Math.Abs(a.Y - b.Y) < 1e-7) continue;
+                        var pa = P(xf, a);
+                        var pb = P(xf, b);
+                        var qa = P(xf, new XYZ(a.X, a.Y, band.TopZ));
+                        var qb = P(xf, new XYZ(b.X, b.Y, band.TopZ));
+                        var t1 = new Tri { A = pa, B = pb, C = qb, Prim = prim };
+                        var t2 = new Tri { A = pa, B = qb, C = qa, Prim = prim };
+                        if (!t1.IsDegenerate) sink.Add(t1);
+                        if (!t2.IsDegenerate) sink.Add(t2);
+                    }
                 }
+
+                var count = sink.Count - start;
+                if (count == 0) continue;
+
+                rows.Add(new PrimRow(
+                    source, ii.Id.Value(), ii.UniqueId, ii.Category?.Name ?? "<none>",
+                    PrimKind.Curve2D, TriangleBounds(sink, start), count, pair.Key, new(tallest, reasons)));
+                added++;
             }
 
-            var count = sink.Count - start;
-            if (count == 0) continue;
-
-            rows.Add(new PrimRow(
-                source, ii.Id.Value(), ii.UniqueId, ii.Category?.Name ?? "<none>",
-                PrimKind.Curve2D, TriangleBounds(sink, start), count, pair.Key, new(tallest, reasons)));
-            added++;
+            return added;
+        } finally {
+            foreach (var curve in captured) curve.Native?.Dispose();
         }
-
-        return added;
     }
 
     /// <summary>
@@ -440,49 +481,58 @@ internal static class Ingest {
         foreach (var go in ge) {
             var here = path.Append(ordinal++).ToArray();
             switch (go) {
-                case GeometryInstance gi: {
-                    GeometryElement? inner;
-                    try {
-                        inner = gi.GetInstanceGeometry();
-                    } catch (Exception ex) {
-                        failures.Add(new CurveCaptureFailure(here, "traversal", ex.Message));
-                        continue;
-                    }
+                case GeometryInstance gi:
+                    using (gi) {
+                        GeometryElement? inner;
+                        try {
+                            inner = gi.GetInstanceGeometry();
+                        } catch (Exception ex) {
+                            failures.Add(new CurveCaptureFailure(here, "traversal", ex.Message));
+                            continue;
+                        }
 
-                    if (inner is null) failures.Add(new CurveCaptureFailure(here, "traversal", "instance geometry was null"));
-                    else Curves(doc, inner, curves, failures, here, depth + 1);
+                        if (inner is null) failures.Add(new CurveCaptureFailure(here, "traversal", "instance geometry was null"));
+                        else using (inner) Curves(doc, inner, curves, failures, here, depth + 1);
+                    }
                     break;
-                }
                 case Curve c: {
                     IList<XYZ> pts;
                     try {
                         pts = c.Tessellate();
                     } catch (Exception ex) {
+                        c.Dispose();
                         failures.Add(new CurveCaptureFailure(here, "tessellation", ex.Message));
                         continue;
                     }
 
-                    Add(go, c.GetType().Name, c, pts, here);
+                    // Keep c alive when captured (Verbs.OriginalCurves reads Arc pose); dispose otherwise.
+                    if (!Add(go, c.GetType().Name, c, pts, here)) c.Dispose();
                     break;
                 }
                 case PolyLine pl:
-                    try {
-                        Add(go, nameof(PolyLine), null, pl.GetCoordinates(), here);
-                    } catch (Exception ex) {
-                        failures.Add(new CurveCaptureFailure(here, "tessellation", ex.Message));
+                    using (pl) {
+                        try {
+                            Add(go, nameof(PolyLine), null, pl.GetCoordinates(), here);
+                        } catch (Exception ex) {
+                            failures.Add(new CurveCaptureFailure(here, "tessellation", ex.Message));
+                        }
                     }
+                    break;
+                default:
+                    go.Dispose();
                     break;
             }
         }
 
-        void Add(GeometryObject go, string kind, Curve? native, IList<XYZ> pts, IReadOnlyList<int> at) {
+        bool Add(GeometryObject go, string kind, Curve? native, IList<XYZ> pts, IReadOnlyList<int> at) {
             if (pts.Count < 2) {
                 failures.Add(new CurveCaptureFailure(at, "tessellation", "fewer than two points"));
-                return;
+                return false;
             }
             var layer = Layer(doc, go, out var layerFailure);
             if (layerFailure is not null) failures.Add(new CurveCaptureFailure(at, "layer", layerFailure));
             curves.Add(new CapturedCurve(at, layer, kind, native, pts));
+            return true;
         }
     }
 

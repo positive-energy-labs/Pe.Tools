@@ -78,49 +78,59 @@ internal sealed class Oriented(SceneBudget budget) {
         if (element is not (Duct or Pipe or Conduit or CableTray) || element is not MEPCurve curve) return null;
         try {
             if (curve.Location is not LocationCurve location) return null;
-            using var line = location.Curve;
-            if (line is not Line) return null;
-            var localStart = line.GetEndPoint(0);
-            var start = transform.OfPoint(localStart);
-            var end = transform.OfPoint(line.GetEndPoint(1));
-            using var manager = curve.ConnectorManager;
-            using var connectors = manager.Connectors;
-            var ends = connectors.Cast<Connector>().ToArray();
-            try {
-                var connector = ends.Where(c => c.ConnectorType == ConnectorType.End)
-                    .OrderBy(c => c.Origin.DistanceTo(localStart)).FirstOrDefault();
-                if (connector is null) return null;
-                var shape = connector.Shape switch {
-                    ConnectorProfileType.Round => SceneRunShape.Round,
-                    ConnectorProfileType.Rectangular => SceneRunShape.Rectangular,
-                    ConnectorProfileType.Oval => SceneRunShape.Oval,
-                    _ => (SceneRunShape?)null
-                };
-                if (shape is null) return null;
-                var insulation = element.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS)?.AsDouble() ?? 0;
-                if (!Finite(insulation) || insulation < 0) return null;
-                double? width = shape == SceneRunShape.Round ? null : connector.Width + 2 * insulation;
-                double? height = shape == SceneRunShape.Round ? null : connector.Height + 2 * insulation;
-                // Pipe/conduit connectors carry nominal bore, not the physical outside size (Chadds clone).
-                // Missing outside-size data takes the native mesh route, never a nominal-size substitute.
-                double? diameter = shape == SceneRunShape.Round ? element switch {
-                    Pipe => element.get_Parameter(BuiltInParameter.RBS_PIPE_OUTER_DIAMETER)?.AsDouble(),
-                    Conduit => element.get_Parameter(BuiltInParameter.RBS_CONDUIT_OUTER_DIAM_PARAM)?.AsDouble(),
-                    _ => connector.Radius * 2
-                } : null;
-                if (shape == SceneRunShape.Round) {
-                    if (diameter is not { } outside || !Finite(outside) || outside <= 0) return null;
-                    diameter = outside + 2 * insulation;
-                }
-                if (new[] { width, height, diameter }.Any(n => n is { } v && (!Finite(v) || v <= 0))) return null;
-                var tangent = (end - start).Normalize();
-                using var frame = connector.CoordinateSystem;
-                var x = transform.OfVector(frame.BasisX);
-                x = (x - tangent * x.DotProduct(tangent)).Normalize();
-                if (!Finite(start.X, start.Y, start.Z, end.X, end.Y, end.Z, x.X, x.Y, x.Z)
-                    || start.DistanceTo(end) <= 1e-9 || x.GetLength() < 0.99) return null;
-                return new SceneRun(V(start), V(end), shape.Value, width, height, diameter, V(x));
-            } finally { foreach (var connector in ends) connector.Dispose(); }
+            using (location) {
+                using var line = location.Curve;
+                if (line is not Line) return null;
+                var localStart = line.GetEndPoint(0);
+                var start = transform.OfPoint(localStart);
+                var end = transform.OfPoint(line.GetEndPoint(1));
+                using var manager = curve.ConnectorManager;
+                using var connectors = manager.Connectors;
+                var ends = connectors.Cast<Connector>().ToArray();
+                try {
+                    var connector = ends.Where(c => c.ConnectorType == ConnectorType.End)
+                        .OrderBy(c => c.Origin.DistanceTo(localStart)).FirstOrDefault();
+                    if (connector is null) return null;
+                    var shape = connector.Shape switch {
+                        ConnectorProfileType.Round => SceneRunShape.Round,
+                        ConnectorProfileType.Rectangular => SceneRunShape.Rectangular,
+                        ConnectorProfileType.Oval => SceneRunShape.Oval,
+                        _ => (SceneRunShape?)null
+                    };
+                    if (shape is null) return null;
+                    using var insParam = element.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS);
+                    var insulation = insParam?.AsDouble() ?? 0;
+                    if (!Finite(insulation) || insulation < 0) return null;
+                    double? width = shape == SceneRunShape.Round ? null : connector.Width + 2 * insulation;
+                    double? height = shape == SceneRunShape.Round ? null : connector.Height + 2 * insulation;
+                    // Pipe/conduit connectors carry nominal bore, not the physical outside size (Chadds clone).
+                    // Missing outside-size data takes the native mesh route, never a nominal-size substitute.
+                    double? diameter = null;
+                    if (shape == SceneRunShape.Round) {
+                        if (element is Pipe) {
+                            using var odParam = element.get_Parameter(BuiltInParameter.RBS_PIPE_OUTER_DIAMETER);
+                            diameter = odParam?.AsDouble();
+                        } else if (element is Conduit) {
+                            using var odParam = element.get_Parameter(BuiltInParameter.RBS_CONDUIT_OUTER_DIAM_PARAM);
+                            diameter = odParam?.AsDouble();
+                        } else {
+                            diameter = connector.Radius * 2;
+                        }
+                    }
+                    if (shape == SceneRunShape.Round) {
+                        if (diameter is not { } outside || !Finite(outside) || outside <= 0) return null;
+                        diameter = outside + 2 * insulation;
+                    }
+                    if (new[] { width, height, diameter }.Any(n => n is { } v && (!Finite(v) || v <= 0))) return null;
+                    var tangent = (end - start).Normalize();
+                    using var frame = connector.CoordinateSystem;
+                    var x = transform.OfVector(frame.BasisX);
+                    x = (x - tangent * x.DotProduct(tangent)).Normalize();
+                    if (!Finite(start.X, start.Y, start.Z, end.X, end.Y, end.Z, x.X, x.Y, x.Z)
+                        || start.DistanceTo(end) <= 1e-9 || x.GetLength() < 0.99) return null;
+                    return new SceneRun(V(start), V(end), shape.Value, width, height, diameter, V(x));
+                } finally { foreach (var connector in ends) connector.Dispose(); }
+            }
         } catch { return null; } // No inferred frame: unsupported runs use their native mesh.
     }
 

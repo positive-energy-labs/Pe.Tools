@@ -1,30 +1,88 @@
+using System.Threading;
+using System.Threading.Tasks;
 using Pe.Revit.Loader.Documents;
+using Serilog;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Operation-owned geometry. Only change epochs outlive the caller.</summary>
+/// <summary>Operation-owned geometry. Document change epochs live in <see cref="DocumentClock" />.</summary>
 public static class SpaceWorld {
-    private static readonly Dictionary<string, ChangeState> States = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly object Sync = new();
+    private const string IdentityPlacement = "0,0,0,1,0,0,0,1,0,0,0,1";
+    private static readonly Dictionary<string, long> SavedEpochs = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object SavedSync = new();
+    private static int _pruneRunning;
 
     /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
     public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
+        // Per-tracker observed sequence so standalone callers (e.g. proof tests wiring only SpaceWorld)
+        // still drive DocumentClock while AppCore (which wires DocumentClock first) never double-increments.
+        var observedSeq = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var observedSync = new object();
+
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
         documents.Changed += (tracked, change) => {
-            lock (Sync) {
-                State(OpenKey(tracked.Resolve())).Epoch++;
+            var doc = tracked.Resolve();
+            var key = OpenKey(doc);
+            var current = DocumentClock.Seq(key);
+            var alreadyRecorded = false;
+            lock (observedSync) {
+                observedSeq.TryGetValue(key, out var seen);
+                if (current != seen) {
+                    observedSeq[key] = current;
+                    alreadyRecorded = true;
+                }
             }
+            if (alreadyRecorded) return;
+
+            var added = change.GetAddedElementIds();
+            var modified = change.GetModifiedElementIds();
+            var deleted = change.GetDeletedElementIds();
+            var total = added.Count + modified.Count + deleted.Count;
+            long next;
+            if (total == 0) next = DocumentClock.RecordChange(key, Array.Empty<long>());
+            else if (total > DocumentClock.MaxDeltaIds) next = DocumentClock.RecordOversizedChange(key);
+            else {
+                var ids = new long[total];
+                var i = 0;
+                foreach (var id in added) ids[i++] = id.Value();
+                foreach (var id in modified) ids[i++] = id.Value();
+                foreach (var id in deleted) ids[i++] = id.Value();
+                next = DocumentClock.RecordChange(key, ids);
+            }
+            lock (observedSync) observedSeq[key] = next;
+        };
+        documents.Saved += (tracked, _) => {
+            var key = tracked.Key.Value;
+            DocumentClock.RecordSave(key);
+            var seq = DocumentClock.Seq(key);
+            lock (SavedSync) SavedEpochs[key] = seq;
+            lock (observedSync) observedSeq[key] = seq;
         };
         documents.Closed += key => {
-            lock (Sync) States.Remove(key.Value);
+            lock (observedSync) observedSeq.Remove(key.Value);
+            lock (SavedSync) SavedEpochs.Remove(key.Value);
+            DocumentClock.RecordClose(key.Value);
             GeometryLedger.Closed(key.Value);
             LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             // First save or SaveAs: the open document is the same, so its change state follows the new key.
-            lock (Sync)
-                if (States.TryGetValue(oldKey.Value, out var state) && States.Remove(oldKey.Value))
-                    States[tracked.Key.Value] = state;
+            DocumentClock.RecordRename(oldKey.Value, tracked.Key.Value);
+            var doc = tracked.Resolve();
+            if (!doc.IsModified) DocumentClock.RecordSave(tracked.Key.Value);
+            var seq = DocumentClock.Seq(tracked.Key.Value);
+            lock (observedSync) {
+                observedSeq.Remove(oldKey.Value);
+                observedSeq[tracked.Key.Value] = seq;
+            }
+            lock (SavedSync) {
+                if (SavedEpochs.TryGetValue(oldKey.Value, out var saved)) {
+                    SavedEpochs.Remove(oldKey.Value);
+                    SavedEpochs[tracked.Key.Value] = doc.IsModified ? saved : seq;
+                } else if (!doc.IsModified) {
+                    SavedEpochs[tracked.Key.Value] = seq;
+                }
+            }
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             LinkedGeometryStore.Evict(oldKey);
@@ -40,7 +98,7 @@ public static class SpaceWorld {
     public static World Prepare(Document document) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document));
         world.BuildAll(document);
-        LinkedGeometryStore.Prune();
+        SchedulePrune();
         return world;
     }
 
@@ -56,7 +114,7 @@ public static class SpaceWorld {
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document), scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
-        LinkedGeometryStore.Prune();
+        SchedulePrune();
         return world;
     }
 
@@ -66,23 +124,55 @@ public static class SpaceWorld {
         return world;
     }
 
-    public static long Epoch(Document document) {
-        lock (Sync) return State(OpenKey(document)).Epoch;
-    }
+    public static long Epoch(Document document) => DocumentClock.Seq(document);
 
     /// <summary>The host pack generation of this exact open now: SDK key, full fence and change epoch (ADR 0060). A key
     ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs.</summary>
     internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) =>
         LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, Epoch(document)) : null;
-    private sealed class ChangeState {
-        public long Epoch;
+
+    /// <summary>
+    ///     Resolves the host geometry store for an open saved document. Clean saved hosts use <see cref="LinkedGeometryStore.ForHost" />.
+    ///     When unsaved edits exist and <see cref="DocumentClock" /> has exact per-element dirty tracking since the last save,
+    ///     reuses the saved-baseline store for untouched elements while callers bypass it for dirty elements via
+    ///     <see cref="DocumentClock.IsUnsavedDirty" />.
+    /// </summary>
+    internal static LinkedGeometryStore? HostStore(Document doc, LinkedGeometryStore.HostPackGeneration generation) {
+        try {
+            if (doc.IsModifiable) return null;
+            var key = OpenKey(doc);
+            var currentEpoch = Epoch(doc);
+            if (!doc.IsModified) {
+                var store = LinkedGeometryStore.ForHost(doc, generation);
+                if (store is not null && generation.Epoch == currentEpoch) {
+                    lock (SavedSync) SavedEpochs[key] = currentEpoch;
+                }
+                return store;
+            }
+
+            long savedEpoch;
+            lock (SavedSync) SavedEpochs.TryGetValue(key, out savedEpoch);
+            // Only reuse clean-element baseline when DocumentClock has actively tracked edits since save
+            // and no uncertain delta (empty rollback / >1024 IDs) occurred since save.
+            if (currentEpoch <= savedEpoch || DocumentClock.UnsavedState(key).UncertainSinceSave) return null;
+            using var loaded = Document.GetDocumentVersion(doc);
+            if (loaded.VersionGUID == Guid.Empty || loaded.NumberOfSaves < 1) return null;
+            var baseline = generation with { Epoch = savedEpoch };
+            return LinkedGeometryStore.Host(baseline,
+                $"{doc.Application.VersionNumber}|{doc.Application.VersionBuild}||{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{IdentityPlacement}");
+        } catch (Exception ex) {
+            Log.Debug(ex, "Host geometry cache identity unavailable; extracting current geometry");
+            return null;
+        }
     }
 
-    private static ChangeState State(string key) {
-        if (!States.TryGetValue(key, out var state)) States[key] = state = new ChangeState();
-        return state;
+    private static void SchedulePrune() {
+        if (Interlocked.CompareExchange(ref _pruneRunning, 1, 0) != 0) return;
+        _ = Task.Run(() => {
+            try { LinkedGeometryStore.Prune(); }
+            finally { Interlocked.Exchange(ref _pruneRunning, 0); }
+        });
     }
-
 }
 
 /// <summary>One operation's source documents, triangles and query indexes.</summary>
@@ -108,13 +198,15 @@ public sealed class World {
     public DateTime BuiltUtc { get; private set; }
     internal IReadOnlyList<Partition> Partitions => this._partitions;
     internal Document HostDocument => this._partitions[0].Doc;
-    private readonly List<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> _unread = [];
+    private readonly List<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, IReadOnlyList<double> ToHost)> _unread = [];
     /// <summary>Link placements with no readable document: unloaded, or unavailable on this machine.</summary>
-    internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
+    internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, IReadOnlyList<double> ToHost)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
         this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
-        var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+        List<RevitLinkInstance> links;
+        using (var collector = new FilteredElementCollector(host))
+            links = collector.OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var source = 1;
         foreach (var link in links) {
             var linked = link.GetLinkDocument();
@@ -123,7 +215,8 @@ public sealed class World {
                 var type = host.GetElement(link.GetTypeId()) as RevitLinkType;
                 var state = type?.GetLinkedFileStatus() is LinkedFileStatus.Unloaded or LinkedFileStatus.LocallyUnloaded
                     or LinkedFileStatus.InClosedWorkset ? SceneSourceState.Unloaded : SceneSourceState.Unavailable;
-                this._unread.Add((link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, link.GetTotalTransform()));
+                using var xf = link.GetTotalTransform();
+                this._unread.Add((link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, Matrix(xf)));
                 continue;
             }
             var kind = linked.Title.IndexOf(".ifc", StringComparison.OrdinalIgnoreCase) >= 0 ? SourceKind.IfcLink : SourceKind.RevitLink;
@@ -134,7 +227,7 @@ public sealed class World {
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
             new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
-                new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
+                new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), p.ToHost, p.State))).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
 
