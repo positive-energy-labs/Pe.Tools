@@ -12,7 +12,6 @@ const listSearchValueSchema = z.object({
 export type ListSearch = Immutable<z.infer<typeof listSearchValueSchema>>;
 // Display consumers accept readonly values; Pea's writable schema metadata stays unchanged.
 export const listSearchSchema: z.ZodType<ListSearch> = listSearchValueSchema;
-export type ListPill = ListSearch["pills"][number];
 export const emptyListSearch = (): z.infer<typeof listSearchSchema> => ({
   v: 1,
   keywords: "",
@@ -35,20 +34,6 @@ export const listSearchCodec: Codec<z.infer<typeof listSearchSchema>> = {
     return { v: 0, keywords: text.slice(0, 4000), pills: [] };
   },
 };
-
-export function listSearchRefusal(search: ListSearch, fields: readonly string[]): string | null {
-  if (search.v !== 1) return `Unsupported search version ${search.v}. Clear search to reset.`;
-  const seen = new Set<string>();
-  for (const pill of search.pills) {
-    if (!fields.includes(pill.field))
-      return `Unknown filter: ${pill.field}. Remove it or clear search.`;
-    if (pill.op !== "=")
-      return `Unsupported filter operator: ${pill.op}. Remove it or clear search.`;
-    if (seen.has(pill.field)) return `Repeated filter: ${pill.field}. Remove it or clear search.`;
-    seen.add(pill.field);
-  }
-  return null;
-}
 
 /** Replacement preserves pill order; new fields append. */
 export function pickListPill(

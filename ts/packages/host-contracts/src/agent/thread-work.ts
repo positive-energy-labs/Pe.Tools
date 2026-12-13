@@ -31,7 +31,6 @@ export const threadWorkSchema = z.strictObject({
     }),
   ),
 });
-export type ThreadWork = z.infer<typeof threadWorkSchema>;
 
 /** One batch serves the sidebar's Work lines. */
 export const threadWorkSnapshotSchema = z.strictObject({

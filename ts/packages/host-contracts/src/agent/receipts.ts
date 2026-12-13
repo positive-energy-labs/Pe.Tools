@@ -7,7 +7,6 @@ import {
   nativeProcessSchema,
   persistedActionReceiptSchema,
   projectActionReceipt,
-  persistActionReceipt,
 } from "./action-receipts.ts";
 import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
 import { routeKeys } from "./route-address.ts";
@@ -77,7 +76,6 @@ export const receiptReasonCodeSchema = z.enum([
   ...identityRefusalCodes,
   "refused",
 ]);
-export type ReceiptReasonCode = z.infer<typeof receiptReasonCodeSchema>;
 export const receiptEvidenceRefSchema = z.strictObject({
   path: z.string().min(1),
   target: documentKeySchema.optional(),
@@ -340,35 +338,4 @@ export function projectReceipt(receipt: PersistedReceipt): Receipt {
         ? { ...receipt.body, value: projectActionReceipt(receipt.body.value) }
         : receipt.body,
   };
-}
-export function persistReceipt(receipt: Receipt): PersistedReceipt {
-  return {
-    ...receipt,
-    body:
-      receipt.body.kind === "action"
-        ? { ...receipt.body, value: persistActionReceipt(receipt.body.value) }
-        : receipt.body,
-  };
-}
-export const receiptQuerySchema = z.strictObject({
-  kinds: z.array(z.enum(receiptBodySchema.options.map((s) => s.shape.kind.value))).optional(),
-  actionId: uuid.optional(),
-  requestId: uuid.optional(),
-  threadId: uuid.optional(),
-  after: z.iso.datetime().optional(),
-});
-export type ReceiptQuery = z.infer<typeof receiptQuerySchema>;
-export interface ReceiptReader {
-  read(query: ReceiptQuery): Promise<Receipt[]>;
-  /** Future committed revisions only. Read plus subscribe consumers dedupe by id/revision. */
-  subscribe(query: ReceiptQuery, consume: (receipt: Receipt) => void): () => void;
-}
-export function receiptMatches(receipt: Receipt, query: ReceiptQuery): boolean {
-  return (
-    (!query.kinds || query.kinds.includes(receipt.body.kind)) &&
-    (!query.actionId || receipt.join.actionId === query.actionId) &&
-    (!query.requestId || receipt.join.requestId === query.requestId) &&
-    (!query.threadId || receipt.join.threadId === query.threadId) &&
-    (!query.after || receipt.at > query.after)
-  );
 }

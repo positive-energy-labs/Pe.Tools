@@ -1,6 +1,6 @@
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
-import { workAdmissionSchema, workFeedFailureSchema } from "./work-journal-door.ts";
+import { workAdmissionSchema } from "./work-journal-door.ts";
 import type { HeldElement, ProcessIdentity } from "../sdk-contract.ts";
 import type { MachineLeg } from "./machine.ts";
 import type { SdkSessionSelection } from "./sdk-session.ts";
@@ -18,7 +18,7 @@ import { addressSchema, executionTargetSchema } from "./target.ts";
 
 export const NATIVE_BODY_VERSION_HEADER = "x-pe-native-body-version";
 
-export { address, addressSchema, sameAddress, type Address } from "./target.ts";
+export { addressSchema, sameAddress, type Address } from "./target.ts";
 
 /** One subject observed once: the document it describes, its version, and when it was seen. */
 export const observationSchema = z.object({
@@ -27,7 +27,7 @@ export const observationSchema = z.object({
   observedAt: z.iso.datetime(),
 });
 
-export { familiesReadProgressSchema, type FamiliesReadProgress } from "./families-progress.ts";
+export { familiesReadProgressSchema } from "./families-progress.ts";
 
 /* ── The lifecycle every Reading has ──────────────────────────────────────────────────────── */
 
@@ -206,47 +206,6 @@ export const readingKey = (request: ReadingRequest): string => {
   }
   return canonicalRouteInput(request);
 };
-
-/* ── Frames: how a Reading moves on the one stream ────────────────────────────────────────── */
-
-export const readingFrameSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("snapshot"),
-    key: z.string(),
-    value: z.unknown(),
-    /** Signed claims for actual accepted bodies; an envelope alone has none. */
-    /**
-     * Document-bound Readings only: Revit changed this Reading's document after the host served
-     * it. The host owns the mark and the comparison; a surface draws what the envelope says.
-     */
-    changed: z.boolean().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("failure"),
-    key: z.string(),
-    error: z.string(),
-    failure: workFeedFailureSchema.optional(),
-  }),
-  /**
-   * `id` marks a host log frame: it is the SSE id, and a reconnect resumes after the last one
-   * (`?after=<id>` or `Last-Event-ID`). Log frames of every key share one lane in id order; a
-   * reader that falls behind it loses the connection, never a frame.
-   */
-  z.strictObject({
-    kind: z.literal("event"),
-    key: z.string(),
-    value: z.unknown(),
-    id: z.number().int().nonnegative().optional(),
-  }),
-  // null means the connection has no history for the disconnected interval.
-  z.strictObject({
-    kind: z.literal("gap"),
-    key: z.string(),
-    dropped: z.number().int().nonnegative().nullable(),
-    id: z.number().int().nonnegative().optional(),
-  }),
-]);
-export type ReadingFrame = z.infer<typeof readingFrameSchema>;
 
 /** Named resources invalidated by shared actions; route-local aliases are typed by each manifest. */
 export type ActionReadingKey =

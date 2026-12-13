@@ -186,7 +186,6 @@ export const instancesActions = {
     input: sessionInput.extend({ document: documentActTargetSchema, unsaved }),
   },
 } as const;
-export type InstancesActionKey = keyof typeof instancesActions;
 
 /**
  * The SDK session an Instances action input addresses: an incarnation's `session.selection`, or a

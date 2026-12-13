@@ -19,7 +19,6 @@ export const statelessReadRequest = z.strictObject({
   read: z.string().min(1),
   args: z.unknown(),
 });
-export type StatelessReadRequest = z.infer<typeof statelessReadRequest>;
 /** The input lane a value was read on: live, a fixture, or a recording at one point. */
 export const ranOnSchema = sourceProvenanceSchema;
 export type RanOn = SourceProvenance;

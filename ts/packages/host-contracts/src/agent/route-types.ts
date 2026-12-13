@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { subjectRefCodeSchema } from "./subject-ref.ts";
-import type { ExecutionTarget } from "./target.ts";
-import type { RouteStateSpec, RouteWriteAdmission, WorkKey } from "./route-state.ts";
+import type { RouteStateSpec, RouteWriteAdmission } from "./route-state.ts";
 
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined
   ? T
@@ -53,30 +52,3 @@ export interface HostWorkRegistration {
 }
 
 export const workFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
-export type RouteFingerprint = string;
-
-declare const scopeEpoch: unique symbol;
-declare const invocationBrand: unique symbol;
-declare const causalParentBrand: unique symbol;
-
-export interface ScopeIdentity {
-  readonly target: ExecutionTarget | null;
-  readonly work: WorkKey | null;
-}
-export interface ScopeToken {
-  readonly identity: ScopeIdentity;
-  readonly [scopeEpoch]?: number;
-}
-export type CausalParentId = string & { readonly [causalParentBrand]: true };
-export interface InvocationBasis {
-  readonly scope: ScopeToken;
-  readonly causalParent?: CausalParentId;
-  readonly parent?: CausalParentId;
-  readonly [invocationBrand]?: true;
-}
-
-export interface JournalCommandHandle {
-  readonly id: string;
-  readonly key: string;
-  readonly target: ExecutionTarget;
-}

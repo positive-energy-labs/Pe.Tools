@@ -8,9 +8,7 @@ import {
 import { DOCUMENT_IDENTITY_AUTHORITY } from "../contracts/index.ts";
 import type { NativeNotice } from "../native-adapter.ts";
 import type { UpdateBlocker } from "../sdk-contract.ts";
-import type { DiscoveryMachine } from "./discovery-machine.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
-import { addressSchema, type TargetInventory } from "./target.ts";
 
 /** Last confirmed data lives in the field; a failed attempt changes only this evidence. */
 export const machineLegSchema = z
@@ -262,50 +260,6 @@ export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;
-
-/** Resolver view of the host's evidence; an unread or failed leg never proves absence. */
-export function machineInventory(machine: Machine | DiscoveryMachine | undefined): TargetInventory {
-  if (!machine || machine.revit.sessions === null) return { kind: "checking" };
-  for (const key of ["sessions", "attachments"]) {
-    const leg = machine.legs[key];
-    if (leg?.error) return { kind: "failed", message: leg.error };
-    if (!leg?.observedAtUtc) return { kind: "checking" };
-  }
-  const attachments = [
-    ...machine.revit.sessions.flatMap((s) => (s.attachment ? [s.attachment] : [])),
-    ...machine.revit.unclassifiedAttachments,
-  ];
-  return {
-    kind: "ready",
-    sessions: Object.fromEntries(
-      attachments.map((attachment) => {
-        const execution = machine.revit.sessions!.find(
-          (s) => s.attachment?.session === attachment.session,
-        )?.row.execution;
-        return [
-          attachment.session,
-          attachment.documents === null
-            ? { kind: "checking" }
-            : execution?.allowed !== true
-              ? {
-                  kind: "failed",
-                  message: execution?.detail ?? "Runtime ownership is not verified",
-                }
-              : {
-                  kind: "ready",
-                  values: attachment.documents.map((doc) => ({
-                    openId: doc.openId,
-                    key: doc.key ?? null,
-                    fence: doc.fence,
-                    address: addressSchema.safeParse(doc.address).data ?? null,
-                    kind: doc.isFamilyDocument ? "family" : "project",
-                  })),
-                },
-        ];
-      }),
-    ),
-  };
-}
 
 /* What waits on the person in the Machine, in words: the notice feed's machine rows (host) and the
    Settings body (web) say the same sentences. */

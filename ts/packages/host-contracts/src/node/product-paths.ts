@@ -35,15 +35,10 @@ import type {
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 
-/** Claude owns its native install directory. Pea uses it only for executable discovery. */
-export const nativeClaudeDirectory = () => filesystemPath.join(homedir(), ".local", "bin");
-
 let cached: string | undefined;
 
 /** Set only by the test global setup (`ts/tests/isolated-home`): the per-run temp root. */
 export const testHomeRootVariable = "PE_TEST_HOME_ROOT";
-export const isolatedEngineDiscovery = () =>
-  Boolean(process.env[testHomeRootVariable] || process.env[productPathNames.productHomeVariable]);
 
 /**
  * Fixture isolation tripwire. Under a test run (the marker is set) no product path may resolve
@@ -381,10 +376,6 @@ export const homeLogLines = (found = homesFound()): string[] => [
   ...(found.firmNotice ? [found.firmNotice] : []),
 ];
 
-/** One content folder (`Pods`, `Pages`, `Catalogs`) in every home, in list order. */
-export const homeDirs = (name: string, input?: HomesInput): string[] =>
-  homes(input).map((home) => productPath(home.root).join(home.root, name));
-
 /** Async machine read for long-lived owners. Never probes the network on a request's stack. */
 const missingHomePath = (error: unknown) =>
   error instanceof Error &&
@@ -488,12 +479,6 @@ export async function resolveHomes(
 export function firmSettingsDir(facts?: HomeFacts): string | null {
   const firm = firmHome(facts).root;
   return firm && productPath(firm).join(firm, productPathNames.homeSettingsDirectoryName);
-}
-
-/** The firm key file, `<firm>\keys.json`; null without a firm home. */
-export function firmKeysPath(facts?: HomeFacts): string | null {
-  const firm = firmHome(facts).root;
-  return firm && productPath(firm).join(firm, productPathNames.keysFileName);
 }
 
 function resolveDocumentsPath(): string {

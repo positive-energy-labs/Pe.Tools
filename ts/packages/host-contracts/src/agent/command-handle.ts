@@ -29,7 +29,6 @@ export interface CommandHandle<
   readonly _input?: I;
   readonly _output?: O;
 }
-export type InputOf<H> = H extends CommandHandle<string, infer I> ? I : never;
 
 /** Product contracts contribute their command types through their own registration modules. */
 export interface ProductCommands {}

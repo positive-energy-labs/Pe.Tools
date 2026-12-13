@@ -15,7 +15,6 @@ export const sdkSessionReferenceSchema = z.strictObject({
     startedAt: z.number().int().positive(),
   }),
 });
-export type SdkSessionReference = z.infer<typeof sdkSessionReferenceSchema>;
 export const sdkSessionTargetSchema = z.union([
   sdkSessionSelectionSchema,
   sdkSessionReferenceSchema,

@@ -92,8 +92,6 @@ export function subjectName(
         : ref.key);
   return ref.sub ? `${name} · ${"port" in ref.sub ? `port ${ref.sub.port}` : ref.sub.field}` : name;
 }
-export type SubjectPlacement = z.output<typeof placementSchema>;
-export type SubjectSub = z.output<typeof subSchema>;
 
 export type SubjectRefRefusal = {
   readonly ok: false;
@@ -252,15 +250,3 @@ export const nameOf = (
   const ref = value.kind === "ids" && value.ids[0] ? subjectOf(value.ids[0]) : null;
   return ref?.keyKind === "name" ? (ref.key[0] ?? "") : "";
 };
-export type ParameterSubject = Extract<SubjectRef, { keyKind: "UniqueId" }> & {
-  readonly placement?: undefined;
-  readonly sub?: undefined;
-};
-export const parameterSubject = (ref: SubjectRef): SubjectRefResult<ParameterSubject> =>
-  ref.keyKind !== "UniqueId"
-    ? refuse("bad-key", "a parameter binding keys by UniqueId")
-    : ref.placement !== undefined
-      ? refuse("bad-placement", "a parameter binding has no placement")
-      : ref.sub !== undefined
-        ? refuse("bad-sub", "a parameter binding has no sub")
-        : ok(ref as ParameterSubject);

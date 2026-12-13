@@ -16,7 +16,6 @@ import {
   retainedRefusalSchema,
   retainedFootprintSchema,
   type RetainedOriginalTarget,
-  type RetainedWorkKey,
 } from "./receipt-evidence.ts";
 
 /** A narrow projection of script result evidence, including retained string-only results. */
@@ -54,25 +53,11 @@ export const receiptTargetSchema = z.union([
 ]);
 export type ReceiptTarget = ExecutionTarget | z.infer<typeof unavailableOriginalTargetSchema>;
 export { sameReceiptWork } from "./receipt-work.ts";
-/** A document receipt target: the key it was admitted on, with the fence when it was an act. */
-export const receiptDocumentTargetSchema = executionTargetSchema.options[3];
-export type ReceiptDocumentTarget = z.infer<typeof receiptDocumentTargetSchema>;
 export function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
   // A restored row is the target it was admitted with: its exact key and fence are the act a
   // recovered step carries (owner ruling 5). Only a retained session incarnation is unavailable.
   const fresh = executionTargetSchema.safeParse(original);
   return fresh.success ? fresh.data : { kind: "unavailable-original", original };
-}
-export const receiptWorkBindingSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("work"), key: workKeySchema }),
-  z.strictObject({ kind: z.literal("unavailable-original"), original: retainedWorkKeySchema }),
-]);
-export type ReceiptWorkBinding = z.infer<typeof receiptWorkBindingSchema>;
-export function projectRetainedWork(original: RetainedWorkKey): ReceiptWorkBinding {
-  const fresh = workKeySchema.safeParse(original);
-  return fresh.success
-    ? { kind: "work", key: fresh.data }
-    : { kind: "unavailable-original", original };
 }
 /** One public outcome vocabulary across host receipts, Pea and the shell Timeline. */
 export const invocationOutcomeSchema = z.strictObject({
@@ -178,7 +163,6 @@ export const timelineSnapshotSchema = z.strictObject({
   workRevision: z.number().int().nonnegative(),
   readingHashes: z.record(z.string(), z.string()),
 });
-export type TimelineSnapshot = z.infer<typeof timelineSnapshotSchema>;
 
 /** A capture an action produced, by the store that holds it: a picture, by its bytes. */
 const captureRefSchema = z.strictObject({
@@ -272,8 +256,6 @@ const retainedAttempt = actionAttempt.extend({
   basis: retainedBasisSchema.nullable(),
   target: retainedOriginalTargetSchema,
 });
-export const executableActionReceiptSchema = receiptStates(actionAttempt);
-export type ExecutableActionReceipt = z.infer<typeof executableActionReceiptSchema>;
 const persistedDefinition = receiptStates(
   retainedAttempt.extend({
     retirements: retainedAttempt.shape.retirements.removeDefault(),
@@ -296,17 +278,6 @@ export function projectActionReceipt(row: PersistedActionReceipt): ActionReceipt
     ...row,
     target: projectReceiptTarget(row.target),
   });
-}
-/** The public unavailable case is a projection. Disk keeps the exact original target. */
-export function persistActionReceipt(row: ActionReceipt): PersistedActionReceipt {
-  return persistedActionReceiptSchema.parse({
-    ...row,
-    target: row.target.kind === "unavailable-original" ? row.target.original : row.target,
-  });
-}
-/** The owner's decoder preserves defaults and derived outcomes that JSON Schema cannot execute. */
-export function actionReceiptListDecoder(): z.ZodType<ActionReceipt[]> {
-  return actionReceiptSchema.array();
 }
 
 const statusAttempt = retainedAttempt
@@ -342,11 +313,6 @@ export const nativeReceiptSchema = z.object({
   verdict: z.string(),
 });
 export type NativeReceipt = z.infer<typeof nativeReceiptSchema>;
-export const nativeReceiptFailureSchema = z.object({
-  error: z.string(),
-  statusCode: z.number(),
-  outcome: z.string().optional(),
-});
 
 /** A view is named with its document: an op can touch more than one. */
 export const viewRefSchema = z.strictObject({
@@ -354,7 +320,6 @@ export const viewRefSchema = z.strictObject({
   uniqueId: z.string(),
   id: z.number().int(),
 });
-export type ViewRef = z.infer<typeof viewRefSchema>;
 const changed = {
   transactions: z.array(z.string()),
   added: z.number().int().nonnegative(),
@@ -404,23 +369,6 @@ export const observedSchema = z.looseObject({
   revision: z.number().int().nullish(),
 });
 export type Observed = z.infer<typeof observedSchema>;
-/** The one object a C# op writes to its receipt's response file (`OpReceiptResponse`),
- * which `pe-revit op result` returns as `response`. A success has `payload` and no `error`; a
- * failure has `error` and no `payload`. Both carry `touched`: a failed or cancelled call may still
- * have written. `evidence` is absent when the op's response type declares none. The verdict is on
- * the SDK receipt, not here. */
-export const nativeReceiptResponseSchema = z.union([
-  z.strictObject({
-    payload: z.unknown().refine((value) => value !== undefined, "Success requires a payload key"),
-    touched: touchedSchema.refine(
-      (value) => value.kind !== "unauthorized",
-      "Unauthorized changes cannot succeed",
-    ),
-    evidence: observedSchema.optional(),
-  }),
-  z.strictObject({ ...nativeReceiptFailureSchema.shape, touched: touchedSchema }),
-]);
-export type NativeReceiptResponse = z.infer<typeof nativeReceiptResponseSchema>;
 
 /** A projection of the durable receipt, never a second writable outcome. */
 export function invocationOutcome(row: ActionReceipt | ActionStatus): InvocationOutcome {

@@ -16,11 +16,6 @@ export const PE_MCP_PATH = "/pe/mcp";
  * (or a same-origin `next`) holding T3's owner session cookie. Anything else lands without one.
  */
 export const PE_SIGN_IN_PATH = "/pe/sign-in";
-/**
- * The engine's id for the tool call a T3-bound Pea request belongs to. It labels the call within
- * the run T3's bearer already proves, and the host reads it for no other caller.
- */
-export const HOST_ENGINE_CALL_HEADER = "x-pe-engine-call";
 /** The env var a harness child and its shell carry their context token in. */
 export const HOST_CONTEXT_VARIABLE = "PE_CONTEXT";
 export { productInstallLayout } from "../vendor/generated/product.g.ts";

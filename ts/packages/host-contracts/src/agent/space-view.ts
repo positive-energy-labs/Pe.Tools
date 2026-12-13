@@ -108,7 +108,6 @@ export function offsetSpaceCut(cut: {
   return shifted;
 }
 
-const point = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 const polyline = z
   .array(z.tuple([z.number().finite(), z.number().finite()]))
   .max(56)
@@ -151,17 +150,3 @@ export const spaceSceneSchema = z.string().regex(/^[a-f0-9]{64}$/);
  * Frames (u, v | w): top (X, Y | Z), north (-X, Z | Y), east (Y, Z | X). An empty polyline clips nothing. */
 export const spaceCutsSchema = z.strictObject({ top: cut, north: cut, east: cut });
 export const emptySpaceCut = { polyline: [], closed: false, offset: 0, keepInside: true };
-const view = {
-  scene: spaceSceneSchema,
-  camera: point,
-  target: point,
-  hidden: z.array(z.string().max(4096)).max(50000),
-  isolated: z.array(z.string().max(4096)).max(50000).nullable(),
-  selected: z.string().max(4096).nullable(),
-};
-export const spaceViewSchema = z.strictObject({
-  version: z.literal(2),
-  ...view,
-  cuts: spaceCutsSchema,
-});
-export type SpaceViewState = z.output<typeof spaceViewSchema>;

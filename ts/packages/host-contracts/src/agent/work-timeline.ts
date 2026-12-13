@@ -107,7 +107,6 @@ export const workTimelineArgsSchema = z.strictObject({
     .refine((key) => key.binding === "document", "Timeline needs a document binding")
     .optional(),
 });
-export type WorkTimelineArgs = z.infer<typeof workTimelineArgsSchema>;
 
 /** Body of `work.history`. The host refuses when `expected` is not the step it would take. */
 export const workStepRequestSchema = z.strictObject({

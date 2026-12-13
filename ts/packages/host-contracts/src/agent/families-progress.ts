@@ -8,4 +8,3 @@ export const familiesReadProgressSchema = z.object({
   workers: z.number().int().nonnegative(),
   message: z.string().optional(),
 });
-export type FamiliesReadProgress = z.infer<typeof familiesReadProgressSchema>;

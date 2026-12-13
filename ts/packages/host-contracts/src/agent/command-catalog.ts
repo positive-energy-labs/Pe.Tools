@@ -768,7 +768,6 @@ function commandAxes(key: string, action: Command): CatalogLink {
   if (!axes) throw Error(`Command ${key} has no declared catalog axes`);
   return commandLink(key, action, axes);
 }
-export const peRouteUrl: PeApi<Routes>["peRouteUrl"] = api.peRouteUrl;
 export const createPeClient: PeApi<Routes>["createPeClient"] = api.createPeClient;
 export type PeRouteId = keyof Routes;
 

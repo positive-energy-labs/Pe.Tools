@@ -6,7 +6,6 @@ import {
   documentKeySchema,
   documentActTargetSchema,
   openFenceSchema,
-  type DocumentActTarget,
   type DocumentKey,
   type DocumentResolution,
   type OpenFence,
@@ -39,17 +38,6 @@ export function resolveDocumentKey<T extends RosterIdentity>(
   return { kind: "resolved", document };
 }
 
-/** Resolve an act against the same cut and require its exact lifetime and key epoch. */
-export function resolveDocumentAct<T extends RosterIdentity>(
-  target: DocumentActTarget & { session?: string },
-  roster: readonly T[],
-): Resolution<T> {
-  const result = resolveDocumentKey(target.key, roster, target.session);
-  if (result.kind !== "resolved") return result;
-  const { fence } = result.document;
-  return fence && sameOpenFence(fence, target.fence) ? result : { kind: "stale-fence" };
-}
-
 const documentAddressPattern =
   /^(?:[A-Za-z]:[\\/]|\\\\)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -63,31 +51,9 @@ export const addressSchema = z
   .brand<"Address">();
 export type Address = z.infer<typeof addressSchema>;
 
-export const address = (value: string): Address => addressSchema.parse(value);
-
 /** GUID case and Windows path case/separators do not distinguish documents. */
 export const sameAddress = (a: Address, b: Address): boolean =>
   a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
-
-/**
- * The bridge session id a caller's `session` names: a bridge id as it is, else the one connected
- * attachment whose SDK id it is. An unknown or shared label is returned unchanged for the resolver to refuse.
- */
-export function bridgeSessionFor(
-  session: string,
-  attachments: readonly {
-    sessionId?: string | null;
-    sdkSessionId?: string | null;
-    connected: boolean;
-  }[],
-): string {
-  if (attachments.some((attachment) => attachment.sessionId === session)) return session;
-  const named = attachments.filter(
-    (attachment) =>
-      attachment.connected && attachment.sessionId && attachment.sdkSessionId === session,
-  );
-  return named.length === 1 ? (named[0]?.sessionId ?? session) : session;
-}
 
 export const documentRequestSchema = z.strictObject({
   kind: z.literal("document"),
@@ -255,6 +221,3 @@ export function resolveInventoryDocument(
       }
     : { kind: "choose", reason: "document-closed" };
 }
-
-/** The stable key of a Target request; null is the empty key. */
-export const targetKey = (target: DocumentRequest | null): string => target?.key ?? "";

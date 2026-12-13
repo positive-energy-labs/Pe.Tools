@@ -1,12 +1,10 @@
 import { Schema } from "effect";
-import type { SessionObservation } from "../sdk-contract.ts";
 import type { HostLane } from "../runtime-owner.ts";
 
 // 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.
 export const HOST_CONTRACT_VERSION = 58 as const;
 /** Snapshot marker: every listed openId is the SDK's id for that open lifetime. Absent = no join. */
 export const DOCUMENT_IDENTITY_AUTHORITY = "sdk-open-v1" as const;
-export type DocumentIdentityAuthority = typeof DOCUMENT_IDENTITY_AUTHORITY;
 export const HOST_RPC_SDK_SESSION_HEADER = "x-pe-sdk-session" as const;
 /** Private exact attachment identity; never an SDK name or selector language. */
 export const HOST_RPC_BRIDGE_SESSION_HEADER = "x-pe-bridge-session-id" as const;
@@ -32,11 +30,6 @@ export async function computeBridgeSessionId(identity: {
 const nullableString = Schema.optional(Schema.NullOr(Schema.String));
 
 // SDK census disclosure only. An observed process can be adopted by an SDK mutation.
-export type Custody = SessionObservation extends infer Observation
-  ? Observation extends { readonly case: "observed-active" }
-    ? "observed"
-    : "controlled"
-  : never;
 // Host/UI lane. The SDK calls the source payload `checkout`; only presentation calls it `dev`.
 export type Lane = HostLane;
 
@@ -47,17 +40,6 @@ export const hostRuntimeAssemblyDataSchema = Schema.Struct({
   name: Schema.String,
   version: nullableString,
 });
-export type HostRuntimeAssemblyData = Schema.Schema.Type<typeof hostRuntimeAssemblyDataSchema>;
-
-export const validationIssueSchema = Schema.Struct({
-  code: Schema.String,
-  instancePath: Schema.String,
-  message: Schema.String,
-  schemaPath: nullableString,
-  severity: Schema.String,
-  suggestion: nullableString,
-});
-export type ValidationIssue = Schema.Schema.Type<typeof validationIssueSchema>;
 
 const openFenceSchema = Schema.Struct({
   incarnationId: Schema.String,

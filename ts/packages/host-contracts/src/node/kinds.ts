@@ -7,9 +7,7 @@ export {
   derivedName,
   sha256Hex,
   read,
-  readHomeAsync,
   writeHome,
-  createState,
   updateState,
   updateFence,
   patchState,
@@ -17,11 +15,9 @@ export {
   createStateCache,
   stateMarker,
   isStateTemporary,
-  scanStateDirectory,
   StateRejected,
   readStateAsync,
   readState,
-  readAsync,
   stateValue,
   StateUnavailable,
   StateOverLimit,
@@ -31,37 +27,12 @@ export {
   readLines,
   appendLine,
   appendStateLine,
-  appendLinesBounded,
   readDerivedIn,
   writeDerivedIn,
   rest,
-  rested,
 } from "./store.ts";
-export { writeGenerated } from "./store.ts";
 
 const mintToken = Symbol("kind-mint");
-let mintGenerated: (root: string, segments: readonly string[]) => GeneratedFile;
-/** Disposable build output, outside content homes and product state. Only its kind mints a file. */
-export class GeneratedFile {
-  readonly #brand = true;
-  readonly path: string;
-  private constructor(token: typeof mintToken, path: string) {
-    if (token !== mintToken) throw Error("Generated output requires a kind-minted file.");
-    this.path = path;
-    Object.freeze(this);
-  }
-  static {
-    mintGenerated = (root, segments) => new GeneratedFile(mintToken, under(root, segments));
-  }
-  static assert(file: unknown): void {
-    if (typeof file !== "object" || file === null || !(#brand in file))
-      throw Error("Generated output requires a kind-minted file.");
-  }
-}
-Object.freeze(GeneratedFile);
-export const generatedKind = (segments: readonly string[]) => ({
-  in: (root: string): GeneratedFile => mintGenerated(root, segments),
-});
 
 import { mintHomePath, mintStatePath, type HomePath, type StatePath } from "../store-paths.ts";
 import type {

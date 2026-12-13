@@ -152,12 +152,6 @@ export function stateTree(root: string): StateRoot & {
   };
 }
 
-/** Relative segments of a named row, obtained from the table instead of re-spelled by callers. */
-export function stateSegments(row: keyof StateRoot): string[] {
-  const layout = stateTree("");
-  return filesystemPath.relative(layout.state, layout[row]).split(/[\\/]/).filter(Boolean);
-}
-
 /** Bind a table row to its machine, retaining the machine root. */
 export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
   if (!containsPath(machine.state, path))
