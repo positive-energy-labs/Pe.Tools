@@ -19,12 +19,7 @@ import {
   type SessionStartResult,
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import { HeavyReadCache, RevitFleet } from "@pe/host-core";
-import type {
-  CommandFleet,
-  CommandFleetDocument,
-  CommandFleetRoster,
-} from "@pe/host-internal/product";
+import { HeavyReadCache, RevitFleet, type FleetDocument, type FleetRoster } from "@pe/host-core";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
@@ -95,20 +90,20 @@ export interface FamiliesReaderPorts {
   readonly store: (cache: HeavyReadCache["Service"], now: () => string) => ProgressStore;
   readonly assertFresh: (document: DocumentKey, capturedAt: string) => void;
   readonly documentRow: (
-    roster: CommandFleetRoster,
+    roster: FleetRoster,
     key: DocumentKey,
     fence?: OpenFence,
     session?: string,
-  ) => CommandFleetDocument | undefined;
+  ) => FleetDocument | undefined;
   readonly readNative: (
-    fleet: CommandFleet,
+    fleet: RevitFleet["Service"],
     target: Target,
     key: typeof OP,
     input: RevitMatrixLoadedFamilies.Req.Request,
     requestId: string,
   ) => Effect.Effect<Matrix, unknown>;
   readonly workerDocument: (
-    fleet: CommandFleet,
+    fleet: RevitFleet["Service"],
     sdkSession: string,
     openId: string,
   ) => Effect.Effect<Target | undefined>;
@@ -166,7 +161,7 @@ async function cancelFamiliesRead({ runs }: Reader, id: string, document: Docume
 }
 
 interface ReadFamiliesOptions {
-  readonly fleet?: CommandFleet;
+  readonly fleet?: RevitFleet["Service"];
   readonly cache?: HeavyReadCache["Service"];
   readonly readId: string;
   readonly work: WorkKey;

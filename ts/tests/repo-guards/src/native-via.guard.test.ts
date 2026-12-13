@@ -118,6 +118,11 @@ test("no native read sends an Internal == true Read without derived-command prov
       key: "revit.read.commands.list",
       via: '"route:capabilities.find"',
     }),
+    expect.objectContaining({
+      at: expect.stringMatching(/^products\/rooms\/host\/src\/takeoffs\.ts:/),
+      key: "takeoffs.record-replacements",
+      via: "provenance",
+    }),
   ]);
   expect(
     calls.filter((c) => c.key === null).map((c) => [c.at.replace(/:\d+$/, ""), c.via]),

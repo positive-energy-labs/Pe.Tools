@@ -5,6 +5,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, test } from "vite-plus/test";
@@ -34,22 +35,16 @@ const ALLOWED_WITH_JOURNALED_DISPATCH: Readonly<Record<string, number>> = {
   "apps/host/src/command-registry.ts": 1,
 };
 const ALLOWED_RUN_PODS: Readonly<Record<string, number>> = {
-  "apps/host/src/call-route.ts": 1,
-  "apps/host/src/command-registry.ts": 1,
   "apps/host/src/pod-command-helpers.ts": 2,
   "apps/host/src/pods-actions.ts": 4,
-  "products/ducts/host/src/action-runtime.ts": 1,
-  "products/fans/host/src/actions.ts": 1,
 };
 const ALLOWED_COMMAND_EXECUTOR_IMPORTERS = new Set<string>([
   "apps/host/src/catalog-work-actions.ts",
   "apps/host/src/command-registry.ts",
   "apps/host/src/gateway-actions.ts",
-  "apps/host/src/product-runtime.ts",
   "apps/host/src/slots/sheet.ts",
   "apps/host/src/work-write-boundary.ts",
   "packages/host-internal/src/product.ts",
-  "products/families/host/src/family-actions.ts",
 ]);
 
 type GuardKind =
@@ -57,7 +52,8 @@ type GuardKind =
   | "withJournaledDispatch"
   | "runPods"
   | "journalAdmit"
-  | "productFleetDispatch";
+  | "productFleetDispatch"
+  | "legacyProductCommand";
 type ReceiverKind = "journal" | "fleet";
 
 const DIRECT_FN_KINDS: Readonly<Record<string, GuardKind>> = {
@@ -99,16 +95,21 @@ type FileScan = {
   readonly runPods: number;
   readonly importsCommandExecutor: boolean;
   readonly directProductFleetDispatch: string[];
+  readonly productViolations: string[];
 };
 
 function scanSource(file: string, source: string): FileScan {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const isProduct = file.startsWith("products/");
+  const isProduct = /^products\/[^/]+\/host\/src\//.test(file);
 
   const fnAliases = new Map<string, GuardKind>(
     Object.entries(DIRECT_FN_KINDS) as [string, GuardKind][],
   );
+  if (isProduct) fnAliases.set("command", "legacyProductCommand");
+  const productViolations: string[] = [];
+  const productHit = (node: ts.Node, label: string) =>
+    productViolations.push(`${file}:${lineOf(node.getStart(sf))} ${label}`);
   const receiverAliases = new Map<string, ReceiverKind>();
   const journalAdmit: string[] = [];
   const directProductFleetDispatch: string[] = [];
@@ -134,6 +135,7 @@ function scanSource(file: string, source: string): FileScan {
 
   const classifyMember = (recv: ts.Expression, prop: string): GuardKind | null => {
     if (prop in DIRECT_FN_KINDS) return DIRECT_FN_KINDS[prop]!;
+    if (isProduct && prop === "command") return "legacyProductCommand";
     const rk = classifyReceiver(recv);
     if (prop === "admit" && rk === "journal") return "journalAdmit";
     if (isProduct && prop === "dispatch" && rk === "fleet") return "productFleetDispatch";
@@ -156,11 +158,33 @@ function scanSource(file: string, source: string): FileScan {
     else if (kind === "runPods") runPods++;
     else if (kind === "journalAdmit")
       journalAdmit.push(`${file}:${lineOf(node.getStart(sf))} ${label}`);
+    else if (kind === "legacyProductCommand") productHit(node, label);
     else if (kind === "productFleetDispatch")
       directProductFleetDispatch.push(`${file}:${lineOf(node.getStart(sf))} ${label}`);
   };
 
   const walk = (node: ts.Node) => {
+    if (isProduct) {
+      const specifier =
+        ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+          ? node.moduleSpecifier
+          : ts.isCallExpression(node) &&
+              (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+                node.expression.getText(sf) === "require")
+            ? node.arguments[0]
+            : undefined;
+      if (
+        specifier &&
+        ts.isStringLiteralLike(specifier) &&
+        (specifier.text.startsWith("node:") || isBuiltin(specifier.text))
+      )
+        productHit(node, specifier.text);
+      if (
+        (ts.isIdentifier(node) && ["Buffer", "ActionExecution", "RunPods"].includes(node.text)) ||
+        (ts.isElementAccessExpression(node) && staticPropName(node) === "Buffer")
+      )
+        productHit(node, node.getText(sf));
+    }
     if (ts.isImportDeclaration(node) && node.importClause?.namedBindings) {
       const bindings = node.importClause.namedBindings;
       if (ts.isNamedImports(bindings)) {
@@ -171,6 +195,7 @@ function scanSource(file: string, source: string): FileScan {
           if (orig === "JournalCommand") {
             journalAdmit.push(`${file}:${lineOf(el.getStart(sf))} JournalCommand`);
           }
+          if (isProduct && orig === "command") fnAliases.set(local, "legacyProductCommand");
           if (orig in DIRECT_FN_KINDS) fnAliases.set(local, DIRECT_FN_KINDS[orig]!);
         }
       }
@@ -227,6 +252,7 @@ function scanSource(file: string, source: string): FileScan {
     runPods,
     importsCommandExecutor,
     directProductFleetDispatch,
+    productViolations,
   };
 }
 
@@ -237,12 +263,14 @@ function scanProductionAst() {
   const runPods = new Map<string, number>();
   const commandExecutorImporters = new Set<string>();
   const directProductFleetDispatch: string[] = [];
+  const productViolations: string[] = [];
 
   for (const file of prodFiles()) {
     const source = readFileSync(resolve(TS_ROOT, file), "utf8");
     const res = scanSource(file, source);
     journalAdmit.push(...res.journalAdmit);
     directProductFleetDispatch.push(...res.directProductFleetDispatch);
+    productViolations.push(...res.productViolations);
     if (res.toCoreCommand > 0) toCoreCommand.set(file, res.toCoreCommand);
     if (res.withJournaledDispatch > 0) withJournaledDispatch.set(file, res.withJournaledDispatch);
     if (res.runPods > 0) runPods.set(file, res.runPods);
@@ -256,6 +284,7 @@ function scanProductionAst() {
     runPods,
     commandExecutorImporters,
     directProductFleetDispatch,
+    productViolations,
   };
 }
 
@@ -285,7 +314,7 @@ describe("one executable command guard (B1-Executor downward-only ratchet)", () 
     expect(scan.directProductFleetDispatch).toEqual([]);
   });
 
-  test("ratchets toCoreCommand (<= 1), withJournaledDispatch (<= 1), and runPods (<= 10) strictly down", () => {
+  test("ratchets toCoreCommand (<= 1), withJournaledDispatch (<= 1), and runPods (<= 6) strictly down", () => {
     assertRatchet(scan.toCoreCommand, ALLOWED_TO_CORE_COMMAND, "toCoreCommand");
     assertRatchet(
       scan.withJournaledDispatch,
@@ -300,6 +329,10 @@ describe("one executable command guard (B1-Executor downward-only ratchet)", () 
       .filter((file) => !ALLOWED_COMMAND_EXECUTOR_IMPORTERS.has(file))
       .sort();
     expect(unexpected).toEqual([]);
+  });
+
+  test("bans legacy command and Node-only code in product hosts", () => {
+    expect(scan.productViolations).toEqual([]);
   });
 
   test("bans module-global reader registration in home-files.ts", () => {
@@ -347,6 +380,12 @@ describe("one executable command guard (B1-Executor downward-only ratchet)", () 
       "products/ducts/host/src/__alias_probe.ts",
       `
         import * as prod from "@pe/host-internal/product";
+        import { command as old } from "@pe/host-internal/product";
+        import crypto from "node:crypto";
+        old();
+        prod["command"]();
+        globalThis["Buffer"];
+        Buffer.from("data");
         type T = prod.CommandExecutor;
         const fl = ctx.revitFleet;
         const { dispatch: send } = fl;
@@ -358,5 +397,6 @@ describe("one executable command guard (B1-Executor downward-only ratchet)", () 
     );
     expect(productProbe.importsCommandExecutor).toBe(true);
     expect(productProbe.directProductFleetDispatch).toHaveLength(3);
+    expect(productProbe.productViolations).toHaveLength(5);
   });
 });

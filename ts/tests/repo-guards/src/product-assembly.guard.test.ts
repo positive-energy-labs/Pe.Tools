@@ -222,7 +222,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     });
     expect(guides.productGuides).toEqual([{ instructions: "Fixture guide.", skills: [] }]);
     expect(
-      hostExecutors.productExecutors({} as never, {
+      hostExecutors.productExecutors({
         captures: {
           kept: new CaptureKinds({
             db: authorityForState(stateTree(root).directory("host", "assembly"), true),
@@ -231,7 +231,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
             run: runEffect,
           }),
         },
-        roots: { sourceRoot: null, rootPath: root },
         files: { firm: unused, home: unused },
       }).executors,
     ).toHaveProperty([freshCommand]);

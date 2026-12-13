@@ -183,6 +183,7 @@ export function renderProductAssembly(checkout: string) {
       [productAssemblyPaths.executors]: source(
         ...imports("host", "host"),
         'import { bindProducts } from "./product-runtime.ts";',
+        'export { familyCommandsFor } from "@pe/families-host";',
         `export const { productExecutors, productReads, productHomeReaders, productHttp, productLocal, productFiles, productEmitters } = bindProducts([${hosts.join(", ")}]);`,
       ),
     },

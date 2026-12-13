@@ -10,7 +10,6 @@ import type {
 } from "@pe/host-contracts/generated";
 import {
   actFor,
-  bindingStep,
   command,
   nativeStep,
   refused,
@@ -20,7 +19,6 @@ import {
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DocumentMarks } from "../document-marks.ts";
 import { projectReader } from "../fleet-helpers.ts";
-import type { SheetExecutors } from "../product-runtime.ts";
 
 /*
  * The host side of the sheet slot (ADR 0030 rule 4; ADR 0035 rule 3). One pair, `sheet.plan` and
@@ -144,6 +142,12 @@ function parameterExecutor(
       const sheet = deps.workspace?.sheet(work.key.route);
       if (!sheet)
         throw refused(`Route ${work.key.route} declares no sheet slot`, "sheet.undeclared");
+      const places = Object.values(sheet.bindings).map(({ home }) => home.at);
+      if (places.includes("store") || !places.includes("parameter"))
+        throw refused(
+          `No sheet executor for Work route ${work.key.route}`,
+          "sheet.executor-unknown",
+        );
       return {
         effects: [{ kind: "document", key: target }],
         prepare: Effect.fn("Sheet.prepare")(function* () {
@@ -207,72 +211,11 @@ function parameterExecutor(
   });
 }
 
-const preparedBy = z.object({ route: z.string().nullable(), value: z.unknown() });
-const missingExecutor = (route: string) =>
-  refused(`No sheet executor for Work route ${route}`, "sheet.executor-unknown");
-
 export function sheetExecutors(
   bridge: CommandFleet,
   deps: SheetDependencies,
-  sheets: SheetExecutors = new Map(),
 ): Record<string, CommandExecutor> {
   return Object.fromEntries(
-    Object.values(SHEET_COMMANDS).map((key) => {
-      const parameters = parameterExecutor(bridge, deps, key);
-      const inner = (value: unknown) => {
-        const prepared = preparedBy.parse(value);
-        const executor = prepared.route === null ? parameters : sheets.get(prepared.route)?.[key];
-        if (!executor) throw missingExecutor(prepared.route!);
-        return { executor, value: executor.prepared.parse(prepared.value) };
-      };
-      const executor: CommandExecutor = {
-        definition: commands[key],
-        prepared: preparedBy,
-        sealInput: preparedBy,
-        seal: (value) => {
-          const { executor, value: parsed } = inner(value);
-          return executor.seal!(parsed);
-        },
-        bind: async (ctx) => {
-          const { work, doc } = sheetInput.parse(ctx.admission.input);
-          const { route } = work.key;
-          const sheet = deps.workspace?.sheet(route);
-          const owner = sheets.get(route);
-          if (!sheet && !owner)
-            throw refused(`Route ${route} declares no sheet slot`, "sheet.undeclared");
-          if (sheet) {
-            if (!owner) {
-              // Only an explicitly parameter-backed sheet can use the platform executor.
-              const places = Object.values(sheet.bindings).map(({ home }) => home.at);
-              if (places.includes("store") || !places.includes("parameter"))
-                throw missingExecutor(route);
-            }
-            validateSheetValues(sheet, doc);
-          }
-          const bound = await (owner ? owner[key] : parameters).bind(ctx);
-          return {
-            ...bound,
-            prepare: () =>
-              Effect.map(
-                bindingStep(() => bound.prepare?.()),
-                (value) => ({
-                  route: owner ? route : null,
-                  value,
-                }),
-              ),
-          };
-        },
-        run: (ctx, execution) => {
-          const { executor, value } = inner(execution.prepared);
-          return executor.run(ctx, { ...execution, prepared: value });
-        },
-        // The routed product declares what its own write retires.
-        retire: (prepared, outcomes, input) => {
-          const { executor, value } = inner(prepared);
-          return executor.retire?.(value, outcomes, input) ?? [];
-        },
-      };
-      return [key, executor];
-    }),
+    Object.values(SHEET_COMMANDS).map((key) => [key, parameterExecutor(bridge, deps, key)]),
   );
 }

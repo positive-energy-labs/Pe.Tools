@@ -1,13 +1,8 @@
+import { type Command } from "@pe/host-core";
 import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";
-import type {
-  CommandExecutor,
-  CommandFleet,
-  HostOffers,
-  implement,
-} from "@pe/host-internal/product";
+import type { HostOffers, implement } from "@pe/host-internal/product";
 import { platformFiles, type ProductDeclaration } from "@pe/host-contracts/agent/product";
-type SheetOwner = Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], CommandExecutor>;
-export type SheetExecutors = ReadonlyMap<string, SheetOwner>;
+type SheetOwner = Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], Command<any, any>>;
 
 /** One table from every product's, refusing a key two products claim or the platform holds. */
 function merged<T>(
@@ -45,25 +40,10 @@ export function bindProducts(
     productReads: hosts.flatMap(({ reads }) => reads),
     productHomeReaders,
     /** Every declared `http` route with its body: the call route mounts each, and names none. */
-    productHttp: hosts.flatMap(({ product, http }) =>
-      Object.entries(product.http).map(([key, route]) => {
-        const run = http[key];
-        if (!run) throw Error(`No host body for the HTTP route ${key}`);
-        return { route, run };
-      }),
-    ),
-    /** Every declared local operation with its request schema and body, by catalog key. */
+    productHttp: hosts.flatMap(({ http }) => http),
     productLocal: merged(
       "local operation",
-      hosts.map(({ product, local }) =>
-        Object.fromEntries(
-          Object.entries(product.local).map(([key, { request, effects }]) => {
-            const run = local[key];
-            if (!run) throw Error(`No host body for the local operation ${key}`);
-            return [key, { request, effects, run }];
-          }),
-        ),
-      ),
+      hosts.map(({ local }) => local),
     ),
     /** Every declared host file with its body, by the name `hostFile` gives its input. */
     productFiles: merged(
@@ -91,15 +71,15 @@ export function bindProducts(
       "emitting call",
       hosts.map(({ emitters }) => emitters),
     ),
-    productExecutors(bridge: CommandFleet, deps: HostOffers) {
-      const executors: Record<string, CommandExecutor> = Object.create(null);
+    productExecutors(deps: HostOffers) {
+      const executors: Record<string, Command<any, any>> = Object.create(null);
       const sheets = new Map<string, SheetOwner>();
       for (const { product, executors: make } of hosts) {
         const {
           [SHEET_COMMANDS.plan]: plan,
           [SHEET_COMMANDS.apply]: apply,
           ...commands
-        } = make(bridge, deps);
+        } = make(deps);
         for (const [key, executor] of Object.entries(commands)) {
           if (Object.hasOwn(executors, key)) throw Error(`Duplicate product executor ${key}`);
           executors[key] = executor;

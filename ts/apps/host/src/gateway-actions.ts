@@ -60,7 +60,6 @@ import {
   reconcilePackageChanges,
 } from "./pod-index.ts";
 import { scratchPageDirectory } from "./page-libraries.ts";
-import { productLocal } from "./product-executors.generated.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import {
   bindProjectFolder,
@@ -402,20 +401,8 @@ export function gatewayExecutor(
           case "aps.auth.login":
           case "aps.auth.logout":
             break;
-          default: {
-            // A product's mutating local operation declares the files it writes.
-            const declared = Object.hasOwn(productLocal, key)
-              ? productLocal[key]?.effects
-              : undefined;
-            if (!declared) throw refused(`'${key}' has no declared external effect adapter`);
-            // `validateInput` decoded `authored` by the request schema the declaration types this by.
-            effects.push(
-              ...declared(authored).map((path) => ({
-                kind: "file" as const,
-                path: resolve(path),
-              })),
-            );
-          }
+          default:
+            throw refused(`'${key}' has no declared external effect adapter`);
         }
       }
       return {

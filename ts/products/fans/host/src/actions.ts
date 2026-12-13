@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { FeedDeps, Refused, RequestIdentity } from "@pe/host-core";
 import { product } from "@pe/fans-contract/product";
 import { readCatalogs } from "@pe/ducts-host/duct-catalogs";
 import { workElementId } from "@pe/ducts-domain/work-subject";
@@ -14,7 +16,7 @@ import { stagedValues } from "@pe/duct-systems-contract/ducts";
 
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
-import { refused } from "@pe/host-internal/product";
+import { productRefusal, productTry } from "@pe/host-internal/product-command";
 
 import {
   buildCalc,
@@ -40,7 +42,11 @@ import {
 } from "@pe/ducts-domain/staged";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 
-import { ductActionBody, type DuctActionPreparation } from "@pe/ducts-host/action-runtime";
+import {
+  ductActionBody,
+  type DuctActionPreparation,
+  type ReadSnapshot,
+} from "@pe/ducts-host/action-runtime";
 /** Refused intent cannot authorize ancillary writes, even when those writes planned successfully. */
 export const lossPlanRefusal = (writes: DuctsApply.Res.Response["writes"]) =>
   writes.some((w) => w.outcome === "refused")
@@ -48,16 +54,18 @@ export const lossPlanRefusal = (writes: DuctsApply.Res.Response["writes"]) =>
     : null;
 
 /** A fan preview acquires both sides, as its worksheet does. A truncated walk never previews a write. */
-export async function lossSnapshot(
+export const lossSnapshot = Effect.fn("Fans.lossSnapshot")(function* (
   intent: { walk?: { unitId: number; portIndex: number } } | undefined,
-  read: (selector: Record<string, unknown>) => Promise<DuctSnapshot>,
-): Promise<DuctSnapshot> {
-  if (!intent?.walk) throw refused(fanWriteScopeMessage);
-  const snapshot = await read({ kind: "from", unitId: intent.walk.unitId });
+  read: ReadSnapshot,
+) {
+  if (!intent?.walk) return yield* productRefusal(fanWriteScopeMessage);
+  const snapshot = yield* read({ kind: "from", unitId: intent.walk.unitId });
   if (snapshot.walk?.truncated)
-    throw refused("The fan walk is truncated; no writes can be previewed from this scope");
+    return yield* productRefusal(
+      "The fan walk is truncated; no writes can be previewed from this scope",
+    );
   return snapshot;
-}
+});
 
 /** Why a claim writes nothing, in its own evidence (its boundaries, or its coverage gaps and blockers); null when complete. */
 export function claimRefusal(claim: FanClaim): string | null {
@@ -86,14 +94,18 @@ export function claimRefusal(claim: FanClaim): string | null {
 export function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext) {
   const sheet = buildCalc(input),
     claim = sheet.claim;
-  if (claim.kind !== "complete") throw refused(claimRefusal(claim) ?? "", "ducts.claim-incomplete");
+  if (claim.kind !== "complete")
+    throw productRefusal(claimRefusal(claim) ?? "", "ducts.claim-incomplete");
   try {
     ductsPricingData.shape.calcs.element.parse(sheet);
     // P-061, P-067: a complete claim carries a runtime symbol that only buildSheet sets and the mint checks, so a decoded sheet
     // or claim cannot pass. Mint only from the buildSheet above, in this process.
     return { claim, legs: sheet.legs, ...mintWriteRequest(claim, sheet, input, context) };
   } catch (error) {
-    throw refused(error instanceof Error ? error.message : String(error), "ducts.mint-refused");
+    throw productRefusal(
+      error instanceof Error ? error.message : String(error),
+      "ducts.mint-refused",
+    );
   }
 }
 
@@ -149,7 +161,7 @@ export function fanRulings(
   };
 }
 
-async function prepareLosses(p: DuctActionPreparation) {
+const prepareLosses = Effect.fn("Fans.prepareLosses")(function* (p: DuctActionPreparation) {
   let {
     intent,
     read,
@@ -161,19 +173,22 @@ async function prepareLosses(p: DuctActionPreparation) {
     firm,
     pointer,
     deps,
-    runPods,
     appliedAt,
     flow,
   } = p;
 
   const walk = intent.walk;
-  if (!walk) throw refused(fanWriteScopeMessage);
-  const tables = await readNative("ducts.tables", { ids: TABLE_IDS });
+  if (!walk) return yield* productRefusal(fanWriteScopeMessage);
+  const tables = yield* readNative("ducts.tables", { ids: TABLE_IDS });
   const grids = toGrids(tables);
-  const catalogs = await runPods(readCatalogs(deps.files, pointer));
+  const catalogs = yield* readCatalogs(deps.files, pointer);
   const work = workLayer(design);
   // One fan port's calc inputs, as its worksheet reads them: its walk, the far side of accepted joins, and the ruled roster.
-  const inputOf = async (fan: { unitId: number; portIndex: number }, near: DuctSnapshot) => {
+  const context = yield* Effect.context<RequestIdentity | FeedDeps>();
+  const inputOf = Effect.fn("Fans.peerInputs")(function* (
+    fan: { unitId: number; portIndex: number },
+    near: DuctSnapshot,
+  ) {
     const layers = (s: DuctSnapshot) => ({
       terminalFlow: flow?.terminalFlow,
       snapshot: s,
@@ -182,11 +197,17 @@ async function prepareLosses(p: DuctActionPreparation) {
       work,
       catalogs: catalogs.tables,
     });
-    const walked = await followAcceptedJoins(
-      near,
-      resolveInputs(layers(near)).rulings.joins,
-      (unitId) => read({ kind: "from", unitId }),
-    );
+    const walked = yield* Effect.tryPromise({
+      // The domain join traversal accepts an asynchronous reader. Its reads share this request's services and cancellation.
+      try: (signal) =>
+        followAcceptedJoins(near, resolveInputs(layers(near)).rulings.joins, (unitId) =>
+          Effect.runPromiseWith(context)(read({ kind: "from", unitId }), { signal }),
+        ),
+      catch: (error) =>
+        error instanceof Refused
+          ? error
+          : productRefusal(error instanceof Error ? error.message : String(error), "fans.join"),
+    });
     const inputs = resolveInputs(layers(walked));
     // Ruled kinds and roles alone; a unit whose kind or role did not resolve is left for the roster to suggest.
     const roster = suggestRoster(walked, [], {
@@ -213,11 +234,11 @@ async function prepareLosses(p: DuctActionPreparation) {
         encounterRulings: encounterRulings({ work }),
       } satisfies BuildCalcInput,
     };
-  };
-  const { walked, input } = await inputOf(walk, snapshot);
+  });
+  const { walked, input } = yield* inputOf(walk, snapshot);
   snapshot = walked;
   if (snapshot.walk?.truncated)
-    throw refused(
+    return yield* productRefusal(
       "The fan walk or an accepted continuation is truncated; no writes can be previewed",
     );
   // P-060: a type-owned ESP slot is one value for every unit of the type, so each peer's own calc is built here
@@ -238,8 +259,10 @@ async function prepareLosses(p: DuctActionPreparation) {
     peerClaims.set(
       unitId,
       buildCalc(
-        (await inputOf({ unitId, portIndex: walk.portIndex }, await read({ kind: "from", unitId })))
-          .input,
+        (yield* inputOf(
+          { unitId, portIndex: walk.portIndex },
+          yield* read({ kind: "from", unitId }),
+        )).input,
       ).claim,
     );
   // Out-of-band rule evidence selects only fittings whose rule cells are in scope.
@@ -247,26 +270,28 @@ async function prepareLosses(p: DuctActionPreparation) {
   const staged = fanWriteCells(fans, snapshot);
   const cells = [...(doc.writeIntent.edit?.value?.cells ?? []), ...staged];
   // Timestamp is authored-revision stable; wall time would invalidate an identical preview.
-  const { claim, legs, request, fittingRules } = fanWriteRequest(input, {
-    appliedAt: appliedAt ?? "",
-    slots: snapshot.slots,
-    peerClaims,
-    ...fanRulings(design, snapshot, appliedAt ?? ""),
-  });
+  const { claim, legs, request, fittingRules } = yield* productTry("ducts.mint-refused", () =>
+    fanWriteRequest(input, {
+      appliedAt: appliedAt ?? "",
+      slots: snapshot.slots,
+      peerClaims,
+      ...fanRulings(design, snapshot, appliedAt ?? ""),
+    }),
+  );
   const scoped = scopeApplyRequest(request, snapshot.store, cells, snapshot, fittingRules);
   const fittingIds = new Set(scoped.fittings.map((fitting) => fitting.id));
   for (const { elementId, evidence } of Object.values(legs)) {
     if (!fittingIds.has(elementId) || evidence.kind !== "coefficient") continue;
     const { rule, table } = evidence;
     if (snapshot.store?.rules?.[rule]?.table?.toUpperCase() !== table.toUpperCase())
-      throw refused(
+      return yield* productRefusal(
         `Rule ${rule} uses table ${table}. Save it on /duct-systems before writing its fitting coefficients.`,
         "ducts.rule-unsaved",
       );
   }
   const unwritten = unwrittenCells(scoped, cells, snapshot);
   if (unwritten.length)
-    throw refused(
+    return yield* productRefusal(
       `These requested cells derive no write in this scope: ${unwritten
         .map((cell) => `${cell.join("/")} (${unwrittenReason(stagedValues(doc, fans), cell)})`)
         .join("; ")}`,
@@ -301,7 +326,7 @@ async function prepareLosses(p: DuctActionPreparation) {
       firm,
     },
   };
-}
+});
 
 export const fanLosses = ductActionBody(
   {
@@ -321,5 +346,4 @@ export const fanLosses = ductActionBody(
     },
   },
   product.tool,
-  "losses",
 );

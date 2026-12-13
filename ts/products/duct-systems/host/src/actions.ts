@@ -1,38 +1,41 @@
+import { Effect } from "effect";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 
 import { healPlan, healRequestGroup } from "@pe/ducts-domain/heal";
 import { fanOf } from "@pe/duct-systems-domain/action-targets";
 
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-
-import { refused } from "@pe/host-internal/product";
+import { productRefusal } from "@pe/host-internal/product-command";
 
 import type { DuctsHeal } from "@pe/host-contracts/generated";
 
-import { ductActionBody, type DuctActionPreparation } from "@pe/ducts-host/action-runtime";
+import {
+  ductActionBody,
+  type DuctActionPreparation,
+  type ReadSnapshot,
+} from "@pe/ducts-host/action-runtime";
 /** Resolve group seeds through metadata, then read only their systems' complete geometry. */
-export async function healSnapshot(
+export const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
   groups: readonly string[],
-  read: (selector: Record<string, unknown>) => Promise<DuctSnapshot>,
-): Promise<DuctSnapshot> {
+  read: ReadSnapshot,
+) {
   const ids = groups.map((group) => Number(/^g([1-9]\d*)$/.exec(group)?.[1]));
   if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id <= 0))
-    throw refused("Stage valid writeIntent.groups before healing");
-  const seeds = await read({ kind: "ids", ids });
+    return yield* productRefusal("Stage valid writeIntent.groups before healing");
+  const seeds = yield* read({ kind: "ids", ids });
   const names = new Set(
     [...seeds.nodes, ...seeds.segments].map((item) => item.systemName).filter(Boolean),
   );
-  const roster = await read({ kind: "roster" });
+  const roster = yield* read({ kind: "roster" });
   const systemIds = roster.systems
     .filter((system) => names.has(system.name))
     .map((system) => system.id);
   if (!systemIds.length)
-    throw refused(
+    return yield* productRefusal(
       "These groups have no scoped Revit system; read and repair their disconnected geometry first",
     );
-  return read({ kind: "systems", systemIds });
-}
+  return yield* read({ kind: "systems", systemIds });
+});
 
 /** Only a fully confirmed heal consumes its intent; partial/refused/preview results remain editable. */
 export function healedCellPaths(
@@ -56,27 +59,34 @@ export function healedCellPaths(
     : [];
 }
 
-async function prepareHeal(p: DuctActionPreparation) {
-  let { intent, snapshot, design } = p;
-
-  if (!intent?.groups?.length) throw refused("Stage writeIntent.groups in Work before healing");
+const prepareHeal = Effect.fn("Ducts.prepareHeal")(function* ({
+  intent,
+  snapshot,
+  design,
+}: DuctActionPreparation) {
+  if (!intent.groups?.length)
+    return yield* productRefusal("Stage writeIntent.groups in Work before healing");
   const plan = healPlan(snapshot, design);
-  const input = {
-    groups: intent.groups.map((group) => {
-      const found = plan.groups.find((item) => item.group === group);
-      if (!found) throw refused(`Group ${group} has nothing to heal`);
-      return healRequestGroup(found);
-    }),
-  };
-  return { input, dependencies: ductWriteEvidence(snapshot) };
-}
-async function prepareFanAssignment(p: DuctActionPreparation) {
-  let { intent, snapshot } = p;
-
-  if (!intent?.fan) throw refused("Stage writeIntent.fan in Work before assigning a fan");
-  fanOf(snapshot, intent.fan);
+  const groups = yield* Effect.forEach(intent.groups, (group) => {
+    const found = plan.groups.find((item) => item.group === group);
+    return found
+      ? Effect.succeed(healRequestGroup(found))
+      : Effect.fail(productRefusal(`Group ${group} has nothing to heal`));
+  });
+  return { input: { groups }, dependencies: ductWriteEvidence(snapshot) };
+});
+const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* ({
+  intent,
+  snapshot,
+}: DuctActionPreparation) {
+  if (!intent.fan)
+    return yield* productRefusal("Stage writeIntent.fan in Work before assigning a fan");
+  yield* Effect.try({
+    try: () => fanOf(snapshot, intent.fan!),
+    catch: (error) => productRefusal(error instanceof Error ? error.message : String(error)),
+  });
   return { input: intent.fan, dependencies: ductWriteEvidence(snapshot) };
-}
+});
 
 export const heal = ductActionBody(
   {
@@ -85,28 +95,29 @@ export const heal = ductActionBody(
     entry: {
       key: "ducts.heal",
       native: "ducts.heal.preview",
+      rehearsalPlan: "ducts.plan-heal",
+      intentPath: ["writeIntent"],
       refusePlan: null,
       retires: (input, value) => healedCellPaths(input, value as DuctsHeal.Res.Response),
     },
   },
   ductSystems.tool,
-  "heal",
 );
 
 export const assignFan = ductActionBody(
   {
-    snapshot: (intent, read) => {
-      if (!intent.fan) throw refused("Stage writeIntent.fan before assigning a fan");
-      return read({ kind: "systems", systemIds: [intent.fan.systemId] });
-    },
+    snapshot: (intent, read) =>
+      intent.fan
+        ? read({ kind: "systems", systemIds: [intent.fan.systemId] })
+        : Effect.fail(productRefusal("Stage writeIntent.fan before assigning a fan")),
     derive: prepareFanAssignment,
     entry: {
       key: "ducts.assign-fan",
       native: "ducts.assign-fan.preview",
+      rehearsalPlan: "ducts.plan-assign-fan",
       refusePlan: null,
       retires: () => [],
     },
   },
   ductSystems.tool,
-  "assign-fan",
 );

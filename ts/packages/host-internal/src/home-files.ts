@@ -12,7 +12,6 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
 import type { Home } from "@pe/host-contracts/homes";
-import type { HomeRoot } from "@pe/host-contracts/storage-types";
 import { firmOwner, type FirmFile } from "./firm-file.ts";
 import { readSettingsFile } from "./settings-files.ts";
 
@@ -34,7 +33,7 @@ export type HomeReader<T = unknown> = {
   /** The recorded input name. Recordings pin it, so it does not follow a rename of the home. */
   readonly name: string;
   readonly schema: z.ZodType<T>;
-  readonly read: (homes: readonly Home[], bindHome: (home: Home) => HomeRoot) => Promise<T>;
+  readonly read: (homes: readonly Home[], source: typeof desktopHomeDirectorySource) => Promise<T>;
 };
 export type DeclaredHomeReader<T = unknown> = HomeReader<T> & { readonly directory: string };
 export type HomeReaderInput =
@@ -198,7 +197,6 @@ export class HomeFiles extends Context.Service<
   }
 >()("pe/HomeFiles") {
   static readonly layer = (
-    bindHome: (home: Home) => HomeRoot,
     roots: {
       readonly firm: string | null | (() => string | null);
       readonly homes: (pointer?: string | null) => readonly Home[];
@@ -217,7 +215,10 @@ export class HomeFiles extends Context.Service<
       home: (name, pointer) =>
         Effect.promise(async () => {
           await roots.ready?.(pointer);
-          return requireReader(readers, name).read(roots.homes(pointer), bindHome);
+          return requireReader(readers, name).read(
+            roots.homes(pointer),
+            desktopHomeDirectorySource,
+          );
         }),
       subscribe: (changed) => {
         const watchInputs = (homes: readonly Home[]) => {
@@ -235,7 +236,7 @@ export class HomeFiles extends Context.Service<
                     const root = firmRoot();
                     return { root, files: await readFirmRoot(root) };
                   }
-                : () => requireReader(readers, name).read(homes, bindHome);
+                : () => requireReader(readers, name).read(homes, desktopHomeDirectorySource);
             let closed = false;
             let value: string | undefined;
             const failed = (error: unknown) => {

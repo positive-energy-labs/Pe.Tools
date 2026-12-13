@@ -1669,7 +1669,7 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const mutPath = ["cells", "a"];
         const mutFileWork = {
           binding: "file" as const,
-          route: "settings",
+          route: "settings" as const,
           file: { home: "firm" as const, path: "Settings/ducts.json" },
         };
         const immutCmd = defineWorkWrite<

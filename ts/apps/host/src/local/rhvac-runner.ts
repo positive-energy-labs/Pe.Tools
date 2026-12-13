@@ -33,10 +33,9 @@ import type {
   RhvacSyncResult,
   RhvacTakeoffData,
 } from "@pe/rooms-contract/local-operations";
-import type { RhvacRoots } from "@pe/rooms-host/rhvac";
 import { Effect, FileSystem, Option } from "effect";
 
-export type { RhvacRoots };
+export type RhvacRoots = { sourceRoot: string | null; rootPath: string };
 
 const PS32_EXE = "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe";
 // project-a (150 room rows, the firm's most complex file) extracts in ~10-30s in the

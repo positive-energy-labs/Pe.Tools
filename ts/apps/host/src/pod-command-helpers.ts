@@ -8,7 +8,6 @@ import type {
   PodMemberSource,
 } from "@pe/host-contracts/agent";
 import type {
-  HostSessionScope,
   PodMemberSaveRequest,
   PodMemberWriteRequest,
   PodMemberWritten,
@@ -26,7 +25,7 @@ import {
   type CommandContext,
   type CommandFleet,
 } from "@pe/host-internal/product";
-import { fleetLifetime, fleetResolveSession, readFleet } from "./fleet-helpers.ts";
+import { fleetLifetime, readFleet } from "./fleet-helpers.ts";
 import type { NativeProcess } from "./native-receipts.ts";
 import {
   composedSpec,
@@ -77,10 +76,7 @@ const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
 });
 
 /** A conditional member write that refused wrote nothing: a clean refusal, never an unknown effect. */
-export const writeMemberOnce = (
-  request: PodMemberWriteRequest | PodMemberSaveRequest,
-  pods: PodContext,
-) =>
+const writeMemberOnce = (request: PodMemberWriteRequest | PodMemberSaveRequest, pods: PodContext) =>
   ("expectedSha256" in request ? saveMember(request, pods) : writeMember(request, pods)).pipe(
     Effect.mapError((error: unknown) =>
       error instanceof LocalOpError && error.statusCode === 409
@@ -124,23 +120,6 @@ const podContext = (
     };
   });
 
-/** A session-less host composes schema-only; it never pretends a fleet session is there. */
-const scopePodContext = Effect.fnUntraced(function* (
-  fleet: CommandFleet,
-  scope: HostSessionScope | undefined,
-) {
-  if (!scope?.session && !scope?.bridgeSessionId) return {} satisfies PodContext;
-  const resolved = yield* fleetResolveSession(fleet, scope).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
-  if (!resolved) return {} satisfies PodContext;
-  return {
-    invokeBridge: (key, payload) =>
-      // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
-      nativeStep(fleet, { session: resolved.sessionId, act: null }, key, payload),
-  } satisfies PodContext;
-});
-
 /**
  * A capture run's receipt. A receipt's member fields name what the run consumed; a capture consumed
  * Revit (origin Operation), so they are null. The member it wrote is its product: the run lists it
@@ -182,7 +161,7 @@ export const writeCaptureRun = (
   );
 };
 
-/** Shared native-step and Pod-capture runtime used by family-actions and pods-actions. */
+/** Desktop schedule runtime for native leaves and Pod captures. */
 export function createPodNativeRuntime(
   fleet: CommandFleet,
   run: RunPods,

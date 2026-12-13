@@ -9,11 +9,10 @@ import {
 } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { HostBodies } from "@pe/host-contracts/agent/product";
-import { Refused, RevitRead } from "@pe/host-core";
-import { matchRosterDocument } from "@pe/host-internal/target-homes";
-import { io, type EmitCall, type LocalRun } from "@pe/host-internal/product";
+import { RevitRead } from "@pe/host-core";
+import { productDecode, productRefusal, productTry } from "@pe/host-internal/product-command";
+import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
-import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import { product } from "@pe/rooms-contract/product";
 import {
   takeoffSnapshotInput,
@@ -25,7 +24,7 @@ import {
   projectTakeoffViews,
   takeoffProjectIndexRequest,
 } from "./takeoff-ops.ts";
-import * as rhvac from "./rhvac-ops.ts";
+import { rhvacRunnerOps } from "./rhvac-portable.ts";
 import { takeoffs, type Deps } from "./takeoffs.ts";
 
 type Bodies = Required<HostBodies<typeof product, never, never, Deps, LocalRun, EmitCall>>;
@@ -55,18 +54,7 @@ async function query(
 const live = (target: DocumentActTarget, snapshot: TakeoffSnapshot) => ({
   provenance: { kind: "live" as const, target },
   capturedAt: snapshot.reading.observedAt,
-  snapshot: takeoffSnapshotSchema.parse(snapshot),
-});
-
-/** The `.r10` writer of the sync command. A test injects `openFile` and `syncFile` here. */
-export const commandFiles = ({ openFile, syncFile, roots }: Deps) => ({
-  open: (path: string) => (openFile ? io(() => openFile(path)) : rhvac.rhvacOpen(roots, { path })),
-  sync: (request: RhvacSyncRequest, expectedVersion: string) =>
-    syncFile
-      ? io(() => syncFile(request, expectedVersion))
-      : rhvac.rhvacSync(roots, request, expectedVersion),
-  applyStaged: rhvac.applyStaged,
-  buildInsert: rhvac.buildRhvacInsert,
+  snapshot,
 });
 
 export const files: Bodies["files"] = {
@@ -85,60 +73,57 @@ export const files: Bodies["files"] = {
     const lifetime = documentActTargetSchema.safeParse({ key: target, fence: opening?.fence });
     if (!opening || rows.length !== 1 || !lifetime.success)
       throw Error("Snapshot document is no longer open");
-    return live(lifetime.data, projectTakeoffSnapshot(body, opening.title, views));
+    return live(
+      lifetime.data,
+      takeoffSnapshotSchema.parse(projectTakeoffSnapshot(body, opening.title, views)),
+    );
   },
 };
 
 // Unannotated, so `implement()` checks the table against what the declaration emits.
 export const emits = {
-  observations: Effect.fnUntraced(function* ({ target, request, scope }: EmitCall["call"]) {
-    const native = yield* RevitRead;
-    const documents = yield* native.documents;
-    const document = matchRosterDocument(
-      documents.filter((row) => !scope.bridgeSessionId || row.sessionId === scope.bridgeSessionId),
-      target,
-      scope.documentFence,
-    );
-    if (!document?.address)
-      return yield* new Refused({
-        problem: "takeoffs.snapshot",
-        message: "Snapshot requires an exact open saved document",
-        status: 409,
-      });
-    const at = addressSchema.parse(document.address);
-    const exact = { kind: "document" as const, ...document.act, session: document.sessionId };
-    const [result, index] = yield* Effect.all(
-      [
-        native.native("takeoffs.snapshot", {
-          request: nativeRequestSchema("takeoffs.snapshot").parse(request ?? {}),
-          target: exact,
-          via: null,
-        }),
-        native.native("revit.catalog.project-index", {
-          request: takeoffProjectIndexRequest,
-          target: exact,
-          via: null,
-        }),
-      ],
-      { concurrency: "unbounded" },
-    );
-    const snapshot = projectTakeoffSnapshot(
-      nativeResponseSchema("takeoffs.snapshot").parse(result.body),
-      document.title,
-      projectTakeoffViews(nativeResponseSchema("revit.catalog.project-index").parse(index.body)),
-    );
-    if (!sameAddress(snapshot.reading.at, at))
-      return yield* new Refused({
-        problem: "takeoffs.snapshot",
-        message: "Snapshot returned a different document",
-        status: 409,
-      });
-    return {
-      capture: live(document.act, snapshot),
-      value: result.body,
-      ranOn: document.act,
-      document: document.address,
-    };
+  observations: Effect.fn("Takeoffs.bindSnapshot")(function* ({
+    target,
+    request,
+  }: EmitCall["call"]) {
+    const input = yield* productDecode(nativeRequestSchema("takeoffs.snapshot"), request ?? {});
+    return Effect.gen(function* () {
+      const native = yield* RevitRead;
+      const document = (yield* native.documents).find(
+        (row) => row.sessionId === target.session && row.act.key === target.key,
+      );
+      if (!document?.address)
+        return yield* productRefusal(
+          "Snapshot requires an exact open saved document",
+          "takeoffs.snapshot",
+        );
+      const at = yield* productDecode(addressSchema, document.address);
+      const [result, index] = yield* Effect.all(
+        [
+          native.native("takeoffs.snapshot", { request: input, target, via: null }),
+          native.native("revit.catalog.project-index", {
+            request: takeoffProjectIndexRequest,
+            target,
+            via: null,
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const body = yield* productDecode(nativeResponseSchema("takeoffs.snapshot"), result.body);
+      const project = yield* productDecode(
+        nativeResponseSchema("revit.catalog.project-index"),
+        index.body,
+      );
+      const snapshot = yield* productDecode(
+        takeoffSnapshotSchema,
+        yield* productTry("takeoffs.snapshot", () =>
+          projectTakeoffSnapshot(body, document.title, projectTakeoffViews(project)),
+        ),
+      );
+      if (!sameAddress(snapshot.reading.at, at))
+        return yield* productRefusal("Snapshot returned a different document", "takeoffs.snapshot");
+      return { capture: live(document.act, snapshot), value: result.body };
+    });
   }),
 };
 
@@ -156,17 +141,14 @@ export const http: Bodies["http"] = {
   },
 };
 
-export const local: Bodies["local"] = {
+export const local: Omit<Bodies["local"], "rhvac.sync" | "rhvac.launch"> = {
   "takeoffs.saved": ({ captureId, ...input }, deps) =>
     Effect.tryPromise({
       try: () => query(deps, { ...input, capture: captureId, saved: true }),
-      catch: (error) =>
-        new Refused({ problem: "takeoffs.saved", message: String(error), status: 400 }),
+      catch: (error) => productRefusal(String(error), "takeoffs.saved", 400),
     }),
-  "rhvac.open": (input, { roots }) => rhvac.rhvacOpen(roots, input),
-  "rhvac.assemblies": (input, { roots }) => rhvac.rhvacAssemblies(roots, input),
-  "rhvac.sync": (input, { roots }) => rhvac.rhvacSync(roots, input),
-  "rhvac.launch": (input) => rhvac.rhvacLaunch(input),
-  "rhvac.takeoff": (input) => rhvac.rhvacTakeoff(input),
-  "rhvac.list": (input) => rhvac.rhvacList(input),
+  "rhvac.open": rhvacRunnerOps.open,
+  "rhvac.assemblies": rhvacRunnerOps.assemblies,
+  "rhvac.takeoff": rhvacRunnerOps.takeoff,
+  "rhvac.list": rhvacRunnerOps.list,
 };

@@ -15,11 +15,10 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { reveal } from "@pe/host-contracts/credential-read";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { ReadDoor, RequestIdentity, RhvacRunner } from "@pe/host-core";
-import { HomeFiles } from "@pe/host-internal/home-files";
-import { LocalOpError } from "@pe/host-internal/local-error";
+import { ReadDoor, Refused, RequestIdentity, RhvacRunner } from "@pe/host-core";
+import { HomeFiles, desktopHomeDirectorySource } from "@pe/host-internal/home-files";
 import { readCatalogs, catalogsHome } from "@pe/ducts-host/duct-catalogs";
-import { rhvacList, rhvacOpen, rhvacTakeoff } from "@pe/rooms-host/rhvac";
+import { rhvacRunnerOps } from "@pe/rooms-host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test } from "vite-plus/test";
@@ -48,8 +47,6 @@ function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promi
 }
 
 test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog tables and refuse symlink escapes outside home root", async () => {
-  const hostOwnership = resolveDesktopHostConfig();
-  const hostState = () => hostOwnership.stateTree();
   await withTempDir("pe-p034-catalogs-", async (baseDir) => {
     const homeRoot = join(baseDir, "user-home");
     const outsideRoot = join(baseDir, "outside-secret");
@@ -74,7 +71,10 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     );
 
     // 1. Direct catalogsHome.read invocation (only price-lbp is read; symlinked outside folder is NOT read)
-    const direct = await catalogsHome.read([{ tier: "user", root: homeRoot }], hostState().home);
+    const direct = await catalogsHome.read(
+      [{ tier: "user", root: homeRoot }],
+      desktopHomeDirectorySource,
+    );
     expect(Object.keys(direct.tables)).toEqual(["price-lbp-15a"]);
     expect(direct.tables["price-lbp-15a"]?.title).toBe("Price LBP/LBPH Core 15A");
     expect(direct.tables["price-lbp-15a"]?.home).toEqual({
@@ -90,13 +90,13 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
     symlinkSync(outsideRoot, join(symlinkedHome, "Catalogs"), "dir");
     const escapedReading = await catalogsHome.read(
       [{ tier: "user", root: symlinkedHome }],
-      hostState().home,
+      desktopHomeDirectorySource,
     );
     expect(Object.keys(escapedReading.tables)).toEqual([]);
     expect(escapedReading.findings).toEqual([]);
 
     // 2. Live HomeFiles layer (instance-owned readers + `readCatalogs(files, null)`)
-    const layer = HomeFiles.layer(hostState().home, {
+    const layer = HomeFiles.layer({
       firm: null,
       homes: () => [{ tier: "user", root: homeRoot }],
       readers: productHomeReaders,
@@ -122,7 +122,7 @@ test("P-034 & P-044(a): live catalogsHome and HomeFiles read seeded duct catalog
         { tier: "user", root: homeRoot },
         { tier: "firm", root: secondHome },
       ],
-      hostState().home,
+      desktopHomeDirectorySource,
     );
     expect(dupReading.tables["price-lbp-15a"]).toBeUndefined();
     expect(
@@ -150,27 +150,27 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
     const rhvacLayer = desktopRhvacRunnerLayer(roots);
 
     // 1. Direct @pe/rooms-host/rhvac with desktopRhvacRunnerLayer: real list, real takeoff, real 404 (not 501, no recursion!)
-    const listed = await settle(rhvacList({ dir }).pipe(Effect.provide(rhvacLayer)));
+    const listed = await settle(rhvacRunnerOps.list({ dir }).pipe(Effect.provide(rhvacLayer)));
     expect(listed.exists).toBe(true);
     expect(listed.files.map((f) => f.name)).toEqual(["alpha.r10", "beta.r10"]);
 
     const takeoff = await settle(
-      rhvacTakeoff({ path: alphaPath }).pipe(Effect.provide(rhvacLayer)),
+      rhvacRunnerOps.takeoff({ path: alphaPath }).pipe(Effect.provide(rhvacLayer)),
     );
     expect(takeoff.tsvs.map((t) => t.name)).toEqual(["floor1.tsv"]);
     expect(takeoff.roomMap?.matches).toEqual([{ oracleNumber: 1, candidate: "101" }]);
 
     const missingOpenExit = await settleExit(
-      rhvacOpen(roots, { path: join(dir, "missing.r10") }).pipe(Effect.provide(rhvacLayer)),
+      rhvacRunnerOps.open({ path: join(dir, "missing.r10") }).pipe(Effect.provide(rhvacLayer)),
     );
     expect(Exit.isFailure(missingOpenExit)).toBe(true);
     if (Exit.isFailure(missingOpenExit)) {
       const error = missingOpenExit.cause.reasons[0];
       expect(error?._tag).toBe("Fail");
       if (error?._tag === "Fail") {
-        expect(error.error).toBeInstanceOf(LocalOpError);
-        const opErr = error.error as LocalOpError;
-        expect(opErr.statusCode).toBe(404);
+        expect(error.error).toBeInstanceOf(Refused);
+        const opErr = error.error as Refused;
+        expect(opErr.status).toBe(404);
         expect(opErr.message).toContain(".r10 file not found");
         expect(opErr.message).not.toContain("RHVAC runs only on the desktop host");
       }

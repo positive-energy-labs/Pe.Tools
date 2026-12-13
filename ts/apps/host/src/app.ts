@@ -844,7 +844,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const routes = Layer.mergeAll(AppRoutes, peApiErrorsLayer).pipe(Layer.provide(identity));
 
   const core = options.coreLayer;
-  const homeFilesLayer = HomeFiles.layer(options.config.stateTree().home, {
+  const homeFilesLayer = HomeFiles.layer({
     firm: firmRootPath,
     homes: contentHomes,
     observeHomes: observeContentRoots,

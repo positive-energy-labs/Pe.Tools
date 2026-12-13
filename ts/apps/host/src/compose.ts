@@ -105,6 +105,12 @@ export function localPortsLayer(
   const cachePath = options.cacheDb?.path ?? desktopCacheDbPath(config);
   const blobsRoot = options.blobs?.rootDir ?? desktopBlobsRoot(config);
 
+  const rhvac =
+    options.rhvacRunner ??
+    desktopRhvacRunnerLayer({
+      sourceRoot: config.sourceRoot,
+      rootPath: config.rootPath,
+    });
   return Layer.mergeAll(
     DesktopHostConfig.layer(config),
     PictureCaptureStore.layer(config.stateTree().directory("captures")),
@@ -139,9 +145,7 @@ export function localPortsLayer(
         },
       },
       ...options.contributions,
-    }),
-    options.rhvacRunner ??
-      desktopRhvacRunnerLayer({ sourceRoot: config.sourceRoot, rootPath: config.rootPath }),
+    }).pipe(Layer.provideMerge(rhvac)),
   );
 }
 

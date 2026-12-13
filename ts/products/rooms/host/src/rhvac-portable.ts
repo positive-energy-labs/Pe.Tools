@@ -10,12 +10,9 @@ import type {
   RhvacAssemblyCatalogData,
   RhvacExtractData,
   RhvacInsertRoomData,
-  RhvacLaunchResult,
   RhvacListData,
   RhvacListRequest,
   RhvacPathRequest,
-  RhvacSyncRequest,
-  RhvacSyncResult,
   RhvacTakeoffData,
 } from "@pe/rooms-contract/local-operations";
 
@@ -42,7 +39,7 @@ const toRefusedRhvac = (error: RhvacError): Refused =>
   });
 
 /** Portable RHVAC runner helper requiring `RhvacRunner` from `@pe/host-core/contributions`. */
-export const runRhvacOp = <T>(request: RhvacRequest): Effect.Effect<T, Refused, RhvacRunner> =>
+const runRhvacOp = <T>(request: RhvacRequest): Effect.Effect<T, Refused, RhvacRunner> =>
   Effect.gen(function* () {
     const runner = yield* RhvacRunner;
     return (yield* runner.run(request).pipe(Effect.mapError(toRefusedRhvac))) as T;
@@ -53,13 +50,6 @@ export const rhvacRunnerOps = {
   open: (input: RhvacPathRequest) => runRhvacOp<RhvacExtractData>({ op: "open", input }),
   assemblies: (input: RhvacPathRequest) =>
     runRhvacOp<RhvacAssemblyCatalogData>({ op: "assemblies", input }),
-  sync: (input: RhvacSyncRequest, expectedVersion?: string) =>
-    runRhvacOp<RhvacSyncResult>({
-      op: "sync",
-      input,
-      ...(expectedVersion === undefined ? {} : { expectedVersion }),
-    }),
-  launch: (input: RhvacPathRequest) => runRhvacOp<RhvacLaunchResult>({ op: "launch", input }),
   list: (input: RhvacListRequest) => runRhvacOp<RhvacListData>({ op: "list", input }),
   takeoff: (input: RhvacPathRequest) => runRhvacOp<RhvacTakeoffData>({ op: "takeoff", input }),
 } as const;

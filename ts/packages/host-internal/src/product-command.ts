@@ -1,0 +1,289 @@
+import { Effect } from "effect";
+import { z } from "zod";
+import {
+  bindWork,
+  sameOpenFence,
+  workKey,
+  workHandleSchema,
+  type WorkPath,
+  type WorkHandle,
+  type Consumed,
+  type Footprint,
+  type Claim,
+  type WriteBoundaryBinding,
+  type DocumentActTarget,
+} from "@pe/host-contracts/agent";
+import {
+  computeWriteSeal,
+  defineWorkWrite,
+  Refused,
+  resolveOpenDocument,
+  sealDiff,
+  sealedMarkProbe,
+  selectPreviewReceipt,
+  valueHashOf,
+  WorkRead,
+  workWriteEnvelope,
+  type BindContext,
+  type Bound,
+  type Command as CoreCommand,
+  type ConfirmationToken,
+  type FeedDeps,
+  type HomeRead,
+  type RevitRead,
+  type RequestIdentity,
+  type StepDispatched,
+  type StepRunner,
+} from "@pe/host-core";
+
+export type ProductDocumentMark = (
+  act: DocumentActTarget,
+) => Promise<{ observedSince: number | null; changedAt: number | null }>;
+
+export const productRefusal = (message: string, problem = "domain.refused", status = 409) =>
+  new Refused({ problem, message, status });
+
+const productFailure = (problem: string) => (error: unknown) =>
+  error instanceof Refused
+    ? error
+    : productRefusal(error instanceof Error ? error.message : String(error), problem);
+
+export const productIO = <A>(problem: string, run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: productFailure(problem) });
+
+export const productTry = <A>(problem: string, run: () => A) =>
+  Effect.try({ try: run, catch: productFailure(problem) });
+
+export const productDecode = <S extends z.ZodType>(
+  schema: S,
+  raw: unknown,
+  problem = "input.invalid",
+): Effect.Effect<z.output<S>, Refused> => {
+  const result = z.safeParse(schema, raw);
+  return result.success
+    ? Effect.succeed(result.data)
+    : Effect.fail(productRefusal(result.error.message, problem, 422));
+};
+
+export const openProductDocument = Effect.fn("Product.openDocument")(function* (
+  target: BindContext["target"],
+) {
+  if (target?.kind !== "document")
+    return yield* productRefusal("Select an exact document lifetime", "missing");
+  const resolved = yield* resolveOpenDocument(target);
+  return {
+    ...resolved,
+    target: { kind: "document" as const, ...resolved.act, session: resolved.sessionId },
+  };
+});
+
+export const readProductWork = Effect.fn("Product.readWork")(function* <A>(
+  schema: z.ZodType<A>,
+  handle: WorkHandle,
+) {
+  const live = yield* (yield* WorkRead).get(handle.key);
+  if (live.revision !== handle.revision)
+    return yield* productRefusal(`Work changed to r${live.revision}.`, "action.stale_revision");
+  return yield* productDecode(
+    schema,
+    live.revision === 0 ? (live.doc ?? {}) : live.doc,
+    "work.invalid",
+  );
+});
+
+export const consumedWork = (
+  handle: WorkHandle,
+  doc: unknown,
+  paths: readonly WorkPath[] = [],
+  edits?: readonly WorkPath[],
+): Extract<Consumed, { kind: "work" }> => ({
+  kind: "work",
+  probe: {
+    handle,
+    paths: paths.map((p) => [...p]),
+    ...(edits && { edits: edits.map((p) => [...p]) }),
+  },
+  expected: z.json().parse(doc),
+});
+
+const workValue = (doc: unknown, path: WorkPath) =>
+  path.reduce<unknown>(
+    (value, segment) =>
+      value && typeof value === "object" ? Reflect.get(value, segment) : undefined,
+    doc,
+  );
+
+export const confirmable = (
+  mint: (cell: ConfirmationToken) => ConfirmationToken,
+  work: WorkHandle,
+  doc: unknown,
+  path: WorkPath,
+) => {
+  const edit = [...path, "edit"];
+  const value = workValue(doc, edit);
+  return value == null
+    ? undefined
+    : mint({
+        work: work.key,
+        consumedAt: work.revision,
+        path: edit,
+        valueHash: valueHashOf(value),
+      });
+};
+
+export const stepResult = (step: StepDispatched) => {
+  const { outcome } = step;
+  return outcome.kind === "succeeded"
+    ? Effect.succeed(outcome.result)
+    : Effect.fail(
+        productRefusal(
+          "message" in outcome ? outcome.message : "The operation was cancelled.",
+          `step.${outcome.kind}`,
+          outcome.kind === "failed"
+            ? outcome.status
+            : outcome.kind === "cancelled"
+              ? 499
+              : outcome.kind === "unknown"
+                ? 503
+                : 409,
+        ),
+      );
+};
+
+type ProductBindR = RevitRead | WorkRead | HomeRead | FeedDeps | RequestIdentity;
+type Opening = Effect.Success<ReturnType<typeof openProductDocument>>;
+type ProductWriteContext<D> = BindContext &
+  Opening & {
+    readonly doc: D;
+    readonly authored: unknown;
+    readonly work: WorkHandle;
+    readonly readWorks?: Record<string, WorkHandle>;
+    readonly preview?: import("@pe/host-contracts/agent").ActionReceipt;
+    readonly previewId: string;
+    readonly mint: (path: WorkPath) => ConfirmationToken | undefined;
+  };
+type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> };
+type ProductPrepared = {
+  readonly request: unknown;
+  readonly evidence?: unknown;
+  readonly footprint?: Footprint;
+  readonly consumes?: readonly Consumed[];
+  readonly claims?: readonly Claim[];
+};
+
+/** Bind a product's authored Work, exact opening and preview through one core command. */
+export function productWorkWrite<D, P extends ProductPrepared>(
+  contract: { key: string; input: z.ZodType<WorkAdmission>; writeBoundary: WriteBoundaryBinding },
+  work: { route: string; schema: z.ZodType<D>; editable: readonly WorkPath[] },
+  mark: ProductDocumentMark | undefined,
+  prepare: (ctx: ProductWriteContext<D>) => Effect.Effect<P, Refused, ProductBindR>,
+  run?: (prepared: P, opening: Opening, step: StepRunner) => Effect.Effect<unknown, Refused>,
+): CoreCommand<WorkAdmission, any> {
+  const { phase, previewKey } = contract.writeBoundary;
+  const previewOnly = phase === "preview";
+  return defineWorkWrite(contract, {
+    bind: (admission, ctx) =>
+      Effect.gen(function* () {
+        const opening = yield* openProductDocument(ctx.target);
+        const handle = admission.work;
+        if (workKey(handle.key) !== workKey(bindWork(work.route, opening.act.key)))
+          return yield* productRefusal(
+            `Expected ${work.route} Work for the selected document.`,
+            "work.target",
+          );
+        const doc = yield* readProductWork(work.schema, handle);
+        const selected = previewOnly
+          ? undefined
+          : selectPreviewReceipt(
+              (yield* ctx.readReceipts({ id: ctx.previewRef, document: opening.act.key })).filter(
+                (r) => {
+                  const own = workHandleSchema.safeParse(r.input.work).data?.key;
+                  return (
+                    r.target.kind === "document" &&
+                    "fence" in r.target &&
+                    sameOpenFence(r.target.fence, opening.act.fence) &&
+                    (!r.target.session || r.target.session === opening.sessionId) &&
+                    (ctx.previewRef || (own && workKey(own) === workKey(handle.key)))
+                  );
+                },
+              ),
+              previewKey,
+              opening.act,
+              ctx.by.caller,
+              ctx.previewRef,
+            );
+        if (selected instanceof Refused) return yield* selected;
+        const authored = yield* productTry("domain.refused", () =>
+          contract.writeBoundary.derive(doc),
+        );
+        const p = yield* prepare({
+          ...ctx,
+          ...opening,
+          doc,
+          authored,
+          work: handle,
+          readWorks: admission.readWorks,
+          preview: selected?.preview,
+          previewId: selected?.preview.id ?? ctx.admissionId,
+          mint: (path) =>
+            previewOnly ? undefined : confirmable(ctx.mintConfirmation, handle, doc, path),
+        });
+        const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
+        // The desktop mark carries the host observation epoch across native reads. Portable callers use their opening revision.
+        const current = mark
+          ? yield* productIO("document.mark", () => mark(opening.act))
+          : { observedSince: null, changedAt: opening.openDoc.changeRevision };
+        const input = {
+          ...(authored && typeof authored === "object" ? authored : {}),
+          ...admission,
+        };
+        const seal = computeWriteSeal({
+          caller: ctx.by.caller,
+          request: p.request,
+          input,
+          work: handle,
+          incarnation: opening.target,
+          documentMark: { ...opening.act, ...current },
+          evidence: p.evidence,
+          consumed: consumes.filter(
+            (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
+              item.kind !== "document-mark",
+          ),
+        });
+        const changed = selected ? sealDiff(selected.seal, seal) : [];
+        if (changed.length)
+          return yield* productRefusal(
+            `Plan changed; plan the current Work again (${changed.join(", ")})`,
+            "preview.stale",
+          );
+        return {
+          prepared: {
+            opening,
+            p,
+            previewOnly,
+            input,
+            seal,
+            derivedRequest: p.request,
+            evidence: p.evidence,
+          },
+          target: opening.target,
+          previewRef: selected?.preview.id,
+          claims: previewOnly
+            ? []
+            : [
+                ...(selected ? [{ kind: "receipt" as const, id: selected.preview.id }] : []),
+                ...(p.claims ?? []),
+              ],
+          consumes: [...consumes, ...sealedMarkProbe(opening.act.key, selected?.seal)],
+          footprint: previewOnly
+            ? []
+            : (p.footprint ?? [{ kind: "document", key: opening.act.key }]),
+        } satisfies Bound<unknown>;
+      }),
+    run: (bound, step) =>
+      Effect.gen(function* () {
+        const body = run ? yield* run(bound.p, bound.opening, step) : undefined;
+        return { result: workWriteEnvelope(bound, body) };
+      }),
+  });
+}

@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./node": "./src/family-actions.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit"
@@ -14,8 +13,6 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "@pe/product-catalog": "workspace:*",
-    "@pe/runtime": "workspace:*",
     "effect": "catalog:",
     "zod": "catalog:"
   },

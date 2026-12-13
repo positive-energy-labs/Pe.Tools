@@ -1,3 +1,4 @@
+import { statusForRhvacError } from "@pe/rooms-host/rhvac";
 import { NodeServices } from "@effect/platform-node";
 import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
@@ -309,6 +310,40 @@ export function makeRevitLaunchStep(
   return { kind, dispatch, opState, cancel };
 }
 
+/** Local RHVAC calls have no external request-id lookup. An interrupted send remains uncertain. */
+const rhvacStep = (runner: RhvacRunner["Service"]): StepContribution => ({
+  kind: "rhvac",
+  dispatch: ({ key, input }) => {
+    const op = key === "rhvac.sync" ? "sync" : key === "rhvac.launch" ? "launch" : undefined;
+    const parsed = z
+      .strictObject({ input: z.unknown(), expectedVersion: z.string().optional() })
+      .safeParse(input);
+    if (!op || !parsed.success)
+      return Effect.succeed({ kind: "refused", message: "Invalid RHVAC step" });
+    return runner.run({ op, ...parsed.data }).pipe(
+      Effect.match({
+        onSuccess: (result): AttemptOutcome => ({ kind: "succeeded", result }),
+        onFailure: (error): AttemptOutcome => {
+          if (error.code === "timeout")
+            return { kind: "unknown", dispatched: true, message: error.message };
+          return {
+            kind: "failed",
+            status: statusForRhvacError(error.code),
+            message: error.message,
+          };
+        },
+      }),
+    );
+  },
+  opState: () =>
+    Effect.succeed({
+      kind: "unknown",
+      dispatched: true,
+      message: "RHVAC cannot recover an interrupted local operation.",
+    }),
+  cancel: () => Effect.void,
+});
+
 export interface DesktopContributionsOptions {
   readonly routes?: ReadonlyArray<RouteContribution>;
   readonly tools?: ReadonlyArray<ToolContribution>;
@@ -321,12 +356,24 @@ export interface DesktopContributionsOptions {
 /** Convenience `HostContributions` Layer bundling desktop tools, `pe-revit` CLI step, and optional routes. */
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,
-): Layer.Layer<HostContributions> {
-  return Layer.succeed(HostContributions, {
-    routes: options.routes ?? [],
-    tools: options.tools ?? makeLocalMcpTools(options.localMcp),
-    steps: options.steps ?? [
-      makeRevitLaunchStep("pe-revit-cli", options.revitCliConfig, options.revitCliStepOptions),
-    ],
-  });
+): Layer.Layer<HostContributions, never, RhvacRunner> {
+  return Layer.effect(
+    HostContributions,
+    RhvacRunner.pipe(
+      Effect.map((runner) => ({
+        routes: options.routes ?? [],
+        tools: options.tools ?? makeLocalMcpTools(options.localMcp),
+        steps: [
+          ...(options.steps ?? [
+            makeRevitLaunchStep(
+              "pe-revit-cli",
+              options.revitCliConfig,
+              options.revitCliStepOptions,
+            ),
+          ]),
+          rhvacStep(runner),
+        ],
+      })),
+    ),
+  );
 }
