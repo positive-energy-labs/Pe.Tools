@@ -280,7 +280,7 @@ Canonical keys are script:@<id>/<sourcePath>, page:@<id>/pages/<page>, skill:@<i
 
 $include and $preset compose members. @local/<path> resolves inside the same pod's settings/; @<id>/<path> resolves in the installed pod whose manifest id matches. Two pods with the same id fail and name both folders. There are no hash pins and no precomposed releases.
 
-Publishing vendors: every foreign fragment a member consumes is copied to settings/_vendor/<id>/<path> and its reference is rewritten to @local/_vendor/<id>/<path>, so a published pod composes from its own bytes. Import extracts the archive unchanged; its record (archive sha256, archive name, date) is this machine's state, never a file in the pod. Edit vendored copies only when you mean to diverge from the source pod.
+Share a Pod by copying its folder into the destination home's Pods folder. For each foreign settings reference, make the source Pod available there too or copy the fragment under settings/ and update the reference to @local/<path>.
 
 Pod preparation gates only pod.json and entrypoint source. Members validate one at a time when used; one bad member never hides its siblings.
 

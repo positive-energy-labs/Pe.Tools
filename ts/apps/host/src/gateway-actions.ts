@@ -6,7 +6,6 @@ import {
   type Footprint,
 } from "@pe/host-contracts/agent";
 import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import { RevitFleet, type Dispatched, type HomeRead, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
@@ -26,8 +25,8 @@ import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/setti
 import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
 import { type Context, Effect, Option, Schema } from "effect";
-import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -61,13 +60,6 @@ import {
   reconcilePackageChanges,
 } from "./pod-index.ts";
 import { scratchPageDirectory } from "./page-libraries.ts";
-import {
-  archiveExportKind,
-  installArchive,
-  preparePodExport,
-  readArchive,
-  writePodExport,
-} from "./pod-transfer.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { productPodsRootPath } from "./product-paths.ts";
 import {
@@ -338,52 +330,6 @@ export function gatewayExecutor(
                 expected: String(authored.expectedSha256),
               });
             break;
-          case "pod.export": {
-            const captured = await preparePodExport(
-              {
-                pod: String(authored.pod),
-                archivePath: String(authored.archivePath),
-              },
-              { captures: pictures },
-            );
-            consumes.push({ kind: "catalog", probe: {}, expected: captured.versions });
-            payload = {
-              kind: "host-leaf",
-              export: { bytesBase64: captured.bytesBase64, result: captured.result },
-            };
-            effects.push({ kind: "file", path: resolve(String(authored.archivePath)) });
-            break;
-          }
-          case "pod.import": {
-            const {
-              bytes,
-              entries,
-              id,
-              archivePath: path,
-            } = await readArchive(String(authored.archivePath));
-            consumes.push({
-              kind: "file",
-              probe: { path },
-              expected: createHash("sha256").update(bytes).digest("hex"),
-            });
-            effects.push(
-              ...[...entries.keys()].map((path) => ({
-                kind: "member" as const,
-                pod: id,
-                path,
-              })),
-            );
-            payload = {
-              kind: "host-leaf",
-              archive: {
-                // Commit installs the admitted bytes; a changed or missing source is refused as stale.
-                bytesBase64: bytes.toString("base64"),
-                locator: path,
-                ...(typeof authored.folder === "string" ? { folder: authored.folder } : {}),
-              },
-            };
-            break;
-          }
           case "pod.promote": {
             const parsedId = packageIdSchema.safeParse(authored.id);
             if (!parsedId.success) throw refused(`Invalid Pod id '${String(authored.id)}'`);
@@ -516,7 +462,7 @@ export function gatewayExecutor(
             input,
             (requestId): Effect.Effect<unknown, unknown, AttemptHost> => {
               if (prepared.kind === "host-leaf") {
-                const { archive, export: exported, promote } = prepared;
+                const { promote } = prepared;
                 if (promote)
                   return io(() =>
                     executePromote(
@@ -527,30 +473,6 @@ export function gatewayExecutor(
                       options?.homesServices,
                     ),
                   );
-                if (archive)
-                  return io(async () => {
-                    const bytes = Buffer.from(archive.bytesBase64, "base64");
-                    return installArchive(bytes, archive.locator, archive.folder, {
-                      captures: pictures,
-                    });
-                  });
-                if (exported)
-                  return io(() => {
-                    const captured = exported as Awaited<ReturnType<typeof preparePodExport>>;
-                    const tree = options?.config
-                      ? options.config.stateTree()
-                      : stateTree(dirname(captured.result.archivePath));
-                    return writePodExport(
-                      captured,
-                      archiveExportKind.in(
-                        tree.home({
-                          root: dirname(captured.result.archivePath),
-                          tier: "user",
-                        }),
-                        basename(captured.result.archivePath),
-                      ),
-                    );
-                  });
                 return local(
                   key,
                   input,

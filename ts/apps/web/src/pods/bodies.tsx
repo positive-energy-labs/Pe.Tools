@@ -98,7 +98,7 @@ export function MembersBody({
             story="scope"
             exit={
               view === "all"
-                ? "Ask Pea to import a Pod .zip with pod.import"
+                ? "Add a Pod folder under Pods in a content home"
                 : "Clear the view filter to see every member"
             }
           >

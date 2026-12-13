@@ -1,6 +1,5 @@
 import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
 import { lstat, stat } from "node:fs/promises";
-import { readFileSync, unlinkSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { basename, dirname, join, win32 } from "node:path";
@@ -63,12 +62,7 @@ import {
 import { homeFileKind } from "./home-file-kind.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
-import {
-  sha256Hex,
-  writeHome,
-  writeRunOutput,
-  type StoredFile,
-} from "@pe/host-contracts/node/kinds";
+import { sha256Hex, writeRunOutput, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/node/service-identity";
 import { runFileKind } from "./run-files.ts";
@@ -95,52 +89,6 @@ export type PodContext = {
   readonly invokeBridge?: (key: string, payload: unknown) => Effect.Effect<unknown, unknown>;
   readonly homesServices?: Context.Context<HomesServices>;
 };
-
-/**
- * The one write door into a home (ADR 0037 rules 5 and 7), with this machine's safety net: a
- * compare-and-swap on the bytes the writer read (`null`: the file must not exist). The write lands
- * where the file is, in whichever home holds it; before an overwrite the prior bytes rest under
- * `state\Blobs` and the receipt names their hash.
- */
-
-/** Only for undoing a newly created Pod member after failed publication; never delete a later edit.
- * Like writeHome, this has the store's compare-then-I/O concurrency ceiling. */
-function deleteHomeIfSha(file: StoredFile<unknown, "home">, expectSha256: string): boolean {
-  const path = file.path;
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-  if (sha256Hex(bytes) !== expectSha256) return false;
-  unlinkSync(path);
-  return true;
-}
-
-export type HomeMemberUndo = {
-  file: StoredFile<unknown, "home">;
-  sha256: string;
-  prior: Uint8Array | null;
-};
-
-/** Undo only this publication's writes, newest first; one conflict must not prevent other undos. */
-export function rollbackHomeMembers(writes: readonly HomeMemberUndo[]): string[] {
-  const kept: string[] = [];
-  for (const write of [...writes].reverse()) {
-    try {
-      const undone =
-        write.prior === null
-          ? deleteHomeIfSha(write.file, write.sha256)
-          : writeHome(write.file, write.prior, write.sha256).ok;
-      if (!undone) kept.push(`${write.file.path} (changed after publication)`);
-    } catch (error) {
-      kept.push(`${write.file.path} (${String(error)})`);
-    }
-  }
-  return kept;
-}
 
 /**
  * One pod's run output, `state\Runs\<pod-id>` (homes freeze shape 7); a run no pod owns goes to

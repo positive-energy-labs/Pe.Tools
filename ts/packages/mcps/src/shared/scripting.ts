@@ -55,25 +55,6 @@ const opCancelInputSchema = z.object({
   requestId: z.string().describe("The requestId the in-flight operation was sent under."),
 });
 
-export const scriptPodImportInputSchema = z.object({
-  archivePath: z
-    .string()
-    .describe("Absolute or process-relative path to the Pod .zip archive to import."),
-  folder: z
-    .string()
-    .optional()
-    .describe(
-      "Local folder name under Pods/. Omit to use the pod.json id; the folder is only an address.",
-    ),
-});
-
-export const scriptPodExportInputSchema = z.object({
-  pod: z
-    .string()
-    .describe("Manifest id of the installed pod to export; foreign fragments are vendored."),
-  archivePath: z.string().describe("Absolute path of the .zip archive to write."),
-});
-
 export type ScriptRuntimeContext = HostSessionScope & {
   hostBaseUrl: string;
   workspaceKey: string;
@@ -83,8 +64,6 @@ export type ScriptRuntimeContext = HostSessionScope & {
 export type ScriptExecuteInput = z.input<typeof scriptExecuteInputSchema>;
 export type ScriptBootstrapInput = z.input<typeof scriptBootstrapInputSchema>;
 export type OpCancelInput = z.input<typeof opCancelInputSchema>;
-export type ScriptPodImportInput = z.input<typeof scriptPodImportInputSchema>;
-export type ScriptPodExportInput = z.input<typeof scriptPodExportInputSchema>;
 
 export class ScriptingTools {
   constructor(
@@ -131,17 +110,6 @@ export class ScriptingTools {
     return this.run("pod.list");
   }
 
-  importPod(input: ScriptPodImportInput) {
-    return this.run("pod.import", {
-      archivePath: input.archivePath,
-      ...(input.folder != null ? { folder: input.folder } : {}),
-    });
-  }
-
-  exportPod(input: ScriptPodExportInput) {
-    return this.run("pod.export", { pod: input.pod, archivePath: input.archivePath });
-  }
-
   static fromContext(context: ScriptRuntimeContext): ScriptingTools {
     return new ScriptingTools({
       hostBaseUrl: context.hostBaseUrl,
@@ -159,8 +127,6 @@ type ScriptingResponses = {
   "scripting.workspace.bootstrap": HostOpResponse<"scripting.workspace.bootstrap">;
   "op.cancel": HostOpResponse<"op.cancel">;
   "pod.list": HostOpResponse<"pod.list">;
-  "pod.import": HostOpResponse<"pod.import">;
-  "pod.export": HostOpResponse<"pod.export">;
 };
 
 export function executeScriptViaHost(input: ScriptExecuteInput, context: ScriptRuntimeContext) {
@@ -172,14 +138,6 @@ export function bootstrapScriptWorkspace(
   context: ScriptRuntimeContext,
 ) {
   return ScriptingTools.fromContext(context).bootstrap(input);
-}
-
-export function importScriptPod(input: ScriptPodImportInput, context: ScriptRuntimeContext) {
-  return ScriptingTools.fromContext(context).importPod(input);
-}
-
-export function exportScriptPod(input: ScriptPodExportInput, context: ScriptRuntimeContext) {
-  return ScriptingTools.fromContext(context).exportPod(input);
 }
 
 /** Client-side RPC timeout wide enough for the host's admission wait + execution timeout. */

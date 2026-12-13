@@ -194,8 +194,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
   // The second machine found that home and changed no byte of it.
   expect(afterB).toEqual(afterA);
 
-  // No home file names a machine, with no exception: a Pod's import record is machine state
-  // (`pe.db` `kv` ns `pod-imports`), never a file in the pod.
+  // No home file names a machine.
   for (const path of Object.keys(afterB)) {
     const text = (await readFile(join(home, path))).toString("latin1");
     for (const machine of machines)

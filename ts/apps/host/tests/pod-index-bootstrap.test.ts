@@ -4,7 +4,6 @@
  * - Direct `HomesService.apply` shipped-Pod bootstrap (< 2 s, `home_write.seq` undo, user-edit &
  *   deletion detection, upstream file deletion, vendored settings & captures)
  * - Direct `HomesService.apply` `op:pod.promote` (move semantics + exact response shape)
- * - Zero `pod-transfer.ts` callers outside `pod.export` / `pod.import`
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -801,24 +800,5 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(finalLedger.installed?.["cap-pod"]?.fingerprint).toBe(
       boot3.outcomes.find((o) => o.archive === "cap-pod")!.sha256,
     );
-  });
-
-  test("zero pod-transfer.ts callers remain in installed-pods.ts, stage-web.ts, or pod.promote", async () => {
-    const installedPods = await readFile(
-      join(repoRoot, "ts/apps/host/src/installed-pods.ts"),
-      "utf8",
-    );
-    const stageWeb = await readFile(join(repoRoot, "ts/apps/host/scripts/stage-web.ts"), "utf8");
-    const gatewayActions = await readFile(
-      join(repoRoot, "ts/apps/host/src/gateway-actions.ts"),
-      "utf8",
-    );
-
-    expect(installedPods).not.toContain("pod-transfer");
-    expect(stageWeb).not.toContain("pod-transfer");
-    expect(gatewayActions).not.toContain("promotedArchive");
-    expect(gatewayActions).not.toContain("retireScratchPage");
-    expect(gatewayActions).not.toContain("writeZip");
-    expect(gatewayActions).not.toContain("readZip");
   });
 });
