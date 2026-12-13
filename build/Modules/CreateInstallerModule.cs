@@ -186,7 +186,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         }
 
         signing.SignAndVerifyFile(Path.Combine(output, "tray", "Pe.Host.Tray.exe"));
-        foreach (var path in new[] { "pe-plugin.mjs", "web/client/index.html", "pods/snowdon-ducts.zip", "src-manifest.json" })
+        foreach (var path in new[] { "pe-plugin.mjs", "web/client/index.html", "pods/snowdon-ducts/pod.json", "src-manifest.json" })
             files.GetFile(path).Exists.ShouldBeTrue($"Installed Host payload is missing {path}.");
         Directory.Exists(Path.Combine(output, "src")).ShouldBeTrue("Installed Host must ship the tracked source tree.");
         files.GetFiles(file => file.Extension == ".map").ShouldBeEmpty("Browser maps stay outside the installer payload.");

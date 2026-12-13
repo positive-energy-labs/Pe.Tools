@@ -60,12 +60,10 @@ import { importShippedPods } from "./installed-pods.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
-import { bindPackageLifecycle } from "./package-lifecycle.ts";
-import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { createPeRoutes, type HostWork } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
-import { stopPackageDiscovery } from "./pod-capture.ts";
+import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { openHostFacts, publishFeedSources } from "./feed.ts";
 import { projectHomeKey } from "@pe/host-core/fleet";
@@ -126,11 +124,6 @@ function* hostPeRoutes(
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
-  const flushPackageScanLog = bindPackageScanLogger(
-    (message) => log(Effect.logInfo(message)),
-    packageScanLog.in(hostState().directory("host", config.serviceName, "log")),
-  );
-  yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049),
   // and every `HostFacts.append` advances `FactClock` synchronously with its exact committed seq (P-066, P-074).
   const facts = yield* openHostFacts((entries) => {
@@ -197,7 +190,11 @@ function* hostPeRoutes(
     changed: () => contributionChanged(),
     bootstrap: async (signal) => {
       if (!contentHomes().some((home) => home.tier === "user")) return;
-      const imported = await importShippedPods({ captures: pictures, signal });
+      const imported = await importShippedPods({
+        captures: pictures,
+        homesServices: core.homesServices,
+        signal,
+      });
       const refused = imported.outcomes.filter((outcome) => outcome.outcome === "refused");
       if (refused.length)
         throw Error(
@@ -205,7 +202,7 @@ function* hostPeRoutes(
         );
     },
   });
-  bindPackageLifecycle(content.lifecycle);
+  bindPodIndex(content.lifecycle);
   // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
   const admittedRoutes: AdmittedRoutes = () => hostWork?.workspace.admittedRoutes() ?? [];
   // Thread lifecycle and canonical thread IDs are owned externally by T3 (`t3.db`), so Pe does not
@@ -660,7 +657,7 @@ function* hostPeRoutes(
     close: async () => {
       await content.close();
       stopPackageDiscovery();
-      bindPackageLifecycle(undefined);
+      bindPodIndex(undefined);
     },
     fetch: createPluginsHandler(content, () => contributionPublication),
   };

@@ -5,7 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { and, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory, StatePath, StateRoot } from "@pe/host-contracts/storage-types";
 import {
@@ -280,29 +280,4 @@ export function kvLogBytes(root: StateRoot | StateDirectory, ns: string, scope: 
   } catch (error) {
     throw new StateUnavailable(statePathOf(root), error);
   }
-}
-
-export async function appendKvLogBounded(
-  root: StateRoot | StateDirectory,
-  ns: string,
-  scope: string,
-  lines: readonly string[],
-  maxLines: number,
-): Promise<void> {
-  if (!lines.length) return;
-  const db = openForWrite(root);
-  const { prefix, upper } = logRange(scope);
-  const kept = lines.slice(-maxLines);
-  await db.write(`kv.${ns}`, (tx) => {
-    let seq = lastLogSeq(tx, ns, prefix, upper);
-    for (const line of kept) {
-      seq += 1;
-      upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(line));
-    }
-    if (seq > maxLines) {
-      tx.delete(kv)
-        .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lte(kv.key, logKey(prefix, seq - maxLines))))
-        .run();
-    }
-  });
 }

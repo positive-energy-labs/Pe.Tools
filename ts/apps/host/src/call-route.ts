@@ -95,7 +95,7 @@ import {
   openShellPath,
   tailLogs,
 } from "./local-ops.ts";
-import { capturePackage } from "./packages.ts";
+import { capturePackage } from "./pod-index.ts";
 import {
   productFiles,
   productEmitters,

@@ -15,7 +15,7 @@ import {
   pageNeedsSchema,
   type PageNeeds,
 } from "@pe/host-contracts/agent";
-import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
+import { imageMediaType, isPackageMember, type AdmittedPackage } from "./pod-index.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 
 import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
@@ -171,7 +171,7 @@ export function pageFolderCollisions(names: readonly string[]): string[][] {
 }
 
 /** The ordinary folders under the Pages root; a dot-folder is private. */
-export async function scratchPageFolders(pagesRoot: string) {
+async function scratchPageFolders(pagesRoot: string) {
   const entries = await readdir(pagesRoot, { withFileTypes: true }).catch((error) => {
     if ((error as { code?: string }).code === "ENOENT") return [];
     throw error;

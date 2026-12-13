@@ -21,10 +21,9 @@ import { afterEach, expect, test } from "vite-plus/test";
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
-import { listPackages } from "../src/packages.ts";
+import { listPackages } from "../src/pod-index.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { createContributionContent } from "../src/content-catalog.ts";
-import { exportPod } from "../src/pod-transfer.ts";
 import { asCaller, human } from "./callers.ts";
 import { pictureCaptures } from "./effect-test.ts";
 
@@ -79,7 +78,7 @@ async function world() {
     port,
   });
   const machines = [machine("machine-a", 5180), machine("machine-b", 5181)] as const;
-  // Both machines carry the same shipped build: one archive, written by the production exporter.
+  // Both machines carry the same shipped build: one shipped Pod folder beside the host binary.
   const source = join(root, "examples");
   await mkdir(join(source, "example", "pages", "tour"), { recursive: true });
   await writeFile(
@@ -93,12 +92,12 @@ async function world() {
     }),
   );
   await writeFile(join(source, "example", "pages", "tour", "index.html"), "<title>Tour</title>");
-  const archive = join(machines[0].install, "pods", "example.zip");
-  await exportPod(
-    { pod: "example", archivePath: archive },
-    { podsRoot: source, captures: pictureCaptures(join(root, "export-captures")) },
-  );
-  await cp(archive, join(machines[1].install, "pods", "example.zip"));
+  await cp(join(source, "example"), join(machines[0].install, "pods", "example"), {
+    recursive: true,
+  });
+  await cp(join(source, "example"), join(machines[1].install, "pods", "example"), {
+    recursive: true,
+  });
   return { home, machines };
 }
 

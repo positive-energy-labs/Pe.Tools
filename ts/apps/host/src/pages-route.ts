@@ -88,14 +88,16 @@ import {
 import { pairedDevice, refusalHeaders } from "./gateway-catalog.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
+  activePackages,
   listPackages,
+  PackageDiscoveryExceeded,
+  packageDiscoveryTimeoutMs,
   productPodsRoots,
+  projectPodIds,
   type AdmittedPackage,
   type PackageMember,
   type PodsRoots,
-} from "./packages.ts";
-import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
-import { activePackages, projectPodIds } from "./package-lifecycle.ts";
+} from "./pod-index.ts";
 import {
   pageDescriptors,
   productPagesRoots,

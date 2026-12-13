@@ -1,4 +1,3 @@
-import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import { peRoutes } from "@pe/product-catalog/catalog";
 import type { createContributionContent } from "./content-catalog.ts";
 
@@ -14,15 +13,8 @@ export function createPluginsHandler(
   ) => {
     await content.lifecycle.ready;
     const json = (value: unknown, status = 200) => Response.json(value, { status });
-    try {
-      await content.lifecycle.requireReadableChoices();
-    } catch (error) {
-      if (error instanceof StateUnavailable)
-        return json({ error: "Could not read your saved Pod choices. Try again shortly." }, 503);
-      throw error;
-    }
     if (request.method === "GET") {
-      if (!content.lifecycle.initialized()) await content.lifecycle.refresh();
+      if (content.lifecycle.listingOutcome().state !== "ready") await content.lifecycle.refresh();
       else content.lifecycle.requestRefresh();
       return json(content.lifecycle.inventory());
     }

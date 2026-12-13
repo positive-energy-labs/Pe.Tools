@@ -35,7 +35,7 @@ import {
 import { recoverAction } from "@pe/product-catalog/client/actions";
 import { Refused } from "@pe/host-core";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { PackageDiscoveryExceeded } from "./pod-capture.ts";
+import { PackageDiscoveryExceeded } from "./pod-index.ts";
 
 /** An Internal native leaf is never a Do key of its own: only the command that declares it runs it. */
 const internalLeafRefusal = (operationKey: string): string | null =>

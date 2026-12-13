@@ -12,8 +12,7 @@ import type { RevitFleet } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { contentHomes, contentRootsReady } from "./content-roots.ts";
-import { listPackages, productPodsRoots } from "./packages.ts";
-import { requirePackageEnabled } from "./package-lifecycle.ts";
+import { listPackages, productPodsRoots, requirePackageEnabled } from "./pod-index.ts";
 import {
   pageDescriptors,
   productPagesRoots,

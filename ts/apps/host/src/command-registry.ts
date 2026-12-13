@@ -433,6 +433,7 @@ function commandRegistry(
     const executor = gatewayExecutor(key, fleet, local, deps.pictures!, {
       config: deps.config,
       homeRead: deps.homeRead,
+      homesServices: deps.homesServices,
     });
     if (!linkedCatalog().entries.get(key)?.internal)
       return (implementations[key] = complete(executor, key));
