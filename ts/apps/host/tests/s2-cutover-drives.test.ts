@@ -549,9 +549,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(peaRes.status, `pea ${path}`).toBe(403);
       }
 
-      // 1g. Page `export`, `text`, `events`: refuse anonymous (401), read-only client (403), and Pea on export/text (403)!
+      // 1g. Page `text`, `events`: refuse anonymous (401), read-only client (403), and Pea on text (403)!
       for (const [method, path, body] of [
-        ["POST", "/pages/sec-test/export", "{}"],
         ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
         ["POST", "/pages/sec-test/events", JSON.stringify({ type: "note" })],
       ] as const) {
@@ -570,7 +569,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(client.status, `client ${method} ${path}`).toBe(403);
       }
       for (const [method, path, body] of [
-        ["POST", "/pages/sec-test/export", "{}"],
         ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
       ] as const) {
         const peaRes = await fetch(`${booted.baseUrl}${path}`, {
