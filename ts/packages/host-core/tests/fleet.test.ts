@@ -25,7 +25,10 @@ import {
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
 import {
+  ActionJournal,
   BlobStore,
+  hostCoreLayer,
+  writer,
   HostContributions,
   RequestIdentity,
   RevitTransport,
@@ -1059,11 +1062,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
         yield* Deferred.await(runArrived);
 
-        // Cancel gets 404 on first POST, wakes as soon as POST /op/run returns `started`, and retries.
-        yield* raceFleet.cancel("race-core-1");
+        // The first cancel races admission. Advance the retry and settlement clocks.
+        const raceStop = yield* Effect.forkChild(raceFleet.cancel("race-core-1"));
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(raceStop);
         expect(cancelPostCount).toBe(2);
-        // Advance TestClock for Rule 1's GET /op/race-core-1 settlement poll -> confirms cancelled!
-        yield* TestClock.adjust("250 millis");
         const raceOpResult = yield* Fiber.join(raceOpFiber);
         expect(raceOpResult.outcome).toEqual({ kind: "cancelled" });
         expect(raceOpResult.evidence).not.toBeNull();
@@ -1073,6 +1076,94 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(Option.isSome(yield* blobs.stat(sha256Hex("unused-sanity-check")))).toBe(false);
       }),
   );
+
+  for (const firstUnknown of [true, false]) {
+    effectTest(
+      `Stop between queue turns after ${firstUnknown ? "unknown-request" : "still-running"}`,
+      () =>
+        Effect.gen(function* () {
+          const memory = createInMemoryTestLayer({ serviceName: "fleet-stop" });
+          const ports = yield* Layer.build(memory.layer);
+          const base = Context.get(ports, RevitTransport);
+          const runArrived = yield* Deferred.make<void>();
+          const releaseRun = yield* Deferred.make<void>();
+          let requestId = "";
+          let cancels = 0;
+          let polls = 0;
+          const reply = (verdict: string, code?: string, status = 200) => ({
+            status,
+            body: new TextEncoder().encode(JSON.stringify({ requestId, verdict, code })),
+          });
+          const transport = RevitTransport.of({
+            ...base,
+            exchange: (sid, req) =>
+              Effect.gen(function* () {
+                if (req.method === "POST" && req.path === "/op/run") {
+                  requestId = (JSON.parse(req.body!) as { requestId: string }).requestId;
+                  yield* Deferred.succeed(runArrived, undefined);
+                  yield* Deferred.await(releaseRun);
+                  return reply("started");
+                }
+                if (req.method === "POST" && req.path === `/op/${requestId}/cancel`) {
+                  cancels++;
+                  if (firstUnknown && cancels === 1)
+                    return reply("refused", "op.unknown-request", 404);
+                  return cancels < 4 ? reply("started", "op.still-running") : reply("cancelled");
+                }
+                if (req.method === "GET" && req.path === `/op/${requestId}`) {
+                  polls++;
+                  return reply(cancels >= 4 ? "cancelled" : polls < 5 ? "running" : "ok");
+                }
+                return yield* base.exchange(sid, req);
+              }),
+          });
+          const ctx = yield* Layer.build(
+            hostCoreLayer().pipe(
+              Layer.provideMerge(
+                Layer.succeedContext(Context.add(ports, RevitTransport, transport)),
+              ),
+              Layer.provide(
+                Layer.succeed(RevitFleetLimits, {
+                  ...RevitFleetLimits.defaultValue(),
+                  cancelRetryTimeout: firstUnknown ? "400 millis" : "1 second",
+                }),
+              ),
+            ),
+          );
+          yield* memory.controls.revit.addSession(makeSession("s1", 101));
+          const journal = Context.get(ctx, ActionJournal);
+          const by = yield* writer({
+            requestId: "stop-test",
+            caller: { kind: "human", via: "local" },
+            readOnly: false,
+          }).pipe(Effect.provide(ctx));
+          const action = yield* journal
+            .admit(
+              {
+                id: "stop-between-turns",
+                key: "duct.size",
+                input: {},
+                target: { kind: "session", session: "s1" },
+              },
+              by,
+            )
+            .pipe(Effect.provide(ctx));
+          yield* Deferred.await(runArrived);
+          const stop = yield* Effect.forkChild(journal.cancel(action.id, by));
+          yield* TestClock.adjust("1500 millis");
+          // Stop must return even while POST /op/run is held. With a short deadline,
+          // the settlement poll must carry the outstanding Stop across later turns.
+          yield* Fiber.join(stop);
+          const beforeSettlement = cancels;
+          yield* Deferred.succeed(releaseRun, undefined);
+          yield* TestClock.adjust("2 seconds");
+          const settled = yield* journal.wait(action.id);
+          expect(settled.steps[0]!.state).toBe("cancelled");
+          expect(settled.state).toBe("cancelled");
+          expect(beforeSettlement).toBe(firstUnknown ? 2 : 4);
+        }),
+    );
+  }
 
   effectTest(
     "9. P-030 Rule 1: holds per-session serial slot across running/unsettled replies until GET /op/:id settles (or bounded settlement ends)",

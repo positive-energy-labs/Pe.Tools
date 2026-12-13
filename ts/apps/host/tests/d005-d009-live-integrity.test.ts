@@ -80,7 +80,7 @@ import {
   type WireRequest,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { openPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
@@ -416,12 +416,14 @@ async function bootLiveHost(options: {
     revitRead,
     emitDocumentChanged,
     close: async () => {
+      server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
       await settle(Scope.close(scope, { _tag: "Success", value: undefined } as never));
       if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
       else process.env.PE_TOOLS_PRODUCT_HOME = prevProductHome;
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
+      closeSharedPeDb(dbPath);
       rmSync(isolatedRoot, { recursive: true, force: true });
     },
   };

@@ -1,5 +1,9 @@
 import type { DocumentActTarget, DocumentLineageEvent } from "@pe/host-contracts/agent";
-import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import {
+  BridgeWireCodes,
+  BridgeWireFields,
+  BridgeWireRoutes,
+} from "@pe/host-contracts/pe-revit-contract";
 import {
   Context,
   Deferred,
@@ -73,17 +77,13 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
   }),
 });
 
-type AttemptAvailability = "reached" | "not-sent" | "uncertain";
-
 interface ActiveAttempt {
   readonly requestId: string;
   readonly intentSha: Sha256;
   readonly sessionId: string;
   state: "queued" | "dispatched" | "cancelled-before-dispatch" | "settled";
-  cancelRequested: boolean;
+  cancel: "none" | "requested" | "sending";
   readonly done: Deferred.Deferred<Dispatched>;
-  readonly availability: Deferred.Deferred<AttemptAvailability>;
-  settledOutcome: Dispatched["outcome"] | null;
 }
 
 const sameIncarnation = (a: RevitSessionRef, b: RevitSessionRef): boolean =>
@@ -289,13 +289,36 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         return liveRef !== undefined && sameIncarnation(initialRef, liveRef);
       });
 
+      const pollDelay = limits.pollDelay ?? DEFAULT_POLL_DELAY;
+      const cancelRetryTimeout = limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT;
+      const postCancel = Effect.fn("RevitFleet.postCancel")(function* (
+        sid: string,
+        requestId: string,
+      ) {
+        const reply = yield* Effect.result(
+          transport.exchange(sid, { method: "POST", path: sdkOpCancelPath(requestId) }),
+        );
+        if (reply._tag === "Failure") {
+          yield* Effect.logWarning(
+            `RevitFleet.cancel transport lost for requestId=${requestId} session=${sid} sent=${reply.failure.sent}`,
+          );
+          return false;
+        }
+        const frame = decodeOpFrame(reply.success.body);
+        return (
+          frame?.requestId === requestId &&
+          (isUnknownRequestFrame(frame, requestId) ||
+            frame.verdict === "started" ||
+            frame.code === BridgeWireCodes.StillRunning)
+        );
+      });
+
       const executeJobOnWire = Effect.fn("RevitFleet.executeJobOnWire")(function* (
         entry: SessionEntry,
         job: SlotJob,
       ): Effect.fn.Return<Dispatched> {
         const { attempt, wireBody, active } = job;
         const initialRef = entry.ref;
-        const pollDelay = limits.pollDelay ?? DEFAULT_POLL_DELAY;
         const maxPolls = limits.maxSettlementPolls ?? DEFAULT_MAX_SETTLEMENT_POLLS;
 
         let method: "POST" | "GET" = "POST";
@@ -322,7 +345,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           if (exchangeResult._tag === "Failure") {
             const lost = exchangeResult.failure;
             if (isPost && !admitted && lost.sent === "not-sent") {
-              yield* Deferred.succeed(active.availability, "not-sent");
               return refusedDispatched("Revit session was unreachable before dispatch.");
             }
             if (isPost) {
@@ -362,7 +384,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const { status, body } = exchangeResult.success;
           const frame = decodeOpFrame(body);
           if (!frame) {
-            yield* Deferred.succeed(active.availability, "uncertain");
             return unknownDispatched(
               true,
               `Revit returned malformed op wire frame (HTTP ${status}).`,
@@ -375,8 +396,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             if (!admitted && !reposted) {
               const sameLive = yield* isSameLiveIncarnation(entry, initialRef);
               if (sameLive) {
-                if (active.cancelRequested) {
-                  yield* Deferred.succeed(active.availability, "not-sent");
+                if (active.cancel !== "none") {
                   return cancelledDispatched;
                 }
                 reposted = true;
@@ -384,7 +404,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 continue;
               }
             }
-            yield* Deferred.succeed(active.availability, "uncertain");
             return unknownDispatched(
               true,
               "Revit reported op.unknown-request during recovery and session incarnation could not be verified unchanged.",
@@ -400,7 +419,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           // Rule 1: Hold the per-session serial slot until final outcome (or bounded settlement end).
           if (classified.awaitsSettlement) {
             admitted = true;
-            yield* Deferred.succeed(active.availability, "reached");
             if (polls >= maxPolls) {
               return unknownDispatched(
                 true,
@@ -409,18 +427,18 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   : "Revit did not settle this attempt within the bounded settlement window.",
               );
             }
+            // Stop's caller retries while it holds the send. After its deadline the slot
+            // keeps signalling on each still-running receipt until the bridge settles.
+            if (active.cancel === "requested") {
+              yield* postCancel(attempt.sessionId, attempt.requestId).pipe(
+                Effect.timeoutOption(pollDelay),
+              );
+            }
             polls += 1;
             yield* Effect.sleep(pollDelay);
             continue;
           }
 
-          const availabilityValue: AttemptAvailability =
-            classified.outcome.kind === "refused"
-              ? "not-sent"
-              : classified.outcome.kind === "unknown"
-                ? "uncertain"
-                : "reached";
-          yield* Deferred.succeed(active.availability, availabilityValue);
           return yield* persistClassifiedWire(body, classified);
         }
       });
@@ -436,7 +454,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           if (job.active.state !== "queued") continue;
           job.active.state = "settled";
           activeAttempts.delete(job.active.requestId);
-          yield* Deferred.succeed(job.active.availability, "not-sent");
           yield* Deferred.succeed(job.active.done, refusedDispatched(reason));
         }
       });
@@ -470,7 +487,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     "Revit fleet worker stopped while awaiting native attempt.",
                   );
               job.active.state = "settled";
-              job.active.settledOutcome = settled.outcome;
               activeAttempts.delete(job.active.requestId);
               rememberSettled(
                 job.attempt.requestId,
@@ -501,7 +517,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
                 }
               }
-              yield* Deferred.succeed(job.active.availability, "uncertain");
               yield* Deferred.succeed(job.active.done, settled);
               if (Exit.isFailure(exit)) return;
             }
@@ -829,16 +844,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         }
 
         const done = yield* Deferred.make<Dispatched>();
-        const availability = yield* Deferred.make<AttemptAvailability>();
         const active: ActiveAttempt = {
           requestId: attempt.requestId,
           intentSha: attempt.intentSha,
           sessionId: attempt.sessionId,
           state: "queued",
-          cancelRequested: false,
+          cancel: "none",
           done,
-          availability,
-          settledOutcome: null,
         };
         activeAttempts.set(attempt.requestId, active);
         entry.waiting.push({ attempt, wireBody, active });
@@ -874,7 +886,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const cancelQueuedAttempt = Effect.fn("RevitFleet.cancelQueuedAttempt")(function* (
         active: ActiveAttempt,
       ) {
-        active.cancelRequested = true;
+        active.cancel = "requested";
         active.state = "cancelled-before-dispatch";
         activeAttempts.delete(active.requestId);
         const entry = sessions.get(active.sessionId);
@@ -883,80 +895,33 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           if (idx !== -1) entry.waiting.splice(idx, 1);
         }
         rememberSettled(active.requestId, active.intentSha, active.sessionId, cancelledDispatched);
-        yield* Deferred.succeed(active.availability, "not-sent");
         yield* Deferred.succeed(active.done, cancelledDispatched);
       });
 
       const cancel = Effect.fn("RevitFleet.cancel")(function* (requestId: string) {
-        const postCancel = (sid: string) =>
-          Effect.result(
-            transport.exchange(sid, {
-              method: "POST",
-              path: sdkOpCancelPath(requestId),
-            }),
-          );
-
-        const postAndRetryIfUnknown = (
-          sid: string,
-          target: ActiveAttempt | undefined,
-        ): Effect.Effect<void> =>
-          Effect.gen(function* () {
-            const first = yield* postCancel(sid);
-            if (first._tag === "Failure") {
-              yield* Effect.logWarning(
-                `RevitFleet.cancel transport lost for requestId=${requestId} session=${sid} sent=${first.failure.sent}`,
-              );
-              return;
-            }
-            const firstFrame = decodeOpFrame(first.success.body);
-            if (!firstFrame || !isUnknownRequestFrame(firstFrame, requestId)) return;
-
-            // P-029 / L-M4: re-read activeAttempts in case POST /op/run registered concurrently.
-            const liveActive = target ?? activeAttempts.get(requestId);
-            if (!liveActive || liveActive.sessionId !== sid) return;
-
-            liveActive.cancelRequested = true;
-            if (liveActive.state === "queued") {
-              yield* cancelQueuedAttempt(liveActive);
-              return;
-            }
-            if (
-              liveActive.state !== "dispatched" &&
-              liveActive.settledOutcome?.kind !== "unknown"
-            ) {
-              return;
-            }
-
-            const availability = yield* Deferred.await(liveActive.availability).pipe(
-              Effect.timeoutOption(limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT),
-            );
-            if (Option.isSome(availability) && availability.value === "not-sent") return;
-            if (
-              liveActive.state !== "dispatched" &&
-              liveActive.settledOutcome?.kind !== "unknown"
-            ) {
-              return;
-            }
-
-            const retry = yield* postCancel(sid);
-            if (retry._tag === "Failure") {
-              yield* Effect.logWarning(
-                `RevitFleet.cancel retry transport lost for requestId=${requestId} session=${sid} sent=${retry.failure.sent}`,
-              );
-            }
+        const signalActive = Effect.fnUntraced(function* (active: ActiveAttempt, retry: boolean) {
+          if (active.state === "queued") return yield* cancelQueuedAttempt(active);
+          if (active.state !== "dispatched" || active.cancel === "sending") return;
+          active.cancel = "sending";
+          const send = Effect.gen(function* () {
+            do {
+              if (retry) yield* Effect.sleep(pollDelay);
+              if (active.state !== "dispatched") return;
+              retry = true;
+            } while (yield* postCancel(active.sessionId, requestId));
           });
+          yield* Effect.raceFirst(send, Deferred.await(active.done)).pipe(
+            Effect.timeoutOption(cancelRetryTimeout),
+            Effect.ensuring(
+              Effect.sync(() => {
+                active.cancel = "requested";
+              }),
+            ),
+          );
+        });
 
         const active = activeAttempts.get(requestId);
-        if (active) {
-          active.cancelRequested = true;
-          if (active.state === "queued") {
-            yield* cancelQueuedAttempt(active);
-            return;
-          }
-          if (active.state !== "dispatched") return;
-          yield* postAndRetryIfUnknown(active.sessionId, active);
-          return;
-        }
+        if (active) return yield* signalActive(active, false);
 
         // Rule 3: Even when requestId is NOT in activeAttempts (post-restart recovery cancel,
         // late cancel after inFlight cleared, or pre-dispatch cancel), record a pre-dispatch
@@ -983,10 +948,21 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         }
 
         if (targetSessions.size === 0) return;
-        yield* Effect.forEach([...targetSessions], (sid) => postAndRetryIfUnknown(sid, undefined), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+        yield* Effect.forEach(
+          [...targetSessions],
+          (sid) =>
+            Effect.gen(function* () {
+              const retry = yield* postCancel(sid, requestId).pipe(
+                Effect.timeoutOption(cancelRetryTimeout),
+              );
+              // A run can register while an untracked cancel is on the wire.
+              const nowActive = activeAttempts.get(requestId);
+              if (Option.isSome(retry) && retry.value && nowActive?.sessionId === sid) {
+                yield* signalActive(nowActive, true);
+              }
+            }),
+          { concurrency: "unbounded", discard: true },
+        );
       });
 
       return RevitFleet.of({
