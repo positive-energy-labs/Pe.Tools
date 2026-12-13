@@ -1,0 +1,498 @@
+/* Layout and marks for Round 2 Synthesis Plane 4: Machine (/proto-r2-open).
+   Every class is prefixed `r2o-`. All colors derive strictly from @pe/ui ground tokens. */
+
+.r2o-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background-color: var(--recess);
+}
+
+.r2o-root {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background-color: var(--recess);
+}
+
+/* Top Bar + Full-Width Engine Strip */
+.r2o-header-wrap {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line-2);
+  background-color: var(--recess);
+  min-width: 0;
+}
+
+.r2o-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 34px;
+  padding: 4px 10px;
+  min-width: 0;
+}
+
+.r2o-head-left,
+.r2o-head-right {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.r2o-head-right {
+  margin-inline-start: auto;
+}
+
+.r2o-engines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  min-width: 0;
+  padding: 4px 10px 5px;
+  border-top: 1px solid var(--line);
+  background-color: var(--artifact);
+}
+
+.r2o-engine-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 1px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--page);
+  box-shadow: var(--shadow-raised);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.r2o-engine-btn:hover {
+  background-color: var(--hover);
+}
+
+.r2o-engine-btn[aria-pressed="true"] {
+  background-color: var(--select);
+  border-color: var(--ink);
+}
+
+.r2o-alert-pill {
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  font-weight: var(--font-weight-strong);
+  cursor: pointer;
+}
+
+.r2o-fixture {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius);
+  padding: 0 5px;
+}
+
+.r2o-dashed {
+  text-decoration: underline dashed var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.r2o-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--spacing-row);
+  padding: 0 8px;
+  border-radius: var(--radius);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Year plate mark */
+.r2o-plate {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+  line-height: 16px;
+}
+
+.r2o-plate[data-r2o-ghost] {
+  border-color: var(--line-2);
+  color: var(--ink-2);
+  font-weight: var(--font-weight-regular);
+}
+
+/* Timetable row columns */
+.r2o-cols {
+  display: grid;
+  grid-template-columns: 18ch 24ch 16ch;
+  gap: 8px;
+  text-align: start;
+}
+
+/* Launch Sentence & 5-state Facet Slots */
+.r2o-sentence {
+  line-height: 30px;
+  text-wrap: pretty;
+}
+
+.r2o-slot {
+  padding: 0 4px;
+  border-bottom: 1px dashed var(--line-2);
+  border-radius: var(--radius);
+  text-align: start;
+  cursor: pointer;
+}
+
+.r2o-slot:hover {
+  background-color: var(--hover);
+}
+
+.r2o-slot[data-r2o-state="set"] {
+  font-weight: var(--font-weight-strong);
+  border-bottom-style: solid;
+  border-bottom-color: var(--ink);
+}
+
+.r2o-slot[data-r2o-state="hazard"] {
+  color: var(--caution);
+}
+
+.r2o-slot[data-r2o-state="ask"] {
+  font-weight: var(--font-weight-strong);
+  box-shadow:
+    inset 0 0 0 1px var(--alarm),
+    inset 0 0 0 100vmax color-mix(in srgb, var(--alarm) 9%, transparent);
+  border-bottom-color: transparent;
+}
+
+.r2o-defaults {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--ink-2);
+}
+
+.r2o-choice {
+  display: grid;
+  gap: 0;
+  max-width: 44ch;
+  white-space: normal;
+}
+
+.r2o-choice[data-r2o-on] {
+  background-image: linear-gradient(var(--select), var(--select));
+}
+
+.r2o-flags {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.r2o-flags th {
+  text-align: start;
+  font-weight: var(--font-weight-regular);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.r2o-flags :is(th, td) {
+  padding: 3px 8px 3px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: baseline;
+}
+
+.r2o-flags tr[data-r2o-state="na"] {
+  color: var(--ink-mute);
+}
+
+/* Shared detail instruments */
+.r2o-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.r2o-refusal {
+  padding: 6px 9px;
+  border-inline-start: 2px solid var(--caution);
+  background-color: color-mix(in srgb, var(--caution) 6%, transparent);
+  border-radius: var(--radius);
+}
+
+.r2o-acq {
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--pea);
+  background-color: color-mix(in srgb, var(--pea) 5%, transparent);
+  border-radius: var(--radius);
+}
+
+.r2o-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.r2o-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.r2o-form {
+  display: grid;
+  gap: 8px;
+  width: 360px;
+  max-width: 82vw;
+  justify-items: stretch;
+}
+
+.r2o-cli {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--artifact);
+}
+
+.r2o-last {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-top: 1px solid var(--line);
+  background-color: var(--page);
+  min-width: 0;
+}
+
+.r2o-tape {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.r2o-tape li {
+  display: grid;
+  grid-template-columns: 8ch 4ch minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* Admiralty Year-Latitude Chart + Signal Chain */
+.r2o-chart {
+  position: relative;
+  min-width: 860px;
+}
+
+.r2o-band {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed var(--line-2);
+}
+
+.r2o-band-year {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 0 10px;
+  background-color: var(--page);
+  color: var(--ink-mute);
+  font-style: italic;
+}
+
+.r2o-shore {
+  position: absolute;
+  top: 7px;
+}
+
+.r2o-wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.r2o-edge {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.25;
+}
+
+.r2o-edge[data-r2o-kind="copy"] {
+  stroke: var(--pea);
+  stroke-dasharray: 2 3;
+}
+
+.r2o-edge[data-r2o-kind="course"] {
+  stroke: var(--commit);
+  stroke-width: 2;
+  stroke-dasharray: 7 4;
+}
+
+.r2o-edge[data-r2o-bad] {
+  stroke: var(--alarm);
+}
+
+.r2o-edge[data-r2o-lit] {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.r2o-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.r2o-node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--page);
+}
+
+.r2o-node:is(button):hover,
+.r2o-node-main:is(button):hover {
+  background-color: var(--hover);
+}
+
+.r2o-node[aria-pressed="true"] {
+  background-color: var(--select);
+  border-color: var(--ink);
+}
+
+.r2o-note {
+  border-style: dashed;
+  border-color: var(--line);
+}
+
+.r2o-node[data-r2o-row="doc"] {
+  padding-inline-start: 24px;
+  border-color: var(--line);
+}
+
+.r2o-node[data-r2o-row="slip"] {
+  border-style: dashed;
+}
+
+.r2o-node[data-r2o-here] {
+  box-shadow: inset 0 0 0 1px var(--commit);
+}
+
+.r2o-node-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  cursor: pointer;
+}
+
+.r2o-origin {
+  flex: none;
+}
+
+.r2o-port {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  translate: 0 -50%;
+  border: 1px solid var(--ink-2);
+  border-radius: 50%;
+  background-color: var(--page);
+}
+
+button.r2o-node > .r2o-port {
+  right: -4px;
+}
+
+div.r2o-node > .r2o-port {
+  left: -4px;
+}
+
+.r2o-buoys {
+  position: absolute;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.r2o-buoy {
+  padding: 0 6px;
+  border: 1px solid var(--commit);
+  border-radius: var(--radius);
+  background-color: var(--page);
+  white-space: nowrap;
+  font-weight: var(--font-weight-strong);
+}
+
+.r2o-buoy[data-r2o-state="ask"] {
+  border-color: var(--alarm);
+  color: var(--alarm);
+}
+
+.r2o-soundings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.r2o-soundings li {
+  display: grid;
+  grid-template-columns: 12ch minmax(0, 1fr);
+  gap: 1px 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.r2o-soundings li > :last-child {
+  grid-column: 2;
+}
+
+.r2o-soundings li > .r2o-slot {
+  justify-self: start;
+}
+
+/* Signal Chain inline wire adapters */
+.r2o-adapter {
+  padding: 2px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background-color: var(--page);
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+}
+
+.r2o-adapter:hover {
+  background-color: var(--hover);
+}
+
+/* Slide-over Cockpit Drawer width override (keeps Borrowed Subjects & Target Receipt readable) */
+.r2o-cockpit-drawer.r2o-cockpit-drawer {
+  inline-size: min(620px, 94vw);
+}
