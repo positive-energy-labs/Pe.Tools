@@ -1,0 +1,1852 @@
+{
+ "$schema": "http://127.0.0.1:5180/schemas/settings/FamilyFoundry/models.json",
+ "family": {
+  "name": "Commercial Aire_Air Handler_Horizontal",
+  "category": "MechanicalEquipment",
+  "template": "Mechanical Equipment",
+  "placement": "OneLevelBased"
+ },
+ "builtIns": [
+  "Assembly Code",
+  "Cost",
+  "Default Elevation",
+  "Description",
+  "Export Type to IFC As",
+  "Keynote",
+  "Manufacturer",
+  "Model",
+  "Type Comments",
+  "Type IFC Predefined Type",
+  "Type Image",
+  "URL"
+ ],
+ "datums": {
+  "Ref. Level": {
+   "normal": "Z",
+   "isLevel": true
+  },
+  "Center (Front/Back)": {
+   "normal": "Y"
+  },
+  "Reference Plane": {
+   "normal": "Z"
+  },
+  "Center (Left/Right)": {
+   "normal": "X"
+  }
+ },
+ "settings": {
+  "alwaysVertical": true,
+  "partType": "Normal",
+  "omniClass": "23.75.00.00"
+ },
+ "parameters": {
+  "PE_E___ApparentPower": {
+   "shared": true,
+   "sharedGuid": "967dc00c-0a2c-4afa-a974-2111a349b3f4",
+   "sharedSpecId": "autodesk.spec.aec.electrical:apparentPower-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "formula": "PE_E___Voltage * PE_E___MCA * 0.8 * if(PE_E___NumberOfPoles = 3, sqrt(3), 1)"
+  },
+  "PE_E___FLA": {
+   "shared": true,
+   "sharedGuid": "844d8c3e-752e-40df-997e-5182eb7de76e",
+   "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Full Load Amps"
+  },
+  "PE_E___Frequency": {
+   "shared": true,
+   "sharedGuid": "03338f70-2406-4126-be8e-4486f810cb4b",
+   "sharedSpecId": "autodesk.spec.aec.electrical:frequency-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Frequency (Hz)"
+  },
+  "PE_E___LoadClassification": {
+   "shared": true,
+   "sharedGuid": "061af392-9e8e-4c3a-b6d4-0fd12e2c170e",
+   "sharedSpecId": "autodesk.spec.aec.electrical:loadClassification-1.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Categorizes electrical loads into types, enabling detailed panel schedules, accurate demand factor application, and energy analysis. "
+  },
+  "PE_E___LRA": {
+   "shared": true,
+   "sharedGuid": "f46230d0-22b8-49e4-953a-75e4a4e01c6c",
+   "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Locked Rotor Amps"
+  },
+  "PE_E___MCA": {
+   "shared": true,
+   "sharedGuid": "7b298396-c984-40f2-9199-a25b6584873b",
+   "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+   "isInstance": false,
+   "tooltip": "PE's parameter for minimum circuit ampacity."
+  },
+  "PE_E___MOCP": {
+   "shared": true,
+   "sharedGuid": "cff04531-ae76-4e47-8766-39bb4f32bb1d",
+   "sharedSpecId": "autodesk.spec.aec.electrical:current-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+   "isInstance": false,
+   "tooltip": "PE's parameter for maximum overcurrent protection."
+  },
+  "PE_E___NumberOfPoles": {
+   "shared": true,
+   "sharedGuid": "96c7b1e1-0bf5-444b-a9a4-0fe1e30f442d",
+   "sharedSpecId": "autodesk.spec.aec:numberOfPoles-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "formula": "if(PE_E___Voltage > 150 V, if(PE_E___Voltage = 277 V, 1, 2), 1)"
+  },
+  "PE_E___Phase": {
+   "shared": true,
+   "sharedGuid": "33bbdc64-ccb9-49dd-8a87-6ce2bf91a6ca",
+   "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Device is single or three phase"
+  },
+  "PE_E___Voltage": {
+   "shared": true,
+   "sharedGuid": "3655d934-7866-44a6-a50e-276047d2c371",
+   "sharedSpecId": "autodesk.spec.aec.electrical:potential-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "propertiesGroup": "autodesk.parameter.group:electrical-1.0.0",
+   "isInstance": false,
+   "tooltip": "PE's parameter for the “pressure” from an electrical circuit’s power source that pushes charged electrons (current) through a conducting loop (circuit), enabling them to do work such as illuminating a light. Measured in Volts (V)."
+  },
+  "PE_G_Dim_Height1": {
+   "shared": true,
+   "sharedGuid": "753cb921-3f32-43f3-b9c4-a23c8e3fa639",
+   "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "PE's first parameter for height."
+  },
+  "PE_G_Dim_Length1": {
+   "shared": true,
+   "sharedGuid": "01345221-f65a-489e-9259-2f9a6cd08035",
+   "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "PE's first parameter for length."
+  },
+  "PE_G_Dim_Width1": {
+   "shared": true,
+   "sharedGuid": "692091cc-1e3d-47e6-a7c5-9336c3149419",
+   "sharedSpecId": "autodesk.spec.aec:length-2.0.1",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "PE's first parameter for width."
+  },
+  "PE_G___Controller": {
+   "shared": true,
+   "sharedGuid": "aad499e0-8671-4a62-bd8d-d4a5d962c677",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The device or system controlling this equipment instance"
+  },
+  "PE_G___Description": {
+   "shared": true,
+   "sharedGuid": "e836c78e-e87a-4962-949a-44543c1c927d",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "PE's parameter to describe the type of a piece of equipment."
+  },
+  "PE_G___Fluid": {
+   "shared": true,
+   "sharedGuid": "7c06b47e-f476-41ab-bbff-dbbfad898556",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The fluid or fluid mixture used"
+  },
+  "PE_G___Location": {
+   "shared": true,
+   "sharedGuid": "2dce774f-c9ef-46f9-a9a9-21633fe8de1f",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_G___Manufacturer": {
+   "shared": true,
+   "sharedGuid": "b30e4be4-e973-4ffe-8bad-060c0b98de30",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false
+  },
+  "PE_G___Model": {
+   "shared": true,
+   "sharedGuid": "d404bd54-c15a-4d3d-8cbc-f7d5c7cc513b",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false
+  },
+  "PE_G___NotesInstance": {
+   "shared": true,
+   "sharedGuid": "c033dcf0-7ba5-4a5e-8e9d-5d5ffdea1353",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "For instance-based notes"
+  },
+  "PE_G___NotesType": {
+   "shared": true,
+   "sharedGuid": "29366f49-0e86-44dc-b3b5-9fd89ff54652",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "For type-based notes."
+  },
+  "PE_G___SoundLevel": {
+   "shared": true,
+   "sharedGuid": "fad6a9f8-21d5-4d58-9394-fbd00bbe4a7e",
+   "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The sound level of equipment, measured in decibels."
+  },
+  "PE_G___TagInstance": {
+   "shared": true,
+   "sharedGuid": "36414fcc-3330-4f07-bb76-b6724f9ece4f",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_G___TagType": {
+   "shared": true,
+   "sharedGuid": "98efa2c0-19a5-4467-afde-8e24ab92ea0b",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false
+  },
+  "PE_G___URL": {
+   "shared": true,
+   "sharedGuid": "09f212c8-2159-43e1-a86d-927769baca2f",
+   "sharedSpecId": "autodesk.spec.string:url-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "URL for the product, ideally for to its spec sheet specifically."
+  },
+  "PE_G___Weight": {
+   "shared": true,
+   "sharedGuid": "e9728bc1-a63c-437f-a7eb-0efbd275fa39",
+   "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Weight"
+  },
+  "PE_M_Fan_AirFlow": {
+   "shared": true,
+   "sharedGuid": "94bcf998-c087-4678-aba3-5400c4da1b61",
+   "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Fan air flow rate (CFM)"
+  },
+  "PE_M_Fan_AirFlowMax": {
+   "shared": true,
+   "sharedGuid": "20935a02-6932-49f8-bb64-089e25e5866a",
+   "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Fan maximum air flow rate (CFM)"
+  },
+  "PE_M_Fan_AirFlowMin": {
+   "shared": true,
+   "sharedGuid": "3a48e15b-f7cf-4fe9-9547-203fad0f4937",
+   "sharedSpecId": "autodesk.spec.aec.hvac:airFlow-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Fan minimum air flow rate (CFM)"
+  },
+  "PE_M_Fan_ExternalStaticPressure": {
+   "shared": true,
+   "sharedGuid": "979525d1-8996-47a5-9e57-fcd2873b3abf",
+   "sharedSpecId": "autodesk.spec.aec.hvac:pressure-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_Fan_Filter": {
+   "shared": true,
+   "sharedGuid": "a3c44f5c-a702-423c-9d81-a4330ec2d3be",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Fan filter rating (eg. \"MERV 13\")"
+  },
+  "PE_M_PerfCool_CapacityDesignLatent": {
+   "shared": true,
+   "sharedGuid": "c414e55a-9071-4049-8248-e6ce7f034171",
+   "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Latent cooling capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfCool_CapacityDesignSensible": {
+   "shared": true,
+   "sharedGuid": "28a7fcfc-4940-4970-bcce-3e0eab08cd66",
+   "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Sensible cooling capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfCool_CapacityDesignTotal": {
+   "shared": true,
+   "sharedGuid": "4869defb-13b2-4b3e-921a-3e1a2c37a050",
+   "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Total cooling capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfCool_CapacityRated": {
+   "shared": true,
+   "sharedGuid": "37020952-e030-41ff-a12f-b676c3dd7c79",
+   "sharedSpecId": "autodesk.spec.aec.hvac:coolingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Manufacturer's standardized rating under AHRI 440/441 test conditions (typically 80°F DB/67°F WB entering air, 45°F entering water). Often called \"nominal\" too."
+  },
+  "PE_M_PerfHeat_CapacityDesignLatent": {
+   "shared": true,
+   "sharedGuid": "ae983c50-cf58-4bd1-8c7d-3fc43761a3be",
+   "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Latent heating capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfHeat_CapacityDesignSensible": {
+   "shared": true,
+   "sharedGuid": "b998d165-2af6-4cc1-b250-41d70af80c2b",
+   "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Sensible heating capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfHeat_CapacityDesignTotal": {
+   "shared": true,
+   "sharedGuid": "c795735a-8dde-423d-b335-d12679a8a569",
+   "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "Total heating capacity delivered at the project's specific design conditions"
+  },
+  "PE_M_PerfHeat_CapacityRated": {
+   "shared": true,
+   "sharedGuid": "bfc802ec-f6ed-43ec-a5fc-38008d9f1b23",
+   "sharedSpecId": "autodesk.spec.aec.hvac:heatingLoad-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false,
+   "tooltip": "Manufacturer's standardized rating under AHRI 440/441 test conditions (typically 80°F DB/67°F WB entering air, 45°F entering water). Often called \"nominal\" too."
+  },
+  "PE_M___ServesEquip": {
+   "shared": true,
+   "sharedGuid": "2098e422-932f-4ebf-9962-8944d2de6cee",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The equipment this equipment serves"
+  },
+  "PE_M___ServesRoom": {
+   "shared": true,
+   "sharedGuid": "4a78ed10-3805-4698-8137-008d9c0212da",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The room a piece of equipment serves"
+  },
+  "PE_M___ServesSystem": {
+   "shared": true,
+   "sharedGuid": "d04233ad-734c-46d8-a4f4-abdcb83b1dd5",
+   "sharedSpecId": "autodesk.spec:spec.string-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true,
+   "tooltip": "The system a piece of equipment serves."
+  },
+  "PE_G___WeightLoaded": {
+   "shared": true,
+   "sharedGuid": "6723651e-ce04-43c1-a1d4-621249d42dc0",
+   "sharedSpecId": "autodesk.spec.aec:number-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": false
+  },
+  "PE_M_PerfCool_FluidEWT": {
+   "shared": true,
+   "sharedGuid": "7887da40-21f6-47dc-9622-1fc1c78c82ba",
+   "sharedSpecId": "autodesk.spec.aec.hvac:temperature-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_PerfCool_FluidLWT": {
+   "shared": true,
+   "sharedGuid": "2cd9f175-aa71-4b96-b483-e4c31a9eac8d",
+   "sharedSpecId": "autodesk.spec.aec.hvac:temperature-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_PerfCool_FluidFlowLoadSide": {
+   "shared": true,
+   "sharedGuid": "1d78e57f-ff2a-4a1b-9521-e2ffd6a0f779",
+   "sharedSpecId": "autodesk.spec.aec.piping:flow-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_PerfHeat_FluidEWT": {
+   "shared": true,
+   "sharedGuid": "b7c3a04b-6e5f-4d45-8919-f507dbfdc909",
+   "sharedSpecId": "autodesk.spec.aec.hvac:temperature-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_PerfHeat_FluidLWT": {
+   "shared": true,
+   "sharedGuid": "88236763-eef0-4301-9c56-921fc1521c1d",
+   "sharedSpecId": "autodesk.spec.aec.hvac:temperature-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "PE_M_PerfHeat_FluidFlowLoadSide": {
+   "shared": true,
+   "sharedGuid": "ee2219a5-684f-491f-8ff9-ef8e3105f4b2",
+   "sharedSpecId": "autodesk.spec.aec.piping:flow-2.0.0",
+   "sharedVisible": true,
+   "sharedUserModifiable": true,
+   "isInstance": true
+  },
+  "Return Opening Width": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false
+  },
+  "Return Opening Height": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false
+  },
+  "Supply Opening Width": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false
+  },
+  "Supply Opening Height": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false
+  },
+  "Supply Opening Side Offset": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Piping side of the cabinet to the near edge of the supply opening (sheet L)."
+  },
+  "Supply Opening Top Offset": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false
+  },
+  "Cooling Coil Connection Size": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Nominal pipe size (CAP coil table header OD 7/8 = 3/4, 1-1/8 = 1)."
+  },
+  "Heating Coil Connection Size": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Nominal pipe size of the hot water reheat coil (header OD 5/8 = 1/2). Unconnected on types without reheat."
+  },
+  "Drain Connection Size": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "CAP guide spec: 1in MPT primary and secondary."
+  },
+  "CHW Supply Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "CHW Supply Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "CHW Return Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "CHW Return Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "HW Supply Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "HW Supply Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "HW Return Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "HW Return Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "Drain Primary Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "Drain Primary Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "Drain Secondary Station": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return face to the stub, along the piping side."
+  },
+  "Drain Secondary Elevation": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Floor to the stub."
+  },
+  "Return Collar Depth": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "Return flange or filter rack projection."
+  },
+  "Coil Section Length": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "DM: sheet dimension N, return face to the coil/blower joint. DH: cosmetic, the unit is one box."
+  },
+  "Clearance Piping Side Depth": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "formula": "PE_G_Dim_Width1",
+   "tooltip": "Derived: the coil and drain pan slide out the piping side (CAP features page), so the pull space is one cabinet width. Also covers a 36in electrical working space."
+  },
+  "Clearance Opposite Side Depth": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "NOT FROM CAP: CAP states access panels on both sides but prints no dimension. 24in is typical of other makers' fan coil manuals."
+  },
+  "Discharge": {
+   "dataType": "Integer",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "value": "3",
+   "tooltip": "Fan discharge arrangement, CAP modular submittal 3230, page 17: 1 = K top near the coil section, 2 = L top near the supply end, 3 = M end high, 4 = N end low, 5 = O bottom near the supply end, 6 = P bottom near the coil section. Ignored on types with Discharge Fixed."
+  },
+  "Discharge Fixed": {
+   "dataType": "Integer",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "tooltip": "0 on modular (DM) types, which take any Discharge. Otherwise the one arrangement the cabinet is built with (DH: 3, end high)."
+  },
+  "Discharge Option": {
+   "dataType": "Integer",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(Discharge Fixed > 0, Discharge Fixed, if(and(Discharge > 0, Discharge < 7), Discharge, 3))",
+   "tooltip": "Derived: the arrangement in force. Every discharge formula reads this, never Discharge itself."
+  },
+  "Discharge Letter": {
+   "dataType": "Text",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(Discharge Fixed > 0, \"M - end, high (fixed on DH)\", if(Discharge Option = 1, \"K - top, near coil\", if(Discharge Option = 2, \"L - top, near end\", if(Discharge Option = 3, \"M - end, high\", if(Discharge Option = 4, \"N - end, low\", if(Discharge Option = 5, \"O - bottom, near end\", \"P - bottom, near coil\"))))))",
+   "tooltip": "Derived: CAP's letter for the arrangement in force."
+  },
+  "Discharge Datum Offset": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "value": "120in",
+   "tooltip": "Construction only. The supply hinge and tip planes are dimensioned from two datum planes this far outside the cabinet (beyond the supply end and below the floor), so those dimensions never reach zero or change sign as the supply moves between faces."
+  },
+  "Supply Collar Depth": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "value": "2in",
+   "tooltip": "How far the supply stub stands proud of the cabinet. ESTIMATED: CAP dimensions no collar."
+  },
+  "Supply Center Offset": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "formula": "Supply Opening Side Offset + Supply Opening Width / 2",
+   "tooltip": "Derived: piping side of the cabinet to the centre of the supply opening."
+  },
+  "Blower Section Length": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": false,
+   "formula": "PE_G_Dim_Length1 - Coil Section Length",
+   "tooltip": "Derived: coil/blower joint to the supply end."
+  },
+  "Supply Hinge Y": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(or(Discharge Option = 3, Discharge Option = 4), Discharge Datum Offset, if(or(Discharge Option = 2, Discharge Option = 5), Discharge Datum Offset + Blower Section Length * 0.33, Discharge Datum Offset + Blower Section Length * 0.625))",
+   "tooltip": "Derived: datum to the supply stub where it meets the cabinet, along the unit. End options (M, N): the supply end. Top and bottom options: ESTIMATED from the page 17 drawings, 0.33 of the blower section from the supply end (L, O) or 0.625 of it (K, P); CAP dimensions only M."
+  },
+  "Supply Tip Y": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(or(Discharge Option = 3, Discharge Option = 4), Supply Hinge Y - Supply Collar Depth, Supply Hinge Y)",
+   "tooltip": "Derived: datum to the supply connector, along the unit."
+  },
+  "Supply Hinge Z": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(Discharge Option < 3, Discharge Datum Offset + PE_G_Dim_Height1, if(Discharge Option = 3, Discharge Datum Offset + PE_G_Dim_Height1 - Supply Opening Top Offset - Supply Opening Height / 2, if(Discharge Option = 4, Discharge Datum Offset + Supply Opening Top Offset + Supply Opening Height / 2, Discharge Datum Offset)))",
+   "tooltip": "Derived: datum to the supply stub where it meets the cabinet, vertically. M: opening top is Supply Opening Top Offset below the cabinet top (sheet K and H, submittal 3230 page 12). N: ESTIMATED as the mirror of M, the opening bottom that far above the floor."
+  },
+  "Supply Tip Z": {
+   "dataType": "Length",
+   "propertiesGroup": "autodesk.parameter.group:dimensions-1.0.0",
+   "isInstance": true,
+   "formula": "if(Discharge Option < 3, Supply Hinge Z + Supply Collar Depth, if(Discharge Option > 4, Supply Hinge Z - Supply Collar Depth, Supply Hinge Z))",
+   "tooltip": "Derived: datum to the supply connector, vertically."
+  }
+ },
+ "types": {
+  "DHWHSA036A06000820RV1": {
+   "PE_G_Dim_Length1": "49.5in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Height1": "20.06in",
+   "Coil Section Length": "24.75in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.5in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "CHW Return Station": "20.05in",
+   "CHW Return Elevation": "11.55in",
+   "CHW Supply Station": "22.05in",
+   "CHW Supply Elevation": "9.05in",
+   "HW Return Station": "23.72in",
+   "HW Return Elevation": "11.43in",
+   "HW Supply Station": "26.1in",
+   "HW Supply Elevation": "9.18in",
+   "Drain Primary Station": "16.8in",
+   "Drain Primary Elevation": "2.79in",
+   "Drain Secondary Station": "18.3in",
+   "Drain Secondary Elevation": "3.89in",
+   "PE_G___Model": "DHWHSA036A06000820RV1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Horizontal Direct Drive ECM Air Handler, Chilled Water with Hot Water Reheat",
+   "PE_G___NotesType": "CAP model from sheet + submittal 3171 (FCU-1) (FC-31): 8-row chilled water coil and 2-row hot water reheat coil, 1/3 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DH one-piece: cabinet, openings and stubs from 3171 p. 11. Stub identities are INFERRED (3-4 chilled water, 5-6 reheat, 7-8 drains); cells R and S are misprinted, so the chilled water supply sits at Q's station and the second drain at P's. The coil/blower joint is cosmetic.",
+   "Discharge Fixed": "3"
+  },
+  "DMWODA024A06000600RN1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A06000600RN1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet (truncated) + submittal 3230 R-1 (FC-5, 6, 8, 10, 12, 15, 16, 20, 21, 22, 25, 27, 29, 30, 32, 34): 6-row chilled water coil, 1/3 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA024A08000600RN1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A08000600RN1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet (truncated) + submittal 3230 R-1 (FC-2, 9, 14): 6-row chilled water coil, 1/3 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA036A12000600RN1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA036A12000600RN1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet + submittal 3230 R-1 (FC-23, 26): 6-row chilled water coil, 1/3 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA024A06000100RL1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A06000100RL1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet only (submittal 3225 R-3 prints RN1 for FC-7) (FC-4, 7): 10-row chilled water coil, motor HP not in any submittal (motor code L). MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA024A08000100RL1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A08000100RL1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet only (submittal 3225 R-3 prints RN1) (FC-28): 10-row chilled water coil, motor HP not in any submittal (motor code L). MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA036A06000100RL1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA036A06000100RL1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet only (submittal 3225 R-3 prints 024 ... RN1) (FC-33): 10-row chilled water coil, motor HP not in any submittal (motor code L). MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA036A12000100RM1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA036A12000100RM1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet only, no submittal (FC-3): 10-row chilled water coil, motor HP not in any submittal (motor code M). MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA048A12000100RM1": {
+   "PE_G_Dim_Height1": "24.56in",
+   "PE_G_Dim_Width1": "48.06in",
+   "PE_G_Dim_Length1": "79in",
+   "Coil Section Length": "39.5in",
+   "Return Opening Width": "43.93in",
+   "Return Opening Height": "20.56in",
+   "Supply Opening Width": "16.5in",
+   "Supply Opening Height": "14.43in",
+   "Supply Opening Side Offset": "15.67in",
+   "Supply Opening Top Offset": "3.41in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "11.762in",
+   "HW Return Elevation": "17.192in",
+   "HW Supply Station": "13.537in",
+   "HW Supply Elevation": "13.508in",
+   "CHW Supply Station": "16.2in",
+   "CHW Supply Elevation": "10.315in",
+   "CHW Return Station": "20.992in",
+   "CHW Return Elevation": "7.368in",
+   "Drain Primary Station": "24.188in",
+   "Drain Primary Elevation": "2.947in",
+   "Drain Secondary Station": "26.85in",
+   "Drain Secondary Elevation": "4.912in",
+   "PE_G___Model": "DMWODA048A12000100RM1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in or 4in, 20x20 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet only (submittal 3225 R-3 prints DMWODA036C12000100RP1) (FC-11, 17): 10-row chilled water coil, motor HP not in any submittal (motor code M). MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA024A06000100RN1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A06000100RN1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from submittal 3225 R-3 only (sheet prints RL1 for FC-7, 036 RL1 for FC-33) (FC-7, 33): 10-row chilled water coil, 0.5 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA024A08000100RN1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA024A08000100RN1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from submittal 3225 R-3 only (sheet prints RL1) (FC-28): 10-row chilled water coil, 0.5 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWODA036C12000100RP1": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWODA036C12000100RP1",
+   "PE_E___Voltage": "120 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 10, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from submittal 3225 R-3 only (sheet prints DMWODA048A12000100RM1) (FC-11, 17): 10-row chilled water coil, 0.75 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  },
+  "DMWHDA036A12000820RU2": {
+   "PE_G_Dim_Height1": "20.06in",
+   "PE_G_Dim_Width1": "39in",
+   "PE_G_Dim_Length1": "75.37in",
+   "Coil Section Length": "37.68in",
+   "Return Opening Width": "34.93in",
+   "Return Opening Height": "16.06in",
+   "Supply Opening Width": "14in",
+   "Supply Opening Height": "12.5in",
+   "Supply Opening Side Offset": "12.52in",
+   "Supply Opening Top Offset": "2.01in",
+   "Return Collar Depth": "1in",
+   "Cooling Coil Connection Size": "0.75in",
+   "Heating Coil Connection Size": "0.5in",
+   "Drain Connection Size": "1in",
+   "HW Return Station": "10.537in",
+   "HW Return Elevation": "14.042in",
+   "HW Supply Station": "12.383in",
+   "HW Supply Elevation": "11.033in",
+   "CHW Supply Station": "15.15in",
+   "CHW Supply Elevation": "8.425in",
+   "CHW Return Station": "20.131in",
+   "CHW Return Elevation": "6.018in",
+   "Drain Primary Station": "23.453in",
+   "Drain Primary Elevation": "2.407in",
+   "Drain Secondary Station": "26.22in",
+   "Drain Secondary Elevation": "4.012in",
+   "PE_G___Model": "DMWHDA036A12000820RU2",
+   "PE_E___Voltage": "208 V",
+   "PE_E___Phase": "1",
+   "PE_E___Frequency": "60 Hz",
+   "PE_M_Fan_Filter": "2in Pleated MERV 13, 2in or 4in, 16x16 (2)",
+   "PE_G___Manufacturer": "Commercial Aire Products",
+   "PE_G___TagInstance": "FC-#",
+   "Clearance Opposite Side Depth": "24in",
+   "PE_G___Description": "Modular Direct Drive Air Handler, Horizontal, Chilled Water",
+   "PE_G___NotesType": "CAP model from sheet + submittal 3120 (AHU-2) (FC-13): 8-row chilled water coil and 2-row hot water reheat coil (reheat connections not modelled), 1/3 HP ECM motor. MCA, MOCP, FLA, LRA, weight and rated capacity are not published. DM modular: cabinet and openings printed (submittal pp. 12-13); pipe stubs and power are placeholders in the piping panel.",
+   "Discharge Fixed": "0"
+  }
+ },
+ "refPlanes": {
+  "Unit Piping Side": {
+   "normal": "MinusX",
+   "at": "1.625000ft",
+   "isReference": "Left"
+  },
+  "Unit Opposite Side": {
+   "normal": "PlusX",
+   "at": "1.625000ft",
+   "isReference": "Right"
+  },
+  "Unit Return Face": {
+   "normal": "PlusY",
+   "at": "3.140417ft",
+   "isReference": "Back"
+  },
+  "Unit Supply Face": {
+   "normal": "MinusY",
+   "at": "3.140417ft",
+   "isReference": "Front"
+  },
+  "Unit Top": {
+   "normal": "PlusZ",
+   "at": "1.671667ft",
+   "isReference": "Top"
+  },
+  "Unit Mid Height": {
+   "normal": "PlusZ",
+   "at": "0.835833ft",
+   "isReference": "WeakReference"
+  },
+  "Return Collar Face": {
+   "normal": "PlusY",
+   "at": "3.223750ft",
+   "isReference": "WeakReference"
+  },
+  "Section Joint": {
+   "normal": "PlusY",
+   "at": "0.000417ft",
+   "isReference": "WeakReference"
+  },
+  "Pipe Stub Face": {
+   "normal": "MinusX",
+   "at": "1.791667ft",
+   "isReference": "WeakReference"
+  },
+  "CHW Supply Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "CHW Supply Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "CHW Return Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "CHW Return Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "HW Supply Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "HW Supply Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "HW Return Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "HW Return Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "Drain Primary Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "Drain Primary Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "Drain Secondary Station": {
+   "normal": "PlusY",
+   "at": "2.307083ft",
+   "isReference": "WeakReference"
+  },
+  "Drain Secondary Level": {
+   "normal": "PlusZ",
+   "at": "0.833333ft",
+   "isReference": "WeakReference"
+  },
+  "Supply Center": {
+   "normal": "PlusX",
+   "at": "0ft",
+   "isReference": "WeakReference"
+  },
+  "Discharge Datum Y": {
+   "normal": "PlusY",
+   "at": "-6.859583ft",
+   "isReference": "NotAReference"
+  },
+  "Discharge Datum Z": {
+   "normal": "PlusZ",
+   "at": "-10ft",
+   "isReference": "NotAReference"
+  },
+  "Supply Hinge Y": {
+   "normal": "PlusY",
+   "at": "3.140417ft",
+   "isReference": "WeakReference"
+  },
+  "Supply Tip Y": {
+   "normal": "PlusY",
+   "at": "2.973750ft",
+   "isReference": "WeakReference"
+  },
+  "Supply Hinge Z": {
+   "normal": "PlusZ",
+   "at": "1ft",
+   "isReference": "WeakReference"
+  },
+  "Supply Tip Z": {
+   "normal": "PlusZ",
+   "at": "1ft",
+   "isReference": "WeakReference"
+  }
+ },
+ "refLines": {
+  "line-1": {
+   "on": "Supply Center",
+   "from": [
+    "Supply Hinge Y",
+    "Supply Hinge Z"
+   ],
+   "to": [
+    "Supply Tip Y",
+    "Supply Tip Z"
+   ]
+  }
+ },
+ "dimensions": {
+  "eq-unit-x": {
+   "between": [
+    "Unit Piping Side",
+    "Center (Left/Right)",
+    "Unit Opposite Side"
+   ],
+   "view": "RefLevel",
+   "equality": true
+  },
+  "unit-width": {
+   "between": [
+    "Unit Piping Side",
+    "Unit Opposite Side"
+   ],
+   "view": "RefLevel",
+   "label": "PE_G_Dim_Width1"
+  },
+  "eq-unit-y": {
+   "between": [
+    "Unit Return Face",
+    "Center (Front/Back)",
+    "Unit Supply Face"
+   ],
+   "view": "RefLevel",
+   "equality": true
+  },
+  "unit-length": {
+   "between": [
+    "Unit Return Face",
+    "Unit Supply Face"
+   ],
+   "view": "RefLevel",
+   "label": "PE_G_Dim_Length1"
+  },
+  "unit-height": {
+   "between": [
+    "Ref. Level",
+    "Unit Top"
+   ],
+   "view": "Front",
+   "label": "PE_G_Dim_Height1"
+  },
+  "eq-unit-z": {
+   "between": [
+    "Ref. Level",
+    "Unit Mid Height",
+    "Unit Top"
+   ],
+   "view": "Front",
+   "equality": true
+  },
+  "return-collar": {
+   "between": [
+    "Unit Return Face",
+    "Return Collar Face"
+   ],
+   "view": "RefLevel",
+   "label": "Return Collar Depth"
+  },
+  "coil-section": {
+   "between": [
+    "Unit Return Face",
+    "Section Joint"
+   ],
+   "view": "RefLevel",
+   "label": "Coil Section Length"
+  },
+  "pipe-stub-face": {
+   "between": [
+    "Unit Piping Side",
+    "Pipe Stub Face"
+   ],
+   "view": "RefLevel",
+   "locked": "0.166667ft"
+  },
+  "chw-supply-y": {
+   "between": [
+    "Unit Return Face",
+    "CHW Supply Station"
+   ],
+   "view": "RefLevel",
+   "label": "CHW Supply Station"
+  },
+  "chw-supply-z": {
+   "between": [
+    "Ref. Level",
+    "CHW Supply Level"
+   ],
+   "view": "Left",
+   "label": "CHW Supply Elevation"
+  },
+  "chw-return-y": {
+   "between": [
+    "Unit Return Face",
+    "CHW Return Station"
+   ],
+   "view": "RefLevel",
+   "label": "CHW Return Station"
+  },
+  "chw-return-z": {
+   "between": [
+    "Ref. Level",
+    "CHW Return Level"
+   ],
+   "view": "Left",
+   "label": "CHW Return Elevation"
+  },
+  "hw-supply-y": {
+   "between": [
+    "Unit Return Face",
+    "HW Supply Station"
+   ],
+   "view": "RefLevel",
+   "label": "HW Supply Station"
+  },
+  "hw-supply-z": {
+   "between": [
+    "Ref. Level",
+    "HW Supply Level"
+   ],
+   "view": "Left",
+   "label": "HW Supply Elevation"
+  },
+  "hw-return-y": {
+   "between": [
+    "Unit Return Face",
+    "HW Return Station"
+   ],
+   "view": "RefLevel",
+   "label": "HW Return Station"
+  },
+  "hw-return-z": {
+   "between": [
+    "Ref. Level",
+    "HW Return Level"
+   ],
+   "view": "Left",
+   "label": "HW Return Elevation"
+  },
+  "drain-primary-y": {
+   "between": [
+    "Unit Return Face",
+    "Drain Primary Station"
+   ],
+   "view": "RefLevel",
+   "label": "Drain Primary Station"
+  },
+  "drain-primary-z": {
+   "between": [
+    "Ref. Level",
+    "Drain Primary Level"
+   ],
+   "view": "Left",
+   "label": "Drain Primary Elevation"
+  },
+  "drain-secondary-y": {
+   "between": [
+    "Unit Return Face",
+    "Drain Secondary Station"
+   ],
+   "view": "RefLevel",
+   "label": "Drain Secondary Station"
+  },
+  "drain-secondary-z": {
+   "between": [
+    "Ref. Level",
+    "Drain Secondary Level"
+   ],
+   "view": "Left",
+   "label": "Drain Secondary Elevation"
+  },
+  "supply-center": {
+   "between": [
+    "Unit Piping Side",
+    "Supply Center"
+   ],
+   "view": "RefLevel",
+   "label": "Supply Center Offset"
+  },
+  "discharge-datum-y": {
+   "between": [
+    "Unit Supply Face",
+    "Discharge Datum Y"
+   ],
+   "view": "RefLevel",
+   "label": "Discharge Datum Offset"
+  },
+  "discharge-datum-z": {
+   "between": [
+    "Ref. Level",
+    "Discharge Datum Z"
+   ],
+   "view": "Left",
+   "label": "Discharge Datum Offset"
+  },
+  "supply-hinge-y": {
+   "between": [
+    "Discharge Datum Y",
+    "Supply Hinge Y"
+   ],
+   "view": "RefLevel",
+   "label": "Supply Hinge Y"
+  },
+  "supply-tip-y": {
+   "between": [
+    "Discharge Datum Y",
+    "Supply Tip Y"
+   ],
+   "view": "RefLevel",
+   "label": "Supply Tip Y"
+  },
+  "supply-hinge-z": {
+   "between": [
+    "Discharge Datum Z",
+    "Supply Hinge Z"
+   ],
+   "view": "Left",
+   "label": "Supply Hinge Z"
+  },
+  "supply-tip-z": {
+   "between": [
+    "Discharge Datum Z",
+    "Supply Tip Z"
+   ],
+   "view": "Left",
+   "label": "Supply Tip Z"
+  }
+ },
+ "forms": {
+  "coil-section": {
+   "kind": "Extrusion",
+   "visibility": {
+    "planRcp": true,
+    "frontBack": true,
+    "leftRight": true,
+    "onlyWhenCut": false,
+    "coarse": true,
+    "medium": true,
+    "fine": true
+   },
+   "sketchPlane": "Ref. Level",
+   "profile": [
+    {
+     "curves": [
+      {
+       "kind": "Line",
+       "on": "Unit Opposite Side"
+      },
+      {
+       "kind": "Line",
+       "on": "Section Joint"
+      },
+      {
+       "kind": "Line",
+       "on": "Unit Piping Side"
+      },
+      {
+       "kind": "Line",
+       "on": "Unit Return Face"
+      }
+     ]
+    }
+   ],
+   "start": "Ref. Level",
+   "end": "Unit Top"
+  },
+  "blower-section": {
+   "kind": "Extrusion",
+   "visibility": {
+    "planRcp": true,
+    "frontBack": true,
+    "leftRight": true,
+    "onlyWhenCut": false,
+    "coarse": true,
+    "medium": true,
+    "fine": true
+   },
+   "sketchPlane": "Ref. Level",
+   "profile": [
+    {
+     "curves": [
+      {
+       "kind": "Line",
+       "on": "Unit Opposite Side"
+      },
+      {
+       "kind": "Line",
+       "on": "Unit Supply Face"
+      },
+      {
+       "kind": "Line",
+       "on": "Unit Piping Side"
+      },
+      {
+       "kind": "Line",
+       "on": "Section Joint"
+      }
+     ]
+    }
+   ],
+   "start": "Ref. Level",
+   "end": "Unit Top"
+  }
+ },
+ "nested": {
+  "clearance-piping-side": {
+   "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+   "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+   "host": "Ref. Level",
+   "align": [
+    {
+     "instance": "Right",
+     "to": "Unit Piping Side"
+    },
+    {
+     "instance": "Front",
+     "to": "Unit Supply Face"
+    }
+   ],
+   "associate": {
+    "Length": "param:Clearance Piping Side Depth",
+    "Width": "param:PE_G_Dim_Length1",
+    "Height": "param:PE_G_Dim_Height1"
+   }
+  },
+  "clearance-opposite-side": {
+   "family": "!Mechanical Equipment_Clearance_Rectangular_UH",
+   "type": "!Mechanical Equipment_Clearance_Rectangular_UH",
+   "host": "Ref. Level",
+   "align": [
+    {
+     "instance": "Left",
+     "to": "Unit Opposite Side"
+    },
+    {
+     "instance": "Front",
+     "to": "Unit Supply Face"
+    }
+   ],
+   "associate": {
+    "Length": "param:Clearance Opposite Side Depth",
+    "Width": "param:PE_G_Dim_Length1",
+    "Height": "param:PE_G_Dim_Height1"
+   }
+  }
+ },
+ "arrays": {},
+ "connectors": {
+  "duct-supplyair": {
+   "domain": "Duct",
+   "systemType": "SupplyAir",
+   "on": "line:line-1.end",
+   "shape": "Rectangular",
+   "width": "param:Supply Opening Width",
+   "height": "param:Supply Opening Height",
+   "flowDirection": "Out",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss"
+  },
+  "duct-returnair": {
+   "domain": "Duct",
+   "systemType": "ReturnAir",
+   "on": "Return Collar Face",
+   "at": [
+    "Center (Left/Right)",
+    "Unit Mid Height"
+   ],
+   "shape": "Rectangular",
+   "width": "param:Return Opening Width",
+   "height": "param:Return Opening Height",
+   "flowDirection": "In",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "param:Return Collar Depth"
+  },
+  "pipe-chw-supply": {
+   "domain": "Pipe",
+   "systemType": "HydronicSupply",
+   "on": "Pipe Stub Face",
+   "at": [
+    "CHW Supply Level",
+    "CHW Supply Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Cooling Coil Connection Size",
+   "flowDirection": "In",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "pipe-chw-return": {
+   "domain": "Pipe",
+   "systemType": "HydronicReturn",
+   "on": "Pipe Stub Face",
+   "at": [
+    "CHW Return Level",
+    "CHW Return Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Cooling Coil Connection Size",
+   "flowDirection": "Out",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "pipe-hw-supply": {
+   "domain": "Pipe",
+   "systemType": "HydronicSupply",
+   "on": "Pipe Stub Face",
+   "at": [
+    "HW Supply Level",
+    "HW Supply Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Heating Coil Connection Size",
+   "flowDirection": "In",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "pipe-hw-return": {
+   "domain": "Pipe",
+   "systemType": "HydronicReturn",
+   "on": "Pipe Stub Face",
+   "at": [
+    "HW Return Level",
+    "HW Return Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Heating Coil Connection Size",
+   "flowDirection": "Out",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "pipe-drain-primary": {
+   "domain": "Pipe",
+   "systemType": "Sanitary",
+   "on": "Pipe Stub Face",
+   "at": [
+    "Drain Primary Level",
+    "Drain Primary Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Drain Connection Size",
+   "flowDirection": "Out",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "pipe-drain-secondary": {
+   "domain": "Pipe",
+   "systemType": "Sanitary",
+   "on": "Pipe Stub Face",
+   "at": [
+    "Drain Secondary Level",
+    "Drain Secondary Station"
+   ],
+   "shape": "Round",
+   "diameter": "param:Drain Connection Size",
+   "flowDirection": "Out",
+   "flowConfiguration": "Preset",
+   "lossMethod": "SpecificLoss",
+   "stub": "2in"
+  },
+  "electrical-powerbalanced": {
+   "domain": "Electrical",
+   "systemType": "PowerBalanced",
+   "on": "Center (Front/Back)",
+   "at": [
+    "Unit Piping Side",
+    "Unit Mid Height"
+   ],
+   "associate": {
+    "Apparent Power": "param:PE_E___ApparentPower",
+    "Voltage": "param:PE_E___Voltage",
+    "Number of Poles": "param:PE_E___NumberOfPoles"
+   }
+  }
+ },
+ "details": {},
+ "lookupTables": {}
+}
