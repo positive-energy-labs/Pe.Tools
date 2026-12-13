@@ -245,7 +245,6 @@ export function classifyWireReply(
   expected: {
     readonly requestId: string;
     readonly key?: string;
-    readonly fallbackTarget: DocumentActTarget | null;
     readonly isRecoveryRead: boolean;
   },
 ): ClassifiedWireReply {
@@ -392,7 +391,7 @@ export function classifyWireReply(
         result: effective.result ?? null,
         ...stepEvidence,
       },
-      ranOn: parsedRanOn ?? expected.fallbackTarget,
+      ranOn: parsedRanOn ?? null,
       requiresEvidence: true,
       storeEvidence: true,
       awaitsSettlement: false,

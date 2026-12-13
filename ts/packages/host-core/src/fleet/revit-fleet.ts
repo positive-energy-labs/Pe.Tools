@@ -259,7 +259,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         expected: {
           readonly requestId: string;
           readonly key?: string;
-          readonly fallbackTarget: Attempt["target"];
           readonly isRecoveryRead: boolean;
         },
       ): Effect.fn.Return<Dispatched> {
@@ -392,7 +391,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const classified = classifyWireReply(frame, status, {
             requestId: attempt.requestId,
             key: attempt.key,
-            fallbackTarget: attempt.target,
             isRecoveryRead: !isPost,
           });
 
@@ -867,7 +865,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const { status, body } = exchangeResult.success;
         return yield* decodeAndPersistWire(body, status, {
           requestId,
-          fallbackTarget: null,
           isRecoveryRead: true,
         });
       });
