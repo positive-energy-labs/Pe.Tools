@@ -1,9 +1,19 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
 
 internal static class LauncherFixture {
     private static int Main(string[] args) {
+        if (args is ["--hold-exclusive-wildcard"]) {
+            using var listener = new TcpListener(IPAddress.Any, 0) { ExclusiveAddressUse = true };
+            listener.Start();
+            Console.WriteLine(((IPEndPoint)listener.LocalEndpoint).Port);
+            using var client = listener.AcceptTcpClient();
+            client.GetStream().Write("wildcard owner"u8);
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--resolve-port") {
             Console.WriteLine(Pe.Launcher.Host.ResolvePort(int.Parse(args[1])));
             return 0;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { connect } from "node:net";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +13,52 @@ import { setTimeout as pause } from "node:timers/promises";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 const projects = join(repo, "dotnet/Pe.Host.Launcher");
+
+test("the launcher selects a free port beside an exclusive IPv4 wildcard listener", async (t) => {
+  const build = mkdtempSync(join(tmpdir(), "Pe Wildcard Fixture "));
+  t.after(() => rmSync(build, { recursive: true, force: true }));
+  execFileSync(
+    "dotnet",
+    ["build", join(import.meta.dirname, "launcher-fixture/LauncherFixture.csproj"), "-o", build],
+    { cwd: repo },
+  );
+  const dll = join(build, "LauncherFixture.dll");
+  const owner = spawn("dotnet", [dll, "--hold-exclusive-wildcard"], {
+    stdio: ["ignore", "pipe", "inherit"],
+    timeout: 15_000,
+  });
+  const exit = once(owner, "exit");
+  try {
+    const lines = createInterface({ input: owner.stdout });
+    const [line] = await Promise.race([
+      once(lines, "line"),
+      exit.then(() => {
+        throw Error("Wildcard listener exited before bind");
+      }),
+    ]);
+    const preferred = Number(line);
+    assert.ok(preferred > 0);
+    const port = Number(
+      execFileSync("dotnet", [dll, "--resolve-port", String(preferred)], { encoding: "utf8" }),
+    );
+    assert.ok(port > 0);
+    assert.notEqual(port, preferred);
+    const alternate = createServer().listen(port, "127.0.0.1");
+    try {
+      await once(alternate, "listening");
+      const peer = connect(preferred, "127.0.0.1").setEncoding("utf8");
+      let reply = "";
+      for await (const chunk of peer) reply += chunk;
+      assert.equal(reply, "wildcard owner");
+      assert.deepEqual(await exit, [0, null]);
+    } finally {
+      alternate.close();
+    }
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill();
+    await exit;
+  }
+});
 
 test(
   "installed --open starts once, waits for the receipt, and reuses the live server",

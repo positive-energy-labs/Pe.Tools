@@ -82,7 +82,7 @@ internal static class Host {
     internal static int ResolvePort(int preferredPort) {
         try {
             return BindLoopback(preferredPort);
-        } catch (SocketException error) when (error.SocketErrorCode == SocketError.AddressAlreadyInUse) {
+        } catch (SocketException error) when (error.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied) {
             return BindLoopback(0);
         }
     }
