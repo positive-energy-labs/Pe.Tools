@@ -17,7 +17,6 @@ import { HOST_RPC_DOCUMENT_FENCE_HEADER, readSessionScope } from "./session-inve
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/product-catalog/catalog";
 import { peRoutes } from "@pe/product-catalog/catalog";
-import { paneIntentQuery, paneSyncSchema } from "@pe/host-contracts/agent/browser";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
@@ -39,7 +38,6 @@ import {
   oneName,
   addressSchema,
   capabilityActRequestSchema,
-  capabilityActOutcomeSchema,
   commandCatalogAxes,
   placesReadingSchema,
   defaultCapabilityIcon,
@@ -79,7 +77,6 @@ import {
 import {
   mintPageDoor,
   mintPageLoad,
-  pageLoadOf,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
   PAGE_LOAD_QUERY,
@@ -105,7 +102,6 @@ import {
   type PagesRoots,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { exportPage } from "./page-export.ts";
 import { escapeHtml, withPageKey } from "./page-publication.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
 import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
@@ -190,7 +186,7 @@ const servedPe = (
   return rendered;
 };
 
-/** A host library by URL, or null: serving, export and publication preview read the same bytes. */
+/** A host library by URL, or null: serving and publication read the same bytes. */
 export const pageLibrary = (
   path: string,
   config?: Pick<DesktopHostConfigValue, "lane" | "executablePath" | "serviceName">,
@@ -797,7 +793,6 @@ export function createPagesHandler(
           page,
           load === undefined ? undefined : reveal(load),
           mints ? view?.surface : undefined,
-          load && view?.surface === "revit-pane" ? pageLoadOf(load)?.id : undefined,
         ),
         extension,
       );
@@ -896,26 +891,18 @@ export function createPagesHandler(
   async function cross(
     signal: AbortSignal,
     page: string,
-    door: string,
     path: PageForward,
     headers: Record<string, string>,
     body?: unknown,
-    catalogSession?: string,
-    panePress?: Parameters<typeof mintPageDoor>[3],
     identity?: RequestIdentityValue,
   ) {
     signal.throwIfAborted();
-    const initiator =
-      panePress?.initiator ?? (identity?.caller.kind === "pea" ? identity.caller : undefined);
-    const minted = mintPageDoor(page, door, catalogSession, panePress, initiator);
+    const initiator = identity?.caller.kind === "pea" ? identity.caller : undefined;
+    const minted = mintPageDoor(page, initiator);
     signal.addEventListener("abort", minted.retire, { once: true });
     const forwardIdentity: RequestIdentityValue = {
       requestId: identity?.requestId ?? randomUUID(),
-      caller: {
-        kind: "page",
-        page,
-        ...(initiator && { initiator }),
-      },
+      caller: minted.caller,
       readOnly: identity?.readOnly ?? true,
     };
     try {
@@ -1026,17 +1013,7 @@ export function createPagesHandler(
         return session && session === scope.bridgeSessionId ? lifetimeOf(resolution) : null;
       };
       const before = await openingIn();
-      const response = await cross(
-        signal,
-        page,
-        at,
-        `${host}?${query}`,
-        {},
-        undefined,
-        caller.load.view?.session,
-        undefined,
-        identity,
-      );
+      const response = await cross(signal, page, `${host}?${query}`, {}, undefined, identity);
       const opening = before && response.ok ? await openingIn() : null;
       if (!opening || !sameAct(before ?? undefined, opening)) return response;
       const headers = new Headers(response.headers);
@@ -1057,11 +1034,8 @@ export function createPagesHandler(
     const response = await cross(
       signal,
       page,
-      at,
       `${host}?${outcomes}`,
       document ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(document) } : {},
-      undefined,
-      undefined,
       undefined,
       identity,
     );
@@ -1184,7 +1158,6 @@ export function createPagesHandler(
         const response = await cross(
           request.signal,
           page,
-          at,
           "/call",
           {
             ...(key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) }),
@@ -1196,8 +1169,6 @@ export function createPagesHandler(
             key: bare,
             ...(body.data.request === undefined ? {} : { request: body.data.request }),
           },
-          undefined,
-          undefined,
           readOnlyIdentity,
         );
         if (expected && response.ok) {
@@ -1219,7 +1190,6 @@ export function createPagesHandler(
       if (!body.success)
         return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
       const { input, mode, id, opening, expectedDocument: expected } = body.data;
-      const intent = new URL(request.url).searchParams.get(paneIntentQuery);
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
       if (chosen instanceof Response) return chosen;
@@ -1236,14 +1206,11 @@ export function createPagesHandler(
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
       const opens = kind === "tool" || kind === "page";
-      if (intent !== null && (intent !== id || kind !== "script" || !expected || opening))
-        return problem(409, "The registered PE Tools press does not match this Page action.");
       if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected)
         return await cross(
           request.signal,
           page,
-          at,
           capabilityActPath,
           {},
           {
@@ -1254,8 +1221,6 @@ export function createPagesHandler(
             opening,
             target: resolution.target,
           },
-          undefined,
-          undefined,
           identity,
         );
       // A document act names the exact opening it read first (pe.documentAct), so a reopen between
@@ -1278,66 +1243,7 @@ export function createPagesHandler(
         opening,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
-      if (intent !== null) {
-        const boundTarget = sent.data.target;
-        if (!id || boundTarget?.kind !== "document") return stalePageAct(at);
-        const claim = await views.claim(intent, caller, doKey, expected, input, mode);
-        if (!claim) return problem(409, "The PE Tools press expired or was already delivered.");
-        try {
-          const response = await cross(
-            request.signal,
-            page,
-            at,
-            capabilityActPath,
-            {},
-            sent.data,
-            undefined,
-            { ...claim, actionId: id, target: boundTarget, script: doKey },
-            identity,
-          );
-          const outcome = capabilityActOutcomeSchema.safeParse(
-            await response
-              .clone()
-              .json()
-              .catch(() => undefined),
-          ).data;
-          if (
-            outcome?.kind === "executed" &&
-            outcome.result.kind === "receipt" &&
-            outcome.result.receipt.id === id
-          ) {
-            claim.finish({ receipt: outcome.result.receipt });
-            return response;
-          }
-          claim.finish({
-            isError: true,
-            text:
-              outcome?.kind === "refused"
-                ? outcome.reason
-                : "The host did not confirm this press. Check the action receipt.",
-            actionId: id,
-          });
-          return response;
-        } catch (error) {
-          claim.finish({
-            isError: true,
-            text: "The host did not confirm this press. Check the action receipt.",
-            actionId: id,
-          });
-          throw error;
-        }
-      }
-      return await cross(
-        request.signal,
-        page,
-        at,
-        capabilityActPath,
-        {},
-        sent.data,
-        undefined,
-        undefined,
-        identity,
-      );
+      return await cross(request.signal, page, capabilityActPath, {}, sent.data, identity);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
@@ -1480,58 +1386,6 @@ export function createPagesHandler(
       });
     const state = stateOf(where);
     const verb = rest.length === 1 ? rest[0] : undefined;
-    // Export writes a file, so it is POST only: a GET (a link, an image, a prefetch) never writes.
-    if (verb === "export" && request.method === "POST") {
-      if (caller.kind === "anonymous")
-        return problem(401, "anonymous callers cannot export a Page");
-      if (effectiveIdentity.readOnly)
-        return problem(403, "read-only sessions cannot export a Page");
-      if (originOf(caller) === "agent") return problem(403, "only a Page or person exports a Page");
-      const sent: unknown = await request.json().catch((error) => {
-        console.error("pages-route: asynchronous operation failed", error);
-        return undefined;
-      });
-      const parsed = peRoutes["page.export"].body.safeParse(sent);
-      if (!parsed.success)
-        return problem(400, "a Page export is { target? }; destination paths are host-owned");
-      const chosen = documentOf(caller, parsed.data.target ?? null, url.pathname);
-      if (chosen instanceof Response) return chosen;
-      const exported = chosen.key;
-      try {
-        const result = await exportPage({
-          directory: where.dir,
-          exports: stateDirectory(stored, basename(where.state), "exports"),
-          page: where.key,
-          exportedAt: new Date().toISOString(),
-          // The document of the Place that exported it, named as the top bar names it.
-          document: exported
-            ? {
-                key: exported,
-                title:
-                  (await sessionsFor(caller))
-                    .flatMap((session) => session.documents ?? [])
-                    .find((doc) => doc.key === exported)?.title ?? "",
-              }
-            : null,
-          events: await state.rows(),
-          library: async (path) => {
-            const text = pageLibrary(path);
-            if (text === null) throw Error(`Page export has an unsupported host library: ${path}`);
-            return text;
-          },
-        });
-        return new Response(result.html, {
-          headers: {
-            "content-type": PAGE_MEDIA[".html"]!,
-            "content-disposition": `attachment; filename="${slug}.html"`,
-            "x-pe-export-sha256": result.sha256,
-            "cache-control": "no-store",
-          },
-        });
-      } catch (error) {
-        return problem(422, error instanceof Error ? error.message : "Page export failed");
-      }
-    }
     if (verb === "state" && request.method === "GET") {
       if (url.searchParams.get("opening") === "1") {
         const response = await live.forward(placesPath, {}, undefined, effectiveIdentity);
@@ -1786,14 +1640,6 @@ export const pagesRoute = (
           if (request.method === "DELETE") {
             views.retire(request);
             return json({ ok: true });
-          }
-          if (new URL(request.url).searchParams.has("pane")) {
-            const view = views.read(request);
-            if (view?.surface !== "revit-pane")
-              return problem(403, "This pane registration is unavailable.");
-            const pulse = paneSyncSchema.safeParse(await request.json().catch(() => undefined));
-            if (!pulse.success) return problem(400, "The PE Tools pane presentation is invalid.");
-            return json({ intent: views.present(view, pulse.data) });
           }
           const body = peRoutes["page.native-view.register"].body.safeParse(
             await request.json().catch(() => undefined),

@@ -90,7 +90,6 @@ function harness(initial, reducer, options = {}) {
       calls.push({ key, input });
       return { v: 1, rows: [], total: 0, copyOnly: true };
     },
-    exportSnapshot: async (snapshot) => calls.push({ export: snapshot }),
     ...options,
   };
   return {
@@ -201,7 +200,7 @@ test("generated portable Page executes the shared instruments with its pe.state 
   assert.equal(window.pageState.state.v, 1);
 });
 
-test("the portable Page keeps real reading identity through snapshot export and offline calculation", async () => {
+test("the portable Page keeps real reading identity through offline calculation", async () => {
   const route = await module();
   const row = {
     id: 91,
@@ -229,15 +228,13 @@ test("the portable Page keeps real reading identity through snapshot export and 
     id: 91,
   });
   const live = harness(initial, route.reducer);
-  await button(route.create(live.api)(), "Export snapshot").props.onPress();
-  assert.deepEqual(live.calls[0].export.reading, reading);
-  const offline = harness(live.calls[0].export, route.reducer, {
+  assert.equal(button(route.create(live.api)(), "Export snapshot"), undefined);
+  const offline = harness(initial, route.reducer, {
     exported: { snapshot: initial, exportedAt: 123 },
   });
   const tree = route.create(offline.api)();
   for (const label of [
     "Read circuits",
-    "Export snapshot",
     "Prepare wire proposal",
     "Approve and apply wire change",
   ])

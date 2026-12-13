@@ -18,7 +18,6 @@ import {
   HeavyReadCache,
   HomeRead,
   type HomesService,
-  type PagePreviewCapturer,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -234,7 +233,6 @@ type CommandDependencies = PodDependencies &
   InstancesActionDependencies & {
     families?: FamiliesReader["Service"];
     homes?: HomesService["Service"];
-    pagePreviewCapturer?: PagePreviewCapturer["Service"];
     pictures?: PictureCaptureStore["Service"];
     workspace?: RouteWorkspace;
     marks?: DocumentMarks;
@@ -278,8 +276,7 @@ function commandRegistry(
           process.env[hostProcessIdentity.hostBaseUrlVariable] ||
           hostProcessIdentity.defaultHostBaseUrl),
       pageLibrary,
-      deps.pictures!,
-      { capturer: deps.pagePreviewCapturer, config: deps.config },
+      { config: deps.config },
     ),
   };
   const run: NonNullable<HostOffers["runPods"]> = (effect, options) =>

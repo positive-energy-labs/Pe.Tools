@@ -153,7 +153,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
     private string? _registeringSession;
     private int _registeringGeneration;
     private bool _navigating;
-    private bool _syncingPane;
 
     internal ToolbarPageView(ToolbarWebViews owner, string? tier = null) {
         this._owner = owner;
@@ -193,33 +192,13 @@ internal sealed class ToolbarPageView : HostedPageControl {
     internal bool IsReadyFor(Uri destination) =>
         this.Ready && ToolbarPageNavigation.MatchesDestination(this.Source, destination);
 
-    private async void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
+    private void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         try {
             if (this._view is not { } view || !this.IsCurrentPane(sender, view, args.Source, this.NavigationVersion) ||
                 JToken.Parse(args.WebMessageAsJson) is not JObject message) return;
-            if ((string?)message["kind"] == "pe.focus-return") {
-                this._owner.Focus.Restore(this.Handle);
-                return;
-            }
-            if ((string?)message["kind"] != "pe.pane-presented" || message["presentation"] is not JObject presentation ||
-                this._syncingPane) return;
-            var navigation = this.NavigationVersion;
-            presentation["navigation"] = $"{navigation}:{args.Source}";
-            this._syncingPane = true;
-            try {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                using var request = CapabilityCatalogClient.Request(HttpMethod.Post, new(view.Host, "/pe/native-view?pane"),
-                    new(view.Session, null, null));
-                request.Headers.Add(NativeViewHeader, view.Credential);
-                request.Content = new StringContent(presentation.ToString(Formatting.None), Encoding.UTF8, "application/json");
-                var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
-                if (answer["intent"] is JObject intent && this.IsCurrentPane(sender, view, args.Source, navigation))
-                    this.CoreWebView2.PostWebMessageAsJson(new JObject {
-                        ["kind"] = "pe.pane-press", ["intent"] = intent
-                    }.ToString(Formatting.None));
-            } finally { this._syncingPane = false; }
+            if ((string?)message["kind"] == "pe.focus-return") this._owner.Focus.Restore(this.Handle);
         } catch (Exception error) {
-            Log.Debug(error, "Could not exchange the registered Revit pane presentation");
+            Log.Debug(error, "Could not handle a registered Revit pane message");
         }
     }
 

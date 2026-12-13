@@ -19,7 +19,6 @@ import {
   DbError,
   HostConfig,
   HostContributions,
-  PagePreviewCapturer,
   PrincipalVerifier,
   RevitTransport,
   RhvacRunner,
@@ -255,7 +254,6 @@ export type InMemoryHostServices =
   | Credentials
   | HostConfig
   | HostContributions
-  | PagePreviewCapturer
   | RhvacRunner;
 
 const textEncoder = new TextEncoder();
@@ -903,7 +901,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     credentialsLayer,
     configLayer,
     contributionsLayer,
-    PagePreviewCapturer.unavailable,
     RhvacRunner.unavailable,
   );
 

@@ -2,7 +2,7 @@
  * Single desktop composition root (ADR 0072).
  *
  * Wires all 9 `@pe/host-core` bottom ports (`CorePorts`) plus desktop-only services
- * (`DesktopHostConfig`, `PagePreviewCapturer`, `RhvacRunner`) from an explicit
+ * (`DesktopHostConfig`, `RhvacRunner`) from an explicit
  * `DesktopHostConfigValue` — ZERO import-time side effects and ZERO module globals.
  *
  * Both standalone `host-program.ts` and the single-server T3 plugin (`plugin.ts`) boot
@@ -12,7 +12,6 @@ import {
   HostConfig,
   Refused,
   hostCoreLayer,
-  PagePreviewCapturer,
   RevitTransport,
   RhvacRunner,
   type CorePorts,
@@ -40,7 +39,6 @@ import {
 } from "./local/content-store.ts";
 import {
   desktopContributionsLayer,
-  desktopPagePreviewCapturerLayer,
   desktopRhvacRunnerLayer,
   type LocalMcpToolsOptions,
 } from "./local/contributions.ts";
@@ -58,11 +56,7 @@ import { nativeOutputLayer } from "./native-output.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
-type DesktopOnlyServices =
-  | PictureCaptureStore
-  | DesktopHostConfig
-  | PagePreviewCapturer
-  | RhvacRunner;
+type DesktopOnlyServices = PictureCaptureStore | DesktopHostConfig | RhvacRunner;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -85,7 +79,6 @@ export interface LocalPortsOptions {
     readonly steps?: ReadonlyArray<StepContribution>;
     readonly localMcp?: LocalMcpToolsOptions;
   };
-  readonly pagePreviewCapturer?: Layer.Layer<PagePreviewCapturer>;
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
 }
 
@@ -98,7 +91,7 @@ export interface DesktopHostOptions {
 
 /**
  * Build the complete desktop bottom-port layer from explicit `DesktopHostConfigValue`.
- * Provides all 9 `CorePorts` plus `DesktopHostConfig`, `PagePreviewCapturer`, and `RhvacRunner`.
+ * Provides all 9 `CorePorts` plus `DesktopHostConfig` and `RhvacRunner`.
  */
 export function localPortsLayer(
   config: DesktopHostConfigValue,
@@ -140,7 +133,6 @@ export function localPortsLayer(
       revitCliConfig: config,
       ...options.contributions,
     }),
-    options.pagePreviewCapturer ?? desktopPagePreviewCapturerLayer,
     options.rhvacRunner ??
       desktopRhvacRunnerLayer({ sourceRoot: config.sourceRoot, rootPath: config.rootPath }),
   );

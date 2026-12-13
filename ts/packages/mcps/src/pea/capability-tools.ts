@@ -3,7 +3,7 @@ import { callCatalogRoute } from "@pe/host-contracts/agent/pe-api";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { peRoutes } from "@pe/product-catalog/catalog";
-import { pagePublicationSchema, pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
+import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
 import { scriptSourceBundleRevision } from "@pe/host-contracts/node/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { contextFetch as fetch } from "@pe/runtime/context";
@@ -249,7 +249,6 @@ const peDoInputSchema = z
     slug: pagePublicationSchema.shape.slug.optional(),
     title: pagePublicationSchema.shape.title.optional(),
     html: pagePublicationSchema.shape.html.optional(),
-    width: pagePublicationSchema.shape.width,
   })
   .superRefine((input, context) => {
     const parsed =
@@ -277,32 +276,8 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html, width?}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
-  toModelOutput: (output) => {
-    const parsed = pagePublicationResultSchema.safeParse(output);
-    if (!parsed.success) return undefined;
-    const { capture, ...result } = parsed.data;
-    return {
-      type: "content",
-      value: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            ...result,
-            capture: {
-              mimeType: capture.mimeType,
-              url: capture.url,
-              sha256: capture.sha256,
-              width: capture.width,
-              height: capture.height,
-            },
-          }),
-        },
-        { type: "media", mediaType: capture.mimeType, data: capture.data },
-      ],
-    };
-  },
   execute: async (input, context) => {
     if (input.kind === "page") {
       // A harness re-invocation has a new MCP request id, so it is a new action.

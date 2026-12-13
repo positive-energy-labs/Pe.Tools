@@ -31,7 +31,6 @@ import {
   hostCoreLayer,
   identify,
   makeInProcDoor,
-  PagePreviewCapturer,
   PrincipalVerifier,
   ReadDoor,
   RequestIdentity,
@@ -520,7 +519,6 @@ describe("Gate 3: two-instance portability harness", () => {
         const configA = Context.get(a.ctx, HostConfig);
         const configB = Context.get(b.ctx, HostConfig);
         const contribA = Context.get(a.ctx, HostContributions);
-        const previewA = Context.get(a.ctx, PagePreviewCapturer);
         const rhvacA = Context.get(a.ctx, RhvacRunner);
 
         expect(configA.serviceName).toBe("host-a");
@@ -619,18 +617,6 @@ describe("Gate 3: two-instance portability harness", () => {
         }
 
         // Optional desktop layers refuse as `unavailable`.
-        const previewRes = yield* Effect.result(
-          previewA.capture({
-            pageKey: "page:@pages/test",
-            html: "<html></html>",
-            width: 800,
-            origin: "https://pe.example",
-            library: () => null,
-          }),
-        );
-        expect(previewRes._tag).toBe("Failure");
-        if (previewRes._tag === "Failure") expect(previewRes.failure.code).toBe("unavailable");
-
         const rhvacRes = yield* Effect.result(rhvacA.run({ op: "open", input: { path: "a.r10" } }));
         expect(rhvacRes._tag).toBe("Failure");
         if (rhvacRes._tag === "Failure") expect(rhvacRes.failure.code).toBe("unavailable");

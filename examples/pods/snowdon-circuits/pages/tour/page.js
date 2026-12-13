@@ -32,13 +32,6 @@ const Page = createInstruments({
     window.pageState = { state, events: pe.exported?.events };
   },
   onCapture: captured => { window.pageCapture = captured; },
-  exportSnapshot: async () => {
-    const response = await pe.fetch('/pages/' + encodeURIComponent(pe.slug) + '/export', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    if (!response.ok) throw new Error(await response.text());
-    const url = URL.createObjectURL(await response.blob());
-    const a = document.createElement('a'); a.href = url; a.download = 'voltage-drop-snapshot.html'; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  },
 });
 createRoot(document.getElementById('app')).render(h(Fragment, null, h(Page), h(HintHost)));
 window.__walk = () => {

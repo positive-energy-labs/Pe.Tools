@@ -1694,13 +1694,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: pi2Run,
         root: pi2Run,
       };
-      const pi2PageDoor = mintPageDoor(
-        "page:@pages/p079-page",
-        "/pages/p079-page/act",
-        undefined,
-        undefined,
-        pi2PeaCaller,
-      );
+      const pi2PageDoor = mintPageDoor("page:@pages/p079-page", pi2PeaCaller);
       try {
         const pi2Headers = {
           "content-type": "application/json",

@@ -7,7 +7,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
  * Guard M1 (homes slice 5, ADR 0037 rule 6): a content home holds only authored files. Two
  * "machines" with their own state root, install root and port bootstrap one home, and the home
  * comes out byte-identical apart from the files an exclusive create adds once. Everything else a
- * machine derives (the harness projections, the Codex config, Work, Page state and exports) lands
+ * machine derives (the harness projections, the Codex config, Work and Page state) lands
  * under that machine's state root.
  *
  * Named mutant, run red once (2026-11-11): in `createContributionContent`, pass
@@ -157,7 +157,6 @@ async function bootstrap(machine: Machine, home: string) {
     await send("POST", `/pages/${slug}/events`, { type: "note", by: machine.name });
     // The text is stamped with the log sequence it was derived at: the event above is seq 1.
     await send("PUT", `/pages/${slug}/text`, { seq: 1, text: `# ${machine.name}` });
-    await send("POST", `/pages/${slug}/export`, {});
   }
 }
 
@@ -227,9 +226,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
     ).toBe(true);
     // Work is one machine-local database, never a home file.
     expect(held).toContain(join("Work", "pe.db"));
-    expect(
-      held.filter((path) => path.startsWith(join("Pages", "todo", "exports") + sep)),
-    ).toHaveLength(1);
     expect(
       await readFile(join(agentOf(machine), ".agents", "skills", "office", "SKILL.md"), "utf8"),
     ).toBe(SENTINEL_BYTES);

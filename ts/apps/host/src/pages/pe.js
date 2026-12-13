@@ -361,8 +361,8 @@
   };
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument, mode, canOpen = () => true, paneIntent) => {
-    const requestId = paneIntent ?? crypto.randomUUID();
+  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
+    const requestId = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
     const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
     let reply = null;
@@ -378,10 +378,10 @@
         : undefined;
       const outcome = await json(
         await sendAct(() =>
-          client.response("page.act", {
-            ...doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
-            ...(paneIntent && { query: { paneIntent } }),
-          }),
+          client.response(
+            "page.act",
+            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
+          ),
         ),
       );
       if (outcome.kind === "refused")
@@ -876,45 +876,6 @@
     ]);
   // Replacing a button keeps the pending act in this Page runtime. Reloading starts a new intent.
   const pendingPresses = new Map();
-  const paneLoad = nativeSurface === "revit-pane" && nativeView?.getAttribute("data-load");
-  const paneControls = new WeakMap();
-  if (paneLoad && target && window.parent !== window) {
-    const present = (elements, source, origin, confirmation) => {
-      const controls = [];
-      for (const element of elements) {
-        const control = paneControls.get(element)?.();
-        if (control) controls.push(control);
-        if (controls.length === 80) break;
-      }
-      source.postMessage(
-        {
-          kind: "pe.pane-presented",
-          presentation: { load: paneLoad, document: target, controls, confirmation },
-        },
-        origin,
-      );
-    };
-    window.addEventListener("message", ({ source, origin, data }) => {
-      if (source !== window.parent || origin !== location.origin) return;
-      if (data?.kind === "pe.pane-probe") {
-        present(document.querySelectorAll("pe-do"), source, origin);
-      }
-      if (data?.kind === "pe.pane-press" && data.intent?.load === paneLoad) {
-        const intent = data.intent;
-        const elements = document.querySelectorAll("pe-do");
-        for (const element of elements) {
-          if (
-            paneControls.get(element)?.(intent.confirmation ? intent.id : undefined)?.id !==
-            intent.control?.id
-          )
-            continue;
-          if (intent.confirmation) present(elements, source, origin, intent.confirmation);
-          else element.press(intent);
-          break;
-        }
-      }
-    });
-  }
   const pressListeners = new Set();
   const notifyPress = (id, settledRow) => {
     for (const listener of pressListeners) listener(id, settledRow);
@@ -940,8 +901,6 @@
         // mode), run only if the re-read answers that same act.
         #queued = null;
         #unfollow;
-        #lastPaneIntent;
-        #panePressing;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
         };
@@ -979,7 +938,6 @@
             this.append(this.button, this.status);
           }
           this.button.addEventListener("click", () => this.press());
-          if (paneLoad) paneControls.set(this, (id) => this.#paneControl(id));
           void this.resolve();
         }
         /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
@@ -1145,87 +1103,18 @@
             mode: this.getAttribute("mode"),
           };
         }
-        #paneControl(confirming) {
-          const opening = this.#row;
-          const pressing = opening && pendingPresses.get(opening.id);
-          if (
-            !opening ||
-            !answeredFor.has(opening.row) ||
-            this.#blocked(opening) ||
-            (pressing && (pressing !== opening || this.#panePressing?.opening !== opening)) ||
-            (confirming && (this.#panePressing?.intent !== confirming || !pressing)) ||
-            !this.isConnected ||
-            this.button === this ||
-            this.closest("[hidden], [inert], [aria-hidden=true]") ||
-            !this.button.checkVisibility({
-              checkOpacity: true,
-              checkVisibilityCSS: true,
-            }) ||
-            opening.row.kind !== "script" ||
-            opening.target?.kind !== "document" ||
-            !opening.target.fence
-          )
-            return undefined;
-          const name = this.label.textContent?.trim();
-          if (!name || name.length > 240) return undefined;
-          const sourceRevision = opening.row.package?.sha256;
-          if (!/^[a-f0-9]{64}$/.test(sourceRevision ?? "")) return undefined;
-          let input, mode;
-          try {
-            const click = this.#pressInput();
-            input = click.input ?? JSON.parse(click.inputText ?? "{}");
-            mode = click.mode ?? undefined;
-          } catch {
-            return undefined;
-          }
-          if (
-            !input ||
-            typeof input !== "object" ||
-            Array.isArray(input) ||
-            (mode !== undefined && mode !== "safe" && mode !== "full")
-          )
-            return undefined;
-          const binding = {
-            key: opening.row.key,
-            name,
-            document: { key: opening.target.key, fence: opening.target.fence },
-            input,
-            mode,
-            sourceRevision,
-          };
-          const signature = JSON.stringify(binding);
-          if (opening.paneControl?.signature !== signature)
-            opening.paneControl = { id: crypto.randomUUID(), signature };
-          return { id: opening.paneControl.id, ...binding };
-        }
         /** Starts the action unless it is unresolved, unavailable or already running. Answers undefined when it did
          * not start, else this run's handle `{ key, settled }`: `settled` resolves to its outcome
          * (`{ key, state, receipt, error }`), also when the element has left the page meanwhile. The outcome is also
          * the bubbling `pe-do` event, shown here until the next press; a finished or failed action can run again. */
-        press(intent) {
+        press() {
           if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
-          let click;
-          if (intent) {
-            const current = this.#paneControl();
-            if (
-              !current ||
-              current.id !== intent.control?.id ||
-              current.key !== intent.control?.key ||
-              current.name !== intent.control?.name ||
-              intent.load !== paneLoad ||
-              this.#lastPaneIntent === intent.id
-            )
-              return undefined;
-            this.#lastPaneIntent = intent.id;
-            click = { input: current.input, mode: current.mode };
-          }
           const clicked = {
             id: opening.id,
             // By value: a press held for a re-read runs the input that was clicked, not a later edit of it.
-            ...(click ?? this.#pressInput()),
-            paneIntent: intent?.id,
+            ...this.#pressInput(),
           };
           // Only a row from the catalog's current answer runs. A press on a row read before the last change is held
           // (shown busy at once) and runs when the re-read lands, if it still answers the act that was clicked.
@@ -1240,8 +1129,6 @@
           const opening = this.#row;
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
           pendingPresses.set(opening.id, opening);
-          // Keep disclosing this exact mounted control while the Host verifies its press.
-          if (clicked.paneIntent) this.#panePressing = { opening, intent: clicked.paneIntent };
           this.#receipt = null;
           notifyPress(opening.id);
           return { key: opening.row.key, settled: this.#run(opening, clicked) };
@@ -1263,7 +1150,7 @@
             }
             const receipt =
               row.kind === "script"
-                ? await act(row.key, input, expectedDocument, mode, isCurrent, clicked.paneIntent)
+                ? await act(row.key, input, expectedDocument, mode, isCurrent)
                 : await opAct(row.key, input, expectedDocument, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
@@ -1276,7 +1163,6 @@
           }
           const current = isCurrent();
           pendingPresses.delete(id);
-          if (this.#panePressing?.opening === opening) this.#panePressing = undefined;
           if (current) {
             this.dataset.receipt = detail.receipt?.id ?? "";
             this.#receipt = {
@@ -1318,51 +1204,18 @@
   let heard = Date.now();
   let retry;
   let watchdog;
-  const workListeners = new Set();
-  const workStreams = new WeakSet();
-  const notifyWork = (signal) => {
-    for (const listener of workListeners) listener(signal);
-  };
-  const attachWorkStream = (es) => {
-    if (!es || workStreams.has(es)) return;
-    workStreams.add(es);
-    const onFact = (message) => {
-      heard = Date.now();
-      try {
-        notifyWork({ kind: "fact", fact: JSON.parse(message.data) });
-      } catch {}
-    };
-    es.addEventListener("fact", onFact);
-    es.addEventListener("work", onFact);
-    es.addEventListener("gap", () => {
-      heard = Date.now();
-      notifyWork({ kind: "gap" });
-    });
-  };
-  const workDepOf = (entry) =>
-    typeof entry === "string"
-      ? entry.startsWith("work:")
-        ? entry
-        : `work:${entry}`
-      : entry.binding === "file"
-        ? `work:file:${entry.file.home}/${entry.file.path}`
-        : `work:${entry.route}/document:${entry.target}`;
   const follow = () => {
     if (stopped) return;
     const es = new EventSource(
       streamUrl(client.url("page.events", { ...pageInput(), query: { after: streamSeq } })),
     );
     pe.events = es;
-    if (workListeners.size) attachWorkStream(es);
     heard = Date.now();
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
       // A change may have come while the stream was down: a reopened stream starts a new catalog answer.
-      if (streamOpened) {
-        catalogChanged();
-        if (workListeners.size) notifyWork({ kind: "gap" });
-      }
+      if (streamOpened) catalogChanged();
       streamOpened = true;
     };
     es.onmessage = (message) => {
@@ -1461,110 +1314,6 @@
     };
     return k;
   };
-  /**
-   * Opt-in Host Work binding over `pe.events`. Zero overhead for Pages that never call it:
-   * exposes Work `doc`, `revision`, `seq`, `deps`, `works`, `refresh`, `undo`, `redo`, and `subscribe`.
-   */
-  pe.work = async (routeOrOptions, options = {}) => {
-    const opts =
-      typeof routeOrOptions === "string" ? { ...options, route: routeOrOptions } : routeOrOptions;
-    const route = opts?.route;
-    if (!route) throw new Error("pe.work requires a route name.");
-    const file = opts.file ?? null;
-    const docTarget = file ? null : (opts.target ?? target);
-    if (!file && !docTarget) throw new Error("pe.work requires a document target or file.");
-    const key = file
-      ? { binding: "file", route, file }
-      : { binding: "document", route, target: docTarget };
-    const query = file ? { file: `${file.home}/${file.path}` } : { target: docTarget };
-    const works = [key, ...(opts.works ?? [])];
-    const deps = [...new Set(works.map(workDepOf))];
-    const subscribers = new Set(opts.onChange ? [opts.onChange] : []);
-    const handle = {
-      route,
-      key,
-      works,
-      deps,
-      doc: null,
-      revision: null,
-      seq: 0,
-      subscribe(listener) {
-        subscribers.add(listener);
-        return () => void subscribers.delete(listener);
-      },
-      async refresh() {
-        const view = await json(
-          await whenDiscovered(() => client.response("work.get", { params: { route }, query })),
-        );
-        handle.doc = view.doc;
-        handle.revision = view.revision;
-        handle.seq = view.seq ?? handle.seq;
-        for (const listener of subscribers) listener(handle);
-        return handle;
-      },
-      async undo() {
-        return step("undo");
-      },
-      async redo() {
-        return step("redo");
-      },
-      dispose() {
-        workListeners.delete(onSignal);
-        subscribers.clear();
-      },
-    };
-    const step = async (direction) => {
-      const timeline = await pe.read({ read: "work.timeline", args: { works } });
-      const expected = timeline?.value?.[direction];
-      if (!expected)
-        return {
-          ok: false,
-          stale: false,
-          error: timeline?.value?.refusal?.[direction] ?? `Nothing to ${direction}`,
-        };
-      const response = await sendAct(() =>
-        client.response("work.history", {
-          params: { route },
-          query,
-          body: { direction, works, expected },
-        }),
-      );
-      const wire = await response.json().catch(() => null);
-      const result = response.ok ? wire : wire?.error?.details;
-      if (!result?.ok) {
-        const stale = result?.code === "stale_revision";
-        if (stale) void handle.refresh();
-        return {
-          ok: false,
-          stale,
-          error:
-            result?.error ??
-            wire?.error?.message ??
-            `Work ${direction} failed (${response.status})`,
-        };
-      }
-      handle.doc = result.doc;
-      handle.revision = result.revision;
-      for (const listener of subscribers) listener(handle);
-      return { ok: true, revision: result.revision };
-    };
-    const onSignal = (signal) => {
-      if (signal.kind === "gap") return void handle.refresh();
-      const fact = signal.fact;
-      if (!fact || !(fact.seq > handle.seq) || !deps.includes(fact.event?.dep)) return;
-      if (
-        fact.event?.kind === "work" &&
-        fact.event?.dep === deps[0] &&
-        fact.event?.revision === handle.revision
-      )
-        return;
-      void handle.refresh();
-    };
-    workListeners.add(onSignal);
-    if (pe.events) attachWorkStream(pe.events);
-    await handle.refresh();
-    return handle;
-  };
   if (pe.slug && typeof EventSource === "function") follow();
   window.addEventListener(
     "pagehide",
@@ -1572,7 +1321,6 @@
       stopped = true;
       clearTimeout(retry);
       clearInterval(watchdog);
-      workListeners.clear();
       pe.events?.close();
     },
     { once: true },

@@ -58,14 +58,7 @@ declare global {
   }
   interface PeBrowserChrome {
     webview?: NativeWebView & {
-      postMessage(
-        message:
-          | { kind: "pe.focus-return" }
-          | {
-              kind: "pe.pane-presented";
-              presentation: import("@pe/host-contracts/agent/browser").PanePresentation;
-            },
-      ): void;
+      postMessage(message: { kind: "pe.focus-return" }): void;
     };
   }
 }
