@@ -276,7 +276,7 @@ function commandRegistry(
           process.env[hostProcessIdentity.hostBaseUrlVariable] ||
           hostProcessIdentity.defaultHostBaseUrl),
       pageLibrary,
-      { config: deps.config },
+      { config: deps.config, homesServices: deps.homesServices },
     ),
   };
   const run: NonNullable<HostOffers["runPods"]> = (effect, options) =>

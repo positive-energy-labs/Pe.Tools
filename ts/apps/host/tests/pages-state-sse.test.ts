@@ -1,13 +1,36 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { NodeHttpServer } from "@effect/platform-node";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { HttpRouter } from "effect/http";
 import { afterEach, expect, test } from "vite-plus/test";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { homes } from "@pe/host-contracts/node/product-paths";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { pageRefusalCodes } from "@pe/host-contracts/pe-api";
+import { CommandRejected, type CommandContext } from "@pe/host-internal/product";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { makePeAppLayer, type ServiceHostHandle } from "../src/app.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import {
+  desktopPeDbPath,
+  resolveDesktopHostConfig,
+  toDesktopCapabilities,
+} from "../src/desktop-config.ts";
+import { homeWriteLog, undoHome } from "../src/home-apply.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { nativeViews } from "../src/page-native-view.ts";
-import { preparePagePublication } from "../src/page-publication.ts";
+import { pagePublicationExecutor, preparePagePublication } from "../src/page-publication.ts";
 import { createPagesHandler, pageLibrary } from "../src/pages-route.ts";
+import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { asCaller, human } from "./callers.ts";
+import { settle, settleExit } from "./effect-test.ts";
 
 const cleanup: string[] = [];
 afterEach(async () => {
@@ -268,4 +291,247 @@ test("retired export route is gone, publish validates without Edge capture, and 
   expect(html).toContain('<meta name="pe-page-load" content="');
   expect(html).toContain('<meta name="pe-native-view" data-surface="revit-strip">');
   expect(html).not.toContain("data-load=");
+});
+
+test("PUR-020: absent-scope lookup does not clobber an active project-only Page watcher", async () => {
+  const root = await makeTempRoot("pe-pages-pur020-");
+  const userPages = join(root, "user", "Pages");
+  const projectPages = join(root, "project", "Pages");
+  const stored = stateFixture(join(root, "state", "Pages"));
+  await mkdir(userPages, { recursive: true });
+  await mkdir(join(projectPages, "drawing"), { recursive: true });
+  await writeFile(
+    join(projectPages, "drawing", "index.html"),
+    "<!doctype html><title>Project Drawing</title>",
+  );
+
+  // Project-scoped handler sees `drawing` in projectPages; user-only handler does NOT have it.
+  const projectScoped = asCaller(
+    human,
+    createPagesHandler([userPages, projectPages], undefined, undefined, undefined, stored),
+  );
+  const userOnly = asCaller(
+    human,
+    createPagesHandler([userPages], undefined, undefined, undefined, stored),
+  );
+
+  const abort = new AbortController();
+  const sseRes = await projectScoped(
+    new Request("http://127.0.0.1:5180/pages/drawing/events", { signal: abort.signal }),
+  );
+  expect(sseRes.status).toBe(200);
+  const sse = createSseReader(sseRes);
+
+  try {
+    // 1. Real project write delivers before the absent-scope GET.
+    await writeFile(join(projectPages, "drawing", "before.js"), "console.log('before');");
+    const beforeFrame = await sse.next((f) => f.event === "file");
+    expect(JSON.parse(beforeFrame.data)).toEqual({ path: "before.js" });
+
+    // 2. User-only handler receives GET /pages/drawing/state (prospective nonexistent user path).
+    const stateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
+    expect(stateRes.status).toBe(200);
+
+    // 3. Next real project write MUST STILL deliver over the active SSE stream (watcher intact!).
+    await writeFile(join(projectPages, "drawing", "after.js"), "console.log('after');");
+    const afterFrame = await sse.next((f) => f.event === "file");
+    expect(JSON.parse(afterFrame.data)).toEqual({ path: "after.js" });
+  } finally {
+    abort.abort();
+    await sse.cancel();
+  }
+});
+
+test("PUR-019: POST /pe/pages/publish records pe.db home_write rows, restores on undo by seq, and refuses stale CAS with 409 page.changed", async () => {
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const isolatedStateDir = await makeTempRoot("pe-pages-pur019-");
+  const baseOwnership = resolveDesktopHostConfig();
+  const hostOwnership = {
+    ...baseOwnership,
+    rootPath: isolatedStateDir,
+    stateTree: () => stateTree(isolatedStateDir),
+  };
+  const scope = Scope.makeUnsafe();
+  const server = createServer();
+  let port = 0;
+  const latch = Deferred.makeUnsafe<void>();
+  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+  const readRuntime: DesktopReadRuntime = {};
+  const dbPath = desktopPeDbPath(hostOwnership);
+
+  const coreLayer = desktopHostLayer(hostOwnership, {
+    readRuntime,
+    ports: {
+      authorityDb: { path: dbPath },
+      cacheDb: { path: join(isolatedStateDir, "cache.db") },
+      blobs: { rootDir: join(isolatedStateDir, "blobs") },
+      principalVerifier: { port: () => port },
+    },
+  });
+  const { routes, services } = makePeAppLayer(
+    {
+      config: hostOwnership,
+      coreLayer,
+      readRuntime,
+      port: 0,
+      capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
+      lifecycle: { latch, handle },
+      webRoot: null,
+    },
+    () => port,
+  );
+  const fullServices = services.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+  );
+  const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+  const serviceLayer = Layer.succeedContext(serviceContext);
+  const httpEffect = await settle(
+    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+  );
+  const handler = await settle(
+    NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+  );
+  server.on("request", (req, res) => {
+    void handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Server did not bind a port");
+  port = address.port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const cliCaller = { kind: "human" as const, via: "cli" as const };
+  const cliToken = mintContext(cliCaller);
+  const authHeaders = {
+    "content-type": "application/json",
+    [HOST_CONTEXT_HEADER]: reveal(cliToken),
+    [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+  };
+  const userHome = homes().find((h) => h.tier === "user")!.root;
+  const slug = `purger-review-${randomUUID().slice(0, 8)}`;
+  const pageFile = join(userHome, "Pages", slug, "index.html");
+  const relPath = `Pages/${slug}/index.html`;
+  const htmlV1 = "<!doctype html><html><head><title>V1</title></head><body>version-1</body></html>";
+  const htmlV2 = "<!doctype html><html><head><title>V2</title></head><body>version-2</body></html>";
+  const htmlConcurrent =
+    "<!doctype html><html><head><title>Concurrent</title></head><body>external-edit</body></html>";
+
+  try {
+    // 1. New publish returns 201, writes file, records real pe.db home_write row, and undoes cleanly by seq.
+    const pub1 = await fetch(`${baseUrl}/pe/pages/publish`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ kind: "page", slug, title: "V1", html: htmlV1 }),
+    });
+    const pub1Body = (await pub1.json()) as Record<string, unknown>;
+    expect(pub1.status, JSON.stringify(pub1Body)).toBe(201);
+    expect(pub1Body).toMatchObject({
+      ok: true,
+      kind: "page",
+      key: `page:@pages/${slug}`,
+      slug,
+      title: "V1",
+    });
+    expect("capture" in pub1Body).toBe(false);
+    expect(await readFile(pageFile, "utf8")).toBe(htmlV1);
+
+    const rowsAfter1 = (await homeWriteLog(serviceContext)).filter((r) => r.at.relPath === relPath);
+    expect(rowsAfter1).toHaveLength(1);
+    expect(rowsAfter1[0]!.priorSha256).toBeNull();
+    expect(rowsAfter1[0]!.sha256).toBe(sha(htmlV1));
+
+    const undo1 = await undoHome(serviceContext, rowsAfter1[0]!.seq, {
+      requestId: randomUUID(),
+      caller: cliCaller,
+      readOnly: false,
+    });
+    expect(undo1.ok).toBe(true);
+    expect(existsSync(pageFile)).toBe(false);
+
+    // 2. Re-publish V1, then overwrite with V2 -> records home_write row and undo restores V1 byte-for-byte.
+    const pub2 = await fetch(`${baseUrl}/pe/pages/publish`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ kind: "page", slug, title: "V1", html: htmlV1 }),
+    });
+    expect(pub2.status).toBe(201);
+
+    const pub3 = await fetch(`${baseUrl}/pe/pages/publish`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ kind: "page", slug, title: "V2", html: htmlV2 }),
+    });
+    expect(pub3.status).toBe(201);
+    expect(await readFile(pageFile, "utf8")).toBe(htmlV2);
+
+    const rowsAfterOverwrite = (await homeWriteLog(serviceContext)).filter(
+      (r) => r.at.relPath === relPath,
+    );
+    const overwriteRow = rowsAfterOverwrite.at(-1)!;
+    expect(overwriteRow.priorSha256).toBe(sha(htmlV1));
+    expect(overwriteRow.sha256).toBe(sha(htmlV2));
+
+    const undoOverwrite = await undoHome(serviceContext, overwriteRow.seq, {
+      requestId: randomUUID(),
+      caller: cliCaller,
+      readOnly: false,
+    });
+    expect(undoOverwrite.ok).toBe(true);
+    expect(await readFile(pageFile, "utf8")).toBe(htmlV1);
+
+    // 3. Stale CAS / concurrent edit between prepare and run refuses with 409 page.changed without corrupting file.
+    const rowsBeforeCas = (await homeWriteLog(serviceContext)).filter(
+      (r) => r.at.relPath === relPath,
+    );
+    const executor = pagePublicationExecutor([join(userHome, "Pages")], baseUrl, pageLibrary, {
+      config: hostOwnership,
+      homesServices: serviceContext,
+    });
+    const fakeContext = {
+      admission: {
+        id: randomUUID(),
+        key: "page.publish",
+        input: { kind: "page" as const, slug, title: "V2", html: htmlV2 },
+        target: { kind: "host" as const },
+      },
+      caller: cliCaller,
+    } as unknown as Parameters<typeof executor.bind>[0];
+    const binding = await executor.bind(fakeContext);
+    const prepared = await binding.prepare!();
+
+    // Concurrent modification lands on disk after bind/prepare froze V1's SHA.
+    await writeFile(pageFile, htmlConcurrent, "utf8");
+
+    const exit = await settleExit(
+      executor.run(
+        fakeContext as unknown as CommandContext,
+        {
+          prepared,
+          step: (_kind, _key, _input, work) => work(),
+        } as Parameters<typeof executor.run>[1],
+      ),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const err =
+        exit.cause.reasons[0] && "error" in exit.cause.reasons[0]
+          ? exit.cause.reasons[0].error
+          : undefined;
+      expect(err).toBeInstanceOf(CommandRejected);
+      const rejected = err as CommandRejected;
+      expect(rejected.status).toBe(409);
+      expect(rejected.refusal).toMatchObject({ kind: "domain", code: pageRefusalCodes.changed });
+    }
+    expect(await readFile(pageFile, "utf8")).toBe(htmlConcurrent);
+    const rowsAfterCas = (await homeWriteLog(serviceContext)).filter(
+      (r) => r.at.relPath === relPath,
+    );
+    expect(rowsAfterCas).toHaveLength(rowsBeforeCas.length);
+  } finally {
+    retireContext(cliToken);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await settle(Scope.close(scope, Exit.void));
+    await rm(join(userHome, "Pages", slug), { recursive: true, force: true });
+  }
 });

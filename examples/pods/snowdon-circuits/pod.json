@@ -3,7 +3,7 @@
   "id": "snowdon-circuits",
   "name": "Snowdon Circuits",
   "version": "0.1.0",
-  "description": "Read real electrical circuits in your licensed Snowdon Towers sample, compare voltage drop, and export a portable worksheet.",
+  "description": "Read real electrical circuits in your licensed Snowdon Towers sample and compare copper voltage drop.",
   "entrypoints": [
     {
       "sourcePath": "src/Census.cs",

@@ -1,22 +1,19 @@
 import { z } from "zod";
-import { pageKeyOf, pageOpenUrl } from "@pe/host-contracts/agent";
+import { pageKeyOf, pageOpenUrl, type Caller } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { RequestIdentityValue } from "@pe/host-core";
 import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/product";
-import { Effect } from "effect";
+import { type Context, Effect } from "effect";
+import { contentHomes } from "./content-roots.ts";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
-import { writeHome, homeKind } from "@pe/host-contracts/node/kinds";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
-const pageIndexKind = homeKind({
-  schema: z.string(),
-  place: (_pages: string, slug: string) => `Page ${slug}`,
-  segments: (pages: string, slug: string) => [pages, slug, "index.html"],
-});
 
 export const escapeHtml = (text: string) =>
   text.replace(
@@ -132,7 +129,12 @@ async function commitPagePublication(
   source: PagesSource,
   prepared: Awaited<ReturnType<typeof preparePagePublication>>,
   expectedVersion: string | null,
-  config?: Pick<DesktopHostConfigValue, "stateTree">,
+  caller: Caller,
+  requestId: string,
+  options?: {
+    readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
+    readonly homesServices?: Context.Context<HomesServices>;
+  },
 ) {
   const { input, origin } = prepared;
   const key = pageKeyOf(input.slug);
@@ -141,23 +143,39 @@ async function commitPagePublication(
   const pages = await pageHomeRoot(source, input.slug);
   const index = join(pages, input.slug, "index.html");
   await ordinaryPath(index);
-  // The write door (ADR 0037 rules 5 and 7): the frozen version is the compare-and-swap, the write
-  // lands in the home that holds the Page, and an overwrite rests the prior bytes in `state\Blobs`.
-  const tree = config ? config.stateTree() : stateTree(dirname(pages));
-  const file = pageIndexKind.in(
-    tree.home({ root: dirname(pages), tier: "user" }),
-    basename(pages),
-    input.slug,
+  // Route through HomesService.apply (ADR 0037 / ADR 0072): CAS on frozen version, durable prior
+  // bytes in BlobStore, and a `home_write` row with undoable `seq`.
+  const homeRoot = dirname(pages);
+  const matched = options?.homesServices
+    ? contentHomes().find((home) => resolve(home.root) === resolve(homeRoot))
+    : undefined;
+  const tier = matched?.tier ?? "user";
+  const tree = options?.config ? options.config.stateTree() : stateTree(homeRoot);
+  const identity: RequestIdentityValue = { requestId, caller, readOnly: false };
+  const outcome = await withHomesServices(options?.homesServices, tree, homeRoot, (services) =>
+    applyHome(
+      services,
+      { tier, root: homeRoot, path: index },
+      input.html,
+      expectedVersion,
+      identity,
+    ),
   );
-  if (!writeHome(file, input.html, expectedVersion).ok)
+  if (!outcome.ok) {
+    if (outcome.refused.problem === "home.conflict")
+      throw new CommandRejected(
+        {
+          kind: "domain",
+          code: pageRefusalCodes.changed,
+          message: "Page changed after submission; read it and submit a new command",
+        },
+        409,
+      );
     throw new CommandRejected(
-      {
-        kind: "domain",
-        code: pageRefusalCodes.changed,
-        message: "Page changed after submission; read it and submit a new command",
-      },
-      409,
+      { kind: "domain", code: outcome.refused.problem, message: outcome.refused.message },
+      outcome.refused.status,
     );
+  }
   return {
     ok: true as const,
     kind: "page" as const,
@@ -183,6 +201,7 @@ export const pagePublicationExecutor = (
   library: (path: string) => string | null,
   options?: {
     readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
+    readonly homesServices?: Context.Context<HomesServices>;
   },
 ) =>
   command(
@@ -223,7 +242,7 @@ export const pagePublicationExecutor = (
           }),
         };
       },
-      run(_context, execution) {
+      run(context, execution) {
         const frozen = execution.prepared;
         return execution.step(
           "publication",
@@ -231,7 +250,14 @@ export const pagePublicationExecutor = (
           { slug: frozen.publication.input.slug },
           () =>
             io(() =>
-              commitPagePublication(root, frozen.publication, frozen.version, options?.config),
+              commitPagePublication(
+                root,
+                frozen.publication,
+                frozen.version,
+                context.caller,
+                context.admission.id,
+                options,
+              ),
             ).pipe(
               // One line per Page moment (published here; opened, loaded, refused from its frame).
               Effect.tap((page) =>

@@ -435,12 +435,11 @@ export class PageState {
    */
   rebind(pageDir: string) {
     const next = resolve(pageDir);
-    if (this.pageDir === next) return;
+    if (this.pageDir === next && (this.unwatch !== null || this.signals.size === 0)) return;
     this.pageDir = next;
     const previous = this.unwatch;
-    if (!previous) return;
     this.unwatch = null;
-    previous();
+    previous?.();
     if (this.signals.size) this.unwatch = this.watch();
   }
   async rows(): Promise<PageEventRow[]> {
@@ -563,7 +562,7 @@ export class PageState {
         watcher.close();
       };
     } catch (error) {
-      if (isMissing(error)) return () => {};
+      if (isMissing(error)) return null;
       throw error;
     }
   }
@@ -722,6 +721,7 @@ export function createPagesHandler(
           slug,
           pod: pod.id,
           key: row.key,
+          exists: true,
           // A Pod kept from a failed re-read serves what it admitted: its folder may now hold another Pod.
           kept: pod.rereadFailure ? { prefix: row.path, members: pod.members } : undefined,
         };
@@ -729,13 +729,13 @@ export function createPagesHandler(
     return null;
   };
   /** By canonical slug: every handler and relocated folder shares one live PageState. */
-  const stateOf = (where: { dir: string; slug: string }) => {
+  const stateOf = (where: { dir: string; slug: string; exists: boolean }) => {
     const key = `${resolve(stored.path)}\0${where.slug}`;
     let state = pageStates.get(key);
     if (!state) {
       state = new PageState(where.dir, stateDirectory(stored, where.slug));
       pageStates.set(key, state);
-    } else {
+    } else if (where.exists) {
       state.rebind(where.dir);
     }
     return state;
