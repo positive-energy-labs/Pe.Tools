@@ -104,7 +104,7 @@ interface Inventory {
   readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
 }
 
-function resolveSessionInRoster(
+export function resolveSessionInRoster(
   roster: FleetRoster,
   scope: HostSessionScope,
 ): Effect.Effect<{ readonly sessionId: string }, InvalidRead> {

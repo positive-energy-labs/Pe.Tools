@@ -7,17 +7,15 @@ import {
   type FeedFact,
   type HostEvent,
   type HostFactEntry,
-  type SettingTier,
 } from "@pe/host-contracts/agent";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
-import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
+import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
 import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
 import type { DocumentMarks } from "./document-marks.ts";
 import { HostFacts } from "./host-facts.ts";
-import { shellTimelineLogFact } from "./reads/shell-timeline.ts";
 
 /** A reader further behind than this re-reads its snapshots; the host does not replay that far. */
 const REPLAY_MAX = 2_000;
@@ -172,75 +170,6 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
     close() {
       clearTimeout(timer);
       flush();
-    },
-  };
-}
-
-/**
- * The causes no other fact names (Seam 2), each published as a fact whose `dep` a stateless read
- * holds. Every cause is readable before its fact: a watched file is
- * re-read after its write, a setting write's file is on disk, a receipt or lifecycle row commits
- * before the `shell` fact it moves, and a Machine retry follows the sample it waits for.
- */
-function publishDepFacts(
-  facts: Pick<HostFacts, "append" | "subscribe">,
-  sources: {
-    /** The home files watcher: `firm`, or a declared home's key. */
-    readonly files?: (changed: (name: string) => void) => () => void;
-    /** External tier edits and this host's own setting writes. */
-    readonly settings?: (changed: (tier: SettingTier, owner: string) => void) => () => void;
-    readonly peaSessions?: (changed: () => void) => () => void;
-    /** The Machine's InputClock: each revision moves `machine`; a raced read's retry waits on a sample. */
-    readonly machine?: (stamped: (clock: ClockStamp) => void) => () => void;
-  },
-) {
-  const quiet = quietReadings(facts);
-  const shell = () => quiet.dep(feedDep.shell);
-  const releases = [
-    sources.files?.((name) => quiet.dep(feedDep.ofHome(name))),
-    sources.settings?.((tier, owner) => quiet.dep(feedDep.settings(tier, owner))),
-    sources.peaSessions?.(shell),
-    // A Machine revision is a change of what a Machine read answers; a bare sample is not.
-    sources.machine?.(
-      (() => {
-        let revision: number | undefined;
-        return (clock: ClockStamp) => {
-          if (revision !== undefined && clock.revision !== revision) quiet.dep(feedDep.machine);
-          revision = clock.revision;
-        };
-      })(),
-    ),
-    // The shell-log facts a Timeline projects (action receipts, document lifecycle) move `shell`.
-    facts.subscribe((entry) => shellTimelineLogFact(entry) && shell()),
-  ];
-  let retry: (() => void) | undefined;
-  return {
-    /**
-     * A read was refused because the Machine raced it. The next sample gives it another chance even
-     * when that sample confirms the same state, so it publishes `machine` once and stops listening.
-     */
-    raced() {
-      if (retry || !sources.machine) return;
-      let seen: number | undefined,
-        done = false;
-      const stop = sources.machine(({ sample }) => {
-        if (done) return;
-        if (seen === undefined) return void (seen = sample);
-        if (sample === seen) return;
-        done = true;
-        retry?.();
-        retry = undefined;
-        facts.append({ kind: "reading", key: feedDep.machine, dep: feedDep.machine });
-      });
-      // A clock that stamped twice while subscribing has already retried; release it now.
-      if (done) stop();
-      else retry = stop;
-    },
-    close() {
-      for (const release of releases) release?.();
-      retry?.();
-      retry = undefined;
-      quiet.close();
     },
   };
 }
