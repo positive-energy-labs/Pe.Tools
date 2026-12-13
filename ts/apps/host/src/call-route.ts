@@ -93,7 +93,7 @@ import {
   openShellPath,
   tailLogs,
 } from "./local-ops.ts";
-import { capturePackage } from "./packages.ts";
+import { capturePackage } from "./pod-index.ts";
 import { productEmitters, productHttp, productLocal } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";

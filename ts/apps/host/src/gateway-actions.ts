@@ -1,5 +1,6 @@
 import {
   canonicalRouteInput,
+  packageIdSchema,
   type Command,
   type Consumed,
   type Footprint,
@@ -24,12 +25,13 @@ import {
 import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
 import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
-import { Effect, Option, Schema } from "effect";
-import { createHash } from "node:crypto";
-import { basename, dirname, join, resolve } from "node:path";
+import { type Context, Effect, Option, Schema } from "effect";
+import { createHash, randomUUID } from "node:crypto";
+import { rmdir } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { refreshProjectContent } from "./content-roots.ts";
-import { type DesktopHostConfigValue } from "./desktop-config.ts";
+import { contentHomes, refreshProjectContent } from "./content-roots.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { checkFailure, fleetResolveSession } from "./fleet-helpers.ts";
 import { preparedGatewaySchema, stepCheck } from "./gateway-action-contract.ts";
 import {
@@ -40,6 +42,8 @@ import {
   requireEligibleCaller,
 } from "./gateway-catalog.ts";
 import { scriptCallerEvidence } from "./guards.ts";
+import { applyHome, withHomesServices, type HomesServices } from "./home-apply.ts";
+import { installPodFolder, pruneEmptyDirs } from "./installed-pods.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
 import { readNativeReceipt, type NativeProcess } from "./native-receipts.ts";
@@ -49,20 +53,18 @@ import {
   scriptMemberFacts,
   scriptNeedsDocument,
 } from "./operation-script.ts";
-import { captureDirectory } from "./packages.ts";
+import { sha256Hex, validatePageHtml } from "./page-artifacts.ts";
+import { captureDirectory, listPackages, productPodsRoots } from "./pod-index.ts";
 import { scratchPageDirectory } from "./page-libraries.ts";
 import {
   archiveExportKind,
   installArchive,
   preparePodExport,
-  promotedArchive,
   readArchive,
-  readZip,
-  retireScratchPage,
   writePodExport,
-  writeZip,
 } from "./pod-transfer.ts";
 import { productLocal } from "./product-executors.generated.ts";
+import { productPodsRootPath } from "./product-paths.ts";
 import {
   bindProjectFolder,
   projectFolderSchema,
@@ -131,6 +133,7 @@ export function gatewayExecutor(
     readonly config?: DesktopHostConfigValue;
     readonly homeRead?: HomeRead["Service"];
     readonly revitRead?: RevitRead["Service"];
+    readonly homesServices?: Context.Context<HomesServices>;
   },
 ): CommandExecutor {
   const observe = async ({ admission }: CommandContext) => {
@@ -377,11 +380,25 @@ export function gatewayExecutor(
             break;
           }
           case "pod.promote": {
-            const source = (await scratchPageDirectory(String(authored.page)))?.dir;
+            const parsedId = packageIdSchema.safeParse(authored.id);
+            if (!parsedId.success) throw refused(`Invalid Pod id '${String(authored.id)}'`);
+            const id = parsedId.data;
+            const page = String(authored.page);
+            const source = (await scratchPageDirectory(page))?.dir;
             if (!source) throw refused("Not a scratch Page slug");
             const captured = await captureDirectory(source);
-            if (captured.diagnostics.some((issue) => issue.severity === "error"))
+            if (
+              captured.diagnostics.some((issue) => issue.severity === "error") ||
+              !captured.members.some((m) => m.path === "index.html")
+            )
               throw refused("Page source cannot be captured safely");
+            for (const member of captured.members) {
+              if (member.path === "index.html")
+                validatePageHtml(Buffer.from(member.bytes).toString("utf8"), true);
+              const cap = /^captures\/([0-9a-f]{64})\.png$/.exec(member.path);
+              if (cap && sha256Hex(member.bytes) !== cap[1])
+                throw refused(`Capture '${member.path}' does not hash to its name.`);
+            }
             consumes.push({
               kind: "directory",
               probe: { path: source },
@@ -390,14 +407,16 @@ export function gatewayExecutor(
                 diagnostics: captured.diagnostics,
               },
             });
-            const files = promotedArchive(
-              {
-                page: String(authored.page),
-                id: String(authored.id),
-                name: authored.name === undefined ? undefined : String(authored.name),
-              },
-              captured.members,
+            const manifest = Buffer.from(
+              `${JSON.stringify({ schemaVersion: 2, id, name: authored.name === undefined ? page : String(authored.name), version: "0.1.0", entrypoints: [] }, null, 2)}\n`,
             );
+            const files = [
+              ...captured.members.map((member) => ({
+                path: `pages/${page}/${member.path}`,
+                bytesBase64: Buffer.from(member.bytes).toString("base64"),
+              })),
+              { path: "pod.json", bytesBase64: manifest.toString("base64") },
+            ];
             // The promote also removes these scratch files once the Pod holds them.
             effects.push(
               ...captured.members.map((member) => ({
@@ -406,20 +425,21 @@ export function gatewayExecutor(
               })),
             );
             effects.push(
-              ...[...files.keys()].map((path) => ({
+              ...files.map(({ path }) => ({
                 kind: "member" as const,
-                pod: String(authored.id),
+                pod: id,
                 path,
               })),
             );
             payload = {
               kind: "host-leaf",
-              archive: {
-                bytesBase64: writeZip(files).toString("base64"),
-                locator: source,
-                folder: String(authored.id),
+              promote: {
+                id,
+                page,
+                source,
+                files,
+                scratch: captured.members.map(({ path, sha256 }) => ({ path, sha256 })),
               },
-              promotedPage: String(authored.page),
             };
             break;
           }
@@ -491,20 +511,23 @@ export function gatewayExecutor(
             input,
             (requestId): Effect.Effect<unknown, unknown, AttemptHost> => {
               if (prepared.kind === "host-leaf") {
-                const { archive, export: exported } = prepared;
+                const { archive, export: exported, promote } = prepared;
+                if (promote)
+                  return io(() =>
+                    executePromote(
+                      promote,
+                      caller,
+                      pictures,
+                      options?.config,
+                      options?.homesServices,
+                    ),
+                  );
                 if (archive)
                   return io(async () => {
                     const bytes = Buffer.from(archive.bytesBase64, "base64");
-                    const installed = await installArchive(bytes, archive.locator, archive.folder, {
+                    return installArchive(bytes, archive.locator, archive.folder, {
                       captures: pictures,
                     });
-                    if (!prepared.promotedPage) return installed;
-                    // A promote moves: the locator is the scratch folder the archive was captured from.
-                    await retireScratchPage(archive.locator, prepared.promotedPage, readZip(bytes));
-                    return {
-                      ...installed,
-                      key: `page:@${installed.id}/pages/${prepared.promotedPage}`,
-                    };
                   });
                 if (exported)
                   return io(() => {
@@ -657,4 +680,66 @@ export function gatewayExecutor(
       }
     },
   };
+}
+
+async function executePromote(
+  promote: NonNullable<
+    Extract<z.infer<typeof preparedGatewaySchema>, { kind: "host-leaf" }>["promote"]
+  >,
+  caller: import("@pe/host-contracts/agent").Caller,
+  pictures: import("./captures-route.ts").PictureCaptures,
+  config: DesktopHostConfigValue | undefined,
+  homesServices: Context.Context<HomesServices> | undefined,
+) {
+  const podsRoot = productPodsRootPath();
+  const everyRoot = productPodsRoots();
+  const existing = (await listPackages({ podsRoots: everyRoot })).packages.find(
+    (p) => p.id === promote.id,
+  );
+  if (existing)
+    throw new StepFailure(
+      `Pod id '${promote.id}' is already installed at '${existing.directory}'.`,
+      409,
+      "failed",
+    );
+  const homeRoot = dirname(podsRoot);
+  const machine = (config ?? resolveDesktopHostConfig()).stateTree();
+  const identity = { requestId: randomUUID(), caller, readOnly: false };
+  return withHomesServices(homesServices, machine, homeRoot, async (services) => {
+    const installed = await installPodFolder({
+      id: promote.id,
+      entries: promote.files.map((f) => [f.path, Buffer.from(f.bytesBase64, "base64")] as const),
+      podsRoot,
+      everyRoot,
+      services,
+      identity,
+      captures: pictures,
+      reconcile: true,
+    });
+    if (!installed.ok) throw new StepFailure(installed.message, installed.status, "failed");
+    const sourceHome = contentHomes().find((h) => {
+      const away = relative(resolve(h.root), resolve(promote.source));
+      return away !== "" && !away.startsWith("..") && !isAbsolute(away);
+    }) ?? { tier: "user" as const, root: homeRoot };
+    const removedPaths: string[] = [];
+    for (const item of promote.scratch) {
+      const path = join(promote.source, item.path);
+      const removed = await applyHome(
+        services,
+        { tier: sourceHome.tier, root: sourceHome.root, path },
+        null,
+        item.sha256,
+        identity,
+      );
+      if (removed.ok) removedPaths.push(path);
+    }
+    await pruneEmptyDirs(promote.source, removedPaths);
+    await rmdir(promote.source).catch(() => {});
+    return {
+      id: promote.id,
+      folder: promote.id,
+      directory: installed.directory,
+      key: `page:@${promote.id}/pages/${promote.page}`,
+    };
+  });
 }

@@ -93,8 +93,7 @@ import type { ThreadPointerPort } from "./thread-pointers.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import { InvalidRead, type DoorFailure, httpProblems, isDoorFailure } from "./http-problems.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
-import { podIconResponse, type AdmittedPackage } from "./packages.ts";
-import { PackageDiscoveryExceeded } from "./pod-capture.ts";
+import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import {
   observeResources,
   resourceSnapshot,

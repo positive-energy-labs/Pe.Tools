@@ -12,6 +12,13 @@ const capturedArchiveSchema = z.strictObject({
   locator: z.string(),
   folder: z.string().optional(),
 });
+const promotedPageSchema = z.strictObject({
+  id: z.string(),
+  page: z.string(),
+  source: z.string(),
+  files: z.array(z.strictObject({ path: z.string(), bytesBase64: z.string() })),
+  scratch: z.array(z.strictObject({ path: z.string(), sha256: z.string() })),
+});
 export const preparedGatewaySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("host-leaf"),
@@ -22,7 +29,7 @@ export const preparedGatewaySchema = z.discriminatedUnion("kind", [
         result: z.object({ archivePath: z.string() }).passthrough(),
       })
       .optional(),
-    promotedPage: z.string().optional(),
+    promote: promotedPageSchema.optional(),
     settingPath: z.string().optional(),
   }),
   z.strictObject({

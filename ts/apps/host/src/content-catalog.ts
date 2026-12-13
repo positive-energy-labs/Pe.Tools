@@ -8,35 +8,30 @@ import {
 import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 
 import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { CapabilityContent } from "@pe/product-catalog/node/capabilities";
-import {
-  personalSkillDirectories,
-  publishPeaSkills,
-} from "@pe/product-catalog/node/skill-publication";
+import { publishPeaSkills } from "@pe/product-catalog/node/skill-publication";
 import { skillSnapshot } from "@pe/product-catalog/skill-snapshot";
 
 import { userRoot } from "@pe/host-contracts/node/product-paths";
-import { activePackages, createPackageLifecycle } from "./package-lifecycle.ts";
 import {
+  activePackages,
   captureDirectory,
   capturePackage,
+  createPodIndex,
   listPackages,
   productPodsRoots,
   projectPodsRoot,
   scriptCapabilityIcon,
   type AdmittedPackage,
   type PackageListing,
-} from "./packages.ts";
+} from "./pod-index.ts";
 import {
   packagePageDescriptors,
   pageCapabilityRows,
   pageFolderCollisions,
   productPagesRoots,
   scratchPageDescriptors,
-  scratchPageFolders,
   type PageDescriptor,
 } from "./page-libraries.ts";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -135,25 +130,11 @@ export function createContributionContent(options: {
     });
     void refresh();
   };
-  let personalSkills: string | undefined;
-  let scratchPages: string | undefined;
-  let personalSkillsFailed = false;
-  let scratchPagesFailed = false;
-  const scanPersonal = async () => {
-    const [skills, pages] = await Promise.all([
-      signature(() => skillSignature(homeRoot())),
-      signature(() => pageSignature(pagesRoots())),
-    ]);
-    const different = skills !== personalSkills || pages !== scratchPages;
-    personalSkills = skills;
-    scratchPages = pages;
-    return different || personalSkillsFailed || (!building && scratchPagesFailed);
-  };
-  const lifecycle = createPackageLifecycle({
+  const lifecycle = createPodIndex({
     machine: options.decisionsMachine,
     packages: options.packages,
     changed: revalidate,
-    scanPersonal,
+    alwaysNotify: () => snapshot !== undefined,
   });
   // Shipped examples are optional content, not a prerequisite for the host door. The import races
   // the start census, and `activateImportedPackage` waits for that census, so what the import adds
@@ -215,9 +196,9 @@ export function createContributionContent(options: {
   async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
     if (!options.pages) return readPages(pods, roots);
     try {
-      return { rows: await options.pages(pods), errors: [], scratchFailed: false };
+      return { rows: await options.pages(pods), errors: [] };
     } catch (error) {
-      return { rows: [], errors: [message(error)], scratchFailed: false };
+      return { rows: [], errors: [message(error)] };
     }
   }
   function projectInventory() {
@@ -282,8 +263,7 @@ export function createContributionContent(options: {
         publish({ ...snapshot, ...part, sources: { ...snapshot.sources, ...sources } });
     };
     const [pages, skills] = await Promise.all([
-      collectPages(pods, pagesRoots()).then(({ rows, errors, scratchFailed }) => {
-        scratchPagesFailed = scratchFailed;
+      collectPages(pods, pagesRoots()).then(({ rows, errors }) => {
         const { descriptors, diagnostics } = projectPages(rows);
         const part = {
           pages: pageCapabilityRows(descriptors),
@@ -294,7 +274,6 @@ export function createContributionContent(options: {
         return { ...part, descriptors };
       }),
       readSkills().then(({ skills, notices, problem }) => {
-        personalSkillsFailed = problem !== undefined;
         const part = {
           skills,
           sources: { skills: problem ? sourceStatus([problem], true) : sourceStatus(notices) },
@@ -341,31 +320,16 @@ export function createContributionContent(options: {
     const members: [string, StoredMember][] = [];
     for (const pod of pods) {
       if (pod.diagnostics.some((d) => d.severity === "error")) continue;
-      const frozen = pod.contributions.some((c) => c.kind === "script")
-        ? await capturePackage(pod)
+      const sourceBundle = pod.contributions.some((c) => c.kind === "script")
+        ? (await capturePackage(pod)).sourceBundle
         : undefined;
-      for (const member of pod.members) {
-        const value = { bytes: member.bytes, sha256: member.sha256 };
+      for (const m of pod.members) {
         members.push([
-          contributionKey({ kind: "member", packageId: pod.id, path: member.path }),
-          value,
+          contributionKey({ kind: "member", packageId: pod.id, path: m.path }),
+          podMemberEntry(pod, m, "member"),
         ]);
-        for (const c of pod.contributions.filter((c) => c.memberPath === member.path)) {
-          const contribution = { ...value, folder: pod.folder };
-          if (c.kind !== "script") {
-            members.push([c.key, contribution]);
-            continue;
-          }
-          if (!frozen) throw Error(`Script contribution ${c.key} has no captured source bundle`);
-          members.push([
-            c.key,
-            {
-              ...contribution,
-              sha256: scriptSourceRevision(pod.members),
-              sourceBundle: frozen.sourceBundle,
-            },
-          ]);
-        }
+        for (const c of pod.contributions.filter((row) => row.memberPath === m.path))
+          members.push([c.key, podMemberEntry(pod, m, c.kind, sourceBundle)]);
       }
     }
     for (const skill of skills.skills) {
@@ -440,18 +404,12 @@ export function createContributionContent(options: {
             : pod.contributions.find((row) => row.key === key)?.memberPath;
         const member = pod.members.find((member) => member.path === path);
         if (!member) return undefined;
-        const value = { bytes: member.bytes, sha256: member.sha256 };
-        const fresh: StoredMember =
-          ref.kind === "script"
-            ? {
-                ...value,
-                folder: pod.folder,
-                sha256: scriptSourceRevision(pod.members),
-                sourceBundle: (await capturePackage(pod)).sourceBundle,
-              }
-            : ref.kind === "page"
-              ? { ...value, folder: pod.folder }
-              : value;
+        const fresh = podMemberEntry(
+          pod,
+          member,
+          ref.kind,
+          ref.kind === "script" ? (await capturePackage(pod)).sourceBundle : undefined,
+        );
         remember(key, fresh);
         if (!sha256) return memberValue(fresh);
       }
@@ -470,6 +428,22 @@ type StoredMember = { bytes: Uint8Array; sha256: string; content?: string } & Re
   string,
   unknown
 >;
+const podMemberEntry = (
+  pod: AdmittedPackage,
+  member: AdmittedPackage["members"][number],
+  kind: string,
+  sourceBundle?: unknown,
+): StoredMember =>
+  kind === "script"
+    ? {
+        bytes: member.bytes,
+        folder: pod.folder,
+        sha256: scriptSourceRevision(pod.members),
+        sourceBundle,
+      }
+    : kind === "member"
+      ? { bytes: member.bytes, sha256: member.sha256 }
+      : { bytes: member.bytes, sha256: member.sha256, folder: pod.folder };
 const memberValue = ({ bytes, content, ...value }: StoredMember) => ({
   ...value,
   content: content ?? new TextDecoder().decode(bytes),
@@ -493,54 +467,12 @@ function packageReadProblems(listing: PackageListing): string[] {
   ];
 }
 
-const signature = (read: () => Promise<unknown>) =>
-  Promise.resolve()
-    .then(read)
-    .then(
-      (value) => JSON.stringify(["ready", value]),
-      (error) => JSON.stringify(["unknown", message(error)]),
-    );
-
-async function skillSignature(home: string | undefined) {
-  if (!home) throw new ContentHomeUnavailable();
-  const files = [];
-  for (const name of await personalSkillDirectories(home)) {
-    try {
-      const { members, diagnostics } = await captureDirectory(join(home, "Skills", name));
-      files.push([name, members.map((file) => [file.path, file.sha256]), diagnostics]);
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-  }
-  return files;
-}
-
-async function pageSignature(roots: readonly string[]) {
-  const pages = [];
-  for (const root of roots)
-    for (const folder of (await scratchPageFolders(root)).sort()) {
-      const path = join(root, folder, "index.html");
-      try {
-        pages.push([
-          path,
-          createHash("sha256")
-            .update(await readFile(path))
-            .digest("hex"),
-        ]);
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-      }
-    }
-  return pages;
-}
-
 async function readPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
   const results = await Promise.allSettled([
     scratchPageDescriptors(roots),
     packagePageDescriptors(pods),
   ]);
   return {
-    scratchFailed: results[0].status === "rejected",
     rows: results.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
     errors: results.flatMap((result) =>
       result.status === "rejected" ? [message(result.reason)] : [],

@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, tierHome } from "@pe/host-internal/settings-files";
-import { productPodsRoots, readPackage, type PodsRoots } from "./packages.ts";
+import { productPodsRoots, readPackage, type PodsRoots } from "./pod-index.ts";
 import type { DocumentRow } from "./session-inventory.ts";
 
 type OpenModels = readonly Pick<DocumentRow, "projectHome">[];

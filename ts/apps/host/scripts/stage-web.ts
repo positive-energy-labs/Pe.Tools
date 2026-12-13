@@ -1,6 +1,14 @@
 // Stages the built web SPA and the single-server plugin into the host payload (contract with the
 // C# installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitWebMaps } from "./web-maps.mjs";
@@ -58,40 +66,31 @@ for (const [name, source] of Object.entries(PAGE_LIBRARY_SOURCES)) {
 }
 console.log(`staged page assets -> ${pages}`);
 
-// Shipped Pods (installed-pods.ts imports <dir of Pe.Host.exe>/pods/*.zip on first run). Each
-// examples/pods/<folder> is exported by the production exporter, so the zip is exactly what a
-// user's own export would carry. An empty capture store: a shipped Pod that names a capture refuses.
-// The exporter's module graph resolves host ownership on load; staging is a build step on the source lane.
+// Shipped Pods (installed-pods.ts copies <dir of Pe.Host.exe>/pods/<id>/ folders via
+// HomesService.apply on first run). Stage admitted example Pod folders directly — zero ZIPs.
 process.env.PE_LANE ??= "dev";
-const { exportPod } = await createJiti(import.meta.url).import<
-  typeof import("../src/pod-transfer.ts")
->("../src/pod-transfer.ts");
-const { PictureCaptures } = await createJiti(import.meta.url).import<
-  typeof import("../src/captures-route.ts")
->("../src/captures-route.ts");
 const { listPackages } = await createJiti(import.meta.url).import<
-  typeof import("../src/packages.ts")
->("../src/packages.ts");
-const { stateTree } = await createJiti(import.meta.url).import<
-  typeof import("@pe/host-contracts/node/service-identity")
->("@pe/host-contracts/node/service-identity");
+  typeof import("../src/pod-index.ts")
+>("../src/pod-index.ts");
 const examples = join(here, "..", "..", "..", "..", "examples", "pods");
 const shipped = join(here, "..", "dist-installed", "pods");
 rmSync(shipped, { recursive: true, force: true });
-const noCaptures = new PictureCaptures(
-  stateTree(join(shipped, ".no-captures")).directory("captures"),
-  0,
-  () => 0,
-);
 const listing = await listPackages({ podsRoots: examples });
 if (listing.unreadable.length) {
   console.error(`unreadable example pods: ${JSON.stringify(listing.unreadable)}`);
   process.exit(1);
 }
 for (const pod of listing.packages) {
-  const result = await exportPod(
-    { pod: pod.id, archivePath: join(shipped, `${pod.id}.zip`) },
-    { podsRoot: examples, captures: noCaptures },
-  );
-  console.log(`staged pod ${result.id} -> ${result.archivePath} (sha256 ${result.archiveSha256})`);
+  const errors = pod.diagnostics.filter((d) => d.severity === "error");
+  if (errors.length) {
+    console.error(`invalid example pod ${pod.id}: ${JSON.stringify(errors)}`);
+    process.exit(1);
+  }
+  const destDir = join(shipped, pod.id);
+  for (const member of pod.members) {
+    const target = join(destDir, member.path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, member.bytes);
+  }
+  console.log(`staged pod ${pod.id} -> ${destDir} (${pod.members.length} files)`);
 }

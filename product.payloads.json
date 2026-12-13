@@ -25,7 +25,7 @@
       "app/bin/host/liteparse.win32-x64-msvc.node",
       "app/bin/host/pdfium.dll",
       "app/bin/host/web/client/index.html",
-      "app/bin/host/pods/snowdon-ducts.zip",
+      "app/bin/host/pods/snowdon-ducts/pod.json",
       "app/bin/host/src/Pe.Tools.slnx",
       "app/bin/host/src-manifest.json",
       "app/bin/pea/pea.exe",

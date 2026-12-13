@@ -9,21 +9,22 @@ import { writeHome, homeKind, stateKind, type StoredFile } from "@pe/host-contra
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
-import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
+import { writeKvJson } from "./pe-db-kv.ts";
 import { z } from "zod";
 import type { PodExport, PodImport } from "@pe/host-contracts/operation-types";
 import { type PictureCaptures } from "./captures-route.ts";
 import {
+  activateImportedPackage,
   capturePackage,
   isPackageMember,
   listPackages,
-  readPackageDirectory,
   onePackage,
   productPodsRoots,
+  readPackageDirectory,
+  reconcilePackageChanges,
   type PackageListing,
-} from "./packages.ts";
+} from "./pod-index.ts";
 import { productPodsRootPath } from "./product-paths.ts";
-import { activateImportedPackage, reconcilePackageChanges } from "./package-lifecycle.ts";
 import { sha256Hex as sha256, validatePageHtml, writeArtifact } from "./page-artifacts.ts";
 import { rollbackHomeMembers, type HomeMemberUndo } from "./settings.ts";
 import { homeFileKind } from "./home-file-kind.ts";
@@ -46,7 +47,7 @@ const CAPTURE_MEMBER = /^captures\/([0-9a-f]{64})\.(png|json)$/;
 /** A stored archive of bounded members plus headers; anything larger is refused before it is read. */
 const MAX_ARCHIVE_BYTES = scriptPodMemberBounds.maxTotalBytes * 2;
 
-export type TransferOptions = {
+type TransferOptions = {
   /** Optional startup work stops publishing when its host closes. */
   readonly signal?: AbortSignal;
   readonly podsRoot?: string;
@@ -57,7 +58,7 @@ export type TransferOptions = {
 };
 
 /** A transport refusal: the archive or pod cannot cross as asked. `status` maps to the HTTP answer. */
-export class TransferRefused extends Error {
+class TransferRefused extends Error {
   override readonly name = "TransferRefused";
   readonly outcome = "refused" as const;
   readonly problem = "pod.transfer-refused";
@@ -68,23 +69,6 @@ export class TransferRefused extends Error {
     // These refusals precede publishing the archive/final Pod; staging is removed in finally.
     super(message);
   }
-}
-
-export async function exportPod(
-  request: { pod: string; archivePath: string },
-  options: TransferOptions = {},
-): Promise<PodExport> {
-  const prepared = await preparePodExport(request, options);
-  return writePodExport(
-    prepared,
-    archiveExportKind.in(
-      stateTree(dirname((options.machine ?? resolveDesktopHostConfig().stateTree()).state)).home({
-        root: dirname(prepared.result.archivePath),
-        tier: "user",
-      }),
-      basename(prepared.result.archivePath),
-    ),
-  );
 }
 
 /** Freeze the archive and its dependency versions at command admission. */
@@ -445,7 +429,7 @@ export async function installArchive(
     const store = options.captures!;
     for (const [path, bytes] of entries)
       if (CAPTURE_MEMBER.exec(path)?.[2] === "png") await store.adopt(bytes);
-    await activateImportedPackage({ ...admitted, directory }, podsRoot);
+    await activateImportedPackage(id, podsRoot);
     options.signal?.throwIfAborted();
     writeImportRecord(id, { archiveSha256, archive: basename(locator) }, options);
     return {
@@ -486,14 +470,7 @@ const importRecordSchema = z.object({
   archive: z.string().optional(),
   date: z.string().optional(),
 });
-export const readImportRecord = (id: string, owner: Pick<TransferOptions, "machine"> = {}) =>
-  readKvJson(
-    owner.machine ?? resolveDesktopHostConfig().stateTree(),
-    IMPORT_RECORDS_NS,
-    id,
-    importRecordSchema,
-  );
-export const writeImportRecord = (
+const writeImportRecord = (
   id: string,
   record: { archiveSha256: string; archive: string; date?: string },
   owner: Pick<TransferOptions, "machine"> = {},
@@ -507,7 +484,7 @@ export const writeImportRecord = (
   );
 
 /** The manifest id an archive claims; refuses an archive without a valid, unreserved one. */
-export function archiveId(entries: ReadonlyMap<string, Buffer>): string {
+function archiveId(entries: ReadonlyMap<string, Buffer>): string {
   const manifest = entries.get("pod.json");
   if (!manifest)
     throw new TransferRefused("Pod archive must contain pod.json at the archive root.");
@@ -525,49 +502,10 @@ export function archiveId(entries: ReadonlyMap<string, Buffer>): string {
   return parsed.data;
 }
 
-/** The archive a scratch Page becomes: a new `pod.json` plus `pages/<page>/`, byte for byte. */
-export function promotedArchive(
-  request: { page: string; id: string; name?: string | undefined },
-  members: readonly { path: string; bytes: Uint8Array }[],
-): Map<string, Buffer> {
-  const manifest = Buffer.from(
-    `${JSON.stringify({ schemaVersion: 2, id: request.id, name: request.name ?? request.page, version: "0.1.0", entrypoints: [] }, null, 2)}\n`,
-  );
-  const files = new Map<string, Buffer>([["pod.json", manifest]]);
-  for (const member of members)
-    files.set(`pages/${request.page}/${member.path}`, Buffer.from(member.bytes));
-  return files;
-}
-
-/**
- * The second half of a promote, run only after the Pod is installed: remove the scratch files the Pod
- * now holds, so one Page has one home. A file is removed only while its bytes still equal the installed
- * copy; one edited since the capture, and anything the Pod did not take, stays where it is.
- */
-export async function retireScratchPage(
-  source: string,
-  page: string,
-  installed: ReadonlyMap<string, Buffer>,
-): Promise<void> {
-  const prefix = `pages/${page}/`;
-  const folders = new Set([source]);
-  for (const [path, bytes] of installed) {
-    if (!path.startsWith(prefix)) continue;
-    const file = join(source, path.slice(prefix.length));
-    if (!(await readFile(file).catch(() => null))?.equals(bytes)) continue;
-    await rm(file);
-    for (let folder = dirname(file); folder.length > source.length; folder = dirname(folder))
-      folders.add(folder);
-  }
-  // Deepest first; a folder that still holds something refuses and is left.
-  for (const folder of [...folders].sort((a, b) => b.length - a.length))
-    await rmdir(folder).catch(() => {});
-}
-
 const DOS_DATE = (1 << 5) | 1; // 1980-01-01: archives hash the same for the same bytes.
 const UTF8_FLAG = 0x0800;
 
-export function writeZip(files: ReadonlyMap<string, Buffer>): Buffer {
+function writeZip(files: ReadonlyMap<string, Buffer>): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -616,7 +554,7 @@ export function writeZip(files: ReadonlyMap<string, Buffer>): Buffer {
  * Read a pod archive under the membership bounds: every entry must be an admissible package member
  * (no host state, traversal, links or case twins), inflate within its declared size and match its CRC.
  */
-export function readZip(archive: Buffer): Map<string, Buffer> {
+function readZip(archive: Buffer): Map<string, Buffer> {
   const refuse = (why: string) => new TransferRefused(`Pod archive refused: ${why}`);
   let end = -1;
   for (let at = archive.length - 22; at >= Math.max(0, archive.length - 22 - 0xffff); at--)

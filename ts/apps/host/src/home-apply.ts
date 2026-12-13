@@ -6,8 +6,10 @@
  * only turns the app's `(tier, home root, file)` into a logical address and runs the core's
  * effects; nothing it records names an OS path.
  */
-import { isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Caller } from "@pe/host-contracts/agent";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
 import {
   AuthorityDb,
   ContentStore,
@@ -23,11 +25,13 @@ import {
   type HomeWrite,
   type RequestIdentityValue,
   type Sha256,
-  type Writer,
 } from "@pe/host-core";
-import { homeWrite } from "@pe/host-core/homes";
-import { Cause, Context, Effect, Exit, Option } from "effect";
+import { homesServiceLayer, homeWrite } from "@pe/host-core/homes";
+import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
 import { homeIdOf } from "./home-file-kind.ts";
+import { desktopAuthorityDbLayer } from "./local/authority-db.ts";
+import { desktopBlobStoreLayer } from "./local/blob-store.ts";
+import { desktopContentStoreLayer } from "./local/content-store.ts";
 
 export { homeFileKind, homeIdOf } from "./home-file-kind.ts";
 
@@ -55,18 +59,21 @@ const fromContent = (error: ContentError) =>
  * The logical address of a file under a home root, checked against the home the `ContentStore`
  * resolves now: a root that moved since the caller read it writes nothing.
  */
-export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
+const resolveHomeAddress = (
+  { tier, root, path, pointer }: HomeFileAt,
+  content: ContentStore["Service"],
+  listedHomes?: ReadonlyArray<import("@pe/host-core").HomeRef>,
+) =>
   Effect.gen(function* () {
     const under = relative(root, path);
     if (!under || isAbsolute(under) || under.split(sep)[0] === "..")
       return yield* refused("home.invalid-path", 422, `${path} is not inside its home.`);
-    const content = yield* ContentStore;
     const homes =
       tier === "project"
         ? pointer
           ? Option.toArray(yield* content.locate(pointer).pipe(Effect.mapError(fromContent)))
           : []
-        : yield* content.homes.pipe(Effect.mapError(fromContent));
+        : (listedHomes ?? (yield* content.homes.pipe(Effect.mapError(fromContent))));
     const homeId = homeIdOf(tier, root);
     if (!homes.some((home) => home.tier === tier && home.homeId === homeId))
       return yield* refused(
@@ -76,6 +83,9 @@ export const addressOf = ({ tier, root, path, pointer }: HomeFileAt) =>
       );
     return { tier, homeId, relPath: under.split(sep).join("/") } satisfies ContentAddress;
   });
+
+export const addressOf = (file: HomeFileAt) =>
+  Effect.flatMap(ContentStore, (content) => resolveHomeAddress(file, content));
 
 export type HomesServices = HomesService | ContentStore | AuthorityDb | RunRegistry;
 
@@ -102,14 +112,20 @@ export async function runHomes<A>(
   throw Cause.squash(exit.cause);
 }
 
-/** One edit of a file found by OS path. `expectedSha256: null` means the file must not exist. */
-const editAt = (
-  file: HomeFileAt,
-  bytes: Uint8Array | string | null,
-  expectedSha256: string | null,
+/** One file write or deletion (`bytes: null`) in a `HomesService.apply` batch. */
+export interface HomeFileEdit {
+  readonly file: HomeFileAt;
+  readonly bytes: Uint8Array | string | null;
+  readonly expectedSha256: string | null;
+}
+
+const toHomeEdit = (
+  { file, bytes, expectedSha256 }: HomeFileEdit,
+  content: ContentStore["Service"],
+  listed?: ReadonlyArray<import("@pe/host-core").HomeRef>,
 ) =>
   Effect.map(
-    addressOf(file),
+    resolveHomeAddress(file, content, listed),
     (at): HomeEdit => ({
       at,
       bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes,
@@ -117,60 +133,93 @@ const editAt = (
     }),
   );
 
-/** Effect-native save through `HomesService.apply` using an already-minted `Writer`. */
-const applyHomeWithWriter = (
-  file: HomeFileAt,
-  bytes: Uint8Array | string,
-  expectedSha256: string | null,
-  by: Writer,
-): Effect.Effect<HomeWrite, Refused, HomesService | ContentStore> =>
-  Effect.gen(function* () {
-    const edit = yield* editAt(file, bytes, expectedSha256);
-    const [write] = yield* (yield* HomesService).apply([edit], by);
-    return write!;
-  });
-
-/** Effect-native file-first save through `HomesService.applyThen` using an already-minted `Writer`. */
-const applyHomeThenWithWriter = <A, R = never>(
-  file: HomeFileAt,
-  bytes: Uint8Array | string,
-  expectedSha256: string | null,
-  then: Effect.Effect<A, Refused, R>,
-  by: Writer,
-): Effect.Effect<
-  { readonly write: HomeWrite; readonly result: A },
-  Refused,
-  HomesService | ContentStore | R
-> =>
-  Effect.gen(function* () {
-    const edit = yield* editAt(file, bytes, expectedSha256);
-    const { writes, result } = yield* (yield* HomesService).applyThen([edit], then, by);
-    return { write: writes[0]!, result };
-  });
-
-/** Effect-native undo through `HomesService.undo` using an already-minted `Writer`. */
-const undoHomeWithWriter = (
-  seq: number,
-  by: Writer,
-): Effect.Effect<HomeWrite, Refused, HomesService> =>
-  Effect.flatMap(HomesService, (homes) => homes.undo(seq, by));
-
-/** Save one file through `HomesService.apply` under the caller's real `RequestIdentity`. */
-export const applyHome = (
+/** Save or delete (`bytes: null`) one file through `HomesService.apply` under the caller's real `RequestIdentity`. */
+export const applyHome = async (
   services: Context.Context<HomesServices>,
   file: HomeFileAt,
-  bytes: Uint8Array | string,
+  bytes: Uint8Array | string | null,
   expectedSha256: string | null,
   identity: RequestIdentityValue,
-): Promise<HomeOutcome<HomeWrite>> =>
+): Promise<HomeOutcome<HomeWrite>> => {
+  const res = await applyHomeEdits(services, [{ file, bytes, expectedSha256 }], identity);
+  return res.ok ? { ok: true, value: res.value[0]! } : res;
+};
+
+/**
+ * Apply file writes/deletions through `HomesService.apply` with real `home_write.seq` history and
+ * automatic rollback on failure. Pass `concurrency > 1` for independent creates so blob fsyncs coalesce.
+ */
+export const applyHomeEdits = (
+  services: Context.Context<HomesServices>,
+  edits: readonly HomeFileEdit[],
+  identity: RequestIdentityValue,
+  options?: { readonly concurrency?: number },
+): Promise<HomeOutcome<readonly HomeWrite[]>> =>
   runHomes(
     services,
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
-      return yield* applyHomeWithWriter(file, bytes, expectedSha256, by);
+      const content = yield* ContentStore;
+      const homes = yield* HomesService;
+      const listed = edits.some((e) => e.file.tier !== "project")
+        ? yield* content.homes.pipe(Effect.mapError(fromContent))
+        : undefined;
+      const resolved = yield* Effect.forEach(edits, (e) => toHomeEdit(e, content, listed));
+      if (!options?.concurrency || options.concurrency <= 1 || resolved.length <= 1)
+        return yield* homes.apply(resolved, by);
+      const settled = yield* Effect.forEach(
+        resolved,
+        (edit) => Effect.exit(homes.apply([edit], by)),
+        { concurrency: options.concurrency },
+      );
+      const landed = settled.flatMap((exit) => (Exit.isSuccess(exit) ? exit.value : []));
+      const failed = settled.find(Exit.isFailure);
+      if (failed) {
+        for (const write of [...landed].reverse())
+          yield* homes.undo(write.seq, by).pipe(Effect.ignore);
+        return yield* Effect.failCause(failed.cause);
+      }
+      return landed;
     }),
   );
+
+/** Reuse the booted host's `HomesServices` or build a scoped real one for standalone callers/tests. */
+export async function withHomesServices<A>(
+  provided: Context.Context<HomesServices> | undefined,
+  machine: StateRoot,
+  homeRoot: string,
+  fn: (services: Context.Context<HomesServices>) => Promise<A>,
+): Promise<A> {
+  if (provided) return fn(provided);
+  const base = Layer.mergeAll(
+    desktopAuthorityDbLayer(join(machine.state, "pe.db")),
+    desktopBlobStoreLayer(join(machine.state, "blobs")),
+    desktopContentStoreLayer({
+      resolveHomes: async () => [{ tier: "user", root: homeRoot, writable: true }],
+      stateRoot: () => stateTree(dirname(machine.state)),
+    }),
+    Layer.succeed(
+      RunRegistry,
+      RunRegistry.of({
+        open: () => Effect.void,
+        apply: () => Effect.void,
+        assertRunAdmission: () => Effect.void,
+      }),
+    ),
+  );
+  // effect-edge: island, phase 5
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* Layer.build(
+          Layer.mergeAll(base, homesServiceLayer.pipe(Layer.provide(base))),
+        );
+        return yield* Effect.promise(() => fn(ctx));
+      }),
+    ),
+  );
+}
 
 /** File first: save, then `then`; a failing `then` undoes the save and says what was restored. */
 export const applyHomeThen = <A>(
@@ -187,13 +236,13 @@ export const applyHomeThen = <A>(
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
-      return yield* applyHomeThenWithWriter(
-        file,
-        bytes,
-        expectedSha256,
+      const edit = yield* toHomeEdit({ file, bytes, expectedSha256 }, yield* ContentStore);
+      const { writes, result } = yield* (yield* HomesService).applyThen(
+        [edit],
         Effect.tryPromise({ try: then, catch: thenRefused }),
         by,
       );
+      return { write: writes[0]!, result };
     }),
   );
 
@@ -208,7 +257,7 @@ export const undoHome = (
     identity,
     Effect.gen(function* () {
       const by = yield* writerFromContext;
-      return yield* undoHomeWithWriter(seq, by);
+      return yield* (yield* HomesService).undo(seq, by);
     }),
   );
 

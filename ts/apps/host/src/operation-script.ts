@@ -4,24 +4,21 @@ import {
   scriptPodSourceBounds,
   type ScriptingExecute,
 } from "@pe/host-contracts/generated";
+import { isCompilerInput, isCompilerSource } from "@pe/host-contracts/script-inputs";
 import { Refused, RevitFleet, sha256Hex } from "@pe/host-core";
 import { Effect } from "effect";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
 import {
   capturePackage,
-  isCompilerInput,
-  isCompilerSource,
   isPackageMember,
   listPackages,
-  productPodsRoots,
-} from "./packages.ts";
-import {
   PackageDiscoveryExceeded,
-  requireIndexedPackageAvailable,
+  productPodsRoots,
+  projectPodIds,
   requireKnownPackageIdentity,
-} from "./pod-capture.ts";
+  requirePackageEnabled,
+} from "./pod-index.ts";
 import { podModelSchema, wrongPodModel } from "./pod-model.ts";
 
 const scriptRefused = (message: string, problem = "script.refused", status = 409) =>
@@ -243,7 +240,7 @@ export const scriptMemberFacts = (
   scriptRunInputs(files, sourcePath).map((file) => ({
     kind: "member" as const,
     probe: { pod, path: file.path },
-    expected: createHash("sha256").update(Buffer.from(file.bytesBase64, "base64")).digest("hex"),
+    expected: sha256Hex(Buffer.from(file.bytesBase64, "base64")),
   }));
 
 type FrozenScript = { sourceBundle: ScriptingExecute.Req.ScriptPodSourceBundle };
@@ -254,105 +251,89 @@ export async function freezeScript(
   input: Record<string, unknown>,
 ): Promise<FrozenScript | undefined> {
   if (input.sourcePath == null) return undefined;
-  if (input.sourceBundle != null) {
-    const sourceBundle = structuredClone(
-      input.sourceBundle,
-    ) as ScriptingExecute.Req.ScriptPodSourceBundle;
-    const manifest = sourceBundle.files?.find((file) => file.path === "pod.json");
-    if (manifest) {
-      let id: unknown;
-      try {
-        id = JSON.parse(
-          Buffer.from(manifest.bytesBase64, "base64")
-            .toString("utf8")
-            .replace(/^\uFEFF/, ""),
-        ).id;
-      } catch (error) {
-        console.warn("ts/apps/host/src/operation-script.ts: fallback after failure", error);
-        /* Native preparation owns malformed manifest refusal. */
-      }
-      if (typeof id === "string") {
-        try {
-          requireIndexedPackageAvailable(id);
-        } catch (error) {
-          throw error instanceof PackageDiscoveryExceeded
-            ? new Refused({ problem: error.code, message: error.message, status: 503 })
-            : error;
-        }
-        await requirePackageEnabled(id);
-      }
-    }
-    const bounds = scriptPodMemberBounds;
-    let sourceTotal = 0;
-    let sourceCount = 0;
-    const sourceDirectories = new Set<string>(["", "src"]);
-    if (!Array.isArray(sourceBundle.files) || sourceBundle.files.length > bounds.maxFileCount)
-      throw Error("Invalid Pod source bundle file count");
-    const paths = new Set<string>();
-    const directories = new Map<string, string>([["", ""]]);
-    let total = 0;
-    for (const file of sourceBundle.files) {
-      if (!file || typeof file.path !== "string" || !isPackageMember(file.path))
-        throw Error("Invalid captured Pod member");
-      const folded = file.path.toLowerCase();
-      if (paths.has(folded)) throw Error(`Duplicate Pod path: ${file.path}`);
-      paths.add(folded);
-      if (
-        typeof file.bytesBase64 !== "string" ||
-        file.bytesBase64.length > Math.ceil(bounds.maxFileBytes / 3) * 4
-      )
-        throw Error("Captured Pod file exceeds bounds");
-      const bytes = Buffer.from(file.bytesBase64, "base64");
-      if (bytes.toString("base64") !== file.bytesBase64)
-        throw Error("Captured Pod file is not canonical base64");
-      if (bytes.length > bounds.maxFileBytes || (total += bytes.length) > bounds.maxTotalBytes)
-        throw Error("Captured Pod exceeds byte bounds");
-      if (
-        isCompilerSource(file.path) &&
-        (++sourceCount > scriptPodSourceBounds.maxFileCount ||
-          bytes.length > scriptPodSourceBounds.maxFileBytes ||
-          (sourceTotal += bytes.length) > scriptPodSourceBounds.maxTotalBytes)
-      )
-        throw Error("Captured Pod source exceeds byte bounds or file count");
-      const parts = file.path.split("/");
-      for (let count = 1; count < parts.length; count++) {
-        const directory = parts.slice(0, count).join("/");
-        const previous = directories.get(directory.toLowerCase());
-        if (previous && previous !== directory) throw Error("Case-colliding Pod directory");
-        directories.set(directory.toLowerCase(), directory);
-        if (isCompilerSource(file.path)) sourceDirectories.add(directory);
-      }
-    }
-    if (
-      sourceDirectories.size > scriptPodSourceBounds.maxDirectoryCount ||
-      directories.size > bounds.maxDirectoryCount ||
-      [...directories.keys()].some((path) => paths.has(path))
-    )
-      throw Error("Invalid captured Pod directories");
-    return {
-      sourceBundle: { files: sourceBundle.files.filter((file) => isCompilerInput(file.path)) },
+  if (input.sourceBundle == null) {
+    if (input.workspaceKey != null && typeof input.workspaceKey !== "string")
+      throw Error("Invalid Pod workspace identity");
+    const workspace = (input.workspaceKey as string | undefined) || "default";
+    const toDiscovery = (error: unknown): never => {
+      throw error instanceof PackageDiscoveryExceeded
+        ? new Refused({ problem: error.code, message: error.message, status: 503 })
+        : error;
     };
+    const listing = await listPackages().catch(toDiscovery);
+    const pod = listing.packages.find((p) => p.folder === workspace);
+    if (!pod) throw Error(`No admitted Pod in workspace '${workspace}'.`);
+    return freezeScript({
+      ...input,
+      sourceBundle: (await capturePackage(pod).catch(toDiscovery)).sourceBundle,
+    });
   }
-  if (input.workspaceKey != null && typeof input.workspaceKey !== "string")
-    throw Error("Invalid Pod workspace identity");
-  const workspace = (input.workspaceKey as string | undefined) || "default";
-  // Discovery that outlasts its wait says so at every script door, typed and 503 as Pages answer
-  // it: the Pod was not looked for, so "no admitted Pod" would be a guess.
-  const listing = await listPackages().catch((error: unknown) => {
-    throw error instanceof PackageDiscoveryExceeded
-      ? new Refused({ problem: error.code, message: error.message, status: 503 })
-      : error;
-  });
-  const pod = listing.packages.find((pod) => pod.folder === workspace);
-  if (!pod) throw Error(`No admitted Pod in workspace '${workspace}'.`);
-  return freezeScript({
-    ...input,
-    sourceBundle: (
-      await capturePackage(pod).catch((error: unknown) => {
-        throw error instanceof PackageDiscoveryExceeded
-          ? new Refused({ problem: error.code, message: error.message, status: 503 })
-          : error;
-      })
-    ).sourceBundle,
-  });
+  const sourceBundle = structuredClone(
+    input.sourceBundle,
+  ) as ScriptingExecute.Req.ScriptPodSourceBundle;
+  const manifest = sourceBundle.files?.find((file) => file.path === "pod.json");
+  if (manifest) {
+    let id: unknown;
+    try {
+      id = JSON.parse(
+        Buffer.from(manifest.bytesBase64, "base64")
+          .toString("utf8")
+          .replace(/^\uFEFF/, ""),
+      ).id;
+    } catch {
+      /* Native preparation owns malformed manifest refusal. */
+    }
+    if (typeof id === "string") await requirePackageEnabled(id);
+  }
+  const B = scriptPodMemberBounds,
+    S = scriptPodSourceBounds;
+  if (!Array.isArray(sourceBundle.files) || sourceBundle.files.length > B.maxFileCount)
+    throw Error("Invalid Pod source bundle file count");
+  const paths = new Set<string>(),
+    dirs = new Map<string, string>([["", ""]]),
+    srcDirs = new Set<string>(["", "src"]);
+  let total = 0,
+    srcTotal = 0,
+    srcCount = 0;
+  for (const file of sourceBundle.files) {
+    if (!file || typeof file.path !== "string" || !isPackageMember(file.path))
+      throw Error("Invalid captured Pod member");
+    const folded = file.path.toLowerCase();
+    if (paths.has(folded)) throw Error(`Duplicate Pod path: ${file.path}`);
+    paths.add(folded);
+    if (
+      typeof file.bytesBase64 !== "string" ||
+      file.bytesBase64.length > Math.ceil(B.maxFileBytes / 3) * 4
+    )
+      throw Error("Captured Pod file exceeds bounds");
+    const bytes = Buffer.from(file.bytesBase64, "base64");
+    if (bytes.toString("base64") !== file.bytesBase64)
+      throw Error("Captured Pod file is not canonical base64");
+    if (bytes.length > B.maxFileBytes || (total += bytes.length) > B.maxTotalBytes)
+      throw Error("Captured Pod exceeds byte bounds");
+    if (
+      isCompilerSource(file.path) &&
+      (++srcCount > S.maxFileCount ||
+        bytes.length > S.maxFileBytes ||
+        (srcTotal += bytes.length) > S.maxTotalBytes)
+    )
+      throw Error("Captured Pod source exceeds byte bounds or file count");
+    const parts = file.path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join("/");
+      const prev = dirs.get(dir.toLowerCase());
+      if (prev && prev !== dir) throw Error("Case-colliding Pod directory");
+      dirs.set(dir.toLowerCase(), dir);
+      if (isCompilerSource(file.path)) srcDirs.add(dir);
+    }
+  }
+  if (
+    srcDirs.size > S.maxDirectoryCount ||
+    dirs.size > B.maxDirectoryCount ||
+    [...dirs.keys()].some((p) => paths.has(p))
+  )
+    throw Error("Invalid captured Pod directories");
+  return {
+    sourceBundle: { files: sourceBundle.files.filter((file) => isCompilerInput(file.path)) },
+  };
 }

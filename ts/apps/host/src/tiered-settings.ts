@@ -18,7 +18,7 @@ import { fileHomes } from "./file-homes.ts";
 import { throughPodUndoDoor } from "./settings.ts";
 import { type Context, Effect } from "effect";
 import { NodeServices } from "@effect/platform-node";
-import { reconcilePackageChanges } from "./package-lifecycle.ts";
+import { reconcilePackageChanges } from "./pod-index.ts";
 import { settingOwners } from "@pe/product-catalog/contracts";
 /**
  * Tiered settings (ADR 0037 rule 8; homes MAP slice 6b): `Settings/<owner>.json` in the user home,

@@ -27,23 +27,21 @@ import type {
 } from "@pe/host-contracts/generated";
 import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
 import {
+  activePackages,
   isPackageMember,
   listPackages,
+  PackageDiscoveryExceeded,
   podHome,
   productPodsRoots,
+  projectPodIds,
   projectPodsRoot,
   readPackage,
-  resolvePackageIdentity,
-} from "./packages.ts";
-import {
-  requirePackageEnabled,
-  activePackages,
-  projectPodIds,
   reconcilePackageChanges,
-} from "./package-lifecycle.ts";
+  requirePackageEnabled,
+  resolvePackageIdentity,
+} from "./pod-index.ts";
 import { shippedPodsSettled } from "./installed-pods.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import {
