@@ -1,0 +1,100 @@
+/* Supplemental layout utilities for `/proto-family-neon`.
+ * Uses `@pe/ui/ground.css` tokens exclusively for all product surfaces.
+ * The fixed bottom-center `.proto-switcher` is intentionally foreign per `.agents/skills/protoui/SKILL.md`. */
+
+.proto-family-stage {
+  position: fixed;
+  inset: var(--rail-h, 40px) 0 0 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--recess);
+  color: var(--ink);
+}
+
+.proto-family-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background-color: var(--recess);
+  color: var(--ink);
+}
+
+.proto-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px var(--spacing-gutter);
+  border-bottom: 1px solid var(--line);
+  background-color: var(--artifact);
+}
+
+.proto-meter-bar {
+  position: relative;
+  height: 6px;
+  width: 64px;
+  background-color: var(--recess);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.proto-meter-fill {
+  height: 100%;
+  background-color: var(--ink-2);
+}
+
+.proto-meter-fill[data-complete="true"] {
+  background-color: var(--done);
+}
+
+/* Deliberately foreign bottom-center protoui variant switcher pill */
+.proto-switcher {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 9000;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background-color: #14171f;
+  color: #f4f6fb;
+  border: 1px solid #3c465e;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  user-select: none;
+}
+
+.proto-switcher button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.proto-switcher button:hover {
+  background-color: #242b3b;
+  color: #ffffff;
+}
+
+.proto-switcher button[aria-current="true"] {
+  background-color: #2e3b56;
+  border-color: #647aa8;
+  color: #ffffff;
+  font-weight: 600;
+}
