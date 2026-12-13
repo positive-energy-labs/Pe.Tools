@@ -12,7 +12,7 @@ import type {
   ShellFrame,
   ShellRuns,
   shellWorkSchema,
-} from "../../../packages/host-contracts/src/agent/shell-state.ts";
+} from "@pe/host-contracts/agent";
 
 export type ShellRoster = Readonly<{
   documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];

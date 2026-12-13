@@ -6,7 +6,7 @@ import {
   type SheetSlot,
   type StateCellData,
 } from "@pe/host-contracts/agent/slots";
-import { subjectRefCodeSchema } from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
+import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { useMention } from "@pe/web-kernel/attention";
 import {
   Grid,

@@ -5,16 +5,18 @@ import {
   FAMILY_PATCH_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
-  podMemberCode,
-  podMemberOfCode,
   type PodMember,
   type RoutePage,
   type podsRouteState,
+} from "@pe/host-contracts/agent";
+import {
+  podMemberCode,
+  podMemberOfCode,
+  type Closer,
   type podsRosterValue,
   type podsValue,
-} from "@pe/host-contracts/agent";
+} from "./contract.ts";
 import { handle } from "@pe/host-contracts/agent/handle";
-import type { Closer } from "@pe/host-contracts/agent/slots";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Cell, Empty } from "@pe/ui/write";
 import { podDiagnostic } from "#/route/readable-refusal";

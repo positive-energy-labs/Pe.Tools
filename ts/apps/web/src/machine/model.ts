@@ -1,5 +1,4 @@
 import { routeAddress } from "@pe/host-contracts/agent";
-import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 /**
  * The Machine reading, said in words: the version chip, the status line, and each group's
  * critical state. Runtime ownership comes from the host's enforced connections; stale readings
@@ -16,6 +15,9 @@ import {
 } from "@pe/host-contracts/agent";
 
 import { unsavedOf } from "./session";
+
+/** Settings groups in presentation order; address generation must not own this vocabulary. */
+export const SETTINGS_SECTIONS = ["revit", "update", "host", "notices", "appearance"] as const;
 
 export type GroupKey = (typeof SETTINGS_SECTIONS)[number];
 /** The one address of every Settings group; `session` focuses a Revit row. */

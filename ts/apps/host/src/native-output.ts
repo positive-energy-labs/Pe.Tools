@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { Refused, RevitRead, RequestIdentity } from "@pe/host-core";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
+  callPolicies,
   captureReceiptSchema,
   documentKeySchema,
   nativeOutputSchema,
@@ -10,7 +11,6 @@ import {
   type Caller,
 } from "@pe/host-contracts/agent";
 import { type PictureCaptures, PictureStoreFull } from "./captures-route.ts";
-import { callPolicies } from "../../../packages/host-contracts/src/agent/call-policy.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 /** One operation-owned asset projection, before public response delivery. */

@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { z } from "zod";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { createFixtureHost } from "../../../packages/host-contracts/src/fixture-host.ts";
+import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const fixtureSeed = z.object({
@@ -13,10 +13,68 @@ const fixtureSeed = z.object({
   responses: z.record(z.string(), z.unknown()),
 });
 
+/** A catalog example is data, never an alternate implementation of an operation. */
+function fixtureCall(examples: Record<string, unknown>) {
+  const catalog = new Map<string, (typeof hostOpCatalog)[number]>(
+    hostOpCatalog.map((op) => [op.key, op]),
+  );
+  const values = new Map(
+    Object.entries(examples).map(([key, example]) => {
+      const entry = catalog.get(key);
+      if (!entry) throw Error(`Fixture example is not in the catalog: ${key}`);
+      if (entry.effect === "ModelWrite")
+        throw Error(`Fixture cannot execute a model write: ${key}`);
+      const schema = entry.responseSchemaJson
+        ? generatedJsonSchema(JSON.parse(entry.responseSchemaJson))
+        : null;
+      const value =
+        typeof example === "function" ||
+        (example && typeof example === "object" && "fixtureSelect" in example)
+          ? example
+          : schema
+            ? schema.parse(example)
+            : example;
+      return [key, { schema, value }] as const;
+    }),
+  );
+  const read = (key: string, page?: unknown, work?: unknown) => {
+    const entry = values.get(key);
+    if (!entry) throw Error(`Fixture has no response example: ${key}`);
+    const { schema } = entry;
+    let { value } = entry;
+    if (typeof value === "function") value = value(page, work);
+    else if (value && typeof value === "object" && "fixtureSelect" in value) {
+      const {
+        fields,
+        values: choices,
+        fallback,
+      } = value.fixtureSelect as {
+        fields: string[];
+        values: Record<string, unknown>;
+        fallback: unknown;
+      };
+      value =
+        choices[JSON.stringify(fields.map((field) => (page as Record<string, unknown>)[field]))] ??
+        fallback;
+    }
+    return schema ? schema.parse(value) : value;
+  };
+  return async (request: Request): Promise<Response> => {
+    if (new URL(request.url).pathname !== "/call" || request.method !== "POST")
+      return json({ error: "Fixture serves catalog reads through POST /call only" }, 404);
+    try {
+      const { key } = (await request.json()) as { key: string };
+      return json(read(key));
+    } catch (error) {
+      return json({ error: String(error) }, 409);
+    }
+  };
+}
+
 /** Supplied catalog responses only. No disk, SDK, native writes, or simulated model engine. */
 export async function createDemoOwner(_parent: string, raw: unknown) {
   const seed = fixtureSeed.parse(raw);
-  const host = createFixtureHost(hostOpCatalog, seed.responses);
+  const call = fixtureCall(seed.responses);
   const id = `fixture-${randomUUID()}`;
   const description = { id, base: `/demo/instances/${id}`, route: seed.route, simulated: true };
   let retired = false;
@@ -25,7 +83,7 @@ export async function createDemoOwner(_parent: string, raw: unknown) {
     async fetch(request: Request) {
       if (retired) return json({ error: "Fixture instance retired" }, 410);
       if (new URL(request.url).pathname === "/description") return json(description);
-      return host.fetch(request);
+      return call(request);
     },
     async dispose() {
       retired = true;

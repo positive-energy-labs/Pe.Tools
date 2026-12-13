@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gestures, type BrowserPage, type BrowserSession } from "@pe/browser";
 import { Schema } from "effect";
-import { bridgeSessionsListSchema } from "../../packages/host-contracts/src/operation-types.ts";
+import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
 import { wait } from "./owned-runtime.ts";
 
 export interface ReadResponseRecord {

@@ -30,6 +30,7 @@
   },
   "devDependencies": {
     "@pe/browser": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
     "@types/node": "catalog:",
     "effect": "catalog:",
     "jiti": "^2.7.0",

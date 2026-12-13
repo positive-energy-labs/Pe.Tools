@@ -2,8 +2,8 @@ import { mkdtempSync as makeTempSync, mkdirSync, rmSync } from "node:fs";
 import { mkdtemp as makeTemp, mkdir } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { afterAll } from "vite-plus/test";
-import { stateTree } from "../../packages/host-contracts/src/node/service-identity.ts";
-import type { StateDirectory } from "../../packages/host-contracts/src/storage-types.ts";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { closeAllSharedPeDbs } from "../../packages/host-internal/src/sqlite/pe-db.ts";
 
 const temporaryRoots = new Set<string>();

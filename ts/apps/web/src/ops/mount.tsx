@@ -2,7 +2,6 @@ import {
   actionReceiptSchema,
   actionStatusSchema,
   type ExecutionTarget,
-  type opsData,
 } from "@pe/host-contracts/agent";
 import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useMemo, useState } from "react";
@@ -23,7 +22,7 @@ import { outputRenderers } from "./renderers";
 /** The original receipt's controls: each takes the receipt in view and runs on the host. */
 const receiptControls = ["action.read", "action.cancel"] as const;
 const HOST: ExecutionTarget = { kind: "host" };
-type Workspace = z.infer<typeof opsData>;
+type Workspace = z.infer<typeof contracts.opsData>;
 
 /**
  * /ops as a plain file route (ADR 0067, Contract 3). The operation is the subject (`?op=`), the

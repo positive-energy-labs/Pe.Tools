@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { assertProductDoor } from "@pe/host-contracts/agent/pe-api";
+import { assertProductDoor } from "../src/assembly-checks.ts";
 
 export const productAssemblyPaths = {
   actions: "ts/packages/product-catalog/src/product-actions.generated.ts",
@@ -83,11 +83,11 @@ export function renderProductAssembly(checkout: string) {
       ),
       [productAssemblyPaths.actions]: source(
         'import { builtinCommands, builtinTools, targetForCommand, withHostActions, type CommandDocument } from "@pe/host-contracts/agent/semantic-actions";',
-        'import { assertProductCatalogKeys, assertProductDoor } from "@pe/host-contracts/agent/pe-api";',
+        'import { assertProductCatalogKeys } from "@pe/host-contracts/agent/pe-api";',
         'import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";',
         'import type { Tool } from "@pe/host-contracts/agent";',
         'import type { ProductDeclaration } from "@pe/host-contracts/agent/product";',
-        'import { assertUniqueProductKeys } from "./assembly-checks.ts";',
+        'import { assertProductDoor, assertUniqueProductKeys } from "./assembly-checks.ts";',
         'import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";',
         ...contractImports,
         ...declared.map(

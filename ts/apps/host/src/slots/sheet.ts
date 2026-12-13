@@ -3,10 +3,7 @@ import { z } from "zod";
 import { documentKeySchema, nativeProcessSchema } from "@pe/host-contracts/agent";
 import { commands } from "@pe/product-catalog/actions";
 import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
-import {
-  subjectOf,
-  type SubjectRefCode,
-} from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
+import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import type {
   RevitApplyParameterValues,
   RevitDetailParameterValues,

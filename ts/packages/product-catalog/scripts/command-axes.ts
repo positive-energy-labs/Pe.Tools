@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { tsOnlyOperationCatalog } from "../src/product-operations.generated.ts";
 import { hostActions } from "../src/product-actions.generated.ts";
@@ -120,7 +121,10 @@ export function commandTableSource(table = generateCommandTable()): string {
   );
 }
 const destination = fileURLToPath(
-  new URL("../../host-contracts/src/agent/generated/command-axes.generated.ts", import.meta.url),
+  new URL(
+    "./generated/command-axes.generated.ts",
+    pathToFileURL(createRequire(import.meta.url).resolve("@pe/host-contracts/agent/command-axes")),
+  ),
 );
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const source = commandTableSource();

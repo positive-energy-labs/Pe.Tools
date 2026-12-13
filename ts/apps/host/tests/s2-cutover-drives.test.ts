@@ -1,3 +1,4 @@
+import { hostEventSchema } from "../src/host-facts.ts";
 import { readFeedUntil } from "./feed-test.ts";
 /**
  * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
@@ -35,7 +36,6 @@ import {
   bindWork,
   documentKeySchema,
   feedDep,
-  hostEventSchema,
   persistedReceiptSchema,
   type Caller,
   type DocumentKey,

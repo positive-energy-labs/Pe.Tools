@@ -8,8 +8,8 @@ import {
   type RoutePage,
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
-  type podsValue,
 } from "@pe/host-contracts/agent";
+import type { podsValue } from "./contract.ts";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { Button, Chip, Input, OutcomeLine } from "@pe/ui/write";
 import { workCellAt, type WorkDoor } from "#/work/cell-handle";

@@ -3,11 +3,24 @@ import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import {
   acceptProjectHomeAsync,
-  portableProjectPath,
   projectHomeRefusalText,
   sharedDriveRootOf,
 } from "@pe/host-contracts/node/product-paths";
 import { contentFirmHome, contentRootsReady } from "./content-roots.ts";
+
+import { stableProjectSegment } from "@pe/host-contracts/homes";
+import { productPath } from "@pe/host-contracts/node/windows-path";
+/** A strict descendant expressed as a portable model pointer. */
+function portableProjectPath(root: string, project: string): string | null {
+  const path = productPath(root);
+  if (path !== productPath(project)) return null;
+  const { isAbsolute, relative, sep } = path;
+  const away = relative(root, project);
+  if (isAbsolute(away) || away === ".." || away.startsWith(`..${sep}`)) return null;
+  const segments = away.split(sep);
+  if (segments.some((segment) => !stableProjectSegment(segment))) return null;
+  return segments.join("/");
+}
 
 export const projectHomeOperation = "project.home.set";
 
