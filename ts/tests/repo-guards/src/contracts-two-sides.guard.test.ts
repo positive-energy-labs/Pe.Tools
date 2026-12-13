@@ -5,22 +5,23 @@ import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
 const root = resolve(import.meta.dirname, "../../..");
+const checkout = resolve(root, "..");
 const contracts = "packages/host-contracts/src/";
 const scriptFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const testOrTool =
   /(?:^|\/)(?:tests?|scripts|fixtures|journeys|__tests__|__fixtures__)(?:\/|$)|\.(?:test|spec|typecheck|fixture)\.[^/]+$/;
 
-function workspaceFiles() {
+function trackedAndUnignoredScripts(cwd: string) {
   const paths = execFileSync(
     "git",
     ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     {
-      cwd: root,
+      cwd,
       encoding: "utf8",
     },
   ).split("\0");
   return [...new Set(paths)].filter(
-    (file) => scriptFile.test(file) && existsSync(resolve(root, file)),
+    (file) => scriptFile.test(file) && existsSync(resolve(cwd, file)),
   );
 }
 
@@ -57,12 +58,13 @@ function moduleName(node: ts.Node) {
 
 test("all workspace imports enter host-contracts through package exports", () => {
   const violations: string[] = [];
-  for (const file of workspaceFiles()) {
+  const contractSource = `ts/${contracts}`;
+  for (const file of trackedAndUnignoredScripts(checkout)) {
     // Relative imports within the same package, including its generators, remain local.
-    if (file.startsWith("packages/host-contracts/")) continue;
+    if (file.startsWith("ts/packages/host-contracts/")) continue;
     const source = ts.createSourceFile(
       file,
-      readFileSync(resolve(root, file), "utf8"),
+      readFileSync(resolve(checkout, file), "utf8"),
       ts.ScriptTarget.Latest,
     );
     function inspect(node: ts.Node) {
@@ -71,7 +73,7 @@ test("all workspace imports enter host-contracts through package exports", () =>
         const path = posix
           .join(posix.dirname(file), node.text.replaceAll("\\", "/"))
           .split(/[?#]/, 1)[0]!;
-        if (path === contracts.slice(0, -1) || path.startsWith(contracts)) {
+        if (path === contractSource.slice(0, -1) || path.startsWith(contractSource)) {
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
           violations.push(`${file}:${line} use a package export instead of ${node.text}`);
         }
@@ -84,7 +86,9 @@ test("all workspace imports enter host-contracts through package exports", () =>
 });
 
 test("host-contracts definitions serve at least two production sides", () => {
-  const sources = workspaceFiles().filter((file) => file.startsWith(contracts) || sideOf(file));
+  const sources = trackedAndUnignoredScripts(root).filter(
+    (file) => file.startsWith(contracts) || sideOf(file),
+  );
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ESNext,
     module: ts.ModuleKind.ESNext,
@@ -111,14 +115,18 @@ test("host-contracts definitions serve at least two production sides", () => {
     host,
   );
   const checker = program.getTypeChecker();
-  const sides = new Map<string, Set<string>>();
-  const imports = new Map<string, Set<string>>();
-  const definitions = new Set<string>();
+  const modules = new Map<string, Set<ts.Symbol>>();
+  const declarations = new Map<ts.Symbol, Set<ts.Declaration>>();
+  const sides = new Map<ts.Symbol, Set<string>>();
+  const dependencies = new Map<ts.Symbol, Set<ts.Symbol>>();
 
-  const resolveAlias = (symbol: ts.Symbol | undefined) =>
-    symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  function canonical(symbol: ts.Symbol | undefined) {
+    if (!symbol) return;
+    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return checker.getExportSymbolOfSymbol(target);
+  }
 
-  function add(map: Map<string, Set<string>>, key: string, value: string) {
+  function add<K, V>(map: Map<K, Set<V>>, key: K, value: V) {
     const entries = map.get(key);
     if (!entries) {
       map.set(key, new Set([value]));
@@ -129,119 +137,133 @@ test("host-contracts definitions serve at least two production sides", () => {
     return true;
   }
 
+  function namespaceAt(node: ts.Node) {
+    // A named namespace import has a module alias. An awaited import bound to a local,
+    // a destructuring pattern, or a .then parameter carries the module in its type.
+    const direct = canonical(checker.getSymbolAtLocation(node));
+    if (direct?.declarations?.some(ts.isSourceFile)) return direct;
+    const inferred = checker.getTypeAtLocation(node).getSymbol();
+    if (inferred?.declarations?.some(ts.isSourceFile)) return inferred;
+  }
+
+  function namespaceMember(node: ts.Node, name: string | undefined) {
+    const namespace = name === undefined ? undefined : namespaceAt(node);
+    return (
+      namespace && checker.getExportsOfModule(namespace).find((symbol) => symbol.name === name)
+    );
+  }
+
+  function reference(node: ts.Node) {
+    if (ts.isImportTypeNode(node) && node.qualifier)
+      return checker.getSymbolAtLocation(node.qualifier);
+    if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node))
+      return checker.getSymbolAtLocation(
+        ts.isPropertyAccessExpression(node) ? node.name : node.right,
+      );
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+      return namespaceMember(node.expression, node.argumentExpression.text);
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken)
+      return namespaceMember(node.parent, moduleName(node.propertyName ?? node.name));
+  }
+
   for (const file of sources) {
+    if (!file.startsWith(contracts)) continue;
     const source = program.getSourceFile(resolve(root, file))!;
-    const internal = file.startsWith(contracts);
-    const side = sideOf(file);
-    if (internal && testOrTool.test(file) && !contractExempt(file)) {
-      // A test under contract source still needs to live with the tests, never count as a caller.
-      definitions.add(file);
-      continue;
+    const module = checker.getSymbolAtLocation(source);
+    const production = !testOrTool.test(file);
+    // The local scope includes private declarations. Module exports add anonymous default
+    // declarations. In both cases an alias belongs to the file where its target is defined.
+    const candidates = [
+      ...checker.getSymbolsInScope(
+        source,
+        ts.SymbolFlags.Value | ts.SymbolFlags.Type | ts.SymbolFlags.Namespace,
+      ),
+      ...(module ? checker.getExportsOfModule(module) : []),
+    ];
+    const definitions = new Set<ts.Symbol>();
+    for (const candidate of candidates) {
+      const symbol = canonical(candidate);
+      if (!symbol) continue;
+      // Module augmentations in consumers can share the same TypeScript symbol. Only contract
+      // declarations may give it outgoing edges in this graph.
+      for (const declaration of symbol.declarations ?? []) {
+        if (ts.isSourceFile(declaration) || declaration.getSourceFile() !== source) continue;
+        definitions.add(symbol);
+        if (production) add(declarations, symbol, declaration);
+      }
     }
-    // A pure barrel introduces no definitions. Alias resolution credits each downstream
-    // import to its declaration, through any number of named and star re-exports.
+    // A module with only re-exports has no definitions of its own.
     if (
-      internal &&
-      !contractExempt(file) &&
+      definitions.size ||
       source.statements.some(
         (node) => !ts.isExportDeclaration(node) && !ts.isImportDeclaration(node),
       )
-    ) {
-      definitions.add(file);
-    }
+    )
+      modules.set(file, definitions);
+  }
 
-    function credit(symbol: ts.Symbol | undefined, sideEffect = false) {
-      for (const decl of resolveAlias(symbol)?.declarations ?? []) {
-        if (ts.isSourceFile(decl) && !sideEffect) continue;
-        const owner = relativePath(decl.getSourceFile().fileName);
-        if (!owner.startsWith(contracts) || owner === file) continue;
-        if (internal) add(imports, file, owner);
-        else if (side) add(sides, owner, side);
+  for (const [symbol, nodes] of declarations) {
+    function inspect(node: ts.Node) {
+      const target = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : reference(node);
+      const dependency = canonical(target);
+      if (dependency && dependency !== symbol && declarations.has(dependency))
+        add(dependencies, symbol, dependency);
+      ts.forEachChild(node, inspect);
+    }
+    for (const declaration of nodes) {
+      inspect(declaration);
+      if (!ts.isBindingElement(declaration)) continue;
+      // A destructured member also relies on the variable's initializer and type. Walk those
+      // without crediting its siblings' defaults or namespace members.
+      let binding: ts.Node = declaration.parent.parent;
+      while (ts.isBindingElement(binding)) binding = binding.parent.parent;
+      if (ts.isVariableDeclaration(binding)) {
+        if (binding.type) inspect(binding.type);
+        if (binding.initializer) inspect(binding.initializer);
       }
     }
+  }
 
-    function creditBinding(module: ts.Symbol | undefined, binding: ts.BindingName | undefined) {
-      if (!module || !binding || !ts.isObjectBindingPattern(binding)) return;
-      const exports = checker.getExportsOfModule(module);
-      for (const item of binding.elements) {
-        const name = moduleName(item.propertyName ?? item.name);
-        credit(exports.find((symbol) => symbol.name === name));
-      }
-    }
-
+  for (const file of sources) {
+    const side = sideOf(file);
+    if (!side || file.startsWith(contracts)) continue;
+    const source = program.getSourceFile(resolve(root, file))!;
+    const credit = (target: ts.Symbol | undefined) => {
+      const symbol = canonical(target);
+      if (symbol && declarations.has(symbol)) add(sides, symbol, side);
+    };
     function inspect(node: ts.Node) {
       if (ts.isImportDeclaration(node)) {
         const clause = node.importClause;
-        if (!clause) credit(checker.getSymbolAtLocation(node.moduleSpecifier), true);
         if (clause?.name) credit(checker.getSymbolAtLocation(clause.name));
         const bindings = clause?.namedBindings;
         if (bindings && ts.isNamedImports(bindings))
           for (const { name } of bindings.elements) credit(checker.getSymbolAtLocation(name));
       }
-      if (ts.isImportTypeNode(node) && node.qualifier)
-        credit(checker.getSymbolAtLocation(node.qualifier));
-      if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node)) {
-        const receiver = ts.isPropertyAccessExpression(node) ? node.expression : node.left;
-        const member = ts.isPropertyAccessExpression(node) ? node.name : node.right;
-        if (
-          resolveAlias(checker.getSymbolAtLocation(receiver))?.declarations?.some(ts.isSourceFile)
-        )
-          credit(checker.getSymbolAtLocation(member));
-      }
-      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-        const module = resolveAlias(checker.getSymbolAtLocation(node.expression));
-        const key = node.argumentExpression.text;
-        if (module?.declarations?.some(ts.isSourceFile))
-          credit(checker.getExportsOfModule(module).find(({ name }) => name === key));
-      }
-      if (
-        ts.isVariableDeclaration(node) &&
-        node.initializer &&
-        ts.isObjectBindingPattern(node.name)
-      ) {
-        const expression = ts.isAwaitExpression(node.initializer)
-          ? node.initializer.expression
-          : node.initializer;
-        const module =
-          ts.isCallExpression(expression) &&
-          expression.expression.kind === ts.SyntaxKind.ImportKeyword
-            ? checker.getSymbolAtLocation(expression.arguments[0]!)
-            : resolveAlias(checker.getSymbolAtLocation(expression));
-        if (module?.declarations?.some(ts.isSourceFile)) creditBinding(module, node.name);
-      }
-      if (
-        ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.name.text === "then" &&
-        ts.isCallExpression(node.expression.expression) &&
-        node.expression.expression.expression.kind === ts.SyntaxKind.ImportKeyword
-      ) {
-        const callback = node.arguments[0];
-        if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)))
-          creditBinding(
-            checker.getSymbolAtLocation(node.expression.expression.arguments[0]!),
-            callback.parameters[0]?.name,
-          );
-      }
+      credit(reference(node));
       ts.forEachChild(node, inspect);
     }
-    if (!testOrTool.test(file)) inspect(source);
+    inspect(source);
   }
 
-  // Local dependencies inherit every side of their consumers. Iterate to a fixed point
-  // because declarations can share helpers several edges away, including through cycles.
+  // Propagate from each consumed symbol through its own declaration dependencies. A side that
+  // uses another export from the same file never confers its ownership on unrelated helpers.
   let changed = true;
   while (changed) {
     changed = false;
-    for (const [file, dependencies] of imports)
-      for (const side of sides.get(file) ?? [])
-        for (const dependency of dependencies) changed = add(sides, dependency, side) || changed;
+    for (const [symbol, targets] of dependencies)
+      for (const side of sides.get(symbol) ?? [])
+        for (const target of targets) changed = add(sides, target, side) || changed;
   }
 
-  expect(
-    [...definitions].sort().flatMap((file) => {
-      const callers = [...(sides.get(file) ?? [])].sort();
+  const violations = [...modules]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([file, definitions]) => {
+      if (contractExempt(file)) return [];
+      const callers = [
+        ...new Set([...definitions].flatMap((symbol) => [...(sides.get(symbol) ?? [])])),
+      ].sort();
       return callers.length < 2 ? [`${file}: ${callers.join(", ") || "no production side"}`] : [];
-    }),
-  ).toEqual([]);
-}, 30_000);
+    });
+  expect(violations).toEqual([]);
+}, 60_000);
