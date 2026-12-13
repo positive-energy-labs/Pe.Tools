@@ -367,7 +367,7 @@ function parseEntrypoints(
   return out;
 }
 
-export async function readPackageDirectory(
+async function readPackageDirectory(
   directory: string,
   folder: string,
   signal?: AbortSignal,
