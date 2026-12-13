@@ -145,6 +145,7 @@ const PE_HTTP_PREFIXES = [
   "/families",
   "/family",
   "/schedules",
+  "/proto",
   "/demo/instances",
   "/design-system",
 ] as const;
