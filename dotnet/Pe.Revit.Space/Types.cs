@@ -73,11 +73,48 @@ public struct Tri {
 ///     catalog process cannot load RevitAPI. Aabb is a response type, so it keeps Revit types out of its own members.
 /// </summary>
 internal static class AabbRevit {
+    internal static Aabb Union(this Aabb a, Aabb b) => new(
+        Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),
+        Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
+
+    internal static Aabb ToHostAabb(this BoundingBoxXYZ bounds, Transform? sourceToHost = null) {
+        using var local = bounds.Transform;
+        using var combined = sourceToHost?.Multiply(local);
+        return bounds.InFrame(combined ?? local);
+    }
+
+    // Keep native precision for region admission. Read the frame once instead of creating eight native points.
+    internal static Aabb InFrame(this BoundingBoxXYZ bounds, Transform frame) {
+        var min = bounds.Min;
+        var max = bounds.Max;
+        double x0 = min.X, y0 = min.Y, z0 = min.Z, x1 = max.X, y1 = max.Y, z1 = max.Z;
+        if (frame.IsIdentity) return new Aabb(x0, y0, z0, x1, y1, z1);
+        var o = frame.Origin;
+        var x = frame.BasisX;
+        var y = frame.BasisY;
+        var z = frame.BasisZ;
+        var (minX, maxX) = Extents(o.X, x.X, y.X, z.X);
+        var (minY, maxY) = Extents(o.Y, x.Y, y.Y, z.Y);
+        var (minZ, maxZ) = Extents(o.Z, x.Z, y.Z, z.Z);
+        return new Aabb(minX, minY, minZ, maxX, maxY, maxZ);
+
+        // Each output coordinate reaches its extrema at the corners selected by the basis signs.
+        (double, double) Extents(double origin, double a, double b, double c) => (
+            origin + a * (a < 0 ? x1 : x0) + b * (b < 0 ? y1 : y0) + c * (c < 0 ? z1 : z0),
+            origin + a * (a < 0 ? x0 : x1) + b * (b < 0 ? y0 : y1) + c * (c < 0 ? z0 : z1));
+    }
+
+    // Compare the native envelope at the same precision as the tessellated vertices.
+    internal static Aabb AtMeshPrecision(this Aabb box) => new((float)box.MinX, (float)box.MinY, (float)box.MinZ,
+        (float)box.MaxX, (float)box.MaxY, (float)box.MaxZ);
+
     internal static double CoverageBy(this Aabb box, Aabb drawn) {
-        var spans = new[] { box.MaxX - box.MinX, box.MaxY - box.MinY, box.MaxZ - box.MinZ };
-        var axis = Array.IndexOf(spans, spans.Max());
-        var extent = axis == 0 ? drawn.MaxX - drawn.MinX : axis == 1 ? drawn.MaxY - drawn.MinY : drawn.MaxZ - drawn.MinZ;
-        return spans[axis] > 0 ? extent / spans[axis] : 1;
+        var x = box.MaxX - box.MinX;
+        var y = box.MaxY - box.MinY;
+        var z = box.MaxZ - box.MinZ;
+        var longest = Math.Max(x, Math.Max(y, z));
+        var extent = longest == x ? drawn.MaxX - drawn.MinX : longest == y ? drawn.MaxY - drawn.MinY : drawn.MaxZ - drawn.MinZ;
+        return longest > 0 ? extent / longest : 1;
     }
 
     internal static double DistanceSquared(this Aabb box, Aabb b) {

@@ -62,7 +62,7 @@ public sealed class SpaceHostContextCacheProofTests {
                     rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Shared.RevitData.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)), interior.Id.Value());
             }
             var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, interiorGeneration);
-            partition.BuildElements([interior], SpaceWorld.Epoch(document), new Aabb(-4, -4, -4, 5, 5, 5));
+            partition.Build(SpaceWorld.Epoch(document), [interior], includeCurves: false, region: new Aabb(-4, -4, -4, 5, 5, 5));
             Assert.That(partition.Prims.Single().Category, Is.EqualTo("cached-interior-proof"),
                 "A fully enclosed native element box retains disk reuse for contextual reads.");
         } finally {

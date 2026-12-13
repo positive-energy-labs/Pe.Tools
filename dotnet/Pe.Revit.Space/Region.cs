@@ -34,22 +34,8 @@ public static class RegionBounds {
                   || region.Kind == "space" && element is Autodesk.Revit.DB.Mechanical.Space))
                 throw new ArgumentException("Region must name a room or space by UniqueId, or an explicit box.");
             using var bounds = element!.get_BoundingBox(null) ?? throw new ArgumentException("Region has no bounding box.");
-            using var transform = bounds.Transform;
-            var min = bounds.Min;
-            var max = bounds.Max;
-            double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
-            double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
-            void Include(double x, double y, double z) {
-                var p = transform.OfPoint(new XYZ(x, y, z));
-                if (p.X < minX) minX = p.X; if (p.X > maxX) maxX = p.X;
-                if (p.Y < minY) minY = p.Y; if (p.Y > maxY) maxY = p.Y;
-                if (p.Z < minZ) minZ = p.Z; if (p.Z > maxZ) maxZ = p.Z;
-            }
-            Include(min.X, min.Y, min.Z); Include(max.X, min.Y, min.Z);
-            Include(min.X, max.Y, min.Z); Include(max.X, max.Y, min.Z);
-            Include(min.X, min.Y, max.Z); Include(max.X, min.Y, max.Z);
-            Include(min.X, max.Y, max.Z); Include(max.X, max.Y, max.Z);
-            values = [minX, minY, minZ, maxX, maxY, maxZ];
+            var box = bounds.ToHostAabb();
+            values = [box.MinX, box.MinY, box.MinZ, box.MaxX, box.MaxY, box.MaxZ];
         }
         if (values.Length != 6 || values.Any(v => double.IsNaN(v) || double.IsInfinity(v))
             || values[0] >= values[3] || values[1] >= values[4] || values[2] >= values[5])

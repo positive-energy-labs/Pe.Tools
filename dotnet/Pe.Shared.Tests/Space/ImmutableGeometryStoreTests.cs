@@ -32,6 +32,27 @@ public sealed class ImmutableGeometryStoreTests {
     private static Store.Geometry Unexpected() => throw new AssertionException("Unexpected extraction");
 
     [Test]
+    public void ColdPlacementOwnsCaptureButSerializesOnlyLocalCoordinates() {
+        double[] mirror = [5, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1];
+        var local = Fresh();
+        var expected = Store.Place(local, mirror);
+        var capture = Fresh();
+        using (var writer = new Store(this.Link) { Frame = mirror }.Open()) {
+            var placed = writer.Read("cold", () => capture, 7);
+            Assert.That(placed.Rows, Is.SameAs(capture.Rows));
+            Assert.That(placed.Triangles, Is.SameAs(capture.Triangles));
+            Assert.That(placed.Rows, Is.EqualTo(expected.Rows));
+            Assert.That(placed.Triangles, Is.EqualTo(expected.Triangles));
+            Assert.That(writer.Read("cold", Unexpected, 7).Triangles, Is.EqualTo(expected.Triangles));
+        }
+        using var reader = new Store(this.Link);
+        var reopened = reader.Read("cold", Unexpected, 7);
+        Assert.That(local.Triangles, Is.EqualTo(Fresh().Triangles));
+        Assert.That(reopened.Triangles, Is.EqualTo(local.Triangles));
+        Assert.That(reopened.Rows, Is.EqualTo(local.Rows));
+    }
+
+    [Test]
     public void PublishSealsOneGenerationAndIgnoresCrashDebris() {
         using (var writer = new Store(this.Link).Open()) {
             writer.Read("one", () => Fresh(), 7);

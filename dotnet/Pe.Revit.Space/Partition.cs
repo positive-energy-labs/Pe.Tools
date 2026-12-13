@@ -47,7 +47,6 @@ internal sealed class PartitionGeometry {
 /// <summary>One operation's source triangles, tags, and lazy query tree.</summary>
 internal sealed class Partition {
     private readonly PartitionGeometry _geometry = new();
-    private readonly Ingest.SymbolMeshes _symbols = new();
     private readonly LinkedGeometryStore? _store;
 
     /// <param name="hostGeneration">The host's exact open and epoch; a host without one reads no pack. Links key their pack per element version.</param>
@@ -92,46 +91,39 @@ internal sealed class Partition {
     public Bvh Bvh => this._geometry.Bvh;
     internal bool HasBvh => this._geometry.HasBvh;
 
-    /// <summary>The verb ingest: every given element whole, curves included. BVH is built lazily on first query.
-    ///     Without <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
-    public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this.OpenStore();
+    /// <summary>Ingest the selected elements, or the entire document for status, rows and tree. Build the BVH lazily.</summary>
+    public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true, Aabb? region = null) {
+        var symbols = new Ingest.SymbolMeshes();
+        using var cache = this.OpenStore(symbols);
         using var ownedCollector = elements is null ? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType() : null;
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Outcomes.Clear();
-        try {
-            foreach (var element in elements ?? ownedCollector!) {
-                if (!Ingest.Allowed(element)) continue;
-                _ = this.ReadElement(element, sink, rows, includeCurves, null);
+        foreach (var element in elements ?? ownedCollector!) {
+            if (!Ingest.Allowed(element)) continue;
+            var bounds = region is null ? null : this.SceneBounds(element);
+            var captured = this.Acquire(element, includeCurves, region, bounds?.Host, null, symbols, bounds?.Source);
+            var start = 0;
+            foreach (var row in captured.Rows) {
+                var end = start + row.Triangles;
+                if (region is null || row.Box.Overlaps(region.Value)) {
+                    for (var i = start; i < end; i++) {
+                        var triangle = captured.Triangles[i];
+                        triangle.Prim = rows.Count;
+                        sink.Add(triangle);
+                    }
+                    rows.Add(row);
+                }
+                start = end;
             }
-            this._geometry.Adopt(sink.ToArray(), rows.ToArray());
-        } finally {
-            this._symbols.Clear();
         }
-    }
-
-    internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
-        using var cache = this.OpenStore();
-        var sink = new List<Tri>();
-        var rows = new List<PrimRow>();
-        this.Outcomes.Clear();
-        try {
-            foreach (var element in list) {
-                if (!Ingest.Allowed(element)) continue;
-                _ = this.ReadElement(element, sink, rows, false, region);
-            }
-            this._geometry.Adopt(sink.ToArray(), rows.ToArray());
-        } finally {
-            this._symbols.Clear();
-        }
+        this._geometry.Adopt(sink.ToArray(), rows.ToArray());
     }
 
     /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
-    private LinkedGeometryStore? OpenStore(SceneBudget? budget = null) => this._store is not { } store ? null
+    private LinkedGeometryStore? OpenStore(Ingest.SymbolMeshes? symbols, SceneBudget? budget = null) => this._store is not { } store ? null
         : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(key => this.Witness(key, budget), key => {
+        : store.Open(key => this.Witness(key, budget, symbols), key => {
             budget?.Check();
             return this.Live(key) is not null;
         });
@@ -140,63 +132,53 @@ internal sealed class Partition {
         this._store is not null
         && (this.Kind != SourceKind.Host || !DocumentClock.IsUnsavedDirty(this.DocumentKey, element.Id.Value()));
 
-    private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
-        // A host boundary element needs native per-solid rejection before the element's row bounds and
-        // Medium/Fine choice are derived. Unsaved dirty host elements always extract fresh.
-        if (!this.CanUseStoreFor(element) || (this.Kind == SourceKind.Host && region is { } bounds && !this.InsideRegion(element, bounds))) {
-            var read = new GeometryRead();
-            var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region, symbols: this._symbols);
-            this.Outcomes.Add(read.Finish(this.Placement, element.UniqueId, count));
-            return count;
-        }
-        // Disk rows are uncropped and source-neutral. The caller's region is applied only after capture.
-        var captured = this._store!.Read(element, includeCurves, () => this.Capture(element, includeCurves));
-        this.Outcomes.Add(captured.Acquisition with { Placement = this.Placement });
-        var start = 0;
-        var added = 0;
-        foreach (var row in captured.Rows) {
-            if ((includeCurves || row.Kind != PrimKind.Curve2D) && (region is null || row.Box.Overlaps(region.Value))) {
-                var prim = rows.Count;
-                for (var i = start; i < start + row.Triangles; i++) {
-                    var triangle = captured.Triangles[i];
-                    triangle.Prim = prim;
-                    sink.Add(triangle);
+    /// <summary>Acquire one element in host coordinates. The store only sees whole, source-neutral geometry.
+    /// Boundary elements need native per-solid rejection before detail selection or scene budget accounting.</summary>
+    internal LinkedGeometryStore.Geometry Acquire(Element element, bool includeCurves, Aabb? region, Aabb? knownBounds,
+        SceneBudget? budget, Ingest.SymbolMeshes? symbols, Aabb? sourceBounds = null) {
+        LinkedGeometryStore.Geometry geometry;
+        try {
+            var whole = region is null || knownBounds is { } box && region.Value.Contains(box);
+            if (whole && this.CanUseStoreFor(element)) {
+                var store = this._store!;
+                if (!store.IsOpen) this.OpenStore(symbols, budget);
+                // A rotated host AABB cannot recover the original link envelope for Medium/Fine selection.
+                var local = this.Kind == SourceKind.Host ? knownBounds : sourceBounds;
+                geometry = store.Read(element, includeCurves, () => this.Capture(element, includeCurves, budget, symbols, local));
+                if (geometry.Acquisition.Placement != this.Placement)
+                    geometry = geometry with { Acquisition = geometry.Acquisition with { Placement = this.Placement } };
+                for (var i = 0; i < geometry.Rows.Length; i++) {
+                    var row = geometry.Rows[i];
+                    if (row.Source != this.Source) geometry.Rows[i] = row with { Source = this.Source };
                 }
-                rows.Add(row with { Source = this.Source });
-                added++;
+            } else {
+                geometry = this.Extract(element, includeCurves, this.Source, this.Transform, region, knownBounds, budget, symbols);
             }
-            start += row.Triangles;
+        } catch (SceneLimitException) {
+            this.Outcomes.Add(new Acquisition(this.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+            throw;
         }
-        return added;
+        this.Outcomes.Add(geometry.Acquisition);
+        return geometry;
     }
 
     internal void RecordScene(LinkedGeometryStore.Geometry geometry) => this._geometry.RecordScene(geometry);
 
-    /// <summary>Release this scene's lease on the shared pack and temporary symbol cache.</summary>
-    internal void CloseScene() {
-        this._store?.Dispose();
-        this._symbols.Clear();
+    internal void CloseScene() => this._store?.Dispose();
+
+    // Tripwire witnesses and fresh records must use the same source frame and symbol tessellation.
+    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget,
+        Ingest.SymbolMeshes? symbols, Aabb? sourceBounds = null) {
+        using var identity = Transform.Identity;
+        return this.Extract(element, includeCurves, 0, identity, null, sourceBounds, budget, symbols);
     }
 
-    /// <summary>One scene mesh read of an eligible element (link or clean saved host) through the geometry store:
-    ///     uncropped local-frame capture, clipped on write. Returns null for dirty unsaved host elements or when no store is eligible.</summary>
-    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols = null) {
-        if (!this.CanUseStoreFor(element)) return null;
-        var store = this._store!;
-        // Each link witnesses its own records on one process-wide pack handle; clean host opens without a witness.
-        if (!store.IsOpen) _ = this.OpenStore(budget);
-        var captured = store.Read(element, false, () => this.Capture(element, false, budget, symbols));
-        return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
-    }
-
-    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget = null, Ingest.SymbolMeshes? symbols = null) {
+    private LinkedGeometryStore.Geometry Extract(Element element, bool includeCurves, int source, Transform frame,
+        Aabb? region, Aabb? knownBounds, SceneBudget? budget, Ingest.SymbolMeshes? symbols) {
         var triangles = new List<Tri>();
         var prims = new List<PrimRow>();
         var read = new GeometryRead();
-        // Local frame: the store places every link record on read (LinkedGeometryStore.Place), so one record serves every placement.
-        // Both Capture and Witness share the same symbol mesh tessellation path so tripwire checksums remain exact.
-        using var identity = Transform.Identity;
-        Ingest.Element(element, 0, 0, triangles, identity, prims, read, includeCurves, budget: budget, symbols: symbols ?? this._symbols);
+        Ingest.Element(element, source, 0, triangles, frame, prims, read, includeCurves, region, budget, symbols, knownBounds);
         return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
     }
 
@@ -205,11 +187,7 @@ internal sealed class Partition {
     ///     box runs the tripwire inline as before.</summary>
     internal void Prewitness() {
         if (this.Kind == SourceKind.Host) return;
-        try {
-            using (this.OpenStore()) { }
-        } finally {
-            this._symbols.Clear();
-        }
+        using var store = this.OpenStore(new Ingest.SymbolMeshes());
     }
 
     /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
@@ -227,8 +205,8 @@ internal sealed class Partition {
     });
 
     /// <summary>Recaptures a live link record in its own frame for the tripwire.</summary>
-    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget) =>
-        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget) : null;
+    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget, Ingest.SymbolMeshes? symbols) =>
+        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget, symbols) : null;
 
     /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
     private (Element Element, bool Curves)? Live(string key) {
@@ -254,27 +232,27 @@ internal sealed class Partition {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (reach.Count == 0) return ReachPlan.Empty(this);
         using var inverse = this.Transform.Inverse;
-        var limit = Bounds(bound.Select(inverse.OfPoint));
+        var limit = Bounds(bound, inverse);
         var maxSubBoxes = reach.Count <= 1 ? 8 : reach.Count <= 4 ? 4 : reach.Count <= 8 ? 2 : 1;
-        var rawLocal = new List<(XYZ Min, XYZ Max)>(reach.Count);
+        var rawLocal = new List<Aabb>(reach.Count);
+        var rotated = maxSubBoxes > 1 && !IsAxisAligned(inverse);
         foreach (var corners in reach) {
-            if (maxSubBoxes > 1 && corners.Length == 8 && !IsAxisAligned(inverse)) {
+            if (rotated && corners.Length == 8) {
                 var mapped = new (double X, double Y, double Z)[8];
                 for (var i = 0; i < 8; i++) {
                     var p = inverse.OfPoint(corners[i]);
                     mapped[i] = (p.X, p.Y, p.Z);
                 }
-                foreach (var sub in TightenRotatedParallelepiped(mapped, maxSubBoxes)) {
-                    var clamped = Clamp((new XYZ(sub.MinX, sub.MinY, sub.MinZ), new XYZ(sub.MaxX, sub.MaxY, sub.MaxZ)), limit);
-                    if (clamped.Min.X <= clamped.Max.X && clamped.Min.Y <= clamped.Max.Y && clamped.Min.Z <= clamped.Max.Z)
-                        rawLocal.Add(clamped);
-                }
-            } else {
-                var clamped = Clamp(Bounds(corners.Select(inverse.OfPoint)), limit);
-                if (clamped.Min.X <= clamped.Max.X && clamped.Min.Y <= clamped.Max.Y && clamped.Min.Z <= clamped.Max.Z)
-                    rawLocal.Add(clamped);
-            }
+                foreach (var sub in TightenRotatedParallelepiped(mapped, maxSubBoxes)) AddClamped(sub);
+            } else AddClamped(Bounds(corners, inverse));
         }
+
+        void AddClamped(Aabb box) {
+            if (!box.Overlaps(limit)) return;
+            rawLocal.Add(new Aabb(Math.Max(box.MinX, limit.MinX), Math.Max(box.MinY, limit.MinY), Math.Max(box.MinZ, limit.MinZ),
+                Math.Min(box.MaxX, limit.MaxX), Math.Min(box.MaxY, limit.MaxY), Math.Min(box.MaxZ, limit.MaxZ)));
+        }
+
         var local = Merge(rawLocal);
         if (local.Count == 0) return ReachPlan.Empty(this);
         var boxes = new List<ElementFilter>(local.Count);
@@ -284,7 +262,7 @@ internal sealed class Partition {
         try {
             foreach (var box in local) boxes.Add(Intersecting(box));
             // The extent of every reach box goes first, so the OR tests only elements already inside it.
-            using var extent = Intersecting(local.Aggregate(Union));
+            using var extent = Intersecting(local.Aggregate(AabbRevit.Union));
             near = boxes.Count == 1 ? boxes[0] : new LogicalOrFilter(boxes);
             using (var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType().WherePasses(extent).WherePasses(near))
                 inside = [.. collector.ToElementIds()];
@@ -435,7 +413,7 @@ internal sealed class Partition {
         using var imports = new FilteredElementCollector(this.Doc).OfClass(typeof(ImportInstance));
         var keep = new HashSet<ElementId>(plan.Keep);
         foreach (var element in imports)
-            if (Ingest.Allowed(element) && this.SceneBounds(element) is { } b && b.MinZ <= scope.MaxZ
+            if (Ingest.Allowed(element) && this.SceneBounds(element) is { Host: var b } && b.MinZ <= scope.MaxZ
                 && b.MinX <= scope.MaxX && b.MaxX >= scope.MinX && b.MinY <= scope.MaxY && b.MaxY >= scope.MinY)
                 keep.Add(element.Id);
         return plan with { Keep = keep, Counted = Math.Max(plan.Counted, keep.Count) };
@@ -533,25 +511,19 @@ internal sealed class Partition {
     private static (string, ElementFilter) OfClasses(string name, params Type[] types) => (name, types.Length == 1
         ? new ElementClassFilter(types[0]) : new LogicalOrFilter(types.Select(t => (ElementFilter)new ElementClassFilter(t)).ToList()));
 
-    private static (XYZ Min, XYZ Max) Bounds(IEnumerable<XYZ> corners) {
-        double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
-        double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
-        foreach (var p in corners) {
-            minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); minZ = Math.Min(minZ, p.Z);
-            maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); maxZ = Math.Max(maxZ, p.Z);
+    private static Aabb Bounds(XYZ[] corners, Transform inverse) {
+        var box = Aabb.Empty;
+        var identity = inverse.IsIdentity;
+        foreach (var corner in corners) {
+            var p = identity ? corner : inverse.OfPoint(corner);
+            double x = p.X, y = p.Y, z = p.Z;
+            box = new Aabb(Math.Min(box.MinX, x), Math.Min(box.MinY, y), Math.Min(box.MinZ, z),
+                Math.Max(box.MaxX, x), Math.Max(box.MaxY, y), Math.Max(box.MaxZ, z));
         }
-        return (new XYZ(minX, minY, minZ), new XYZ(maxX, maxY, maxZ));
+        return box;
     }
 
-    private static (XYZ Min, XYZ Max) Union((XYZ Min, XYZ Max) a, (XYZ Min, XYZ Max) b) => (
-        new XYZ(Math.Min(a.Min.X, b.Min.X), Math.Min(a.Min.Y, b.Min.Y), Math.Min(a.Min.Z, b.Min.Z)),
-        new XYZ(Math.Max(a.Max.X, b.Max.X), Math.Max(a.Max.Y, b.Max.Y), Math.Max(a.Max.Z, b.Max.Z)));
-
-    private static (XYZ Min, XYZ Max) Clamp((XYZ Min, XYZ Max) a, (XYZ Min, XYZ Max) b) => (
-        new XYZ(Math.Max(a.Min.X, b.Min.X), Math.Max(a.Min.Y, b.Min.Y), Math.Max(a.Min.Z, b.Min.Z)),
-        new XYZ(Math.Min(a.Max.X, b.Max.X), Math.Min(a.Max.Y, b.Max.Y), Math.Min(a.Max.Z, b.Max.Z)));
-
-    private static double Volume((XYZ Min, XYZ Max) b) => (b.Max.X - b.Min.X) * (b.Max.Y - b.Min.Y) * (b.Max.Z - b.Min.Z);
+    private static double Volume(Aabb b) => (b.MaxX - b.MinX) * (b.MaxY - b.MinY) * (b.MaxZ - b.MinZ);
 
     /// <summary>
     ///     Fewer outlines for the one reach query: two boxes merge when their union covers no more volume than the two
@@ -560,12 +532,12 @@ internal sealed class Partition {
     ///     system collapses to a few boxes per straight stretch.
     ///     ponytail: O(n²) passes until stable; n is one system's members.
     /// </summary>
-    internal static List<(XYZ Min, XYZ Max)> Merge(List<(XYZ Min, XYZ Max)> boxes) {
+    internal static List<Aabb> Merge(List<Aabb> boxes) {
         for (var merged = true; merged;) {
             merged = false;
             for (var i = 0; i < boxes.Count; i++)
             for (var j = boxes.Count - 1; j > i; j--) {
-                var union = Union(boxes[i], boxes[j]);
+                var union = boxes[i].Union(boxes[j]);
                 if (Volume(union) > Volume(boxes[i]) + Volume(boxes[j])) continue;
                 boxes[i] = union; boxes.RemoveAt(j); merged = true;
             }
@@ -573,68 +545,33 @@ internal sealed class Partition {
         return boxes;
     }
 
-    private static BoundingBoxIntersectsFilter Intersecting((XYZ Min, XYZ Max) box) {
-        using var outline = new Outline(box.Min, box.Max);
+    private static BoundingBoxIntersectsFilter Intersecting(Aabb box) {
+        using var outline = new Outline(new XYZ(box.MinX, box.MinY, box.MinZ), new XYZ(box.MaxX, box.MaxY, box.MaxZ));
         // One float ulp covers ingest rounding at the boundary; it only broadens the candidate gate.
-        var magnitude = Math.Max(Math.Max(Math.Abs(box.Min.X), Math.Abs(box.Max.X)),
-            Math.Max(Math.Max(Math.Abs(box.Min.Y), Math.Abs(box.Max.Y)),
-                Math.Max(Math.Abs(box.Min.Z), Math.Abs(box.Max.Z))));
+        var magnitude = Math.Max(Math.Max(Math.Abs(box.MinX), Math.Abs(box.MaxX)),
+            Math.Max(Math.Max(Math.Abs(box.MinY), Math.Abs(box.MaxY)),
+                Math.Max(Math.Abs(box.MinZ), Math.Abs(box.MaxZ))));
         return new BoundingBoxIntersectsFilter(outline, Math.Max(1, magnitude) * Math.Pow(2, -23));
     }
 
-    internal Aabb? SceneBounds(Element element) {
+    internal readonly record struct ElementBounds(Aabb Host, Aabb Source, SceneOrientedBox? Link);
+
+    internal ElementBounds? SceneBounds(Element element, bool linkBox = false) {
         try {
             using var bounds = element.get_BoundingBox(null);
             if (bounds is null) return null;
             using var local = bounds.Transform;
-            using var transform = this.Transform.Multiply(local);
-            var min = bounds.Min;
-            var max = bounds.Max;
-            var box = Aabb.Empty;
-            box = IncludeCorner(box, transform, min.X, min.Y, min.Z);
-            box = IncludeCorner(box, transform, max.X, min.Y, min.Z);
-            box = IncludeCorner(box, transform, min.X, max.Y, min.Z);
-            box = IncludeCorner(box, transform, max.X, max.Y, min.Z);
-            box = IncludeCorner(box, transform, min.X, min.Y, max.Z);
-            box = IncludeCorner(box, transform, max.X, min.Y, max.Z);
-            box = IncludeCorner(box, transform, min.X, max.Y, max.Z);
-            box = IncludeCorner(box, transform, max.X, max.Y, max.Z);
-            return !IsFinite(box.MinX) || !IsFinite(box.MinY) || !IsFinite(box.MinZ)
-                || !IsFinite(box.MaxX) || !IsFinite(box.MaxY) || !IsFinite(box.MaxZ)
-                || box.MinX > box.MaxX || box.MinY > box.MaxY || box.MinZ > box.MaxZ ? null : box;
+            using var frame = this.Transform.Multiply(local);
+            var host = bounds.InFrame(frame);
+            if (!Finite(host.MinX) || !Finite(host.MinY) || !Finite(host.MinZ)
+                || !Finite(host.MaxX) || !Finite(host.MaxY) || !Finite(host.MaxZ)
+                || host.MinX > host.MaxX || host.MinY > host.MaxY || host.MinZ > host.MaxZ) return null;
+            var source = this.Kind == SourceKind.Host ? host : bounds.InFrame(local);
+            var link = linkBox && this.Kind != SourceKind.Host && element is DirectShape ? Oriented.Link(bounds, frame) : null;
+            return new ElementBounds(host, source, link);
         } catch { return null; }
 
-        static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
-
-        static Aabb IncludeCorner(Aabb acc, Transform xf, double x, double y, double z) {
-            var p = xf.OfPoint(new XYZ(x, y, z));
-            return acc.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z));
-        }
-    }
-
-    private bool InsideRegion(Element element, Aabb region) {
-        try {
-            using var bounds = element.get_BoundingBox(null);
-            if (bounds is null) return false;
-            var min = bounds.Min;
-            var max = bounds.Max;
-            if (min.X > max.X || min.Y > max.Y || min.Z > max.Z) return false;
-            using var local = bounds.Transform;
-            using var transform = this.Transform.Multiply(local);
-            return CornerInside(transform, min.X, min.Y, min.Z, region)
-                && CornerInside(transform, max.X, min.Y, min.Z, region)
-                && CornerInside(transform, min.X, max.Y, min.Z, region)
-                && CornerInside(transform, max.X, max.Y, min.Z, region)
-                && CornerInside(transform, min.X, min.Y, max.Z, region)
-                && CornerInside(transform, max.X, min.Y, max.Z, region)
-                && CornerInside(transform, min.X, max.Y, max.Z, region)
-                && CornerInside(transform, max.X, max.Y, max.Z, region);
-        } catch { return false; }
-
-        static bool CornerInside(Transform xf, double x, double y, double z, Aabb r) {
-            var p = xf.OfPoint(new XYZ(x, y, z));
-            return p.X >= r.MinX && p.X <= r.MaxX && p.Y >= r.MinY && p.Y <= r.MaxY && p.Z >= r.MinZ && p.Z <= r.MaxZ;
-        }
+        static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
     }
 
     public Handle HandleFor(PrimRow row) => new(

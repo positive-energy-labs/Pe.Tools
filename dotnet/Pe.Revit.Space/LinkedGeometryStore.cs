@@ -333,7 +333,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     never stored) when the element carries no version or this session's version.</summary>
     internal Geometry Read(Element element, bool curves, Func<Geometry> capture) {
         if (this._session is null) return this.Read($"{element.UniqueId}/{(curves ? "curves" : "mesh")}", capture, element.Id.Value());
-        if (this.Address(element, curves) is not { } text) { this.Stats.Volatile++; return Place(capture(), this.Frame); }
+        if (this.Address(element, curves) is not { } text) { this.Stats.Volatile++; return PlaceOwned(capture(), this.Frame); }
         return this.Read(text, capture, element.Id.Value());
     }
 
@@ -364,7 +364,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         return PlaceOwned(copy, frame);
     }
 
-    // A decoded hit owns its arrays outright. Place it in place, keeping the on-disk coordinates untouched.
+    // A decoded hit and a fresh capture each transfer ownership of their arrays to the reader.
     private static Geometry PlaceOwned(Geometry geometry, double[]? frame) {
         if (frame is null) return geometry;
         var mirrored = (frame[4] * frame[8] - frame[5] * frame[7]) * frame[9]
@@ -403,7 +403,8 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             var fresh = capture();
             if (this._index is not null && fresh.Acquisition.Outcome != AcquisitionOutcome.Failed)
                 this.TryWrite(text, fresh);
-            return Place(fresh, this.Frame);
+            // TryWrite has already serialized local coordinates. Only the caller sees these arrays.
+            return PlaceOwned(fresh, this.Frame);
         } finally { if (ownsOperation) this.Dispose(); }
     }
 

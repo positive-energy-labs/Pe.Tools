@@ -1,10 +1,9 @@
 using Pe.Shared.RevitData;
 using Pe.Revit.Loader.Documents;
+using System.Buffers;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Numerics;
-using Autodesk.Revit.DB.Electrical;
-using Autodesk.Revit.DB.Mechanical;
-using Autodesk.Revit.DB.Plumbing;
 
 namespace Pe.Revit.Space;
 
@@ -53,41 +52,51 @@ public static class Scene {
         }
         var levels = Timed("levels", () => Levels.Read(document, cancellationToken));
         var world = SpaceWorld.SceneSources(document);
-        // Admission needs no geometry: a host element's own bounding box, before anything is tessellated.
-        if (declared is { } inside)
-            foreach (var id in ids)
-                if (document.GetElement(id.ToElementId()) is { } candidate && world.Partitions[0].SceneBounds(candidate) is { } box && !inside.Contains(box))
-                    throw new ArgumentException($"Element {id} lies outside the region; a scene's focus elements must lie inside it.");
-        // Plan a conservative bounding-box reach before any focus capture (including mesh fallbacks).
-        var plannedMembers = new List<(long Id, Aabb Box, XYZ[] Corners)>();
-        using (var identity = Transform.Identity) {
-            foreach (var id in ids) {
-                if (document.GetElement(id.ToElementId()) is not { } element || world.Partitions[0].SceneBounds(element) is not { } box) continue;
-                var run = ReadRun(element, identity);
-                if (run is not null) box = Oriented.Bounds(run);
-                plannedMembers.Add((id, box, run is null ? Corners(box.Expand(request.ContextPaddingFt)) : Corners(run, request.ContextPaddingFt)));
-            }
+        var host = world.Partitions[0];
+        var planned = new List<(long Id, Element? Element, Aabb? Bounds, SceneRun? Run, long? CategoryId)>(ids.Count);
+        var plannedMembers = new List<(long Id, Aabb Expanded)>(ids.Count);
+        var reach = new List<XYZ[]>();
+        var hostIds = new HashSet<ElementId>();
+        var plannedBound = Aabb.Empty;
+        foreach (var id in ids) {
+            budget.Check();
+            var element = document.GetElement(id.ToElementId());
+            var bounds = element is null ? null : host.SceneBounds(element)?.Host;
+            if (declared is { } inside && bounds is { } native && !inside.Contains(native))
+                throw new ArgumentException($"Element {id} lies outside the region; a scene's focus elements must lie inside it.");
+            var run = element is not null && bounds is not null ? ReadRun(element, host.Transform) : null;
+            if (run is not null) bounds = Oriented.Bounds(run);
+            planned.Add((id, element, bounds, run, element?.Category?.Id.Value()));
+            if (element is not null) hostIds.Add(element.Id);
+            if (bounds is not { } box || request.Bounds is not null) continue;
+            var expanded = box.Expand(request.ContextPaddingFt);
+            plannedMembers.Add((id, expanded));
+            if (context == SceneContextRepresentation.None) continue;
+            plannedBound = plannedBound.Union(expanded);
+            reach.Add(run is null ? Corners(expanded) : Corners(run, request.ContextPaddingFt));
         }
-        var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, Union);
-        var plannedReach = Reach(plannedMembers, request.ContextPaddingFt, out var plannedDetached);
-        if (request.Bounds is { } explicitPlan) plannedReach = [Corners(explicitPlan)];
-        var plans = world.Partitions.Select(p => context == SceneContextRepresentation.None
-            ? ReachPlan.Empty(p) : p.Plan(plannedReach, Corners(plannedBound))).ToList();
+        var detached = Reach(plannedMembers);
+        if (context != SceneContextRepresentation.None && request.Bounds is { } explicitPlan) {
+            plannedBound = explicitPlan;
+            reach.Add(Corners(explicitPlan));
+        }
+        var limitCorners = reach.Count == 0 ? [] : request.Bounds is not null ? reach[0] : Corners(plannedBound);
+        var plans = world.Partitions.Select(p => reach.Count == 0 ? ReachPlan.Empty(p) : p.Plan(reach, limitCorners)).ToList();
         var hostPlan = plans[0];
-        var hostIds = hostPlan.Keep.Concat(ids.Select(id => id.ToElementId()).Where(id => document.GetElement(id) is not null)).Distinct().ToArray();
-        plans[0] = hostPlan with { Keep = hostIds, Counted = hostPlan.Counted + hostIds.Length - hostPlan.Keep.Count };
+        hostIds.UnionWith(hostPlan.Keep);
+        plans[0] = hostPlan with { Keep = hostIds, Counted = hostPlan.Counted + hostIds.Count - hostPlan.Keep.Count };
         world.Acquisition = new GeometryLedger.Read(plans, overview);
         static SceneOrientedBox OverviewBox(Aabb b) => new(
             [(b.MinX + b.MaxX) / 2, (b.MinY + b.MaxY) / 2, (b.MinZ + b.MaxZ) / 2],
             [1, 0, 0], [0, 1, 0], [0, 0, 1],
             [(b.MaxX - b.MinX) / 2, (b.MaxY - b.MinY) / 2, (b.MaxZ - b.MinZ) / 2], SceneBoxFrame.Bounds);
-        var frames = new List<(Element Element, Aabb Bounds, SceneOrientedBox Box)>();
+        var frames = new List<(Element Element, Aabb Bounds, SceneOrientedBox Box, long? CategoryId)>();
         var oriented = new Oriented(budget);
-        var focus = new List<(Partition Source, PrimRow Row, Tri[] Triangles)>();
-        var runs = new List<(Partition Source, Element Element, Aabb Bounds, SceneRun Run)>();
+        var symbols = new Ingest.SymbolMeshes();
+        var focus = new List<(PrimRow Row, Tri[] Triangles, long? CategoryId)>();
+        var runs = new List<(Element Element, Aabb Bounds, SceneRun Run, long? CategoryId)>();
         var focusCount = 0;
         var unavailable = new List<SceneUnavailableElement>();
-        var focusBounds = Aabb.Empty;
         var extracted = 0;
         var extractedTriangles = 0;
         var broad = 0;
@@ -103,62 +112,35 @@ public static class Scene {
             if (!classified.TryGetValue(partition, out var classes)) classified[partition] = classes = new Dictionary<string, int>();
             classes[kind] = classes.TryGetValue(kind, out var n) ? n + 1 : 1;
         }
-        IReadOnlyList<long> detached = request.Bounds is null ? plannedDetached : [];
         var elements = new List<SceneElement>();
         var triangles = 0;
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
-        using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
-        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
-            LinkedGeometryStore.Geometry captured;
-            try {
-                // A straddling element takes the native crop so its outside solids spend no scene budget.
-                // Eligible whole elements (links and clean saved host elements) share the geometry store.
-                var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
-                if (whole && partition.ReadScene(element, budget, oriented.Meshes) is { } cached) {
-                    captured = cached;
-                } else {
-                    var rows = new List<PrimRow>();
-                    var mesh = new List<Tri>();
-                    var read = new GeometryRead();
-                    Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
-                        includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
-                    captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
-                }
-            } catch (SceneLimitException) {
-                partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                throw;
-            }
-            partition.Outcomes.Add(captured.Acquisition);
-            captured = captured with { Rows = captured.Rows.Select(row => row with { Source = partition.Source }).ToArray() };
+        using var writer = new SceneVertexWriter(vertices);
+        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? bounds, Aabb? sourceBounds = null) {
+            var captured = partition.Acquire(element, false, region, bounds, budget, symbols, sourceBounds);
             extracted++;
             extractedTriangles += captured.Triangles.Length;
             partition.RecordScene(captured);
-            budget.Retained(focusCount + captured.Triangles.Length + oriented.Meshes.TriangleCount);
+            budget.Retained(focusCount + captured.Triangles.Length + symbols.TriangleCount);
             return captured;
         }
         try {
-            foreach (var id in ids) {
+            foreach (var (id, element, bounds, run, categoryId) in planned) {
                 budget.Check();
-                var element = document.GetElement(id.ToElementId());
                 if (element is null || !Ingest.Allowed(element)) {
                     unavailable.Add(new SceneUnavailableElement(id, element?.UniqueId, element?.Category?.Name,
                         element is null ? "Element is absent from this document." : "Element has no supported visible scene representation."));
                     continue;
                 }
-                var bounds = world.Partitions[0].SceneBounds(element);
-                var run = bounds is not null ? ReadRun(element, world.Partitions[0].Transform) : null;
                 if (run is not null && bounds is { } runBounds) {
-                    var representedBounds = Oriented.Bounds(run);
-                    runs.Add((world.Partitions[0], element, representedBounds, run));
-                    focusBounds = Union(focusBounds, representedBounds);
+                    runs.Add((element, runBounds, run, categoryId));
                     continue;
                 }
                 if (bounds is { } frameBounds && (overview || request.ContextRepresentation != SceneContextRepresentation.Meshes)) {
-                    var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, world.Partitions[0].Transform);
+                    var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, host.Transform);
                     if (frame is not null) {
-                        frames.Add((element, frameBounds, frame));
-                        focusBounds = Union(focusBounds, frameBounds);
+                        frames.Add((element, frameBounds, frame, categoryId));
                         if (overview) unavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name,
                             "Overview uses bounding box; native family geometry is not acquired."));
                         continue;
@@ -169,7 +151,7 @@ public static class Scene {
                     continue;
                 }
                 LinkedGeometryStore.Geometry captured;
-                try { captured = Capture(world.Partitions[0], element, null); }
+                try { captured = Capture(host, element, null, bounds); }
                 catch (SceneLimitException ex) {
                     throw new InvalidOperationException($"Exact focus acquisition stopped ({ex.Reason}); no partial focus artifact was published. Narrow the selected scope.", ex);
                 }
@@ -180,36 +162,24 @@ public static class Scene {
                 if (focusCount + captured.Triangles.Length > request.MaxTriangles)
                     throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow elementIds or raise the budget.");
                 focusCount += captured.Triangles.Length;
-                foreach (var row in captured.Rows) {
-                    focus.Add((world.Partitions[0], row, captured.Triangles));
-                    focusBounds = Union(focusBounds, row.Box);
-                }
+                foreach (var row in captured.Rows) focus.Add((row, captured.Triangles, categoryId));
             }
             if (ids.Count > 0 && focus.Count + runs.Count + frames.Count == 0 && crop is null)
                 throw new ArgumentException("None of the requested elementIds produced a visible host representation.");
-            List<XYZ[]> reach = [];
-            // Every point within reach of a focus element lies inside the focus bounds grown by reach (main's crop),
-            // so each reach outline is clamped to it in each source's frame: a diagonal run's oriented box poked past it.
-            XYZ[] bound = [];
-            if (context != SceneContextRepresentation.None) {
-                bound = Corners(request.Bounds ?? focusBounds.Expand(request.ContextPaddingFt));
-                reach = request.Bounds is { } explicitBounds ? [Corners(explicitBounds)]
-                    : plannedReach;
-                // The crop is the host extent of the reach boxes, never the focus bounds grown: a diagonal run's
-                // reach box reaches past them, and what reach admits must not be clipped away unseen.
-                if (crop is null && reach.Count > 0) crop = reach.SelectMany(corners => corners)
-                    .Aggregate(Aabb.Empty, (box, p) => box.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z)));
-            }
+            // A diagonal run can reach beyond its expanded host box. Crop to the full reach.
+            if (crop is null && reach.Count > 0) crop = reach.SelectMany(corners => corners)
+                .Aggregate(Aabb.Empty, (box, p) => box.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z)));
             phases["focus"] = clock.Elapsed.TotalMilliseconds - phases.GetValueOrDefault("levels");
             var focusGeometryCalls = budget.GeometryCalls;
             var index = new SceneFocusIndex(focus.Select(row => row.Row.Box).Concat(runs.Select(row => row.Bounds)).Concat(frames.Select(row => row.Bounds)).ToArray());
             var runIndex = new SceneFocusIndex(runs.Select(row => row.Bounds).ToArray());
             var proximity = context == SceneContextRepresentation.Meshes && focus.Count > 0
                 ? Bvh.Build(focus.SelectMany(row => row.Triangles).ToArray()) : null;
-            bool Write(Partition partition, PrimRow row, Tri[] source, bool isFocus) {
+            bool Write(Partition partition, PrimRow row, Tri[] source, bool isFocus, long? category) {
                 if (crop is { } region && !row.Box.Overlaps(region)) return false;
                 var contains = row.Kind == PrimKind.Solid && index.ContainedBy(row.Box);
-                var kept = new List<Tri>();
+                var kept = 0;
+                Span<Vector3> polygon = stackalloc Vector3[16];
                 var bounds = Aabb.Empty;
                 var visited = 0;
                 var stopped = false;
@@ -219,36 +189,36 @@ public static class Scene {
                     if (!isFocus && !contains && proximity is not null && !proximity.Within(t, request.ContextPaddingFt)
                         && !(runs.Count > 0 && runIndex.Overlaps(Box(t), request.ContextPaddingFt))) continue;
                     if (proximity is null && crop is { } box) {
-                        foreach (var clipped in Clip(t, box)) if (!Take(clipped)) break;
+                        var count = Clip(t, box, polygon);
+                        for (var i = 1; i + 1 < count; i++) {
+                            var clipped = new Tri { A = polygon[0], B = polygon[i], C = polygon[i + 1], Prim = t.Prim };
+                            if (!clipped.IsDegenerate && !Take(clipped)) break;
+                        }
                     } else if (!Take(t)) break;
                     if (stopped) break;
                 }
-                if (kept.Count == 0) return false;
-                var category = partition.Doc.GetElement(row.ElementId.ToElementId())?.Category?.Id.Value();
-                elements.Add(new SceneElement(partition.HandleFor(row), triangles * 3, kept.Count * 3, bounds, isFocus, category,
+                if (kept == 0) return false;
+                elements.Add(new SceneElement(partition.HandleFor(row), triangles * 3, kept * 3, bounds, isFocus, category,
                     SceneRepresentation.Mesh, null));
-                foreach (var t in kept) {
-                    writer.Write(t.A.X); writer.Write(t.A.Y); writer.Write(t.A.Z);
-                    writer.Write(t.B.X); writer.Write(t.B.Y); writer.Write(t.B.Z);
-                    writer.Write(t.C.X); writer.Write(t.C.Y); writer.Write(t.C.Z);
-                }
-                writtenBounds = Union(writtenBounds, bounds);
-                triangles += kept.Count;
+                writtenBounds = writtenBounds.Union(bounds);
+                triangles += kept;
                 return true;
                 bool Take(Tri triangle) {
-                    if (triangles + kept.Count >= request.MaxTriangles) {
+                    if (triangles + kept >= request.MaxTriangles) {
                         if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow elementIds or raise the budget.");
                         omitted++; limit ??= "output-budget"; Cut(partition);
                         partition.Outcomes.Add(new Acquisition(partition.Placement, row.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                         stopped = true;
                         return false;
                     }
-                    kept.Add(triangle); bounds = Union(bounds, Box(triangle));
-                    budget.Retained(focusCount + source.Length + kept.Count + oriented.Meshes.TriangleCount);
+                    writer.Write(triangle);
+                    kept++;
+                    bounds = bounds.Union(Box(triangle));
                     return true;
                 }
             }
-            void Primitive(Partition partition, Element element, Aabb bounds, SceneRun? run, bool isFocus, SceneOrientedBox? knownBox = null) {
+            void Primitive(Partition partition, Element element, Aabb bounds, SceneRun? run, bool isFocus,
+                long? categoryId, SceneOrientedBox? knownBox = null, Aabb? sourceBounds = null) {
                 if (crop is { } region && !bounds.Overlaps(region)) return;
                 if (!isFocus && limit == "acquisition-budget") {
                     deferred++; Cut(partition);
@@ -258,9 +228,6 @@ public static class Scene {
                 try {
                     var box = knownBox ?? (run is null ? overview ? OverviewBox(bounds) : Timed("family-frames", () => oriented.Family(element, partition.Transform)) : null);
                     if (overview && run is null && knownBox is null) unavailable.Add(new SceneUnavailableElement(element.Id.Value(), element.UniqueId, element.Category?.Name, "Overview uses bounding box; native geometry is not acquired."));
-                    if (!isFocus && run is null && box is null && context == SceneContextRepresentation.LinkBoxes
-                        && partition.Kind != SourceKind.Host)
-                        box = Timed("link-boxes", () => oriented.Link(element, partition.Transform));
                     if (run is null && box is null) {
                         if (!isFocus && triangles >= request.MaxTriangles) {
                             deferred++; limit ??= "output-budget"; Cut(partition);
@@ -268,10 +235,14 @@ public static class Scene {
                         }
                         var envelope = !isFocus && context == SceneContextRepresentation.TriangleBoxes && element is DirectShape;
                         // An element's envelope needs its whole geometry, before the scene crop clips any triangles.
-                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop, bounds));
+                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop, bounds, sourceBounds));
                         box = envelope ? Timed("meshes", () => TriangleBox.Fit(captured.Triangles, budget.Check)) : null;
                         if (box is null) {
-                            var wrote = Timed("meshes", () => captured.Rows.Aggregate(false, (any, meshRow) => Write(partition, meshRow, captured.Triangles, isFocus) | any));
+                            var wrote = Timed("meshes", () => {
+                                var any = false;
+                                foreach (var meshRow in captured.Rows) any |= Write(partition, meshRow, captured.Triangles, isFocus, categoryId);
+                                return any;
+                            });
                             // Only a native read that threw is missing geometry. Nothing to draw, or nothing inside the
                             // crop, is disclosed per source and leaves the picture complete (Cleremont 204, MAP step 3).
                             if (captured.Acquisition.Outcome is AcquisitionOutcome.Failed or AcquisitionOutcome.Partial) {
@@ -280,25 +251,26 @@ public static class Scene {
                             return;
                         }
                     }
-                    bounds = run is not null ? Oriented.Bounds(run) : Oriented.Bounds(box!);
+                    if (run is null) bounds = Oriented.Bounds(box!);
+                    else if (!isFocus) bounds = Oriented.Bounds(run);
                     var row = new PrimRow(partition.Source, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
-                        PrimKind.Element, bounds, 0, HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
+                        PrimKind.Element, bounds, 0, HeightRole: HeightRoles.Of(categoryId, element is ImportInstance));
                     elements.Add(new SceneElement(partition.HandleFor(row), triangles * 3, 0, bounds, isFocus,
-                        element.Category?.Id.Value(), run is null ? SceneRepresentation.OrientedBox : SceneRepresentation.Run, run, box));
+                        categoryId, run is null ? SceneRepresentation.OrientedBox : SceneRepresentation.Run, run, box));
                     var approximation = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported);
                     partition.Outcomes.Add(approximation);
                     partition.RecordScene(new LinkedGeometryStore.Geometry([row], [], approximation));
-                    writtenBounds = Union(writtenBounds, bounds);
+                    writtenBounds = writtenBounds.Union(bounds);
                 } catch (SceneLimitException ex) {
                     if (isFocus) throw;
                     limited++; omitted++; limit = ex.Reason; Cut(partition);
                 }
             }
-            foreach (var row in focus) Write(row.Source, row.Row, row.Triangles, true);
-            foreach (var row in frames) Primitive(world.Partitions[0], row.Element, row.Bounds, null, true, row.Box);
-            foreach (var row in runs) Primitive(row.Source, row.Element, row.Bounds, row.Run, true);
+            foreach (var row in focus) Write(host, row.Row, row.Triangles, true, row.CategoryId);
+            foreach (var row in frames) Primitive(host, row.Element, row.Bounds, null, true, row.CategoryId, row.Box);
+            foreach (var row in runs) Primitive(host, row.Element, row.Bounds, row.Run, true, row.CategoryId);
             if (context != SceneContextRepresentation.None) {
-                var candidates = new List<(Partition Source, long Id, Aabb Bounds, double Distance)>();
+                var candidates = new List<(Partition Source, Element Element, Partition.ElementBounds Bounds, double Distance, int Order)>();
                 foreach (var plan in plans) {
                     var partition = plan.Source;
                     budget.Check();
@@ -310,8 +282,8 @@ public static class Scene {
                     foreach (var element in read.Kept) {
                         budget.Check();
                         if (partition.Kind == SourceKind.Host && ids.Contains(element.Id.Value())) continue;
-                        var box = Timed("bounds", () => partition.SceneBounds(element));
-                        if (box is null) {
+                        var linkBox = context == SceneContextRepresentation.LinkBoxes && partition.Kind != SourceKind.Host && element is DirectShape;
+                        if (Timed(linkBox ? "link-boxes" : "bounds", () => partition.SceneBounds(element, linkBox)) is not { } box) {
                             omitted++; limit ??= "missing-bounds"; Cut(partition);
                             partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Failed, AcquisitionReason.Unsupported));
                             continue;
@@ -320,42 +292,46 @@ public static class Scene {
                         // ETW showed Revit retains native tessellation allocations; bound what we ask it to tessellate.
                         // Runs and proven family frames avoid tessellation. Unknown frames retain native meshes.
                         if (overview || context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes) {
-                            Primitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), false);
+                            Primitive(partition, element, box.Host, Timed("runs", () => ReadRun(element, partition.Transform)), false,
+                                element.Category?.Id.Value(), box.Link, box.Source);
                             continue;
                         }
-                        candidates.Add((partition, element.Id.Value(), box.Value, index.DistanceSquared(box.Value)));
+                        candidates.Add((partition, element, box, index.DistanceSquared(box.Host), candidates.Count));
                     }
                 }
-                candidates = candidates.OrderBy(row => row.Distance).ToList();
+                // Preserve collector order for equal distances without copying every candidate into a second list.
+                candidates.Sort(static (a, b) => {
+                    var distance = a.Distance.CompareTo(b.Distance);
+                    return distance != 0 ? distance : a.Order.CompareTo(b.Order);
+                });
+                void DeferRemaining(int start) {
+                    deferred += candidates.Count - start;
+                    for (var j = start; j < candidates.Count; j++) {
+                        var rest = candidates[j];
+                        Cut(rest.Source);
+                        rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                    }
+                }
                 for (var i = 0; i < candidates.Count; i++) {
                     if (triangles >= request.MaxTriangles) {
-                        deferred += candidates.Count - i; limit ??= "output-budget";
-                        foreach (var rest in candidates.Skip(i)) {
-                            Cut(rest.Source);
-                            var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
-                            if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                        }
+                        limit ??= "output-budget";
+                        DeferRemaining(i);
                         break;
                     }
                     var candidate = candidates[i];
-                    var element = candidate.Source.Doc.GetElement(candidate.Id.ToElementId());
-                    if (element is null) { omitted++; limit ??= "missing-element"; Cut(candidate.Source); continue; }
+                    var element = candidate.Element;
                     try {
                         budget.Check();
-                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds);
-                        foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false);
+                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds.Host, candidate.Bounds.Source);
+                        var categoryId = element.Category?.Id.Value();
+                        foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false, categoryId);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             omitted++; limit ??= "missing-geometry"; Cut(candidate.Source);
                         }
                     } catch (SceneLimitException ex) {
                         limited++; limit = ex.Reason; Cut(candidate.Source);
                         if (ex.Reason != "element-acquisition-limit") {
-                            deferred += candidates.Count - i - 1;
-                            foreach (var rest in candidates.Skip(i + 1)) {
-                                Cut(rest.Source);
-                                var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
-                                if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                            }
+                            DeferRemaining(i + 1);
                             break;
                         }
                     }
@@ -365,6 +341,7 @@ public static class Scene {
                 if (limit is not null) throw new InvalidOperationException($"Scene acquisition stopped ({limit}) before a representation could be published.");
                 throw new ArgumentException("No representation fits this scope and triangle budget.");
             }
+            writer.Flush();
             world.QuestionScope = crop;
             world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
             world.Representation = context.ToString();
@@ -388,7 +365,6 @@ public static class Scene {
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
             foreach (var partition in world.Partitions) partition.CloseScene();
-            oriented.Meshes.Clear();
         }
     }
 
@@ -400,23 +376,20 @@ public static class Scene {
     }
 
     /// <summary>
-    ///     One reach box per focus element, in host feet, as 8 corners: a run's own oriented box (location line and
-    ///     size), else its native bounding box, grown by <paramref name="reachFt" />. Members whose reach meets no
-    ///     reach of the largest group are <paramref name="detached" />: still read, and disclosed (Cleremont SA 2
-    ///     carries air terminals 1,500 ft from the rest of its system).
+    ///     Return the focus members detached from the largest group, even for a focus-only scene.
+    ///     Their padded boxes are computed once during planning. All members are still read.
     /// </summary>
-    private static List<XYZ[]> Reach(List<(long Id, Aabb Box, XYZ[] Corners)> members,
-        double reachFt, out IReadOnlyList<long> detached) {
+    private static IReadOnlyList<long> Reach(List<(long Id, Aabb Expanded)> members) {
+        if (members.Count < 2) return [];
         // ponytail: O(n²) single linkage over the grown host boxes. n is one system's members (501 on Chadds SA 7);
         // sort-and-sweep when a request names thousands.
         var root = Enumerable.Range(0, members.Count).ToArray();
         int Find(int i) => root[i] == i ? i : root[i] = Find(root[i]);
         for (var i = 0; i < members.Count; i++)
         for (var j = i + 1; j < members.Count; j++)
-            if (members[i].Box.Expand(reachFt).Overlaps(members[j].Box.Expand(reachFt))) root[Find(i)] = Find(j);
+            if (members[i].Expanded.Overlaps(members[j].Expanded)) root[Find(i)] = Find(j);
         var main = Enumerable.Range(0, members.Count).GroupBy(Find).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
-        detached = Enumerable.Range(0, members.Count).Where(i => Find(i) != main).Select(i => members[i].Id).Distinct().ToList();
-        return members.Select(member => member.Corners).ToList();
+        return Enumerable.Range(0, members.Count).Where(i => Find(i) != main).Select(i => members[i].Id).ToList();
     }
 
     private static XYZ[] Corners(Aabb box) => [
@@ -456,45 +429,72 @@ public static class Scene {
         Math.Max(t.A.X, Math.Max(t.B.X, t.C.X)), Math.Max(t.A.Y, Math.Max(t.B.Y, t.C.Y)), Math.Max(t.A.Z, Math.Max(t.B.Z, t.C.Z)));
 
     // Clip once at capture. Every consumer sees the same geometry and picking needs no scope exception.
-    private static IEnumerable<Tri> Clip(Tri triangle, Aabb bounds) {
+    internal static int Clip(Tri triangle, Aabb bounds, Span<Vector3> polygon) {
         var box = Box(triangle);
-        if (!box.Overlaps(bounds)) yield break;
-        if (box.MinX >= bounds.MinX && box.MaxX <= bounds.MaxX && box.MinY >= bounds.MinY
-            && box.MaxY <= bounds.MaxY && box.MinZ >= bounds.MinZ && box.MaxZ <= bounds.MaxZ) {
-            yield return triangle;
-            yield break;
-        }
-        var polygon = new List<Vector3> { triangle.A, triangle.B, triangle.C };
-        for (var axis = 0; axis < 3 && polygon.Count > 0; axis++) {
+        if (!box.Overlaps(bounds)) return 0;
+        polygon[0] = triangle.A;
+        polygon[1] = triangle.B;
+        polygon[2] = triangle.C;
+        if (bounds.Contains(box)) return 3;
+
+        // A convex triangle gains at most one vertex per plane, so nine slots suffice.
+        Span<Vector3> scratch = stackalloc Vector3[16];
+        var count = 3;
+        for (var axis = 0; axis < 3 && count >= 3; axis++) {
             var min = axis == 0 ? bounds.MinX : axis == 1 ? bounds.MinY : bounds.MinZ;
             var max = axis == 0 ? bounds.MaxX : axis == 1 ? bounds.MaxY : bounds.MaxZ;
-            polygon = Half(polygon, axis, min, true);
-            polygon = Half(polygon, axis, max, false);
+            count = Half(polygon.Slice(0, count), scratch, axis, min, true);
+            if (count < 3) return 0;
+            count = Half(scratch.Slice(0, count), polygon, axis, max, false);
         }
-        for (var i = 1; i + 1 < polygon.Count; i++) {
-            var t = new Tri { A = polygon[0], B = polygon[i], C = polygon[i + 1], Prim = triangle.Prim };
-            if (!t.IsDegenerate) yield return t;
-        }
+        return count >= 3 ? count : 0;
     }
 
-    private static List<Vector3> Half(List<Vector3> input, int axis, double value, bool keepAbove) {
-        var output = new List<Vector3>();
-        if (input.Count == 0) return output;
+    private static int Half(ReadOnlySpan<Vector3> input, Span<Vector3> output, int axis, double value, bool keepAbove) {
         float Component(Vector3 p) => axis == 0 ? p.X : axis == 1 ? p.Y : p.Z;
-        var previous = input[input.Count - 1];
+        var previous = input[input.Length - 1];
         var previousDistance = Component(previous) - value;
+        var count = 0;
         foreach (var current in input) {
             var distance = Component(current) - value;
-            if ((distance >= 0) != (previousDistance >= 0))
-                output.Add(Vector3.Lerp(previous, current, (float)(previousDistance / (previousDistance - distance))));
-            if (keepAbove ? distance >= 0 : distance <= 0) output.Add(current);
+            // An endpoint on the plane is already emitted once as an inside vertex.
+            if (distance > 0 && previousDistance < 0 || distance < 0 && previousDistance > 0)
+                output[count++] = Vector3.Lerp(previous, current, (float)(previousDistance / (previousDistance - distance)));
+            if (keepAbove ? distance >= 0 : distance <= 0) output[count++] = current;
             previous = current;
             previousDistance = distance;
         }
-        return output;
+        return count;
     }
 
     private static bool Finite(params double[] values) => values.All(v => !double.IsNaN(v) && !double.IsInfinity(v));
-    private static Aabb Union(Aabb a, Aabb b) => new(Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY),
-        Math.Min(a.MinZ, b.MinZ), Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
+}
+
+/// <summary>Scene vertices are nine little-endian floats per triangle on both Windows targets.</summary>
+internal sealed class SceneVertexWriter(Stream output) : IDisposable {
+    private const int TriangleBytes = 9 * sizeof(float);
+    private readonly byte[] _buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+    private int _used;
+
+    internal void Write(in Tri triangle) {
+        if (this._used + TriangleBytes > this._buffer.Length) this.Drain();
+        var values = MemoryMarshal.Cast<byte, float>(this._buffer.AsSpan(this._used, TriangleBytes));
+        values[0] = triangle.A.X; values[1] = triangle.A.Y; values[2] = triangle.A.Z;
+        values[3] = triangle.B.X; values[4] = triangle.B.Y; values[5] = triangle.B.Z;
+        values[6] = triangle.C.X; values[7] = triangle.C.Y; values[8] = triangle.C.Z;
+        this._used += TriangleBytes;
+    }
+
+    private void Drain() {
+        if (this._used == 0) return;
+        output.Write(this._buffer, 0, this._used);
+        this._used = 0;
+    }
+
+    internal void Flush() {
+        this.Drain();
+        output.Flush();
+    }
+
+    public void Dispose() => ArrayPool<byte>.Shared.Return(this._buffer);
 }

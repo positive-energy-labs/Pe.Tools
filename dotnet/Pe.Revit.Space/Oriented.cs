@@ -8,19 +8,11 @@ namespace Pe.Revit.Space;
 /// <summary>Operation-owned representation reader. Native wrappers never survive an element read.</summary>
 internal sealed class Oriented(SceneBudget budget) {
     private readonly Dictionary<(string, string), LocalBox> _boxes = new();
-    internal readonly Ingest.SymbolMeshes Meshes = new();
     private sealed record LocalBox(double[] Min, double[] Max);
 
-    internal SceneOrientedBox? Link(Element element, Transform sourceToHost) {
+    internal static SceneOrientedBox? Link(BoundingBoxXYZ bounds, Transform frame) {
         // Temporary ADR 0025 exception pending MAP.md Owed: disclose the link frame, never claim
         // an element frame. Full IFC geometry costs ~5 GiB per Chadds read; this envelope contains it.
-        if (element is not DirectShape) return null;
-        budget.Native();
-        using var bounds = element.get_BoundingBox(null);
-        budget.AfterNative();
-        if (bounds is null) return null;
-        using var local = bounds.Transform;
-        using var frame = sourceToHost.Multiply(local);
         var center = frame.OfPoint((bounds.Min + bounds.Max) * 0.5);
         var half = (bounds.Max - bounds.Min) * 0.5;
         var x = frame.BasisX; var y = frame.BasisY; var z = frame.BasisZ;

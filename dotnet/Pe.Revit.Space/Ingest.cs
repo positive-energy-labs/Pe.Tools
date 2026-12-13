@@ -11,10 +11,6 @@ internal static class Ingest {
     internal sealed class SymbolMeshes {
         internal readonly Dictionary<(string, string, ViewDetailLevel), (Tri[] Triangles, bool Solid)> Entries = new();
         internal int TriangleCount { get; set; }
-        internal void Clear() {
-            this.Entries.Clear();
-            this.TriangleCount = 0;
-        }
     }
 
     /// <summary>Model categories that carry no obstacle geometry but poison the world AABB.
@@ -52,15 +48,15 @@ internal static class Ingest {
     }
 
     /// <summary>
-    ///     Appends every row this element produces, tessellating straight into the partition's one
-    ///     triangle store. A solid or mesh element produces one row, or none when it has no
+    ///     Appends every row and triangle this element produces.
+    ///     A solid or mesh element produces one row, or none when it has no
     ///     geometry. A DWG import produces one row for its 3D content and one Curve2D ribbon row per
     ///     layer, so a filter can name a layer and a Handle can report one. Returns the row count.
     /// </summary>
     public static int Element(Element e, int source, int firstPrim, List<Tri> sink, Transform xf, List<PrimRow> rows, GeometryRead read,
-        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, SymbolMeshes? symbols = null) {
+        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, SymbolMeshes? symbols = null, Aabb? knownBounds = null) {
         var added = 0;
-        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, symbols, read);
+        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, symbols, read, knownBounds);
         if (solid is not null) {
             rows.Add(solid);
             added++;
@@ -71,14 +67,14 @@ internal static class Ingest {
     }
 
     /// <summary>The solid and mesh half: one row, or null when the element tessellates to nothing.</summary>
-    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss) {
+    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, Aabb? knownBounds) {
         // View-specific imports sit in drafting/view coordinates, never the 3D model frame.
         if (e.ViewSpecific) return null;
         var start = sink.Count;
         var sawSolid = false;
         Read(e, Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss);
         var box = TriangleBounds(sink, start);
-        var body = sink.Count > start ? ElementBounds(e, xf) : null;
+        var body = sink.Count > start ? (knownBounds ?? ElementBounds(e, xf))?.AtMeshPrecision() : null;
         // A cuff is a solid too. Retry when it spans less than half the body's longest axis;
         // a region-rejected solid still avoids the second walk. Keep Medium if Fine is worse or absent.
         if (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5) {
@@ -253,7 +249,7 @@ internal static class Ingest {
     private static Aabb? ElementBounds(Element element, Transform xf) {
         try {
             using var bounds = element.get_BoundingBox(null);
-            return bounds is null ? null : Bounds(bounds, xf);
+            return bounds?.ToHostAabb(xf);
         } catch { return null; }
     }
 
@@ -264,27 +260,10 @@ internal static class Ingest {
         return box;
     }
 
-    private static Aabb Bounds(BoundingBoxXYZ bounds, Transform transform) {
-        using var local = bounds.Transform;
-        using var toHost = transform.Multiply(local);
-        var min = bounds.Min;
-        var max = bounds.Max;
-        var box = Aabb.Empty;
-        box = box.Include(P(toHost, new XYZ(min.X, min.Y, min.Z)));
-        box = box.Include(P(toHost, new XYZ(max.X, min.Y, min.Z)));
-        box = box.Include(P(toHost, new XYZ(min.X, max.Y, min.Z)));
-        box = box.Include(P(toHost, new XYZ(max.X, max.Y, min.Z)));
-        box = box.Include(P(toHost, new XYZ(min.X, min.Y, max.Z)));
-        box = box.Include(P(toHost, new XYZ(max.X, min.Y, max.Z)));
-        box = box.Include(P(toHost, new XYZ(min.X, max.Y, max.Z)));
-        box = box.Include(P(toHost, new XYZ(max.X, max.Y, max.Z)));
-        return box;
-    }
-
     private static bool Overlaps(Solid solid, Transform transform, Aabb region) {
         try {
             using var bounds = solid.GetBoundingBox();
-            return Bounds(bounds, transform).Overlaps(region);
+            return bounds.ToHostAabb(transform).AtMeshPrecision().Overlaps(region);
         } catch {
             // Missing native bounds must retain the geometry, never erase context.
             return true;

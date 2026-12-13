@@ -13,6 +13,54 @@ namespace Pe.Shared.Tests.Space;
 [TestFixture]
 public sealed class SpaceCorePerformanceTests {
     [Test]
+    public void SceneClippingPreservesWindingAndAreaAcrossAllSixPlanesWithoutAllocating() {
+        // The plane x + y + z = 0 intersects the cube in a regular hexagon.
+        var triangle = new Tri { A = new(-4, -4, 8), B = new(8, -4, -4), C = new(-4, 8, -4) };
+        var cube = new Aabb(-1, -1, -1, 1, 1, 1);
+        Span<Vector3> polygon = stackalloc Vector3[16];
+        var count = Scene.Clip(triangle, cube, polygon);
+        Assert.That(count, Is.EqualTo(6));
+        var area = Vector3.Zero;
+        for (var i = 0; i < count; i++) {
+            var p = polygon[i];
+            Assert.That(Math.Max(Math.Abs(p.X), Math.Max(Math.Abs(p.Y), Math.Abs(p.Z))), Is.LessThanOrEqualTo(1.000001f));
+            area += Vector3.Cross(p, polygon[(i + 1) % count]) / 2;
+        }
+        Assert.That(Vector3.Distance(area, new Vector3(3, 3, 3)), Is.LessThan(1e-5f));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var total = 0;
+        for (var i = 0; i < 10000; i++) total += Scene.Clip(triangle, cube, polygon);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(total, Is.EqualTo(60000));
+        Assert.That(allocated, Is.Zero);
+
+        var touching = new Tri { A = new(1, 0, 0), B = new(2, 1, 0), C = new(2, -1, 0) };
+        Assert.That(Scene.Clip(touching, cube, polygon), Is.Zero);
+        var inside = new Tri { A = Vector3.Zero, B = Vector3.UnitX, C = Vector3.UnitY };
+        Assert.That(Scene.Clip(inside, cube, polygon), Is.EqualTo(3));
+        Assert.That(polygon.Slice(0, 3).ToArray(), Is.EqualTo(new[] { inside.A, inside.B, inside.C }));
+    }
+
+    [Test]
+    public void SceneVertexChunksMatchLittleEndianFloatStreamIncludingPartialTail() {
+        using var actual = new MemoryStream();
+        using var expected = new MemoryStream();
+        using var reference = new BinaryWriter(expected, Encoding.UTF8, leaveOpen: true);
+        using (var writer = new SceneVertexWriter(actual)) {
+            for (var i = 0; i < 5001; i++) {
+                var t = new Tri { A = new(i, -i, i / 7f), B = new(-0f, 1, 2), C = new(-3, 4, 5), Prim = i };
+                writer.Write(t);
+                reference.Write(t.A.X); reference.Write(t.A.Y); reference.Write(t.A.Z);
+                reference.Write(t.B.X); reference.Write(t.B.Y); reference.Write(t.B.Z);
+                reference.Write(t.C.X); reference.Write(t.C.Y); reference.Write(t.C.Z);
+            }
+            writer.Flush();
+        }
+        Assert.That(actual.CanWrite, Is.True);
+        Assert.That(actual.ToArray().AsSpan().SequenceEqual(expected.ToArray()), Is.True);
+    }
+
+    [Test]
     public void BvhBuildAndQueriesMatchBruteForceOn100kTrianglesWithLowAllocations() {
         const int Count = 100_000;
         var tris = GenerateTriangles(Count, seed: 0x5EED1234u);
