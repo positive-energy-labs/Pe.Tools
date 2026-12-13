@@ -35,4 +35,4 @@ for (const [destination, text] of [[new URL("index.html", page), html]]) {
       );
   } else await writeFile(destination, text);
 }
-console.log(`Hosted Page: ${Buffer.byteLength(html)} bytes; portable export is owned by the host`);
+console.log(`Hosted Page: ${Buffer.byteLength(html)} bytes`);

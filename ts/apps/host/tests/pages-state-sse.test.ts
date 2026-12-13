@@ -293,7 +293,7 @@ test("retired export route is gone, publish validates without Edge capture, and 
   expect(html).not.toContain("data-load=");
 });
 
-test("PUR-020: absent-scope lookup does not clobber an active project-only Page watcher", async () => {
+test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never leaks project pe-agent declarations", async () => {
   const root = await makeTempRoot("pe-pages-pur020-");
   const userPages = join(root, "user", "Pages");
   const projectPages = join(root, "project", "Pages");
@@ -302,18 +302,43 @@ test("PUR-020: absent-scope lookup does not clobber an active project-only Page 
   await mkdir(join(projectPages, "drawing"), { recursive: true });
   await writeFile(
     join(projectPages, "drawing", "index.html"),
-    "<!doctype html><title>Project Drawing</title>",
+    '<!doctype html><title>Project Drawing</title><script type="application/json" id="pe-agent">{"ping":"project ping"}</script>',
   );
 
   // Project-scoped handler sees `drawing` in projectPages; user-only handler does NOT have it.
-  const projectScoped = asCaller(
-    human,
-    createPagesHandler([userPages, projectPages], undefined, undefined, undefined, stored),
+  const projectHandler = createPagesHandler(
+    [userPages, projectPages],
+    undefined,
+    undefined,
+    undefined,
+    stored,
   );
-  const userOnly = asCaller(
-    human,
-    createPagesHandler([userPages], undefined, undefined, undefined, stored),
+  const userHandler = createPagesHandler([userPages], undefined, undefined, undefined, stored);
+  const projectScoped = asCaller(human, projectHandler);
+  const userOnly = asCaller(human, userHandler);
+  const peaCaller = { kind: "pea", context: "ctx-pur024", thread: "thread-pur024" } as const;
+  const userOnlyAgent = asCaller(peaCaller, userHandler);
+
+  // 0. Before project SSE opens, user-only GET /state reports missing authored HTML under userPages.
+  const beforeStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
+  expect(beforeStateRes.status).toBe(200);
+  const beforeState = (await beforeStateRes.json()) as {
+    agent: Record<string, string>;
+    agentError?: string;
+  };
+  expect(beforeState.agent).toEqual({});
+  expect(beforeState.agentError).toContain(join(userPages, "drawing", "index.html"));
+
+  const beforeAgentPost = await userOnlyAgent(
+    new Request("http://127.0.0.1:5180/pages/drawing/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "ping" }),
+    }),
   );
+  expect(beforeAgentPost.status).toBe(422);
+  const beforeAgentBody = (await beforeAgentPost.json()) as { error?: string };
+  expect(beforeAgentBody.error).toContain(join(userPages, "drawing", "index.html"));
 
   const abort = new AbortController();
   const sseRes = await projectScoped(
@@ -323,14 +348,43 @@ test("PUR-020: absent-scope lookup does not clobber an active project-only Page 
   const sse = createSseReader(sseRes);
 
   try {
-    // 1. Real project write delivers before the absent-scope GET.
+    // 1. Real project write delivers before the absent-scope GET, and project GET reads project declarations.
     await writeFile(join(projectPages, "drawing", "before.js"), "console.log('before');");
     const beforeFrame = await sse.next((f) => f.event === "file");
     expect(JSON.parse(beforeFrame.data)).toEqual({ path: "before.js" });
 
-    // 2. User-only handler receives GET /pages/drawing/state (prospective nonexistent user path).
-    const stateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
-    expect(stateRes.status).toBe(200);
+    const projectStateRes = await projectScoped(
+      new Request("http://127.0.0.1:5180/pages/drawing/state"),
+    );
+    expect(projectStateRes.status).toBe(200);
+    const projectState = (await projectStateRes.json()) as {
+      agent: Record<string, string>;
+      agentError?: string;
+    };
+    expect(projectState.agent).toEqual({ ping: "project ping" });
+    expect(projectState.agentError).toBeUndefined();
+
+    // 2. After project SSE opened, user-only GET /state MUST return the exact same missing-authored-HTML result (zero project leak).
+    const afterStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
+    expect(afterStateRes.status).toBe(200);
+    const afterState = (await afterStateRes.json()) as {
+      agent: Record<string, string>;
+      agentError?: string;
+    };
+    expect(afterState.agent).toEqual({});
+    expect(afterState.agentError).toBe(beforeState.agentError);
+
+    // Agent event declaration check on user-only handler also stays scoped to userPages (no project leak).
+    const afterAgentPost = await userOnlyAgent(
+      new Request("http://127.0.0.1:5180/pages/drawing/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "ping" }),
+      }),
+    );
+    expect(afterAgentPost.status).toBe(422);
+    const afterAgentBody = (await afterAgentPost.json()) as { error?: string };
+    expect(afterAgentBody.error).toBe(beforeAgentBody.error);
 
     // 3. Next real project write MUST STILL deliver over the active SSE stream (watcher intact!).
     await writeFile(join(projectPages, "drawing", "after.js"), "console.log('after');");

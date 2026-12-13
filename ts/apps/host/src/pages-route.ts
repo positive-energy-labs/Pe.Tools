@@ -408,6 +408,46 @@ const onNoDocument = (row: unknown) =>
 const originOf = (caller: Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
+/** Authored content, never machine state: resolved from the current request's Page directory. */
+async function pageAgentDeclarations(pageDir: string) {
+  const file = join(resolve(pageDir), "index.html");
+  try {
+    const blocks: DefaultTreeAdapterMap["element"][] = [];
+    const visit = (node: DefaultTreeAdapterMap["node"]) => {
+      if (
+        "tagName" in node &&
+        node.attrs.some((attr) => attr.name === "id" && attr.value === "pe-agent")
+      )
+        blocks.push(node);
+      if ("childNodes" in node) node.childNodes.forEach(visit);
+    };
+    visit(parse(await readFile(file, "utf8")));
+    const [block] = blocks;
+    if (!block) return {};
+    if (
+      blocks.length !== 1 ||
+      block.tagName !== "script" ||
+      !block.attrs.some((attr) => attr.name === "type" && attr.value === "application/json")
+    )
+      throw Error('expected one <script type="application/json" id="pe-agent">');
+    return z
+      .record(
+        z.string().min(1),
+        z
+          .string()
+          .regex(/\S/)
+          .regex(/^[^\r\n]+$/),
+      )
+      .parse(
+        JSON.parse(block.childNodes.map((node) => ("value" in node ? node.value : "")).join("")),
+      );
+  } catch (error) {
+    throw Error(
+      `Invalid pe-agent declaration in Page file ${file}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /**
  * One Page's log and text projection. They are machine state (ADR 0037 rule 6) stored in `pe.db`
  * `kv`, never in the Page's own folder in a home. Appends are serial per page.
@@ -476,45 +516,6 @@ export class PageState {
       readKvJson(this.storage, PAGE_TEXT_NS, this.scope, peRoutes["page.text"].body.nullable()) ??
       null
     );
-  }
-  /** Authored content, never machine state: imports and unopened Pages declare the same events. */
-  async agent() {
-    const file = join(this.pageDir, "index.html");
-    try {
-      const blocks: DefaultTreeAdapterMap["element"][] = [];
-      const visit = (node: DefaultTreeAdapterMap["node"]) => {
-        if (
-          "tagName" in node &&
-          node.attrs.some((attr) => attr.name === "id" && attr.value === "pe-agent")
-        )
-          blocks.push(node);
-        if ("childNodes" in node) node.childNodes.forEach(visit);
-      };
-      visit(parse(await readFile(file, "utf8")));
-      const [block] = blocks;
-      if (!block) return {};
-      if (
-        blocks.length !== 1 ||
-        block.tagName !== "script" ||
-        !block.attrs.some((attr) => attr.name === "type" && attr.value === "application/json")
-      )
-        throw Error('expected one <script type="application/json" id="pe-agent">');
-      return z
-        .record(
-          z.string().min(1),
-          z
-            .string()
-            .regex(/\S/)
-            .regex(/^[^\r\n]+$/),
-        )
-        .parse(
-          JSON.parse(block.childNodes.map((node) => ("value" in node ? node.value : "")).join("")),
-        );
-    } catch (error) {
-      throw Error(
-        `Invalid pe-agent declaration in Page file ${file}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
   }
   async writeText(value: z.infer<(typeof peRoutes)["page.text"]["body"]>) {
     const seq = lastSeq(await this.rows());
@@ -1420,7 +1421,7 @@ export function createPagesHandler(
       let agent = {};
       let agentError;
       try {
-        agent = await state.agent();
+        agent = await pageAgentDeclarations(where.dir);
       } catch (error) {
         agentError = error instanceof Error ? error.message : String(error);
       }
@@ -1465,7 +1466,7 @@ export function createPagesHandler(
       if (originOf(caller) === "agent") {
         let agent;
         try {
-          agent = await state.agent();
+          agent = await pageAgentDeclarations(where.dir);
         } catch (error) {
           return problem(422, error instanceof Error ? error.message : String(error));
         }
