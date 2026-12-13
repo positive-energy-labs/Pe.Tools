@@ -1,17 +1,47 @@
 /**
- * C# launch rows (`PeRoutes.generated.cs`) derive from the route manifest (`route-links-cs.ts`),
+ * C# launch rows (`PeRoutes.generated.cs`) derive from the route declarations (`route-links-cs.ts`),
  * and stay outside the C# op catalog digest (`ops-catalog-hash.ts`) so a route edit moves no digest.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { hashedSources } from "../../../packages/host-contracts/scripts/ops-catalog-hash.ts";
-import { ROUTES_CS } from "../../../packages/host-contracts/scripts/route-links-cs.ts";
+import {
+  renderRoutesCs,
+  ROUTES_CS,
+} from "../../../packages/host-contracts/scripts/route-links-cs.ts";
+import {
+  routeAddress,
+  routeAt,
+  routeKeys,
+  routeViewRoutes,
+} from "../../../packages/host-contracts/src/agent/route-address.ts";
+import {
+  appRouteByKey,
+  appRouteByPath,
+} from "../../../packages/host-contracts/src/agent/route-directory.ts";
+import { routeManifest } from "../../../packages/host-contracts/src/agent/route-manifest.ts";
 
 const repo = resolve(import.meta.dirname, "../../../..");
+
+test("the checked launch and web addresses agree with the declared route identities", () => {
+  expect(readFileSync(ROUTES_CS, "utf8").replaceAll("\r\n", "\n")).toBe(renderRoutesCs());
+  for (const key of routeKeys) expect(routeAt(routeAddress(key).path)).toBe(key);
+  for (const row of routeManifest) {
+    expect(appRouteByKey(row.key)?.path).toBe(routeAddress(row.key).path);
+    expect(appRouteByPath(row.path)?.key).toBe(row.key);
+  }
+  expect(routeAt("/pea")).toBe("chat");
+  expect(appRouteByKey("pea")).toBeUndefined();
+  for (const key of ["session-admin", "space"]) {
+    expect(routeAt(`/${key}`)).toBe(key);
+    expect(appRouteByKey(key)).toBeUndefined();
+    expect(routeViewRoutes).not.toContain(key);
+  }
+});
 
 test("route-links-cs owns the C# launch rows: its check goes red when they are stale", () => {
   const scratch = mkdtempSync(join(tmpdir(), "route-codegen-"));

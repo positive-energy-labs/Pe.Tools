@@ -1,28 +1,6 @@
-import type { RouteDirectory } from "./route-graph.ts";
-import { routeManifest } from "./route-manifest.ts";
+import { routeManifest, type AppTask, type RouteManifestEntry } from "./route-manifest.ts";
+export { APP_TASKS, type AppTask } from "./route-manifest.ts";
 
-/** Every route's directory metadata, derived directly from the Route Manifest. */
-export const routeDirectory: readonly {
-  key: string;
-  product?: string;
-  directory: RouteDirectory;
-}[] = routeManifest.map(({ key, kind: _, needs: __, panes: ___, ...row }) => {
-  const { product, ...directory } = { product: undefined, ...row };
-  return {
-    key,
-    ...(product ? { product } : {}),
-    directory: directory as RouteDirectory,
-  };
-});
-export const APP_TASKS = [
-  "Start / open work",
-  "Build / audit families",
-  "Calculate loads & airflow",
-  "Coordinate model data",
-  "Ask / automate",
-  "Explore / maintain",
-] as const;
-export type AppTask = (typeof APP_TASKS)[number];
 export type AppExposure = "Main" | "Preview" | "Archive";
 /** The surfaces a route declares its own mount for. */
 export type RouteSurface = "web" | "pwa" | "tray";
@@ -30,7 +8,7 @@ export type RouteSurface = "web" | "pwa" | "tray";
 export type AppSurface = RouteSurface | "revit-strip" | "revit-pane";
 export type AppRouteMount = "full" | "compact";
 export interface AppRoute {
-  key: string;
+  key: RouteManifestEntry["key"];
   surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
   path: string;
   title: string;
@@ -47,15 +25,39 @@ export interface AppRoute {
   resume?: "document";
 }
 
-export const ROUTE_DIRECTORY: readonly AppRoute[] = routeDirectory.map(({ directory: d, key }) => ({
-  ...d,
-  key,
-  iconKey: d.icon,
-  task: d.category as AppTask,
-  description: d.blurb,
-  aliases: d.aliases.join(" "),
-  directory: d.listed,
-}));
+export const ROUTE_DIRECTORY: readonly AppRoute[] = routeManifest.map(
+  ({
+    key,
+    path,
+    title,
+    label,
+    surfaces,
+    icon,
+    category,
+    blurb,
+    exposure,
+    aliases,
+    runtimeNeed,
+    satellites,
+    listed,
+    ...entry
+  }) => ({
+    key,
+    path,
+    title,
+    label,
+    surfaces,
+    exposure,
+    runtimeNeed,
+    satellites,
+    iconKey: icon,
+    task: category,
+    description: blurb,
+    aliases: aliases.join(" "),
+    directory: listed,
+    ...("resume" in entry ? { resume: entry.resume } : {}),
+  }),
+);
 
 export function appRouteByPath(path: string): AppRoute | undefined {
   return ROUTE_DIRECTORY.find(
@@ -65,6 +67,12 @@ export function appRouteByPath(path: string): AppRoute | undefined {
 export function appRouteByKey(key: string): AppRoute | undefined {
   return ROUTE_DIRECTORY.find((route) => route.key === key);
 }
+export function routePath(key: string): string {
+  const route = appRouteByKey(key);
+  if (!route) throw Error(`Unknown web route: ${key}`);
+  return route.path;
+}
+
 /**
  * What one surface's shell may do. The app bar and the router read this record and never branch
  * on the surface name: a surface ruling is a change to this data, not a new `if`.

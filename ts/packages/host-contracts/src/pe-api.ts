@@ -1,7 +1,4 @@
 import { z } from "zod";
-import { hostDescriptorSchema } from "./host-descriptor.ts";
-import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
-import { apertureSaveSchema, apertureStatusSchema } from "./aperture.ts";
 import type { SessionObservation } from "./sdk-contract.ts";
 
 /** An authored scratch Page. Publication needs no document target. */
@@ -78,7 +75,6 @@ export const peErrorSchema = z.object({
     details: z.unknown().optional(),
   }),
 });
-const none = z.undefined();
 export const threadPresenceSchema = z.strictObject({
   thread: z.string().min(1).nullable(),
   visible: z.boolean(),
@@ -114,8 +110,6 @@ export function bootstrapBlockers(rows: readonly SessionObservation[]): string[]
     ];
   });
 }
-const object = z.record(z.string(), z.unknown());
-const ok = z.object({ ok: z.boolean() }).passthrough();
 type Principal = "read" | "caller" | "human" | "human-or-pea";
 export type PeRoutePermission = Principal | "admin" | "grant" | "operation";
 type Owner = "history" | "pe" | "pages" | "gateway" | "plugins";
