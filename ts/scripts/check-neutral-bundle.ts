@@ -4,6 +4,7 @@
  * bare Node builtin import, and on any import the bundler cannot resolve, anywhere in the graph.
  * Nothing is written: the bundle is generated in memory and dropped.
  */
+import { spawnSync } from "node:child_process";
 import { createRequire, isBuiltin } from "node:module";
 import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,10 +24,14 @@ const NEUTRAL_TARGETS = [
   "packages/host-core/src/reads/index.ts",
   "packages/host-core/src/homes/index.ts",
   "products/duct-systems/host/src/index.ts",
+  "products/duct-systems/host/src/product.ts",
   "products/ducts/host/src/index.ts",
+  "products/ducts/host/src/product.ts",
   "products/families/host/src/index.ts",
   "products/fans/host/src/index.ts",
+  "products/fans/host/src/product.ts",
   "products/rooms/host/src/index.ts",
+  "products/rooms/host/src/product.ts",
 ] as const;
 
 // Rolldown ships inside vite-plus's core; resolve it the way the repo's other tool probes do.
@@ -82,4 +87,15 @@ for (const target of NEUTRAL_TARGETS) {
     for (const problem of problems) console.error(`  - ${problem}`);
   } else console.log(`neutral bundle green: ${target}`);
 }
+const familiesTypes = spawnSync(
+  process.execPath,
+  [
+    createRequire(import.meta.url).resolve("typescript/bin/tsc"),
+    "--project",
+    resolve(root, "products/families/host/tsconfig.neutral.json"),
+  ],
+  { stdio: "inherit" },
+);
+if (familiesTypes.status === 0) console.log("neutral types green: @pe/families-host");
+else failures.push("@pe/families-host types");
 process.exitCode = failures.length ? 1 : 0;

@@ -1095,12 +1095,6 @@ importers:
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../../packages/host-internal
-      '@pe/product-catalog':
-        specifier: workspace:*
-        version: link:../../../packages/product-catalog
-      '@pe/runtime':
-        specifier: workspace:*
-        version: link:../../../packages/runtime
       effect:
         specifier: 'catalog:'
         version: 4.2.0

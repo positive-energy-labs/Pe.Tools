@@ -2,8 +2,6 @@ import { Effect } from "effect";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { product } from "@pe/ducts-contract/product";
 import type { Home } from "@pe/host-contracts/homes";
-import type { HomeRoot } from "@pe/host-contracts/storage-types";
-import { desktopHomeDirectorySource } from "@pe/host-internal/home-files";
 import {
   catalogReading,
   readDuctCatalogsFromContentStore,
@@ -32,8 +30,8 @@ export {
 export const catalogsHome = {
   name: "duct-catalogs",
   schema: catalogReading,
-  read: (homes: readonly Home[], _bindHome: (home: Home) => HomeRoot): Promise<CatalogReading> =>
-    readDuctCatalogsFromSource(homes, desktopHomeDirectorySource),
+  read: (homes: readonly Home[], source: CatalogDirectorySource): Promise<CatalogReading> =>
+    readDuctCatalogsFromSource(homes, source),
 };
 
 export const readCatalogs = (files: HomeFiles["Service"], pointer?: string | null) =>

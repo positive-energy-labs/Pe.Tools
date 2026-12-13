@@ -47,8 +47,7 @@ const makeReader = (name: string, tag: string): DeclaredHomeReader => ({
 
 describe("Wave 2 Phase 1 desktop seams", () => {
   test("HomeFiles.layer owns per-instance reader maps: two independent instances never leak or collide, and duplicates throw", async () => {
-    const bindHome = resolveDesktopHostConfig().stateTree().home;
-    const layerA = HomeFiles.layer(bindHome, {
+    const layerA = HomeFiles.layer({
       firm: null,
       homes: () => [],
       readers: {
@@ -56,7 +55,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
         onlyA: makeReader("onlyA", "secret-A"),
       },
     });
-    const layerB = HomeFiles.layer(bindHome, {
+    const layerB = HomeFiles.layer({
       firm: null,
       homes: () => [],
       readers: {
@@ -90,7 +89,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
 
     // Duplicate reader keys fail fast on layer construction.
     expect(() =>
-      HomeFiles.layer(bindHome, {
+      HomeFiles.layer({
         firm: null,
         homes: () => [],
         readers: [

@@ -25,10 +25,10 @@ export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: D
   return { snapshot: { ...snapshot, slots: { ...snapshot.slots, ...flow.slots } }, flow };
 };
 
-export const acquireSnapshotInputs = async (
+export const acquireSnapshotInputs = <E, R>(
   settings: readonly SettingTierRead[],
-  read: (slots: ReturnType<typeof ductSlotRequest>) => Promise<DuctSnapshot>,
-) => snapshotInputs(settings, await read(ductSlotRequest(settings)));
+  read: (slots: ReturnType<typeof ductSlotRequest>) => Effect.Effect<DuctSnapshot, E, R>,
+) => Effect.map(read(ductSlotRequest(settings)), (snapshot) => snapshotInputs(settings, snapshot));
 
 export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
   target: DocumentKey,

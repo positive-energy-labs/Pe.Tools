@@ -19,7 +19,7 @@ import { roomsSheetSlot } from "@pe/rooms-contract/slots";
 import { takeoffCaptureSchema } from "@pe/rooms-contract/takeoffs";
 import { Effect } from "effect";
 import { z } from "zod";
-import { applyStaged, buildRhvacInsert, rhvacRunnerOps, runRhvacOp } from "./rhvac-portable.ts";
+import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 import { readZoneMeta } from "./takeoff-adoption.ts";
 import {
   projectTakeoffSnapshot,
@@ -37,7 +37,6 @@ export {
   readZoneMeta,
   RegionProvenance,
   rhvacRunnerOps,
-  runRhvacOp,
   takeoffProjectIndexRequest,
   ZoneProvenance,
 };

@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./product": "./src/product.ts",
-    "./rhvac": "./src/rhvac-ops.ts",
+    "./rhvac": "./src/rhvac-portable.ts",
     "./takeoff-projection": "./src/takeoff-ops.ts"
   },
   "scripts": {

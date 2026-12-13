@@ -10,10 +10,8 @@ import {
 import type { z } from "zod";
 import type { HostBodies } from "@pe/host-contracts/agent/product";
 import { Refused, RevitRead } from "@pe/host-core";
-import { matchRosterDocument } from "@pe/host-internal/target-homes";
-import { io, type EmitCall, type LocalRun } from "@pe/host-internal/product";
+import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
-import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import { product } from "@pe/rooms-contract/product";
 import {
   takeoffSnapshotInput,
@@ -25,7 +23,7 @@ import {
   projectTakeoffViews,
   takeoffProjectIndexRequest,
 } from "./takeoff-ops.ts";
-import * as rhvac from "./rhvac-ops.ts";
+import { rhvacRunnerOps } from "./rhvac-portable.ts";
 import { takeoffs, type Deps } from "./takeoffs.ts";
 
 type Bodies = Required<HostBodies<typeof product, never, never, Deps, LocalRun, EmitCall>>;
@@ -58,17 +56,6 @@ const live = (target: DocumentActTarget, snapshot: TakeoffSnapshot) => ({
   snapshot: takeoffSnapshotSchema.parse(snapshot),
 });
 
-/** The `.r10` writer of the sync command. A test injects `openFile` and `syncFile` here. */
-export const commandFiles = ({ openFile, syncFile, roots }: Deps) => ({
-  open: (path: string) => (openFile ? io(() => openFile(path)) : rhvac.rhvacOpen(roots, { path })),
-  sync: (request: RhvacSyncRequest, expectedVersion: string) =>
-    syncFile
-      ? io(() => syncFile(request, expectedVersion))
-      : rhvac.rhvacSync(roots, request, expectedVersion),
-  applyStaged: rhvac.applyStaged,
-  buildInsert: rhvac.buildRhvacInsert,
-});
-
 export const files: Bodies["files"] = {
   observation: (args, { deps }) => query(deps, observations.input.parse(args)),
   async "takeoff-capture"(args, { document, sessions }) {
@@ -91,13 +78,13 @@ export const files: Bodies["files"] = {
 
 // Unannotated, so `implement()` checks the table against what the declaration emits.
 export const emits = {
-  observations: Effect.fnUntraced(function* ({ target, request, scope }: EmitCall["call"]) {
+  observations: Effect.fn("Takeoffs.emitSnapshot")(function* ({
+    target: exact,
+    request,
+  }: EmitCall["call"]) {
     const native = yield* RevitRead;
-    const documents = yield* native.documents;
-    const document = matchRosterDocument(
-      documents.filter((row) => !scope.bridgeSessionId || row.sessionId === scope.bridgeSessionId),
-      target,
-      scope.documentFence,
+    const document = (yield* native.documents).find(
+      (row) => row.sessionId === exact.session && row.act.key === exact.key,
     );
     if (!document?.address)
       return yield* new Refused({
@@ -106,7 +93,6 @@ export const emits = {
         status: 409,
       });
     const at = addressSchema.parse(document.address);
-    const exact = { kind: "document" as const, ...document.act, session: document.sessionId };
     const [result, index] = yield* Effect.all(
       [
         native.native("takeoffs.snapshot", {
@@ -136,8 +122,6 @@ export const emits = {
     return {
       capture: live(document.act, snapshot),
       value: result.body,
-      ranOn: document.act,
-      document: document.address,
     };
   }),
 };
@@ -156,17 +140,15 @@ export const http: Bodies["http"] = {
   },
 };
 
-export const local: Bodies["local"] = {
+export const local: Omit<Bodies["local"], "rhvac.sync" | "rhvac.launch"> = {
   "takeoffs.saved": ({ captureId, ...input }, deps) =>
     Effect.tryPromise({
       try: () => query(deps, { ...input, capture: captureId, saved: true }),
       catch: (error) =>
         new Refused({ problem: "takeoffs.saved", message: String(error), status: 400 }),
     }),
-  "rhvac.open": (input, { roots }) => rhvac.rhvacOpen(roots, input),
-  "rhvac.assemblies": (input, { roots }) => rhvac.rhvacAssemblies(roots, input),
-  "rhvac.sync": (input, { roots }) => rhvac.rhvacSync(roots, input),
-  "rhvac.launch": (input) => rhvac.rhvacLaunch(input),
-  "rhvac.takeoff": (input) => rhvac.rhvacTakeoff(input),
-  "rhvac.list": (input) => rhvac.rhvacList(input),
+  "rhvac.open": rhvacRunnerOps.open,
+  "rhvac.assemblies": rhvacRunnerOps.assemblies,
+  "rhvac.takeoff": rhvacRunnerOps.takeoff,
+  "rhvac.list": rhvacRunnerOps.list,
 };

@@ -62,7 +62,7 @@ import {
 import { homeFileKind } from "./home-file-kind.ts";
 import { fileWorkRefusal } from "./file-homes.ts";
 import { invocationContext } from "@pe/runtime/context";
-import { sha256Hex, writeRunOutput, type StoredFile } from "@pe/host-contracts/node/kinds";
+import { writeRunOutput, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/node/service-identity";
 import { runFileKind } from "./run-files.ts";
@@ -422,52 +422,37 @@ export const writeRun = (
     }),
   );
 
-/** Create a new member; refuses an existing path. */
-export const writeMember = (request: PodMemberWriteRequest, ctx: PodContext = {}) =>
+/** The Pod write door also returns the exact Homes receipt for Work retirement. */
+export const writeMemberWithEvidence = (
+  request: PodMemberWriteRequest | PodMemberSaveRequest,
+  ctx: PodContext = {},
+) =>
   writeLock.withPermit(
     Effect.gen(function* () {
-      const key = "pod.member.write";
+      const expected = "expectedSha256" in request ? request.expectedSha256 : null;
+      const key = expected === null ? "pod.member.write" : "pod.member.save";
       const target = yield* writablePath(request, ctx, key);
       const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(key, target, request, content, null, ctx.pointer, ctx);
+      const wrote = yield* throughDoor(key, target, request, content, expected, ctx.pointer, ctx);
       if (!wrote.ok)
         return yield* Effect.fail(
           wrote.refused.problem === "home.conflict"
-            ? new LocalOpError(key, `Member '${request.path}' already exists.`, 409)
+            ? new LocalOpError(
+                key,
+                `Member '${request.path}' ${expected === null ? "already exists." : "changed since it was read."}`,
+                409,
+              )
             : new LocalOpError(key, wrote.refused.message, wrote.refused.status),
         );
-      return written({ ...request, content });
+      return { file: written({ ...request, content }), home: wrote.value, content };
     }),
   );
 
-/**
- * Overwrite a member only when its current bytes are the ones the editor read. The bytes it
- * replaces rest under `state\Blobs\sha256\<expectedSha256>`: the caller already holds that hash.
- */
-export const saveMember = (request: PodMemberSaveRequest, ctx: PodContext = {}) =>
-  writeLock.withPermit(
-    Effect.gen(function* () {
-      const key = "pod.member.save";
-      const target = yield* writablePath(request, ctx, key);
-      const content = storedSchemaPaths(request.content);
-      const wrote = yield* throughDoor(
-        key,
-        target,
-        request,
-        content,
-        request.expectedSha256,
-        ctx.pointer,
-        ctx,
-      );
-      if (!wrote.ok)
-        return yield* Effect.fail(
-          wrote.refused.problem === "home.conflict"
-            ? new LocalOpError(key, `Member '${request.path}' changed since it was read.`, 409)
-            : new LocalOpError(key, wrote.refused.message, wrote.refused.status),
-        );
-      return written({ ...request, content });
-    }),
-  );
+export const writeMember = (request: PodMemberWriteRequest, ctx?: PodContext) =>
+  writeMemberWithEvidence(request, ctx).pipe(Effect.map(({ file }) => file));
+
+export const saveMember = (request: PodMemberSaveRequest, ctx?: PodContext) =>
+  writeMemberWithEvidence(request, ctx).pipe(Effect.map(({ file }) => file));
 
 /** A member write lands in the pod's own home, in place, through the one Homes door. */
 const resolvePodHomesContext = (ctx: PodContext) =>

@@ -1,27 +1,25 @@
-import { implement, type CommandBody } from "@pe/host-internal/product";
+import { implement } from "@pe/host-internal/product";
 import { product } from "@pe/rooms-contract/product";
 import { emits, files, http, local } from "./bodies.ts";
 import { readings } from "./readings.ts";
-import { roomsExecutors, roomsSheet } from "./rooms.ts";
-import { takeoffExecutors, type Deps } from "./takeoffs.ts";
-
-type Key = keyof ReturnType<typeof roomsExecutors> | keyof ReturnType<typeof takeoffExecutors>;
-// ponytail: each body builds its group's executors again; they hold no state. Split when one does.
-const body =
-  (key: Key): CommandBody<Deps> =>
-  (bridge, deps) =>
-    ({ ...roomsExecutors(bridge, deps), ...takeoffExecutors(bridge, deps) })[key];
-
+import { roomWrite, roomsSheet } from "./rooms.ts";
+import { takeoffWrite, takeoffSync, type Deps } from "./takeoffs.ts";
 /** The host half of both routes: one body per declared reading and command. */
 export const host = implement<typeof product, Deps>(product, {
   readings,
   commands: {
-    "rooms.partition": body("rooms.partition"),
-    "rooms.draw": body("rooms.draw"),
-    "rooms.merge": body("rooms.merge"),
-    "takeoffs.adopt": body("takeoffs.adopt"),
-    "takeoffs.partition": body("takeoffs.partition"),
-    "takeoffs.sync": body("takeoffs.sync"),
+    "rooms.partition": (deps) => roomWrite("rooms.partition", false, deps),
+    "rooms.partition.preview": (deps) => roomWrite("rooms.partition", true, deps),
+    "rooms.draw": (deps) => roomWrite("rooms.draw", false, deps),
+    "rooms.draw.preview": (deps) => roomWrite("rooms.draw", true, deps),
+    "rooms.merge": (deps) => roomWrite("rooms.merge", false, deps),
+    "rooms.merge.preview": (deps) => roomWrite("rooms.merge", true, deps),
+    "takeoffs.adopt": (deps) => takeoffWrite("takeoffs.adopt", false, deps),
+    "takeoffs.adopt.preview": (deps) => takeoffWrite("takeoffs.adopt", true, deps),
+    "takeoffs.partition": (deps) => takeoffWrite("takeoffs.partition", false, deps),
+    "takeoffs.partition.preview": (deps) => takeoffWrite("takeoffs.partition", true, deps),
+    "takeoffs.sync": (deps) => takeoffSync(false, deps),
+    "takeoffs.sync.preview": (deps) => takeoffSync(true, deps),
     "sheet.plan": roomsSheet("sheet.plan"),
     "sheet.apply": roomsSheet("sheet.apply"),
   },
