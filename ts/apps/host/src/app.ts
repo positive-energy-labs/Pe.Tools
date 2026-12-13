@@ -77,6 +77,7 @@ import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
   contextCallerOf,
+  isAppPageFrame,
   loadOffItsPage,
   OPAQUE_ORIGIN,
   opaqueAdmitted,
@@ -158,7 +159,10 @@ export const coreRequestIdentityMiddleware = (
         const pathname = url.pathname;
         const origin = flatHeaders.origin;
         const browser = origin !== undefined || flatHeaders["sec-fetch-site"] !== undefined;
-        const navigation = req.method === "GET" && isNavigation(req);
+        const documentRead = req.method === "GET" || req.method === "HEAD";
+        const destination = flatHeaders["sec-fetch-dest"];
+        const pageDocument = documentRead && /^\/pages\/[^/]+\/(?:.*\.html)?$/i.test(pathname);
+        const navigation = (req.method === "GET" || pageDocument) && isNavigation(req);
 
         // Sandboxed Page preflight (ADR 0062).
         if (directLoopback && req.method === "OPTIONS" && origin === OPAQUE_ORIGIN) {
@@ -418,11 +422,17 @@ export const coreRequestIdentityMiddleware = (
 
         // The local browser reads a receipt as the same person who submitted it. A stale
         // session on a write asks the tab to re-admit through its hidden frame.
+        const cookieRequest = pageDocument
+          ? isAppPageFrame(flatHeaders["sec-fetch-site"], destination)
+          : !(
+              documentRead &&
+              (isNavigation(req) || destination === "document" || destination === "iframe")
+            );
         const cookieToken = readCookieValue(flatHeaders.cookie, browserCookieName);
         if (
           directLoopback &&
           browser &&
-          !navigation &&
+          cookieRequest &&
           !STATIC_PUBLIC_PATH.test(pathname) &&
           !isPea &&
           !isClientReadOnly &&

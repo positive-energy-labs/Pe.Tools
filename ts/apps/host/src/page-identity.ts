@@ -44,6 +44,12 @@ function expireHostCredential(token: Secret, delay: number, cleanup: () => void)
 /** What a sandboxed document's requests carry as `Origin`: a Page's, since every Page is sandboxed. */
 export const OPAQUE_ORIGIN = "null";
 
+/** Cookies span loopback ports. Only a same-origin iframe is the person's app framing a Page. */
+export const isAppPageFrame = (
+  site: string | null | undefined,
+  destination: string | null | undefined,
+) => site === "same-origin" && destination === "iframe";
+
 export const PAGE_LOAD_HEADER = "x-pe-page-load";
 export const PAGE_LOAD_QUERY = "pe-page-load";
 
