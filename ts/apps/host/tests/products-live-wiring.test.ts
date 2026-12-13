@@ -182,7 +182,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
     const ctxToken = mintContext({ kind: "human", via: "cli" });
     try {
       let port = 0;
-      const latch = Deferred.makeUnsafe<void>();
       const handle = Deferred.makeUnsafe<ServiceHostHandle>();
       const readRuntime: DesktopReadRuntime = {};
       const coreLayer = desktopHostLayer(hostOwnership, {
@@ -202,10 +201,9 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
           config: hostOwnership,
           coreLayer,
           readRuntime,
-          port: 0,
           capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
-          authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
-          lifecycle: { latch, handle },
+
+          lifecycle: { handle },
           webRoot: null,
         },
         () => port,

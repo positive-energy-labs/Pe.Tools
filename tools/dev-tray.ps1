@@ -138,7 +138,7 @@ if ($matches.Count -eq 1) {
     }
 } else {
     if ($existingSupervisor) {
-        Start-Process -FilePath $node -ArgumentList @('--import', 'jiti/register', 'src/dev.ts') -WorkingDirectory (Join-Path $checkoutRoot 'ts/apps/host') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $state 'dev-host.log') -RedirectStandardError (Join-Path $state 'dev-host-error.log')
+        Start-Process -FilePath $node -ArgumentList @('scripts/run-t3-pe.ts', '--frontend') -WorkingDirectory (Join-Path $checkoutRoot 'ts/apps/host') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $state 'dev-host.log') -RedirectStandardError (Join-Path $state 'dev-host-error.log')
     } else {
         $watchArguments = @('scripts/dev-watch.ts')
         if (-not $Window) { $watchArguments += '--show' }

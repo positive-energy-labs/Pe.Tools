@@ -10,13 +10,12 @@ import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { addPeHttpRoutes } from "../src/pe-routes.ts";
 import { effectTest } from "./effect-test.ts";
 import { desktopHostLayer } from "../src/compose.ts";
-import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { readFileSync } from "node:fs";
+import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Schema } from "effect";
 import { expect, test } from "vite-plus/test";
 import {
   builtinLocalCatalog,
@@ -25,14 +24,15 @@ import {
   hostSessionSummaryDataSchema,
   ribbonReadDataSchema,
 } from "@pe/host-contracts/operation-types";
-import { makeHttpLive } from "../src/app.ts";
+import { spawn } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { exited, stopOwned } from "../../../tests/e2e/owned-runtime.ts";
 
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
 
 /**
  * The one vertical boundary test (owner's philosophy: one seam test, no unit sprawl). It boots the
- * real `makeHttpLive` composition on an ephemeral port, then asserts the whole seam: service file,
+ * built host plugin on an ephemeral port, then asserts the whole seam: service file,
  * status, static SPA fallback, the host-owned `/pe` routes, and graceful token-authorized shutdown.
  */
 
@@ -105,41 +105,38 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
   // appBase is resolved the same way the running host resolves it (LOCALAPPDATA now = temp).
   const appBase = hostOwnership.rootPath;
 
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
-  // effect-edge: island, phase 5
-  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
-  const program = Effect.scoped(
-    Effect.gen(function* () {
-      const HttpLive = makeHttpLive({
-        config: hostOwnership,
-        capabilities: { revit: true },
-        port: 0,
-        lifecycle: { latch, handle },
-        webRoot: webDir,
-      });
-      yield* Effect.raceFirst(Layer.launch(HttpLive), Deferred.await(latch));
-    }),
+  writeFileSync(
+    join(webDir, "pe-web-build.json"),
+    JSON.stringify({ service: hostOwnership.serviceName }),
   );
-
-  // effect-edge: island, phase 5
-  const done = Effect.runPromise(program);
-
+  const host = spawn(process.execPath, ["scripts/run-t3-pe.ts"], {
+    cwd: join(import.meta.dirname, ".."),
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    env: { ...process.env, PE_NO_WEB: undefined },
+    windowsHide: true,
+  });
+  let log = "";
+  const capture = (chunk: Buffer) => {
+    log = (log + chunk).slice(-12_000);
+  };
+  host.stdout!.on("data", capture);
+  host.stderr!.on("data", capture);
   try {
-    // A published service file precedes terminal context creation. The host's handle signals
-    // completed acquisition; retain the independent file read below as the boundary assertion.
-    await Promise.race([
-      // effect-edge: island, phase 5
-      Effect.runPromise(Deferred.await(handle)),
-      done.then(() => {
-        throw new Error("Host exited before readiness");
-      }),
-    ]);
+    const contextPath = hostContextTokenPath(hostOwnership.rootPath, hostOwnership.serviceName);
+    await expect
+      .poll(
+        () => {
+          if (host.exitCode !== null) throw Error(`T3 exited at startup: ${log}`);
+          return existsSync(contextPath);
+        },
+        { timeout: 90_000 },
+      )
+      .toBe(true);
     // (1) service file exists with the ACTUAL bound port + token.
     const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
     expect(file.port).toBeGreaterThan(0);
     expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
-    expect(file.pid).toBe(process.pid);
+    expect(log).toContain(`Plugin host pid=${file.pid}\n`);
     expect(file.lane).toBe("dev");
 
     const base = `http://127.0.0.1:${file.port}`;
@@ -245,12 +242,12 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
     }
 
-    // (3) static: /a.txt serves, and an unknown no-extension route falls back to index.html.
+    // (3) The plugin serves static bytes and falls back to the SPA on a Pe navigation.
     const asset = await fetch(`${base}/a.txt`);
     expect(asset.status).toBe(200);
     expect(await asset.text()).toBe("alpha");
 
-    const spa = await fetch(`${base}/some/spa/route`, { headers: { accept: "text/html" } });
+    const spa = await fetch(`${base}/work/fans`, { headers: { accept: "text/html" } });
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
     const opsPage = await fetch(`${base}/ops`, { headers: { accept: "text/html" } });
@@ -286,14 +283,25 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     });
     expect(shutdown.status).toBe(200);
 
-    await done; // scope teardown: graceful server close + service-file delete.
-
+    await exited(host, 15_000);
+    expect(host.exitCode).toBe(0);
+    const db = new DatabaseSync(desktopPeDbPath(hostOwnership), { readOnly: true });
+    try {
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM host_fact WHERE json_extract(payload_json, '$.body.event') = 'app_boot'",
+          )
+          .get()?.count,
+      ).toBe(1);
+    } finally {
+      db.close();
+    }
     expect(await readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
     await expect(fetch(`${base}/host/status`)).rejects.toBeDefined();
   } finally {
-    // effect-edge: island, phase 5
-    Effect.runSync(Deferred.succeed(latch, undefined));
-    await done.catch(() => {});
+    if (host.connected) host.disconnect();
+    await exited(host, 15_000).catch(() => stopOwned(host));
     if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = prevLocalAppData;
     if (prevProductHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
@@ -303,7 +311,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     rmSync(localAppData, { recursive: true, force: true });
     rmSync(webDir, { recursive: true, force: true });
   }
-}, 30_000);
+}, 120_000);
 
 function peMounts() {
   return HttpRouter.use((router) =>

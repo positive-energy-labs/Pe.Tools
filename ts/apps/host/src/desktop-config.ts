@@ -63,7 +63,7 @@ export function resolveDesktopHostConfig(
   argv: readonly string[] = process.argv,
   options?: ResolveDesktopHostConfigOptions,
 ): DesktopHostConfigValue {
-  const revit = !argv.includes(NO_REVIT_ARGUMENT);
+  const revit = !argv.includes(NO_REVIT_ARGUMENT) && process.env.PE_DEV_NO_REVIT !== "1";
   const owner = resolveRuntimeOwner({
     requireConfiguredLane: true,
     app: "host",

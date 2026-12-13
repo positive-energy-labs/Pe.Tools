@@ -29,7 +29,7 @@ export function trayExecutable(
   );
 }
 
-export function installedTrayArguments(
+function installedTrayArguments(
   file: ServiceFile,
   show: boolean,
   recoveryRequestId?: string,

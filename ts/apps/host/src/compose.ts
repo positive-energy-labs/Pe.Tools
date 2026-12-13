@@ -4,9 +4,6 @@
  * Wires all 9 `@pe/host-core` bottom ports (`CorePorts`) plus desktop-only services
  * (`DesktopHostConfig`, `RhvacRunner`) from an explicit
  * `DesktopHostConfigValue` — ZERO import-time side effects and ZERO module globals.
- *
- * Both standalone `host-program.ts` and the single-server T3 plugin (`plugin.ts`) boot
- * through `desktopHostLayer`, sharing one scoped service graph per host instance.
  */
 import {
   HostConfig,
@@ -140,7 +137,7 @@ export function localPortsLayer(
 
 /**
  * Compose `@pe/host-core`'s `hostCoreLayer` over `localPortsLayer(config)`.
- * One scoped boot graph for both `host-program.ts` (standalone) and `plugin.ts` (T3 plugin).
+ * The scoped desktop graph built by the T3 plugin.
  */
 export function desktopHostLayer(
   config: DesktopHostConfigValue,

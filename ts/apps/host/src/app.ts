@@ -1,10 +1,5 @@
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
-import {
-  NodeHttpClient,
-  NodeHttpServer,
-  NodeHttpServerRequest,
-  NodeServices,
-} from "@effect/platform-node";
+import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { catalogWorkSpecs } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
@@ -49,16 +44,14 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "e
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer, maxHeaderSize, type IncomingMessage, type Server } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { freemem } from "node:os";
 import { join } from "node:path";
 import { adaptiveWork } from "./adaptive-work.ts";
-import { prepareAgentDirectory } from "./agent-directory.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute } from "./captures-route.ts";
-import { ListenedAt } from "./claim-telemetry.ts";
 import { requireHostMount } from "./command-registry.ts";
-import { desktopHostLayer, type DesktopHostOptions, type DesktopHostServices } from "./compose.ts";
+import type { DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -73,17 +66,11 @@ import {
   adminWindowRoute,
   HostLifecycle,
   resolveHostVersion,
-  ServiceFileLive,
 } from "./host-lifecycle.ts";
-import { peRoutesLayer } from "./host-program.ts";
+import { peRoutesLayer } from "./pe-services.ts";
 import { getHostStatus, listBridgeSessions } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
-import {
-  isDirectLoopback,
-  type T3McpSession,
-  type T3PluginAuthResult,
-  type T3RunLifecycleEvent,
-} from "./local/plugin-types.ts";
+import { isDirectLoopback } from "./local/plugin-types.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
@@ -106,9 +93,7 @@ import { threadPointerPort } from "./thread-pointers.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
-import { logHttpResponse } from "./request-log.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { closeServerSockets, socketsClosedAfter } from "./server-teardown.ts";
 import { instancesReadingsRoute, resolveStartProject } from "./session-route.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
@@ -150,7 +135,6 @@ const readCookieValue = (cookieHeader: string | undefined, name: string): string
 export const coreRequestIdentityMiddleware = (
   port: () => number,
   config: DesktopHostConfigValue,
-  hasT3Auth: boolean,
   frontendOrigin: Effect.Effect<string | undefined>,
 ) => {
   const browserCookieName = `pe-browser-${config.serviceName}`;
@@ -499,8 +483,8 @@ export const coreRequestIdentityMiddleware = (
           return res;
         };
 
-        // Direct-loopback browser write/API cookie verification: a stale cookie from a stopped host
-        // is refused `context.missing` so the tab re-admits via its hidden frame without reloading.
+        // The local browser reads a receipt as the same person who submitted it. A stale
+        // session on a write asks the tab to re-admit through its hidden frame.
         const cookieToken = readCookieValue(flatHeaders.cookie, browserCookieName);
         if (
           directLoopback &&
@@ -509,11 +493,14 @@ export const coreRequestIdentityMiddleware = (
           !STATIC_PUBLIC_PATH.test(pathname) &&
           !isPea &&
           !isClientReadOnly &&
-          req.method !== "GET" &&
-          req.method !== "HEAD" &&
           req.method !== "OPTIONS"
         ) {
-          if (cookieToken !== undefined && !mintedBrowserTokens.has(cookieToken)) {
+          if (
+            req.method !== "GET" &&
+            req.method !== "HEAD" &&
+            cookieToken !== undefined &&
+            !mintedBrowserTokens.has(cookieToken)
+          ) {
             return Response.jsonUnsafe(
               {
                 refusal: {
@@ -532,25 +519,6 @@ export const coreRequestIdentityMiddleware = (
             };
             return yield* Effect.provideService(handler, RequestIdentity, browserHuman);
           }
-        }
-
-        // Standalone direct-loopback host (no T3 authenticateRequest mounted): local browser/loopback
-        // with valid origin/service header acts as local human owner so standalone dev & boot-smoke work.
-        if (
-          directLoopback &&
-          verified.kind === "absent" &&
-          !hasT3Auth &&
-          browser &&
-          flatHeaders[HOST_RUNTIME_SERVICE_HEADER] === config.serviceName
-        ) {
-          const localHuman: RequestIdentityValue = {
-            requestId: randomUUID(),
-            caller: { kind: "human", via: "local" },
-            readOnly: false,
-          };
-          return maybeSetBrowserCookie(
-            yield* Effect.provideService(handler, RequestIdentity, localHuman),
-          );
         }
 
         const identified = yield* Effect.result(identify(verified, randomUUID(), via));
@@ -743,46 +711,13 @@ function makeRevitComposition(
 
 export const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
-/**
- * Both source graphs stop listening and retire browser sockets before the platform's own
- * shutdown waits on them.
- */
-const hostServerLayer = (server: Server, port: number) =>
-  Layer.mergeAll(
-    Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))),
-    // Built right after the platform layer below binds, so it is the true bind time.
-    Layer.sync(ListenedAt, () => ({ ms: Math.round(process.uptime() * 1000) })),
-  ).pipe(
-    Layer.provideMerge(
-      NodeHttpServer.layer(() => server, {
-        host: "127.0.0.1",
-        port,
-        disablePreemptiveShutdown: true,
-        websocket: { WebSocket: RevitBridgeSocket },
-      }),
-    ),
-  );
-
-export interface HttpLiveOptions {
+interface PeAppOptions {
   /** Immutable desktop host configuration (resolved explicitly at boot). */
   readonly config: DesktopHostConfigValue;
-  /** Optional pre-built core+ports layer (used by `hostProgram` & `plugin.ts` for ONE boot graph). */
-  readonly coreLayer?: Layer.Layer<DesktopHostServices>;
-  /** Optional overrides when `makePeAppLayer` builds `desktopHostLayer(config, coreOptions)` itself. */
-  readonly coreOptions?: DesktopHostOptions;
+  readonly coreLayer: Layer.Layer<DesktopHostServices>;
   /** Per-host late-bound read runtime shared between `desktopHostLayer` and `peRoutesLayer`. */
   readonly readRuntime?: DesktopReadRuntime;
-  /** Preferred listen port (0 = ephemeral, used by the boundary test). */
-  readonly port: number;
   readonly capabilities: PeaRuntimeCapabilities;
-  /** Injected listener for socket lifecycle tests. */
-  readonly nodeServer?: Server;
-  /** Delegated auth callback from `T3PluginHost.authenticateRequest` when mounted as a plugin. */
-  readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
-  /** Delegated bearer resolution from `T3PluginHost.resolveMcpSession` when mounted as a plugin. */
-  readonly resolveMcpSession?: (bearer: string) => Promise<T3McpSession | undefined>;
-  /** Delegated run lifecycle subscription from `T3PluginHost.onRunLifecycle` when mounted as a plugin. */
-  readonly onRunLifecycle?: (cb: (event: T3RunLifecycleEvent) => void) => void | (() => void);
   /** Browser origin of the separately owned dev frontend. API requests stay here. */
   readonly webUrl?: Deferred.Deferred<string>;
   /** Boot-scoped shutdown latch + service token, injected by the launch root. */
@@ -798,17 +733,17 @@ export interface HttpLiveOptions {
   /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
   /** Route registrations for the host-owned route surface; tests inject their own. */
-  readonly routeRegistrations?: Parameters<typeof peRoutesLayer>[0];
+  readonly routeRegistrations?: Parameters<typeof peRoutesLayer>[1];
   /** Test sentinel for the complete Revit/SDK/proxy composition. */
   readonly revitCompositionFactory?: typeof makeRevitComposition;
 }
 
 /**
- * Shared Pe Host router + services graph used by BOTH standalone `makeHttpLive` and the single-server
- * T3 plugin (`plugin.ts`). Composes ONE `desktopHostLayer(config)` + in-process `makeInProcDoor`
- * for `/pe/mcp` and `pagesRoute` `live.forward` (zero loopback HTTP, zero ALS).
+ * Pe Host router and services used by the single-server
+ * T3 plugin (`plugin.ts`). The plugin supplies its scoped core services to the HTTP router
+ * and to the in-process MCP and Page request handlers.
  */
-export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
+export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const ReceiptsLive = options.receipts
     ? Layer.succeed(ReceiptExport, options.receipts)
     : ReceiptExport.layer({ host: null, web: null });
@@ -844,12 +779,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
   const baseUrl = () => `http://127.0.0.1:${port()}`;
 
   const readRuntime: DesktopReadRuntime = options.readRuntime ?? {};
-  const identity = coreRequestIdentityMiddleware(
-    port,
-    options.config,
-    Boolean(options.authenticateRequest),
-    frontendOrigin,
-  );
+  const identity = coreRequestIdentityMiddleware(port, options.config, frontendOrigin);
 
   // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
   // `ThreadPointerPort`, ONE `doorPermissionMiddleware`, and ONE `peRoutesLayer` (zero double-build
@@ -971,7 +901,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
         adminWindowRoute,
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(options.routeRegistrations, hostWork, undefined, baseUrl, readRuntime),
+        peRoutesLayer(baseUrl, options.routeRegistrations, hostWork, readRuntime),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl
@@ -994,23 +924,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
 
   const routes = Layer.mergeAll(AppRoutes, peApiErrorsLayer).pipe(Layer.provide(identity));
 
-  const core =
-    options.coreLayer ??
-    desktopHostLayer(options.config, {
-      ...options.coreOptions,
-      readRuntime,
-      ports: {
-        ...options.coreOptions?.ports,
-        principalVerifier: {
-          port,
-          authenticateRequest: options.authenticateRequest,
-          resolveMcpSession: options.resolveMcpSession,
-          onRunLifecycle: options.onRunLifecycle,
-          ...options.coreOptions?.ports?.principalVerifier,
-        },
-      },
-    });
-
+  const core = options.coreLayer;
   const homeFilesLayer = HomeFiles.layer(options.config.stateTree().home, {
     firm: firmRootPath,
     homes: contentHomes,
@@ -1107,34 +1021,3 @@ const familiesReaderLayer = FamiliesReader.layer(
     } satisfies FamiliesReaderPorts;
   }),
 );
-
-/**
- * Assemble the full host app + server as one launchable Layer. `port` is a parameter so the
- * boundary test can boot the real composition on an ephemeral port. HttpServer is provided once
- * (via `NodeHttpServer.layer`) and shared by the router and the service-file writer.
- */
-export function makeHttpLive(options: HttpLiveOptions) {
-  prepareAgentDirectory();
-  const nodeServer = options.nodeServer ?? createServer();
-  // Both lanes wait for explicit reads until completion or disconnect; upload limits stay intact.
-  nodeServer.setTimeout(0);
-  const ServerLive = hostServerLayer(nodeServer, options.port);
-
-  const port = () => {
-    const address = nodeServer.address();
-    return address && typeof address !== "string" ? address.port : options.port;
-  };
-  const { routes, services } = makePeAppLayer(options, port);
-  // The request handler is installed before publishing the claim. Readers and marks close
-  // before the fleet; the composing runtime owns receipts beyond all of these resources.
-  return ServiceFileLive.pipe(
-    Layer.provideMerge(
-      HttpRouter.serve(routes.pipe(socketsClosedAfter(nodeServer)), {
-        routerConfig: { maxParamLength: maxHeaderSize },
-        disableLogger: true,
-        middleware: logHttpResponse,
-      }).pipe(Layer.provideMerge(ServerLive)),
-    ),
-    Layer.provide(services),
-  );
-}

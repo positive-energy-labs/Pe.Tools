@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
@@ -40,7 +42,7 @@ internal static class Host {
     });
 
     private static int Serve(string root) {
-        var port = HostPort(root);
+        var port = ResolvePort(HostPort(root));
         using var lifetime = new ChildLifetime(allowBreakaway: true);
         using var node = Launcher.Start(ServerCommand(Launcher.Bin, Launcher.AppDirectory, root, port));
         lifetime.Bind(node);
@@ -75,6 +77,24 @@ internal static class Host {
         var secret = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
         stdin.WriteLine(FormattableString.Invariant(
             $"{{\"mode\":\"desktop\",\"noBrowser\":true,\"host\":\"127.0.0.1\",\"port\":{port},\"desktopBootstrapToken\":\"\",\"desktopBootstrapSecret\":\"{secret}\",\"tailscaleServeEnabled\":false,\"tailscaleServePort\":443}}"));
+    }
+
+    internal static int ResolvePort(int preferredPort) {
+        try {
+            return BindLoopback(preferredPort);
+        } catch (SocketException error) when (error.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied) {
+            return BindLoopback(0);
+        }
+    }
+
+    private static int BindLoopback(int port) {
+        var listener = new TcpListener(IPAddress.Loopback, port) { ExclusiveAddressUse = true };
+        try {
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        } finally {
+            listener.Stop();
+        }
     }
 
     private static int HostPort(string root) {

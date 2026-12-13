@@ -27,8 +27,12 @@ import {
   toDesktopCapabilities,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
-import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
-import { hostUpdateLifecycle } from "./host-program.ts";
+import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from "./host-lifecycle.ts";
+import { hostUpdateLifecycle } from "./update-route.ts";
+import { installedForeignAddins } from "./foreign-addins.ts";
+import { captureInstalledConsole } from "./console-log.ts";
+import { writeFatalEvidence } from "@pe/runtime/analytics";
+import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
@@ -251,16 +255,11 @@ export default async function registerPePlugin(
   const stamps = admittedReceiptStamps();
   const config =
     configArg ?? resolveDesktopHostConfig(process.argv, { buildStamp: stamps.host?.build ?? null });
-  verifyT3PluginHost(host, config);
-  linkedCatalog();
-  prepareAgentDirectory();
-  // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
-  host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
-
   const pluginScope = Scope.makeUnsafe();
   const requestScope = Scope.forkUnsafe(pluginScope, "parallel");
   let boundPort = 0;
   let activePort = (req?: IncomingMessage) => boundPort || req?.socket.localPort || 0;
+  let claimedExporter: ReceiptExport["Service"] | undefined;
   let claimPromise: Promise<void> | undefined;
   let closed = false;
   let shutdownPromise: Promise<void> | undefined;
@@ -290,6 +289,44 @@ export default async function registerPePlugin(
   };
 
   const boot = Effect.gen(function* () {
+    if (config.lane === "installed") {
+      const release = captureInstalledConsole(config.rootPath);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+    }
+    // T3 owns fatal exit. Observing preserves local evidence and Node's fatal handling.
+    const fatal = (error: Error, origin: string) => {
+      const code =
+        origin === "unhandledRejection" ? "process.unhandled-rejection" : "process.uncaught";
+      writeFatalEvidence(code, error);
+      if (claimedExporter) {
+        // Node exits after the monitor returns. Commit locally under SQLite's bounded busy timeout.
+        // effect-edge: process-main
+        const result = Effect.runSyncExit(
+          claimedExporter.recordEffect({ kind: "diagnostic", code }),
+        );
+        if (Exit.isFailure(result))
+          console.error("Could not commit fatal diagnostic", result.cause);
+        // Give the exporter's bounded drain any time the outer server allows before exit.
+        void claimedExporter
+          .close()
+          .catch((error) => console.error("Fatal telemetry drain failed", error));
+      }
+    };
+    process.on("uncaughtExceptionMonitor", fatal);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => process.off("uncaughtExceptionMonitor", fatal)),
+    );
+    if (config.lane === "dev" && process.env.PE_RUNTIME_TRACE === "1") {
+      const release = setRuntimeTraceSink((event) =>
+        process.stdout.write("pe-runtime-trace " + JSON.stringify(event) + "\n"),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+    }
+    verifyT3PluginHost(host, config);
+    linkedCatalog();
+    prepareAgentDirectory();
+    // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
+    host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};
     // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.
     // `PrincipalVerifier` wraps T3's `authenticateRequest`, `resolveMcpSession`, and `onRunLifecycle`,
@@ -300,12 +337,8 @@ export default async function registerPePlugin(
         ports: {
           principalVerifier: {
             port: () => activePort(),
-            authenticateRequest: host.authenticateRequest
-              ? (req) => host.authenticateRequest!(req)
-              : undefined,
-            resolveMcpSession: host.resolveMcpSession
-              ? (bearer) => host.resolveMcpSession!(bearer)
-              : undefined,
+            authenticateRequest: (req) => host.authenticateRequest(req),
+            resolveMcpSession: (bearer) => host.resolveMcpSession(bearer),
             onRunLifecycle: host.onRunLifecycle,
           },
         },
@@ -319,22 +352,39 @@ export default async function registerPePlugin(
       yield* Layer.build(ReceiptExport.layer(stamps).pipe(Layer.provide(coreLayer))),
       ReceiptExport,
     );
-    const latch = yield* Deferred.make<void>();
     const handle = yield* Deferred.make<ServiceHostHandle>();
-    const webRoot = resolveWebRoot();
+    const webUrl =
+      config.lane === "dev" && process.env.PE_DEV_FRONTEND === "1"
+        ? yield* Deferred.make<string>()
+        : undefined;
+    const webRoot = resolveWebRoot(config);
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
       config.lane === "installed"
         ? yield* hostUpdateLifecycle(config, telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const lifecycle: HostLifecycle["Service"] = {
-      latch,
       handle,
+      onClaimRefused: async (_reason, claim) => {
+        await telemetry.record({
+          kind: "usage",
+          event: "host_fault",
+          counters: {
+            faultCode: "claim.refused",
+            routeCode: "host",
+            claimAttempts: claim.claimAttempts,
+            claimMs: claim.claimMs,
+          },
+        });
+      },
       startTray: updates
         ? (claimed) =>
             startInstalledTray(claimed, false, updates.recovering?.requestId, updates.requestId)
         : undefined,
-      requestShutdown,
+      requestShutdown: () => {
+        if (process.connected && process.env.PE_DEV_SUPERVISED === "1") process.send?.("retired");
+        requestShutdown();
+      },
     };
 
     const { routes, services } = makePeAppLayer(
@@ -342,23 +392,16 @@ export default async function registerPePlugin(
         config,
         coreLayer,
         readRuntime,
-        port: 0,
         capabilities: toDesktopCapabilities(config),
-        authenticateRequest: host.authenticateRequest
-          ? (req) => host.authenticateRequest!(req)
-          : undefined,
-        resolveMcpSession: host.resolveMcpSession
-          ? (bearer) => host.resolveMcpSession!(bearer)
-          : undefined,
-        onRunLifecycle: host.onRunLifecycle,
         lifecycle,
         updateReader: updates?.reader,
         receipts: telemetry,
         webRoot,
+        webUrl,
       },
       () => activePort(),
     );
-    const appRoutes = hasWebRoot ? routes : Layer.mergeAll(routes, fallbackFindRoute);
+    const appRoutes = hasWebRoot || webUrl ? routes : Layer.mergeAll(routes, fallbackFindRoute);
     const fullServices = services.pipe(
       Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
     );
@@ -402,7 +445,22 @@ export default async function registerPePlugin(
       },
     ).pipe(Effect.provide(serviceLayer));
 
-    return { requestHandler, upgradeHandler, lifecycle, serviceLayer };
+    if (config.lane === "dev" && process.env.PE_DEV_SUPERVISED === "1") {
+      process.once("disconnect", requestShutdown);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => process.off("disconnect", requestShutdown)),
+      );
+      if (!process.connected) setImmediate(requestShutdown);
+    }
+    return {
+      requestHandler,
+      upgradeHandler,
+      lifecycle,
+      serviceLayer,
+      telemetry,
+      postUpdate: Boolean(updates?.recovering),
+      webUrl,
+    };
   }).pipe(Scope.provide(pluginScope));
 
   const runBoot = () =>
@@ -458,10 +516,41 @@ export default async function registerPePlugin(
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
-    if (closed) return;
+    if (closed || claimPromise) return;
     // Write the exact schemaVersion 3 service receipt file on bind so Pe.Host.Tray,
     // Pe.App, Edge PWA, and @pe/browser attach cleanly with zero tray rewrites.
-    const claim = acquireHostServiceClaim(port).pipe(
+    const claim = acquireHostServiceClaim(port, Math.round(process.uptime() * 1000)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          claimedExporter = runtime.telemetry;
+        }),
+      ),
+      Effect.tap(({ claim }) =>
+        runtime.telemetry
+          .recordEffect({
+            kind: "usage",
+            event: "app_boot",
+            counters: {
+              ...claim,
+              postUpdate: runtime.postUpdate,
+              ...(config.lane === "installed" ? installedForeignAddins(config) : {}),
+            },
+          })
+          .pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Could not record host startup", cause)),
+          ),
+      ),
+      Effect.tap(({ handle }) =>
+        Effect.sync(() => {
+          if (process.env.PE_DEV_SUPERVISED === "1" && process.connected)
+            process.send?.({ claimed: handle.serviceFile.instanceId });
+        }),
+      ),
+      Effect.tap(({ handle }) =>
+        runtime.webUrl
+          ? startCheckoutFrontend(config, handle, runtime.webUrl, requestShutdown)
+          : Effect.void,
+      ),
       Effect.provide(runtime.serviceLayer),
       Scope.provide(pluginScope),
       Effect.asVoid,

@@ -32,7 +32,7 @@ Dev uses `http://127.0.0.1:5175` with
 `id: /?dev=e342bc78d3d4`, and the MAIN checkout (its `.git` is a directory) keeps that port. A linked
 worktree takes a stable slot in 5200-5999 hashed from its dev host's service name
 (`devFrontendPort`), so worktrees run beside main; a collision walks to the next free port and
-`dev.ts` records the origin that actually bound, which is the only origin the host's
+`dev-web.ts` reports the origin that actually bound, which is the only origin the host's
 `identity.origin` accepts. The backend keeps its SDK-owned dynamic port.
 
 For browser proof, a worktree may explicitly borrow another checkout's host reads. Set
@@ -344,8 +344,10 @@ checkout's. The launcher requires a web build made for this checkout.
 On Windows x64, the launcher verifies the archive pinned in `product.payloads.json` on first use and
 caches the extracted runtime under `%LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/t3-runtime/<sha256>`.
 `python tools/acceptance.py setup <run> --web` prepares that runtime and builds the checkout's Pe
-plugin and web app. Use `--t3-dir` for a built p3 checkout when co-developing the fork. Linux needs
-that override until a Linux runtime archive is published and pinned.
+plugin and web app. Use `--t3-dir` for a built p3 checkout when co-developing the fork. On Linux the checkout launches the same Pe plugin on a loopback HTTP/WebSocket server.
+Set `T3CODE_PE_DIR` to a built p3 checkout to include T3 sessions, providers, and web.
+`start` loads the source plugin with the Pe backend only. `attach` adds Vite after the
+service claim succeeds. The dev watcher restarts the same launcher when host sources change.
 
 Package outputs:
 

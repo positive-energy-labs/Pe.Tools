@@ -1,7 +1,12 @@
+import {
+  diagnosticStdioCapture,
+  redactDiagnosticLines,
+} from "@pe/host-contracts/agent/diagnostic-redaction";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import { randomUUID } from "node:crypto";
 import { appendStateLine } from "@pe/host-contracts/node/kinds";
 import { renameSync, rmSync, statSync } from "node:fs";
-import { extname } from "node:path";
+import { extname, join } from "node:path";
 
 const segmentBytes = 5 * 1024 * 1024;
 const segments = 4;
@@ -15,7 +20,7 @@ export const consoleLogSegments = (file: string) =>
   Array.from({ length: segments }, (_, index) => segmentPath(file, index));
 
 /** Append to the installed console output under logs/, with three previous segments. */
-export function appendConsoleLog(file: string, record: string): void {
+function appendConsoleLog(file: string, record: string): void {
   const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
   if (size && size + Buffer.byteLength(record) > segmentBytes) {
     // A held archive can prevent rotation. Keep the incoming record in the current file.
@@ -49,4 +54,33 @@ function rotate(file: string) {
     throw error;
   }
   rmSync(retired, { force: true });
+}
+
+/** Capture T3 and Pe output from registration onward. The desktop bootstrap owns stdin. */
+export function captureInstalledConsole(root: string) {
+  const file = join(root, productPathNames.logsDirectoryName, productPathNames.hostLogFileName);
+  const releases = [process.stdout, process.stderr].map((stream) => {
+    const original = stream.write;
+    const write = original.bind(stream);
+    const capture = diagnosticStdioCapture((line) => {
+      try {
+        appendConsoleLog(file, `${new Date().toISOString()} ${line}`);
+      } catch (error) {
+        write(`Host log append failed: ${redactDiagnosticLines(String(error))}\n`);
+      }
+    });
+    stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+      const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      // eslint-disable-next-line no-control-regex -- console color escapes are not log data
+      return write(capture.push(text.replace(/\x1b\[[0-9;]*m/g, "")), ...rest);
+    }) as typeof stream.write;
+    const release = () => {
+      stream.write = original;
+      write(capture.flush());
+      process.off("exit", release);
+    };
+    process.once("exit", release);
+    return release;
+  });
+  return () => releases.forEach((release) => release());
 }

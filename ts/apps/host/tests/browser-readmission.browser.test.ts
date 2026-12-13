@@ -43,11 +43,9 @@ effectTest(
       const identity = coreRequestIdentityMiddleware(
         port,
         hostOwnership,
-        false,
         Effect.succeed(undefined),
       );
       const lifecycleLayer = Layer.succeed(HostLifecycle, {
-        latch: yield* Deferred.make<void>(),
         handle: yield* Deferred.make<ServiceHostHandle>(),
         requestShutdown: () => {},
       });
@@ -194,7 +192,6 @@ effectTest(
       const server = createServer();
       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()));
       const port = () => (server.address() as import("node:net").AddressInfo).port;
-      const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
       const readRuntime: DesktopReadRuntime = {};
       const coreLayer = desktopHostLayer(hostOwnership, {
@@ -211,9 +208,8 @@ effectTest(
           config: hostOwnership,
           coreLayer,
           readRuntime,
-          port: 0,
           capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
-          lifecycle: { latch, handle },
+          lifecycle: { handle },
           webRoot,
         },
         port,

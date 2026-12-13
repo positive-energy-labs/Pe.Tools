@@ -88,7 +88,7 @@ writeKvJson(
   );
   const host = spawn(
     process.execPath,
-    ["--import", "jiti/register", "src/dev.ts", "--no-revit", "--no-tray"],
+    ["scripts/run-t3-pe.ts", "--frontend", "--no-revit", "--no-tray"],
     {
       cwd: hostDir,
       env,

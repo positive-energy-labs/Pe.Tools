@@ -27,7 +27,7 @@ import {
   type ReceiptProducer,
 } from "@pe/host-contracts/agent";
 import type { Lane } from "@pe/host-contracts/contracts";
-import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
+import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import {
   ActionJournal,
@@ -1245,31 +1245,4 @@ export function recordUpdateFact(
       });
     })(),
   );
-}
-
-/** Raw fatal evidence is local first. Remote work cannot hold the nonzero exit past the deadline. */
-export async function fatalReceipt(
-  exporter: ReceiptExporter | undefined,
-  code: "process.uncaught" | "process.unhandled-rejection",
-  error: unknown,
-  exit: (code: number) => void = (code) => process.exit(code),
-  ms = 2000,
-) {
-  writeFatalEvidence(code, error);
-  try {
-    await bounded(
-      (async () => {
-        // A crash before the layer built (or after it closed) has only the local evidence above.
-        if (!exporter) return;
-        await exporter.record({ kind: "diagnostic", code });
-        await exporter.close();
-      })(),
-      ms,
-    );
-  } catch (error) {
-    console.warn("ts/apps/host/src/receipt-export.ts: fallback after failure", error);
-    /* local record remains */
-  } finally {
-    exit(1);
-  }
 }

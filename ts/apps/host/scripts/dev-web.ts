@@ -7,12 +7,24 @@ import {
   productRoot,
   productScratchPath,
 } from "@pe/host-contracts/node/service-identity";
+import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
+import { publishDevTraySession } from "./dev-tray-session.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 
 if (!process.send) throw new Error("Run vp run dev from the host or workspace package.");
 const disconnected = once(process, "disconnect");
 const [file] = await Promise.race([
-  once(process, "message") as Promise<[{ port: number; sourceRoot: string; name: string }]>,
+  once(process, "message") as Promise<
+    [
+      {
+        port: number;
+        sourceRoot: string;
+        name: string;
+        publish: boolean;
+        instanceId: string;
+      },
+    ]
+  >,
   disconnected.then(() => {
     throw new Error("Host exited before frontend startup");
   }),
@@ -41,19 +53,25 @@ try {
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Vite did not bind TCP");
   const url = `http://127.0.0.1:${address.port}`;
+  if (file.publish)
+    await publishDevTraySession({
+      schemaVersion: 1,
+      sourceRoot,
+      serviceFile: serviceFilePath(
+        productRoot({ lane: "dev", sourceRoot, installedRoot: null }),
+        file.name,
+      ),
+      hostInstanceId: file.instanceId,
+      frontendOrigin: url,
+      frontendPid: process.pid,
+      frontendStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+    });
   console.log(
     `Dev checkout: ${sourceRoot}\nBrowser: ${url}\nBackend: ${baseUrl} (pid ${process.ppid})`,
   );
   if (process.connected)
     await new Promise<void>((resolve, reject) =>
-      process.send!(
-        {
-          url,
-          pid: process.pid,
-          processStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
-        },
-        (error) => (error ? reject(error) : resolve()),
-      ),
+      process.send!(url, (error) => (error ? reject(error) : resolve())),
     );
   await disconnected;
 } finally {

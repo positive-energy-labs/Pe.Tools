@@ -78,13 +78,11 @@ try {
       if (stopped) break;
     }
     restart = false;
-    // src/dev.ts prepares builtin closures itself, so attach and the supervisor share one path.
     child = spawn(
       process.execPath,
       [
-        "--import",
-        "jiti/register",
-        fileURLToPath(new URL("../src/dev.ts", import.meta.url)),
+        fileURLToPath(new URL("./run-t3-pe.ts", import.meta.url)),
+        "--frontend",
         ...process.argv.slice(2),
       ],
       {

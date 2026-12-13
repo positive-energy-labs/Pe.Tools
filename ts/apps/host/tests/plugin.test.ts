@@ -550,6 +550,15 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     for (const dbPath of [peDbPath, cacheDbPath]) {
       const check = new DatabaseSync(dbPath);
       try {
+        if (dbPath === peDbPath) {
+          expect(
+            check
+              .prepare(
+                "SELECT json_extract(payload_json, '$.body.counters.claimAttempts') AS attempts FROM host_fact WHERE json_extract(payload_json, '$.body.event') = 'app_boot'",
+              )
+              .all(),
+          ).toEqual([{ attempts: 1 }]);
+        }
         const mode = check.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
         expect(mode.journal_mode.toLowerCase()).toBe("wal");
       } finally {
@@ -685,6 +694,21 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
     // Incumbent service file remains completely untouched.
     const recorded = await readServiceFile(tempRoot, hostOwnership.serviceName);
     expect(recorded?.port).toBe(49999);
+    const db = new DatabaseSync(
+      join(tempRoot, "state", "host", hostOwnership.serviceName, "pe.db"),
+      { readOnly: true },
+    );
+    try {
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS boots FROM host_fact WHERE json_extract(payload_json, '$.body.event') = 'app_boot'",
+          )
+          .get(),
+      ).toMatchObject({ boots: 0 });
+    } finally {
+      db.close();
+    }
   } finally {
     await incumbent.handle.release();
     rmSync(tempRoot, { recursive: true, force: true });
