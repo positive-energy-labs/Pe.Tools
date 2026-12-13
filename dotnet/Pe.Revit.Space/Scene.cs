@@ -117,8 +117,9 @@ public static class Scene {
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
         using var writer = new SceneVertexWriter(vertices);
-        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? bounds, Aabb? sourceBounds = null) {
-            var captured = partition.Acquire(element, false, region, bounds, budget, symbols, sourceBounds);
+        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? bounds, Aabb? sourceBounds = null) =>
+            Retain(partition, partition.Acquire(element, false, region, bounds, budget, symbols, sourceBounds));
+        LinkedGeometryStore.Geometry Retain(Partition partition, LinkedGeometryStore.Geometry captured) {
             extracted++;
             extractedTriangles += captured.Triangles.Length;
             partition.RecordScene(captured);
@@ -270,33 +271,35 @@ public static class Scene {
             foreach (var row in frames) Primitive(host, row.Element, row.Bounds, null, true, row.CategoryId, row.Box);
             foreach (var row in runs) Primitive(host, row.Element, row.Bounds, row.Run, true, row.CategoryId);
             if (context != SceneContextRepresentation.None) {
-                var candidates = new List<(Partition Source, Element Element, Partition.ElementBounds Bounds, double Distance, int Order)>();
+                var candidates = new List<(Partition Source, Partition.Candidate Item, double Distance, int Order)>();
                 foreach (var plan in plans) {
                     var partition = plan.Source;
                     budget.Check();
-                    var read = Timed("reach", () => partition.Load(plan,
-                        absorbRunInsulation: context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes,
-                        excludeDemolished: true));
+                    var read = Timed("reach", () => context == SceneContextRepresentation.Meshes
+                        ? partition.ResolveWarm(plan, false, crop, budget)
+                        : partition.Load(plan, absorbRunInsulation: context is SceneContextRepresentation.Oriented
+                            or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes, excludeDemolished: true));
                     reads[partition] = (read, 0, 0);
                     broad += read.Counted;
-                    foreach (var element in read.Kept) {
+                    foreach (var item in read.Kept) {
                         budget.Check();
-                        if (partition.Kind == SourceKind.Host && ids.Contains(element.Id.Value())) continue;
+                        if (partition.Kind == SourceKind.Host && ids.Contains(item.Id)) continue;
+                        var element = item.Live;
                         var linkBox = context == SceneContextRepresentation.LinkBoxes && partition.Kind != SourceKind.Host && element is DirectShape;
-                        if (Timed(linkBox ? "link-boxes" : "bounds", () => partition.SceneBounds(element, linkBox)) is not { } box) {
+                        if ((item.Bounds ?? Timed(linkBox ? "link-boxes" : "bounds", () => partition.SceneBounds(element!, linkBox))) is not { } box) {
                             omitted++; limit ??= "missing-bounds"; Cut(partition);
-                            partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Failed, AcquisitionReason.Unsupported));
+                            partition.Outcomes.Add(new Acquisition(partition.Placement, item.UniqueId, AcquisitionOutcome.Failed, AcquisitionReason.Unsupported));
                             continue;
                         }
                         reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
                         // ETW showed Revit retains native tessellation allocations; bound what we ask it to tessellate.
                         // Runs and proven family frames avoid tessellation. Unknown frames retain native meshes.
                         if (overview || context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes) {
-                            Primitive(partition, element, box.Host, Timed("runs", () => ReadRun(element, partition.Transform)), false,
-                                element.Category?.Id.Value(), box.Link, box.Source);
+                            Primitive(partition, element!, box.Host, Timed("runs", () => ReadRun(element!, partition.Transform)), false,
+                                item.CategoryId, box.Link, box.Source);
                             continue;
                         }
-                        candidates.Add((partition, element, box, index.DistanceSquared(box.Host), candidates.Count));
+                        candidates.Add((partition, item.Bounds is null ? item with { Bounds = box } : item, index.DistanceSquared(box.Host), candidates.Count));
                     }
                 }
                 // Preserve collector order for equal distances without copying every candidate into a second list.
@@ -309,7 +312,7 @@ public static class Scene {
                     for (var j = start; j < candidates.Count; j++) {
                         var rest = candidates[j];
                         Cut(rest.Source);
-                        rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                        rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Item.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                     }
                 }
                 for (var i = 0; i < candidates.Count; i++) {
@@ -319,11 +322,10 @@ public static class Scene {
                         break;
                     }
                     var candidate = candidates[i];
-                    var element = candidate.Element;
                     try {
                         budget.Check();
-                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds.Host, candidate.Bounds.Source);
-                        var categoryId = element.Category?.Id.Value();
+                        var captured = Retain(candidate.Source, candidate.Source.Acquire(candidate.Item, false, crop, budget, symbols));
+                        var categoryId = candidate.Item.CategoryId;
                         foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false, categoryId);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             omitted++; limit ??= "missing-geometry"; Cut(candidate.Source);

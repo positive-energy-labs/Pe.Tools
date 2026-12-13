@@ -102,6 +102,24 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             "The budget stop neither authorized a hit nor discarded the pack, so a later request samples and serves every cube.");
         Assert.That(warm.Bytes, Is.EqualTo(cold.Bytes), "The served scene's vertices equal the captured scene's.");
         Assert.That(warm.Elements, Is.EqualTo(cold.Elements));
+        // A geometry hit alone cannot distinguish an inflated element from an id-only read.
+        var partition = new Pe.Revit.Space.Partition(1, fixture.Link.GetLinkDocument()!, SourceKind.RevitLink,
+            fixture.Link.Id.Value(), fixture.Link.GetTotalTransform(), null, fixture.Link.UniqueId);
+        try {
+            var bounds = request.Bounds!.Value;
+            var plan = partition.Plan([bounds.Corners()], bounds.Corners());
+            var budget = new SceneBudget(request.MaxTriangles);
+            var read = partition.ResolveWarm(plan, false, bounds, budget);
+            Assert.That(read.Kept, Has.Count.EqualTo(3));
+            Assert.That(read.Kept.All(item => item.Live is null && item.Bounds is not null && item.Address is not null), Is.True,
+                "All three candidates reached mesh ordering without loading an element.");
+            var symbols = new Ingest.SymbolMeshes();
+            foreach (var item in read.Kept) {
+                var geometry = partition.Acquire(item, false, bounds, budget, symbols);
+                Assert.That(geometry.Rows.Single().ElementId, Is.EqualTo(item.Id));
+            }
+            Assert.That((partition.Reuse!.Hits, budget.GeometryCalls), Is.EqualTo((3, 0)));
+        } finally { partition.CloseScene(); }
         using var sliceBytes = new MemoryStream();
         var slice = Scene.Write(fixture.Host, request with { Bounds = new Aabb(0.5, -1, -1, 1.5, 2, 2) }, sliceBytes);
         var slicedLink = slice.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value());

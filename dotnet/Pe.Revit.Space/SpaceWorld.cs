@@ -16,11 +16,13 @@ public static class SpaceWorld {
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
+            ElementManifestStore.Evict(key);
             LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
+            ElementManifestStore.Evict(oldKey);
             LinkedGeometryStore.Evict(oldKey);
         };
     }
@@ -98,7 +100,10 @@ public static class SpaceWorld {
     private static void SchedulePrune() {
         if (Interlocked.CompareExchange(ref _pruneRunning, 1, 0) != 0) return;
         _ = Task.Run(() => {
-            try { LinkedGeometryStore.Prune(); }
+            try {
+                LinkedGeometryStore.Prune();
+                ElementManifestStore.Prune(LinkedGeometryStore.Root);
+            }
             finally { Interlocked.Exchange(ref _pruneRunning, 0); }
         });
     }
@@ -168,7 +173,7 @@ public sealed class World {
             return ReachPlan.Empty(p) with { Keep = collector.ToElementIds().ToArray() };
         }).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
-        foreach (var plan in plans) plan.Source.Build(this.CurrentEpoch, plan.Source.Load(plan).Kept);
+        foreach (var plan in plans) plan.Source.Build(plan, includeCurves: true);
         this.BuiltUtc = DateTime.UtcNow;
     }
 
@@ -181,10 +186,7 @@ public sealed class World {
         var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
-        foreach (var plan in plans) {
-            var partition = plan.Source;
-            partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
-        }
+        foreach (var plan in plans) plan.Source.Build(plan, this.Curves);
         this.BuiltUtc = DateTime.UtcNow;
     }
 

@@ -52,7 +52,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     private bool _operation;
     internal string SegmentDirectory { get; } = Path.GetFullPath(directory);
     internal static string? RootOverride;
-    private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-linked-geometry");
+    internal static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-linked-geometry");
 
     /// <summary>An import's Curve2D ribbons read its document's levels, which do not move its VersionGuid: Source and levels digest.</summary>
     private string? _importContext;
@@ -132,7 +132,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
 
     /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
     ///     is kept, so a record is served only under the worksets it was captured with. UNPROVEN on Revit: no workshared link fixture has run it.</summary>
-    private static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",", new FilteredWorksetCollector(doc)
+    internal static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",", new FilteredWorksetCollector(doc)
         .OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen).Select(w => w.Id.IntegerValue).OrderBy(id => id));
 
     private static string Placement(Transform transform) => string.Join(",", new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
@@ -355,6 +355,12 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
 
     internal static string Address(string uniqueId, Guid version, bool curves) => $"{uniqueId}|{version:D}|{(curves ? "curves" : "mesh")}";
 
+    // A host pack already names its saved version. Link imports with ribbons need the live levels digest.
+    internal string? CachedAddress(string uniqueId, Guid version, bool curves, bool import) =>
+        this._session is null ? $"{uniqueId}/{(curves ? "curves" : "mesh")}"
+        : version == Guid.Empty || version == this._session || curves && import ? null
+        : Address(uniqueId, version, curves);
+
     /// <summary>Places a link-frame record in the host: every vertex through <paramref name="frame" />, every row box from its placed
     ///     triangles. The one placement law, so a served record and a fresh capture placed here are the same bytes.
     ///     ponytail: float vertices round twice (link frame, then host), about 1.5e-4 ft at 1300 ft; store doubles if a claim needs finer.</summary>
@@ -395,10 +401,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         var ownsOperation = !this._operation;
         if (ownsOperation) this.Open();
         try {
-            if (this.TryRead(text, liveElementId) is { } hit) {
-                this.Stats.Hits++;
-                return PlaceOwned(hit, this.Frame);
-            }
+            if (this.TryReadCached(text, liveElementId, out var hit)) return hit;
             this.Stats.Misses++;
             var fresh = capture();
             if (this._index is not null && fresh.Acquisition.Outcome != AcquisitionOutcome.Failed)
@@ -406,6 +409,29 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             // TryWrite has already serialized local coordinates. Only the caller sees these arrays.
             return PlaceOwned(fresh, this.Frame);
         } finally { if (ownsOperation) this.Dispose(); }
+    }
+
+    // A scene orders candidates before spending its mesh budget on the link tripwire. Until
+    // Open, a resident directory can identify misses but only TryReadCached can authorize a hit.
+    internal bool MayHaveCached(string address) {
+        if (this._pending.ContainsKey(address)) return true;
+        var index = this._index;
+        if (index is null) {
+            if (this.IsOpen) return false;
+            if (!Directories.TryGetValue(this.SegmentDirectory, out index)) return true;
+        }
+        lock (index) return index.Records.TryGetValue((this.Worksets, address), out var found)
+            && (!this.IsOpen || this.Trusted(found.Segment));
+    }
+
+    internal bool TryReadCached(string address, long liveElementId, out Geometry geometry) {
+        if (this.TryRead(address, liveElementId) is not { } hit) {
+            geometry = null!;
+            return false;
+        }
+        this.Stats.Hits++;
+        geometry = PlaceOwned(hit, this.Frame);
+        return true;
     }
 
     private Geometry? TryRead(string text, long liveElementId) {
