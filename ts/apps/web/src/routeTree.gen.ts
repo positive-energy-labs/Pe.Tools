@@ -21,6 +21,11 @@ import { Route as OpsRouteImport } from "./routes/ops";
 import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
+import { Route as ProtoFamilyFableRouteImport } from "./routes/proto-family-fable";
+import { Route as ProtoFamilyNeonRouteImport } from "./routes/proto-family-neon";
+import { Route as ProtoOpenFableRouteImport } from "./routes/proto-open-fable";
+import { Route as ProtoOpenNeonRouteImport } from "./routes/proto-open-neon";
+import { Route as ProtoSchedulesFableRouteImport } from "./routes/proto-schedules-fable";
 import { Route as ProtoSchedulesNeonRouteImport } from "./routes/proto-schedules-neon";
 import { Route as RoomsRouteImport } from "./routes/rooms";
 import { Route as SettingsRouteImport } from "./routes/settings";
@@ -88,6 +93,31 @@ const PodsRoute = PodsRouteImport.update({
   path: "/pods",
   getParentRoute: () => rootRouteImport,
 } as any);
+const ProtoFamilyFableRoute = ProtoFamilyFableRouteImport.update({
+  id: "/proto-family-fable",
+  path: "/proto-family-fable",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoFamilyNeonRoute = ProtoFamilyNeonRouteImport.update({
+  id: "/proto-family-neon",
+  path: "/proto-family-neon",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoOpenFableRoute = ProtoOpenFableRouteImport.update({
+  id: "/proto-open-fable",
+  path: "/proto-open-fable",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoOpenNeonRoute = ProtoOpenNeonRouteImport.update({
+  id: "/proto-open-neon",
+  path: "/proto-open-neon",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoSchedulesFableRoute = ProtoSchedulesFableRouteImport.update({
+  id: "/proto-schedules-fable",
+  path: "/proto-schedules-fable",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const ProtoSchedulesNeonRoute = ProtoSchedulesNeonRouteImport.update({
   id: "/proto-schedules-neon",
   path: "/proto-schedules-neon",
@@ -132,6 +162,11 @@ export interface FileRoutesByFullPath {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
+  "/proto-family-neon": typeof ProtoFamilyNeonRoute;
+  "/proto-open-fable": typeof ProtoOpenFableRoute;
+  "/proto-open-neon": typeof ProtoOpenNeonRoute;
+  "/proto-schedules-fable": typeof ProtoSchedulesFableRoute;
   "/proto-schedules-neon": typeof ProtoSchedulesNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
@@ -152,6 +187,11 @@ export interface FileRoutesByTo {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
+  "/proto-family-neon": typeof ProtoFamilyNeonRoute;
+  "/proto-open-fable": typeof ProtoOpenFableRoute;
+  "/proto-open-neon": typeof ProtoOpenNeonRoute;
+  "/proto-schedules-fable": typeof ProtoSchedulesFableRoute;
   "/proto-schedules-neon": typeof ProtoSchedulesNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
@@ -173,6 +213,11 @@ export interface FileRoutesById {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-family-fable": typeof ProtoFamilyFableRoute;
+  "/proto-family-neon": typeof ProtoFamilyNeonRoute;
+  "/proto-open-fable": typeof ProtoOpenFableRoute;
+  "/proto-open-neon": typeof ProtoOpenNeonRoute;
+  "/proto-schedules-fable": typeof ProtoSchedulesFableRoute;
   "/proto-schedules-neon": typeof ProtoSchedulesNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
@@ -195,6 +240,11 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
+    | "/proto-family-neon"
+    | "/proto-open-fable"
+    | "/proto-open-neon"
+    | "/proto-schedules-fable"
     | "/proto-schedules-neon"
     | "/rooms"
     | "/settings"
@@ -215,6 +265,11 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
+    | "/proto-family-neon"
+    | "/proto-open-fable"
+    | "/proto-open-neon"
+    | "/proto-schedules-fable"
     | "/proto-schedules-neon"
     | "/rooms"
     | "/settings"
@@ -235,6 +290,11 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-family-fable"
+    | "/proto-family-neon"
+    | "/proto-open-fable"
+    | "/proto-open-neon"
+    | "/proto-schedules-fable"
     | "/proto-schedules-neon"
     | "/rooms"
     | "/settings"
@@ -256,6 +316,11 @@ export interface RootRouteChildren {
   PageRoute: typeof PageRoute;
   PeaRoute: typeof PeaRoute;
   PodsRoute: typeof PodsRoute;
+  ProtoFamilyFableRoute: typeof ProtoFamilyFableRoute;
+  ProtoFamilyNeonRoute: typeof ProtoFamilyNeonRoute;
+  ProtoOpenFableRoute: typeof ProtoOpenFableRoute;
+  ProtoOpenNeonRoute: typeof ProtoOpenNeonRoute;
+  ProtoSchedulesFableRoute: typeof ProtoSchedulesFableRoute;
   ProtoSchedulesNeonRoute: typeof ProtoSchedulesNeonRoute;
   RoomsRoute: typeof RoomsRoute;
   SettingsRoute: typeof SettingsRoute;
@@ -350,6 +415,41 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PodsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/proto-family-fable": {
+      id: "/proto-family-fable";
+      path: "/proto-family-fable";
+      fullPath: "/proto-family-fable";
+      preLoaderRoute: typeof ProtoFamilyFableRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-family-neon": {
+      id: "/proto-family-neon";
+      path: "/proto-family-neon";
+      fullPath: "/proto-family-neon";
+      preLoaderRoute: typeof ProtoFamilyNeonRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-open-fable": {
+      id: "/proto-open-fable";
+      path: "/proto-open-fable";
+      fullPath: "/proto-open-fable";
+      preLoaderRoute: typeof ProtoOpenFableRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-open-neon": {
+      id: "/proto-open-neon";
+      path: "/proto-open-neon";
+      fullPath: "/proto-open-neon";
+      preLoaderRoute: typeof ProtoOpenNeonRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-schedules-fable": {
+      id: "/proto-schedules-fable";
+      path: "/proto-schedules-fable";
+      fullPath: "/proto-schedules-fable";
+      preLoaderRoute: typeof ProtoSchedulesFableRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/proto-schedules-neon": {
       id: "/proto-schedules-neon";
       path: "/proto-schedules-neon";
@@ -408,6 +508,11 @@ const rootRouteChildren: RootRouteChildren = {
   PageRoute: PageRoute,
   PeaRoute: PeaRoute,
   PodsRoute: PodsRoute,
+  ProtoFamilyFableRoute: ProtoFamilyFableRoute,
+  ProtoFamilyNeonRoute: ProtoFamilyNeonRoute,
+  ProtoOpenFableRoute: ProtoOpenFableRoute,
+  ProtoOpenNeonRoute: ProtoOpenNeonRoute,
+  ProtoSchedulesFableRoute: ProtoSchedulesFableRoute,
   ProtoSchedulesNeonRoute: ProtoSchedulesNeonRoute,
   RoomsRoute: RoomsRoute,
   SettingsRoute: SettingsRoute,
