@@ -77,7 +77,6 @@ const insertAttempt = (
   commandId: string,
   id: string,
   input: {
-    kind?: typeof opAttempt.$inferInsert.kind;
     state: typeof opAttempt.$inferInsert.state;
     dispatched?: number;
     evidence?: string;
@@ -89,7 +88,7 @@ const insertAttempt = (
       commandId,
       id,
       ord: 0,
-      kind: input.kind ?? "native",
+      kind: "native",
       opKey: "op",
       incarnation: db.incarnation,
       state: input.state,
@@ -107,6 +106,13 @@ const check = (operation: () => unknown) => () => {
 };
 
 describe("pe.db open-outcome physics (ADR 0050)", () => {
+  test("P-119: pe.db retains the schema fingerprint from 1893a46cb", () => {
+    const db = open(tempDb());
+    expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
+      fingerprint: "2efe55885b29a58938c2a7ef3a4738e998e4f05e5fd4b76b5b14287049ef7c5d",
+    });
+  });
+
   test("opens WAL, synchronous=FULL, foreign_keys=ON, busy_timeout=5000 with every trigger present", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
@@ -149,8 +155,6 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     expect(check(() => insertAttempt(db, "c", "a3", { state: "open" }))).toThrow(
       /CHECK constraint failed/,
     );
-    // A file step's outcome is the host's own; it is not SDK evidence-bound.
-    insertAttempt(db, "c", "f1", { kind: "file", state: "succeeded" });
     insertAttempt(db, "c", "a4", { state: "succeeded", dispatched: 1, evidence: "e".repeat(64) });
   });
 
@@ -283,7 +287,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
 
   test("CHECK: home_write enforces logical paths, tier, and undo_of invariants (Gate 4)", () => {
     const db = open(tempDb());
-    for (const bad of ["C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
+    for (const bad of ["C:foo", "C:\\foo", "G:\\bar", "a\\b", "/abs", "../escape", "a/../b"]) {
       expect(() =>
         db.raw
           .prepare(

@@ -1,5 +1,5 @@
 /**
- * Production LOC census (ADR 0072, docs/features/host/MAP.md): non-test `.ts`/`.tsx` lines per
+ * Production LOC census (ADR 0072, docs/features/host/LEDGER.md): non-test `.ts`/`.tsx` lines per
  * package at two commits. On demand only; the gate never runs it.
  *   node scripts/prod-loc-census.ts [base=fc18defb3] [head=HEAD]
  * A line is a newline (`wc -l`); a test file is `*.test.*` or `*.spec.*`, which reproduces MAP's

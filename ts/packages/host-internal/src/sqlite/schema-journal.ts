@@ -55,7 +55,7 @@ export const opAttempt = sqliteTable(
       .references(() => command.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
     ord: integer("ord").notNull(),
-    kind: text("kind", { enum: ["native", "file", "publication"] }).notNull(),
+    kind: text("kind", { enum: ["native"] }).notNull(),
     opKey: text("op_key").notNull(),
     incarnation: text("incarnation").notNull(),
     openFence: text("open_fence"),
@@ -67,6 +67,7 @@ export const opAttempt = sqliteTable(
     primaryKey({ columns: [t.commandId, t.id] }),
     index("op_attempt_state").on(t.state),
     check("op_attempt_ord", sql`${t.ord} >= 0`),
+    // P-095 owns narrowing this CHECK through a forward migration. migrate.ts hashes the full DDL.
     check("op_attempt_kind", sql`${t.kind} IN ('native', 'file', 'publication')`),
     check("op_attempt_fence", sql`${t.openFence} IS NULL OR json_valid(${t.openFence})`),
     check(
