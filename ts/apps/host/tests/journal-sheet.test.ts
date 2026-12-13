@@ -3,6 +3,7 @@ import { bindWork, type Claim } from "@pe/host-contracts/agent";
 import type { RevitDetailParameterValues } from "@pe/host-contracts/generated";
 import {
   ActionJournal,
+  Refused,
   RequestIdentity,
   RevitFleet,
   WorkRead,
@@ -10,7 +11,7 @@ import {
   WorkWrite,
   type Command,
 } from "@pe/host-core";
-import { bindingStep, type CommandContext } from "@pe/host-internal/product";
+import { bindingStep, CommandRejected, type CommandContext } from "@pe/host-internal/product";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
@@ -143,7 +144,17 @@ const sheetHost = Effect.gen(function* () {
               ids: { mint: () => crypto.randomUUID() },
             };
             const sent = host.sent.length;
-            const bound = yield* bindingStep(() => executor.bind(ctx));
+            const bound = yield* Effect.tryPromise({
+              try: () => executor.bind(ctx),
+              catch: (e) =>
+                e instanceof CommandRejected
+                  ? new Refused({
+                      problem: e.refusal.kind === "domain" ? e.refusal.code : "domain.refused",
+                      status: e.status,
+                      message: e.message,
+                    })
+                  : new Refused({ problem: "domain.refused", status: 409, message: String(e) }),
+            });
             expect(host.sent).toHaveLength(sent);
             if (bound.preflight) {
               answerRead();
@@ -264,10 +275,7 @@ effectTest(
         yield* execute(id, "sheet.plan", rows);
         const sentBefore = host.sent.length;
         const outcome = yield* Effect.flip(execute(`apply-${index}`, "sheet.apply", rows));
-        expect(outcome).toMatchObject({
-          refusal: { kind: "domain", code: "preview.stale" },
-          status: 409,
-        });
+        expect(outcome).toMatchObject({ problem: "preview.stale", status: 409 });
         expect(host.sent).toHaveLength(sentBefore);
       }
     }),
