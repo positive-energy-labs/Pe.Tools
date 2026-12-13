@@ -35,7 +35,7 @@ import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/fe
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { channel } from "node:diagnostics_channel";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -424,7 +424,7 @@ async function bootLiveHost(options: {
       if (prevSharedRoot === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
       else process.env.PE_TOOLS_SHARED_ROOT = prevSharedRoot;
       closeSharedPeDb(dbPath);
-      rmSync(isolatedRoot, { recursive: true, force: true });
+      // makeIsolatedTempDir owns directory removal after the file releases its shared handles.
     },
   };
 }
