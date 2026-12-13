@@ -12,14 +12,6 @@ import {
 import { fansCalc } from "./host.ts";
 
 export const host = implement<typeof product, DuctActionDependencies>(product, {
-  readings: {
-    calc: fansCalc,
-    roster: fanRoster,
-    overview: fanPressureRows,
-    calcDetail: ductCalc,
-    calcBreakdown: fanCalcBreakdown,
-    networkCalcs: networkCalcsBody,
-  },
   commands: {
     "sheet.plan": fanLosses("sheet.plan", "plan"),
     "sheet.apply": fanLosses("sheet.apply", "apply"),

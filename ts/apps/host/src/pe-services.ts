@@ -69,12 +69,7 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { openHostFacts, publishFeedSources } from "./feed.ts";
-import {
-  hostResourceObserver,
-  markReadings,
-  resourceSnapshot,
-  type DesktopReadRuntime,
-} from "./reads/desktop-reads.ts";
+import { type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -456,43 +451,6 @@ function* hostPeRoutes(
     // The Pods home's members are what `local:pod.*` leaves read: their change is its fact.
     canonical(feedDep.home("pods"));
   };
-  const hostObserve = hostResourceObserver({
-    fleet,
-    revitRead,
-    journal,
-    cache: core.cache,
-    shell,
-    workspace: hostWork?.workspace,
-    machine: hostMachineFace,
-    catalogObserve: (request, publish) => {
-      const key = readingKey(request);
-      const scope = {
-        ...(request.session ? { bridgeSessionId: request.session } : {}),
-        ...(request.doc ? { documentKey: request.doc } : {}),
-      };
-      if (request.changesOnly) {
-        let revision = 0;
-        const emitChange = () => publish(resourceSnapshot(key, ++revision));
-        emitChange();
-        return catalog.observe(emitChange, scope);
-      }
-      const emit = () => {
-        void catalog
-          .read(scope, false)
-          .then((value) => publish(resourceSnapshot(key, value)))
-          .catch((error) =>
-            publish({
-              kind: "failure",
-              key,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-      };
-      emit();
-      return catalog.observe(emit, scope);
-    },
-    runRouteEffect,
-  });
   const authorityDb = yield* AuthorityDb;
   const routes = createPeRoutes({
     shell,
@@ -625,17 +583,6 @@ function* hostPeRoutes(
       await content.settled();
       return content.member(key, hash);
     },
-    observeHostResource: (request, publish, after, identity) =>
-      (request.kind === "thread-pointers"
-        ? pointers.observe(request.thread, (value) =>
-            publish(resourceSnapshot(readingKey(request), value)),
-          )
-        : undefined) ?? hostObserve(request, publish, after, identity),
-    markReadings: markReadings(marks, (ref, key, at) =>
-      ref
-        ? runPods({}, Effect.provide(marks.readFrame(ref, key, at), runtime))
-        : Promise.resolve(null),
-    ),
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
@@ -643,7 +590,6 @@ function* hostPeRoutes(
     homesServices: core.homesServices,
   });
   if (readRuntime) {
-    readRuntime.observe = routes.observe;
     readRuntime.workspace = routes.workspace;
     readRuntime.journal = journal;
     readRuntime.fleet = fleet;
