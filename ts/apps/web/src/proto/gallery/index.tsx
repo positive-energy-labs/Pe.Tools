@@ -184,25 +184,54 @@ export function ProtoGallery() {
   const content = (
     <div
       data-ground="desk"
-      className="fixed inset-x-0 bottom-0 top-[32px] z-30 overflow-auto p-6"
-      style={{ background: "var(--pe-ground)", color: "var(--pe-ink)" }}
+      style={{
+        position: "fixed",
+        inset: "32px 0 0 0",
+        zIndex: 40,
+        overflow: "auto",
+        background: "var(--ground-desk, #eceae2)",
+        color: "var(--ink, #1f1e1b)",
+        padding: "20px 28px 40px",
+      }}
     >
-      <div className="mx-auto flex max-w-6xl flex-col gap-8 pb-12">
-        <header className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[var(--pe-line)] pb-4">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-lg font-semibold tracking-tight">
+      <div
+        style={{
+          maxWidth: 1280,
+          margin: "0 auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 24,
+        }}
+      >
+        <header
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "baseline",
+            justifyContent: "space-between",
+            gap: 12,
+            borderBottom: "1px solid var(--line, rgba(0,0,0,0.12))",
+            paddingBottom: 14,
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <h1 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>
               Cleanroom Protoui Gallery — Schedules · Family Foundry · Open/Sessions
             </h1>
-            <p className="text-xs text-[var(--pe-muted)]">
+            <p style={{ fontSize: 12, margin: 0, color: "var(--ink-2, #5f5b52)" }}>
               28 total reviewable surfaces: 4 Round 2 First-Principles Synthesis Planes (live-Revit
               wired) + 24 Wave 1 blind Fable vs. Neon variants.
             </p>
           </div>
           <div
-            className="rounded px-2.5 py-1 font-mono text-xs"
             style={{
-              border: "1px solid var(--pe-line)",
-              background: liveDocs > 0 ? "var(--pe-pea-bg, transparent)" : "var(--pe-page)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              padding: "4px 10px",
+              borderRadius: 2,
+              border: "1px solid var(--line, rgba(0,0,0,0.14))",
+              background: liveDocs > 0 ? "var(--pea-tint, #e4efe6)" : "var(--ground-page, #f6f4ee)",
+              color: liveDocs > 0 ? "var(--pea, #1e5f34)" : "var(--ink-2, #5f5b52)",
             }}
           >
             {liveDocs > 0
@@ -211,30 +240,93 @@ export function ProtoGallery() {
           </div>
         </header>
 
-        <section className="flex flex-col gap-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--pe-muted)]">
+        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+            <h2
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+                margin: 0,
+                color: "var(--ink-2, #5f5b52)",
+              }}
+            >
               Round 2 — Four-Plane Synthesis & Pivots (Start Here)
             </h2>
-            <span className="font-mono text-xs text-[var(--pe-muted)]">
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                color: "var(--ink-2, #5f5b52)",
+              }}
+            >
               Values · Structure · Standards · Machine
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))",
+              gap: 10,
+            }}
+          >
             {R2_PLANES.map((p) => (
               <Link
                 key={p.to}
                 to={p.to}
-                className="flex flex-col gap-1.5 rounded border border-[var(--pe-line)] p-4 transition-colors hover:border-[var(--pe-ink)]"
-                style={{ background: "var(--pe-page)" }}
+                data-ground="page"
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  padding: "14px 16px",
+                  borderRadius: 2,
+                  border: "1px solid var(--line, rgba(0,0,0,0.14))",
+                  background: "var(--ground-page, #f6f4ee)",
+                  textDecoration: "none",
+                  color: "inherit",
+                }}
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-xs text-[var(--pe-muted)]">{p.plane}</span>
-                  <span className="font-mono text-xs underline">{p.to} →</span>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                      color: "var(--ink-2, #5f5b52)",
+                    }}
+                  >
+                    {p.plane}
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                      textDecoration: "underline",
+                    }}
+                  >
+                    {p.to} →
+                  </span>
                 </div>
-                <div className="text-sm font-semibold">{p.title}</div>
-                <p className="text-xs leading-relaxed text-[var(--pe-muted)]">{p.pitch}</p>
-                <div className="pt-1 font-mono text-[11px] text-[var(--pe-muted)]">
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{p.title}</div>
+                <p
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                    margin: 0,
+                    color: "var(--ink-2, #5f5b52)",
+                  }}
+                >
+                  {p.pitch}
+                </p>
+                <div
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 10.5,
+                    paddingTop: 2,
+                    color: "var(--ink-3, #7a756b)",
+                  }}
+                >
                   Live ops: {p.liveOps}
                 </div>
               </Link>
@@ -242,52 +334,117 @@ export function ProtoGallery() {
           </div>
         </section>
 
-        <section className="flex flex-col gap-4">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--pe-muted)]">
+        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+            <h2
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+                margin: 0,
+                color: "var(--ink-2, #5f5b52)",
+              }}
+            >
               Wave 1 — 24 Blind Dual-Provider Variants (Fable vs. Neon)
             </h2>
-            <span className="font-mono text-xs text-[var(--pe-muted)]">
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                color: "var(--ink-2, #5f5b52)",
+              }}
+            >
               ★ = Mega Review standout
             </span>
           </div>
-          <div className="flex flex-col gap-4">
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {W1_GROUPS.map((g) => (
               <div
                 key={g.domain}
-                className="flex flex-col gap-3 rounded border border-[var(--pe-line)] p-4"
-                style={{ background: "var(--pe-page)" }}
+                data-ground="page"
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  padding: "12px 16px",
+                  borderRadius: 2,
+                  border: "1px solid var(--line, rgba(0,0,0,0.14))",
+                  background: "var(--ground-page, #f6f4ee)",
+                }}
               >
-                <div className="text-sm font-semibold">{g.domain}</div>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{g.domain}</div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
+                    gap: 16,
+                  }}
+                >
                   {(
                     [
                       ["Fable (Claude Fable 5.2)", g.fable],
                       ["Neon (Gemini 4 Neon)", g.neon],
                     ] as const
                   ).map(([label, side]) => (
-                    <div key={label} className="flex flex-col gap-1.5">
-                      <div className="flex items-baseline justify-between border-b border-[var(--pe-line)] pb-1">
-                        <span className="text-xs font-medium">{label}</span>
-                        <span className="font-mono text-[11px] text-[var(--pe-muted)]">
+                    <div key={label} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          borderBottom: "1px solid var(--line, rgba(0,0,0,0.1))",
+                          paddingBottom: 4,
+                          marginBottom: 2,
+                        }}
+                      >
+                        <span style={{ fontSize: 11.5, fontWeight: 600 }}>{label}</span>
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: 11,
+                            color: "var(--ink-2, #5f5b52)",
+                          }}
+                        >
                           {side.route}
                         </span>
                       </div>
-                      <div className="flex flex-col gap-1">
-                        {side.variants.map((v) => (
-                          <Link
-                            key={v.k}
-                            to={side.route}
-                            search={{ variant: v.k }}
-                            className="flex items-baseline justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-[var(--pe-hover,rgba(0,0,0,0.04))]"
+                      {side.variants.map((v) => (
+                        <Link
+                          key={v.k}
+                          to={side.route}
+                          search={{ variant: v.k }}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: 10,
+                            padding: "4px 6px",
+                            borderRadius: 2,
+                            fontSize: 12,
+                            textDecoration: "none",
+                            color: "inherit",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontFamily: "var(--font-mono)",
+                              fontWeight: 500,
+                              whiteSpace: "nowrap",
+                            }}
                           >
-                            <span className="font-mono font-medium">
-                              {v.k.toUpperCase()} · {v.name}
-                            </span>
-                            <span className="truncate text-[var(--pe-muted)]">{v.note}</span>
-                          </Link>
-                        ))}
-                      </div>
+                            {v.k.toUpperCase()} · {v.name}
+                          </span>
+                          <span
+                            style={{
+                              color: "var(--ink-2, #5f5b52)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {v.note}
+                          </span>
+                        </Link>
+                      ))}
                     </div>
                   ))}
                 </div>
