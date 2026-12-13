@@ -633,10 +633,13 @@ const makeHomeRead = (options: HomeReadOptions) =>
               homeId: home.homeId,
               relPath: `${SETTINGS_DIRECTORY}/${owner}.json`,
             };
-            const found = yield* readFile(at);
-            if (Option.isNone(found))
-              return { home, at, sha256: null, value: null, problem: null } satisfies SettingTier;
-            return { home, at, sha256: found.value.sha256, ...decodeSetting(found.value.bytes) };
+            const read = yield* Effect.result(readFile(at));
+            if (read._tag === "Success" && Option.isSome(read.success)) {
+              const { sha256, bytes } = read.success.value;
+              return { home, at, sha256, ...decodeSetting(bytes) };
+            }
+            const problem = read._tag === "Failure" ? read.failure.message : null;
+            return { home, at, sha256: null, value: null, problem } satisfies SettingTier;
           }),
         );
       });

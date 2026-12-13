@@ -34,7 +34,7 @@ import { readFeedUntil } from "./feed-test.ts";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +67,7 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
   CheckpointHistory,
+  HomeRead,
   IN_PROC_BASE_URL,
   RevitFleet,
   RevitRead,
@@ -386,6 +387,8 @@ async function bootLiveHost(options: {
     serviceName,
     dbPath,
     firmHome,
+    userHome,
+    homeRead: Context.get(serviceContext, HomeRead),
     readRuntime,
     fleet,
     journal,
@@ -1721,7 +1724,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     }
   });
 
-  test("D-013: Staging Work via POST /pe/route-state/duct-systems/apply keeps POST /pe/reads/value fans.roster 200 and reflects staged Work", async () => {
+  async function checkStagedFans(denyUserTier: boolean) {
     const ductsSnapshot = {
       ...structuredClone(ductSliceSnapshot),
       nodes: ductSliceSnapshot.nodes.map((node) =>
@@ -1761,6 +1764,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     });
 
     const humanContext = mintContext({ kind: "human", via: "local" });
+    const userSettings = join(host.userHome, "Settings", "ducts.json");
     try {
       const apiHeaders = {
         "content-type": "application/json",
@@ -1866,30 +1870,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         inspectDb.close();
       }
 
-      // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
-      //    MUST return HTTP 200 (zero 500 `Unrecognized keys: "version", "schemaVersion", "revision", "doc"`)
-      //    AND reflect the staged `ratedEsp` (1.75 in-wg) in the returned roster!
-      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          read: "fans.roster",
-          args: { target: DOC_KEY },
-        }),
-      });
-      expect(rosterRes.status).toBe(200);
-      expect(rosterRes.text).not.toContain("Unrecognized keys");
-      const rosterJson = JSON.parse(rosterRes.text) as {
-        value: {
-          rows: Array<{ unitId: number; ratedEspInWg: number | null }>;
-        };
-      };
-      const fanRow = rosterJson.value.rows.find((r) => r.unitId === 100);
-      expect(fanRow).toBeDefined();
-      expect(fanRow!.ratedEspInWg).toBe(1.75);
-
-      expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
-      seenRosterLabelParams.length = 0;
+      if (denyUserTier) {
+        mkdirSync(join(host.userHome, "Settings"), { recursive: true });
+        writeFileSync(userSettings, JSON.stringify({ designFriction: 0.23 }), { mode: 0o600 });
+        chmodSync(userSettings, 0o000);
+      }
       const pressures = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: apiHeaders,
@@ -1919,6 +1904,73 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         (raw) => feedFactSchema.safeParse(raw).data?.event.dep === firm,
       );
       expect(staleUnder(held, feedFactSchema.parse(fact))).toBe(true);
+      if (denyUserTier) {
+        const tiers = await settle(
+          host.homeRead.tiers("ducts", DOC_KEY).pipe(Effect.provide(FeedDepsNoopLayer)),
+        );
+        const user = tiers.find((tier) => tier.home.tier === "user")!;
+        expect(user).toMatchObject({
+          value: null,
+          sha256: null,
+          problem: expect.stringContaining("refused access"),
+        });
+        expect(tiers.find((tier) => tier.home.tier === "firm")).toMatchObject({
+          value: { designFriction: 0.11 },
+          problem: null,
+        });
+        const direct = await settle(
+          host.homeRead.file(user.at).pipe(Effect.result, Effect.provide(FeedDepsNoopLayer)),
+        );
+        expect(direct).toMatchObject({
+          _tag: "Failure",
+          failure: { problem: "home.denied", status: 403 },
+        });
+
+        const settings = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+          method: "POST",
+          headers: apiHeaders,
+          body: JSON.stringify({ read: "settings.machine", args: {} }),
+        });
+        expect(settings.status, settings.text).toBe(200);
+        const screen = JSON.parse(settings.text);
+        expect(screen.value.settings.ducts).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ tier: "user", sha256: null, error: expect.any(String) }),
+            expect.objectContaining({ tier: "firm", json: { designFriction: 0.11 } }),
+          ]),
+        );
+        writeFileSync(firmSettings, JSON.stringify({ designFriction: 0.12 }));
+        const nextFact = await readFeedUntil(
+          `${host.baseUrl}/feed?after=${screen.seq}`,
+          apiHeaders,
+          (raw) => feedFactSchema.safeParse(raw).data?.event.dep === firm,
+        );
+        expect(staleUnder(screen, feedFactSchema.parse(nextFact))).toBe(true);
+      }
+      seenRosterLabelParams.length = 0;
+      // 3. Call real `POST /pe/reads/value` `fans.roster` (invokes `ductsCoreReads.designLayers` -> `WorkRead` -> `ductsDocumentSchema.parse`).
+      //    MUST return HTTP 200 (zero 500 `Unrecognized keys: "version", "schemaVersion", "revision", "doc"`)
+      //    AND reflect the staged `ratedEsp` (1.75 in-wg) in the returned roster!
+      const rosterRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
+        method: "POST",
+        headers: apiHeaders,
+        body: JSON.stringify({
+          read: "fans.roster",
+          args: { target: DOC_KEY },
+        }),
+      });
+      expect(rosterRes.status).toBe(200);
+      expect(rosterRes.text).not.toContain("Unrecognized keys");
+      const rosterJson = JSON.parse(rosterRes.text) as {
+        value: {
+          rows: Array<{ unitId: number; ratedEspInWg: number | null }>;
+        };
+      };
+      const fanRow = rosterJson.value.rows.find((r) => r.unitId === 100);
+      expect(fanRow).toBeDefined();
+      expect(fanRow!.ratedEspInWg).toBe(1.75);
+
+      expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
       // 4. Also call `ducts.overview` to verify `ductsCoreReads.designLayers` feeds staged `labelParameter`!
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
@@ -1932,10 +1984,17 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(overviewRes.status).toBe(200);
       expect(seenRosterLabelParams).toContain("PE_Equipment_Mark");
     } finally {
+      if (denyUserTier && existsSync(userSettings)) chmodSync(userSettings, 0o600);
       retireContext(humanContext);
       await host.close();
     }
-  });
+  }
+  test("D-013: Staging Work via POST /pe/route-state/duct-systems/apply keeps POST /pe/reads/value fans.roster 200 and reflects staged Work", () =>
+    checkStagedFans(false));
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "PUR-017: fans.pressures uses permitted settings tiers when the user file denies access",
+    () => checkStagedFans(true),
+  );
   test("D-015: the capability catalogue reads Revit's internal command list with via='route:capabilities.find' through OpCallGate, while direct POST /call cannot", async () => {
     const commandListDispatches: Array<{ readonly hasViaKey: boolean; readonly via: unknown }> = [];
     const host = await bootLiveHost({
