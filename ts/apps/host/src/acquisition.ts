@@ -157,6 +157,26 @@ export function planAcquisition(
 }
 
 const preparedSchema = z.object({ acquisition: acquisitionIntentSchema.nullable() });
+const acquisitionProvenanceSchema = z.object({
+  acquisitionProvenance: z.object({
+    intent: acquisitionIntentSchema,
+    files: z.array(z.string()).optional(),
+    baseline: artifactSchema.nullable().optional(),
+  }),
+});
+const stepAcquisitionSchema = z.object({
+  acquisition: acquisitionIntentSchema.optional(),
+  acquisitionFiles: z.array(z.string()).optional(),
+  acquisitionBaseline: artifactSchema.nullable().optional(),
+});
+const stepProcessSchema = z.object({ process: processSchema });
+const saveArtifactStepSchema = z.object({ artifactOf: z.string() });
+const saveResultProvenanceSchema = z.object({
+  acquisitionProvenance: z.object({
+    artifactOf: z.string(),
+    artifact: artifactSchema.optional(),
+  }),
+});
 const startedSchema = z.object({ session: z.object({ process: processSchema }) });
 const openedDoc = z.object({ path: z.string().nullable() }).and(sdkDocumentActSchema);
 // A live open records the CLI's DocOpResult; recovery records the op response, whose `result` is
@@ -186,8 +206,19 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
     );
   return receipts.flatMap((row): Acquisition[] => {
     if (row.key !== "instances.start" && row.key !== "instances.open") return [];
-    if (row.prepared.state !== "ready") return [];
-    const intent = preparedSchema.safeParse(row.prepared.value).data?.acquisition;
+    const resultProv =
+      row.state === "succeeded"
+        ? acquisitionProvenanceSchema.safeParse(row.result).data?.acquisitionProvenance
+        : undefined;
+    const stepProv = row.steps
+      .map((step) => stepAcquisitionSchema.safeParse(step.input).data)
+      .find((data) => data?.acquisition !== undefined);
+    const intent =
+      (row.prepared.state === "ready"
+        ? preparedSchema.safeParse(row.prepared.value).data?.acquisition
+        : undefined) ??
+      resultProv?.intent ??
+      stepProv?.acquisition;
     if (!intent || intent.id !== row.id) return [];
     const succeeded = (key: string) =>
       row.steps.find((step) => step.key === key && step.state === "succeeded");
@@ -210,14 +241,18 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
         (opened.path !== null && samePath(opened.path, origin.work)))
         ? { process: docProcess, act: { key: opened.key, fence: opened.fence } }
         : null;
-    const files = row.steps.flatMap((step) =>
-      step.kind === "file" ? [fileStepInput.parse(step.input).to] : [],
-    );
+    const legacyFiles = row.steps.flatMap((step) => {
+      if (step.kind !== "file") return [];
+      const parsed = fileStepInput.safeParse(step.input);
+      return parsed.success ? [parsed.data.to] : [];
+    });
+    const files = resultProv?.files ?? stepProv?.acquisitionFiles ?? legacyFiles;
     const baselineStep = succeeded("acquisition.baseline");
     const copied =
       baselineStep?.state === "succeeded" ? copiedSchema.safeParse(baselineStep.result).data : null;
-    const baseline =
+    const legacyBaseline =
       copied && origin && "baseline" in origin ? { path: origin.baseline, ...copied } : null;
+    const baseline = resultProv?.baseline ?? stepProv?.acquisitionBaseline ?? legacyBaseline;
     const handovers = linked("instances.handover", row.id);
     const cleanups = linked("instances.cleanup", row.id);
     const handed = handovers.find((each) => each.state === "succeeded");
@@ -229,8 +264,16 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
       const handover = handovers.includes(entry);
       const saveAs =
         entry.key === "instances.save" &&
-        entry.prepared.state === "ready" &&
-        z.object({ artifactOf: z.literal(row.id) }).safeParse(entry.prepared.value).success;
+        ((entry.prepared.state === "ready" &&
+          z.object({ artifactOf: z.literal(row.id) }).safeParse(entry.prepared.value).success) ||
+          entry.steps.some(
+            (step) =>
+              step.key === "instances.save" &&
+              saveArtifactStepSchema.safeParse(step.input).data?.artifactOf === row.id,
+          ) ||
+          (entry.state === "succeeded" &&
+            saveResultProvenanceSchema.safeParse(entry.result).data?.acquisitionProvenance
+              .artifactOf === row.id));
       return handover || saveAs
         ? entry.steps.filter(
             (step) => step.key === (handover ? "instances.handover.save" : "instances.save"),
@@ -239,12 +282,13 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
     });
     saves.sort((a, b) => (a.dispatchedAt ?? "").localeCompare(b.dispatchedAt ?? ""));
     for (const step of saves) {
+      const stepProc = step.process ?? stepProcessSchema.safeParse(step.input).data?.process;
       if (
         !act ||
         step.state !== "succeeded" ||
-        !step.process ||
+        !stepProc ||
         !docProcess ||
-        !sameProcess(docProcess, step.process)
+        !sameProcess(docProcess, stepProc)
       )
         continue;
       const input = z.object({ document: documentActTargetSchema }).safeParse(step.input).data;
@@ -270,17 +314,22 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
             ? "held"
             : "released";
     if (state === "released" && !cleanups.length) return [];
-    const artifacts = receipts.flatMap((each) =>
-      each.key !== "instances.save"
-        ? []
-        : each.steps.flatMap((step) =>
-            step.key === "acquisition.artifact" &&
-            step.state === "succeeded" &&
-            artifactStep.safeParse(step.input).data?.acquisition === row.id
-              ? (artifactSchema.safeParse(step.result).data ?? [])
-              : [],
-          ),
-    );
+    const artifacts = receipts.flatMap((each) => {
+      if (each.key !== "instances.save") return [];
+      const legacy = each.steps.flatMap((step) =>
+        step.key === "acquisition.artifact" &&
+        step.state === "succeeded" &&
+        artifactStep.safeParse(step.input).data?.acquisition === row.id
+          ? (artifactSchema.safeParse(step.result).data ?? [])
+          : [],
+      );
+      if (legacy.length) return legacy;
+      const prov =
+        each.state === "succeeded"
+          ? saveResultProvenanceSchema.safeParse(each.result).data?.acquisitionProvenance
+          : undefined;
+      return prov?.artifactOf === row.id && prov.artifact ? [prov.artifact] : [];
+    });
     return [
       {
         id: row.id,

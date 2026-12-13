@@ -79,6 +79,7 @@ export function runPodScript(
   target: { readonly act: DocumentActTarget; readonly sessionId: string },
   input: Record<string, unknown>,
   requestId?: string,
+  probeRequestId?: string,
 ): Effect.Effect<unknown, Refused> {
   return Effect.gen(function* () {
     const captured =
@@ -122,6 +123,7 @@ export function runPodScript(
             },
           },
           via: "scripting.execute",
+          requestId: probeRequestId,
         })
         .pipe(Effect.flatMap(stepResult));
       const message = wrongPodModel(model, detail);

@@ -11,55 +11,173 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import {
+  bindWork,
   documentKeySchema,
+  type ActionReceipt,
   type Caller,
   type CloudVersion,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
-import { FINDING_KINDS } from "@pe/host-contracts/agent/slots";
+import { FINDING_KINDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
+import { DOCUMENT_IDENTITY_AUTHORITY, productPathNames } from "@pe/host-contracts/contracts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
+  HomeRead,
+  HostContributions,
   Refused,
   RequestIdentity,
   RevitFleet,
+  RevitTransport,
   RunRegistry,
+  TransportLost,
   WorkRead,
   WorkRoutes,
   WorkWrite,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
+  type RevitSessionRef,
   type StepContribution,
+  type WireRequest,
 } from "@pe/host-core";
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
-import { RouteWorkspace } from "@pe/runtime";
-import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
+import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { foldAcquisitions, planAcquisition } from "../src/acquisition.ts";
 import { cloudVersionDownloader } from "../src/cloud-version.ts";
-import { desktopHostLayer } from "../src/compose.ts";
+import { bindCommandRuntime } from "../src/command-registry.ts";
+import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { readFleet } from "../src/fleet-helpers.ts";
+import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { homeWriteLog, undoHome, type HomesServices } from "../src/home-apply.ts";
 import { instancesExecutors } from "../src/instances-actions.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
 import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { MachineOwner, type AttachmentRead, type MachineSources } from "../src/machine.ts";
 import { saveMember, writeMember } from "../src/settings.ts";
+import { settingsFileExecutors } from "../src/settings-file-work.ts";
 import { findingsExecutors, FindingsRuntime } from "../src/slots/findings.ts";
+import { sheetExecutors } from "../src/slots/sheet.ts";
+import { settingsGatewayLocal } from "../src/tiered-settings.ts";
 import { settle } from "./effect-test.ts";
+
+const makeTestMachineLayer = (overrides: {
+  attachments?: readonly AttachmentRead[];
+  sessions?: readonly unknown[];
+  documents?: readonly {
+    readonly openId: string;
+    readonly title: string;
+    readonly isFamily?: boolean;
+  }[];
+}) => {
+  const sources: MachineSources = {
+    actions: async () => [],
+    host: () =>
+      Effect.succeed({
+        serviceName: "test",
+        instanceId: "inst-test",
+        lane: "dev",
+        version: "0.0.0",
+        sourceRoot: null,
+        url: "http://127.0.0.1:0",
+        pid: process.pid,
+        processStartUtc: "2026-12-13T10:00:00.000Z",
+        autostart: null,
+      } as never),
+    peers: () => Effect.succeed([]),
+    sessions: () => Effect.succeed((overrides.sessions ?? []) as never),
+    documents: () =>
+      Effect.succeed({
+        state: "ok",
+        documents: (overrides.documents ?? []) as never,
+      }),
+    holdings: () => Effect.succeed({ state: "none", holdings: [] } as never),
+    attachments: () => Effect.succeed(overrides.attachments ?? []),
+    years: () => Effect.succeed([2026]),
+    update: {
+      current: () => ({ status: "idle" }) as never,
+      check: () => Effect.succeed({ status: "idle" } as never),
+      subscribe: () => () => {},
+    } as never,
+  };
+  return MachineOwner.layer(sources, { periodMs: 600_000 });
+};
+
+const makeTestTransportLayer = async (opts: {
+  sessionId: string;
+  incarnationId: string;
+  documents: ReadonlyArray<{
+    readonly act: DocumentActTarget;
+    readonly title: string;
+    readonly isActive?: boolean;
+  }>;
+  exchange: (
+    sessionId: string,
+    request: WireRequest,
+  ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>;
+}) => {
+  const session: RevitSessionRef = {
+    sessionId: opts.sessionId,
+    process: { id: 5050, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-test" },
+    year: 2026,
+    sdkSessionId: "sdk-test",
+    buildStamp: "test",
+    selector: { lane: "dev", serviceName: null, sourceRoot: null, installedRoot: null },
+  };
+  const sseQ = await settle(Queue.unbounded<string>());
+  await settle(
+    Queue.offer(
+      sseQ,
+      JSON.stringify({
+        incarnationId: opts.incarnationId,
+        seq: 1,
+        documents: opts.documents.map((d, idx) => ({
+          openId: d.act.fence.openId,
+          key: d.act.key,
+          fence: d.act.fence,
+          title: d.title,
+          path: `/models/${d.title}`,
+          isActive: d.isActive ?? idx === 0,
+          isFamilyDocument: false,
+          changeRevision: 1,
+          projectHome: null,
+        })),
+      }),
+    ),
+  );
+  return Layer.succeed(
+    RevitTransport,
+    RevitTransport.of({
+      roster: Stream.succeed({ sessions: [session], complete: true as const }).pipe(
+        Stream.concat(Stream.never),
+      ),
+      events: () => Stream.fromQueue(sseQ),
+      exchange: opts.exchange,
+    }),
+  );
+};
+
+const jsonWireReply = (payload: unknown, status = 200) => ({
+  status,
+  body: new TextEncoder().encode(JSON.stringify(payload)),
+});
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -721,6 +839,1243 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       await settle(Scope.close(scope, Exit.void));
       if (prevHome === undefined) delete process.env.PE_TOOLS_PRODUCT_HOME;
       else process.env.PE_TOOLS_PRODUCT_HOME = prevHome;
+    }
+  });
+
+  test("W2-2B-SHEET-DOC-BINDING & W2-2B-SHEET-DRAFT-CONFIRM: sheet.plan/apply reject cross-doc & file Work, guard malformed PLAN_LEAF, and confirm/retire draft cells", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-sheet-2b-"));
+    cleanup.push(dir);
+    const scope = Scope.makeUnsafe();
+    const docKeyA = documentKeySchema.parse("doc-sheet-a");
+    const docKeyB = documentKeySchema.parse("doc-sheet-b");
+    const actA: DocumentActTarget = {
+      key: docKeyA,
+      fence: { incarnationId: "inc-sh", openId: "open-a", keyEpoch: 1 },
+    };
+    const actB: DocumentActTarget = {
+      key: docKeyB,
+      fence: { incarnationId: "inc-sh", openId: "open-b", keyEpoch: 1 },
+    };
+    const subj = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("elem-mark-1") });
+    const draftSheet: SheetSlotData = {
+      draft: true,
+      bindings: {
+        rows: {
+          per: "subject",
+          home: { at: "parameter", parameter: "Mark" },
+          domain: { kind: "text", shape: { type: "string" } },
+        },
+      },
+    };
+    const routeReg: RouteWorkspaceRegistration = {
+      spec: {
+        route: "param-sheet",
+        title: "Param Sheet",
+        description: "Test parameter sheet",
+        scopeKind: "document",
+        schema: z.object({
+          rows: z
+            .record(
+              z.string(),
+              z.object({ edit: z.object({ value: z.string(), by: z.string() }).optional() }),
+            )
+            .default({}),
+        }),
+        editable: [["rows"]],
+      },
+      sheet: draftSheet,
+    };
+
+    let planMalformed = false;
+    const transportLayer = await makeTestTransportLayer({
+      sessionId: "revit-sheet",
+      incarnationId: "inc-sh",
+      documents: [
+        { act: actA, title: "ModelA.rvt", isActive: true },
+        { act: actB, title: "ModelB.rvt", isActive: false },
+      ],
+      exchange: (_sessionId, req) => {
+        const parsed = req.body
+          ? (JSON.parse(req.body) as {
+              requestId?: string;
+              key?: string;
+            })
+          : {};
+        if (parsed.key === "revit.detail.parameter-values") {
+          const result = planMalformed
+            ? { applied: 0, dryRun: true, results: [] }
+            : {
+                applied: 0,
+                dryRun: true,
+                results: [
+                  {
+                    index: 0,
+                    ok: true,
+                    current: {
+                      elementId: 101,
+                      uniqueId: "elem-mark-1",
+                      parameterId: 202,
+                      parameterName: "Mark",
+                      storageType: "String",
+                      isReadOnly: false,
+                      hasValue: true,
+                      rawValue: "OLD",
+                    },
+                  },
+                ],
+              };
+          return Effect.succeed(
+            jsonWireReply({
+              requestId: parsed.requestId ?? "req-plan",
+              key: parsed.key,
+              verdict: "ok",
+              result,
+            }),
+          );
+        }
+        return Effect.succeed(
+          jsonWireReply({
+            requestId: parsed.requestId ?? "req-apply",
+            key: parsed.key ?? "revit.apply.parameter-values",
+            verdict: "ok",
+            result: { applied: 1 },
+          }),
+        );
+      },
+    });
+
+    const config = resolveDesktopHostConfig();
+    const coreLayer = desktopHostLayer(config, {
+      ports: {
+        authorityDb: { path: join(dir, "pe.db") },
+        cacheDb: { path: join(dir, "cache.db") },
+        blobs: { rootDir: join(dir, "blobs") },
+        revitTransportLayer: transportLayer,
+      },
+    });
+    const ctx = await settle(Layer.build(coreLayer).pipe(Scope.provide(scope)));
+    try {
+      const fleetSvc = Context.get(ctx, RevitFleet);
+      // Wait for real RevitFleet to ingest the initial roster & document frame.
+      for (let i = 0; i < 40; i++) {
+        const r = await settle(fleetSvc.roster);
+        if (r.documents.length >= 2) break;
+        await new Promise((res) => setTimeout(res, 15));
+      }
+      const workRead = Context.get(ctx, WorkRead);
+      const workWrite = Context.get(ctx, WorkWrite);
+      const workRoutes = Context.get(ctx, WorkRoutes);
+      const journal = Context.get(ctx, ActionJournal);
+      const runRegistry = Context.get(ctx, RunRegistry);
+      const workspace = new RouteWorkspace({
+        registrations: [routeReg],
+        workRead,
+        workWrite,
+        workRoutes,
+        run: (eff) => settle(eff.pipe(Effect.provide(FeedDepsNoopLayer))),
+      });
+      await workspace.ready;
+
+      const humanIdentity: RequestIdentityValue = {
+        requestId: "req-sheet-1",
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      };
+      const by = await settle(
+        writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
+      );
+      const keyA = bindWork("param-sheet", docKeyA);
+      const pub = await workspace.publish(
+        keyA,
+        "param-sheet",
+        by,
+        [{ path: ["rows"], value: { [subj]: { edit: { value: "M-101", by: "human" } } } }],
+        0,
+      );
+      expect(pub, JSON.stringify(pub)).toMatchObject({ ok: true });
+      const viewA = await workspace.view(keyA, "param-sheet");
+      expect(viewA).toBeTruthy();
+      const handleA = { key: keyA, revision: viewA!.revision };
+
+      const cmds = sheetExecutors(fleetSvc, {
+        workspace,
+        marks: { observedSince: 0, changedAt: () => null, subscribe: () => () => {} },
+      });
+
+      // 1. Cross-document binding: Doc A WorkHandle targeting Doc B MUST refuse `work.target`!
+      const crossDocExit = await settle(
+        Effect.result(
+          journal
+            .execute(cmds["sheet.plan"]!, { work: handleA }, by, {
+              target: { kind: "document", ...actB },
+            })
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(crossDocExit._tag).toBe("Failure");
+      if (crossDocExit._tag === "Failure") {
+        expect(crossDocExit.failure).toBeInstanceOf(Refused);
+        expect(crossDocExit.failure.problem).toBe("work.target");
+      }
+
+      // File-bound WorkHandle targeting Doc B MUST also refuse `work.target`!
+      const fileHandle = {
+        key: {
+          binding: "file" as const,
+          route: "settings",
+          file: { home: "firm" as const, path: "Settings/ducts.json" },
+        },
+        revision: 0,
+      };
+      const fileExit = await settle(
+        Effect.result(
+          journal
+            .execute(cmds["sheet.plan"]!, { work: fileHandle }, by, {
+              target: { kind: "document", ...actB },
+            })
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(fileExit._tag).toBe("Failure");
+      if (fileExit._tag === "Failure") {
+        expect(fileExit.failure.problem).toBe("work.target");
+      }
+
+      // 2. Malformed / mismatched-length PLAN_LEAF response refuses cleanly (`sheet.plan-invalid`), never 500 Defect.
+      planMalformed = true;
+      const malformedExit = await settle(
+        Effect.result(
+          journal
+            .execute(cmds["sheet.plan"]!, { work: handleA }, by, {
+              target: { kind: "document", ...actA },
+            })
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(malformedExit._tag).toBe("Failure");
+      if (malformedExit._tag === "Failure") {
+        expect(malformedExit.failure).toBeInstanceOf(Refused);
+        expect(malformedExit.failure.problem).toBe("sheet.plan-invalid");
+      }
+      planMalformed = false;
+
+      // 3. Valid plan -> apply on Doc A confirms & retires the staged draft cell via op-attempt!
+      const planReceipt = await settle(
+        journal
+          .execute(cmds["sheet.plan"]!, { work: handleA }, by, {
+            target: { kind: "document", ...actA },
+          })
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(planReceipt.state).toBe("succeeded");
+
+      const applyReceipt = await settle(
+        journal
+          .execute(cmds["sheet.apply"]!, { work: handleA }, by, {
+            target: { kind: "document", ...actA },
+            previewRef: planReceipt.id,
+          })
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(applyReceipt.state).toBe("succeeded");
+      expect(Array.isArray(applyReceipt.retirements)).toBe(true);
+      if (Array.isArray(applyReceipt.retirements)) {
+        expect(applyReceipt.retirements.length).toBeGreaterThan(0);
+      }
+      const afterApply = await workspace.view(keyA, "param-sheet");
+      const rowAfter = (
+        afterApply?.doc as { rows?: Record<string, { edit?: unknown }> } | undefined
+      )?.rows?.[subj];
+      expect(rowAfter?.edit).toBeUndefined();
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("W2-2B-INSTANCES-DISCARD-CENSUS: bindControl calls listDocuments once per close and fails closed when the named opening is absent", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-inst-census-2b-"));
+    cleanup.push(dir);
+    const scope = Scope.makeUnsafe();
+    const fakeBin = join(dir, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const countLog = join(dir, "doc-list-calls.log");
+    writeFileSync(countLog, "");
+    const modeFile = join(dir, "mode.txt");
+    writeFileSync(modeFile, "present");
+    const procStart = "2026-12-13T10:00:00.000Z";
+    const receiptPath = join(dir, "receipt.json");
+    const fakeDotnet = join(fakeBin, "dotnet");
+    writeFileSync(
+      fakeDotnet,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2).join(" ");
+const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+const pid = ${process.pid};
+const startUtc = ${JSON.stringify(procStart)};
+const env = (result) => ({
+  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
+  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
+  contract: { hash: "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4", sdkVersion: "0.1.0-beta.242" },
+  diagnostics: [],
+  effect: null,
+  exitCode: 0,
+  guide: "",
+  nextSteps: [],
+  related: [],
+  resolved: { buildStamp: "test", how: null, id: "sdk-census", installedRoot: null, observedAtUtc: startUtc, origin: "checkout", payload: null, pid, processStartUtc: startUtc, sourceRoot: null },
+  result,
+});
+const docInfo = {
+  centralFreshnessAtObservation: null, centralPath: null, changeRevision: 1,
+  fence: ${JSON.stringify(DOC_FENCE)}, hosts: null, isActive: true, isCloud: false,
+  isDetached: false, isFamily: false, isWorkshared: false, key: ${JSON.stringify(DOC_KEY)},
+  kind: "project", modelGuid: null, observedAtUtc: startUtc, openId: "open-2b",
+  path: "/models/Project1.rvt", persistence: null, projectGuid: null, region: null,
+  source: null, stamp: { isModified: true }, supportedActions: null, title: "Project1.rvt", window: null,
+};
+if (args.includes("session list")) {
+  process.stdout.write(JSON.stringify(env({
+    sessions: [{
+      case: "controlled-active",
+      id: "sdk-census",
+      custody: "controlled", detail: "ok", dialogs: null,
+      execution: { allowed: true, code: null, detail: null },
+      observedAtUtc: startUtc, origin: "checkout", project: "/models/Project1.rvt",
+      worktree: process.cwd(), year: 2026,
+      shape: { payload: "checkout", posture: "foreground", purpose: "interactive", quarantine: false, reload: "hot" },
+      bridge: { bridge: "ready", documents: [docInfo], lineage: null, modal: null, phase: "ready", privateBytes: null, queue: null, sessionDescriptor: "revit-2b", unresponsive: false },
+      process: { pid, processStartUtc: startUtc, executable: "Revit.exe" },
+      receipt: { payload: "checkout", buildStamp: "test", generationId: "gen-1", generationRoot: process.cwd(), overridePath: null, receiptPath: ${JSON.stringify(receiptPath)} },
+    }],
+    processReadErrors: [],
+    unreadableReceipts: [],
+  })));
+  process.exit(0);
+}
+if (args.includes("doc list")) {
+  fs.appendFileSync(${JSON.stringify(countLog)}, "call\\n");
+  process.stdout.write(JSON.stringify(env({ state: "ok", documents: mode === "present" ? [docInfo] : [] })));
+  process.exit(0);
+}
+process.exit(1);
+`,
+    );
+    chmodSync(fakeDotnet, 0o755);
+
+    const baseConfig = resolveDesktopHostConfig();
+    const config = {
+      ...baseConfig,
+      revitState: {
+        kind: "isolated" as const,
+        recentsFile: join(dir, "recents.json"),
+        sessionFilesRoot: join(dir, "sdk-files"),
+        sdkEnv: {
+          PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
+          PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
+          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        },
+      },
+    };
+    const machineLayer = makeTestMachineLayer({
+      sessions: [
+        {
+          case: "controlled-active",
+          id: "sdk-census",
+          custody: "controlled",
+          detail: "ok",
+          dialogs: null,
+          execution: { allowed: true, code: null, detail: null },
+          observedAtUtc: procStart,
+          origin: "checkout",
+          project: "/models/Project1.rvt",
+          worktree: process.cwd(),
+          year: 2026,
+          shape: {
+            payload: "checkout",
+            posture: "foreground",
+            purpose: "interactive",
+            quarantine: false,
+            reload: "hot",
+          },
+          bridge: {
+            bridge: "ready",
+            documents: [
+              {
+                openId: "open-2b",
+                title: "Project1.rvt",
+                isFamily: false,
+                isWorkshared: false,
+                isDetached: false,
+              },
+            ],
+            lineage: null,
+            modal: null,
+            phase: "ready",
+            privateBytes: null,
+            queue: null,
+            sessionDescriptor: "revit-2b",
+            unresponsive: false,
+          },
+          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
+          receipt: {
+            payload: "checkout",
+            buildStamp: "test",
+            generationId: "gen-1",
+            generationRoot: process.cwd(),
+            overridePath: null,
+            receiptPath,
+          },
+        },
+      ],
+      attachments: [
+        {
+          session: "revit-2b",
+          pid: process.pid,
+          processStartUtcUnixMs: Date.parse(procStart),
+          documentIdentity: DOCUMENT_IDENTITY_AUTHORITY,
+          year: 2026,
+          documents: [
+            {
+              key: DOC_KEY,
+              openId: "open-2b",
+              fence: DOC_FENCE,
+              title: "Project1.rvt",
+              isFamily: false,
+            },
+          ],
+        } as never,
+      ],
+      documents: [{ openId: "open-2b", title: "Project1.rvt", isFamily: false }],
+    });
+
+    const coreLayer = Layer.mergeAll(
+      desktopHostLayer(config, {
+        ports: {
+          authorityDb: { path: join(dir, "pe.db") },
+          cacheDb: { path: join(dir, "cache.db") },
+          blobs: { rootDir: join(dir, "blobs") },
+        },
+      }),
+      machineLayer,
+    );
+    const ctx = await settle(Layer.build(coreLayer).pipe(Scope.provide(scope)));
+    try {
+      const journal = Context.get(ctx, ActionJournal);
+      const runRegistry = Context.get(ctx, RunRegistry);
+      await settle(runRegistry.open({ thread: "t-census", turn: "run-census-1" }, [], false));
+      const peaIdentity: RequestIdentityValue = {
+        requestId: "req-pea-census",
+        caller: {
+          kind: "pea",
+          context: "mcp",
+          thread: "t-census",
+          run: { thread: "t-census", turn: "run-census-1" },
+        },
+        readOnly: false,
+      };
+      const by = await settle(
+        writer(peaIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
+      );
+      const inst = instancesExecutors({ config });
+      const closeInput = {
+        session: {
+          selection: { id: "sdk-census" },
+          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
+        },
+        document: DOC_ACT,
+        unsaved: "discard",
+      };
+
+      // (a) Present dirty document -> held (`action.held`) with EXACTLY 1 `doc list` call (no double call!).
+      const heldExit = await settle(
+        Effect.result(
+          journal
+            .execute(inst["instances.close"]!, closeInput, by)
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(heldExit._tag).toBe("Failure");
+      if (heldExit._tag === "Failure") {
+        expect(heldExit.failure.problem).toBe("action.held");
+      }
+      const callsPresent = readFileSync(countLog, "utf8").trim().split("\n").filter(Boolean);
+      expect(callsPresent).toHaveLength(1);
+
+      // (b) Missing opening in `doc list` -> fails closed (NEVER admits discarding an unread document!).
+      writeFileSync(modeFile, "missing");
+      const missingExit = await settle(
+        Effect.result(
+          journal
+            .execute(inst["instances.close"]!, closeInput, by)
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(missingExit._tag).toBe("Failure");
+      if (missingExit._tag === "Failure") {
+        expect(missingExit.failure).toBeInstanceOf(Refused);
+        expect(missingExit.failure.message).toMatch(/not open in the original process/);
+      }
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("W2-2B-RECOVERY-STEP-ID: earlier-step unknown settles via persisted step ID in both instances.restart (adopt) and gateway scripting.execute (model probe)", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-recovery-stepid-2b-"));
+    cleanup.push(dir);
+    const scope = Scope.makeUnsafe();
+
+    // Part A: `instances.restart` with `expectSession === null` (two steps: `.adopt` -> `instances.restart`).
+    const fakeBin = join(dir, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const procStart = "2026-12-13T10:00:00.000Z";
+    const fakeDotnet = join(fakeBin, "dotnet");
+    writeFileSync(
+      fakeDotnet,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2).join(" ");
+const pid = ${process.pid};
+const startUtc = ${JSON.stringify(procStart)};
+const env = (result) => ({
+  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
+  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
+  contract: { hash: "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4", sdkVersion: "0.1.0-beta.242" },
+  diagnostics: [],
+  effect: null,
+  exitCode: 0,
+  guide: "",
+  nextSteps: [],
+  related: [],
+  resolved: { buildStamp: "test", how: null, id: "sdk-uncontrolled", installedRoot: null, observedAtUtc: startUtc, origin: "checkout", payload: null, pid, processStartUtc: startUtc, sourceRoot: null },
+  result,
+});
+if (args.includes("session list")) {
+  process.stdout.write(JSON.stringify(env({
+    sessions: [{
+      case: "observed-active",
+      id: "sdk-uncontrolled",
+      custody: "observed", detail: "ok", dialogs: null,
+      execution: { allowed: true, code: null, detail: null },
+      observedAtUtc: startUtc, year: 2026,
+      bridge: { bridge: "answering", documents: [], lineage: null, modal: null, phase: "ready", privateBytes: null, queue: null, sessionDescriptor: "revit-unc", unresponsive: false },
+      process: { pid, processStartUtc: startUtc, executable: "Revit.exe" },
+    }],
+    processReadErrors: [],
+    unreadableReceipts: [],
+  })));
+  process.exit(0);
+}
+if (args.includes("doc list")) {
+  process.stdout.write(JSON.stringify(env({ state: "ok", documents: [] })));
+  process.exit(0);
+}
+process.exit(1);
+`,
+    );
+    chmodSync(fakeDotnet, 0o755);
+
+    const baseConfig = resolveDesktopHostConfig();
+    const config = {
+      ...baseConfig,
+      revitState: {
+        kind: "isolated" as const,
+        recentsFile: join(dir, "recents.json"),
+        sessionFilesRoot: join(dir, "sdk-files"),
+        sdkEnv: {
+          PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
+          PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
+          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        },
+      },
+    };
+    const machineLayer = makeTestMachineLayer({
+      sessions: [
+        {
+          case: "observed-active",
+          id: "sdk-uncontrolled",
+          custody: "observed",
+          detail: "ok",
+          dialogs: null,
+          execution: { allowed: true, code: null, detail: null },
+          observedAtUtc: procStart,
+          year: 2026,
+          bridge: {
+            bridge: "answering",
+            documents: [],
+            lineage: null,
+            modal: null,
+            phase: "ready",
+            privateBytes: null,
+            queue: null,
+            sessionDescriptor: "revit-unc",
+            unresponsive: false,
+          },
+          process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
+        },
+      ],
+    });
+
+    const sdkStepIds: string[] = [];
+    let adoptOutcome: "unknown" | "succeeded" = "unknown";
+    const sdkRunner: StepContribution = {
+      kind: "pe-revit-cli",
+      dispatch: (step) => {
+        sdkStepIds.push(step.requestId);
+        return Effect.succeed({
+          kind: "unknown",
+          dispatched: true,
+          message: "adopt timed out",
+        });
+      },
+      opState: (requestId) =>
+        Effect.succeed(
+          adoptOutcome === "succeeded" && requestId === sdkStepIds[0]
+            ? {
+                kind: "succeeded",
+                result: {
+                  resolved: {
+                    pid: process.pid,
+                    processStartUtc: procStart,
+                    id: "sdk-uncontrolled",
+                  },
+                  result: {
+                    id: "sdk-uncontrolled",
+                    session: {
+                      id: "sdk-uncontrolled",
+                      process: { pid: process.pid, processStartUtc: procStart },
+                      receipt: { payload: "ok", receiptPath: join(dir, "r.json") },
+                    },
+                  },
+                },
+              }
+            : { kind: "unknown", dispatched: true, message: "still unknown" },
+        ),
+      cancel: () => Effect.void,
+    };
+
+    // Part B: `gatewayExecutor("scripting.execute")` with `pod.json` `for` probes (two steps: `revit.detail.elements` -> `scripting.execute`).
+    const nativeSteps: Array<{ key: string; requestId: string }> = [];
+    let probeOutcome: "unknown" | "succeeded" = "unknown";
+    const transportLayer = await makeTestTransportLayer({
+      sessionId: "revit-2b",
+      incarnationId: DOC_FENCE.incarnationId,
+      documents: [{ act: DOC_ACT, title: "Model.rvt", isActive: true }],
+      exchange: (sessionId, req) => {
+        if (req.method === "POST") {
+          const parsed = req.body
+            ? (JSON.parse(req.body) as {
+                requestId: string;
+                key: string;
+              })
+            : { requestId: "", key: "" };
+          nativeSteps.push({ key: parsed.key, requestId: parsed.requestId });
+          return Effect.fail(
+            new TransportLost({ sessionId, sent: "uncertain", cause: "probe wire drop" }),
+          );
+        }
+        const reqId = req.path.split("/").pop() ?? "";
+        if (probeOutcome === "succeeded" && reqId === nativeSteps[0]?.requestId) {
+          return Effect.succeed(
+            jsonWireReply({
+              requestId: reqId,
+              key: "revit.detail.elements",
+              verdict: "ok",
+              result: { elements: [] },
+            }),
+          );
+        }
+        return Effect.fail(
+          new TransportLost({ sessionId, sent: "uncertain", cause: "still unknown" }),
+        );
+      },
+    });
+
+    const coreLayer = desktopHostLayer(config, {
+      core: { fleet: { pollDelay: "5 millis", maxSettlementPolls: 2 } },
+      ports: {
+        authorityDb: { path: join(dir, "pe.db") },
+        cacheDb: { path: join(dir, "cache.db") },
+        blobs: { rootDir: join(dir, "blobs") },
+        revitTransportLayer: transportLayer,
+        contributions: { steps: [sdkRunner] },
+      },
+    });
+    const testLayer = Layer.mergeAll(coreLayer, machineLayer);
+    const ctx = await settle(Layer.build(testLayer).pipe(Scope.provide(scope)));
+    try {
+      const fleetSvc = Context.get(ctx, RevitFleet);
+      for (let i = 0; i < 40; i++) {
+        const r = await settle(fleetSvc.roster);
+        if (r.documents.length >= 1) break;
+        await new Promise((res) => setTimeout(res, 15));
+      }
+      const journal = Context.get(ctx, ActionJournal);
+      const runRegistry = Context.get(ctx, RunRegistry);
+      const humanIdentity: RequestIdentityValue = {
+        requestId: "req-rec-2b",
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      };
+      const by = await settle(
+        writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
+      );
+
+      // (A) instances.restart adopt unknown -> reconcile settles adopt & moves row out of unknown!
+      const inst = instancesExecutors({ config });
+      const parkedInst = await settle(
+        journal
+          .execute(
+            inst["instances.restart"]!,
+            {
+              session: {
+                selection: { id: "sdk-uncontrolled" },
+                process: { pid: process.pid, processStartUtc: procStart, executable: "Revit.exe" },
+              },
+            },
+            by,
+          )
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(parkedInst.state).toBe("unknown");
+      expect(sdkStepIds).toHaveLength(1);
+
+      adoptOutcome = "succeeded";
+      await settle(journal.reconcile().pipe(Effect.provide(ctx)));
+      const [settledInst] = await settle(
+        journal
+          .read({ id: parkedInst.id })
+          .pipe(Effect.provide(ctx), Effect.provideService(RequestIdentity, humanIdentity)),
+      );
+      expect(settledInst?.state).toBe("incomplete");
+      expect(settledInst?.steps[0]?.state).toBe("succeeded");
+
+      // (B) gateway scripting.execute probe unknown -> reconcile settles probe & moves row out of unknown!
+      const scriptCmd = gatewayExecutor(
+        "scripting.execute",
+        fleetSvc,
+        () => Effect.fail(new Refused({ problem: "n/a", message: "n/a", status: 409 })),
+        undefined as never,
+      );
+      const podManifest = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 2,
+          id: "probe-pod",
+          name: "Probe",
+          version: "0.1.0",
+          entrypoints: [],
+          for: {
+            title: "TestModel",
+            probes: [{ elementId: 123, uniqueId: "uid-123" }],
+          },
+        }),
+      ).toString("base64");
+      const scriptFile = Buffer.from('WriteLine("hi");').toString("base64");
+      const parkedScript = await settle(
+        journal
+          .execute(
+            scriptCmd,
+            {
+              sourceBundle: {
+                files: [
+                  { path: "pod.json", bytesBase64: podManifest },
+                  { path: "script.cs", bytesBase64: scriptFile },
+                ],
+              },
+              permissionMode: "ReadOnly",
+            },
+            by,
+            { target: { kind: "document", ...DOC_ACT } },
+          )
+          .pipe(
+            Effect.provide(ctx),
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService(RequestIdentity, humanIdentity),
+          ),
+      );
+      expect(parkedScript.state).toBe("unknown");
+      expect(nativeSteps).toHaveLength(1);
+      expect(nativeSteps[0]?.key).toBe("revit.detail.elements");
+
+      probeOutcome = "succeeded";
+      await settle(journal.reconcile().pipe(Effect.provide(ctx)));
+      const [settledScript] = await settle(
+        journal
+          .read({ id: parkedScript.id })
+          .pipe(Effect.provide(ctx), Effect.provideService(RequestIdentity, humanIdentity)),
+      );
+      expect(settledScript?.state).toBe("incomplete");
+      expect(settledScript?.steps[0]?.state).toBe("succeeded");
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+    }
+  });
+
+  test("W2-2B-SETTINGS-PUBLISH-RACE: post-confirm basis publish conflict stays non-fatal and preserves succeeded state + home-write retirement", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-settings-race-2b-"));
+    cleanup.push(dir);
+    const home = join(dir, "home");
+    const settingsDir = join(home, "Settings");
+    mkdirSync(settingsDir, { recursive: true });
+    const filePath = join(settingsDir, "ducts.json");
+    const initialBytes = `${JSON.stringify({ designFriction: 0.08 }, null, 2)}\n`;
+    writeFileSync(filePath, initialBytes);
+
+    const prevFirm = process.env[productPathNames.sharedRootVariable];
+    process.env[productPathNames.sharedRootVariable] = home;
+    const scope = Scope.makeUnsafe();
+    try {
+      const config = resolveDesktopHostConfig();
+      const coreLayer = desktopHostLayer(config, {
+        ports: {
+          authorityDb: { path: join(dir, "pe.db") },
+          cacheDb: { path: join(dir, "cache.db") },
+          blobs: { rootDir: join(dir, "blobs") },
+          contentStore: {
+            resolveHomes: async () => [{ tier: "firm", root: home, writable: true }],
+            stateRoot: () => stateTree(dir),
+          },
+        },
+      });
+      const ctx = await settle(Layer.build(coreLayer).pipe(Scope.provide(scope)));
+      const workRead = Context.get(ctx, WorkRead);
+      const workWrite = Context.get(ctx, WorkWrite);
+      const workRoutes = Context.get(ctx, WorkRoutes);
+      const journal = Context.get(ctx, ActionJournal);
+      const runRegistry = Context.get(ctx, RunRegistry);
+      const homeRead = Context.get(ctx, HomeRead);
+
+      const workspace = new RouteWorkspace({
+        registrations: createRouteRegistrations(),
+        workRead,
+        workWrite,
+        workRoutes,
+        run: (eff) => settle(eff.pipe(Effect.provide(FeedDepsNoopLayer))),
+      });
+      await workspace.ready;
+
+      const humanIdentity: RequestIdentityValue = {
+        requestId: "req-settings-race-1",
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      };
+      const by = await settle(
+        writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
+      );
+      const key = {
+        binding: "file" as const,
+        route: "settings" as const,
+        file: { home: "firm" as const, path: "Settings/ducts.json" },
+      };
+      const initialSha = createHash("sha256").update(initialBytes).digest("hex");
+
+      // Adopt basis and stage an edit.
+      const pub = await workspace.publish(
+        key,
+        "settings",
+        by,
+        [
+          {
+            path: ["basis"],
+            value: { file: key.file, rawContent: initialBytes, sha256: initialSha },
+          },
+          {
+            path: ["fields", "", "edit"],
+            value: { value: JSON.stringify({ designFriction: 0.09 }, null, 2) },
+          },
+        ],
+        0,
+      );
+      expect(pub, JSON.stringify(pub)).toMatchObject({ ok: true });
+      const view = await workspace.view(key, "settings");
+      const handle = { key, revision: view!.revision };
+
+      // Wrap workspace with a Layer-style adapter whose `publish` always conflicts to exercise the post-confirm race!
+      let publishAttempts = 0;
+      const conflictingWorkspace = {
+        view: (...args: Parameters<RouteWorkspace["view"]>) => workspace.view(...args),
+        read: (...args: Parameters<RouteWorkspace["read"]>) => workspace.read(...args),
+        publish: async () => {
+          publishAttempts++;
+          return { ok: false, reason: "stale_revision", revision: view!.revision + 1 } as never;
+        },
+      } as unknown as RouteWorkspace;
+
+      const fleet = { roster: Effect.succeed(makeRoster()) };
+      const cmds = settingsFileExecutors(fleet, {
+        homeRead,
+        homesServices: ctx as unknown as Context.Context<HomesServices>,
+        workspace: conflictingWorkspace,
+      });
+
+      const receipt = await settle(
+        journal
+          .execute(cmds["settings.apply"]!, { work: handle } as never, by)
+          .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+      );
+      expect(publishAttempts).toBe(5);
+      expect(receipt.state).toBe("succeeded");
+      if (receipt.state === "succeeded") {
+        expect((receipt.result as { publication: unknown }).publication).toBeNull();
+      }
+      expect(JSON.parse(readFileSync(filePath, "utf8")).designFriction).toBe(0.09);
+      expect(Array.isArray(receipt.retirements)).toBe(true);
+      if (Array.isArray(receipt.retirements)) {
+        expect(receipt.retirements.length).toBeGreaterThan(0);
+      }
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+      if (prevFirm === undefined) delete process.env[productPathNames.sharedRootVariable];
+      else process.env[productPathNames.sharedRootVariable] = prevFirm;
+    }
+  });
+
+  test("W2-2B-GATEWAY-LOCAL-AND-KEY: unknown command returns typed 404 Refused, pod.member.compose refuses at bind, and settingsGatewayLocal enforces expectedPath", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-gw-key-2b-"));
+    cleanup.push(dir);
+    const home = join(dir, "home");
+    mkdirSync(join(home, "Settings"), { recursive: true });
+    const prevFirm = process.env[productPathNames.sharedRootVariable];
+    process.env[productPathNames.sharedRootVariable] = home;
+    const scope = Scope.makeUnsafe();
+    try {
+      const config = resolveDesktopHostConfig();
+      const coreLayer = desktopHostLayer(config, {
+        ports: {
+          authorityDb: { path: join(dir, "pe.db") },
+          cacheDb: { path: join(dir, "cache.db") },
+          blobs: { rootDir: join(dir, "blobs") },
+          contentStore: {
+            resolveHomes: async () => [{ tier: "firm", root: home, writable: true }],
+            stateRoot: () => stateTree(dir),
+          },
+        },
+      });
+      const ctx = await settle(Layer.build(coreLayer).pipe(Scope.provide(scope)));
+      const journal = Context.get(ctx, ActionJournal);
+      const fleet = Context.get(ctx, RevitFleet);
+      const runRegistry = Context.get(ctx, RunRegistry);
+      const humanIdentity: RequestIdentityValue = {
+        requestId: "req-gw-key-1",
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      };
+      const by = await settle(
+        writer(humanIdentity).pipe(Effect.provideService(RunRegistry, runRegistry)),
+      );
+
+      // (1) Unknown key via bindCommandRuntime.execute -> typed 404 Refused (command.unknown), NOT a 500 Defect!
+      const runtime = bindCommandRuntime(
+        journal,
+        fleet,
+        {
+          native: () => {},
+          product: () => {},
+          desktop: () => {},
+          republish: () => {},
+        } as never,
+        { config } as never,
+        () => Effect.fail(new Refused({ problem: "n/a", message: "n/a", status: 409 })),
+        () => "http://127.0.0.1:0",
+      );
+      const unknownExit = await settle(
+        Effect.result(
+          runtime
+            .execute(
+              {
+                id: randomUUID(),
+                key: "totally.unknown.command",
+                target: { kind: "host" },
+                input: {},
+              },
+              by,
+            )
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(unknownExit._tag).toBe("Failure");
+      if (unknownExit._tag === "Failure") {
+        expect(unknownExit.failure).toBeInstanceOf(Refused);
+        expect(unknownExit.failure.status).toBe(404);
+        expect(unknownExit.failure.problem).toBe("command.unknown");
+      }
+
+      // (2) gatewayExecutor("pod.member.compose") refuses at bind (never admits an unimplemented local handler).
+      const composeCmd = gatewayExecutor(
+        "pod.member.compose",
+        fleet,
+        () => Effect.fail(new Refused({ problem: "n/a", message: "n/a", status: 409 })),
+        undefined as never,
+      );
+      const composeExit = await settle(
+        Effect.result(
+          journal
+            .execute(composeCmd, { pod: "demo", path: "settings/a.json" }, by)
+            .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+        ),
+      );
+      expect(composeExit._tag).toBe("Failure");
+      if (composeExit._tag === "Failure") {
+        expect(composeExit.failure).toBeInstanceOf(Refused);
+        expect(composeExit.failure.message).toMatch(/no declared external effect adapter/);
+      }
+
+      // (3) settingsGatewayLocal forwards expectedPath to writeSettingTier and refuses mismatched path (409).
+      const local = settingsGatewayLocal(
+        async () => undefined,
+        ctx as unknown as Context.Context<HomesServices>,
+      );
+      await expect(
+        local["settings.tiers.write"](
+          {
+            owner: "ducts",
+            tier: "firm",
+            expectedSha256: null,
+            path: ["designFriction"],
+            value: 0.09,
+          },
+          undefined,
+          {
+            caller: humanIdentity.caller,
+            identity: humanIdentity,
+            expectedPath: join(dir, "wrong-path.json"),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+      if (prevFirm === undefined) delete process.env[productPathNames.sharedRootVariable];
+      else process.env[productPathNames.sharedRootVariable] = prevFirm;
+    }
+  });
+
+  test("W2-2B-ACQUISITION-FOLD: foldAcquisitions resolves held, reconciling, Save-As successor/artifact, handover, and released from ActionJournal receipts (prepared: unprepared)", () => {
+    const peaWork = "C:\\pea-work";
+    const acqId = "act-acq-2b-1";
+    const proc = { pid: 8080, processStartUtc: "2026-12-13T11:00:00.000Z" };
+    const intent = planAcquisition(
+      acqId,
+      peaWork,
+      { kind: "create", year: "2026" },
+      {
+        into: { start: { year: "2026", addins: "off", owner: "pea" } },
+        source: "C:\\models\\Tower.rvt",
+      },
+      false,
+    );
+    const origin = intent.document!.origin;
+    expect(origin.kind).toBe("file-copy");
+    if (origin.kind !== "file-copy") throw Error("Expected file-copy");
+    const baseline = { path: origin.baseline, sha256: "a".repeat(64), bytes: 1024 };
+    const files = [origin.baseline, origin.work];
+    const openAct: DocumentActTarget = {
+      key: documentKeySchema.parse("doc-tower-v1"),
+      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 1 },
+    };
+    const saveAsAct: DocumentActTarget = {
+      key: documentKeySchema.parse("doc-tower-v2"),
+      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 2 },
+    };
+
+    const baseReceipt = (overrides: Record<string, unknown>): ActionReceipt =>
+      ({
+        id: "r-1",
+        key: "instances.open",
+        caller: { kind: "pea", via: "mcp", threadId: "t-1" },
+        target: { kind: "host" },
+        input: {},
+        prepared: { state: "unprepared" },
+        state: "succeeded",
+        admittedAt: "2026-12-13T11:00:00.000Z",
+        settledAt: "2026-12-13T11:00:01.000Z",
+        steps: [],
+        retirements: "none",
+        ...overrides,
+      }) as unknown as ActionReceipt;
+
+    // 1. In-flight/unknown `instances.open` (no `result`, only `step.input` persisted) folds as `reconciling`!
+    const runningOpen = baseReceipt({
+      id: acqId,
+      key: "instances.open",
+      state: "unknown",
+      steps: [
+        {
+          id: "s-start",
+          key: "instances.open.start",
+          kind: "native",
+          state: "unknown",
+          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
+          dispatchedAt: "2026-12-13T11:00:00.100Z",
+        },
+      ],
+    });
+    const [reconciling] = foldAcquisitions([runningOpen]);
+    expect(reconciling).toBeDefined();
+    expect(reconciling!.state).toBe("reconciling");
+    expect(reconciling!.files).toEqual(files);
+    expect(reconciling!.baseline).toEqual(baseline);
+
+    // 2. Completed `instances.open` folds as `held` with exact process, document, files, and baseline!
+    const completedOpen = baseReceipt({
+      id: acqId,
+      key: "instances.open",
+      state: "succeeded",
+      result: {
+        acquisition: acqId,
+        opened: origin.work,
+        acquisitionProvenance: { intent, files, baseline },
+      },
+      steps: [
+        {
+          id: "s-start",
+          key: "instances.open.start",
+          kind: "native",
+          state: "succeeded",
+          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
+          result: { session: { process: proc } },
+          dispatchedAt: "2026-12-13T11:00:00.100Z",
+        },
+        {
+          id: "s-open",
+          key: "instances.open",
+          kind: "native",
+          state: "succeeded",
+          input: { acquisition: intent, acquisitionFiles: files, acquisitionBaseline: baseline },
+          result: { document: { path: origin.work, key: openAct.key, fence: openAct.fence } },
+          dispatchedAt: "2026-12-13T11:00:00.200Z",
+        },
+      ],
+    });
+    const [held] = foldAcquisitions([completedOpen]);
+    expect(held!.state).toBe("held");
+    expect(held!.process).toEqual(proc);
+    expect(held!.document).toEqual({ process: proc, act: openAct });
+    expect(held!.files).toEqual(files);
+    expect(held!.baseline).toEqual(baseline);
+
+    // 3. `instances.save` (save-as with `artifactOf` + `step.input.process`) advances keyEpoch and records artifact!
+    const savedArtifact = { path: "C:\\out\\copy.rvt", sha256: "b".repeat(64), bytes: 2048 };
+    const saveAsReceipt = baseReceipt({
+      id: "act-save-as-1",
+      key: "instances.save",
+      state: "succeeded",
+      result: {
+        acquisitionProvenance: { artifactOf: acqId, artifact: savedArtifact },
+      },
+      steps: [
+        {
+          id: "s-save",
+          key: "instances.save",
+          kind: "native",
+          state: "succeeded",
+          input: { document: openAct, process: proc, artifactOf: acqId },
+          result: {
+            document: { path: savedArtifact.path, key: saveAsAct.key, fence: saveAsAct.fence },
+          },
+          dispatchedAt: "2026-12-13T11:01:00.000Z",
+        },
+      ],
+    });
+    const [afterSave] = foldAcquisitions([completedOpen, saveAsReceipt]);
+    expect(afterSave!.document?.act).toEqual(saveAsAct);
+    expect(afterSave!.artifacts).toEqual([savedArtifact]);
+
+    // 4. `instances.handover` populates handover & advances fence using `step.input.process`, and `instances.cleanup` releases!
+    const handoverAct: DocumentActTarget = {
+      key: documentKeySchema.parse("doc-tower-v3"),
+      fence: { incarnationId: "inc-acq", openId: "open-acq", keyEpoch: 3 },
+    };
+    const handoverResult = {
+      result: { path: intent.document!.result, sha256: "c".repeat(64), bytes: 4096 },
+      diffPlan: intent.document!.diffPlan,
+      work: { path: origin.work, sha256: "d".repeat(64), bytes: 2048 },
+    };
+    const handoverReceipt = baseReceipt({
+      id: "act-handover-1",
+      key: "instances.handover",
+      input: { acquisition: acqId },
+      state: "succeeded",
+      result: handoverResult,
+      steps: [
+        {
+          id: "s-handover",
+          key: "instances.handover.save",
+          kind: "native",
+          state: "succeeded",
+          input: { document: saveAsAct, process: proc },
+          result: {
+            document: {
+              path: intent.document!.result,
+              key: handoverAct.key,
+              fence: handoverAct.fence,
+            },
+          },
+          dispatchedAt: "2026-12-13T11:02:00.000Z",
+        },
+      ],
+    });
+    const [afterHandover] = foldAcquisitions([completedOpen, saveAsReceipt, handoverReceipt]);
+    expect(afterHandover!.handover).toEqual(handoverResult);
+    expect(afterHandover!.document?.act).toEqual(handoverAct);
+
+    const cleanupReceipt = baseReceipt({
+      id: "act-cleanup-1",
+      key: "instances.cleanup",
+      input: { acquisition: acqId, unsaved: "keep" },
+      state: "succeeded",
+      result: {
+        acquisition: acqId,
+        closed: handoverAct.key,
+        removed: files,
+        kept: [],
+        stopped: proc,
+      },
+    });
+    const [released] = foldAcquisitions([
+      completedOpen,
+      saveAsReceipt,
+      handoverReceipt,
+      cleanupReceipt,
+    ]);
+    expect(released!.state).toBe("released");
+  });
+
+  test("compose.ts localPortsLayer wires verifyDesktopDocumentFence into the pe-revit-cli StepContribution", async () => {
+    const dir = makeIsolatedTempDir(join(tmpdir(), "pe-compose-fence-2b-"));
+    cleanup.push(dir);
+    const scope = Scope.makeUnsafe();
+    const config = resolveDesktopHostConfig();
+    const ports = Layer.mergeAll(
+      localPortsLayer(config, {
+        authorityDb: { path: join(dir, "pe.db") },
+        cacheDb: { path: join(dir, "cache.db") },
+        blobs: { rootDir: join(dir, "blobs") },
+      }),
+      makeTestMachineLayer({}),
+    );
+    const ctx = await settle(Layer.build(ports).pipe(Scope.provide(scope)));
+    try {
+      const contribs = Context.get(ctx, HostContributions);
+      const revitCli = contribs.steps.find((s) => s.kind === "pe-revit-cli");
+      expect(revitCli).toBeDefined();
+      const outcome = await settle(
+        revitCli!.dispatch({
+          requestId: "req-compose-fence-1",
+          key: "instances.save",
+          input: {
+            argv: ["doc", "save", "--request-id", "req-compose-fence-1"],
+            document: DOC_ACT,
+            process: { pid: 99999, processStartUtc: "2026-12-13T10:00:00.000Z" },
+          },
+        }),
+      );
+      // Fails closed inside `verifyDesktopDocumentFence` (NOT "verification is required" and NOT spawning pe-revit).
+      expect(outcome.kind).toBe("refused");
+      if (outcome.kind === "refused") {
+        expect(outcome.message).not.toMatch(/verification is required/);
+      }
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
     }
   });
 });

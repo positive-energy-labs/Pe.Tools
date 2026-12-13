@@ -1,11 +1,13 @@
 import { Effect } from "effect";
 import {
+  bindWork,
   sameOpenFence,
   workHandleSchema,
   workKey,
   type Consumed,
   type Tool,
 } from "@pe/host-contracts/agent";
+import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { commands, tools } from "@pe/product-catalog/actions";
 import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
@@ -25,8 +27,10 @@ import {
   type RevitFleet,
 } from "@pe/host-core";
 import {
+  confirmable,
   consumedWork,
   openProductDocument,
+  productDecode,
   productIO,
   productRefusal,
   productTry,
@@ -49,7 +53,6 @@ const PLAN_LEAF = "revit.detail.parameter-values";
 const APPLY_LEAF = "revit.apply.parameter-values";
 
 type Edit = RevitDetailParameterValues.Req.ParameterValueEdit;
-type PlanData = RevitDetailParameterValues.Res.Response;
 interface SheetWrite {
   readonly binding: string;
   readonly subject: SubjectRefCode;
@@ -143,6 +146,14 @@ function parameterExecutor(
           const opening = yield* openProductDocument(ctx.target);
           const handle = admission.work;
           const route = handle.key.route;
+          if (
+            handle.key.binding !== "document" ||
+            workKey(handle.key) !== workKey(bindWork(route, opening.act.key))
+          )
+            return yield* productRefusal(
+              `Expected ${route} Work for the selected document.`,
+              "work.target",
+            );
           const workSpec =
             deps.workspace?.spec(route) ??
             (Object.values(tools) as readonly Tool[]).find((t) => t.work?.route === route)?.work;
@@ -192,28 +203,62 @@ function parameterExecutor(
               "sheet.empty",
             );
           const reader = yield* projectReader(fleet, opening.act, deps.marks);
-          const read = (yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
+          const rawRead = yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) });
+          const read = yield* productDecode(
+            nativeResponseSchema(PLAN_LEAF),
+            rawRead,
+            "sheet.plan-invalid",
+          );
           const refusals = read.results.filter((r) => !r.ok);
           if (refusals.length)
             return yield* productRefusal(
               refusals
-                .map(
-                  (r) =>
-                    `${writes[r.index]!.parameter} on ${writes[r.index]!.uniqueId}: ${r.error}`,
-                )
+                .map((r) => {
+                  const write = writes[r.index];
+                  return write
+                    ? `${write.parameter} on ${write.uniqueId}: ${r.error}`
+                    : `edit #${r.index}: ${r.error}`;
+                })
                 .join("; "),
               "sheet.plan-refused",
             );
-          const request: RevitApplyParameterValues.Req.Request = {
-            edits: read.results.map((r, i) => ({
-              ...planEdit(writes[i]!),
-              elementId: r.current!.elementId,
-              parameterId: r.current!.parameterId,
-              expected: r.current!,
-            })),
-          };
-          const before = read.results.map((r) => r.current);
+          if (read.results.length !== writes.length)
+            return yield* productRefusal(
+              `Parameter plan returned ${read.results.length} result(s) for ${writes.length} edit(s).`,
+              "sheet.plan-invalid",
+              502,
+            );
+          const edits: RevitApplyParameterValues.Req.Request["edits"] = [];
+          const before: NonNullable<(typeof read.results)[number]["current"]>[] = [];
+          for (let i = 0; i < read.results.length; i++) {
+            const current = read.results[i]?.current;
+            const write = writes[i];
+            if (!current || !write)
+              return yield* productRefusal(
+                `Parameter plan omitted current value for edit #${i}.`,
+                "sheet.plan-invalid",
+                502,
+              );
+            edits.push({
+              ...planEdit(write),
+              elementId: current.elementId,
+              parameterId: current.parameterId,
+              expected: current,
+            });
+            before.push(current);
+          }
+          const request: RevitApplyParameterValues.Req.Request = { edits };
           const evidence = { before };
+          const tokens =
+            !previewOnly && sheet.draft
+              ? writes.flatMap((write) => {
+                  const token = confirmable(ctx.mintConfirmation, handle, doc, [
+                    ...write.binding.split("."),
+                    write.subject,
+                  ]);
+                  return token ? [token] : [];
+                })
+              : [];
           const editable =
             "editable" in workSpec ? (workSpec.editable as readonly (readonly string[])[]) : [];
           const consumes: Consumed[] = [consumedWork(handle, doc, [], editable)];
@@ -250,6 +295,7 @@ function parameterExecutor(
               input,
               seal,
               previewOnly,
+              tokens,
             },
             target: opening.target,
             previewRef: selected?.preview.id,
@@ -263,16 +309,23 @@ function parameterExecutor(
         }),
       run: (p, step) =>
         Effect.gen(function* () {
-          const body = p.previewOnly
-            ? { writes: p.writes, before: p.before }
-            : yield* step
-                .native({
-                  key: APPLY_LEAF,
-                  sessionId: p.opening.sessionId,
-                  target: p.opening.act,
-                  body: p.derivedRequest,
-                })
-                .pipe(Effect.flatMap(stepResult));
+          if (p.previewOnly)
+            return { result: workWriteEnvelope(p, { writes: p.writes, before: p.before }) };
+          const dispatched = yield* step.native({
+            key: APPLY_LEAF,
+            sessionId: p.opening.sessionId,
+            target: p.opening.act,
+            body: p.derivedRequest,
+          });
+          const body = yield* stepResult(dispatched);
+          if (p.tokens.length) {
+            yield* step.confirm(
+              p.tokens.map((token) => ({
+                token,
+                evidence: { kind: "op-attempt" as const, stepId: dispatched.stepId },
+              })),
+            );
+          }
           return { result: workWriteEnvelope(p, body) };
         }),
     },

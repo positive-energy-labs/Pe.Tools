@@ -119,6 +119,7 @@ type PreparedGateway =
       readonly sessionId: string;
       readonly act: DocumentActTarget | null;
       readonly stepId: string;
+      readonly probeStepId?: string;
       readonly process: NativeProcess;
       readonly projectFolder?: z.infer<typeof projectFolderSchema>;
       readonly script?: {
@@ -338,6 +339,7 @@ export function gatewayExecutor(
                 sessionId: session.sessionId,
                 act: session.document ?? null,
                 stepId: randomUUID(),
+                ...(key === "scripting.execute" ? { probeStepId: randomUUID() } : {}),
                 process,
                 ...(projectFolder ? { projectFolder } : {}),
                 ...(script ? { script } : {}),
@@ -448,7 +450,6 @@ export function gatewayExecutor(
             case "host.shell.open":
             case "pointers.point":
             case "pointers.dismiss":
-            case "pod.member.compose":
             case "aps.auth.login":
             case "aps.auth.logout":
               break;
@@ -535,6 +536,7 @@ export function gatewayExecutor(
                 { act, sessionId: prepared.sessionId },
                 body,
                 prepared.stepId,
+                prepared.probeStepId,
               );
             } else {
               value = yield* step
@@ -589,8 +591,24 @@ export function gatewayExecutor(
         Effect.gen(function* () {
           if (prepared.kind !== "native-leaf")
             return yield* productRefusal("This command has no native receipt recovery");
-          const dispatched = yield* recovery.opState(prepared.sessionId, prepared.stepId);
-          const value = yield* stepResult({ ...dispatched, stepId: prepared.stepId });
+          const finalStep = yield* recovery.opState(prepared.sessionId, prepared.stepId).pipe(
+            Effect.catchIf(
+              (err) => err.problem === "step.not-found" && prepared.probeStepId !== undefined,
+              () => Effect.succeed(null),
+            ),
+          );
+          if (finalStep === null) {
+            // The final scripting.execute step was never dispatched because the model-probe step
+            // went unknown; settle the persisted probe step so the row never stays parked forever.
+            const probe = yield* recovery.opState(prepared.sessionId, prepared.probeStepId!);
+            yield* stepResult({ ...probe, stepId: prepared.probeStepId! });
+            return yield* productRefusal(
+              "The model-probe step settled, but scripting.execute was not dispatched; retry the action.",
+              "step.incomplete",
+              409,
+            );
+          }
+          const value = yield* stepResult({ ...finalStep, stepId: prepared.stepId });
           yield* productTry("step.check", () => stepCheck(key, prepared.input)(value));
           return { result: value };
         }),

@@ -226,7 +226,13 @@ export const settingsGatewayLocal = (
   "settings.tiers.write": async (
     input: unknown,
     scope: { readonly documentKey?: string } | undefined,
-    ctx: { readonly caller?: Caller; readonly identity?: RequestIdentityValue } | undefined,
+    ctx:
+      | {
+          readonly caller?: Caller;
+          readonly identity?: RequestIdentityValue;
+          readonly expectedPath?: string;
+        }
+      | undefined,
   ) => {
     const pointer = scope ? await resolvePointer(scope) : undefined;
     const identity: RequestIdentityValue =
@@ -238,7 +244,12 @@ export const settingsGatewayLocal = (
             readOnly: ctx.caller.kind !== "human" && ctx.caller.kind !== "pea",
           }
         : { requestId: randomUUID(), caller: { kind: "anonymous" }, readOnly: true });
-    const wrote = await writeSettingTier(input as never, { pointer, identity, services });
+    const wrote = await writeSettingTier(input as never, {
+      pointer,
+      identity,
+      services,
+      expectedPath: ctx?.expectedPath,
+    });
     if (!wrote.ok)
       throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
     const { seq: _seq, ...wire } = wrote;

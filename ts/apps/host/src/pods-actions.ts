@@ -181,7 +181,10 @@ export function podsExecutors(
             member,
             request: { items } satisfies ScheduleApply.Req.Request,
             consumes,
-            footprint: [{ kind: "directory" as const, path: runDir.path }],
+            footprint: [
+              { kind: "document" as const, key: ctx.act.key },
+              { kind: "directory" as const, path: runDir.path },
+            ],
           };
         }
         const composed = yield* composeScheduleMember(member, pods);
@@ -193,7 +196,10 @@ export function podsExecutors(
             source: composed.source,
           } satisfies ScheduleApply.Req.Request,
           consumes: [incarnation, ...composed.consumes],
-          footprint: [{ kind: "directory" as const, path: runDir.path }],
+          footprint: [
+            { kind: "document" as const, key: ctx.act.key },
+            { kind: "directory" as const, path: runDir.path },
+          ],
         };
       }),
       key === "schedule.apply.preview"

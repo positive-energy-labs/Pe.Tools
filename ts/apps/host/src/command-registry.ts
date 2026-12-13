@@ -363,7 +363,12 @@ export function bindCommandRuntime(
     }
     const direct = Object.hasOwn(native, key) ? native[key] : undefined;
     if (direct) return direct;
-    if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
+    if (!isAnyOperationKey(key))
+      throw new Refused({
+        problem: "command.unknown",
+        message: `Undeclared host command '${key}'`,
+        status: 404,
+      });
     const cached = gatewayCache.get(key);
     if (cached) return cached;
     const cmd = gatewayExecutor(key, fleet, local, deps.pictures, {
@@ -384,12 +389,17 @@ export function bindCommandRuntime(
       );
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
     const journalOptions = { id: admission.id, target: admission.target, ...options };
-    return journal.execute(
-      resolve(admission.key, admission.input),
-      admission.input,
-      by,
-      journalOptions,
-    );
+    return Effect.try({
+      try: () => resolve(admission.key, admission.input),
+      catch: (error) =>
+        error instanceof Refused
+          ? error
+          : new Refused({
+              problem: "command.unknown",
+              message: error instanceof Error ? error.message : String(error),
+              status: 404,
+            }),
+    }).pipe(Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)));
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

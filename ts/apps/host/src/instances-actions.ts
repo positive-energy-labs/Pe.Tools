@@ -59,6 +59,7 @@ import {
   type Envelope,
   type Resolved,
   type SessionDialogsResult,
+  type SessionDocument,
   type SessionListResult,
   type SessionObservation,
   type SessionStartResult,
@@ -156,6 +157,15 @@ function checkSdkAdoption(
     );
 }
 
+type AllocatedDocument = {
+  readonly files: readonly string[];
+  readonly baseline: {
+    readonly path: string;
+    readonly sha256: string;
+    readonly bytes: number;
+  } | null;
+};
+
 /** Dispatch one `pe-revit-cli` step through `ActionJournal` (persisted request-ID recovery & cancel). */
 const runSdkStep = <T = unknown>(
   step: StepRunner,
@@ -167,6 +177,10 @@ const runSdkStep = <T = unknown>(
     readonly keepEnvelope?: boolean;
     readonly document?: DocumentActTarget;
     readonly process?: { readonly pid: number; readonly processStartUtc: string };
+    readonly acquisition?: AcquisitionIntent;
+    readonly acquisitionFiles?: readonly string[];
+    readonly acquisitionBaseline?: AllocatedDocument["baseline"];
+    readonly artifactOf?: string;
   },
   requestId?: string,
 ): Effect.Effect<T, Refused> =>
@@ -175,11 +189,42 @@ const runSdkStep = <T = unknown>(
     Effect.map((v) => v as T),
   );
 
-const recoverSdkStep = (stepId: string, recovery: StepRecovery) =>
-  recovery.contributedOpState("pe-revit-cli", stepId).pipe(
-    Effect.flatMap((d) => stepResult({ ...d, stepId })),
-    Effect.map((result) => ({ result })),
-  );
+const recoverControlStep = (
+  p: { readonly stepId: string; readonly adoptStepId?: string },
+  recovery: StepRecovery,
+) =>
+  Effect.gen(function* () {
+    const finalStep = yield* recovery.contributedOpState("pe-revit-cli", p.stepId).pipe(
+      Effect.catchIf(
+        (err) => err.problem === "step.not-found" && p.adoptStepId !== undefined,
+        () => Effect.succeed(null),
+      ),
+    );
+    if (finalStep === null) {
+      // Main control step was never dispatched because `${key}.adopt` went unknown;
+      // settle the persisted adopt step so the action never stays parked forever.
+      const adopt = yield* recovery.contributedOpState("pe-revit-cli", p.adoptStepId!);
+      yield* stepResult({ ...adopt, stepId: p.adoptStepId! });
+      return yield* productRefusal(
+        "The adoption step settled, but the control step was not dispatched; retry the action.",
+        "step.incomplete",
+        409,
+      );
+    }
+    const result = yield* stepResult({ ...finalStep, stepId: p.stepId });
+    return { result };
+  });
+
+const attachSaveProvenance = (
+  result: unknown,
+  artifactOf: string,
+  artifact: { readonly path: string; readonly sha256: string; readonly bytes: number },
+) => ({
+  ...(result !== null && typeof result === "object" && !Array.isArray(result)
+    ? result
+    : { value: result }),
+  acquisitionProvenance: { artifactOf, artifact },
+});
 
 type Incarnation = {
   selection: SdkSessionSelection;
@@ -438,6 +483,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(function* (
   const target = selection ? yield* readTarget(config, selection, expected) : null;
   const footprint: Footprint = [];
   const consumes: Consumed[] = [];
+  let listed: readonly SessionDocument[] | undefined;
   if (target) {
     const census = yield* productIO("lifecycle.ungranted-documents", () =>
       readMachineSession(target.process),
@@ -490,27 +536,32 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(function* (
       probe: { target: ctx.target ?? { kind: "host" }, process: target.process },
       expected: true,
     });
-    if (!document)
+    if (!document) {
+      const expectedCensus = yield* productTry("lifecycle.ungranted-documents", () =>
+        documentCensus(attached?.documents ?? census.documents),
+      );
       consumes.push({
         kind: "census",
         probe: { session, process: target.process },
-        expected: documentCensus(attached?.documents ?? census.documents),
+        expected: expectedCensus,
       });
+    }
     if (document && selection) {
-      const listed = yield* listDocuments(config, selection, target.process);
+      listed = yield* listDocuments(config, selection, target.process);
       if (!listed.some((doc) => doc.openId === document.fence.openId))
         return yield* productRefusal(
           "The SDK document lifetime is not open in the original process",
         );
     }
   }
-  return { target, footprint, consumes };
+  return { target, footprint, consumes, listed };
 });
 
 type ControlPrepared<I = unknown> = {
   readonly target: Target;
   readonly input: I;
   readonly stepId: string;
+  readonly adoptStepId?: string;
   readonly artifactOf?: string;
 };
 
@@ -536,7 +587,7 @@ const bindControl = <I>(
   guard: (documents: readonly GuardedDocument[]) => void,
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
-    const { target, footprint, consumes } = yield* observeLifecycle(
+    const { target, footprint, consumes, listed } = yield* observeLifecycle(
       config,
       ctx,
       session.selection,
@@ -545,12 +596,14 @@ const bindControl = <I>(
     );
     if (!target) return yield* productRefusal("The original SDK process is unavailable");
     if (guards(ctx.by.caller)) {
-      const docs = yield* listDocuments(config, session.selection, target.process).pipe(
-        Effect.map((listed): GuardedDocument[] =>
-          listed.filter((doc) => !document || doc.openId === document.fence.openId),
-        ),
-        Effect.orElseSucceed((): GuardedDocument[] => [{}]),
-      );
+      const rawDocs: readonly (GuardedDocument & { readonly openId?: string | null })[] =
+        listed ??
+        (yield* listDocuments(config, session.selection, target.process).pipe(
+          Effect.orElseSucceed((): GuardedDocument[] => [{}]),
+        ));
+      const matched = rawDocs.filter((doc) => !document || doc.openId === document.fence.openId);
+      // Fail closed: if a named document is absent from the census, treat its state as unknown.
+      const docs: GuardedDocument[] = document && matched.length === 0 ? [{}] : matched;
       try {
         guard(docs);
       } catch (error) {
@@ -562,7 +615,12 @@ const bindControl = <I>(
       }
     }
     return {
-      prepared: { target, input, stepId: randomUUID() },
+      prepared: {
+        target,
+        input,
+        stepId: randomUUID(),
+        ...(target.expectSession === null ? { adoptStepId: randomUUID() } : {}),
+      },
       target: ctx.target,
       claims: [],
       consumes,
@@ -575,6 +633,7 @@ const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
   key: string,
   target: Target,
+  adoptStepId?: string,
 ) {
   let expectSession = target.expectSession;
   if (expectSession === null) {
@@ -585,6 +644,7 @@ const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
         argv: sessionStartArgv({ ...target.selection, requestId: REQUEST_ID }),
         keepEnvelope: true,
       },
+      adoptStepId,
     );
     yield* productTry("sdk.adoption", () => checkSdkAdoption(target.process, answer));
     expectSession = yield* productTry("sdk.receipt", () =>
@@ -601,9 +661,10 @@ const controlRun = (
   argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
   stepId: string,
   document?: DocumentActTarget,
+  options?: { readonly adoptStepId?: string; readonly artifactOf?: string },
 ) =>
   Effect.gen(function* () {
-    const session = yield* controlledRequest(step, key, target);
+    const session = yield* controlledRequest(step, key, target, options?.adoptStepId);
     return yield* runSdkStep(
       step,
       key,
@@ -611,6 +672,7 @@ const controlRun = (
         expectSession: session.expectSession,
         argv: argv(session),
         ...(document ? { document, process: target.process } : {}),
+        ...(options?.artifactOf ? { artifactOf: options.artifactOf } : {}),
       },
       stepId,
     );
@@ -749,9 +811,11 @@ const allocateDocument = Effect.fn("Instances.allocateDocument")(function* (
   deps: InstancesActionDependencies,
   acquisition: AcquisitionIntent | null,
   sourceSha256: string | undefined,
-) {
+): Effect.fn.Return<AllocatedDocument, Refused> {
   const origin = acquisition?.document?.origin;
-  if (!origin || !("work" in origin)) return;
+  if (!origin || !("work" in origin)) return { files: [], baseline: null };
+  const files: string[] = [];
+  let baseline: AllocatedDocument["baseline"] = null;
   let baselineSha256: string | undefined;
   if (origin.kind === "version-copy") {
     const dl = yield* productIO("acquisition.baseline", () => {
@@ -759,6 +823,8 @@ const allocateDocument = Effect.fn("Instances.allocateDocument")(function* (
       return deps.downloadVersion(origin.source, origin.version, origin.baseline);
     });
     baselineSha256 = dl.sha256;
+    files.push(origin.baseline);
+    baseline = { path: origin.baseline, sha256: dl.sha256, bytes: dl.bytes };
   }
   const copies = [
     ...(origin.kind === "file-copy"
@@ -768,8 +834,13 @@ const allocateDocument = Effect.fn("Instances.allocateDocument")(function* (
   ];
   for (const input of copies) {
     const copied = yield* productIO("acquisition.copy", () => copyReserved(input));
-    if (input.to === origin.baseline) baselineSha256 = copied.sha256;
+    files.push(input.to);
+    if (input.to === origin.baseline) {
+      baselineSha256 = copied.sha256;
+      baseline = { path: origin.baseline, sha256: copied.sha256, bytes: copied.bytes };
+    }
   }
+  return { files, baseline };
 });
 
 const startSession = Effect.fn("Instances.startSession")(function* (
@@ -778,12 +849,16 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   start: z.infer<typeof instancesStartSchema>,
   key: string,
   check?: (result: SessionStartResult) => void,
+  allocated?: AllocatedDocument,
 ) {
   const { target, acquisition, project } = prepared;
   const created = acquisition?.process.kind === "create";
   const expectSession = target?.expectSession ?? "absent";
   const result = yield* runSdkStep<SessionStartResult>(step, key, {
     expectSession,
+    ...(acquisition ? { acquisition } : {}),
+    ...(allocated?.files.length ? { acquisitionFiles: allocated.files } : {}),
+    ...(allocated?.baseline ? { acquisitionBaseline: allocated.baseline } : {}),
     argv: sessionStartArgv({
       project: project ?? undefined,
       year: Number(start.year),
@@ -863,8 +938,10 @@ export function instancesExecutors(
             p.target,
             (s) => sessionHrArgv({ ...s, restart: true }),
             p.stepId,
+            undefined,
+            { adoptStepId: p.adoptStepId },
           ).pipe(Effect.map((result) => ({ result }))),
-        recover: (p, recovery) => recoverSdkStep(p.stepId, recovery),
+        recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
 
@@ -888,15 +965,17 @@ export function instancesExecutors(
                 restart: p.input.restart,
               }),
             p.stepId,
+            undefined,
+            { adoptStepId: p.adoptStepId },
           ).pipe(Effect.map((result) => ({ result }))),
-        recover: (p, recovery) => recoverSdkStep(p.stepId, recovery),
+        recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
 
     "instances.stop": defineCommand<
       z.output<(typeof commands)["instances.stop"]["input"]>,
       | ControlPrepared<z.output<(typeof commands)["instances.stop"]["input"]>>
-      | { readonly gone: NativeProcess }
+      | { readonly gone: NativeProcess; readonly stepId: string }
     >(
       { key: "instances.stop", input: commands["instances.stop"].input },
       {
@@ -913,7 +992,10 @@ export function instancesExecutors(
             );
             if (processGone(census, input.session.process)) {
               return {
-                prepared: { gone: input.session.process as NativeProcess },
+                prepared: {
+                  gone: input.session.process as NativeProcess,
+                  stepId: randomUUID(),
+                },
                 target: ctx.target,
                 claims: [],
                 consumes: [],
@@ -926,10 +1008,15 @@ export function instancesExecutors(
           }),
         run: (p, step) => {
           if ("gone" in p) {
-            return runSdkStep<Envelope<SessionListResult>>(step, "instances.stop.gone", {
-              argv: stopCensus,
-              keepEnvelope: true,
-            }).pipe(
+            return runSdkStep<Envelope<SessionListResult>>(
+              step,
+              "instances.stop.gone",
+              {
+                argv: stopCensus,
+                keepEnvelope: true,
+              },
+              p.stepId,
+            ).pipe(
               Effect.tap((census) =>
                 productTry("sdk.stop", () => {
                   if (!processGone(census, p.gone))
@@ -945,12 +1032,22 @@ export function instancesExecutors(
             p.target,
             (s) => sessionStopArgv({ ...s, unsaved: p.input.unsaved, force: p.input.force }),
             p.stepId,
+            undefined,
+            { adoptStepId: p.adoptStepId },
           ).pipe(Effect.map((result) => ({ result })));
         },
         recover: (p, recovery) =>
           "gone" in p
-            ? Effect.fail(productRefusal("No stop step to recover", "step.not-found", 404))
-            : recoverSdkStep(p.stepId, recovery),
+            ? recoverControlStep(p, recovery).pipe(
+                Effect.tap(({ result }) =>
+                  productTry("sdk.stop", () => {
+                    if (!processGone(result as Envelope<SessionListResult>, p.gone))
+                      throw productRefusal("The SDK cannot confirm the session is gone");
+                  }),
+                ),
+                Effect.as({ result: { state: "ok", phase: "already-gone" } }),
+              )
+            : recoverControlStep(p, recovery),
       },
     ),
 
@@ -975,8 +1072,9 @@ export function instancesExecutors(
               }),
             p.stepId,
             p.input.document,
+            { adoptStepId: p.adoptStepId },
           ).pipe(Effect.map((result) => ({ result }))),
-        recover: (p, recovery) => recoverSdkStep(p.stepId, recovery),
+        recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
 
@@ -1027,13 +1125,32 @@ export function instancesExecutors(
                 }),
               p.stepId,
               document,
+              { adoptStepId: p.adoptStepId, artifactOf: p.artifactOf },
             );
             if (p.artifactOf && to.kind === "save-as") {
-              yield* productIO("acquisition.artifact", () => hashFile(to.out));
+              const hashed = yield* productIO("acquisition.artifact", () => hashFile(to.out));
+              return {
+                result: attachSaveProvenance(result, p.artifactOf, { path: to.out, ...hashed }),
+              };
             }
             return { result };
           }),
-        recover: (p, recovery) => recoverSdkStep(p.stepId, recovery),
+        recover: (p, recovery) =>
+          Effect.gen(function* () {
+            const recovered = yield* recoverControlStep(p, recovery);
+            if (p.artifactOf && p.input.to.kind === "save-as") {
+              const hashed = yield* productIO("acquisition.artifact", () =>
+                hashFile(p.input.to.kind === "save-as" ? p.input.to.out : ""),
+              );
+              return {
+                result: attachSaveProvenance(recovered.result, p.artifactOf, {
+                  path: p.input.to.out,
+                  ...hashed,
+                }),
+              };
+            }
+            return recovered;
+          }),
       },
     ),
 
@@ -1080,7 +1197,14 @@ export function instancesExecutors(
         bind: (input, ctx) => bindLaunch(getConfig(), ctx, deps, input, null),
         run: (p, step) =>
           startSession(step, p, p.start!, "instances.start").pipe(
-            Effect.map((result) => ({ result })),
+            Effect.map((result) => ({
+              result: p.acquisition
+                ? {
+                    ...result,
+                    acquisitionProvenance: { intent: p.acquisition, files: [], baseline: null },
+                  }
+                : result,
+            })),
           ),
       },
     ),
@@ -1100,7 +1224,7 @@ export function instancesExecutors(
           Effect.gen(function* () {
             const spec = p.launch!;
             const { target, acquisition } = p;
-            yield* allocateDocument(deps, acquisition, p.sourceSha256);
+            const allocated = yield* allocateDocument(deps, acquisition, p.sourceSha256);
             const origin = acquisition?.document?.origin;
             const opened = origin && "work" in origin ? origin.work : spec.source;
             const detached = origin && "detach" in origin ? origin.detach : spec.detach;
@@ -1117,6 +1241,7 @@ export function instancesExecutors(
                   if (result.session.case !== "controlled-active")
                     throw productRefusal("SDK start did not prove an active controlled process");
                 },
+                allocated,
               );
               const active = started.session as Extract<
                 SessionStartResult["session"],
@@ -1139,6 +1264,9 @@ export function instancesExecutors(
             const document = yield* runSdkStep(step, "instances.open", {
               expectSession: selected.expectSession,
               ...(spec.reload ? { document: spec.reload, process } : {}),
+              ...(acquisition ? { acquisition } : {}),
+              ...(allocated.files.length ? { acquisitionFiles: allocated.files } : {}),
+              ...(allocated.baseline ? { acquisitionBaseline: allocated.baseline } : {}),
               argv: docOpenArgv({
                 ...selected,
                 ...(spec.reload
@@ -1162,6 +1290,15 @@ export function instancesExecutors(
                 detached: detached ?? false,
                 ...(started ? { session: started } : {}),
                 document,
+                ...(acquisition
+                  ? {
+                      acquisitionProvenance: {
+                        intent: acquisition,
+                        files: allocated.files,
+                        baseline: allocated.baseline,
+                      },
+                    }
+                  : {}),
               },
             };
           }),

@@ -838,6 +838,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
             settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
               caller: identity.caller,
               identity,
+              expectedPath: localCtx?.settingPath,
             }),
           catch: (error) =>
             error && typeof error === "object" && "problem" in error && "status" in error

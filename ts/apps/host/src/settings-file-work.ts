@@ -175,23 +175,26 @@ export function settingsFileExecutors(
     by: import("@pe/host-core").Writer,
     admissionId: string,
     patches: readonly import("@pe/host-contracts/agent").RouteStatePatch[],
+    maxAttempts = 1,
   ) =>
     Effect.gen(function* () {
       if (!deps.workspace)
         return yield* productRefusal("Work storage is unavailable", "work.unavailable", 503);
-      const live = yield* productIO("work.view", () => deps.workspace!.view(key, "settings"));
-      const res = yield* productIO("work.publish", () =>
-        deps.workspace!.publish(
-          key,
-          "settings",
-          by,
-          [...patches],
-          live?.revision ?? 0,
-          admissionId,
-        ),
-      );
-      if (!res.ok) return yield* productRefusal("Work publish refused", "work.publish");
-      return res;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const live = yield* productIO("work.view", () => deps.workspace!.view(key, "settings"));
+        const res = yield* productIO("work.publish", () =>
+          deps.workspace!.publish(
+            key,
+            "settings",
+            by,
+            [...patches],
+            live?.revision ?? 0,
+            admissionId,
+          ),
+        );
+        if (res.ok) return res;
+      }
+      return yield* productRefusal("Work publish refused", "work.publish");
     });
 
   const adopt = defineCommand(
@@ -347,19 +350,31 @@ export function settingsFileExecutors(
             })),
           );
           // The written bytes are the next basis; a writer racing in between leaves the basis unset.
-          const bytes = yield* productTry("settings.read", () => readFileSync(p.path, "utf8"));
-          const publication = yield* publishSettings(p.key, p.by, p.admissionId, [
-            {
-              path: ["basis"],
-              value:
-                sha256Hex(bytes) === file.sha256
-                  ? { file: p.key.file, rawContent: bytes, sha256: file.sha256 }
-                  : null,
-            },
-          ]);
+          // Post-confirm basis publish is best-effort (bounded CAS retries) so an already-committed
+          // file write + confirmed home-write retirement never falsely settles as failed/notDispatched.
+          const bytes = yield* productTry("settings.read", () => readFileSync(p.path, "utf8")).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          const publication = yield* publishSettings(
+            p.key,
+            p.by,
+            p.admissionId,
+            [
+              {
+                path: ["basis"],
+                value:
+                  bytes !== null && sha256Hex(bytes) === file.sha256
+                    ? { file: p.key.file, rawContent: bytes, sha256: file.sha256 }
+                    : null,
+              },
+            ],
+            5,
+          ).pipe(Effect.orElseSucceed(() => null));
           // Drain RouteWorkspace's serialized tail so any concurrent edit queued on basis publication
           // lands before ActionJournal's settle transaction retires consumed cells.
-          yield* productIO("work.view", () => deps.workspace!.view(p.key, "settings"));
+          yield* productIO("work.view", () => deps.workspace!.view(p.key, "settings")).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
           return { result: { file, publication } };
         }),
     },
