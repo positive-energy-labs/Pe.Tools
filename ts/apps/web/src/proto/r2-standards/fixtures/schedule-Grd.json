@@ -1,0 +1,185 @@
+{
+  "Name": "Grilles, Registers, and Diffusers Schedule",
+  "CategoryName": "Air Terminals",
+  "ViewTemplateName": "Schedule - PE Standard",
+  "ColumnHeaderVerticalAlignment": "Center",
+  "Fields": [
+    {
+      "ParameterName": "PE_G___TagInstance",
+      "ColumnHeaderOverride": "Tag",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "Count",
+      "ColumnHeaderOverride": "Count",
+      "ColumnWidth": 0.05
+    },
+    {
+      "ParameterName": "PE_G___Description",
+      "ColumnHeaderOverride": "Description",
+      "ColumnWidth": 0.2
+    },
+    {
+      "ParameterName": "PE_G___Manufacturer",
+      "ColumnHeaderOverride": "Manufacturer"
+    },
+    {
+      "ParameterName": "PE_G___Model",
+      "ColumnHeaderOverride": "Model"
+    },
+    {
+      "ParameterName": "PE_M_Grd_AirFlow",
+      "ColumnHeaderOverride": "Air Flow (CFM)",
+      "HeaderGroup": "Performance",
+      "FormatOptions": {
+        "UnitTypeId": "Cubic feet per minute"
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_ExternalStaticPressure",
+      "ColumnHeaderOverride": "External Static Pressure (in. w.g.)",
+      "HeaderGroup": "Performance",
+      "FormatOptions": {
+        "UnitTypeId": "Inches of water (60 °F)"
+      }
+    },
+    {
+      "ParameterName": "Opening",
+      "HeaderGroup": "Dimensions",
+      "CombinedParameters": [
+        {
+          "ParameterName": "PE_M_Grd_OpenLength",
+          "Separator": " x "
+        },
+        {
+          "ParameterName": "PE_M_Grd_OpenWidth",
+          "Separator": ""
+        }
+      ]
+    },
+    {
+      "ParameterName": "Device Face",
+      "HeaderGroup": "Dimensions",
+      "CombinedParameters": [
+        {
+          "ParameterName": "PE_M_Grd_DeviceLength",
+          "Separator": " x "
+        },
+        {
+          "ParameterName": "PE_M_Grd_DeviceWidth",
+          "Separator": ""
+        }
+      ]
+    },
+    {
+      "ParameterName": "Neck ",
+      "HeaderGroup": "Dimensions",
+      "CombinedParameters": [
+        {
+          "ParameterName": "PE_M_Grd_NeckLength",
+          "Separator": " x "
+        },
+        {
+          "ParameterName": "PE_M_Grd_NeckWidth",
+          "Separator": ""
+        }
+      ]
+    },
+    {
+      "ParameterName": "PE_M_Grd_MinFreeArea",
+      "ColumnHeaderOverride": "Min. Free Area (sq ft)",
+      "FormatOptions": {
+        "UnitTypeId": "Square feet"
+      }
+    },
+    {
+      "ParameterName": "PE_G___NotesInstance",
+      "ColumnHeaderOverride": "Notes"
+    },
+    {
+      "ParameterName": "PE_M_Grd_NeckLength",
+      "ColumnHeaderOverride": "Neck Length",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_NeckWidth",
+      "ColumnHeaderOverride": "Neck Width",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_DeviceLength",
+      "ColumnHeaderOverride": "Device Length",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_DeviceWidth",
+      "ColumnHeaderOverride": "Device Width",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_OpenLength",
+      "ColumnHeaderOverride": "Open Length",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_OpenWidth",
+      "ColumnHeaderOverride": "Open Width",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_RoughOpenLength",
+      "ColumnHeaderOverride": "Rough Open Length",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_M_Grd_RoughOpenWidth",
+      "ColumnHeaderOverride": "Rough Open Width",
+      "IsHidden": true,
+      "FormatOptions": {
+        "UnitTypeId": "Inches",
+        "SymbolTypeId": "\"",
+        "Accuracy": 1.0
+      }
+    },
+    {
+      "ParameterName": "PE_G___Building",
+      "IsHidden": true
+    }
+  ],
+  "$schema": "http://127.0.0.1:5180/schemas/settings/CmdScheduleManager/schedules.json"
+}

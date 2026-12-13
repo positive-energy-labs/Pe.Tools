@@ -1,0 +1,179 @@
+/* Round 2 Synthesis Plane 3: /proto-r2-standards. Tokens only (ground.css); Chromium/WebView2 only. */
+
+.r2s-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-gutter);
+  background-color: var(--recess);
+}
+
+.r2s-root {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  gap: var(--spacing-gutter);
+}
+
+/* Top instrument bar & Loom handoff banner */
+.r2s-rail {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: var(--spacing-gutter);
+  min-block-size: var(--rail-h);
+  padding-inline: var(--spacing-gutter);
+  padding-block: 4px;
+  border-block-end: 1px solid var(--line);
+  background-color: var(--page);
+}
+
+.r2s-handoff {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: var(--spacing-gutter);
+  padding: 6px var(--spacing-gutter);
+  border: 1px solid var(--caution);
+  border-inline-start-width: 3px;
+  border-radius: var(--radius);
+  background-color: color-mix(in srgb, var(--caution) 10%, var(--page));
+}
+
+/* Fix Wave 1 Fable Schedules B "matches" clipping & sticky group-head drift under transform scroll. */
+.r2s-shelf .pe-title {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+.r2s-shelf .pe-row > span:last-child:not(.pe-title) {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+.r2s-root .pe-rows .pe-head {
+  position: relative;
+  inset-block-start: auto;
+}
+
+/* Scroll hygiene on nested panes */
+.r2s-root [data-scroll] {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* Authoring JSON editor & $include expansion blocks */
+.r2s-json-editor .cm-editor {
+  block-size: 100%;
+}
+
+.r2s-block {
+  min-inline-size: 0;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+}
+.r2s-block[data-include] {
+  border-inline-start: 2px solid var(--ink-2);
+  background-color: var(--indirect);
+}
+.r2s-include-line {
+  display: flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-inline-start: 2px solid var(--ink-2);
+  background-color: var(--indirect);
+}
+.r2s-fold {
+  flex: none;
+  min-block-size: 18px;
+  padding-inline: 3px;
+}
+.r2s-fold > i {
+  display: inline-block;
+  font-style: normal;
+  transition: rotate var(--motion-control) var(--ease-settle);
+}
+.r2s-fold[aria-expanded="true"] > i {
+  rotate: 90deg;
+}
+.r2s-brought {
+  display: grid;
+  padding: 2px 0 4px 22px;
+  color: var(--ink-2);
+}
+
+/* Composed schedule column ribbon */
+.r2s-ribbon {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-block-end: 4px;
+}
+.r2s-ribbon-band {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  padding: 2px 4px;
+  border-block-start: 2px solid var(--ink-2);
+  background-color: var(--indirect);
+}
+.r2s-ribbon-band[data-inline] {
+  border-block-start-style: dashed;
+  border-block-start-color: var(--line-2);
+  background-color: transparent;
+}
+.r2s-ribbon-col {
+  max-inline-size: 112px;
+  padding-inline: 5px;
+  border-inline-end: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r2s-ribbon-col[data-hidden] {
+  color: var(--ink-mute);
+  text-decoration: line-through;
+}
+
+/* Railway timetable stop cells & step inspector */
+.r2s-stop {
+  inline-size: 100%;
+  text-align: start;
+  border-radius: var(--radius);
+  padding-inline: 4px;
+  cursor: pointer;
+}
+.r2s-stop[data-quiet] {
+  color: var(--ink-mute);
+}
+.r2s-stop:hover {
+  background-color: var(--hover);
+}
+.r2s-stop[data-on] {
+  background-color: var(--select);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.r2s-plan-step {
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+}
+
+/* Fragment coverage dot matrix */
+.r2s-dot {
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background-color: transparent;
+}
+.r2s-dot[data-on] {
+  border-color: var(--ink);
+  background-color: var(--ink);
+}
