@@ -3,7 +3,7 @@ import { commandCatalogAxes, commandTable } from "./command-axes.ts";
 import { effects } from "./command-handle.ts";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import { builtinLocalCatalog } from "../operation-types.ts";
-import type { LocalCatalog } from "./semantic-actions.ts";
+import { actionAdmissionSchema, actionControls, type LocalCatalog } from "./semantic-actions.ts";
 import type { HostOperationDefinition } from "../contracts/index.ts";
 import type { Command } from "./command.ts";
 import { capabilityPrincipals } from "./capability.ts";
@@ -31,45 +31,54 @@ import {
 import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
 import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
+import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
+import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 import {
-  actionAdmissionSchema,
-  actionControls,
   actionReceiptSchema,
   actionStatusSchema,
-  blobRefSchema,
-  blobUploadSchema,
+  type ActionReceipt,
+  type ActionStatus,
+} from "./action-receipts.ts";
+import { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
+import {
   capabilityActOutcomeSchema,
   capabilityActRequestSchema,
+  type CapabilityActOutcome,
+} from "./capability-act.ts";
+import {
   capabilityCatalogSchema,
   capabilityFindQuerySchema,
   capabilitySearchSchema,
-  captureListSchema,
-  documentActTargetSchema,
-  familiesObservationSchema,
-  familiesObservationSummarySchema,
-  familiesPartsSchema,
-  familyRecordSchema,
-  parsedDocViewSchema,
-  placeOpenIdentitySchema,
-  placesReadingSchema,
-  pluginStatusSchema,
-  receiptBodySchema,
-  routeViewOpenSchema,
-  routeViewSetSchema,
-  shellActResultSchema,
-  shellActSchema,
-  statelessReadAnswer,
-  statelessReadRequest,
-  threadWorkSnapshotSchema,
+  type CapabilityCatalog,
+  type CapabilitySearch,
+} from "./capability.ts";
+import { captureListSchema } from "./capture.ts";
+import { documentActTargetSchema } from "./document-key.ts";
+import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
+import { parsedDocViewSchema } from "./grounded-doc.ts";
+import { placesReadingSchema } from "./places.ts";
+import { pluginStatusSchema } from "./plugin.ts";
+import { receiptBodySchema } from "./receipts.ts";
+import { workWriteSchema } from "./route-state.ts";
+import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
+import { placeOpenIdentitySchema, shellActResultSchema, shellActSchema } from "./shell-state.ts";
+import { threadWorkSnapshotSchema } from "./thread-work.ts";
+import {
   turnElementNamesObservationSchema,
   turnElementNamesRequestSchema,
-  workStepRequestSchema,
-  workWriteSchema,
-} from "./api-schemas.ts";
+} from "./turn-element-names.ts";
+import { statelessReadAnswer, statelessReadRequest } from "./value.ts";
+import { workStepRequestSchema } from "./work-timeline.ts";
 
-import type { ActionReceipt, ActionStatus } from "./action-receipts.ts";
-import type { CapabilityCatalog, CapabilitySearch } from "./capability.ts";
-import type { CapabilityActOutcome } from "./capability-act.ts";
+const familyRecordSchema =
+  nativeResponseDefinitionSchema<RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord>(
+    "revit.matrix.loaded-families",
+    "FamilySnapshotRecord",
+  );
+const familiesPartsSchema = z.object({
+  reading: familiesObservationSchema,
+  records: z.array(z.string()).nullable(),
+});
 
 const none = z.undefined();
 const object = z.record(z.string(), z.unknown());
@@ -562,7 +571,6 @@ export const httpRoutes = {
 type Routes = typeof httpRoutes;
 const api = definePeRouteApi(httpRoutes);
 
-export { assertProductDoor } from "./product-door.ts";
 export function assertProductCatalogKeys(
   product: string,
   kind: "call policy" | "route axes",

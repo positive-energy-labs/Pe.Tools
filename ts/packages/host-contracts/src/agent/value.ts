@@ -31,6 +31,7 @@ export const statelessReadResponse = <S extends z.ZodType>(value: S) =>
     ranOn: ranOnSchema,
     evaluation: z.string().min(1),
   });
+export const statelessReadAnswer = statelessReadResponse(z.unknown());
 export interface StatelessRead<D = unknown> {
   value: D;
   seq: number;

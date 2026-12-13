@@ -7,10 +7,5 @@
  * contract a Pod decodes at the boundary (rule 4).
  */
 export * from "./sheet.ts";
-export * from "./settings-slot.ts";
-export * from "./goal.ts";
 export * from "./picture.ts";
 export * from "./findings.ts";
-
-export const SLOTS = ["subject", "sheet", "picture", "goal", "layout"] as const;
-export type Slot = (typeof SLOTS)[number];
