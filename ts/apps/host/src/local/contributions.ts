@@ -1,16 +1,11 @@
 import { NodeServices } from "@effect/platform-node";
-import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
-  PagePreviewCapturer,
-  PagePreviewError,
   RequestIdentity,
   RhvacError,
   RhvacRunner,
   type AttemptOutcome,
-  type PagePreview,
-  type PagePreviewRequest,
   type RhvacOp,
   type RhvacRequest,
   type RouteContribution,
@@ -35,7 +30,6 @@ import {
 } from "./rhvac-runner.ts";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
-import { capturePage } from "../page-publication.ts";
 import {
   cancelSdkStep,
   classifySdkEnvelope,
@@ -47,60 +41,7 @@ import {
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
 
-/* ── 1. PagePreviewCapturer (Edge / @pe/browser) ─────────────────────────────────────────── */
-
-function classifyPagePreviewError(error: unknown): PagePreviewError {
-  if (error instanceof PagePreviewError) return error;
-  const message = error instanceof Error ? error.message : String(error);
-  if (/requires an installed Microsoft Edge/i.test(message)) {
-    return new PagePreviewError({ code: "unavailable", message });
-  }
-  if (/blocked/i.test(message)) return new PagePreviewError({ code: "blocked", message });
-  if (/exceeds the (?:10000px|10 MiB)/i.test(message)) {
-    return new PagePreviewError({ code: "too-large", message });
-  }
-  if (/exceeded its .* deadline|timed out/i.test(message)) {
-    return new PagePreviewError({ code: "timeout", message });
-  }
-  return new PagePreviewError({ code: "failed", message });
-}
-
-/** Desktop `PagePreviewCapturer` Layer wrapping `page-publication.ts` / `@pe/browser`. */
-export const desktopPagePreviewCapturerLayer: Layer.Layer<PagePreviewCapturer> = Layer.succeed(
-  PagePreviewCapturer,
-  PagePreviewCapturer.of({
-    capture: Effect.fn("DesktopPagePreviewCapturer.capture")(function* (
-      request: PagePreviewRequest,
-    ): Effect.fn.Return<PagePreview, PagePreviewError> {
-      const slug =
-        pageSlugOf(request.pageKey) ?? (pageKeyOf(request.pageKey) ? request.pageKey : null);
-      if (!slug) {
-        return yield* new PagePreviewError({
-          code: "failed",
-          message: `Invalid Page key '${request.pageKey}'.`,
-        });
-      }
-      const captured = yield* Effect.tryPromise({
-        try: () =>
-          capturePage(
-            { kind: "page", slug, title: slug, html: request.html, width: request.width },
-            request.origin,
-            request.library,
-          ),
-        catch: classifyPagePreviewError,
-      });
-      const buf = Buffer.from(captured.data, "base64");
-      return {
-        mimeType: "image/png",
-        png: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
-        width: captured.width,
-        height: captured.height,
-      };
-    }),
-  }),
-);
-
-/* ── 2. RhvacRunner (Windows 32-bit Jet / PowerShell lane) ───────────────────────────────── */
+/* ── 1. RhvacRunner (Windows 32-bit Jet / PowerShell lane) ───────────────────────────────── */
 
 function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;

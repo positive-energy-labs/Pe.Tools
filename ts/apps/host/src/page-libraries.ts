@@ -270,10 +270,10 @@ export async function scratchPageDirectory(slug: string, pagesRoots?: PagesRoots
   if (named.length) {
     // A scratch Page is its folder as named: the exact name, never another spelling or a twin.
     const page = named.find((one) => one.folder === slug);
-    return page?.named.key ? { dir: page.directory, key: page.named.key } : null;
+    return page?.named.key ? { dir: page.directory, key: page.named.key, exists: true } : null;
   }
   const { key } = scratchPageKey(slug);
-  return key && roots[0] ? { dir: join(roots[0], slug), key } : null;
+  return key && roots[0] ? { dir: join(roots[0], slug), key, exists: false } : null;
 }
 
 /** Scratch Pages: every folder under a Pages root holding an `index.html`, newest first. */

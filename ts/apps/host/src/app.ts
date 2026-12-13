@@ -383,7 +383,6 @@ export const coreRequestIdentityMiddleware = (
               kind: "page" as const,
               page: load.page,
               load: {
-                ...(load.view?.surface === "revit-pane" && { id: load.id }),
                 document: load.target,
                 expiresAt: load.issuedAt + load.lifetimeMs,
                 ...(load.view && { view: load.view }),

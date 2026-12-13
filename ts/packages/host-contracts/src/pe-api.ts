@@ -19,7 +19,6 @@ export const pagePublicationSchema = z.strictObject({
     ),
   title: z.string().trim().min(1).max(200),
   html: z.string().min(1).max(2_000_000),
-  width: z.number().int().min(240).max(1600).optional(),
 });
 export type PagePublication = z.infer<typeof pagePublicationSchema>;
 export const pagePublicationResultSchema = z.strictObject({
@@ -29,23 +28,14 @@ export const pagePublicationResultSchema = z.strictObject({
   slug: z.string(),
   title: z.string(),
   openUrl: z.url(),
-  capture: z.strictObject({
-    mimeType: z.literal("image/png"),
-    url: z.url(),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    data: z.string().min(1),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-  }),
 });
 /**
- * The journal refusal codes of a Page publication refused before anything is written: at a phase
- * (`check`, `capture`), or at the save because the Page's file changed since it was read
+ * The journal refusal codes of a Page publication refused before anything is written: at validation
+ * (`check`), or at the save because the Page's file changed since it was read
  * (`changed`) or more than one place claims its name (`claimed`).
  */
 export const pageRefusalCodes = {
   check: "page.check",
-  capture: "page.capture",
   changed: "page.changed",
   claimed: "page.claimed",
 } as const;

@@ -1,30 +1,28 @@
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { expect, test } from "vite-plus/test";
-import { admitCrossing, callerOf, mintContext, retireContext } from "../src/page-identity.ts";
+import { admitScript } from "../src/gateway-catalog.ts";
+import { contextCallerOf, mintContext, retireContext } from "../src/page-identity.ts";
 
-const headers = { host: "127.0.0.1:5180", "x-pe-origin": "human" };
-const target = { kind: "sdk-session", selection: { pid: 4242 } } as const;
+const docKey = documentKeySchema.parse("doc-instances-boundary");
+const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
 
 test("Instances actions require a Host-minted caller even on loopback", () => {
-  const anonymous = callerOf(headers);
-  if (!("caller" in anonymous)) throw new Error("Expected an anonymous loopback caller");
-  expect(anonymous.caller).toEqual({ kind: "anonymous" });
-  expect(() => admitCrossing(anonymous.caller, target, "/actions")).toThrow(
-    expect.objectContaining({ problem: "context.missing" }),
-  );
+  expect(contextCallerOf(undefined)).toBeUndefined();
+  expect(() =>
+    admitScript({ kind: "anonymous" }, { key: docKey, fence }, "/actions", false),
+  ).toThrow(expect.objectContaining({ problem: "context.missing" }));
 
   const token = mintContext({ kind: "human", via: "cli" });
-  const credential = { ...headers, [HOST_CONTEXT_HEADER]: reveal(token) };
+  const raw = reveal(token);
   try {
-    const identity = callerOf(credential);
-    if (!("caller" in identity)) throw new Error("Expected the terminal caller");
-    expect(identity.caller).toEqual({ kind: "human", via: "cli" });
-    expect(admitCrossing(identity.caller, target, "/actions")).toEqual({ kind: "human" });
+    const caller = contextCallerOf(raw);
+    expect(caller).toEqual({ kind: "human", via: "cli" });
+    expect(admitScript(caller!, { key: docKey, fence }, "/actions", false)).toEqual([
+      { kind: "document", key: docKey },
+    ]);
   } finally {
     retireContext(token);
   }
-  expect(callerOf(credential)).toMatchObject({
-    refusal: { code: "context.unknown" },
-  });
+  expect(contextCallerOf(raw)).toBeUndefined();
 });

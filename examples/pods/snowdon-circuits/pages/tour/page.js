@@ -13,7 +13,7 @@ const kernel = await pe.state({
   local: ['select', 'proposal', 'receipt'],
 });
 const Page = createInstruments({
-  ui: pe.ui, sources, exported: pe.exported,
+  ui: pe.ui, sources,
   getState: () => kernel.state,
   useState: () => {
     const [state, setState] = useState(kernel.state);
@@ -29,16 +29,9 @@ const Page = createInstruments({
     // "system" names no scheme (Chrome keeps it as a custom ident and paints light), so it clears the inline value and the stylesheet's light dark follows the system.
     document.documentElement.style.colorScheme = state.theme === 'system' ? '' : state.theme;
     history.replaceState(null, '', location.pathname + location.search + '#' + new URLSearchParams({ tab: state.tab, theme: state.theme, target: state.target }));
-    window.pageState = { state, events: pe.exported?.events };
+    window.pageState = { state };
   },
   onCapture: captured => { window.pageCapture = captured; },
-  exportSnapshot: async () => {
-    const response = await pe.fetch('/pages/' + encodeURIComponent(pe.slug) + '/export', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    if (!response.ok) throw new Error(await response.text());
-    const url = URL.createObjectURL(await response.blob());
-    const a = document.createElement('a'); a.href = url; a.download = 'voltage-drop-snapshot.html'; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  },
 });
 createRoot(document.getElementById('app')).render(h(Fragment, null, h(Page), h(HintHost)));
 window.__walk = () => {

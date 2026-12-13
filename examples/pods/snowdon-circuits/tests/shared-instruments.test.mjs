@@ -90,7 +90,6 @@ function harness(initial, reducer, options = {}) {
       calls.push({ key, input });
       return { v: 1, rows: [], total: 0, copyOnly: true };
     },
-    exportSnapshot: async (snapshot) => calls.push({ export: snapshot }),
     ...options,
   };
   return {
@@ -139,12 +138,11 @@ test("the portable Page authors theme changes through its reducer", async () => 
   assert.equal(h.state().theme, "light");
 });
 
-test("generated portable Page executes the shared instruments with its pe.state adapter", async () => {
+test("generated hosted Page executes the shared instruments with its pe.state adapter", async () => {
   const route = await module();
   const h = harness(route.initial, route.reducer);
   let mounted;
   let kernel;
-  const exported = { snapshot: structuredClone(route.initial), exportedAt: 123 };
   const source = await readFile(new URL("../pages/tour/index.html", import.meta.url), "utf8");
   const sources = /<script id="page-source" type="application\/json">([\s\S]*?)<\/script>/.exec(
     source,
@@ -155,15 +153,15 @@ test("generated portable Page executes the shared instruments with its pe.state 
     URLSearchParams,
     console,
     window,
-    location: { hash: "", pathname: "/snapshot.html", search: "" },
+    location: { hash: "", pathname: "/pages/snowdon-circuits--tour/", search: "" },
     history: { replaceState() {} },
     document: {
       getElementById: (id) => (id === "page-source" ? { textContent: sources } : {}),
       documentElement: { dataset: {}, style: {}, classList: { toggle() {} } },
     },
     pe: {
-      exported,
       uiReady: Promise.resolve(),
+      target: async () => ({ title: "Model copy", kind: "project" }),
       ui: {
         ...h.api.ui,
         h: h.api.ui.createElement,
@@ -194,14 +192,15 @@ test("generated portable Page executes the shared instruments with its pe.state 
   for (const effect of h.effects) effect();
   await Promise.resolve();
   assert.ok(button(mounted, "Change theme"));
-  assert.equal(button(mounted, "Read circuits"), undefined);
+  assert.ok(button(mounted, "Read circuits"));
+  assert.equal(button(mounted, "Export snapshot"), undefined);
   const target = all(mounted).find((node) => node.props["aria-label"] === "Design target percent");
   target.props.onChange({ target: { value: "4" } });
   assert.equal(kernel.state.target, "4");
   assert.equal(window.pageState.state.v, 1);
 });
 
-test("the portable Page keeps real reading identity through snapshot export and offline calculation", async () => {
+test("the live Page keeps real reading identity when adjusting design target", async () => {
   const route = await module();
   const row = {
     id: 91,
@@ -229,25 +228,15 @@ test("the portable Page keeps real reading identity through snapshot export and 
     id: 91,
   });
   const live = harness(initial, route.reducer);
-  await button(route.create(live.api)(), "Export snapshot").props.onPress();
-  assert.deepEqual(live.calls[0].export.reading, reading);
-  const offline = harness(live.calls[0].export, route.reducer, {
-    exported: { snapshot: initial, exportedAt: 123 },
-  });
-  const tree = route.create(offline.api)();
-  for (const label of [
-    "Read circuits",
-    "Export snapshot",
-    "Prepare wire proposal",
-    "Approve and apply wire change",
-  ])
-    assert.equal(button(tree, label), undefined);
+  const tree = route.create(live.api)();
+  assert.equal(button(tree, "Export snapshot"), undefined);
+  assert.ok(button(tree, "Read circuits"));
   const target = all(tree).find((node) => node.props["aria-label"] === "Design target percent");
   target.props.onChange({ target: { value: "4" } });
-  assert.equal(offline.state().target, "4");
-  assert.deepEqual(offline.state().reading, reading);
-  assert.equal(offline.state().selectedId, 91);
-  assert.deepEqual(offline.calls, []);
+  assert.equal(live.state().target, "4");
+  assert.deepEqual(live.state().reading, reading);
+  assert.equal(live.state().selectedId, 91);
+  assert.deepEqual(live.calls, []);
 });
 
 test("wire preparation uses exact evidence and a changed opening refuses before dispatch", async () => {

@@ -14,7 +14,6 @@ import { stripVTControlCharacters } from "node:util";
 type PageDiagnostic = {
   stage: "published" | "opened" | "loaded" | "refused";
   page: string;
-  capture?: string;
   surface?: "web" | "pwa" | "tray" | "revit-strip" | "revit-pane";
   code?: (typeof pageSeenCodes)[number] | "other";
 };
@@ -22,7 +21,7 @@ type PageDiagnostic = {
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
 
 export const engineDiagnostics = {
-  event(event: "page", { stage, page, capture, surface, code }: PageDiagnostic) {
+  event(event: "page", { stage, page, surface, code }: PageDiagnostic) {
     const secrets = [...currentDiagnosticSecrets()]
       .filter((value) => value.length >= minimumKnownCredentialLength)
       .sort((a, b) => b.length - a.length);
@@ -42,7 +41,6 @@ export const engineDiagnostics = {
           event,
           stage,
           page: project(page),
-          capture: project(capture),
           surface: project(surface),
           code: project(code),
         }),

@@ -45,7 +45,6 @@ import {
   capabilitySearchSchema,
   captureListSchema,
   documentActTargetSchema,
-  documentKeySchema,
   familiesObservationSchema,
   familiesObservationSummarySchema,
   familiesPartsSchema,
@@ -489,15 +488,6 @@ export const httpRoutes = {
   "page.native-view.retire": pages("DELETE", "/pe/native-view", none, ok, sessionWrite, {
     principal: "human",
   }),
-  // Export writes the file into the Page's machine state.
-  "page.export": pages(
-    "POST",
-    "/pages/:slug/export",
-    z.strictObject({ target: documentKeySchema.optional() }),
-    z.unknown(),
-    axes("Document", "SessionWrite", "Bounded"),
-    { principal: "caller", format: "asset" },
-  ),
   "page.publish": pages(
     "POST",
     "/pe/pages/publish",

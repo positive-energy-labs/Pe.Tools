@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { publishStateArtifact, sha256Hex, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type { At } from "@pe/host-contracts/storage-types";
 
-export function artifactRelative(root: string, path: string) {
+function artifactRelative(root: string, path: string) {
   const from = relative(resolve(root), resolve(path));
   if (from === ".." || from.startsWith("..\\") || from.startsWith("../") || isAbsolute(from))
     throw Error(`Artifact refuses a path outside its root: ${path}`);

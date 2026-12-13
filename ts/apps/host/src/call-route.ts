@@ -37,7 +37,6 @@ import {
   HeavyReadCache,
   HomeRead,
   HomesService,
-  PagePreviewCapturer,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -752,7 +751,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
   const content = yield* ContentStore;
   const authorityDb = yield* AuthorityDb;
   const runs = yield* RunRegistry;
-  const pagePreviewCapturer = yield* PagePreviewCapturer;
   const homesServices = Context.make(HomesService, homes).pipe(
     Context.add(ContentStore, content),
     Context.add(AuthorityDb, authorityDb),
@@ -940,7 +938,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition?:
       homeRead,
       homes,
       homesServices,
-      pagePreviewCapturer,
       nativeRead: revitRead,
     },
     localDispatch,
