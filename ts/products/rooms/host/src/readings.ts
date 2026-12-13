@@ -1,7 +1,14 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { bindWork, feedDep, type DocumentActTarget } from "@pe/host-contracts/agent";
-import { ProductFileRead, Refused, RevitRead, WorkRead } from "@pe/host-core";
+import { bindWork, feedDep } from "@pe/host-contracts/agent";
+import {
+  documentFreshnessVersion,
+  ProductFileRead,
+  Refused,
+  RevitRead,
+  WorkRead,
+  type ObservedOpening,
+} from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import {
@@ -15,12 +22,13 @@ import { roomsCoreReads, planGone } from "./index.ts";
 const file = Effect.fn("Rooms.file")(function* <K extends keyof typeof product.files>(
   name: K,
   input: z.output<(typeof product.files)[K]["input"]>,
-  opening?: DocumentActTarget,
+  opening?: ObservedOpening,
 ) {
   const target = "target" in input ? input.target : undefined;
   yield* recordFeedDeps([
     ...(opening ? [] : [feedDep.capture("kept")]),
     ...(target ? [feedDep.document(target)] : []),
+    ...(target && !opening ? [feedDep.inventory] : []),
   ]);
   const body = yield* (yield* ProductFileRead)(name, input, opening);
   return product.files[name].output.parse(body);
@@ -50,14 +58,14 @@ export const readings = {
     product.readings.adoption.handle,
     Effect.fn("Takeoffs.adoption")(function* ({ target, views }) {
       const revit = yield* RevitRead;
-      const opening = (yield* revit.documents).find((d) => d.act.key === target)?.act;
-      if (!opening)
+      const document = (yield* revit.documents).find((d) => d.act.key === target);
+      if (!document)
         return yield* new Refused({
           problem: "stale-fence",
           status: 409,
           message: "The snapshot document is no longer open.",
         });
-      const doc = { kind: "document" as const, ...opening };
+      const doc = { kind: "document" as const, ...document.act };
       const work = yield* (yield* WorkRead).get(bindWork("takeoffs", target));
       const choices = stagedAdoptChoices(takeoffsWork.schema.parse(work.doc ?? {}));
       const roster = views.length
@@ -84,13 +92,11 @@ export const readings = {
       );
       let candidates = read.filter((row) => row !== null);
       const snapshotFor = (views: string[]) =>
-        revit
-          .native("takeoffs.snapshot", {
-            via: null,
-            target: doc,
-            request: { views, zoneUniqueIds: [] },
-          })
-          .pipe(Effect.map((answer) => answer.body));
+        revit.native("takeoffs.snapshot", {
+          via: null,
+          target: doc,
+          request: { views, zoneUniqueIds: [] },
+        });
       let response: Effect.Success<ReturnType<typeof snapshotFor>>;
       for (;;) {
         const attempt = yield* Effect.result(snapshotFor(candidates.map((row) => row.view)));
@@ -114,17 +120,25 @@ export const readings = {
         if (remaining.length === candidates.length) return yield* attempt.failure;
         candidates = remaining;
       }
-      const { snapshot } = response;
-      if (candidates.length)
+      const { body, version } = response;
+      const { snapshot } = body;
+      if (candidates.length) {
+        if (version !== documentFreshnessVersion(document))
+          return yield* new Refused({
+            problem: "read.refresh-needed",
+            status: 409,
+            message: "The plan roster changed before the snapshot was read.",
+          });
         yield* file(
           "takeoff-capture",
           {
             target,
-            snapshot: response,
+            snapshot: body,
             views: candidates.map((row) => row.plan),
           },
-          opening,
+          { ...document.act, version },
         );
+      }
       return {
         rows: candidates.flatMap(({ body, view }) =>
           body.regions.map((row) => {

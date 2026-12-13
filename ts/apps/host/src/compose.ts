@@ -32,7 +32,7 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import { desktopAuthorityDbLayer, type DesktopAuthorityDbOptions } from "./local/authority-db.ts";
-import { desktopBlobStoreLayer } from "./local/blob-store.ts";
+import { DesktopBlobStore, desktopBlobStoreLayer } from "./local/blob-store.ts";
 import { desktopCacheDbLayer } from "./local/cache-db.ts";
 import {
   desktopContentStoreLayer,
@@ -59,6 +59,7 @@ import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/des
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
 type DesktopOnlyServices =
+  | DesktopBlobStore
   | PictureCaptureStore
   | DesktopHostConfig
   | PagePreviewCapturer

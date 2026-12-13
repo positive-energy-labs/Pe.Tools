@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { createJiti } from "jiti";
+import { Effect } from "effect";
 import { expect, test } from "vite-plus/test";
 import {
   productAssemblyPaths,
@@ -11,7 +12,7 @@ import {
   renderProductAssembly,
 } from "../../../packages/product-catalog/scripts/product-assembly.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
-import { createCasStore } from "../../../packages/host-internal/src/cas/index.ts";
+import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
 import { closeSharedPeDb } from "../../../packages/host-internal/src/sqlite/pe-db.ts";
 import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
 import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";
@@ -224,7 +225,8 @@ test("an authored product folder feeds Host, web and Pea without editing their s
         captures: {
           kept: new CaptureKinds({
             db: authorityForState(stateTree(root).directory("host", "assembly"), true),
-            cas: createCasStore(root),
+            blobs: makeDesktopBlobStore(root),
+            roster: Effect.succeed({ documents: [], sessions: [], complete: true }),
             run: runEffect,
           }),
         },

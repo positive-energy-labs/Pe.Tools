@@ -1,8 +1,8 @@
 import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { BlobError, BlobStore, type BlobRef, type Sha256 } from "@pe/host-core";
-import { CasError, createCasStore, type CasStore } from "@pe/host-internal/cas";
-import { Effect, Layer, Option, Stream } from "effect";
+import { CasError, createCasStore } from "@pe/host-internal/cas";
+import { Context, Effect, Layer, Option, Stream } from "effect";
 
 type BlobOp = "put" | "get" | "stat" | "stream";
 
@@ -20,7 +20,8 @@ function toBlobError(op: BlobOp, sha256: string | null, error: unknown): BlobErr
 }
 
 /** Wrap a local `CasStore` as the portable `BlobStore` port. */
-function makeDesktopBlobStore(cas: CasStore): BlobStore["Service"] {
+export function makeDesktopBlobStore(rootDir: string) {
+  const cas = createCasStore(rootDir);
   const put = Effect.fn("DesktopBlobStore.put")(function* (
     bytes: Uint8Array,
     durable?: boolean,
@@ -86,10 +87,23 @@ function makeDesktopBlobStore(cas: CasStore): BlobStore["Service"] {
       }),
     );
 
-  return BlobStore.of({ put, get, stat, stream });
+  return {
+    ...BlobStore.of({ put, get, stat, stream }),
+    pathOf: cas.pathOf,
+    getBytes: cas.getBytes,
+  };
 }
 
+/** Local file access to the same immutable bytes the portable BlobStore serves. */
+export class DesktopBlobStore extends Context.Service<
+  DesktopBlobStore,
+  ReturnType<typeof makeDesktopBlobStore>
+>()("pe/DesktopBlobStore") {}
+
 /** Desktop `BlobStore` Layer backed by `createCasStore(rootDir)`. */
-export function desktopBlobStoreLayer(rootDir: string): Layer.Layer<BlobStore> {
-  return Layer.sync(BlobStore, () => makeDesktopBlobStore(createCasStore(rootDir)));
+export function desktopBlobStoreLayer(rootDir: string): Layer.Layer<BlobStore | DesktopBlobStore> {
+  return Layer.syncContext(() => {
+    const store = makeDesktopBlobStore(rootDir);
+    return Context.make(BlobStore, store).pipe(Context.add(DesktopBlobStore, store));
+  });
 }

@@ -253,7 +253,16 @@ export const ReadDoorLive: Layer.Layer<
         //   carries `fact.seq > held.seq` (P-064).
         const seq = yield* factClock.last;
         const feedSeq = yield* factClock.externalSeq;
-        const flight = yield* runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq);
+        const attemptResult = yield* Effect.result(
+          runSharedFlight(definition, normalizedArgs, normalizedCanonical, seq),
+        );
+        if (attemptResult._tag === "Failure") {
+          // A product can witness native version drift before the feed publishes its fact.
+          if (attemptResult.failure.problem === "read.refresh-needed" && attempt < maxRetries)
+            continue;
+          return yield* attemptResult.failure;
+        }
+        const flight = attemptResult.success;
         lastDeps = flight.deps;
         const drifted = yield* factClock.moved(seq, flight.deps);
         if (!drifted) {

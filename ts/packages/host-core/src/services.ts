@@ -477,9 +477,12 @@ export class HomeRead extends Context.Service<
     ) => Effect.Effect<Option.Option<HomeRef>, Refused, FeedDeps>;
   }
 >()("pe/HomeRead") {}
-/** Read a product-declared host file. An emitting file requires the opening its native snapshot ran on. */
+/** Freshness witnessed before native dispatch. An emitting file must still match it at commit. */
+export type ObservedOpening = DocumentActTarget & { readonly version: string };
+
+/** Read a product-declared host file. */
 export class ProductFileRead extends Context.Reference<
-  (key: string, args: unknown, opening?: DocumentActTarget) => Effect.Effect<unknown, Refused>
+  (key: string, args: unknown, opening?: ObservedOpening) => Effect.Effect<unknown, Refused>
 >("pe/ProductFileRead", {
   defaultValue: () => (key) =>
     Effect.fail(
