@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import {
   addressSchema,
   documentActTargetSchema,
   documentKeySchema,
   openFenceSchema,
   sdkSessionTargetSchema,
+  sdkSessionSelectionSchema,
+  type ExecutionTarget,
   type Address,
   type DocumentKey,
   type DocumentLineageEvent,
@@ -15,7 +17,6 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_SDK_SESSION_HEADER,
-  type BridgeSessionsListData,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
 import { RevitFleet, type FleetRoster } from "@pe/host-core";
@@ -28,28 +29,70 @@ import { InvalidRead } from "./http-problems.ts";
 
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
-/** Decode explicit session/document scope headers sent by the UI, CLI, or a Page. */
-export function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
-  const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
-  const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  const key =
-    rawKey === undefined ? undefined : documentKeySchema.parse(decodeURIComponent(rawKey));
-  const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
+type TargetHeaders = Readonly<Record<string, string | undefined>>;
+/** Local operations can intersect SDK, bridge and document selectors. Native reads execute on one
+ * address, so lower-priority headers (and, for key-only reads, the fence) are never evaluated. */
+function decodeTargetHeaders<K extends string, S>(
+  headers: TargetHeaders,
+  keyOf: (decoded: string) => K,
+  sdkSchema: z.ZodType<S>,
+  mode: "scope" | "native" | "native-key",
+) {
+  const fullScope = mode === "scope";
+  const bridge = headers[HOST_RPC_BRIDGE_SESSION_HEADER];
+  const bridgeSessionId = fullScope ? bridge : bridge?.trim() || undefined;
+  const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const documentKey =
+    key === undefined || (!fullScope && !key) ? undefined : keyOf(decodeURIComponent(key));
+  const rawFence =
+    fullScope || (documentKey && mode === "native")
+      ? headers[HOST_RPC_DOCUMENT_FENCE_HEADER]
+      : undefined;
+  const rawSdk = headers[HOST_RPC_SDK_SESSION_HEADER];
+  const sdk = fullScope ? rawSdk : documentKey || bridgeSessionId ? undefined : rawSdk || undefined;
+  const fence = rawFence === undefined ? undefined : JSON.parse(decodeURIComponent(rawFence));
   return {
-    ...(key === undefined ? {} : { documentKey: key }),
-    ...(fence === undefined
-      ? {}
-      : {
-          documentFence: documentActTargetSchema.parse({
-            key,
-            fence: JSON.parse(decodeURIComponent(fence)),
-          }).fence,
-        }),
-    ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(JSON.parse(raw)) }),
-    ...(headers[HOST_RPC_BRIDGE_SESSION_HEADER] === undefined
-      ? {}
-      : { bridgeSessionId: headers[HOST_RPC_BRIDGE_SESSION_HEADER] }),
+    ...(documentKey !== undefined && { documentKey }),
+    ...(rawFence !== undefined && {
+      documentFence: fullScope
+        ? documentActTargetSchema.parse({ key: documentKey, fence }).fence
+        : openFenceSchema.parse(fence),
+    }),
+    ...(sdk !== undefined && { session: sdkSchema.parse(JSON.parse(sdk)) }),
+    ...(bridgeSessionId !== undefined && { bridgeSessionId }),
   };
+}
+
+// The Pe asset doors historically accept any nonempty lookup key until a fence binds it.
+const assetLookupKey = (key: string) => {
+  if (!key) throw Error("Pass one document key");
+  return key;
+};
+
+export const readSessionScope = (
+  headers: TargetHeaders,
+  mode: "scope" | "asset" = "scope",
+): HostSessionScope =>
+  decodeTargetHeaders(
+    headers,
+    mode === "asset" ? assetLookupKey : documentKeySchema.parse,
+    sdkSessionTargetSchema,
+    "scope",
+  );
+
+export function readExecutionTarget(
+  headers: TargetHeaders,
+  mode: "native" | "native-key",
+): ExecutionTarget | undefined {
+  const {
+    documentKey: key,
+    documentFence: fence,
+    bridgeSessionId: session,
+    session: selection,
+  } = decodeTargetHeaders(headers, documentKeySchema.parse, sdkSessionSelectionSchema, mode);
+  if (key) return { kind: "document", key, ...(session && { session }), ...(fence && { fence }) };
+  if (session) return { kind: "session", session };
+  return selection && { kind: "sdk-session", selection };
 }
 
 /** Translate the SDK roster and lineage from a `@pe/host-core` `FleetRoster` snapshot. */
@@ -95,15 +138,6 @@ export const documentRowSchema = z.object({
   address: addressSchema.nullable(),
   projectHome: z.string().nullable().optional(),
 });
-
-type Read<A> = Effect.Effect<A, InvalidRead>;
-interface Inventory {
-  readonly list: () => Read<BridgeSessionsListData>;
-  readonly subscribe: (notify: () => void) => () => void;
-  readonly attachment: (id: string) => Read<{ readonly sessionId: string }>;
-  readonly session: (scope: HostSessionScope) => Read<{ readonly sessionId: string }>;
-  readonly document: (key: DocumentKey, session?: string) => Read<DocumentRow>;
-}
 
 export function resolveSessionInRoster(
   roster: FleetRoster,
@@ -175,84 +209,6 @@ export function resolveSessionInRoster(
           : "No connected Revit session matches the requested selector.",
       status: candidates.length > 1 ? 409 : 503,
       problem: candidates.length > 1 ? "session-ambiguous" : "no-revit-session",
-    }),
-  );
-}
-
-class HostSessionInventory extends Context.Service<HostSessionInventory, Inventory>()(
-  "pe/HostSessionInventory",
-) {
-  static readonly layer = Layer.effect(
-    HostSessionInventory,
-    Effect.gen(function* () {
-      const fleet = yield* RevitFleet;
-      const listeners = new Set<() => void>();
-      yield* Effect.forkScoped(
-        Stream.runForEach(fleet.events, () =>
-          Effect.sync(() => {
-            for (const notify of listeners) notify();
-          }),
-        ).pipe(Effect.ignore),
-      );
-      return {
-        list: () => listBridgeSessions(fleet.roster),
-        subscribe: (notify) => {
-          listeners.add(notify);
-          return () => {
-            listeners.delete(notify);
-          };
-        },
-        attachment: (id) =>
-          fleet.roster.pipe(
-            Effect.flatMap((roster) => {
-              let matches = roster.sessions.filter(
-                (s) => s.sessionId === id || s.sdkSessionId === id,
-              );
-              if (matches.length === 0) {
-                matches = roster.sessions.filter((s) => String(s.year) === id);
-              }
-              if (matches.length === 1) return Effect.succeed({ sessionId: matches[0]!.sessionId });
-              return Effect.fail(
-                new InvalidRead({
-                  message:
-                    matches.length > 1
-                      ? `Attachment '${id}' matches more than one Revit session.`
-                      : `No connected Revit session matches '${id}'.`,
-                  status: matches.length > 1 ? 409 : 503,
-                  problem: matches.length > 1 ? "session-ambiguous" : "no-revit-session",
-                }),
-              );
-            }),
-          ),
-        session: (scope) =>
-          fleet.roster.pipe(Effect.flatMap((roster) => resolveSessionInRoster(roster, scope))),
-        document: (ref, named) =>
-          fleet.roster.pipe(
-            Effect.flatMap((roster) => {
-              const open = matchRosterDocument(
-                named === undefined
-                  ? roster.documents
-                  : roster.documents.filter(({ sessionId }) => sessionId === named),
-                ref,
-              );
-              return open
-                ? Effect.succeed({
-                    key: ref,
-                    session: open.sessionId,
-                    fence: open.act.fence,
-                    address: open.address ?? null,
-                    projectHome: open.projectHome ?? null,
-                  })
-                : Effect.fail(
-                    new InvalidRead({
-                      message: "Sheet Work target is no longer open",
-                      status: 409,
-                      problem: "target.closed",
-                    }),
-                  );
-            }),
-          ),
-      } satisfies Inventory;
     }),
   );
 }

@@ -494,6 +494,54 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const ownerCookie = ownerNav.headers.get("set-cookie")?.split(";")[0];
       expect(ownerCookie).toMatch(/^pe-browser-/);
 
+      // DRV-004: the authenticated app frames a sandboxed Page using only its minted cookie.
+      const pageUrl = new URL("/pages/sec-test/", booted.baseUrl);
+      pageUrl.searchParams.set("peRuntimeService", booted.serviceName);
+      const iframeHeaders = {
+        accept: "text/html",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-dest": "iframe",
+        "x-test-auth": "absent",
+      };
+      for (const method of ["GET", "HEAD"]) {
+        const page = await fetch(pageUrl, {
+          method,
+          headers: { ...iframeHeaders, cookie: ownerCookie! },
+        });
+        expect(page.status, method).toBe(200);
+        expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+        expect(page.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+        expect(page.headers.get("set-cookie")).toBeNull();
+        if (method === "GET")
+          expect(await page.text()).toMatch(/name="pe-page-load" content="[^"]+"/);
+        else expect(await page.text()).toBe("");
+        for (const headers of [
+          iframeHeaders,
+          { ...iframeHeaders, cookie: ownerCookie!.split("=")[0] + "=stale" },
+          { ...iframeHeaders, cookie: ownerCookie!, "sec-fetch-site": "cross-site" },
+        ]) {
+          const denied = await fetch(pageUrl, { method, headers });
+          expect(denied.status).toBe(403);
+          expect(denied.headers.get("x-pe-refusal")).toBe("context.missing");
+          expect(denied.headers.get("set-cookie")).toBeNull();
+        }
+      }
+      const topLevel = await fetch(new URL("/ops", booted.baseUrl), {
+        headers: { ...iframeHeaders, "sec-fetch-dest": "document", cookie: ownerCookie! },
+      });
+      // Only a navigation that passed through identify() can refresh its existing cookie.
+      expect(topLevel.headers.get("set-cookie")?.split(";")[0]).toBe(ownerCookie);
+      const staleWrite = await fetch(new URL("/pe/aperture", booted.baseUrl), {
+        method: "PUT",
+        headers: {
+          ...iframeHeaders,
+          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+          cookie: ownerCookie!.split("=")[0] + "=stale",
+        },
+      });
+      expect(staleWrite.status).toBe(403);
+      expect(staleWrite.headers.get("x-pe-refusal")).toBe("context.missing");
+
       const clientNav = await fetch(`${booted.baseUrl}/ops`, {
         headers: {
           accept: "text/html",

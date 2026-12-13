@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { RequestIdentity, type FleetRoster, type RevitFleet, type RevitRead } from "@pe/host-core";
+import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import { createCapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
-import type { createRouteRegistrations } from "@pe/product-catalog/node/routes";
 import { Effect, Stream } from "effect";
 import type { createContributionContent } from "./content-catalog.ts";
 import { hostMachineFace } from "./machine.ts";
+import { readOpsCatalog } from "./ops-catalog.ts";
 import { scopedPageUrl } from "./page-libraries.ts";
 import { bindPageCatalog } from "./pages-route.ts";
 import { type HostWork } from "./pe-routes.ts";
@@ -17,31 +17,26 @@ import { projectRevitCommandRows } from "./revit-command-rows.ts";
 
 /** Catalog readings follow the document opening admitted by `@pe/host-core` `RevitFleet`. */
 export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
-  hostBaseUrl,
+  readRecents,
   fleet,
   revitRead,
   content,
   hostWork,
-  registrationsFactory,
   runRouteEffect,
 }: {
-  hostBaseUrl: string;
-  fleet?: RevitFleet["Service"];
-  revitRead?: RevitRead["Service"];
+  readRecents: Effect.Effect<unknown, unknown>;
+  fleet: RevitFleet["Service"];
+  revitRead: RevitRead["Service"];
   content: ReturnType<typeof createContributionContent>;
-  hostWork?: HostWork;
-  registrationsFactory: typeof createRouteRegistrations;
+  hostWork: HostWork;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 }) {
-  const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
+  const { registrations } = hostWork;
   const catalogDocument = (scope: HostSessionScope) =>
     runRouteEffect(
       targetHomeDocument(
         {
-          roster: (
-            fleet?.roster ??
-            Effect.succeed<FleetRoster>({ sessions: [], documents: [], complete: true })
-          ).pipe(
+          roster: fleet.roster.pipe(
             Effect.map((roster) => {
               const sdk = scope.session;
               if (!sdk) return roster;
@@ -92,7 +87,6 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
       : pages;
   };
   const revitCommands = async (scope: HostSessionScope) => {
-    if (!fleet || !revitRead) throw Error("Revit is disconnected.");
     const selected = await catalogDocument(scope);
     if (!selected) throw Error("No active Revit document is available.");
     const { document, sessionId } = selected;
@@ -130,7 +124,20 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     }
   };
   const catalog = createCapabilityCatalogSource({
-    hostBaseUrl,
+    readOps: (scope) =>
+      runRouteEffect(
+        readOpsCatalog(scope).pipe(
+          Effect.provideService(RevitFleet, fleet),
+          Effect.provideService(RevitRead, revitRead),
+          Effect.provideService(RequestIdentity, {
+            requestId: randomUUID(),
+            caller: { kind: "anonymous" },
+            readOnly: true,
+          }),
+          Effect.timeout("60 seconds"),
+        ),
+      ),
+    readRecents: () => runRouteEffect(readRecents),
     registrations,
     revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
@@ -141,63 +148,61 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     },
     pageScope: scopedBinding,
     pages: scopedPages,
-    admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
+    admittedRoutes: () => hostWork.workspace.admittedRoutes(),
   });
   // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
   bindPageCatalog(catalog.observe);
-  if (fleet) {
-    const knownSessions = new Set<string>();
-    const knownDocsBySession = new Map<string, Set<DocumentKey>>();
-    yield* Effect.forkScoped(
-      Stream.runForEach(fleet.events, (event) =>
-        Effect.sync(() => {
-          if (event.type === "session-ended") {
-            knownSessions.delete(event.sessionId);
-            knownDocsBySession.delete(event.sessionId);
-            void catalog.changed({ kind: "disconnected", sessionId: event.sessionId });
-            return;
-          }
-          if (event.type === "document-changed") {
-            void catalog.changed({
-              kind: "edits",
-              sessionId: event.document.sessionId,
-              documentKeys: [event.document.act.key],
-            });
-            return;
-          }
-          const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
-          const nextDocsBySession = new Map<string, Set<DocumentKey>>();
-          for (const doc of event.roster.documents) {
-            const set = nextDocsBySession.get(doc.sessionId) ?? new Set<DocumentKey>();
-            set.add(doc.act.key);
-            nextDocsBySession.set(doc.sessionId, set);
-          }
-          for (const sessionId of nextSessions) {
-            if (!knownSessions.has(sessionId)) {
-              void catalog.changed({ kind: "connected", sessionId });
-            } else {
-              const prev = knownDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
-              const next = nextDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
-              const changed: DocumentKey[] = [];
-              for (const k of next) if (!prev.has(k)) changed.push(k);
-              for (const k of prev) if (!next.has(k)) changed.push(k);
-              if (changed.length) {
-                void catalog.changed({ kind: "documents", sessionId, documentKeys: changed });
-              }
+  const knownSessions = new Set<string>();
+  const knownDocsBySession = new Map<string, Set<DocumentKey>>();
+  yield* Effect.forkScoped(
+    Stream.runForEach(fleet.events, (event) =>
+      Effect.sync(() => {
+        if (event.type === "session-ended") {
+          knownSessions.delete(event.sessionId);
+          knownDocsBySession.delete(event.sessionId);
+          void catalog.changed({ kind: "disconnected", sessionId: event.sessionId });
+          return;
+        }
+        if (event.type === "document-changed") {
+          void catalog.changed({
+            kind: "edits",
+            sessionId: event.document.sessionId,
+            documentKeys: [event.document.act.key],
+          });
+          return;
+        }
+        const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
+        const nextDocsBySession = new Map<string, Set<DocumentKey>>();
+        for (const doc of event.roster.documents) {
+          const set = nextDocsBySession.get(doc.sessionId) ?? new Set<DocumentKey>();
+          set.add(doc.act.key);
+          nextDocsBySession.set(doc.sessionId, set);
+        }
+        for (const sessionId of nextSessions) {
+          if (!knownSessions.has(sessionId)) {
+            void catalog.changed({ kind: "connected", sessionId });
+          } else {
+            const prev = knownDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
+            const next = nextDocsBySession.get(sessionId) ?? new Set<DocumentKey>();
+            const changed: DocumentKey[] = [];
+            for (const k of next) if (!prev.has(k)) changed.push(k);
+            for (const k of prev) if (!next.has(k)) changed.push(k);
+            if (changed.length) {
+              void catalog.changed({ kind: "documents", sessionId, documentKeys: changed });
             }
           }
-          for (const sessionId of knownSessions) {
-            if (!nextSessions.has(sessionId)) {
-              void catalog.changed({ kind: "disconnected", sessionId });
-            }
+        }
+        for (const sessionId of knownSessions) {
+          if (!nextSessions.has(sessionId)) {
+            void catalog.changed({ kind: "disconnected", sessionId });
           }
-          knownSessions.clear();
-          for (const id of nextSessions) knownSessions.add(id);
-          knownDocsBySession.clear();
-          for (const [id, docs] of nextDocsBySession) knownDocsBySession.set(id, docs);
-        }),
-      ).pipe(Effect.ignore),
-    );
-  }
-  return { catalog, registrations, scopedPointer, scopedPages };
+        }
+        knownSessions.clear();
+        for (const id of nextSessions) knownSessions.add(id);
+        knownDocsBySession.clear();
+        for (const [id, docs] of nextDocsBySession) knownDocsBySession.set(id, docs);
+      }),
+    ).pipe(Effect.ignore),
+  );
+  return { catalog, scopedPointer, scopedPages };
 });

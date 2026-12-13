@@ -26,7 +26,7 @@ import {
   runtimeOwnerRejection,
   trayOwnerArguments,
 } from "@pe/host-contracts/node/service-identity";
-import { RequestIdentity } from "@pe/host-core";
+import { RequestIdentity, type InProcDoor } from "@pe/host-core";
 import { writeTerminalContext } from "./page-identity.ts";
 
 /** The SDK's refusal when the host's own start time could not be read in time; transient under load. */
@@ -341,10 +341,11 @@ export const adminShutdownRoute = HttpRouter.add(
 /** The native launcher owns PWA identity, registration and the browser's install flow. */
 async function openWindow(
   port: number,
-  ownership: DesktopHostConfigValue = resolveDesktopHostConfig(),
+  ownership: DesktopHostConfigValue,
+  readRoot: ReturnType<InProcDoor["fetch"]>,
 ): Promise<void> {
   const backend = `http://127.0.0.1:${port}/`;
-  const response = await fetch(backend, {
+  const response = await readRoot("/", {
     headers: { Accept: "text/html" },
     redirect: "manual",
     signal: AbortSignal.timeout(60_000),
@@ -374,11 +375,10 @@ async function openWindow(
 }
 
 /** Same installed-PWA/install flow as the tray and --open, authorized by the claim token. */
-export const adminWindowRoute = HttpRouter.add(
-  ...requireHostMount("POST", "/admin/window", "Act").address,
-  () =>
+export const adminWindowRoute = (door: InProcDoor) =>
+  HttpRouter.add(...requireHostMount("POST", "/admin/window", "Act").address, () =>
     Effect.gen(function* () {
-      const { caller } = yield* RequestIdentity;
+      const { caller, requestId } = yield* RequestIdentity;
       const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
         resolveDesktopHostConfig(),
       );
@@ -392,7 +392,11 @@ export const adminWindowRoute = HttpRouter.add(
         return yield* Response.json({ error: "Host service claim failed." }, { status: 503 });
       const handle = handleExit.value;
       const opened = yield* Effect.tryPromise(() =>
-        openWindow(handle.serviceFile.port, ownership),
+        openWindow(
+          handle.serviceFile.port,
+          ownership,
+          door.fetch({ requestId, caller: { kind: "anonymous" }, readOnly: true }),
+        ),
       ).pipe(
         Effect.map(() => true),
         Effect.catch(() => Effect.succeed(false)),
@@ -404,4 +408,4 @@ export const adminWindowRoute = HttpRouter.add(
         );
       return yield* Response.json({ opened: true });
     }),
-);
+  );

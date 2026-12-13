@@ -1,11 +1,6 @@
 import type { Caller } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
-import {
-  IN_PROC_BASE_URL,
-  RequestIdentity,
-  type InProcDoor,
-  type RequestIdentityValue,
-} from "@pe/host-core";
+import { RequestIdentity, type InProcDoor, type RequestIdentityValue } from "@pe/host-core";
 import {
   createPeaMcpServer,
   inProcessToolHost,
@@ -61,19 +56,12 @@ const rpcIdOf = (body: unknown): string | number | undefined => {
   return typeof id === "string" || typeof id === "number" ? id : undefined;
 };
 
-/** The same request, addressed to the in-process door (`IN_PROC_BASE_URL`), body read once. */
-const toInProc = async (request: Request): Promise<Request> => {
-  const url = new URL(request.url);
-  const body =
-    request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
-  return new Request(new URL(`${url.pathname}${url.search}`, IN_PROC_BASE_URL), {
-    method: request.method,
-    headers: request.headers,
-    body,
-    signal: request.signal,
-    redirect: request.redirect,
-  });
-};
+/** Dispatch an invocation's private origin inside the host, retaining its verified caller. */
+export const inProcHandler =
+  (door: InProcDoor, identity: RequestIdentityValue) => (request: Request) => {
+    const url = new URL(request.url);
+    return door.fetch(identity)(url.pathname + url.search, request);
+  };
 
 type McpServer = Awaited<ReturnType<typeof createPeaMcpServer>>;
 type Session = {
@@ -192,7 +180,7 @@ function createMcpDoor(
             if (!opened || !hop) throw Error("This tool call arrived on no verified request.");
             const callerIdentity = callIdentity(opened, hop, engineCallId);
             return inProcessToolHost({
-              handle: async (call) => inProc.handle(await toInProc(call), callerIdentity),
+              handle: inProcHandler(inProc, callerIdentity),
               caller: callerIdentity.caller,
               publicBaseUrl: publicBaseUrl(),
               signal,

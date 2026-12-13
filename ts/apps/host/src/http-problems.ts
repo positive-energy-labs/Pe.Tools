@@ -23,36 +23,67 @@ export type DoorFailure = {
   readonly read?: InvalidRead["read"];
 };
 
-const response = (failure: DoorFailure) =>
-  Effect.succeed(
-    HttpServerResponse.jsonUnsafe(
-      {
-        kind: failure._tag,
-        message: failure.message,
-        problem: failure.problem,
-        status: failure.status,
-        evidence: failure.evidence,
-        nativeOutcome: failure.nativeOutcome,
-        ...(failure._tag === "Refused" ? { refusal: failure.refusal } : {}),
-        // A raced read's refusal carries its `{seq, deps}`, so the reader re-reads on their fact.
-        ...("read" in failure && { read: failure.read }),
-      },
-      {
-        status: failure.status,
-        headers: {
-          "content-type": "application/problem+json",
-          ...(failure._tag === "ReadRetiring" || failure._tag === "ReadBusy"
-            ? { "retry-after": "1" }
+export const REFUSAL_HEADER = "x-pe-refusal";
+export const refusalHeaders = (code: string) => ({ [REFUSAL_HEADER]: code });
+
+type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
+
+/** Each door has a published JSON envelope. Its refusal code and status always travel together. */
+export function refusalJson(
+  door: "identity" | "permission" | "call" | "work",
+  failure: HttpRefusal,
+): readonly [object, { status: number; headers: Record<string, string> }] {
+  const { problem: code, message, status } = failure;
+  const init = { status, headers: refusalHeaders(code) };
+  switch (door) {
+    case "identity":
+      return [{ refusal: { code, detail: message } }, init] as const;
+    case "permission":
+      return [{ error: message, refusal: { code, detail: message } }, init] as const;
+    case "call":
+      return [
+        { error: message, message, refusal: { code, reason: message }, notDispatched: true },
+        init,
+      ] as const;
+    case "work":
+      return [{ ok: false, kind: "error", error: message, refusal: { code } }, init] as const;
+  }
+}
+
+export const identityRefusal = (problem: string, message: string, status: number) =>
+  HttpServerResponse.jsonUnsafe(...refusalJson("identity", { problem, message, status }));
+
+export const doorProblemJson = (failure: DoorFailure) =>
+  [
+    {
+      kind: failure._tag,
+      message: failure.message,
+      problem: failure.problem,
+      status: failure.status,
+      evidence: failure.evidence,
+      nativeOutcome: failure.nativeOutcome,
+      ...(failure._tag === "Refused" ? { refusal: failure.refusal } : {}),
+      // A raced read's refusal carries its `{seq, deps}`, so the reader re-reads on their fact.
+      ...("read" in failure && { read: failure.read }),
+    },
+    {
+      status: failure.status,
+      headers: {
+        "content-type": "application/problem+json",
+        ...(failure._tag === "ReadRetiring" || failure._tag === "ReadBusy"
+          ? { "retry-after": "1" }
+          : {}),
+        ...(failure._tag === "Refused"
+          ? { "x-pe-refusal": failure.refusal?.code ?? failure.problem }
+          : [403, 404, 410].includes(failure.status)
+            ? { "x-pe-refusal": failure.problem }
             : {}),
-          ...(failure._tag === "Refused"
-            ? { "x-pe-refusal": failure.refusal?.code ?? failure.problem }
-            : [403, 404, 410].includes(failure.status)
-              ? { "x-pe-refusal": failure.problem }
-              : {}),
-        },
       },
-    ),
-  );
+    },
+  ] as const;
+
+const response = (failure: DoorFailure) =>
+  Effect.succeed(HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
 
 /** Only registered failure tags cross the HTTP problem boundary. */
 const handlers = {

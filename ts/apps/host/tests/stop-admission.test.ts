@@ -1,6 +1,6 @@
 /**
  * Stop at the desktop host's live `@pe/host-core` doors (ADR 0038, P-024), with zero mocks:
- * - Real `RunRegistry` + `writer()` + `WorkWrite` + real `/actions/blobs` HTTP route (`makeCallRoute`)
+ * - Real `RunRegistry` + `writer()` + `WorkWrite` + real `/actions/blobs` HTTP route (`blobUploadRoute`)
  * - Real `ActionJournal` + `RevitFleet` + `desktopRevitTransportLayer` over a real loopback HTTP+SSE bridge
  *   and a tmpdir `pe.db` with a write gate on `AuthorityDb.tx`
  *
@@ -32,7 +32,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
-import { makeCallRoute } from "../src/call-route.ts";
+import { blobUploadRoute } from "../src/call-route.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
 import type { SdkBridgeSession } from "../src/local/revit-discovery.ts";
@@ -78,10 +78,7 @@ effectTest(
         { global: true },
       );
       const { handler, dispose } = HttpRouter.toWebHandler(
-        Layer.unwrap(makeCallRoute()).pipe(
-          Layer.provide(identity),
-          Layer.provide(Layer.succeedContext(ctx)),
-        ),
+        blobUploadRoute.pipe(Layer.provide(identity), Layer.provide(Layer.succeedContext(ctx))),
       );
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
 

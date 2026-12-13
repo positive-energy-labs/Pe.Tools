@@ -1,7 +1,7 @@
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { Clock, Effect, Option } from "effect";
 import { HttpMiddleware, HttpServerError, HttpServerRequest } from "effect/http";
-import { REFUSAL_HEADER } from "./gateway-catalog.ts";
+import { REFUSAL_HEADER } from "./http-problems.ts";
 
 const SLOW_MS = 1_000;
 const defaultRefusal: Readonly<Record<number, string>> = {

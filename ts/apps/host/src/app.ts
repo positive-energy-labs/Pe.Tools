@@ -59,7 +59,7 @@ import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
 import { feedRoute } from "./feed.ts";
 import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
-import { refusalHeaders } from "./gateway-catalog.ts";
+import { identityRefusal } from "./http-problems.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   adminShutdownRoute,
@@ -77,6 +77,7 @@ import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
   contextCallerOf,
+  isAppPageFrame,
   loadOffItsPage,
   OPAQUE_ORIGIN,
   opaqueAdmitted,
@@ -94,7 +95,7 @@ import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { instancesReadingsRoute, resolveStartProject } from "./session-route.ts";
+import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -151,17 +152,17 @@ export const coreRequestIdentityMiddleware = (
         const raw = rawNodeRequest(req);
         const boundPort = port();
         const peerAddress = Option.getOrUndefined(req.remoteAddress) ?? raw?.socket?.remoteAddress;
-        const flatHeaders: Record<string, string | undefined> = {};
-        for (const [k, v] of Object.entries(req.headers)) {
-          if (v !== undefined) flatHeaders[k.toLowerCase()] = v;
-        }
+        const flatHeaders = req.headers;
         const directLoopback = isDirectLoopback(flatHeaders, peerAddress, boundPort);
         const via = directLoopback ? "local" : "tailnet";
         const url = new URL(req.originalUrl, `http://127.0.0.1:${boundPort || 80}`);
         const pathname = url.pathname;
         const origin = flatHeaders.origin;
         const browser = origin !== undefined || flatHeaders["sec-fetch-site"] !== undefined;
-        const navigation = req.method === "GET" && isNavigation(req);
+        const documentRead = req.method === "GET" || req.method === "HEAD";
+        const destination = flatHeaders["sec-fetch-dest"];
+        const pageDocument = documentRead && /^\/pages\/[^/]+\/(?:.*\.html)?$/i.test(pathname);
+        const navigation = (req.method === "GET" || pageDocument) && isNavigation(req);
 
         // Sandboxed Page preflight (ADR 0062).
         if (directLoopback && req.method === "OPTIONS" && origin === OPAQUE_ORIGIN) {
@@ -172,47 +173,31 @@ export const coreRequestIdentityMiddleware = (
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
           if (!directLoopback) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "identity.local-only",
-                  detail: "A T3 thread bearer is honored only on the loopback.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("identity.local-only") },
+            return identityRefusal(
+              "identity.local-only",
+              "A T3 thread bearer is honored only on the loopback.",
+              403,
             );
           }
           if (browser) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "context.unknown",
-                  detail: "A browser request cannot present a T3 thread bearer.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("context.unknown") },
+            return identityRefusal(
+              "context.unknown",
+              "A browser request cannot present a T3 thread bearer.",
+              403,
             );
           }
         }
 
-        const headers = new Headers();
-        for (const [k, v] of Object.entries(flatHeaders)) {
-          if (v !== undefined) headers.set(k, v);
-        }
-        const webReq = new Request(url.toString(), { method: req.method, headers });
+        const webReq = new Request(url, { method: req.method, headers: flatHeaders });
         const verified = yield* verifier.verify(webReq, via);
 
         // Rejected credentials or Guest Share visitors are denied on EVERY Pe surface (S1).
         if (verified.kind === "rejected") {
           if (hasBearer) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "context.unknown",
-                  detail: "T3 does not know this bearer, or its thread ended.",
-                },
-              },
-              { status: 401, headers: refusalHeaders("context.unknown") },
+            return identityRefusal(
+              "context.unknown",
+              "T3 does not know this bearer, or its thread ended.",
+              401,
             );
           }
           if (directLoopback && navigation) {
@@ -224,39 +209,26 @@ export const coreRequestIdentityMiddleware = (
               },
             });
           }
-          return Response.jsonUnsafe(
-            { refusal: { code: "identity.host", detail: "Credential rejected." } },
-            { status: 403, headers: refusalHeaders("identity.host") },
-          );
+          return identityRefusal("identity.host", "Credential rejected.", 403);
         }
         if (
           (verified.kind === "person" && verified.role === "guest") ||
           (verified.kind === "agent" && verified.initiator === "guest")
         ) {
-          return Response.jsonUnsafe(
-            { refusal: { code: "identity.host", detail: "Guest Share has no Pe access." } },
-            { status: 403, headers: refusalHeaders("identity.host") },
-          );
+          return identityRefusal("identity.host", "Guest Share has no Pe access.", 403);
         }
 
         // Non-loopback requests with no authenticated T3 principal are refused 401 (L4).
         if (!directLoopback && verified.kind === "absent") {
-          return Response.jsonUnsafe(
-            { refusal: { code: "identity.required", detail: "Authentication required." } },
-            { status: 401, headers: refusalHeaders("identity.required") },
-          );
+          return identityRefusal("identity.required", "Authentication required.", 401);
         }
 
         // Admin doors are strictly local-loopback only (remote owner is never promoted to local).
         if (!directLoopback && pathname.startsWith("/admin/")) {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: "identity.local-only",
-                detail: "This control is available only on the local loopback authority.",
-              },
-            },
-            { status: 403, headers: refusalHeaders("identity.local-only") },
+          return identityRefusal(
+            "identity.local-only",
+            "This control is available only on the local loopback authority.",
+            403,
           );
         }
 
@@ -266,14 +238,10 @@ export const coreRequestIdentityMiddleware = (
           verified.role === "client" &&
           (pathname === "/pe/mcp" || pathname.startsWith("/pe/mcp/"))
         ) {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: "identity.host",
-                detail: "A client session reads Pe; it cannot open an MCP session.",
-              },
-            },
-            { status: 403, headers: refusalHeaders("identity.host") },
+          return identityRefusal(
+            "identity.host",
+            "A client session reads Pe; it cannot open an MCP session.",
+            403,
           );
         }
 
@@ -284,14 +252,10 @@ export const coreRequestIdentityMiddleware = (
         const isServiceAdminPath = pathname === "/admin/shutdown" || pathname === "/admin/window";
         const presentedServiceToken = flatHeaders["x-pe-service-token"];
         if (presentedServiceToken !== undefined && !isServiceAdminPath) {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: "grant.context-cannot-hold",
-                detail: "Service tokens are valid only on /admin/shutdown and /admin/window.",
-              },
-            },
-            { status: 403, headers: refusalHeaders("grant.context-cannot-hold") },
+          return identityRefusal(
+            "grant.context-cannot-hold",
+            "Service tokens are valid only on /admin/shutdown and /admin/window.",
+            403,
           );
         }
         if (directLoopback && !browser && isServiceAdminPath) {
@@ -325,26 +289,18 @@ export const coreRequestIdentityMiddleware = (
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
           if (browser || !directLoopback) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "context.unknown",
-                  detail: "A browser or remote request cannot present a caller context.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("context.unknown") },
+            return identityRefusal(
+              "context.unknown",
+              "A browser or remote request cannot present a caller context.",
+              403,
             );
           }
           const ctxCaller = contextCallerOf(presentedContext);
           if (!ctxCaller) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "context.unknown",
-                  detail: "This host never minted that caller context.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("context.unknown") },
+            return identityRefusal(
+              "context.unknown",
+              "This host never minted that caller context.",
+              403,
             );
           }
           const ctxId: RequestIdentityValue = {
@@ -373,9 +329,9 @@ export const coreRequestIdentityMiddleware = (
             };
             const offPage = loadOffItsPage(pageCaller, pathname);
             if (offPage) {
-              return Response.jsonUnsafe(
-                { refusal: { code: "page.use-page-door", detail: offPage } },
-                { status: 403, headers: { ...pageCors, ...refusalHeaders("page.use-page-door") } },
+              return Response.setHeaders(
+                identityRefusal("page.use-page-door", offPage, 403),
+                pageCors,
               );
             }
             const pageId: RequestIdentityValue = {
@@ -387,10 +343,7 @@ export const coreRequestIdentityMiddleware = (
             return Response.setHeaders(response, pageCors);
           }
           if (!opaqueAdmitted(flatHeaders, req.originalUrl, req.method)) {
-            return Response.jsonUnsafe(
-              { refusal: { code: "identity.origin", detail: "Unadmitted opaque origin." } },
-              { status: 403, headers: refusalHeaders("identity.origin") },
-            );
+            return identityRefusal("identity.origin", "Unadmitted opaque origin.", 403);
           }
           const anonPageId: RequestIdentityValue = {
             requestId: randomUUID(),
@@ -405,25 +358,17 @@ export const coreRequestIdentityMiddleware = (
         const expectedService = flatHeaders[HOST_RUNTIME_SERVICE_HEADER];
         const queryService = url.searchParams.get(HOST_RUNTIME_SERVICE_QUERY);
         if (expectedService !== undefined && expectedService !== config.serviceName) {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: "runtime.owner-mismatch",
-                detail: `This host serves '${config.serviceName}', not '${expectedService}'.`,
-              },
-            },
-            { status: 403, headers: refusalHeaders("runtime.owner-mismatch") },
+          return identityRefusal(
+            "runtime.owner-mismatch",
+            `This host serves '${config.serviceName}', not '${expectedService}'.`,
+            403,
           );
         }
         if (queryService !== null && queryService !== config.serviceName) {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: "runtime.owner-mismatch",
-                detail: `This host serves '${config.serviceName}', not '${queryService}'.`,
-              },
-            },
-            { status: 403, headers: refusalHeaders("runtime.owner-mismatch") },
+          return identityRefusal(
+            "runtime.owner-mismatch",
+            `This host serves '${config.serviceName}', not '${queryService}'.`,
+            403,
           );
         }
 
@@ -432,14 +377,10 @@ export const coreRequestIdentityMiddleware = (
           const allowedFrontend = yield* frontendOrigin;
           const expectedHostOrigin = `http://127.0.0.1:${boundPort}`;
           if (origin !== undefined && origin !== expectedHostOrigin && origin !== allowedFrontend) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "identity.origin",
-                  detail: "Origin is not this host or its recorded checkout frontend.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("identity.origin") },
+            return identityRefusal(
+              "identity.origin",
+              "Origin is not this host or its recorded checkout frontend.",
+              403,
             );
           }
           const staticResource = STATIC_PUBLIC_PATH.test(pathname);
@@ -449,14 +390,10 @@ export const coreRequestIdentityMiddleware = (
             expectedService === undefined &&
             queryService === null
           ) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "runtime.owner-missing",
-                  detail: "Browser API requests require their original runtime service identity.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("runtime.owner-missing") },
+            return identityRefusal(
+              "runtime.owner-missing",
+              "Browser API requests require their original runtime service identity.",
+              403,
             );
           }
         }
@@ -485,11 +422,17 @@ export const coreRequestIdentityMiddleware = (
 
         // The local browser reads a receipt as the same person who submitted it. A stale
         // session on a write asks the tab to re-admit through its hidden frame.
+        const cookieRequest = pageDocument
+          ? isAppPageFrame(flatHeaders["sec-fetch-site"], destination)
+          : !(
+              documentRead &&
+              (isNavigation(req) || destination === "document" || destination === "iframe")
+            );
         const cookieToken = readCookieValue(flatHeaders.cookie, browserCookieName);
         if (
           directLoopback &&
           browser &&
-          !navigation &&
+          cookieRequest &&
           !STATIC_PUBLIC_PATH.test(pathname) &&
           !isPea &&
           !isClientReadOnly &&
@@ -501,14 +444,10 @@ export const coreRequestIdentityMiddleware = (
             cookieToken !== undefined &&
             !mintedBrowserTokens.has(cookieToken)
           ) {
-            return Response.jsonUnsafe(
-              {
-                refusal: {
-                  code: "context.missing",
-                  detail: "Browser session cookie is no longer valid on this host.",
-                },
-              },
-              { status: 403, headers: refusalHeaders("context.missing") },
+            return identityRefusal(
+              "context.missing",
+              "Browser session cookie is no longer valid on this host.",
+              403,
             );
           }
           if (cookieToken !== undefined && mintedBrowserTokens.has(cookieToken)) {
@@ -523,17 +462,10 @@ export const coreRequestIdentityMiddleware = (
 
         const identified = yield* Effect.result(identify(verified, randomUUID(), via));
         if (identified._tag === "Failure") {
-          return Response.jsonUnsafe(
-            {
-              refusal: {
-                code: identified.failure.problem,
-                detail: identified.failure.message,
-              },
-            },
-            {
-              status: identified.failure.status,
-              headers: refusalHeaders(identified.failure.problem),
-            },
+          return identityRefusal(
+            identified.failure.problem,
+            identified.failure.message,
+            identified.failure.status,
           );
         }
         return maybeSetBrowserCookie(
@@ -678,37 +610,6 @@ const hostInstallRoute = HttpRouter.add(
     }),
 );
 
-function makeRevitComposition(
-  spa: SpaFallback = () => emptyNotFound,
-  origin?: () => string,
-  _frontendReady = Effect.succeed(true),
-  hostWork?: Pick<HostWork, "workspace" | "pointers">,
-  readRuntime?: DesktopReadRuntime,
-) {
-  return {
-    routes: Layer.mergeAll(
-      opsCatalogRoute(spa),
-      settingsSchemaRoute,
-      hostStatusRoute,
-      hostInstallRoute,
-      bridgeWsRoute,
-      instancesReadingsRoute(currentMachine),
-      Layer.unwrap(
-        Effect.gen(function* () {
-          const families = yield* FamiliesReader;
-          return yield* makeCallRoute({
-            origin,
-            families,
-            readRuntime,
-            workspace: hostWork?.workspace,
-            pointers: hostWork?.pointers,
-          });
-        }),
-      ),
-    ),
-  };
-}
-
 export const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
 interface PeAppOptions {
@@ -733,9 +634,7 @@ interface PeAppOptions {
   /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
   /** Route registrations for the host-owned route surface; tests inject their own. */
-  readonly routeRegistrations?: Parameters<typeof peRoutesLayer>[1];
-  /** Test sentinel for the complete Revit/SDK/proxy composition. */
-  readonly revitCompositionFactory?: typeof makeRevitComposition;
+  readonly routeRegistrations?: typeof createRouteRegistrations;
 }
 
 /**
@@ -846,30 +745,22 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 
-      const composition = revit
-        ? (options.revitCompositionFactory ?? makeRevitComposition)(
-            spa,
-            baseUrl,
-            webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
-            hostWork,
-            readRuntime,
+      const callRoutes = yield* makeCallRoute({
+        origin: baseUrl,
+        readRuntime,
+        workspace,
+        pointers,
+        families: revit ? yield* FamiliesReader : undefined,
+      });
+      const sdkReadings = yield* makeSdkReadings(currentMachine);
+      const revitRoutes = revit
+        ? Layer.mergeAll(
+            settingsSchemaRoute,
+            hostStatusRoute,
+            hostInstallRoute,
+            instancesReadingsRoute(sdkReadings),
           )
-        : {
-            routes: Layer.mergeAll(
-              noRevitBoundary(),
-              bridgeWsRoute,
-              Layer.unwrap(
-                makeCallRoute({
-                  origin: baseUrl,
-                  readRuntime,
-                  workspace: hostWork.workspace,
-                  pointers: hostWork.pointers,
-                }),
-              ),
-              opsCatalogRoute(spa),
-              noRevitHostStatusRoute,
-            ),
-          };
+        : Layer.merge(noRevitBoundary(), noRevitHostStatusRoute);
 
       let liveInProc: InProcDoor | undefined;
       const inProcProxy: InProcDoor = {
@@ -892,16 +783,19 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       readRuntime.inProc = inProcProxy;
 
       const innerRoutes = Layer.mergeAll(
-        composition.routes,
+        revitRoutes,
+        callRoutes,
+        bridgeWsRoute,
+        opsCatalogRoute(spa),
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
         historyRoutes(history),
         feedRoute,
         adminShutdownRoute,
-        adminWindowRoute,
+        adminWindowRoute(inProcProxy),
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(baseUrl, options.routeRegistrations, hostWork, readRuntime),
+        peRoutesLayer(sdkReadings({ kind: "sdk", read: "recents" }), hostWork, readRuntime),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),
         webUrl

@@ -1,7 +1,10 @@
 import { Effect } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { documentKeySchema } from "@pe/host-contracts/agent";
-import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
+import {
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  type HostSessionScope,
+} from "@pe/host-contracts/operation-types";
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
@@ -25,6 +28,105 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
 const refused = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
+const operationRows = (native: ReturnType<typeof boundOperations>) => [
+  ...native.filter((op) => !isTsOnlyOperationKey(op.key)),
+  ...tsOnlyOperationCatalog,
+];
+
+const unavailableCatalog = (error: Refused) => ({
+  operations: operationRows(hostOpCatalog),
+  bridgeCatalogError: error.message,
+});
+
+export const readOpsCatalog = Effect.fn("OpsCatalog.read")(
+  function* (scope: HostSessionScope) {
+    // A live catalog names its session; without one the static catalog answers, with
+    // `bridgeCatalogError` saying why. The host never picks the sole attached Revit.
+    const { bridgeSessionId } = scope;
+    if (!bridgeSessionId && !scope.documentKey && !scope.session) {
+      return yield* refused(
+        "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
+        "session-required",
+        409,
+      );
+    }
+    const roster = yield* (yield* RevitFleet).roster;
+    let candidates = roster.sessions;
+    if (bridgeSessionId) {
+      candidates = candidates.filter(
+        (s) => s.sessionId === bridgeSessionId || s.sdkSessionId === bridgeSessionId,
+      );
+    }
+    if (scope.session) {
+      const sdk = scope.session;
+      candidates = candidates.filter((s) =>
+        "id" in sdk
+          ? sdk.id === s.sdkSessionId
+          : "pid" in sdk
+            ? sdk.pid === s.process.id
+            : sdk.session === s.sdkSessionId &&
+              sdk.processIncarnation.pid === s.process.id &&
+              sdk.processIncarnation.startedAt === s.process.startUtcUnixMs,
+      );
+    }
+    let sessionId: string | undefined;
+    if (scope.documentKey) {
+      const key = documentKeySchema.safeParse(scope.documentKey).data;
+      if (!key) return yield* refused("Invalid document key.", "invalid.scope", 400);
+      const allowed = new Set(candidates.map((s) => s.sessionId));
+      const doc = matchRosterDocument(
+        roster.documents.filter((d) => allowed.has(d.sessionId)),
+        key,
+        scope.documentFence,
+      );
+      if (!doc) return yield* refused("No connected Revit session holds this document.");
+      sessionId = doc.sessionId;
+    } else {
+      if (candidates.length === 0)
+        return yield* refused(
+          bridgeSessionId
+            ? "The exact bridge attachment is no longer available"
+            : "No connected Revit session matches the requested selector.",
+          "no-revit-session",
+          503,
+        );
+      if (candidates.length > 1)
+        return yield* refused(
+          "Session selector matches more than one Revit session.",
+          "session-ambiguous",
+          409,
+        );
+      sessionId = candidates[0]!.sessionId;
+    }
+    const answer = yield* (yield* RevitRead)
+      .native("host.ops.catalog", {
+        via: null,
+        request: {},
+        target: { kind: "session", session: sessionId },
+      })
+      .pipe(
+        Effect.provide(FeedDepsNoopLayer),
+        Effect.mapError((error) =>
+          error.problem === "read.response"
+            ? refused(
+                `Revit returned an invalid host.ops.catalog response. Expected host contract ${HOST_CONTRACT_VERSION} and native bound keys. ${error.message}`,
+              )
+            : error,
+        ),
+      );
+    const operations = yield* Effect.try({
+      try: () => boundOperations(answer.body),
+      catch: (error) => refused(error instanceof Error ? error.message : String(error)),
+    });
+    return {
+      operations: operationRows(operations),
+      bridgeSessionId: sessionId,
+      nativeBoundKeys: operations.map((op) => op.key),
+    };
+  },
+  Effect.catch((error) => Effect.succeed(unavailableCatalog(error))),
+);
+
 export const opsCatalogRoute = (spa: SpaFallback) =>
   HttpRouter.add(...requireHostMount("GET", "/ops", "Reading").address, (req) =>
     Effect.gen(function* () {
@@ -37,117 +139,19 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           { error: "Conflicting bridge session selectors in header and query." },
           { status: 400 },
         );
-      const fleet = yield* RevitFleet;
-      const revitRead = yield* RevitRead;
-      const result = yield* Effect.result(
-        Effect.gen(function* () {
-          const scope = yield* Effect.try({
-            try: () => readSessionScope(req.headers),
-            catch: (error) =>
-              refused(error instanceof Error ? error.message : String(error), "invalid.scope", 400),
-          });
-          // A live catalog names its session; without one the static catalog answers, with
-          // `bridgeCatalogError` saying why. The host never picks the sole attached Revit.
-          const bridgeSessionId = sessionHeader ?? sessionParam ?? scope.bridgeSessionId;
-          if (!bridgeSessionId && !scope.documentKey && !scope.session) {
-            return yield* refused(
-              "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
-              "session-required",
-              409,
-            );
-          }
-          const roster = yield* fleet.roster;
-          let candidates = roster.sessions;
-          if (bridgeSessionId) {
-            candidates = candidates.filter(
-              (s) => s.sessionId === bridgeSessionId || s.sdkSessionId === bridgeSessionId,
-            );
-          }
-          if (scope.session) {
-            const sdk = scope.session;
-            candidates = candidates.filter((s) =>
-              "id" in sdk
-                ? sdk.id === s.sdkSessionId
-                : "pid" in sdk
-                  ? sdk.pid === s.process.id
-                  : sdk.session === s.sdkSessionId &&
-                    sdk.processIncarnation.pid === s.process.id &&
-                    sdk.processIncarnation.startedAt === s.process.startUtcUnixMs,
-            );
-          }
-          let sessionId: string | undefined;
-          if (scope.documentKey) {
-            const key = documentKeySchema.safeParse(scope.documentKey).data;
-            if (!key) return yield* refused("Invalid document key.", "invalid.scope", 400);
-            const allowed = new Set(candidates.map((s) => s.sessionId));
-            const doc = matchRosterDocument(
-              roster.documents.filter((d) => allowed.has(d.sessionId)),
-              key,
-              scope.documentFence,
-            );
-            if (!doc) return yield* refused("No connected Revit session holds this document.");
-            sessionId = doc.sessionId;
-          } else {
-            if (candidates.length === 0)
-              return yield* refused(
-                bridgeSessionId
-                  ? "The exact bridge attachment is no longer available"
-                  : "No connected Revit session matches the requested selector.",
-                "no-revit-session",
-                503,
-              );
-            if (candidates.length > 1)
-              return yield* refused(
-                "Session selector matches more than one Revit session.",
-                "session-ambiguous",
-                409,
-              );
-            sessionId = candidates[0]!.sessionId;
-          }
-
-          const answer = yield* revitRead
-            .native("host.ops.catalog", {
-              via: null,
-              request: {},
-              target: { kind: "session", session: sessionId },
-            })
-            .pipe(
-              Effect.provide(FeedDepsNoopLayer),
-              Effect.mapError((error) =>
-                error.problem === "read.response"
-                  ? refused(
-                      `Revit returned an invalid host.ops.catalog response. Expected host contract ${HOST_CONTRACT_VERSION} and native bound keys. ${error.message}`,
-                    )
-                  : error,
-              ),
-            );
-          const operations = yield* Effect.try({
-            try: () => boundOperations(answer.body),
-            catch: (error) => refused(error instanceof Error ? error.message : String(error)),
-          });
-          return { operations, sessionId };
-        }),
+      const catalog = yield* Effect.try({
+        try: () => readSessionScope(req.headers),
+        catch: (error) =>
+          refused(error instanceof Error ? error.message : String(error), "invalid.scope", 400),
+      }).pipe(
+        Effect.flatMap((scope) =>
+          readOpsCatalog({
+            ...scope,
+            bridgeSessionId: sessionHeader ?? sessionParam ?? scope.bridgeSessionId,
+          }),
+        ),
+        Effect.catch((error) => Effect.succeed(unavailableCatalog(error))),
       );
-      // A host-local op is canonical; its bridge namesake (pod.member.compose) is listed once.
-      const nativeOps = result._tag === "Success" ? result.success.operations : hostOpCatalog;
-      const bridgeOps = nativeOps.filter((op) => !isTsOnlyOperationKey(op.key));
-      const body: {
-        operations: unknown[];
-        bridgeSessionId?: string;
-        nativeBoundKeys?: string[];
-        bridgeCatalogError?: string;
-      } = {
-        operations: [...bridgeOps, ...tsOnlyOperationCatalog],
-        ...(result._tag === "Success"
-          ? {
-              bridgeSessionId: result.success.sessionId,
-              nativeBoundKeys: result.success.operations.map((op) => op.key),
-            }
-          : {}),
-      };
-      if (result._tag === "Failure") {
-        body.bridgeCatalogError = result.failure.message;
-      }
-      return Response.jsonUnsafe(body);
+      return Response.jsonUnsafe(catalog);
     }),
   );

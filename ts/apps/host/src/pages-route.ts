@@ -1,10 +1,5 @@
 import { reveal } from "@pe/host-contracts/credential-read";
-import {
-  operationDeclaration,
-  peMountKind,
-  requireHostMount,
-  requirePeMount,
-} from "./command-registry.ts";
+import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/node/service-identity";
 import {
   acquireContentRoots,
@@ -75,6 +70,7 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import {
+  isAppPageFrame,
   mintPageDoor,
   mintPageLoad,
   OPAQUE_ORIGIN,
@@ -82,7 +78,8 @@ import {
   PAGE_LOAD_QUERY,
   type PageLoad,
 } from "./page-identity.ts";
-import { pairedDevice, refusalHeaders } from "./gateway-catalog.ts";
+import { refusalHeaders } from "./http-problems.ts";
+import { pairedDevice } from "./gateway-catalog.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
   activePackages,
@@ -357,13 +354,8 @@ function resolvePageTarget(
     : resolved;
 }
 
-/**
- * The app's own origin framing the Page. Cookies ignore ports, so a page on another 127.0.0.1 port
- * sends the person's cookie too (review 3 finding 2); only the app's origin is the person's surface.
- */
 const fromAppOrigin = (request: Request) =>
-  request.headers.get("sec-fetch-site") === "same-origin" &&
-  request.headers.get("sec-fetch-dest") === "iframe";
+  isAppPageFrame(request.headers.get("sec-fetch-site"), request.headers.get("sec-fetch-dest"));
 
 function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeof nativeViews>) {
   if (
@@ -596,7 +588,7 @@ async function readPageFile(directory: string, segments: readonly string[]) {
   return null;
 }
 
-const pageFileBytes = (bytes: BodyInit, extension: string) =>
+const pageFileBytes = (bytes: BodyInit | null, extension: string) =>
   new Response(bytes, {
     headers: {
       "content-type": PAGE_MEDIA[extension] ?? "application/octet-stream",
@@ -811,6 +803,7 @@ export function createPagesHandler(
           door: `/pages/${slug}/`,
           reason: `A Page document is served into the person's app; open /page?page=${slug} there.`,
         });
+      if (request.method === "HEAD") return pageFileBytes(null, extension);
       const load = mints ? mintPageLoad(page, target, undefined, view, readOnly) : undefined;
       return pageFileBytes(
         withPageKey(
@@ -1502,10 +1495,10 @@ export function createPagesHandler(
         load && scope ? (notify) => followCatalog(load.document, scope, caller, notify) : undefined,
       );
     }
-    if (request.method !== "GET")
+    const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
+    if (request.method !== "GET" && !(request.method === "HEAD" && html))
       return problem(405, `${request.method} has no meaning on a page file`);
     // A browser visit lands on the Page's Place. Only a registered Revit strip loads it directly.
-    const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
       return pagePlace(slug, url, fileTarget);
@@ -1769,11 +1762,7 @@ export const pagesRoute = (
       yield* router.add(files.method, files.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
-        const declared = requirePeMount(
-          route.method,
-          route.path,
-          peMountKind(route.method, route.path),
-        );
+        const declared = requirePeMount(route.method, route.path);
         yield* router.add(
           declared.method,
           declared.path,

@@ -30,9 +30,6 @@ const generatedByKey = new Map<string, GeneratedOperation>(
   hostOpCatalog.map((operation) => [operation.key, operation]),
 );
 
-export const REFUSAL_HEADER = "x-pe-refusal";
-export const refusalHeaders = (code: string) => ({ [REFUSAL_HEADER]: code });
-
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 

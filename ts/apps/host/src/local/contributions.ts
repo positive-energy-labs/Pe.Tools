@@ -13,7 +13,7 @@ import {
   type ToolContribution,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { inProcessToolHost, peaProductTools, processToolHost } from "@pe/mcps";
+import { inProcessToolHost, peaProductTools } from "@pe/mcps";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -138,18 +138,15 @@ function toolWrites(key: LocalToolKey, tool: unknown): boolean {
 }
 
 export interface LocalMcpToolsOptions {
-  /** Bound host base URL for out-of-process fallback (`processToolHost`). */
-  readonly hostBaseUrl?: string;
-  /** Optional in-process HTTP handler (`InProcDoor`) for zero-loopback MCP tool calls (P-009). */
-  readonly handle?: (
+  /** Public address used for links in tool results. */
+  readonly publicBaseUrl: () => string;
+  readonly handle: (
     identity: import("@pe/host-core").RequestIdentityValue,
   ) => (request: Request) => Promise<Response>;
 }
 
 /** Build desktop-only MCP `ToolContribution`s over explicit `PeaToolHost` (zero ALS, P-009). */
-export function makeLocalMcpTools(
-  options: LocalMcpToolsOptions = {},
-): ReadonlyArray<ToolContribution> {
+export function makeLocalMcpTools(options: LocalMcpToolsOptions): ReadonlyArray<ToolContribution> {
   return LOCAL_TOOL_KEYS.map((key) => {
     const tool = peaProductTools[key];
     return {
@@ -169,14 +166,12 @@ export function makeLocalMcpTools(
           });
           return yield* Effect.tryPromise({
             try: async (signal) => {
-              const bound = options.handle
-                ? inProcessToolHost({
-                    handle: options.handle(identity),
-                    caller,
-                    publicBaseUrl: options.hostBaseUrl ?? "http://127.0.0.1:0",
-                    signal,
-                  })
-                : { host: processToolHost(options.hostBaseUrl, signal), release: () => {} };
+              const bound = inProcessToolHost({
+                handle: options.handle(identity),
+                caller,
+                publicBaseUrl: options.publicBaseUrl(),
+                signal,
+              });
               try {
                 return await tool.execute(parsed as never, {
                   agent: { toolCallId: requestId },
@@ -309,13 +304,13 @@ export interface DesktopContributionsOptions {
   readonly routes?: ReadonlyArray<RouteContribution>;
   readonly tools?: ReadonlyArray<ToolContribution>;
   readonly steps?: ReadonlyArray<StepContribution>;
-  readonly localMcp?: LocalMcpToolsOptions;
+  readonly localMcp: LocalMcpToolsOptions;
   readonly revitCliConfig?: SdkCliLaunchConfig;
 }
 
 /** Convenience `HostContributions` Layer bundling desktop tools, `pe-revit` CLI step, and optional routes. */
 export function desktopContributionsLayer(
-  options: DesktopContributionsOptions = {},
+  options: DesktopContributionsOptions,
 ): Layer.Layer<HostContributions> {
   return Layer.succeed(HostContributions, {
     routes: options.routes ?? [],

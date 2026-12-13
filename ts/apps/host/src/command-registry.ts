@@ -102,33 +102,20 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "page.call": "Command",
   "page.act": "Command",
   "page.publish": "Command",
-  "work.apply": "Act",
-  "work.history": "Act",
-  "view.open": "Act",
-  "view.set": "Act",
-  "notices.presence": "Act",
-  "work.list": "Reading",
-  "work.get": "Reading",
-  "view.get": "Reading",
-  "reads.value": "Reading",
-  "actions.read": "Reading",
 };
 
 const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
   route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
 
-function peDoorKind(id: keyof typeof peRoutes): HostDoorKind {
+function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
   const route = peRoutes[id];
-  return (
-    routeKinds[id] ?? (route.format === "asset" ? "File" : readEffect(route) ? "Reading" : "Act")
-  );
-}
-
-function sealPeDoor(id: keyof typeof peRoutes, expected: HostDoorKind) {
-  const route = peRoutes[id];
-  if (!linkedCatalog().entries.has(`route:${id}`)) throw Error(`Unsealed host route: ${id}`);
+  const entry = linkedCatalog().entries.get(`route:${id}`);
+  if (!entry) throw Error(`Unsealed host route: ${id}`);
+  const linkedRead = entry.effect === "Read" || entry.effect === "TransactRead";
+  const kind =
+    routeKinds[id] ?? (route.format === "asset" ? "File" : linkedRead ? "Reading" : "Act");
+  expected ??= kind;
   const isRead = readEffect(route);
-  const kind = peDoorKind(id);
   if (kind !== "File" && ((kind === "Reading") !== isRead || (expected === "Reading") !== isRead)) {
     const article = expected === "Act" ? "an" : "a";
     throw Error(`Host route '${id}' declares ${route.catalog.effect} for ${article} ${expected}`);
@@ -187,12 +174,8 @@ function peMountId(method: string, path: string) {
   return match.id;
 }
 
-/** Mixed owner mounts choose the lifetime declared by each linked route. */
-export function peMountKind(method: string, path: string): HostDoorKind {
-  return peDoorKind(peMountId(method, path));
-}
-
-export function requirePeMount(method: string, path: string, expected: HostDoorKind) {
+/** A mixed-owner mount uses the linked catalog's lifetime when it doesn't name its own. */
+export function requirePeMount(method: string, path: string, expected?: HostDoorKind) {
   return sealPeDoor(peMountId(method, path), expected);
 }
 
@@ -222,8 +205,6 @@ export function requireHostMount(
   return { method, path, kind: local.kind, address: [method, path] as const };
 }
 
-export const graphRouteIds: readonly string[] = ["reads.value"];
-
 export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
@@ -232,11 +213,11 @@ type CommandDependencies = PodDependencies &
   Pick<HostOffers, "projectLifetime" | "nativeRead"> &
   InstancesActionDependencies & {
     families?: FamiliesReader["Service"];
-    homes?: HomesService["Service"];
-    pictures?: PictureCaptureStore["Service"];
-    workspace?: RouteWorkspace;
-    marks?: DocumentMarks;
-    homesServices?: Context.Context<HomesServices>;
+    homes: HomesService["Service"];
+    pictures: PictureCaptureStore["Service"];
+    workspace: RouteWorkspace;
+    marks: DocumentMarks;
+    homesServices: Context.Context<HomesServices>;
   };
 
 /** The offer as this host's own executors take it: `HeavyReadCache`, kept captures, roots, and files. */
@@ -265,19 +246,14 @@ function commandRegistry(
   offer: Offer,
   deps: CommandDependencies,
   local: GatewayLocal,
-  origin?: () => string,
+  origin: () => string,
 ): CommandRegistry {
   const implementations: Record<string, CommandExecutor> = {
     "work.start": workStartExecutor(deps.workspace, deps.config),
-    "page.publish": pagePublicationExecutor(
-      productPagesRoots,
-      origin ??
-        (() =>
-          process.env[hostProcessIdentity.hostBaseUrlVariable] ||
-          hostProcessIdentity.defaultHostBaseUrl),
-      pageLibrary,
-      { config: deps.config, homesServices: deps.homesServices },
-    ),
+    "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
+      config: deps.config,
+      homesServices: deps.homesServices,
+    }),
   };
   const run: NonNullable<HostOffers["runPods"]> = (effect, options) =>
     runPods(deps, effect, options);
@@ -361,19 +337,16 @@ function commandRegistry(
     };
   };
   const cancel = (requestId: string) => fleet.cancel(requestId);
-  const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
-    const definition = entry.definition;
+  const complete = (entry: CommandExecutor, key: string): CommandExecutor => {
     return {
       ...entry,
-      definition,
-      bind: entry.bind,
       run: (context, execution) => {
         const { target, input } = context.admission;
         const run =
-          key && readsOnly(key, input) && target.kind === "document" && !("fence" in target)
+          readsOnly(key, input) && target.kind === "document" && !("fence" in target)
             ? Effect.fail(refused("The document target lacks an exact key and fence", "missing"))
             : entry.run(context, execution);
-        return key ? run.pipe(Effect.provideService(CatalogCommand, key)) : run;
+        return run.pipe(Effect.provideService(CatalogCommand, key));
       },
       recover: entry.recover ?? recover,
       cancel: entry.cancel ?? cancel,
@@ -427,7 +400,7 @@ function commandRegistry(
     const declared = Object.hasOwn(implementations, key) ? implementations[key] : undefined;
     if (declared) return declared;
     if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
-    const executor = gatewayExecutor(key, fleet, local, deps.pictures!, {
+    const executor = gatewayExecutor(key, fleet, local, deps.pictures, {
       config: deps.config,
       homeRead: deps.homeRead,
       homesServices: deps.homesServices,
@@ -540,8 +513,8 @@ function toCoreCommand(
   meta: Pick<ActionAdmission, "id" | "key" | "target">,
   options: {
     readonly journal: ActionJournal["Service"];
-    readonly workspace?: RouteWorkspace;
-    readonly homesServices?: Context.Context<HomesServices>;
+    readonly workspace: RouteWorkspace;
+    readonly homesServices: Context.Context<HomesServices>;
   },
 ): CoreCommand<Record<string, unknown>, BoundExecutorPlan> {
   return {
@@ -562,15 +535,14 @@ function toCoreCommand(
         const consumed: CommandContext["consumed"] = [];
         const retire: CommandRetirementPlan[] = [];
         const workspace = options.workspace;
-        const door = () => workspace ?? Promise.reject(refused("Work storage is unavailable"));
         // Every Work write the command makes is authored by its own admitted `Writer` (P-088).
         const workPort: CommandContext["work"] = {
-          read: async (workKey, route) => (await door()).read(workKey, route),
-          view: async (workKey, route) => (await door()).view(workKey, route),
+          read: async (workKey, route) => workspace.read(workKey, route),
+          view: async (workKey, route) => workspace.view(workKey, route),
           publish: async (workKey, route, patches, expectedRevision) =>
-            (await door()).publish(workKey, route, by, patches, expectedRevision, meta.id),
-          write: async (workKey, route, write) => (await door()).write(workKey, route, by, write),
-          start: async (workKey, seed) => (await door()).start(workKey, seed, by, meta.id),
+            workspace.publish(workKey, route, by, patches, expectedRevision, meta.id),
+          write: async (workKey, route, write) => workspace.write(workKey, route, by, write),
+          start: async (workKey, seed) => workspace.start(workKey, seed, by, meta.id),
         };
         const context: CommandContext = {
           admission,
@@ -724,12 +696,7 @@ function toCoreCommand(
             Effect.provideService(RequestIdentity, boundPlan.by),
             Effect.mapError(toRefused),
           );
-        const result = yield* options.homesServices
-          ? Effect.provideContext(
-              baseRun as Effect.Effect<unknown, Refused, HomesServices>,
-              options.homesServices,
-            )
-          : baseRun;
+        const result = yield* Effect.provideContext(baseRun, options.homesServices);
 
         // What the run confirmed it wrote, cell by cell: each staged `edit` rung it consumed. The
         // journal retires these in its settle transaction, atomically with the receipt, and only
@@ -775,7 +742,7 @@ export function bindCommandRuntime(
   offer: Offer,
   deps: CommandDependencies,
   local: GatewayLocal,
-  origin?: () => string,
+  origin: () => string,
 ): CommandRuntime {
   const resolve = commandRegistry(withJournaledDispatch(fleet), offer, deps, local, origin);
   const reconcile = (sessionId?: string) =>
@@ -787,37 +754,20 @@ export function bindCommandRuntime(
         ),
       );
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
-    if (admission.key === "machine.bootstrap") {
+    const journalOptions = { id: admission.id, target: admission.target, ...options };
+    if (admission.key === "machine.bootstrap")
       return journal.execute(
         bootstrapExecutor(deps.config) as unknown as CoreCommand<unknown, unknown>,
         admission.input,
         by,
-        {
-          id: admission.id,
-          target: admission.target,
-          wait: options?.wait,
-          resent: options?.resent,
-          sentAt: options?.sentAt,
-        },
+        journalOptions,
       );
-    }
-    const executor = resolve(admission.key);
-    const coreCommand = toCoreCommand(
-      executor,
-      { id: admission.id, key: admission.key, target: admission.target },
-      {
-        journal,
-        workspace: deps.workspace,
-        homesServices: deps.homesServices,
-      },
-    );
-    return journal.execute(coreCommand, admission.input, by, {
-      id: admission.id,
-      target: admission.target,
-      wait: options?.wait,
-      resent: options?.resent,
-      sentAt: options?.sentAt,
+    const command = toCoreCommand(resolve(admission.key), admission, {
+      journal,
+      workspace: deps.workspace,
+      homesServices: deps.homesServices,
     });
+    return journal.execute(command, admission.input, by, journalOptions);
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

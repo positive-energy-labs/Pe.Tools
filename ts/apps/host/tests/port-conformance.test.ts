@@ -1040,6 +1040,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         let observedRequestId: string | undefined;
         let observedCallerKind: string | undefined;
         const tools = makeLocalMcpTools({
+          publicBaseUrl: () => "http://pe.invalid",
           handle: (identity) => async () => {
             observedRequestId = identity.requestId;
             observedCallerKind = identity.caller.kind;
