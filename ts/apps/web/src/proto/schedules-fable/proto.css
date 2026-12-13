@@ -1,0 +1,317 @@
+/* Schedules prototype: only what utilities and @pe/ui cannot say. Tokens only; every hue keeps
+   ground's meaning (pea = Pea, alarm = Revit disagrees, bold = unsaved). Chromium only. */
+
+/* The round's own stage: the whole window, under the top layer (see mount.tsx). */
+.sf-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-gutter);
+  background-color: var(--recess);
+}
+
+/* ---------------------------------------------------------------- rails and the fact bar */
+
+.sf-rail {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-gutter);
+  min-inline-size: 0;
+  block-size: var(--rail-h);
+  padding-inline: var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* Two rows whatever it says, so moving the cursor never moves the sheet (L3, I4). */
+.sf-facts {
+  display: grid;
+  flex: none;
+  grid-template-rows: var(--spacing-row) var(--spacing-row);
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: var(--spacing-gutter);
+  border-block-end: 1px solid var(--line);
+  background-color: var(--artifact);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* An edit that writes past its own row: the one fact worth weight before the keystroke. */
+.sf-reach[data-typed] {
+  font-weight: var(--font-weight-strong);
+}
+
+/* ---------------------------------------------------------------- the sheet */
+
+.sf-sheet .pe-grid {
+  border: 0;
+  border-radius: 0;
+}
+
+/* A column head: its name, then where its values live. The whole head sorts. */
+.sf-head {
+  display: grid;
+  inline-size: 100%;
+  min-inline-size: 0;
+  text-align: start;
+  cursor: pointer;
+}
+.pe-grid-headcell:has(.sf-head[data-hidden]) {
+  border-block-end: 1px dashed var(--line-2);
+  color: var(--ink-mute);
+}
+.pe-grid-cell[data-grid-kind="number"] ~ * .sf-head,
+.sf-head {
+  line-height: 14px;
+}
+
+/* The rows the active cell's edit also writes: a tick on the row head, in ink. */
+.pe-grid-row[data-sf-reach] > [data-grid-pinned]::after {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  background-color: var(--ink);
+}
+.pe-grid-row[data-sf-reach] {
+  background-color: var(--indirect);
+}
+/* An element inside an opened group sits one step in. */
+.pe-grid-row[data-sf-member] > [data-grid-pinned] {
+  padding-inline-start: 22px;
+  color: var(--ink-2);
+}
+
+.sf-fold {
+  flex: none;
+  min-block-size: 18px;
+  padding-inline: 3px;
+}
+.sf-fold > i {
+  display: inline-block;
+  font-style: normal;
+  transition: rotate var(--motion-control) var(--ease-settle);
+}
+.sf-fold[aria-expanded="true"] > i {
+  rotate: 90deg;
+}
+
+/* ---------------------------------------------------------------- the loom */
+
+.pe-grid-row[data-sf-section] {
+  background-color: var(--recess);
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+}
+.pe-grid-row[data-sf-section] > .pe-grid-cell {
+  border-inline-end-color: transparent;
+  overflow: visible;
+  cursor: default;
+}
+.sf-weave {
+  position: absolute;
+  inset-inline-start: 4px;
+  min-block-size: 18px;
+  padding-inline: 4px;
+  border: 1px solid var(--line-2);
+  color: var(--ink-mute);
+  font-weight: var(--font-weight-regular);
+  white-space: nowrap;
+}
+.sf-weave[data-on] {
+  color: var(--ink);
+  background-color: var(--page);
+}
+.sf-weave[data-pending] {
+  font-weight: var(--font-weight-strong);
+  border-style: dashed;
+}
+/* A cell outside the section's bands: void, hatched in the void dash. Pending bands hatch denser. */
+.sf-void {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 7px);
+}
+.sf-void[data-pending] {
+  background-image: repeating-linear-gradient(135deg, var(--line-2) 0 1px, transparent 1px 4px);
+}
+
+.sf-minimap {
+  position: relative;
+  flex: none;
+  inline-size: 84px;
+  border-inline-start: 1px solid var(--line);
+  background-color: var(--recess);
+  cursor: crosshair;
+  overflow: hidden;
+}
+.sf-minimap > i {
+  position: absolute;
+}
+.sf-minimap-section {
+  inset-inline: 0;
+  border-block-start: 1px solid var(--line-2);
+}
+.sf-minimap-section::after {
+  content: attr(data-name);
+  position: absolute;
+  inset-inline-end: 2px;
+  font: 9px / 11px var(--font-mono);
+  color: var(--ink-mute);
+}
+.sf-minimap-mark {
+  min-block-size: 2px;
+  background-color: currentColor;
+}
+.sf-minimap-mark[data-tone="ink"] {
+  color: var(--ink);
+}
+.sf-minimap-view {
+  border: 1px solid var(--ink);
+  background-color: var(--hover);
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- spec blocks and the ribbon */
+
+.sf-block {
+  min-inline-size: 0;
+  flex: 1;
+  padding: 2px 4px;
+}
+.sf-block[data-include] {
+  border-inline-start: 2px solid var(--ink-2);
+  background-color: var(--indirect);
+}
+.sf-brought {
+  display: grid;
+  padding: 2px 0 4px 26px;
+  color: var(--ink-2);
+}
+.sf-json .cm-editor {
+  block-size: 100%;
+}
+
+.sf-ribbon {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-block-end: 4px;
+}
+.sf-ribbon-band {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  padding: 2px 4px;
+  border-block-start: 2px solid var(--ink-2);
+  background-color: var(--indirect);
+}
+.sf-ribbon-band[data-inline] {
+  border-block-start-style: dashed;
+  border-block-start-color: var(--line-2);
+  background-color: transparent;
+}
+.sf-ribbon-col {
+  max-inline-size: 110px;
+  padding-inline: 5px;
+  border-inline-end: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sf-ribbon-col[data-hidden] {
+  color: var(--ink-mute);
+  text-decoration: line-through;
+}
+
+/* ---------------------------------------------------------------- the PDF page */
+
+/* The page is a picture of paper: it keeps the artifact plane's ink in both schemes. */
+.sf-pdf {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.sf-pdf > svg {
+  inline-size: 100%;
+  max-block-size: 100%;
+  box-shadow: var(--shadow-well);
+  font-family: var(--font-sans);
+}
+.sf-pdf-paper {
+  fill: var(--artifact);
+}
+.sf-pdf-rule {
+  stroke: var(--line-2);
+  stroke-width: 0.5;
+}
+.sf-pdf text {
+  fill: var(--ink);
+}
+/* A reviewer's pen: handwriting, not print. It is content of the page, so it takes a viz ink. */
+.sf-pdf text[data-markup] {
+  fill: var(--viz-1);
+  font-style: italic;
+}
+.sf-pdf-box {
+  fill: color-mix(in srgb, var(--pea) 14%, transparent);
+  stroke: var(--pea);
+  stroke-width: 0.6;
+}
+.sf-pdf g[data-box] {
+  cursor: pointer;
+}
+.sf-pdf g[data-box="accepted"] .sf-pdf-box {
+  fill: transparent;
+}
+.sf-pdf g[data-active] .sf-pdf-box {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+
+/* ---------------------------------------------------------------- the variant switcher */
+
+/* Deliberately foreign to the page (protoui): an inverted capsule no house control looks like. */
+.sf-pill {
+  position: fixed;
+  inset-block-end: 10px;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background-color: var(--ink);
+  color: var(--page);
+  font: 600 12px / 20px var(--font-mono);
+  box-shadow: 0 6px 18px -6px var(--cast-far);
+  white-space: nowrap;
+}
+.sf-pill > span {
+  min-inline-size: 22ch;
+  text-align: center;
+}
+.sf-pill > button {
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sf-pill > button:hover {
+  background-color: color-mix(in srgb, var(--page) 22%, transparent);
+}
+
+/* A grouped list's heads past the first drift down by the scroll offset here: the head is sticky
+   inside a block the list places with a transform, and sticky offsets ignore transforms. The list
+   is shared product code this round does not touch, so its heads simply scroll with their rows. */
+.sf-root .pe-rows .pe-head {
+  position: relative;
+  inset-block-start: auto;
+}

@@ -1,0 +1,24 @@
+{
+  "Items": [
+    {
+      "ParameterName": "PE_M_HP_HeatingCapacity47",
+      "ColumnHeaderOverride": "Heating Capacity\r\n@ 47 °F (MBH)",
+      "HeaderGroup": "Heat Pump Efficiency"
+    },
+    {
+      "ParameterName": "PE_M_HP_COP47",
+      "ColumnHeaderOverride": "COP @ 47 °F",
+      "HeaderGroup": "Heat Pump Efficiency"
+    },
+    {
+      "ParameterName": "PE_M_HP_CoolingCapacity95",
+      "ColumnHeaderOverride": "Cooling Capacity\r\n@ 95 °F (MBH)",
+      "HeaderGroup": "Heat Pump Efficiency"
+    },
+    {
+      "ParameterName": "PE_M_HP_EER95",
+      "ColumnHeaderOverride": "EER @ 95 °F",
+      "HeaderGroup": "Heat Pump Efficiency"
+    }
+  ]
+}
