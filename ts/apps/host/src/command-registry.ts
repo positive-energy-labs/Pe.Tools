@@ -2,6 +2,7 @@ import type { FamiliesReader } from "@pe/families-host";
 import { familyExecutors } from "@pe/families-host/node";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
+  canonicalRouteInput,
   catalogWorkSpecs,
   FEED_PATH,
   workKey as workKeyOf,
@@ -26,6 +27,7 @@ import {
   type Command as CoreCommand,
   type CommandRetirementPlan,
   type HeldActionKind,
+  type ProbeConsumed,
   type StepRunner,
   type Writer,
 } from "@pe/host-core";
@@ -51,7 +53,8 @@ import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { Context, Effect, Layer, Scope, Stream } from "effect";
 import type { HttpRouter } from "effect/http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
 import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
@@ -63,6 +66,7 @@ import {
   commandLeafRefusal,
   fleetCurrentDocument,
   fleetLifetime,
+  fleetResolveSession,
   readFleet,
 } from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
@@ -71,6 +75,9 @@ import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { nativeInputSchema } from "./native-input.ts";
+import { readMachineSession } from "./machine.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
+import { captureDirectory, listPackages, productPodsRoots } from "./pod-index.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
@@ -91,7 +98,7 @@ import { settingsFileExecutors } from "./settings-file-work.ts";
 import { findingsExecutors } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
-import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
+import { probeDocumentMark, workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
 
@@ -579,7 +586,7 @@ function toCoreCommand(
               kind: "work",
               probe: {
                 handle,
-                paths: [...(selected.cells ?? [])],
+                paths: [...(selected.cells ?? []), ...(selected.facts ?? [])],
                 ...(selected.edits ? { edits: [...selected.edits] } : {}),
               },
               expected: parsed,
@@ -735,6 +742,129 @@ export interface CommandRuntime {
   readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;
 }
 
+/** Read external authorities at dispatch. Never enqueue another native op from the session worker. */
+function desktopProbe(
+  fleet: RevitFleet["Service"],
+  deps: CommandDependencies,
+  target: ActionAdmission["target"],
+): ProbeConsumed {
+  return (fact) =>
+    Effect.gen(function* () {
+      if (fact.kind === "incarnation") {
+        const { target, process } = fact.probe;
+        if (target.kind === "session" || target.kind === "document") {
+          const selected = yield* fleetResolveSession(
+            fleet,
+            target.kind === "session"
+              ? { session: target.session }
+              : {
+                  documentKey: target.key,
+                  documentFence: "fence" in target ? target.fence : undefined,
+                  bridgeSessionId: target.session,
+                },
+          ).pipe(Effect.mapError(toRefused));
+          return (
+            selected.processId === process.pid &&
+            selected.processStartUtcUnixMs === Date.parse(process.processStartUtc)
+          );
+        }
+      }
+      const pointer =
+        (fact.kind === "catalog" || fact.kind === "member") && target.kind === "document"
+          ? (yield* fleet.roster).documents.find((doc) => doc.act.key === target.key)?.projectHome
+          : undefined;
+      return yield* Effect.tryPromise({
+        try: async (signal) => {
+          switch (fact.kind) {
+            case "document-mark":
+              return probeDocumentMark(deps.marks, fact.probe);
+            case "incarnation": {
+              const { target, process } = fact.probe;
+              if (
+                target.kind === "sdk-session" &&
+                "pid" in target.selection &&
+                target.selection.pid !== process.pid
+              )
+                return false;
+              await readMachineSession(process, signal);
+              return true;
+            }
+            case "census": {
+              const { session, process } = fact.probe;
+              if (!process) return false;
+              const { attachment, documents } = await readMachineSession(process, signal);
+              if ((attachment?.session ?? `${process.pid}:${process.processStartUtc}`) !== session)
+                return false;
+              if (
+                attachment &&
+                (attachment.documents?.length !== documents.length ||
+                  documents.some(
+                    (doc) => !attachment.documents?.some((other) => other.openId === doc.openId),
+                  ))
+              )
+                return false;
+              return (
+                canonicalRouteInput(documentCensus(attachment?.documents ?? documents)) ===
+                canonicalRouteInput(fact.expected)
+              );
+            }
+            case "file": {
+              const hash = createHash("sha256");
+              try {
+                for await (const chunk of createReadStream(fact.probe.path, { signal }))
+                  hash.update(chunk);
+              } catch (error) {
+                return (
+                  fact.expected === null &&
+                  error instanceof Error &&
+                  "code" in error &&
+                  error.code === "ENOENT"
+                );
+              }
+              return hash.digest("hex") === fact.expected;
+            }
+            case "directory": {
+              const { members, diagnostics } = await captureDirectory(fact.probe.path, signal);
+              return (
+                canonicalRouteInput({
+                  members: members.map(({ path, sha256 }) => ({ path, sha256 })),
+                  diagnostics,
+                }) === canonicalRouteInput(fact.expected)
+              );
+            }
+            case "member":
+            case "catalog": {
+              const listing = await listPackages({
+                podsRoots: deps.podsRoot ?? productPodsRoots(pointer),
+              });
+              if (listing.unknownHomes?.length || listing.unreadable.length) return false;
+              if (fact.kind === "member") {
+                const [pod, duplicate] = listing.packages.filter((p) => p.id === fact.probe.pod);
+                if (!pod || duplicate) return false;
+                const current = await captureDirectory(pod.directory, signal);
+                if (current.diagnostics.some((d) => d.severity === "error")) return false;
+                return (
+                  (current.members.find((m) => m.path === fact.probe.path)?.sha256 ?? null) ===
+                  fact.expected
+                );
+              }
+              const catalog = listing.packages.map(({ id, members }) => ({
+                id,
+                members: members.map(({ path, sha256 }) => ({ path, sha256 })),
+              }));
+              return canonicalRouteInput(catalog) === canonicalRouteInput(fact.expected);
+            }
+            // Only bootstrapExecutor owns SDK installation and idle facts.
+            case "sdk-installation":
+            case "sdk-idle":
+              return false;
+          }
+        },
+        catch: toRefused,
+      });
+    });
+}
+
 /** The HTTP host and embedded runtimes acquire the same command registry over `@pe/host-core`. */
 export function bindCommandRuntime(
   journal: ActionJournal["Service"],
@@ -767,7 +897,12 @@ export function bindCommandRuntime(
       workspace: deps.workspace,
       homesServices: deps.homesServices,
     });
-    return journal.execute(command, admission.input, by, journalOptions);
+    return journal.execute(
+      { ...command, probeConsumed: desktopProbe(fleet, deps, admission.target) },
+      admission.input,
+      by,
+      journalOptions,
+    );
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

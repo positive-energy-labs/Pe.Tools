@@ -29,6 +29,7 @@ import type {
   ActionReceipt,
   Caller,
   Claim,
+  CommandRefusal,
   Consumed,
   DocumentActTarget,
   ExecutionTarget,
@@ -72,12 +73,13 @@ import {
   type CommandRetirementPlan,
   type CommandRunResult,
   type Dispatched,
+  type ProbeConsumed,
   type StepRecovery,
   type StepRunner,
 } from "../services.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { sha256Hex } from "../sha256.ts";
-import { canonicalJson, sameJson, workAddress } from "./json.ts";
+import { canonicalJson, sameJson, valueAt, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
   authorOf,
@@ -166,6 +168,7 @@ interface Draft {
   readonly effects: Footprint;
   readonly consumes: ReadonlyArray<Consumed>;
   readonly claims: ReadonlyArray<Claim>;
+  refusal?: CommandRefusal;
   readonly prepared: { readonly state: "unprepared" };
   readonly recovery: [];
   steps: Step[];
@@ -544,9 +547,8 @@ function record(
 }
 
 /**
- * The claims a row holds. Only a running action holds a claim, except a plan's `receipt`: a
- * single-use token every row that may have dispatched keeps for good (a provably unsent refusal
- * gives it back). Same rule as the desktop journal's `claimsOf`.
+ * An uncertain write still owns its targets across restarts. A receipt is single-use even
+ * after reconciliation, unless the command was provably refused before any dispatch stamp.
  */
 function heldClaims(draft: Draft): ReadonlyArray<Claim> {
   const spent = !(
@@ -555,7 +557,7 @@ function heldClaims(draft: Draft): ReadonlyArray<Claim> {
     !draft.steps.some((step) => step.dispatchedAt)
   );
   return draft.claims.filter((claim) =>
-    claim.kind === "receipt" ? spent : draft.state === "running",
+    claim.kind === "receipt" ? spent : draft.state === "running" || draft.state === "unknown",
   );
 }
 
@@ -575,6 +577,7 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
       const consumed = claim.kind === "receipt" && holder.state !== "running";
       return new Refused({
         problem: consumed ? "action.receipt-consumed" : "action.claimed",
+        evidence: { kind: "claimed", claim, by: holder.id },
         message: consumed
           ? `An earlier action (${holder.id}) already used this plan. Generate a fresh plan before trying again.`
           : `Action ${holder.id} holds this ${claim.kind} claim. Try again when that action finishes.`,
@@ -836,6 +839,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
       sha: Sha256 | null,
       at: number,
       via: "live" | "recovery",
+      refusal?: Refused,
     ) {
       const row = load(tx, id);
       const step = row?.draft.steps.find((s) => s.id === stepId);
@@ -896,6 +900,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 : { ...unproven, error: outcome.message };
       // A recovery read that still cannot say leaves the step open for the next read.
       if (via === "recovery" && next.state === "unknown") return false;
+      if (refusal?.evidence) row.draft.refusal = refusal.evidence;
       Object.assign(step, next);
       if (next.state !== "succeeded") blockPending(row.draft, blocked.failed);
       if (via === "recovery") blockPending(row.draft, blocked.restart);
@@ -979,8 +984,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
         };
       });
 
-    /** One stamped step, ready for the wire. */
+    /** A guarded step commits its stamp only when the runner is ready to send it. */
     interface Begun {
+      readonly beforeDispatch?: Effect.Effect<Refused | null>;
       readonly step: Step;
       readonly intentSha: Sha256;
       readonly act: DocumentActTarget | null;
@@ -1003,6 +1009,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                   ),
                 )
             : fleet.dispatch({
+                beforeDispatch: begun.beforeDispatch,
                 requestId: step.id,
                 intentSha: begun.intentSha,
                 sessionId: route.session,
@@ -1014,7 +1021,24 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const fiber = yield* Effect.forkChild(
           Effect.sync(() => {
             startedDispatch.add(step.id);
-          }).pipe(Effect.andThen(dispatch)),
+          }).pipe(
+            Effect.andThen(
+              "runner" in route && begun.beforeDispatch
+                ? begun.beforeDispatch.pipe(
+                    Effect.flatMap((refusal) =>
+                      refusal
+                        ? Effect.succeed<Dispatched>({
+                            refusal,
+                            outcome: { kind: "refused", message: refusal.message },
+                            ranOn: null,
+                            evidence: null,
+                          })
+                        : dispatch,
+                    ),
+                  )
+                : dispatch,
+            ),
+          ),
         );
         // Let the send register before re-reading the flag: a cancel that committed between the
         // stamp and the send is re-signalled here, so it can never fall into the gap.
@@ -1116,7 +1140,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         const at = yield* Clock.currentTimeMillis;
         const step = yield* db
           .tx("journal.step-settle", (tx) => {
-            settle(tx, id, stepId, answer.outcome, sha, at, via);
+            settle(tx, id, stepId, answer.outcome, sha, at, via, answer.refusal);
             return load(tx, id)?.draft.steps.find((s) => s.id === stepId);
           })
           .pipe(Effect.mapError(storage));
@@ -1124,14 +1148,106 @@ export const makeJournal = (options: JournalOptions = {}) =>
         return told(answer, step);
       });
 
-    /**
-     * One `execute` step. In one transaction: run admission, the cancel flag and the route are
-     * read, and the attempt row is written, stamped (ADR 0050: the stamp commits before the wire
-     * send) or, when it cannot be sent, recorded as blocked. A blocked step stays on the receipt,
-     * so a run that swallows the refusal still cannot conclude `succeeded` or retire its cells.
-     */
+    /** External I/O precedes the transaction. Work, receipts and live mark predicates are
+     * checked in the very transaction that commits the dispatch stamp (ADR 0050). */
+    const verifyConsumes = (
+      id: string,
+      stepId: string,
+      facts: readonly Consumed[],
+      probe: ProbeConsumed | undefined,
+    ) =>
+      Effect.gen(function* () {
+        const checks: Array<(tx: CoreDb) => boolean> = [];
+        for (const fact of facts) {
+          switch (fact.kind) {
+            case "work": {
+              const { handle, paths, edits } = fact.probe;
+              checks.push((tx) => {
+                const live = readWork(tx, handle.key, workRoutes);
+                const selected = [...paths, ...(edits ?? [])];
+                if (live.doc === null) return false;
+                if (!selected.length) return live.revision === handle.revision;
+                return selected.every((path) => {
+                  const actual = valueAt(live.doc, path);
+                  const expected = valueAt(fact.expected, path);
+                  return actual === undefined || expected === undefined
+                    ? actual === expected
+                    : sameJson(actual, expected);
+                });
+              });
+              break;
+            }
+            case "receipt":
+              checks.push((tx) => {
+                const prior = load(tx, fact.probe.id)?.draft;
+                return prior?.state === "succeeded" && prior.key === fact.probe.key;
+              });
+              break;
+            case "capture": {
+              const { digest, size } = fact.probe.blob;
+              const bytes = yield* blobs
+                .get(digest as Sha256)
+                .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+              const valid =
+                Option.isSome(bytes) && bytes.value.length === size && digest === fact.expected;
+              checks.push(() => valid);
+              break;
+            }
+            default: {
+              // Missing or unavailable authority cannot verify a write.
+              const valid = probe
+                ? yield* Effect.suspend(() => probe(fact)).pipe(Effect.orElseSucceed(() => false))
+                : false;
+              checks.push(typeof valid === "function" ? valid : () => valid);
+            }
+          }
+        }
+        const at = yield* Clock.currentTimeMillis;
+        return yield* db.tx("journal.dispatch", (tx) => {
+          const row = load(tx, id);
+          const step = row?.draft.steps.find((s) => s.id === stepId);
+          if (
+            !row ||
+            row.draft.state !== "running" ||
+            !executing.has(id) ||
+            row.draft.cancellationRequested ||
+            step?.state !== "running" ||
+            step.dispatchedAt
+          )
+            return new Refused({
+              problem: "action.cancelled",
+              message: "The step is no longer pending.",
+              status: CANCELLED,
+            });
+          const stopped = book.refusal(row.draft.caller, "continue");
+          if (stopped) return stopped;
+          // A run cannot swallow a stale refusal and send another step after the input reverts.
+          if (row.draft.refusal?.kind === "stale")
+            return new Refused({
+              problem: "precondition.stale",
+              message: "A previous step found stale inputs. Plan the action again.",
+              status: 409,
+              evidence: row.draft.refusal,
+            });
+          const stale = facts.filter((_, i) => !checks[i]!(tx));
+          if (stale.length)
+            return new Refused({
+              problem: "precondition.stale",
+              message: "The action's inputs changed. Read them again before applying.",
+              status: 409,
+              evidence: { kind: "stale", consumed: stale },
+            });
+          step.dispatchedAt = iso(at);
+          save(tx, row, at, undefined, onFact);
+          return null;
+        });
+      }).pipe(Effect.catch((error) => Effect.succeed(storage(error))));
+
+    /** A guarded attempt stays pending through the Fleet FIFO. A blocked step remains on
+     * the receipt even if the caller swallows the refusal. */
     const runStep = (
       id: string,
+      probe: ProbeConsumed | undefined,
       spec: {
         readonly key: string;
         readonly input: unknown;
@@ -1174,6 +1290,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                   })
                 : null);
             const refusal = stopped ?? (route instanceof Refused ? route : null);
+            const guarded = row.draft.consumes.length > 0;
             const step: Step = {
               id: stepId,
               key: spec.key,
@@ -1188,7 +1305,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                     status: stopped ? CANCELLED : refusal.status,
                     notDispatched: true,
                   }
-                : { state: "running", dispatchedAt: iso(at) }),
+                : { state: "running", ...(!guarded && { dispatchedAt: iso(at) }) }),
             };
             tx.insert(opAttempt)
               .values({
@@ -1200,7 +1317,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 incarnation: db.incarnation,
                 openFence: spec.act ? JSON.stringify(spec.act.fence) : null,
                 state: attemptState(step),
-                dispatchedMs: refusal ? null : at,
+                dispatchedMs: refusal || guarded ? null : at,
                 evidenceSha: null,
               })
               .returning({ id: opAttempt.id })
@@ -1215,13 +1332,30 @@ export const makeJournal = (options: JournalOptions = {}) =>
                 : sha256Hex(canonicalJson({ intentSha: row.intentSha, via: commandVia }));
             return route instanceof Refused
               ? route
-              : { step: { ...step }, intentSha: stepIntentSha, act: spec.act, commandVia, route };
+              : {
+                  step: { ...step },
+                  intentSha: stepIntentSha,
+                  act: spec.act,
+                  commandVia,
+                  route,
+                  beforeDispatch: guarded
+                    ? verifyConsumes(id, stepId, row.draft.consumes, probe)
+                    : undefined,
+                };
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);
         if (begun instanceof Refused) return yield* begun;
         const answer = yield* send(id, begun).pipe(Effect.mapError(storage));
-        return yield* settleStep(id, begun.step.id, answer, yield* proven(answer.evidence), "live");
+        const result = yield* settleStep(
+          id,
+          begun.step.id,
+          answer,
+          yield* proven(answer.evidence),
+          "live",
+        );
+        if (answer.refusal) return yield* answer.refusal;
+        return result;
       });
 
     const unavailable = (kind: string) =>
@@ -1231,9 +1365,9 @@ export const makeJournal = (options: JournalOptions = {}) =>
         status: 422,
       });
 
-    const stepRunner = (id: string): StepRunner => ({
+    const stepRunner = (id: string, probe?: ProbeConsumed): StepRunner => ({
       native: (step) =>
-        runStep(id, {
+        runStep(id, probe, {
           key: step.key,
           input: step.body,
           requestId: step.requestId,
@@ -1249,7 +1383,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
         }),
       contributed: (step) => {
         const runner = runners.get(step.kind);
-        return runStep(id, {
+        return runStep(id, probe, {
           key: step.key,
           input: step.input,
           requestId: step.requestId,
@@ -1566,7 +1700,7 @@ export const makeJournal = (options: JournalOptions = {}) =>
               id,
               execution(
                 id,
-                Effect.suspend(() => run(bound.prepared, stepRunner(id))),
+                Effect.suspend(() => run(bound.prepared, stepRunner(id, cmd.probeConsumed))),
                 recover ? Effect.suspend(() => recover(bound.prepared, stepRecovery(id))) : null,
                 plan,
               ),

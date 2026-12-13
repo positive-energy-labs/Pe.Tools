@@ -330,6 +330,84 @@ describe("ActionJournal.execute on in-process hosts", () => {
   );
 
   effectTest(
+    "parameter claims exclude exactly one document, owner and parameter while queued",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootHost("targets");
+        const journal = Context.get(host.ctx, ActionJournal);
+        const { command } = makeCommand("parameters.apply");
+        const target: Claim = {
+          kind: "parameter-target",
+          documentKey: DOC,
+          ownerUniqueId: "fan-1",
+          parameterKey: "flow",
+        };
+        const queue = (id: string, claim: Claim) =>
+          execute(host, command, { rids: [id], claims: [claim] }, { id, wait: false });
+        const first = yield* host.controls.revit.holdOp("active");
+        yield* queue("active", { ...target, parameterKey: "pressure" });
+        yield* Deferred.await(first.started);
+        yield* queue("queued", target);
+        expect(host.controls.revit.executionCount(SESSION, "queued")).toBe(0);
+        expect(yield* Effect.flip(queue("conflict", target))).toMatchObject({
+          problem: "action.claimed",
+          status: 409,
+          evidence: { kind: "claimed", by: "queued", claim: target },
+        });
+        yield* queue("neighbor", { ...target, ownerUniqueId: "fan-2" });
+        yield* queue("another-model", { ...target, documentKey: "doc:b" });
+        yield* first.release();
+        for (const id of ["active", "queued", "neighbor", "another-model"])
+          expect((yield* journal.wait(id)).state).toBe("succeeded");
+        expect(host.sent).not.toContain("conflict");
+      }),
+  );
+
+  effectTest(
+    "uncertain writes keep exclusive claims through restart until opState settles them",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* bootHost("uncertain");
+        const { command } = makeCommand("parameters.apply");
+        const claims: Claim[] = [
+          { kind: "session-slot", selector: { session: SESSION } },
+          {
+            kind: "parameter-target",
+            documentKey: DOC,
+            ownerUniqueId: "fan-1",
+            parameterKey: "flow",
+          },
+          { kind: "receipt", id: "single-use" },
+        ];
+        first.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
+        const lost = yield* execute(first, command, { rids: ["lost"], claims }, { id: "holder" });
+        expect(lost.state).toBe("unknown");
+        const retry = (host: Host, claim: Claim) =>
+          execute(host, command, { rids: [claim.kind], claims: [claim] }, { id: claim.kind });
+        yield* first.controls.revit.setRoster({ sessions: [], complete: true });
+        const booted = yield* restart(first);
+        const journal = Context.get(booted.ctx, ActionJournal);
+        yield* journal.reconcile();
+        expect(yield* attempts(booted, "holder")).toMatchObject([{ state: "open" }]);
+        for (const claim of claims.slice(0, 2))
+          expect(yield* Effect.flip(retry(booted, claim))).toMatchObject({
+            problem: "action.claimed",
+            status: 409,
+            evidence: { kind: "claimed", by: "holder", claim },
+          });
+        yield* booted.controls.revit.addSession(session(SESSION));
+        yield* journal.reconcile();
+        expect((yield* journal.wait("holder")).state).toBe("succeeded");
+        for (const claim of claims.slice(0, 2))
+          expect((yield* retry(booted, claim)).state).toBe("succeeded");
+        expect(yield* Effect.flip(retry(booted, claims[2]!))).toMatchObject({
+          problem: "action.receipt-consumed",
+        });
+        expect(booted.controls.revit.executionCount(SESSION, "lost")).toBe(1);
+      }),
+  );
+
+  effectTest(
     "4. A receipt claim burns once dispatched: refused after success or a dispatched failure, freed by an unsent refusal",
     () =>
       Effect.gen(function* () {

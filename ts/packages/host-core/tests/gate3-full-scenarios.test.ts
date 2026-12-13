@@ -877,6 +877,103 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
       }),
   );
 
+  effectTest("a document change while queued refuses the write before stamp or transport", () =>
+    Effect.gen(function* () {
+      const { a } = yield* bootTwoHosts({ name: "dispatch" }, { name: "independent" });
+      yield* openDocument(a, 3101);
+      const by = yield* mintWriter(a, yield* identifyOn(a, OWNER));
+      const fleet = Context.get(a.ctx, RevitFleet);
+      const mark = fleet.roster.pipe(Effect.map((r) => r.documents[0]!.changeRevision));
+      const target = { key: DOC, fence: FENCE };
+      const held = yield* a.controls.revit.holdOp("ahead");
+      const blocker = yield* Effect.forkChild(
+        fleet.dispatch({
+          sessionId: SESSION,
+          requestId: "ahead",
+          intentSha: sha256Hex("ahead"),
+          key: "ahead",
+          target,
+          body: {},
+          via: null,
+        }),
+      );
+      yield* Deferred.await(held.started);
+      const command: Command<string, string> = {
+        key: "parameters.apply",
+        bind: (rid) =>
+          Effect.gen(function* () {
+            const changedAt = yield* mark;
+            return {
+              prepared: rid,
+              claims: [
+                { kind: "receipt", id: "preview" },
+                {
+                  kind: "parameter-target",
+                  documentKey: DOC,
+                  ownerUniqueId: "fan",
+                  parameterKey: "flow",
+                },
+              ],
+              consumes: [
+                {
+                  kind: "document-mark",
+                  probe: { key: DOC, sealed: { observedSince: 0, changedAt } },
+                  expected: true,
+                },
+              ],
+              footprint: [],
+              target: { kind: "document", ...target },
+            };
+          }),
+        probeConsumed: (fact) =>
+          mark.pipe(
+            Effect.map(
+              (revision) =>
+                fact.kind === "document-mark" &&
+                "sealed" in fact.probe &&
+                fact.probe.sealed.changedAt === revision,
+            ),
+          ),
+        run: (requestId, step) =>
+          step
+            .native({
+              key: "parameters.apply.op",
+              sessionId: SESSION,
+              target,
+              body: {},
+              requestId,
+            })
+            .pipe(Effect.map((answer) => ({ result: answer.outcome }))),
+      };
+      const queued = yield* Effect.forkChild(
+        executeCommand(a, command, "stale", by, { id: "queued" }),
+      );
+      yield* settle(attemptRows(a, "queued").pipe(Effect.map((rows) => rows.length === 1)));
+      expect(yield* attemptRows(a, "queued")).toMatchObject([
+        { state: "pending", dispatchedMs: null },
+      ]);
+      yield* a.controls.revit.pushEvent(SESSION, sseSnapshot(1, 2, { event: "DocumentChanged" }));
+      yield* settle(mark.pipe(Effect.map((revision) => revision === 2)));
+      const sends = a.exchanges.length;
+      yield* held.release();
+      yield* Fiber.join(blocker);
+      expect(yield* Fiber.join(queued)).toMatchObject({
+        state: "failed",
+        status: 409,
+        notDispatched: true,
+        refusal: { kind: "stale", consumed: [{ kind: "document-mark" }] },
+      });
+      expect(yield* attemptRows(a, "queued")).toMatchObject([
+        { state: "refused", dispatchedMs: null },
+      ]);
+      expect(a.exchanges).toHaveLength(sends);
+      expect(a.controls.revit.executionCount(SESSION, "stale")).toBe(0);
+      const retry = yield* executeCommand(a, command, "fresh", by, { id: "retry" });
+      expect(retry.state).toBe("succeeded");
+      expect(a.controls.revit.executionCount(SESSION, "fresh")).toBe(1);
+    }),
+  );
+
   /* ── Scenario 3 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(

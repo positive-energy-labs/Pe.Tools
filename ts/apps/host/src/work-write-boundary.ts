@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
-import { type DocumentMarks } from "./document-marks.ts";
+import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 import { fleetLifetime, fleetOpenAct } from "./fleet-helpers.ts";
 import { z } from "zod";
 import {
@@ -28,6 +28,27 @@ import {
   type CommandFleet,
   type RetirementDeclaration,
 } from "@pe/host-internal/product";
+
+/** Flush received events first, then sample the same mark again inside the stamp transaction. */
+export async function probeDocumentMark(
+  marks: DocumentMarks,
+  probe: Extract<Consumed, { kind: "document-mark" }>["probe"],
+) {
+  await marks.settled?.();
+  return () => {
+    if ("sealed" in probe)
+      return (
+        (marks.observedSince ?? null) === probe.sealed.observedSince &&
+        marks.changedAt(probe.key) === probe.sealed.changedAt
+      );
+    try {
+      assertFresh(marks, probe.key, probe.takenAt);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
 
 const hash = (value: unknown) =>
   createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
@@ -331,8 +352,8 @@ export function workWriteBoundary(
         }
         return { input, value, seal, previewOnly };
       });
-      // The journal re-probes consumes at every gate, including `validateDispatch` just before the
-      // native step leaves the bridge queue: the plan's sealed mark guards that window too.
+      // At the head of the session queue the journal checks this exact mark in the transaction
+      // that stamps dispatch. A changed plan stays unsent and its receipt remains available.
       const plannedMark =
         !previewOnly && preview?.state === "succeeded"
           ? (preview.result as { seal?: WriteSeal }).seal?.documentMark

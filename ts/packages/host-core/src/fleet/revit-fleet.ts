@@ -491,14 +491,30 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             while (true) {
               const job = yield* restore(nextQueuedJob(entry));
               if (!job) return;
-              job.active.state = "dispatched";
-              const exit = yield* Effect.exit(restore(executeJobOnWire(entry, job)));
+              // The session slot is now ours. A write queued behind a long read must still
+              // match its basis here, before its durable stamp and first wire send.
+              const exit = yield* Effect.exit(
+                restore(
+                  Effect.gen(function* () {
+                    const refusal = job.attempt.beforeDispatch
+                      ? yield* job.attempt.beforeDispatch
+                      : null;
+                    if (job.active.state === "cancelled-before-dispatch")
+                      return cancelledDispatched;
+                    if (refusal) return { ...refusedDispatched(refusal.message), refusal };
+                    job.active.state = "dispatched";
+                    return yield* executeJobOnWire(entry, job);
+                  }),
+                ),
+              );
               const settled: Dispatched = Exit.isSuccess(exit)
                 ? exit.value
-                : unknownDispatched(
-                    true,
-                    "Revit fleet worker stopped while awaiting native attempt.",
-                  );
+                : job.active.state === "queued"
+                  ? refusedDispatched("Revit fleet stopped before dispatch.")
+                  : unknownDispatched(
+                      true,
+                      "Revit fleet worker stopped while awaiting native attempt.",
+                    );
               job.active.state = "settled";
               activeAttempts.delete(job.active.requestId);
               rememberSettled(

@@ -1,7 +1,11 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { win32 } from "node:path";
-import { sdkInstallationSchema, type Consumed } from "@pe/host-contracts/agent";
+import {
+  canonicalRouteInput,
+  sdkInstallationSchema,
+  type Consumed,
+} from "@pe/host-contracts/agent";
 import { bootstrapAlignmentSchema, bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import {
   GENERATED_FROM,
@@ -109,6 +113,16 @@ export const bootstrapExecutor = (
   config: DesktopHostConfigValue = resolveDesktopHostConfig(),
 ): Command<BootstrapInput, PreparedBootstrap> => ({
   key: "machine.bootstrap",
+  probeConsumed: (fact) =>
+    Effect.tryPromise({
+      try: async () => {
+        if (fact.kind === "sdk-idle") return readBootstrapIdle(config);
+        if (fact.kind !== "sdk-installation") return false;
+        const installation = await readBootstrapInstallation(fact.probe.year, config);
+        return canonicalRouteInput(installation) === canonicalRouteInput(fact.expected);
+      },
+      catch: toBootstrapRefused,
+    }),
   bind: (input) =>
     Effect.gen(function* () {
       if (input.confirmedVersion !== GENERATED_FROM)

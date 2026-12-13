@@ -124,6 +124,12 @@ export type Consumed = z.infer<typeof consumedSchema>;
 export const claimSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("receipt"), id: z.string() }),
   z.strictObject({ kind: z.literal("session-slot"), selector: z.unknown() }),
+  z.strictObject({
+    kind: z.literal("parameter-target"),
+    documentKey: z.string().min(1),
+    ownerUniqueId: z.string().min(1),
+    parameterKey: z.string().min(1),
+  }),
   z.strictObject({ kind: z.literal("reconciliation"), id: z.string() }),
 ]);
 export type Claim = z.infer<typeof claimSchema>;

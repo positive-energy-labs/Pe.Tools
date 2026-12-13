@@ -91,16 +91,30 @@ export function makeFamiliesHeavyStore(
     indexById: boolean,
   ): Promise<FamiliesObservation> => {
     const completedAt = now();
-    const id = sha256Hex(JSON.stringify({ ...value, completedAt }));
+    // An immutable capture has its own address. The latest index follows the document and
+    // filter, so repeating a capture does not mint another basis from the observation clock.
+    const id = sha256Hex(crypto.randomUUID());
     const observation = familiesObservationSchema.parse({
       ...value,
       id,
       completedAt,
       result: familiesObservationSchema.shape.result.parse(value.result),
     });
+    const basis = canonicalRouteInput({ document: value.document, filter: value.filter });
+    const provenance = {
+      observedAt: observation.capturedAt,
+      // The envelope revision belongs to Work. It cannot attest a Revit document revision.
+      documentRevision: null,
+      completeness:
+        kind === FAMILIES_PROGRESS_KIND ||
+        observation.result.page?.isTruncated ||
+        observation.result.issues.some((issue) => issue.severity === "Error")
+          ? ("partial" as const)
+          : ("complete" as const),
+    };
     // effect-edge: island, phase 5
     await Effect.runPromise(
-      cache.put(cacheKey(kind, scope, id), familiesObservationCodec, observation),
+      cache.put(cacheKey(kind, scope, basis), familiesObservationCodec, observation, provenance),
     );
     if (indexById) {
       // effect-edge: island, phase 5
@@ -109,6 +123,7 @@ export function makeFamiliesHeavyStore(
           cacheKey(FAMILIES_BY_ID_KIND, observation.id, observation.id),
           familiesObservationCodec,
           observation,
+          provenance,
         ),
       );
     }
@@ -216,15 +231,20 @@ export function makeFamiliesHeavyStore(
     },
 
     saveFamily: async (value, current) => {
-      const id = sha256Hex(JSON.stringify(value));
+      const id = sha256Hex(crypto.randomUUID());
       const capture = familyCaptureSchema.parse({ id, ...value });
       await current?.();
       // effect-edge: island, phase 5
       await Effect.runPromise(
         cache.put(
-          cacheKey(FAMILY_CAPTURE_KIND, canonicalRouteInput(value.key), id),
+          cacheKey(
+            FAMILY_CAPTURE_KIND,
+            canonicalRouteInput(value.key),
+            canonicalRouteInput(value.provenance),
+          ),
           familyCaptureCodec,
           capture,
+          { observedAt: value.capturedAt, documentRevision: null, completeness: "unknown" },
         ),
       );
       // effect-edge: island, phase 5

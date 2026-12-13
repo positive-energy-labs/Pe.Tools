@@ -1,5 +1,6 @@
 import { and, desc, eq, like } from "drizzle-orm";
 import { Cause, Clock, Deferred, Effect, Exit, Layer, Option } from "effect";
+import { z } from "zod";
 import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
@@ -8,6 +9,7 @@ import {
   type CacheCodec,
   type Cached,
   type CacheKey,
+  type CacheObservation,
 } from "../services.ts";
 import { cacheBlob, cacheReading } from "./schema.ts";
 
@@ -46,12 +48,18 @@ export const bytesCacheCodec: CacheCodec<Uint8Array> = {
   decode: (bytes) => new Uint8Array(bytes),
 };
 
-/** Build a canonical `CacheKey` by hashing any stable string/JSON inputs into its `Sha256` digest. */
-export function cacheKey(kind: string, scope: string, digestInput: string | Uint8Array): CacheKey {
+/** Supply an already verified digest directly or hash stable basis bytes. Observation times
+ * belong to the write metadata, never to the basis or the single-flight identity. */
+export function cacheKey(
+  kind: string,
+  scope: string,
+  basis: string | Uint8Array | { readonly basisDigest: Sha256 },
+): CacheKey {
   return {
     kind,
     scope,
-    digest: sha256Hex(digestInput),
+    digest:
+      typeof basis === "object" && "basisDigest" in basis ? basis.basisDigest : sha256Hex(basis),
   };
 }
 
@@ -62,10 +70,13 @@ const toStoredKind = (kind: string): string =>
   kind.startsWith(HRC_KIND_PREFIX) ? kind : `${HRC_KIND_PREFIX}${kind}`;
 
 const rowIdFor = (key: CacheKey): string =>
-  `hrc:${sha256Hex(`${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`)}`;
+  `hrc:${sha256Hex(JSON.stringify([toStoredKind(key.kind), key.scope, key.digest]))}`;
 
-const flightKeyFor = (key: CacheKey): string =>
-  `${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`;
+const observationSchema = z.object({
+  observedAt: z.string(),
+  documentRevision: z.number().int().nullable(),
+  completeness: z.enum(["complete", "partial", "unknown"]),
+});
 
 type FlightOutcome =
   | { readonly _tag: "ready"; readonly value: Cached<unknown> }
@@ -91,10 +102,12 @@ export const makeHeavyReadCache: Effect.Effect<
   const blobs = yield* BlobStore;
 
   let writeSeq = 0;
-  const flights = new Map<string, Deferred.Deferred<FlightOutcome, Refused>>();
+  type Flight = { key: CacheKey; done: Deferred.Deferred<FlightOutcome, Refused> };
+  const flights = new Map<string, Flight>();
 
   const decodeStored = <A>(
     blobSha: string | null,
+    metadataJson: string,
     codec: CacheCodec<A>,
   ): Effect.Effect<Option.Option<Cached<A>>> =>
     Effect.gen(function* () {
@@ -105,12 +118,15 @@ export const makeHeavyReadCache: Effect.Effect<
       if (Option.isNone(maybeBytes)) return Option.none<Cached<A>>();
       const bytes = maybeBytes.value;
       const decoded = yield* Effect.try({
-        try: () => codec.decode(bytes),
+        try: () => ({
+          value: codec.decode(bytes),
+          observation: observationSchema.parse(JSON.parse(metadataJson)),
+        }),
         catch: () => undefined,
       }).pipe(Effect.option);
       if (Option.isNone(decoded)) return Option.none<Cached<A>>();
       return Option.some<Cached<A>>({
-        value: decoded.value,
+        ...decoded.value,
         blob: { sha256: blobSha, sizeBytes: bytes.byteLength },
         reused: true,
       });
@@ -125,7 +141,7 @@ export const makeHeavyReadCache: Effect.Effect<
     const row = yield* cacheDb
       .read((db) =>
         db
-          .select({ blobSha: cacheReading.blobSha })
+          .select({ blobSha: cacheReading.blobSha, metadata: cacheReading.metadataJson })
           .from(cacheReading)
           .where(
             and(
@@ -139,13 +155,15 @@ export const makeHeavyReadCache: Effect.Effect<
       )
       .pipe(Effect.catch(() => Effect.succeed(undefined)));
     if (!row) return Option.none<Cached<A>>();
-    return yield* decodeStored(row.blobSha, codec);
+    return yield* decodeStored(row.blobSha, row.metadata, codec);
   });
 
   const put = Effect.fn("HeavyReadCache.put")(function* <A>(
     key: CacheKey,
     codec: CacheCodec<A>,
     value: A,
+    provenance?: CacheObservation,
+    flight?: Flight,
   ): Effect.fn.Return<Cached<A>, Refused> {
     const bytes = yield* Effect.try({
       try: () => codec.encode(value),
@@ -167,16 +185,25 @@ export const makeHeavyReadCache: Effect.Effect<
       ),
     );
     const nowMs = yield* Clock.currentTimeMillis;
+    const observation: CacheObservation = provenance ?? {
+      observedAt: new Date(nowMs).toISOString(),
+      documentRevision: null,
+      completeness: "unknown",
+    };
     const stamp = sortableStamp(nowMs, ++writeSeq);
     const id = rowIdFor(key);
     const storedKind = toStoredKind(key.kind);
     const metadataJson = JSON.stringify({
+      ...observation,
       digest: key.digest,
       sizeBytes: blob.sizeBytes,
       storedMs: nowMs,
     });
     yield* cacheDb
       .tx("heavy-cache.put", (tx) => {
+        // Invalidation detached this in-flight computation. Its original readers may still
+        // finish, but it cannot overwrite a newer answer or repopulate an invalidated basis.
+        if (flight && flights.get(id) !== flight) return;
         tx.insert(cacheBlob)
           .values({
             sha256: blob.sha256,
@@ -227,15 +254,16 @@ export const makeHeavyReadCache: Effect.Effect<
             }),
         ),
       );
-    return { value, blob, reused: false };
+    return { value, blob, reused: false, observation };
   });
 
   const getOrCompute = Effect.fn("HeavyReadCache.getOrCompute")(function* <A, R>(
     key: CacheKey,
     codec: CacheCodec<A>,
     compute: Effect.Effect<A, Refused, R>,
+    observation?: CacheObservation,
   ): Effect.fn.Return<Cached<A>, Refused, R> {
-    const fKey = flightKeyFor(key);
+    const fKey = rowIdFor(key);
 
     for (;;) {
       const cached = yield* get(key, codec);
@@ -246,9 +274,9 @@ export const makeHeavyReadCache: Effect.Effect<
       const step = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const existing = flights.get(fKey);
-          if (existing) return { _tag: "join" as const, deferred: existing };
+          if (existing) return { _tag: "join" as const, deferred: existing.done };
 
-          const fresh = yield* Deferred.make<FlightOutcome, Refused>();
+          const fresh = { key, done: yield* Deferred.make<FlightOutcome, Refused>() };
           flights.set(fKey, fresh);
 
           // Leader runs `compute` -> `put`, settling the shared Deferred on EVERY exit. If the
@@ -259,7 +287,7 @@ export const makeHeavyReadCache: Effect.Effect<
               const doubleChecked = yield* get(key, codec);
               if (Option.isSome(doubleChecked)) return doubleChecked.value;
               const computed = yield* compute;
-              return yield* put(key, codec, computed);
+              return yield* put(key, codec, computed, observation, fresh);
             }),
           ).pipe(
             Effect.onExit((exit) =>
@@ -270,7 +298,7 @@ export const makeHeavyReadCache: Effect.Effect<
                   : Cause.hasInterruptsOnly(exit.cause)
                     ? Exit.succeed({ _tag: "leader-interrupted" })
                     : Exit.failCause(exit.cause);
-                yield* Deferred.done(fresh, waiterExit);
+                yield* Deferred.done(fresh.done, waiterExit);
               }),
             ),
           );
@@ -297,6 +325,7 @@ export const makeHeavyReadCache: Effect.Effect<
           .select({
             blobSha: cacheReading.blobSha,
             filterKey: cacheReading.filterKey,
+            metadata: cacheReading.metadataJson,
           })
           .from(cacheReading)
           .where(
@@ -312,7 +341,7 @@ export const makeHeavyReadCache: Effect.Effect<
       )
       .pipe(Effect.catch(() => Effect.succeed(undefined)));
     if (!row || !isSha256(row.filterKey)) return Option.none();
-    const decoded = yield* decodeStored(row.blobSha, codec);
+    const decoded = yield* decodeStored(row.blobSha, row.metadata, codec);
     if (Option.isNone(decoded)) return Option.none();
     return Option.some({
       ...decoded.value,
@@ -323,13 +352,24 @@ export const makeHeavyReadCache: Effect.Effect<
   const invalidateScope = Effect.fn("HeavyReadCache.invalidateScope")(function* (
     scope: string,
     kind?: string,
+    basisDigest?: Sha256,
   ): Effect.fn.Return<number> {
     const deleted = yield* cacheDb
       .tx("heavy-cache.invalidate-scope", (tx) => {
-        const predicate =
+        for (const [id, { key }] of flights)
+          if (
+            key.scope === scope &&
+            (kind === undefined || toStoredKind(key.kind) === toStoredKind(kind)) &&
+            (basisDigest === undefined || key.digest === basisDigest)
+          )
+            flights.delete(id);
+        const predicate = and(
+          eq(cacheReading.scopeKey, scope),
           kind === undefined
-            ? and(eq(cacheReading.scopeKey, scope), like(cacheReading.kind, `${HRC_KIND_PREFIX}%`))
-            : and(eq(cacheReading.scopeKey, scope), eq(cacheReading.kind, toStoredKind(kind)));
+            ? like(cacheReading.kind, `${HRC_KIND_PREFIX}%`)
+            : eq(cacheReading.kind, toStoredKind(kind)),
+          basisDigest === undefined ? undefined : eq(cacheReading.filterKey, basisDigest),
+        );
         return tx.delete(cacheReading).where(predicate).returning({ id: cacheReading.id }).all();
       })
       .pipe(Effect.catch(() => Effect.succeed([] as const)));

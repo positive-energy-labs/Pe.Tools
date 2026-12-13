@@ -95,6 +95,69 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
     }),
   );
 
+  effectTest("a verified basis reuses the original observation and invalidates independently", () =>
+    Effect.gen(function* () {
+      const { a } = yield* bootTwoInstances;
+      const kind = HEAVY_READ_KINDS.spaceScene;
+      const key = cacheKey(kind, "doc:a", { basisDigest: sha256Hex("revision:42") });
+      const next = cacheKey(kind, key.scope, "revision:43");
+      const observation = {
+        observedAt: "2026-12-13T00:00:00Z",
+        documentRevision: 42,
+        completeness: "complete" as const,
+      };
+      const codec = bytesCacheCodec;
+      const answer = new Uint8Array([1, 2]);
+      yield* a.cache.getOrCompute(key, codec, Effect.succeed(answer), observation);
+      const same = yield* a.cache.getOrCompute(
+        cacheKey(kind, key.scope, "revision:42"),
+        codec,
+        Effect.die("recomputed an unchanged basis"),
+        { ...observation, observedAt: "2026-12-13T01:00:00Z" },
+      );
+      expect(same).toMatchObject({ value: answer, observation, reused: true });
+      const rows = yield* a.cacheDb.read((db) => db.select().from(cacheReading).all());
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.filterKey).toBe(key.digest);
+      expect(JSON.parse(rows[0]!.metadataJson)).toMatchObject(observation);
+      yield* a.cache.put(next, codec, answer, { ...observation, documentRevision: 43 });
+      expect(yield* a.cache.invalidateScope(key.scope, kind, key.digest)).toBe(1);
+      expect(Option.isNone(yield* a.cache.get(key, codec))).toBe(true);
+      expect(Option.getOrThrow(yield* a.cache.latest(kind, key.scope, codec))).toMatchObject({
+        digest: next.digest,
+        observation: { documentRevision: 43 },
+      });
+      expect(yield* a.cache.invalidateScope(key.scope)).toBe(1);
+    }),
+  );
+
+  effectTest("invalidating a running compute prevents a late result replacing a newer hit", () =>
+    Effect.gen(function* () {
+      const { a } = yield* bootTwoInstances;
+      const key = cacheKey(HEAVY_READ_KINDS.loadedFamilies, "doc:a", "basis");
+      const codec = jsonCacheCodec<number>();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const old = yield* Effect.forkChild(
+        a.cache.getOrCompute(
+          key,
+          codec,
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            return 1;
+          }),
+        ),
+      );
+      yield* Deferred.await(started);
+      yield* a.cache.invalidateScope(key.scope, key.kind);
+      expect((yield* a.cache.getOrCompute(key, codec, Effect.succeed(2))).value).toBe(2);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(old)).value).toBe(1);
+      expect(Option.getOrThrow(yield* a.cache.get(key, codec)).value).toBe(2);
+    }),
+  );
+
   effectTest(
     "HeavyReadCache.getOrCompute deduplicates concurrent flights and failed computes store nothing",
     () =>

@@ -2,6 +2,7 @@
 // Each tag names its ONE owning slice; every other slice only consumes it. Owners add `static layer`
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
+import { commandRefusalSchema, type CommandRefusal } from "@pe/host-contracts/agent";
 import type {
   ActionAdmission,
   ActionReceipt,
@@ -45,6 +46,11 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   problem: Schema.String, // dotted code, e.g. "run.stopped", "read.refresh-needed", "home.conflict"
   message: Schema.String,
   status: Schema.Number,
+  evidence: Schema.optional(
+    Schema.declare<CommandRefusal>(
+      (value): value is CommandRefusal => commandRefusalSchema.safeParse(value).success,
+    ),
+  ),
 }) {}
 
 /* ── 1. w2-revit-fleet ────────────────────────────────────────────────────────────────────── */
@@ -76,6 +82,8 @@ export type FleetEvent =
   | { readonly type: "document-changed"; readonly document: FleetDocument }
   | { readonly type: "session-ended"; readonly sessionId: string };
 export interface Attempt {
+  /** Run once at the head of the session queue, before sending the first POST. */
+  readonly beforeDispatch?: Effect.Effect<Refused | null>;
   readonly requestId: string;
   readonly intentSha: Sha256;
   readonly sessionId: string;
@@ -91,6 +99,7 @@ export type ReportedOpening =
   | { readonly ranOn: null; readonly ranOnMalformed?: true };
 
 export type Dispatched = ReportedOpening & {
+  readonly refusal?: Refused;
   readonly outcome: AttemptOutcome;
   /** Verified native evidence, already in `BlobStore`. */
   readonly evidence: BlobRef | null;
@@ -183,7 +192,13 @@ export interface CommandRunResult {
   /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
   readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
 }
+/** Work, receipts and retained captures are checked against the journal's own stores. */
+export type ProbeConsumed = (
+  fact: Exclude<Consumed, { kind: "work" | "receipt" | "capture" }>,
+) => Effect.Effect<boolean | (() => boolean), Refused>;
 export interface Command<I, P = unknown> {
+  /** A returned predicate runs synchronously inside the dispatch stamp transaction. */
+  readonly probeConsumed?: ProbeConsumed;
   readonly key: string;
   readonly bind: (
     input: I,
@@ -266,12 +281,18 @@ export interface CacheKey {
   readonly scope: string;
   readonly digest: Sha256;
 }
+export interface CacheObservation {
+  readonly observedAt: string;
+  readonly documentRevision: number | null;
+  readonly completeness: "complete" | "partial" | "unknown";
+}
 /** `decode` throwing is a miss, never a failure: the cache is disposable. */
 export interface CacheCodec<A> {
   readonly encode: (value: A) => Uint8Array;
   readonly decode: (bytes: Uint8Array) => A;
 }
 export interface Cached<A> {
+  readonly observation?: CacheObservation;
   readonly value: A;
   readonly blob: BlobRef;
   readonly reused: boolean;
@@ -284,6 +305,7 @@ export class HeavyReadCache extends Context.Service<
       key: CacheKey,
       codec: CacheCodec<A>,
       compute: Effect.Effect<A, Refused, R>,
+      observation?: CacheObservation,
     ) => Effect.Effect<Cached<A>, Refused, R>;
     readonly get: <A>(
       key: CacheKey,
@@ -293,6 +315,7 @@ export class HeavyReadCache extends Context.Service<
       key: CacheKey,
       codec: CacheCodec<A>,
       value: A,
+      observation?: CacheObservation,
     ) => Effect.Effect<Cached<A>, Refused>;
     /** The newest entry of a kind and scope whatever its digest: "show the last capture, marked stale". */
     readonly latest: <A>(
@@ -300,7 +323,12 @@ export class HeavyReadCache extends Context.Service<
       scope: string,
       codec: CacheCodec<A>,
     ) => Effect.Effect<Option.Option<Cached<A> & { readonly digest: Sha256 }>>;
-    readonly invalidateScope: (scope: string, kind?: string) => Effect.Effect<number>;
+    /** Remove all entries in the scope, optionally restricted to a kind and/or verified basis. */
+    readonly invalidateScope: (
+      scope: string,
+      kind?: string,
+      basisDigest?: Sha256,
+    ) => Effect.Effect<number>;
   }
 >()("pe/HeavyReadCache") {}
 export interface HistoryPoint {
