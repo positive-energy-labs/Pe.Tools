@@ -96,7 +96,6 @@ import {
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
 import {
-  HOST_RPC_DOCUMENT_FENCE_HEADER,
   readExecutionTarget,
   readSessionScope,
   resolveSessionInRoster,
@@ -511,7 +510,7 @@ const callHandler = (
 
     const entry = operationDeclaration(key) ?? {};
     const named = yield* Effect.try({
-      try: () => readExecutionTarget(req.headers, req.headers[HOST_RPC_DOCUMENT_FENCE_HEADER]),
+      try: () => readExecutionTarget(req.headers, "native"),
       catch: (error) => invalid(key, said(error)),
     });
     if (entry.saved || entry.snapshot)
@@ -602,7 +601,7 @@ const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.
   const journal = yield* ActionJournal;
   const query = new URL(req.url, "http://host").searchParams;
   // Receipts are matched by document key, so they still answer after a reopen (ADR 0060).
-  const named = readExecutionTarget(req.headers);
+  const named = readExecutionTarget(req.headers, "native-key");
   const document = named?.kind === "document" ? named.key : undefined;
   const id = query.get("id") ?? undefined;
   const read = journal.read({ ...(id ? { id } : {}), ...(document ? { document } : {}) });
@@ -909,7 +908,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           const body = yield* req.json;
           if (!isRecord(body) || typeof body.key !== "string")
             return yield* invalid("family.read", "A Family read key is required");
-          const named = readExecutionTarget(req.headers);
+          const named = readExecutionTarget(req.headers, "native-key");
           const roster = yield* fleet.roster;
           const targetDoc =
             named?.kind === "document"
@@ -954,7 +953,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const body = yield* req.json;
         if (!isRecord(body) || typeof body.key !== "string")
           return yield* invalid("schedule.read", "Schedule read key required");
-        const named = readExecutionTarget(req.headers);
+        const named = readExecutionTarget(req.headers, "native-key");
         const roster = yield* fleet.roster;
         const targetDoc =
           named?.kind === "document"

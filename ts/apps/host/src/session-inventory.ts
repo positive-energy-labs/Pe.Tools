@@ -30,52 +30,69 @@ import { InvalidRead } from "./http-problems.ts";
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
 type TargetHeaders = Readonly<Record<string, string | undefined>>;
-const decodeKey = (raw: string) => documentKeySchema.parse(decodeURIComponent(raw));
-const decodeFence = (raw: string) => JSON.parse(decodeURIComponent(raw));
-const decodeSdk = (raw: string) => JSON.parse(raw);
-
-/** Native execution has a single target. An exact document or attachment takes precedence over SDK selection. */
-export function readExecutionTarget(
+/** Local operations can intersect SDK, bridge and document selectors. Native reads execute on one
+ * address, so lower-priority headers (and, for key-only reads, the fence) are never evaluated. */
+function decodeTargetHeaders<K extends string, S>(
   headers: TargetHeaders,
-  fence?: string,
-): ExecutionTarget | undefined {
+  keyOf: (decoded: string) => K,
+  sdkSchema: z.ZodType<S>,
+  mode: "scope" | "native" | "native-key",
+) {
+  const fullScope = mode === "scope";
+  const bridge = headers[HOST_RPC_BRIDGE_SESSION_HEADER];
+  const bridgeSessionId = fullScope ? bridge : bridge?.trim() || undefined;
   const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  const session = headers[HOST_RPC_BRIDGE_SESSION_HEADER]?.trim();
-  if (key)
-    return {
-      kind: "document",
-      key: decodeKey(key),
-      ...(session && { session }),
-      ...(fence !== undefined && { fence: openFenceSchema.parse(decodeFence(fence)) }),
-    };
-  if (session) return { kind: "session", session };
-  const sdk = headers[HOST_RPC_SDK_SESSION_HEADER];
-  return sdk
-    ? { kind: "sdk-session", selection: sdkSessionSelectionSchema.parse(decodeSdk(sdk)) }
-    : undefined;
+  const documentKey =
+    key === undefined || (!fullScope && !key) ? undefined : keyOf(decodeURIComponent(key));
+  const rawFence =
+    fullScope || (documentKey && mode === "native")
+      ? headers[HOST_RPC_DOCUMENT_FENCE_HEADER]
+      : undefined;
+  const rawSdk = headers[HOST_RPC_SDK_SESSION_HEADER];
+  const sdk = fullScope ? rawSdk : documentKey || bridgeSessionId ? undefined : rawSdk || undefined;
+  const fence = rawFence === undefined ? undefined : JSON.parse(decodeURIComponent(rawFence));
+  return {
+    ...(documentKey !== undefined && { documentKey }),
+    ...(rawFence !== undefined && {
+      documentFence: fullScope
+        ? documentActTargetSchema.parse({ key: documentKey, fence }).fence
+        : openFenceSchema.parse(fence),
+    }),
+    ...(sdk !== undefined && { session: sdkSchema.parse(JSON.parse(sdk)) }),
+    ...(bridgeSessionId !== undefined && { bridgeSessionId }),
+  };
 }
 
-/** Decode explicit session/document scope headers sent by the UI, CLI, or a Page. */
-export function readSessionScope(headers: TargetHeaders): HostSessionScope {
-  const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
-  const rawKey = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  const key = rawKey === undefined ? undefined : decodeKey(rawKey);
-  const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
-  return {
-    ...(key === undefined ? {} : { documentKey: key }),
-    ...(fence === undefined
-      ? {}
-      : {
-          documentFence: documentActTargetSchema.parse({
-            key,
-            fence: decodeFence(fence),
-          }).fence,
-        }),
-    ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(decodeSdk(raw)) }),
-    ...(headers[HOST_RPC_BRIDGE_SESSION_HEADER] === undefined
-      ? {}
-      : { bridgeSessionId: headers[HOST_RPC_BRIDGE_SESSION_HEADER] }),
-  };
+// The Pe asset doors historically accept any nonempty lookup key until a fence binds it.
+const assetLookupKey = (key: string) => {
+  if (!key) throw Error("Pass one document key");
+  return key;
+};
+
+export const readSessionScope = (
+  headers: TargetHeaders,
+  mode: "scope" | "asset" = "scope",
+): HostSessionScope =>
+  decodeTargetHeaders(
+    headers,
+    mode === "asset" ? assetLookupKey : documentKeySchema.parse,
+    sdkSessionTargetSchema,
+    "scope",
+  );
+
+export function readExecutionTarget(
+  headers: TargetHeaders,
+  mode: "native" | "native-key",
+): ExecutionTarget | undefined {
+  const {
+    documentKey: key,
+    documentFence: fence,
+    bridgeSessionId: session,
+    session: selection,
+  } = decodeTargetHeaders(headers, documentKeySchema.parse, sdkSessionSelectionSchema, mode);
+  if (key) return { kind: "document", key, ...(session && { session }), ...(fence && { fence }) };
+  if (session) return { kind: "session", session };
+  return selection && { kind: "sdk-session", selection };
 }
 
 /** Translate the SDK roster and lineage from a `@pe/host-core` `FleetRoster` snapshot. */

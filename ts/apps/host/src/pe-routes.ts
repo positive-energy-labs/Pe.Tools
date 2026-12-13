@@ -453,7 +453,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     "family.spec": async ({ request, url }) => {
-      const scope = readSessionScope(Object.fromEntries(request.headers));
+      const scope = readSessionScope(Object.fromEntries(request.headers), "asset");
       if (scope.documentKey) {
         const document = await options.navigation.documents();
         const matches = z
@@ -802,7 +802,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (request.method === "GET" && url.pathname.startsWith("/pe/pod-icons/"))
       return podIconResponse(
         url.pathname,
-        await options.podIconPackages(readSessionScope(Object.fromEntries(request.headers))),
+        await options.podIconPackages(
+          readSessionScope(Object.fromEntries(request.headers), "asset"),
+        ),
       );
     if (request.method === "GET" && url.pathname.startsWith("/pe/revit-command-icons/")) {
       const hash = /^\/pe\/revit-command-icons\/([a-f0-9]{64})\.png$/.exec(url.pathname)?.[1];
