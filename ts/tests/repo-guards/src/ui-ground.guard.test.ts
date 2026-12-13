@@ -265,7 +265,7 @@ const authoringFaults = (text: string) =>
  */
 const arbitraryResidue: Record<string, string> = {
   "apps/web/src/frame/find.tsx": "max-h-[60dvh]: a viewport-share cap with no ladder step",
-  "apps/web/src/scene/picture/floaters.tsx": "max-w-[50cqi]: a container-query share",
+  "apps/web/src/scene/picture/docks.tsx": "max-w-[50cqi]: a container-query share",
   "apps/web/src/routes/rooms.tsx": "grid-cols-[auto_1fr]: a label/value grid",
   "apps/web/src/ops/mount.tsx": "min-[1100px]: a breakpoint; ground clears Tailwind's",
   "apps/web/src/design-system/mount.tsx": "an auto-fill specimen grid template",
