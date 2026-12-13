@@ -1173,11 +1173,12 @@ public static class Verbs {
             if (ceilingSoffitZ is { } soffit) {
                 var plenumOriginZ = soffit + 1e-4;
                 var maxZ = pz + maxDistanceFt;
-                // Scan exact vertical ray-triangle intervals per element so an obstruction that straddles
-                // the ceiling (entering below soffit and exiting above soffit) yields 0.0 ft clear plenum
-                // instead of mistaking its top exit surface for open headroom (B013).
-                var structIntervals = new Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)>();
-                var mepIntervals = new Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)>();
+                // Intersect the full vertical line (px, py, z) per element without a lower-Z cutoff so
+                // (a) starting a probe inside a ceiling-straddling duct still sees its entry face below pz, and
+                // (b) sorted paired intervals [z_2k, z_2k+1] distinguish two disconnected solids (below & above
+                //     the ceiling) from one continuous solid straddling the ceiling plane (B013).
+                var structHits = new Dictionary<(int Source, long ElementId), List<double>>();
+                var mepHits = new Dictionary<(int Source, long ElementId), List<double>>();
 
                 foreach (var s in sources) {
                     var prims = s.Prims;
@@ -1187,7 +1188,7 @@ public static class Verbs {
                         var row = prims[pi];
                         if (px < row.Box.MinX - 1e-6 || px > row.Box.MaxX + 1e-6
                             || py < row.Box.MinY - 1e-6 || py > row.Box.MaxY + 1e-6
-                            || row.Box.MaxZ < pz || row.Box.MinZ > maxZ) continue;
+                            || row.Box.MinZ > maxZ) continue;
                         var isStruct = IsStructureCategory(row.Category);
                         var isMep = !isStruct && IsMepCategory(row.Category);
                         if (!isStruct && !isMep) continue;
@@ -1196,42 +1197,60 @@ public static class Verbs {
                         var tStart = starts[pi];
                         var tEnd = starts[pi + 1];
                         var elemKey = (s.Source, row.ElementId);
-                        var dict = isStruct ? structIntervals : mepIntervals;
+                        var dict = isStruct ? structHits : mepHits;
                         for (var k = tStart; k < tEnd; k++) {
-                            if (!RayHitsTriUp(px, py, pz, maxDistanceFt, in tris[k], out var dist)) continue;
-                            var hitZ = pz + dist;
-                            if (!dict.TryGetValue(elemKey, out var span)) {
-                                dict[elemKey] = (hitZ, hitZ);
-                            } else {
-                                dict[elemKey] = (Math.Min(span.MinZ, hitZ), Math.Max(span.MaxZ, hitZ));
+                            if (!VerticalLineHitsTriZ(px, py, in tris[k], out var hitZ)) continue;
+                            if (hitZ > maxZ) continue;
+                            if (!dict.TryGetValue(elemKey, out var list)) {
+                                list = new List<double>(4);
+                                dict[elemKey] = list;
                             }
+                            list.Add(hitZ);
                         }
                     }
                 }
 
                 static double? LowestAboveOrStraddling(
-                    Dictionary<(int Source, long ElementId), (double MinZ, double MaxZ)> intervals,
+                    Dictionary<(int Source, long ElementId), List<double>> hitsByElem,
                     double soffitZ,
                     double originZ
                 ) {
                     double? best = null;
-                    foreach (var span in intervals.Values) {
-                        double z;
-                        if (span.MinZ <= originZ && span.MaxZ > originZ) {
-                            z = soffitZ; // Obstruction physically occupies the ceiling plane into the plenum.
-                        } else if (span.MinZ > originZ) {
-                            z = span.MinZ;
-                        } else {
-                            continue;
+                    foreach (var raw in hitsByElem.Values) {
+                        if (raw.Count == 0) continue;
+                        raw.Sort();
+                        // Deduplicate hits from shared diagonal edges on horizontal quads.
+                        var zs = new List<double>(raw.Count);
+                        foreach (var z in raw) {
+                            if (zs.Count == 0 || z - zs[zs.Count - 1] > 1e-5) zs.Add(z);
                         }
-                        var rounded = Math.Round(z, 6);
-                        if (best is null || rounded < best.Value) best = rounded;
+                        for (var k = 0; k + 1 < zs.Count; k += 2) {
+                            var lo = zs[k];
+                            var hi = zs[k + 1];
+                            double candidate;
+                            if (lo <= originZ && hi > originZ) {
+                                candidate = soffitZ; // Continuous interval straddles the ceiling into the plenum.
+                            } else if (lo > originZ) {
+                                candidate = lo;
+                            } else {
+                                continue;
+                            }
+                            var rounded = Math.Round(candidate, 6);
+                            if (best is null || rounded < best.Value) best = rounded;
+                        }
+                        if ((zs.Count & 1) == 1) {
+                            var last = zs[zs.Count - 1];
+                            if (last > originZ) {
+                                var rounded = Math.Round(last, 6);
+                                if (best is null || rounded < best.Value) best = rounded;
+                            }
+                        }
                     }
                     return best;
                 }
 
-                lowestStructureAboveCeilingZ = LowestAboveOrStraddling(structIntervals, soffit, plenumOriginZ);
-                lowestMepAboveCeilingZ = LowestAboveOrStraddling(mepIntervals, soffit, plenumOriginZ);
+                lowestStructureAboveCeilingZ = LowestAboveOrStraddling(structHits, soffit, plenumOriginZ);
+                lowestMepAboveCeilingZ = LowestAboveOrStraddling(mepHits, soffit, plenumOriginZ);
             }
 
             double? clearBandFt = null;
@@ -1267,23 +1286,20 @@ public static class Verbs {
     private static bool IsCeilingCategory(string category) =>
         string.Equals(category, "Ceilings", StringComparison.OrdinalIgnoreCase);
 
-    private static bool RayHitsTriUp(double ox, double oy, double oz, double maxDist, in Tri t, out double dist) {
-        dist = 0;
+    private static bool VerticalLineHitsTriZ(double px, double py, in Tri t, out double hitZ) {
+        hitZ = 0;
         double e1x = t.B.X - t.A.X, e1y = t.B.Y - t.A.Y, e1z = t.B.Z - t.A.Z;
         double e2x = t.C.X - t.A.X, e2y = t.C.Y - t.A.Y, e2z = t.C.Z - t.A.Z;
-        // Ray direction is (0, 0, 1): h = d x e2 = (-e2y, e2x, 0).
-        var a = (-e2y * e1x) + (e2x * e1y);
-        if (Math.Abs(a) < 1e-12) return false;
-        var f = 1.0 / a;
-        double sx = ox - t.A.X, sy = oy - t.A.Y, sz = oz - t.A.Z;
-        var u = f * ((-e2y * sx) + (e2x * sy));
+        // Solve (px, py) = A.xy + u * e1.xy + v * e2.xy in 2D.
+        var det = (e1x * e2y) - (e1y * e2x);
+        if (Math.Abs(det) < 1e-12) return false;
+        var inv = 1.0 / det;
+        double dx = px - t.A.X, dy = py - t.A.Y;
+        var u = ((dx * e2y) - (dy * e2x)) * inv;
         if (u < -1e-7 || u > 1.0 + 1e-7) return false;
-        double qx = (sy * e1z) - (sz * e1y), qy = (sz * e1x) - (sx * e1z), qz = (sx * e1y) - (sy * e1x);
-        var v = f * qz;
+        var v = ((e1x * dy) - (e1y * dx)) * inv;
         if (v < -1e-7 || u + v > 1.0 + 1e-7) return false;
-        var d = f * ((e2x * qx) + (e2y * qy) + (e2z * qz));
-        if (d < 0.0 || d > maxDist) return false;
-        dist = d;
+        hitZ = t.A.Z + (u * e1z) + (v * e2z);
         return true;
     }
 

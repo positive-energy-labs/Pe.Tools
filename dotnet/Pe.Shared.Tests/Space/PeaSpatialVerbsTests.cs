@@ -611,6 +611,35 @@ public sealed class PeaSpatialVerbsTests {
             Assert.That(straddleSample.LowestMepZ, Is.EqualTo(9.0).Within(1e-4));
             Assert.That(straddleSample.ClearBandFt, Is.EqualTo(0.0).Within(1e-4), "Duct straddling 8..10 ft across 9 ft ceiling must yield 0.0 ft clear plenum, not 1.0 ft.");
         });
+
+        // Case 5 (R3-V4 B013): Probe origin at 8.5 ft INSIDE the 8..10 ft duct straddling the 9 ft ceiling -> MUST still yield ClearBandFt == 0.0!
+        var insideOriginSample = Verbs.ProbeBatchCore(
+            [BuildSource(straddleElements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 8.5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
+        Assert.Multiple(() => {
+            Assert.That(insideOriginSample.CeilingSoffitZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(insideOriginSample.LowestMepZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(insideOriginSample.ClearBandFt, Is.EqualTo(0.0).Within(1e-4), "Origin inside ceiling-straddling duct must still report 0.0 ft clear plenum.");
+        });
+
+        // Case 6 (R3-V4 B013): Single multi-solid MEP element with two DISCONNECTED boxes [7..8] below ceiling and [10..11] above ceiling -> ClearBandFt == 1.0 (NOT 0.0)!
+        var twoSolidTris = new List<Tri>();
+        twoSolidTris.AddRange(BoxTriangles(0, 0, 7.0f, 20, 20, 8.0f, includeTop: true));
+        twoSolidTris.AddRange(BoxTriangles(0, 0, 10.0f, 20, 20, 11.0f, includeTop: true));
+        var disconnectedElements = new[] {
+            MakeBoxElement(515, "Floors", 0, 0, -1, 20, 20, 0),
+            MakeBoxElement(516, "Ceilings", 0, 0, 9, 20, 20, 9.2),
+            MakeBoxElement(517, "Structural Framing", 0, 0, 12, 20, 20, 13.5),
+            new ElementMesh(518, "Ducts", new Aabb(0, 0, 7.0, 20, 20, 11.0), twoSolidTris),
+        };
+        var disconnectedSample = Verbs.ProbeBatchCore(
+            [BuildSource(disconnectedElements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
+        Assert.Multiple(() => {
+            Assert.That(disconnectedSample.CeilingSoffitZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(disconnectedSample.LowestMepZ, Is.EqualTo(10.0).Within(1e-4));
+            Assert.That(disconnectedSample.ClearBandFt, Is.EqualTo(1.0).Within(1e-4), "Disconnected solids [7..8] and [10..11] on one element must yield 1.0 ft clear plenum.");
+        });
     }
 
     [Test]
