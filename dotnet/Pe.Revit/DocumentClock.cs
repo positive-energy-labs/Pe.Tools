@@ -30,7 +30,7 @@ public static class DocumentClock {
     public readonly record struct QueryResult(
         long CurrentSeq,
         bool FullInvalidation,
-        IReadOnlySet<long> ChangedIds
+        IReadOnlyCollection<long> ChangedIds
     );
 
     private sealed class DocState {
@@ -93,7 +93,7 @@ public static class DocumentClock {
     }
 
     /// <summary>Returns a snapshot of element IDs touched since the last save (empty if none).</summary>
-    public static (bool UncertainSinceSave, IReadOnlySet<long> TouchedIds) UnsavedState(string documentKey) {
+    public static (bool UncertainSinceSave, IReadOnlyCollection<long> TouchedIds) UnsavedState(string documentKey) {
         lock (Sync) {
             if (!States.TryGetValue(documentKey, out var state))
                 return (false, EmptySet);
@@ -190,5 +190,5 @@ public static class DocumentClock {
         return state;
     }
 
-    private static readonly IReadOnlySet<long> EmptySet = new HashSet<long>();
+    private static readonly IReadOnlyCollection<long> EmptySet = Array.Empty<long>();
 }

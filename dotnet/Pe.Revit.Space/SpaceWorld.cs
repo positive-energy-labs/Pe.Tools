@@ -259,12 +259,78 @@ public sealed class World {
         this.BuiltUtc = DateTime.UtcNow;
     }
 
-    /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
+    /// <summary>The RevitLinkInstance element id for a partition source ordinal, or null for the host partition.</summary>
+    public long? LinkInstanceIdOf(int source) {
+        if ((uint)source < (uint)this._partitions.Count && this._partitions[source].Source == source)
+            return this._partitions[source].LinkInstanceId;
+        foreach (var partition in this._partitions)
+            if (partition.Source == source) return partition.LinkInstanceId;
+        return null;
+    }
+
+    /// <summary>Refuses a question this world was not read for: geometry outside its scope or sparse reach was never loaded.</summary>
     internal void Require(Aabb question, Filter? filter = null) {
         if (this.Scope is { } scope && !scope.Contains(question))
             throw new ArgumentException($"The question {question} lies outside the scope {scope} this Space world was read for.");
+        if (this.Reach is not null)
+            this.RequireCoveredByReach([question]);
         if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
             throw new ArgumentException("This Space world was read without CAD ribbons; prepare one with curves for a Curve2D question.");
+    }
+
+    /// <summary>Refuses a multi-part question (e.g. sweep segments or batch probe columns) unless every part is covered by this world's scope and prepared reach.</summary>
+    internal void Require(IReadOnlyList<Aabb> parts, Filter? filter = null) {
+        if (this.Scope is { } scope) {
+            foreach (var part in parts) {
+                if (!scope.Contains(part))
+                    throw new ArgumentException($"The question {part} lies outside the scope {scope} this Space world was read for.");
+            }
+        }
+        if (this.Reach is not null)
+            this.RequireCoveredByReach(parts);
+        if (!this.Curves && filter?.Kinds?.Contains(PrimKind.Curve2D) == true)
+            throw new ArgumentException("This Space world was read without CAD ribbons; prepare one with curves for a Curve2D question.");
+    }
+
+    private void RequireCoveredByReach(IReadOnlyList<Aabb> parts) {
+        if (this.Reach is null) return;
+        if (this.Reach.Count == 0)
+            throw new ArgumentException("This Space world was prepared with an empty reach; no geometry was loaded.");
+
+        var reachBoxes = new List<Aabb>(this.Reach.Count);
+        foreach (var coords in this.Reach) {
+            if (coords.Count < 3) continue;
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+            for (var i = 0; i + 2 < coords.Count; i += 3) {
+                var x = coords[i];
+                var y = coords[i + 1];
+                var z = coords[i + 2];
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+            }
+            if (minX <= maxX) reachBoxes.Add(new Aabb(minX, minY, minZ, maxX, maxY, maxZ));
+        }
+
+        if (reachBoxes.Count == 0)
+            throw new ArgumentException("This Space world has no valid prepared reach boxes; no geometry was loaded.");
+
+        const double Tol = 1e-6;
+        foreach (var part in parts) {
+            if (part.MinX > part.MaxX) continue; // empty AABB
+            var covered = false;
+            foreach (var rb in reachBoxes) {
+                if (rb.MinX - Tol <= part.MinX && rb.MaxX + Tol >= part.MaxX
+                    && rb.MinY - Tol <= part.MinY && rb.MaxY + Tol >= part.MaxY
+                    && rb.MinZ - Tol <= part.MinZ && rb.MaxZ + Tol >= part.MaxZ) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered)
+                throw new ArgumentException($"The question {part} is not covered by the prepared sparse reach of this Space world.");
+        }
     }
 
     internal SpatialEvidence EvidenceFor(IEnumerable<Partition> touched, Filter filter) {

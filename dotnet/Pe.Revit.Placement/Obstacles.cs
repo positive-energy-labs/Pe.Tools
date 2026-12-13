@@ -70,18 +70,23 @@ internal sealed class ObstacleIndex
         var ix = new ObstacleIndex(world, baseFilter, worldScope);
         var rows = SpaceView.Rows(world, baseFilter, queryBox);
         var linkIdsBySource = new Dictionary<int, long?>();
-        var sliceNeeded = new HashSet<(int Source, long ElementId)>();
+        var sliceNeeded = new HashSet<(long? LinkInstanceId, long ElementId)>();
 
         for (var i = 0; i < rows.ElementId.Length; i++)
         {
             var src = rows.Source[i];
+            if (!linkIdsBySource.TryGetValue(src, out var linkInstanceId))
+            {
+                linkInstanceId = world.LinkInstanceIdOf(src);
+                linkIdsBySource[src] = linkInstanceId;
+            }
             var cat = rows.Categories[rows.Category[i]];
             var group = ClassifyCategory(cat);
             var id = rows.ElementId[i];
             var bOff = i * 6;
             double bx0 = rows.Box[bOff], by0 = rows.Box[bOff + 1], bz0 = rows.Box[bOff + 2];
             double bx1 = rows.Box[bOff + 3], by1 = rows.Box[bOff + 4], bz1 = rows.Box[bOff + 5];
-            var label = src == 0 ? cat : $"link:{cat}";
+            var label = linkInstanceId is null ? cat : $"link:{cat}";
 
             var box = new ObstacleBox
             {
@@ -95,16 +100,14 @@ internal sealed class ObstacleIndex
             // Large diagonal walls/beams/IFC meshes have fat AABBs: decompose via Space.Verbs.Slice for Box-only consumers (e.g. branch copy).
             if ((bx1 - bx0) > 3.0 && (by1 - by0) > 3.0 && (group == "walls" || group == "structure"))
             {
-                sliceNeeded.Add((src, id));
+                sliceNeeded.Add((linkInstanceId, id));
             }
             else
             {
                 ix.Boxes.Add(box);
             }
 
-            if (!linkIdsBySource.ContainsKey(src))
-                linkIdsBySource[src] = src == 0 ? null : src;
-            ix._rowLookup[(src == 0 ? null : (long?)src, id)] = box;
+            ix._rowLookup[(linkInstanceId, id)] = box;
         }
 
         if (sliceNeeded.Count > 0)
@@ -151,7 +154,7 @@ internal sealed class ObstacleIndex
             {
                 if (!((box.X1 - box.X0) > 3.0 && (box.Y1 - box.Y0) > 3.0)) continue;
                 if (box.Group != "walls" && box.Group != "structure") continue;
-                if (!emitted.Any(e => e.ElementId == key.ElementId))
+                if (!emitted.Contains(key))
                     ix.Boxes.Add(box);
             }
         }
@@ -242,7 +245,7 @@ internal sealed class ObstacleIndex
     {
         if (_world is not null)
         {
-            var hits = SweepBoxes(x - padXY, y - padXY, z0 - clearZ, x + padXY, y + padXY, z1 + clearZ, clearanceFt: 0.0, maxWitnesses: 16);
+            var hits = SweepBoxes(x - padXY, y - padXY, z0 - clearZ, x + padXY, y + padXY, z1 + clearZ, clearanceFt: 0.0, maxWitnesses: 256);
             if (hits is not null)
             {
                 var result = hits.Where(b => avoid(b.Group)).ToList();
@@ -259,7 +262,7 @@ internal sealed class ObstacleIndex
     {
         if (_world is not null)
         {
-            var hits = SweepBoxes(sx0, sy0, sz0, sx1, sy1, sz1, clearanceFt: 0.0, maxWitnesses: 32);
+            var hits = SweepBoxes(sx0, sy0, sz0, sx1, sy1, sz1, clearanceFt: 0.0, maxWitnesses: 256);
             if (hits is not null)
             {
                 hits.AddRange(Boxes.Where(b => (b.Group == "keepout" || b.Group == "trunk")
@@ -270,11 +273,15 @@ internal sealed class ObstacleIndex
         return Boxes.Where(b => b.X0 < sx1 && b.X1 > sx0 && b.Y0 < sy1 && b.Y1 > sy0 && b.Z0 < sz1 && b.Z1 > sz0).ToList();
     }
 
-    // Min clearance from a segment box to any obstacle, capped at 12 in. Returns (inches, label).
-    public (double, string) MinClearIn(double sx0, double sy0, double sz0, double sx1, double sy1, double sz1)
+    // Min clearance from a segment box to any obstacle, capped at 12 in.
+    // Propagates UNKNOWN verdicts from Verbs.Sweep so uncertified clearance is never reported as CLEAR.
+    public (double ClearanceIn, string Label, bool Unknown, string? UnknownReason) MinClearIn(
+        double sx0, double sy0, double sz0, double sx1, double sy1, double sz1)
     {
         double best = 1.0;
         string label = "";
+        bool unknown = false;
+        string? unknownReason = null;
 
         if (_world is not null && TryBuildSegmentSweep(sx0, sy0, sz0, sx1, sy1, sz1, 1.0, out var poly, out var w, out var h))
         {
@@ -285,10 +292,23 @@ internal sealed class ObstacleIndex
                 best = 0.0;
                 label = seg.Nearest is { } nh ? FormatHandle(nh, seg.ClosestPoint) : "hit";
             }
-            else if (seg.Verdict == "NEAR" && seg.MinGapFt is { } gap && gap < best)
+            else if (seg.Verdict == "NEAR")
             {
-                best = Math.Max(0.0, gap);
-                label = seg.Nearest is { } nh ? FormatHandle(nh, seg.ClosestPoint) : "near";
+                if (seg.MinGapFt is { } gap && gap < best)
+                {
+                    best = Math.Max(0.0, gap);
+                    label = seg.Nearest is { } nh ? FormatHandle(nh, seg.ClosestPoint) : "near";
+                }
+                if (seg.MinClearanceFt is null && seg.ClearanceReason is not null and not "within-clearance")
+                {
+                    unknown = true;
+                    unknownReason = seg.ClearanceReason;
+                }
+            }
+            else if (seg.Verdict == "UNKNOWN")
+            {
+                unknown = true;
+                unknownReason = seg.ClearanceReason ?? "unknown";
             }
 
             foreach (var b in Boxes)
@@ -298,7 +318,7 @@ internal sealed class ObstacleIndex
                 var d = b.DistXY(sx0, sy0, sx1, sy1);
                 if (d < best) { best = d; label = $"{b.Group} {b.Label} {b.Id} @({(b.X0 + b.X1) / 2:F1},{(b.Y0 + b.Y1) / 2:F1})"; }
             }
-            return (best * 12.0, label);
+            return (best * 12.0, label, unknown, unknownReason);
         }
 
         foreach (var b in Boxes)
@@ -307,7 +327,7 @@ internal sealed class ObstacleIndex
             var d = b.DistXY(sx0, sy0, sx1, sy1);
             if (d < best) { best = d; label = $"{b.Group} {b.Label} {b.Id} @({(b.X0 + b.X1) / 2:F1},{(b.Y0 + b.Y1) / 2:F1})"; }
         }
-        return (best * 12.0, label);
+        return (best * 12.0, label, false, null);
     }
 
     private List<ObstacleBox>? SweepBoxes(double sx0, double sy0, double sz0, double sx1, double sy1, double sz1, double clearanceFt, int maxWitnesses)
@@ -381,21 +401,8 @@ internal sealed class ObstacleIndex
         return $"{group} {label} {h.ElementId} {pos}".TrimEnd();
     }
 
-    private static bool TryLookupRowBox(ObstacleIndex ix, Handle handle, out ObstacleBox box)
-    {
-        if (handle.LinkInstanceId is null && ix._rowLookup.TryGetValue((null, handle.ElementId), out box!))
-            return true;
-        foreach (var kv in ix._rowLookup)
-        {
-            if (kv.Key.ElementId == handle.ElementId && (handle.LinkInstanceId is null) == (kv.Key.LinkInstanceId is null))
-            {
-                box = kv.Value;
-                return true;
-            }
-        }
-        box = null!;
-        return false;
-    }
+    private static bool TryLookupRowBox(ObstacleIndex ix, Handle handle, out ObstacleBox box) =>
+        ix._rowLookup.TryGetValue((handle.LinkInstanceId, handle.ElementId), out box!);
 
     /// <summary>Classify any Revit or IFC element category into Placement's obstacle groups — never by link filename.</summary>
     internal static string ClassifyCategory(string category) => category switch

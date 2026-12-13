@@ -340,6 +340,7 @@ internal static class Report
 
             int pathHits = 0;
             double minClear = 12.0; string pinch = "";
+            bool anyUnknown = false; string? unknownReason = null;
             var lines = new List<string>();
             foreach (var (x0, y0, z0, x1, y1, z1, kind) in Engine.SegBoxes(p))
             {
@@ -376,7 +377,8 @@ internal static class Report
                 if (kind == "leg")
                 {
                     var mc = ix.MinClearIn(x0, y0, z0, x1, y1, z1);
-                    if (mc.Item1 < minClear) { minClear = mc.Item1; pinch = mc.Item2; }
+                    if (mc.ClearanceIn < minClear) { minClear = mc.ClearanceIn; pinch = mc.Label; }
+                    if (mc.Unknown) { anyUnknown = true; unknownReason ??= mc.UnknownReason ?? "unknown"; }
                 }
             }
             p.Collisions = pathHits;
@@ -389,6 +391,8 @@ internal static class Report
                 string tight = minClear < s.ClearanceIn ? $"  [TIGHT: < clearanceIn {s.ClearanceIn:F1}]" : "";
                 lines.Add($"  NEAR {pinch} gap {minClear:F1} in{tight}");
             }
+            if (anyUnknown)
+                lines.Add($"  UNKNOWN clearance uncertified ({unknownReason ?? "unknown"})");
             if (lines.Count == 0) lines.Add("  CLEAR nothing within 12 in");
             foreach (var l in lines) Say(l);
         }

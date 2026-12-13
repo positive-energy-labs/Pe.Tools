@@ -154,7 +154,7 @@ public static class SpaceView {
     }
 
     /// <summary>Andrew's monotone chain 2D convex hull (CCW, non-collinear).</summary>
-    private static List<(double X, double Y)> ConvexHull2D(IEnumerable<(double X, double Y)> points) {
+    internal static List<(double X, double Y)> ConvexHull2D(IEnumerable<(double X, double Y)> points) {
         var pts = points.OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
         if (pts.Count <= 2) return pts;
 
@@ -177,7 +177,9 @@ public static class SpaceView {
         lower.RemoveAt(lower.Count - 1);
         upper.RemoveAt(upper.Count - 1);
         lower.AddRange(upper);
-        return lower.Count >= 3 ? lower : pts.Take(2).ToList();
+        return lower.Count >= 3
+            ? lower
+            : pts[0] == pts[^1] ? [pts[0]] : [pts[0], pts[^1]];
     }
 
     /// <summary>Iteratively collapses lowest-area hull vertices until count <= maxVertices.</summary>

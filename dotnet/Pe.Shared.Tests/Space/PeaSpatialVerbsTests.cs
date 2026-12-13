@@ -342,7 +342,374 @@ public sealed class PeaSpatialVerbsTests {
         Assert.That(RevitViewImageExporter.Policy.HiddenKinds(includeLinks: false), Does.Contain(HiddenKind.Links));
     }
 
+    [Test]
+    public void SweepContainmentClosesAllManifoldParityRaySplitSeamContactAndVoidCounterexamples() {
+        var complete = CompleteEvidence();
+
+        // 1. Two overlapping enclosing closed cubes in ONE element -> HIT (INSIDE), NEVER CLEAR!
+        //    (Odd-even parity canceled 2 overlapping shells to even = outside; winding number gives W = +2 > 0.5.)
+        var overlappingTris = new List<Tri>();
+        overlappingTris.AddRange(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true));
+        overlappingTris.AddRange(BoxTriangles(2, 2, 2, 22, 22, 22, includeTop: true));
+        var overlappingElem = new ElementMesh(401, "Generic Models", new Aabb(0, 0, 0, 22, 22, 22), overlappingTris);
+        var overlapSeg = Verbs.SweepCore(
+            [BuildSource([overlappingElem])], complete, [(9, 11, 11), (13, 11, 11)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(overlapSeg.Verdict, Is.EqualTo("HIT"), "Two overlapping enclosing solids must report HIT, never parity-cancelled CLEAR.");
+            Assert.That(overlapSeg.ClearanceReason, Is.EqualTo("inside-solid"));
+            Assert.That(overlapSeg.Witnesses!.Single().Relation, Is.EqualTo("INSIDE"));
+        });
+
+        // 2. Two identical coincident enclosing shells in ONE element -> UNKNOWN (4-incident non-manifold edges), NEVER CLEAR!
+        var coincidentTris = new List<Tri>();
+        coincidentTris.AddRange(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true));
+        coincidentTris.AddRange(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true));
+        Assert.That(Verbs.IsClosedManifold(coincidentTris), Is.False, "4-incident edges from coincident shells must fail strict 2-manifold check.");
+        var coincidentElem = new ElementMesh(402, "Generic Models", new Aabb(0, 0, 0, 20, 20, 20), coincidentTris);
+        var coincidentSeg = Verbs.SweepCore(
+            [BuildSource([coincidentElem])], complete, [(8, 10, 10), (12, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(coincidentSeg.Verdict, Is.EqualTo("UNKNOWN"));
+            Assert.That(coincidentSeg.ClearanceReason, Is.EqualTo("non-manifold-enclosure"));
+        });
+
+        // 3. Closed cube with vertices placed directly along all 5 old ray directions from center (10,10,10) -> HIT (INSIDE), NEVER CLEAR!
+        var rayAdversarialCube = MakeCubeWithVerticesOnOldRayDirections(403, "Generic Models", 0, 20, 10, 10, 10);
+        Assert.That(Verbs.IsClosedManifold(rayAdversarialCube.Tris), Is.True, "Subdivided adversarial cube must remain a strict 2-manifold.");
+        var rayAdvSeg = Verbs.SweepCore(
+            [BuildSource([rayAdversarialCube])], complete, [(8, 10, 10), (12, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(rayAdvSeg.Verdict, Is.EqualTo("HIT"), "Van Oosterom-Strackee winding number must have zero ray-grazing degeneracy.");
+            Assert.That(rayAdvSeg.ClearanceReason, Is.EqualTo("inside-solid"));
+            Assert.That(rayAdvSeg.Witnesses!.Single().Relation, Is.EqualTo("INSIDE"));
+        });
+
+        // 4. Closed cube split across 6 separate face PrimRows (no single row AABB contains center (10,10,10)) -> HIT (INSIDE), NEVER CLEAR!
+        var splitCubeSource = BuildSixFaceRowCubeSource(404, "Generic Models", 0, 0, 0, 20, 20, 20);
+        var splitSeg = Verbs.SweepCore(
+            [splitCubeSource], complete, [(8, 10, 10), (12, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(splitSeg.Verdict, Is.EqualTo("HIT"), "Element split across 6 flat face PrimRows must still be recognized via union AABB.");
+            Assert.That(splitSeg.ClearanceReason, Is.EqualTo("inside-solid"));
+            Assert.That(splitSeg.Witnesses!.Single().Relation, Is.EqualTo("INSIDE"));
+        });
+
+        // 5. Cube with a 0.00002 ft (2e-5 ft) open seam -> UNKNOWN (non-manifold-enclosure), NEVER CLEAR!
+        var seamTris = BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: false);
+        const float SeamedTopZ = 20.00002f;
+        var s00 = new Vector3(0, 0, SeamedTopZ);
+        var s10 = new Vector3(20, 0, SeamedTopZ);
+        var s11 = new Vector3(20, 20, SeamedTopZ);
+        var s01 = new Vector3(0, 20, SeamedTopZ);
+        seamTris.Add(new Tri { A = s00, B = s10, C = s11 });
+        seamTris.Add(new Tri { A = s00, B = s11, C = s01 });
+        Assert.That(Verbs.IsClosedManifold(seamTris), Is.False, "0.00002 ft open seam must fail 1e-5 ft manifold vertex matching.");
+        var seamElem = new ElementMesh(405, "Generic Models", new Aabb(0, 0, 0, 20, 20, SeamedTopZ), seamTris);
+        var seamSeg = Verbs.SweepCore(
+            [BuildSource([seamElem])], complete, [(8, 10, 10), (12, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(seamSeg.Verdict, Is.EqualTo("UNKNOWN"));
+            Assert.That(seamSeg.ClearanceReason, Is.EqualTo("non-manifold-enclosure"));
+        });
+
+        // 6. Exact face contact (d == 0) with clearanceFt == 0 -> HIT (surface-hit), NEVER CLEAR!
+        var touchCube = MakeBoxElement(406, "Walls", 0, 0, 0, 10, 10, 10);
+        // Sweep box spans x:[10, 14], y:[4.5, 5.5], z:[4.5, 5.5] -> flush contact on x == 10 face.
+        var contactSeg = Verbs.SweepCore(
+            [BuildSource([touchCube])], complete, [(10, 5, 5), (14, 5, 5)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 0.0, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(contactSeg.Verdict, Is.EqualTo("HIT"), "Exact face contact (d == 0) with clearanceFt == 0 must be HIT, never CLEAR.");
+            Assert.That(contactSeg.ClearanceReason, Is.EqualTo("surface-hit"));
+            Assert.That(contactSeg.MinGapFt, Is.EqualTo(0.0).Within(1e-6));
+            Assert.That(contactSeg.Witnesses!.Single().Relation, Is.EqualTo("HIT"));
+        });
+
+        // 7. Outer cube + inner inward-oriented void cavity -> CLEAR inside void, HIT (INSIDE) inside wall!
+        var hollowTris = new List<Tri>();
+        hollowTris.AddRange(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true));
+        hollowTris.AddRange(InvertTriangles(BoxTriangles(5, 5, 5, 15, 15, 15, includeTop: true)));
+        Assert.That(Verbs.IsClosedManifold(hollowTris), Is.True);
+        var hollowSource = BuildSource([new ElementMesh(407, "Generic Models", new Aabb(0, 0, 0, 20, 20, 20), hollowTris)]);
+        var inVoidSeg = Verbs.SweepCore(
+            [hollowSource], complete, [(9, 10, 10), (11, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        var inWallSeg = Verbs.SweepCore(
+            [hollowSource], complete, [(1.5, 10, 10), (3.5, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 0.5, Filter.Default).Segments.Single();
+        Assert.Multiple(() => {
+            Assert.That(inVoidSeg.Verdict, Is.EqualTo("CLEAR"), "Sweep strictly inside inward-oriented void cavity must certify CLEAR.");
+            Assert.That(inWallSeg.Verdict, Is.EqualTo("HIT"), "Sweep inside solid wall between outer shell and void must report HIT.");
+            Assert.That(inWallSeg.ClearanceReason, Is.EqualTo("inside-solid"));
+        });
+
+        // 8. Standalone inverted closed solid (negative volume, no enclosing outer shell) -> HIT (INSIDE), NEVER CLEAR!
+        var invertedCube = new ElementMesh(408, "Generic Models", new Aabb(0, 0, 0, 20, 20, 20),
+            InvertTriangles(BoxTriangles(0, 0, 0, 20, 20, 20, includeTop: true)));
+        var invertedSeg = Verbs.SweepCore(
+            [BuildSource([invertedCube])], complete, [(8, 10, 10), (12, 10, 10)],
+            widthFt: 1.0, heightFt: 1.0, clearanceFt: 1.0, Filter.Default).Segments.Single();
+        Assert.That(invertedSeg.Verdict, Is.EqualTo("HIT"));
+        Assert.That(invertedSeg.ClearanceReason, Is.EqualTo("inside-solid"));
+    }
+
+    [Test]
+    public void CoverageCompletenessAndSparseReachRefuseStaleOrPartialClaims() {
+        var host = new Placement("doc-host", null);
+        var complete = CompleteEvidence();
+        Assert.That(complete.HasCompleteCoverage(), Is.True);
+
+        // Failed / Deferred / Partial / Approximate acquisition WITHOUT Coverage gaps -> NOT complete!
+        foreach (var badOutcome in new[] { AcquisitionOutcome.Failed, AcquisitionOutcome.Deferred, AcquisitionOutcome.Partial, AcquisitionOutcome.Approximate }) {
+            var bad = complete with {
+                Acquisition = [new Acquisition(host, "uid-1", badOutcome, AcquisitionReason.GeometryRead)],
+                Coverage = [],
+            };
+            Assert.That(bad.HasCompleteCoverage(), Is.False, $"{badOutcome} acquisition without CoverageGap must fail HasCompleteCoverage.");
+            Assert.That(bad.Summary.Complete, Is.False, $"{badOutcome} acquisition must mark Summary.Complete false.");
+            Assert.That(bad.Summarize().HasCompleteCoverage(), Is.False, $"Summarized {badOutcome} acquisition must remain incomplete.");
+        }
+
+        // AcquisitionRequested == false -> NOT complete!
+        var statusOnly = complete with { Resolved = complete.Resolved with { AcquisitionRequested = false } };
+        Assert.That(statusOnly.HasCompleteCoverage(), Is.False);
+        Assert.That(statusOnly.Summary.Complete, Is.False);
+
+        // Summarized complete evidence mutated via `with { Coverage = [gap] }` -> MUST return false (no stale _summary trust)!
+        var summarized = complete.Summarize();
+        Assert.That(summarized.HasCompleteCoverage(), Is.True);
+        var mutatedWithGap = summarized with {
+            Coverage = [new CoverageGap(host, "uid-1", CoverageReason.FailedGeometry, 1)],
+        };
+        Assert.That(mutatedWithGap.HasCompleteCoverage(), Is.False, "Mutating a summarized copy via `with { Coverage = [gap] }` must never trust stale _summary.");
+        Assert.That(mutatedWithGap.Summarize().HasCompleteCoverage(), Is.False);
+
+        // Unsummarized evidence whose Summary was read then mutated via `with` must not carry stale cached _summary!
+        _ = complete.Summary;
+        var mutatedUnsummarized = complete with {
+            Coverage = [new CoverageGap(host, "uid-2", CoverageReason.Deferred, 1)],
+        };
+        Assert.That(mutatedUnsummarized.HasCompleteCoverage(), Is.False);
+        Assert.That(mutatedUnsummarized.Summary.Complete, Is.False);
+
+        // Sparse World.Require: refuses empty reach and uncovered sparse reach, accepts covered reach.
+        var bigScope = new Aabb(0, 0, 0, 100, 100, 100);
+        var emptyReachWorld = new World("doc-host", 1, bigScope) { Reach = [] };
+        Assert.Throws<ArgumentException>(() => emptyReachWorld.Require(new Aabb(1, 1, 1, 2, 2, 2)));
+
+        var sparseReachWorld = new World("doc-host", 1, bigScope) {
+            Reach = [[
+                0, 0, 0, 10, 0, 0, 0, 10, 0, 10, 10, 0,
+                0, 0, 10, 10, 0, 10, 0, 10, 10, 10, 10, 10,
+            ]],
+        };
+        Assert.DoesNotThrow(() => sparseReachWorld.Require(new Aabb(1, 1, 1, 9, 9, 9)));
+        Assert.Throws<ArgumentException>(() => sparseReachWorld.Require(new Aabb(50, 50, 50, 60, 60, 60)),
+            "Question inside Scope but outside sparse Reach must be refused.");
+    }
+
+    [Test]
+    public void ProbePlenumClearBandStrictlyUsesHitsAboveCeilingAndNeverFabricatesRoomHeight() {
+        // Case 1: Floor at 0, ceiling at 9, structure at 12, pipe below ceiling at 8 AND pipe in plenum at 10 -> ClearBandFt == 1.0 (NOT 3.0!).
+        var elements = new[] {
+            MakeBoxElement(501, "Floors", 0, 0, -1, 20, 20, 0),
+            MakeBoxElement(502, "Ceilings", 0, 0, 9, 20, 20, 9.2),
+            MakeBoxElement(503, "Structural Framing", 0, 0, 12, 20, 20, 13.5),
+            MakeBoxElement(504, "Pipes", 0, 0, 8.0, 20, 20, 8.5),   // below ceiling
+            MakeBoxElement(505, "Pipes", 0, 0, 10.0, 20, 20, 10.5), // inside plenum
+        };
+        var answer = Verbs.ProbeBatchCore(
+            [BuildSource(elements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions);
+        var sample = answer.Samples!.Single();
+        Assert.Multiple(() => {
+            Assert.That(sample.CeilingSoffitZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(sample.LowestStructureZ, Is.EqualTo(12.0).Within(1e-4));
+            Assert.That(sample.LowestMepZ, Is.EqualTo(10.0).Within(1e-4));
+            Assert.That(sample.ClearBandFt, Is.EqualTo(1.0).Within(1e-4), "Plenum pipe at 10 ft above ceiling at 9 ft must yield ClearBandFt == 1.0, not 3.0.");
+        });
+
+        // Case 2: Floor at 0, ceiling at 9, pipe below ceiling at 8, NO structure/MEP above ceiling -> ClearBandFt == null (NOT room height 9.0!).
+        var noUpperElements = new[] {
+            MakeBoxElement(506, "Floors", 0, 0, -1, 20, 20, 0),
+            MakeBoxElement(507, "Ceilings", 0, 0, 9, 20, 20, 9.2),
+            MakeBoxElement(508, "Pipes", 0, 0, 8.0, 20, 20, 8.5),
+        };
+        var noUpperSample = Verbs.ProbeBatchCore(
+            [BuildSource(noUpperElements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
+        Assert.Multiple(() => {
+            Assert.That(noUpperSample.CeilingSoffitZ, Is.EqualTo(9.0).Within(1e-4));
+            Assert.That(noUpperSample.LowestStructureZ, Is.Null);
+            Assert.That(noUpperSample.LowestMepZ, Is.Null);
+            Assert.That(noUpperSample.ClearBandFt, Is.Null, "Unobserved upper plenum boundary must yield ClearBandFt == null.");
+        });
+
+        // Case 3: No ceiling at all (floor at 0, structure at 12) -> ClearBandFt == null!
+        var noCeilingElements = new[] {
+            MakeBoxElement(509, "Floors", 0, 0, -1, 20, 20, 0),
+            MakeBoxElement(510, "Structural Framing", 0, 0, 12, 20, 20, 13.5),
+        };
+        var noCeilingSample = Verbs.ProbeBatchCore(
+            [BuildSource(noCeilingElements)], CompleteEvidence().Summarize(), [0.0], [(10, 10, 5)],
+            Filter.Default, maxDistanceFt: 50.0, ProbePurpose.Obstructions).Samples!.Single();
+        Assert.That(noCeilingSample.CeilingSoffitZ, Is.Null);
+        Assert.That(noCeilingSample.ClearBandFt, Is.Null);
+    }
+
+    [Test]
+    public void ConvexHull2DCollinearReturnsExtremesNotFirstTwoPoints() {
+        var hull = SpaceView.ConvexHull2D([(0.0, 0.0), (1.0, 0.0), (10.0, 0.0)]);
+        Assert.Multiple(() => {
+            Assert.That(hull, Has.Count.EqualTo(2));
+            Assert.That(hull[0], Is.EqualTo((0.0, 0.0)));
+            Assert.That(hull[1], Is.EqualTo((10.0, 0.0)));
+        });
+    }
+
+    [Test]
+    public void SpaceOpsEvidenceDiskCacheCanonicalizesObservedAtAndCapsAt32Files() {
+        var host = new Placement("doc-host", null);
+        var cacheDir = Directory.CreateTempSubdirectory("pe-space-evidence-cap-").FullName;
+        try {
+            // Identical evidence with different ObservedAt timestamps must map to the exact same cache id.
+            var evA = CompleteEvidence() with {
+                ObservedAt = new DateTime(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc),
+                Acquisition = [new Acquisition(host, "uid-same", AcquisitionOutcome.Acquired, AcquisitionReason.None)],
+            };
+            var evB = evA with { ObservedAt = new DateTime(2026, 12, 14, 2, 30, 0, DateTimeKind.Utc) };
+            var refA = SpaceOps.ProjectEvidence(evA, includeFull: false, cacheDir).Summary.FullEvidenceRef;
+            var refB = SpaceOps.ProjectEvidence(evB, includeFull: false, cacheDir).Summary.FullEvidenceRef;
+            Assert.That(refA, Is.Not.Null);
+            Assert.That(refB, Is.EqualTo(refA), "Canonical ObservedAt hashing must deduplicate identical evidence across timestamps.");
+
+            // Write 40 distinct evidences -> disk cache must stay bounded at <= 32 .json files.
+            string? lastRef = null;
+            for (var i = 0; i < 40; i++) {
+                var ev = CompleteEvidence() with {
+                    Revision = 100 + i,
+                    Acquisition = [new Acquisition(host, $"uid-distinct-{i}", AcquisitionOutcome.Acquired, AcquisitionReason.None)],
+                };
+                lastRef = SpaceOps.ProjectEvidence(ev, includeFull: false, cacheDir).Summary.FullEvidenceRef;
+            }
+
+            var jsonFiles = Directory.GetFiles(cacheDir, "*.json");
+            Assert.That(jsonFiles.Length, Is.LessThanOrEqualTo(32), "space-evidence disk cache must be capped at 32 newest .json files.");
+            var lastId = lastRef!["space-evidence/".Length..];
+            Assert.That(File.Exists(Path.Combine(cacheDir, lastId + ".json")), Is.True, "Most recently written evidence file must be retained.");
+        } finally {
+            Directory.Delete(cacheDir, true);
+        }
+    }
+
     // ---------- pure geometry test helpers ----------
+
+    private static List<Tri> InvertTriangles(IReadOnlyList<Tri> tris) =>
+        tris.Select(t => new Tri { A = t.A, B = t.C, C = t.B, Prim = t.Prim }).ToList();
+
+    private static Verbs.ManagedSource BuildSixFaceRowCubeSource(
+        long elementId, string category, float x0, float y0, float z0, float x1, float y1, float z1
+    ) {
+        var v000 = new Vector3(x0, y0, z0);
+        var v100 = new Vector3(x1, y0, z0);
+        var v110 = new Vector3(x1, y1, z0);
+        var v010 = new Vector3(x0, y1, z0);
+        var v001 = new Vector3(x0, y0, z1);
+        var v101 = new Vector3(x1, y0, z1);
+        var v111 = new Vector3(x1, y1, z1);
+        var v011 = new Vector3(x0, y1, z1);
+
+        var faces = new (Vector3 A, Vector3 B, Vector3 C, Vector3 D, Aabb Box)[] {
+            (v000, v010, v110, v100, new Aabb(x0, y0, z0, x1, y1, z0)), // Bottom (flat in Z)
+            (v000, v100, v101, v001, new Aabb(x0, y0, z0, x1, y0, z1)), // -Y (flat in Y)
+            (v010, v011, v111, v110, new Aabb(x0, y1, z0, x1, y1, z1)), // +Y (flat in Y)
+            (v000, v001, v011, v010, new Aabb(x0, y0, z0, x0, y1, z1)), // -X (flat in X)
+            (v100, v110, v111, v101, new Aabb(x1, y0, z0, x1, y1, z1)), // +X (flat in X)
+            (v001, v101, v111, v011, new Aabb(x0, y0, z1, x1, y1, z1)), // Top (flat in Z)
+        };
+
+        var prims = new PrimRow[faces.Length];
+        var starts = new int[faces.Length + 1];
+        var tris = new Tri[faces.Length * 2];
+        for (var i = 0; i < faces.Length; i++) {
+            var f = faces[i];
+            starts[i] = i * 2;
+            tris[i * 2] = new Tri { A = f.A, B = f.B, C = f.C, Prim = i };
+            tris[(i * 2) + 1] = new Tri { A = f.A, B = f.C, C = f.D, Prim = i };
+            prims[i] = new PrimRow(0, elementId, $"uid-{elementId}", category, PrimKind.Solid, f.Box, 2);
+        }
+        starts[faces.Length] = tris.Length;
+        return new Verbs.ManagedSource(
+            0, SourceKind.Host, "doc-host", new Placement("doc-host", null), null, null,
+            prims, tris, starts, Bvh.Build(tris));
+    }
+
+    /// <summary>
+    ///     Builds a closed oriented 2-manifold cube [lo, hi]^3 where every face pierced by one of the 5 legacy
+    ///     ray directions from (cx, cy, cz) is fanned around an interior vertex placed directly ON that ray!
+    /// </summary>
+    private static ElementMesh MakeCubeWithVerticesOnOldRayDirections(
+        long id, string category, float lo, float hi, double cx, double cy, double cz
+    ) {
+        var oldDirs = new (double X, double Y, double Z)[] {
+            (0.9731, 0.1729, 0.1523),   // exits +X
+            (-0.2143, 0.9417, 0.2591),  // exits +Y
+            (0.1387, -0.2719, 0.9522),  // exits +Z
+            (-0.7813, -0.5129, 0.3557), // exits -X
+            (0.4127, 0.6319, -0.6561),  // exits -Z
+        };
+
+        var facePins = new Dictionary<int, Vector3>();
+        foreach (var d in oldDirs) {
+            var tx = d.X > 0 ? (hi - cx) / d.X : d.X < 0 ? (lo - cx) / d.X : double.PositiveInfinity;
+            var ty = d.Y > 0 ? (hi - cy) / d.Y : d.Y < 0 ? (lo - cy) / d.Y : double.PositiveInfinity;
+            var tz = d.Z > 0 ? (hi - cz) / d.Z : d.Z < 0 ? (lo - cz) / d.Z : double.PositiveInfinity;
+            var t = Math.Min(tx, Math.Min(ty, tz));
+            var hit = new Vector3((float)(cx + (d.X * t)), (float)(cy + (d.Y * t)), (float)(cz + (d.Z * t)));
+            var faceIdx = tx <= ty && tx <= tz ? (d.X > 0 ? 4 : 3)
+                : ty <= tz ? (d.Y > 0 ? 2 : 1)
+                : (d.Z > 0 ? 5 : 0);
+            facePins[faceIdx] = hit;
+        }
+
+        var v000 = new Vector3(lo, lo, lo);
+        var v100 = new Vector3(hi, lo, lo);
+        var v110 = new Vector3(hi, hi, lo);
+        var v010 = new Vector3(lo, hi, lo);
+        var v001 = new Vector3(lo, lo, hi);
+        var v101 = new Vector3(hi, lo, hi);
+        var v111 = new Vector3(hi, hi, hi);
+        var v011 = new Vector3(lo, hi, hi);
+
+        var quads = new (Vector3 A, Vector3 B, Vector3 C, Vector3 D)[] {
+            (v000, v010, v110, v100), // 0: -Z
+            (v000, v100, v101, v001), // 1: -Y
+            (v010, v011, v111, v110), // 2: +Y
+            (v000, v001, v011, v010), // 3: -X
+            (v100, v110, v111, v101), // 4: +X
+            (v001, v101, v111, v011), // 5: +Z
+        };
+
+        var tris = new List<Tri>(24);
+        for (var fi = 0; fi < quads.Length; fi++) {
+            var (a, b, c, d) = quads[fi];
+            if (facePins.TryGetValue(fi, out var p)) {
+                tris.Add(new Tri { A = a, B = b, C = p });
+                tris.Add(new Tri { A = b, B = c, C = p });
+                tris.Add(new Tri { A = c, B = d, C = p });
+                tris.Add(new Tri { A = d, B = a, C = p });
+            } else {
+                tris.Add(new Tri { A = a, B = b, C = c });
+                tris.Add(new Tri { A = a, B = c, C = d });
+            }
+        }
+        return new ElementMesh(id, category, new Aabb(lo, lo, lo, hi, hi, hi), tris);
+    }
 
     private sealed record ElementMesh(long Id, string Category, Aabb Box, List<Tri> Tris);
 

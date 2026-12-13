@@ -218,16 +218,14 @@ public static class Verbs {
 
     public const int DefaultMaxSweepWitnesses = 8;
     public const int DefaultMaxProbePoints = 64;
-    private const double ManifoldGridScale = 10_000.0; // 1e-4 ft (~0.0012 in)
+    private const double ManifoldGridScale = 100_000.0; // 1e-5 ft (~0.00012 in); rejects >= 2e-5 ft open seams
+    private const double ContactTolFt = 1e-9;
 
-    // Non-axis-aligned irrational directions for robust odd-even ray-parity containment testing.
-    private static readonly (double X, double Y, double Z)[] ContainmentRayDirs = [
-        NormalizeDir(0.9731, 0.1729, 0.1523),
-        NormalizeDir(-0.2143, 0.9417, 0.2591),
-        NormalizeDir(0.1387, -0.2719, 0.9522),
-        NormalizeDir(-0.7813, -0.5129, 0.3557),
-        NormalizeDir(0.4127, 0.6319, -0.6561),
-    ];
+    internal enum ContainmentResult {
+        Outside,
+        Inside,
+        Indeterminate,
+    }
 
     private static readonly HashSet<string> StructureCategories = new(StringComparer.OrdinalIgnoreCase) {
         "Structural Framing", "Structural Columns", "Structural Trusses", "Structural Foundations",
@@ -287,10 +285,15 @@ public static class Verbs {
         public double MaxZ { get; set; }
     }
 
-    private static (double X, double Y, double Z) NormalizeDir(double x, double y, double z) {
-        var len = Math.Sqrt((x * x) + (y * y) + (z * z));
-        return (x / len, y / len, z / len);
+    private struct EdgeIncidence {
+        public int Tri0;
+        public sbyte Dir0;
+        public int Tri1;
+        public sbyte Dir1;
+        public int Count;
     }
+
+    private sealed record ManifoldShell(List<Tri> Tris, double SignedVolume, Aabb Box);
 
     /// <summary>
     ///     Sweep a rectangular profile along a polyline, collecting up to <paramref name="maxWitnesses" /> distinct
@@ -320,7 +323,10 @@ public static class Verbs {
         int maxWitnesses = DefaultMaxSweepWitnesses
     ) {
         filter ??= Filter.Default;
-        world.Require(Bounds(SweepReach(polyline, widthFt, heightFt, clearanceFt)), filter);
+        var segReachBoxes = SweepReach(polyline, widthFt, heightFt, clearanceFt)
+            .Select(corners => Bounds([corners]))
+            .ToList();
+        world.Require(segReachBoxes, filter);
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var evidence = world.EvidenceFor(touched, filter);
         var sources = touched.Select(ManagedSource.From).ToArray();
@@ -345,6 +351,24 @@ public static class Verbs {
         var coverageComplete = evidence.HasCompleteCoverage();
         int candidates = 0, examined = 0, skipped = 0;
 
+        // Pre-group ALL filter-passing PrimRows per (Source, ElementId) with per-element union AABB
+        // so elements split across multiple PrimRows (e.g. separate face rows) keep their full solid identity.
+        var elementGroups = new Dictionary<(int Source, long ElementId), (ManagedSource Source, List<int> RowIndices, Aabb UnionBox)>();
+        foreach (var s in sources) {
+            var prims = s.Prims;
+            for (var pi = 0; pi < prims.Length; pi++) {
+                var row = prims[pi];
+                if (!filter.Wants(row, s.DocumentKey, s.Placement)) continue;
+                var ekey = (s.Source, row.ElementId);
+                if (!elementGroups.TryGetValue(ekey, out var entry)) {
+                    elementGroups[ekey] = (s, [pi], row.Box);
+                } else {
+                    entry.RowIndices.Add(pi);
+                    elementGroups[ekey] = (s, entry.RowIndices, UnionAabb(entry.UnionBox, row.Box));
+                }
+            }
+        }
+
         for (var i = 0; i + 1 < polyline.Count; i++) {
             var p0 = polyline[i];
             var p1 = polyline[i + 1];
@@ -352,12 +376,11 @@ public static class Verbs {
             // threshold, not padding on the solid: a gap is always measured to the profile itself.
             var frame = BoxFrame.FromSegment(p0.X, p0.Y, p0.Z, p1.X, p1.Y, p1.Z, widthFt, heightFt);
             var wb = frame.WorldBounds();
-            var reachBox = wb.Expand(clearanceFt);
+            var reachBox = wb.Expand(Math.Max(clearanceFt, 1e-6));
 
             var witnesses = new Dictionary<(int Source, long ElementId), WitnessAccumulator>();
-            var enclosingCandidates = new Dictionary<(int Source, long ElementId), (ManagedSource Source, List<int> RowIndices, Aabb Box)>();
 
-            // Pass 1: find all distinct elements within clearanceFt (and gather AABB-enclosing candidates).
+            // Pass 1: find all distinct elements within clearanceFt (or in exact face contact d <= ContactTolFt).
             foreach (var s in sources) {
                 var prims = s.Prims;
                 var tris = s.Tris;
@@ -369,17 +392,6 @@ public static class Verbs {
                     if (!filter.Wants(row, s.DocumentKey, s.Placement)) {
                         skipped++;
                         continue;
-                    }
-
-                    // Track elements whose AABB encloses the segment centerline midpoint for containment testing.
-                    if (ContainsPoint(row.Box, frame.Cx, frame.Cy, frame.Cz)) {
-                        var ekey = (s.Source, row.ElementId);
-                        if (!enclosingCandidates.TryGetValue(ekey, out var entry)) {
-                            enclosingCandidates[ekey] = (s, [pi], row.Box);
-                        } else {
-                            entry.RowIndices.Add(pi);
-                            enclosingCandidates[ekey] = (s, entry.RowIndices, UnionAabb(entry.Box, row.Box));
-                        }
                     }
 
                     if (!row.Box.Overlaps(reachBox)) {
@@ -394,8 +406,13 @@ public static class Verbs {
                     var tEnd = starts[pi + 1];
                     for (var k = tStart; k < tEnd; k++) {
                         examined++;
-                        var d = Geom.BoxTriangle(in frame, in tris[k], elemBest, out var cp);
-                        if (d >= elemBest) continue;
+                        // When clearanceFt == 0 and no hit yet, pass a small positive cap so exact face contact
+                        // (d == 0) is reported with its contact point rather than pruned by BoxTriangle's `d >= cap`.
+                        var queryCap = elemHit ? elemBest : Math.Max(clearanceFt, 1e-6);
+                        var d = Geom.BoxTriangle(in frame, in tris[k], queryCap, out var cp);
+                        var isContact = d <= ContactTolFt;
+                        if (!isContact && d >= clearanceFt) continue;
+                        if (elemHit && d >= elemBest) continue;
                         elemBest = d;
                         elemAt = cp;
                         elemHit = true;
@@ -405,7 +422,7 @@ public static class Verbs {
 
                     _ = cats.Add(row.Category);
                     var key = (s.Source, row.ElementId);
-                    var rel = elemBest < 0 ? "HIT" : "NEAR";
+                    var rel = elemBest <= ContactTolFt ? "HIT" : "NEAR";
                     if (!witnesses.TryGetValue(key, out var existing)) {
                         witnesses[key] = new WitnessAccumulator {
                             Handle = s.HandleFor(row),
@@ -428,10 +445,12 @@ public static class Verbs {
                 }
             }
 
-            // Pass 2: closed-manifold containment test on enclosing AABB candidates not already surface-HIT.
+            // Pass 2: strict oriented 2-manifold shell decomposition + Van Oosterom-Strackee winding test
+            // on every element whose union AABB encloses frame.C and is not already surface-HIT.
             var hasNonManifoldEnclosure = false;
-            foreach (var (key, entry) in enclosingCandidates) {
-                if (witnesses.TryGetValue(key, out var already) && already.DistanceFt < 0) continue;
+            foreach (var (key, entry) in elementGroups) {
+                if (!ContainsPoint(entry.UnionBox, frame.Cx, frame.Cy, frame.Cz)) continue;
+                if (witnesses.TryGetValue(key, out var already) && already.DistanceFt <= ContactTolFt) continue;
 
                 var elemTris = new List<Tri>();
                 foreach (var pi in entry.RowIndices) {
@@ -440,12 +459,12 @@ public static class Verbs {
                     for (var k = tStart; k < tEnd; k++) elemTris.Add(entry.Source.Tris[k]);
                 }
 
-                if (!IsClosedManifold(elemTris)) {
+                var containment = EvaluateContainment(frame.Cx, frame.Cy, frame.Cz, elemTris);
+                if (containment == ContainmentResult.Indeterminate) {
                     hasNonManifoldEnclosure = true;
                     continue;
                 }
-
-                if (!IsPointInsideClosedMesh(frame.Cx, frame.Cy, frame.Cz, elemTris, entry.Box)) continue;
+                if (containment == ContainmentResult.Outside) continue;
 
                 // Segment centerline lies strictly inside a closed solid: compute exact distance to enclosing shell.
                 var wallDist = double.PositiveInfinity;
@@ -468,8 +487,8 @@ public static class Verbs {
                     Relation = "INSIDE",
                     DistanceFt = negGap,
                     ClosestPoint = wallAt,
-                    MinZ = entry.Box.MinZ,
-                    MaxZ = entry.Box.MaxZ,
+                    MinZ = entry.UnionBox.MinZ,
+                    MaxZ = entry.UnionBox.MaxZ,
                 };
             }
 
@@ -490,7 +509,7 @@ public static class Verbs {
 
             if (ranked.Count > 0) {
                 var first = ranked[0];
-                if (first.DistanceFt < 0) {
+                if (first.DistanceFt <= ContactTolFt) {
                     var isInside = first.Relation == "INSIDE";
                     segments.Add(new SweepSegment(
                         i,
@@ -518,7 +537,7 @@ public static class Verbs {
                         reason,
                         keptWitnesses,
                         ranked.Count,
-                        gapRounded));
+                        hasNonManifoldEnclosure || !coverageComplete ? null : gapRounded));
                 }
             } else if (hasNonManifoldEnclosure) {
                 segments.Add(new SweepSegment(
@@ -589,108 +608,224 @@ public static class Verbs {
     }
 
     /// <summary>
-    ///     Closed-manifold (zero-boundary) test on an element's triangle mesh: requires at least 4 non-degenerate
-    ///     triangles and every undirected quantized edge incident on an even number of triangles (2 for a strict
-    ///     2-manifold solid; even >= 2 for kissing multi-solid elements). Any open boundary edge returns false.
+    ///     Strict oriented 2-manifold topology check: every triangle must be non-degenerate, every undirected
+    ///     quantized edge (1e-5 ft grid) must be incident on EXACTLY 2 triangles traversed in opposite half-edge
+    ///     directions, and every connected shell must have >= 4 triangles and non-zero signed volume.
     /// </summary>
-    internal static bool IsClosedManifold(IReadOnlyList<Tri> tris) {
-        if (tris.Count < 4) return false;
-        var edges = new Dictionary<(QuantizedVertex, QuantizedVertex), int>(tris.Count * 2);
-        var nonDegenerate = 0;
+    internal static bool IsClosedManifold(IReadOnlyList<Tri> tris) => TryDecomposeManifoldShells(tris, out _);
 
+    /// <summary>
+    ///     Partitions an element's triangles into strict oriented 2-manifold shells and evaluates exact point
+    ///     containment using the Van Oosterom-Strackee solid-angle generalized winding number (zero ray-grazing
+    ///     degeneracy). Handles multi-solid overlaps, standalone inverted solids, and interior void cavities.
+    /// </summary>
+    internal static ContainmentResult EvaluateContainment(double px, double py, double pz, IReadOnlyList<Tri> tris) {
+        if (!TryDecomposeManifoldShells(tris, out var shells))
+            return ContainmentResult.Indeterminate;
+
+        var windings = new double[shells.Count];
+        for (var i = 0; i < shells.Count; i++) {
+            if (!TryComputeWindingNumber(px, py, pz, shells[i].Tris, out var w))
+                return ContainmentResult.Indeterminate;
+            if (Math.Abs(w - Math.Round(w)) > 0.05)
+                return ContainmentResult.Indeterminate;
+            windings[i] = w;
+        }
+
+        var totalWinding = 0.0;
+        for (var i = 0; i < shells.Count; i++) {
+            var w = windings[i];
+            if (shells[i].SignedVolume < 0.0) {
+                var negVol = -shells[i].SignedVolume;
+                var hasEnclosingPositiveShell = false;
+                for (var j = 0; j < shells.Count; j++) {
+                    if (j == i || shells[j].SignedVolume <= negVol) continue;
+                    if (!ContainsBoxWithTol(shells[j].Box, shells[i].Box, 1e-4)) continue;
+                    // If p lies inside the negative shell, a true enclosing outer shell must also enclose p.
+                    if (Math.Abs(w) <= 0.05 || windings[j] > 0.5) {
+                        hasEnclosingPositiveShell = true;
+                        break;
+                    }
+                }
+                if (!hasEnclosingPositiveShell) w = -w;
+            }
+            totalWinding += w;
+        }
+
+        if (totalWinding > 0.5) return ContainmentResult.Inside;
+        if (totalWinding < -0.05) return ContainmentResult.Indeterminate;
+        return Math.Abs(totalWinding) <= 0.05 ? ContainmentResult.Outside : ContainmentResult.Indeterminate;
+    }
+
+    private static bool TryDecomposeManifoldShells(IReadOnlyList<Tri> tris, out List<ManifoldShell> shells) {
+        shells = [];
+        if (tris.Count < 4) return false;
+
+        var edges = new Dictionary<(QuantizedVertex, QuantizedVertex), EdgeIncidence>(tris.Count * 2);
         for (var i = 0; i < tris.Count; i++) {
             var t = tris[i];
+            double e1x = t.B.X - t.A.X, e1y = t.B.Y - t.A.Y, e1z = t.B.Z - t.A.Z;
+            double e2x = t.C.X - t.A.X, e2y = t.C.Y - t.A.Y, e2z = t.C.Z - t.A.Z;
+            double nx = (e1y * e2z) - (e1z * e2y);
+            double ny = (e1z * e2x) - (e1x * e2z);
+            double nz = (e1x * e2y) - (e1y * e2x);
+            var crossLenSq = (nx * nx) + (ny * ny) + (nz * nz);
+            if (double.IsNaN(crossLenSq) || double.IsInfinity(crossLenSq) || crossLenSq <= 1e-24)
+                return false;
+
             var v0 = QuantizedVertex.From(t.A);
             var v1 = QuantizedVertex.From(t.B);
             var v2 = QuantizedVertex.From(t.C);
-            if (v0 == v1 || v1 == v2 || v2 == v0) continue;
-            nonDegenerate++;
-            AddEdge(edges, v0, v1);
-            AddEdge(edges, v1, v2);
-            AddEdge(edges, v2, v0);
+            if (v0 == v1 || v1 == v2 || v2 == v0) return false;
+
+            if (!AddDirectedEdge(edges, v0, v1, i)
+                || !AddDirectedEdge(edges, v1, v2, i)
+                || !AddDirectedEdge(edges, v2, v0, i))
+                return false;
         }
 
-        if (nonDegenerate < 4 || edges.Count == 0) return false;
-        foreach (var count in edges.Values)
-            if ((count & 1) != 0) return false;
-        return true;
+        if (edges.Count == 0) return false;
 
-        static void AddEdge(Dictionary<(QuantizedVertex, QuantizedVertex), int> map, QuantizedVertex a, QuantizedVertex b) {
-            var key = a.CompareTo(b) < 0 ? (a, b) : (b, a);
-            map.TryGetValue(key, out var count);
-            map[key] = count + 1;
+        var parent = new int[tris.Count];
+        for (var i = 0; i < parent.Length; i++) parent[i] = i;
+
+        int Find(int x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        }
+
+        foreach (var inc in edges.Values) {
+            if (inc.Count != 2) return false;
+            var ra = Find(inc.Tri0);
+            var rb = Find(inc.Tri1);
+            if (ra != rb) parent[rb] = ra;
+        }
+
+        var groups = new Dictionary<int, List<Tri>>();
+        for (var i = 0; i < tris.Count; i++) {
+            var root = Find(i);
+            if (!groups.TryGetValue(root, out var list)) {
+                list = [];
+                groups[root] = list;
+            }
+            list.Add(tris[i]);
+        }
+
+        shells = new List<ManifoldShell>(groups.Count);
+        foreach (var list in groups.Values) {
+            if (list.Count < 4) return false;
+            double ox = list[0].A.X, oy = list[0].A.Y, oz = list[0].A.Z;
+            double vol6 = 0.0;
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+            for (var i = 0; i < list.Count; i++) {
+                var t = list[i];
+                double ax = t.A.X - ox, ay = t.A.Y - oy, az = t.A.Z - oz;
+                double bx = t.B.X - ox, by = t.B.Y - oy, bz = t.B.Z - oz;
+                double cx = t.C.X - ox, cy = t.C.Y - oy, cz = t.C.Z - oz;
+                vol6 += (ax * ((by * cz) - (bz * cy)))
+                      + (ay * ((bz * cx) - (bx * cz)))
+                      + (az * ((bx * cy) - (by * cx)));
+
+                IncludeVertex(t.A, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+                IncludeVertex(t.B, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+                IncludeVertex(t.C, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
+            }
+
+            var signedVolume = vol6 / 6.0;
+            if (double.IsNaN(signedVolume) || double.IsInfinity(signedVolume) || Math.Abs(signedVolume) <= 1e-12)
+                return false;
+
+            shells.Add(new ManifoldShell(list, signedVolume, new Aabb(minX, minY, minZ, maxX, maxY, maxZ)));
+        }
+
+        return shells.Count > 0;
+
+        static bool AddDirectedEdge(
+            Dictionary<(QuantizedVertex, QuantizedVertex), EdgeIncidence> map,
+            QuantizedVertex from,
+            QuantizedVertex to,
+            int triIdx
+        ) {
+            var forward = from.CompareTo(to) < 0;
+            var key = forward ? (from, to) : (to, from);
+            sbyte dir = forward ? (sbyte)1 : (sbyte)-1;
+            if (!map.TryGetValue(key, out var inc)) {
+                map[key] = new EdgeIncidence { Tri0 = triIdx, Dir0 = dir, Tri1 = -1, Dir1 = 0, Count = 1 };
+                return true;
+            }
+            if (inc.Count >= 2) return false;
+            if (inc.Dir0 + dir != 0) return false;
+            inc.Tri1 = triIdx;
+            inc.Dir1 = dir;
+            inc.Count = 2;
+            map[key] = inc;
+            return true;
+        }
+
+        static void IncludeVertex(
+            Vector3 v,
+            ref double minX, ref double minY, ref double minZ,
+            ref double maxX, ref double maxY, ref double maxZ
+        ) {
+            if (v.X < minX) minX = v.X; if (v.X > maxX) maxX = v.X;
+            if (v.Y < minY) minY = v.Y; if (v.Y > maxY) maxY = v.Y;
+            if (v.Z < minZ) minZ = v.Z; if (v.Z > maxZ) maxZ = v.Z;
         }
     }
 
     /// <summary>
-    ///     Exact odd-even ray-parity containment test for a point against a verified closed-manifold mesh.
-    ///     Casts non-axis-aligned rays, discards any ray that grazes a triangle edge/vertex, and takes a
-    ///     majority vote across up to 3 clean rays.
+    ///     Van Oosterom-Strackee solid-angle generalized winding number in double precision.
+    ///     Returns false if the query point lies on a vertex, edge, or triangle interior.
     /// </summary>
-    internal static bool IsPointInsideClosedMesh(double px, double py, double pz, IReadOnlyList<Tri> tris, Aabb box) {
-        var dx = box.MaxX - box.MinX;
-        var dy = box.MaxY - box.MinY;
-        var dz = box.MaxZ - box.MinZ;
-        var rayLen = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)) + 10.0;
+    private static bool TryComputeWindingNumber(double px, double py, double pz, IReadOnlyList<Tri> tris, out double winding) {
+        var omega = 0.0;
+        for (var i = 0; i < tris.Count; i++) {
+            var t = tris[i];
+            double ax = t.A.X - px, ay = t.A.Y - py, az = t.A.Z - pz;
+            double bx = t.B.X - px, by = t.B.Y - py, bz = t.B.Z - pz;
+            double cx = t.C.X - px, cy = t.C.Y - py, cz = t.C.Z - pz;
 
-        var cleanRays = 0;
-        var insideVotes = 0;
-        for (var r = 0; r < ContainmentRayDirs.Length && cleanRays < 3; r++) {
-            var dir = ContainmentRayDirs[r];
-            var ex = px + (dir.X * rayLen);
-            var ey = py + (dir.Y * rayLen);
-            var ez = pz + (dir.Z * rayLen);
-            var hits = 0;
-            var grazing = false;
-
-            for (var i = 0; i < tris.Count; i++) {
-                var status = RayTriangleParity(px, py, pz, ex, ey, ez, tris[i]);
-                if (status < 0) {
-                    grazing = true;
-                    break;
-                }
-                hits += status;
+            var la = Math.Sqrt((ax * ax) + (ay * ay) + (az * az));
+            var lb = Math.Sqrt((bx * bx) + (by * by) + (bz * bz));
+            var lc = Math.Sqrt((cx * cx) + (cy * cy) + (cz * cz));
+            if (la <= 1e-12 || lb <= 1e-12 || lc <= 1e-12) {
+                winding = double.NaN;
+                return false;
             }
 
-            if (grazing) continue;
-            cleanRays++;
-            if ((hits & 1) == 1) insideVotes++;
+            // Normalize to unit rays for scale-invariant solid-angle evaluation without overflow/underflow.
+            double uax = ax / la, uay = ay / la, uaz = az / la;
+            double ubx = bx / lb, uby = by / lb, ubz = bz / lb;
+            double ucx = cx / lc, ucy = cy / lc, ucz = cz / lc;
+
+            var det = (uax * ((uby * ucz) - (ubz * ucy)))
+                    + (uay * ((ubz * ucx) - (ubx * ucz)))
+                    + (uaz * ((ubx * ucy) - (uby * ucx)));
+            var ab = (uax * ubx) + (uay * uby) + (uaz * ubz);
+            var bc = (ubx * ucx) + (uby * ucy) + (ubz * ucz);
+            var ca = (ucx * uax) + (ucy * uay) + (ucz * uaz);
+            var den = 1.0 + ab + bc + ca;
+
+            if (Math.Abs(det) <= 1e-12 && den <= 1e-12) {
+                winding = double.NaN;
+                return false;
+            }
+
+            omega += 2.0 * Math.Atan2(det, den);
         }
 
-        return cleanRays > 0 && insideVotes * 2 > cleanRays;
+        winding = omega / (4.0 * Math.PI);
+        return !double.IsNaN(winding) && !double.IsInfinity(winding);
     }
 
-    /// <summary>Returns 1 for a clean interior hit, 0 for a clean miss, or -1 if the ray grazes an edge/vertex/plane.</summary>
-    private static int RayTriangleParity(
-        double p0x, double p0y, double p0z,
-        double p1x, double p1y, double p1z,
-        in Tri t
-    ) {
-        double ax = t.A.X, ay = t.A.Y, az = t.A.Z;
-        double bx = t.B.X, by = t.B.Y, bz = t.B.Z;
-        double cx = t.C.X, cy = t.C.Y, cz = t.C.Z;
-        double dx = p1x - p0x, dy = p1y - p0y, dz = p1z - p0z;
-        double e1x = bx - ax, e1y = by - ay, e1z = bz - az;
-        double e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
-        double hx = (dy * e2z) - (dz * e2y), hy = (dz * e2x) - (dx * e2z), hz = (dx * e2y) - (dy * e2x);
-        var det = (e1x * hx) + (e1y * hy) + (e1z * hz);
-        if (Math.Abs(det) < 1e-12) return 0;
-
-        var inv = 1.0 / det;
-        double sx = p0x - ax, sy = p0y - ay, sz = p0z - az;
-        var u = inv * ((sx * hx) + (sy * hy) + (sz * hz));
-        if (u < -1e-6 || u > 1.0 + 1e-6) return 0;
-
-        double qx = (sy * e1z) - (sz * e1y), qy = (sz * e1x) - (sx * e1z), qz = (sx * e1y) - (sy * e1x);
-        var v = inv * ((dx * qx) + (dy * qy) + (dz * qz));
-        if (v < -1e-6 || u + v > 1.0 + 1e-6) return 0;
-
-        var s = inv * ((e2x * qx) + (e2y * qy) + (e2z * qz));
-        if (s <= 0.0 || s > 1.0) return 0;
-
-        if (u < 1e-6 || v < 1e-6 || (1.0 - u - v) < 1e-6) return -1;
-        return 1;
-    }
+    private static bool ContainsBoxWithTol(Aabb outer, Aabb inner, double tol) =>
+        outer.MinX - tol <= inner.MinX && outer.MaxX + tol >= inner.MaxX
+        && outer.MinY - tol <= inner.MinY && outer.MaxY + tol >= inner.MaxY
+        && outer.MinZ - tol <= inner.MinZ && outer.MaxZ + tol >= inner.MaxZ;
 
     private static bool ContainsPoint(Aabb box, double x, double y, double z) =>
         x >= box.MinX && x <= box.MaxX && y >= box.MinY && y <= box.MaxY && z >= box.MinZ && z <= box.MaxZ;
@@ -893,7 +1028,8 @@ public static class Verbs {
     ) {
         if (points is not { Count: > 0 }) throw new ArgumentException("At least one probe point is required.", nameof(points));
         filter ??= Filter.Default;
-        world.Require(BatchColumns(points, maxDistanceFt), filter);
+        var columns = points.Select(p => Column(p, maxDistanceFt)).ToList();
+        world.Require(columns, filter);
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var levelZs = new FilteredElementCollector(world.HostDocument).OfClass(typeof(Level)).Cast<Level>()
             .Select(l => l.ProjectElevation).ToList();
@@ -1035,30 +1171,59 @@ public static class Verbs {
                     ? up.Z
                     : (double?)null);
 
-            double? clearBandFt = null;
+            double? lowestStructureAboveCeilingZ = null;
+            double? lowestMepAboveCeilingZ = null;
             if (ceilingSoffitZ is { } soffit) {
+                var plenumOriginZ = soffit + 1e-4;
+                var plenumMaxDist = maxDistanceFt - (plenumOriginZ - pz);
+                var needStructPlenumRay = structZ is { } s0 && s0 <= plenumOriginZ;
+                var needMepPlenumRay = mepZ is { } m0 && m0 <= plenumOriginZ;
+                if (!needStructPlenumRay && structZ is { } sAbove && sAbove > plenumOriginZ)
+                    lowestStructureAboveCeilingZ = sAbove;
+                if (!needMepPlenumRay && mepZ is { } mAbove && mAbove > plenumOriginZ)
+                    lowestMepAboveCeilingZ = mAbove;
+
+                if (plenumMaxDist > 0.0 && (needStructPlenumRay || needMepPlenumRay)) {
+                    foreach (var s in sources) {
+                        var prims = s.Prims;
+                        bool Wants(int pi) => filter.Wants(prims[pi], s.DocumentKey, s.Placement);
+                        if (needStructPlenumRay) {
+                            bool StructurePred(Tri t) => Wants(t.Prim) && IsStructureCategory(prims[t.Prim].Category);
+                            if (s.Bvh.FirstHitAlongRay(px, py, plenumOriginZ, 0, 0, 1, plenumMaxDist, StructurePred, out var dsAbove, out _)
+                                && dsAbove > 0.0) {
+                                var z = Math.Round(plenumOriginZ + dsAbove, 6);
+                                if (z > plenumOriginZ && (lowestStructureAboveCeilingZ is null || z < lowestStructureAboveCeilingZ.Value))
+                                    lowestStructureAboveCeilingZ = z;
+                            }
+                        }
+                        if (needMepPlenumRay) {
+                            bool MepPred(Tri t) => Wants(t.Prim) && IsMepCategory(prims[t.Prim].Category);
+                            if (s.Bvh.FirstHitAlongRay(px, py, plenumOriginZ, 0, 0, 1, plenumMaxDist, MepPred, out var dmAbove, out _)
+                                && dmAbove > 0.0) {
+                                var z = Math.Round(plenumOriginZ + dmAbove, 6);
+                                if (z > plenumOriginZ && (lowestMepAboveCeilingZ is null || z < lowestMepAboveCeilingZ.Value))
+                                    lowestMepAboveCeilingZ = z;
+                            }
+                        }
+                    }
+                }
+            }
+
+            double? clearBandFt = null;
+            if (ceilingSoffitZ is { } observedSoffit) {
                 double? plenumTop = null;
-                if (structZ is { } sz && sz > soffit) plenumTop = sz;
-                if (mepZ is { } mz && mz > soffit && (plenumTop is null || mz < plenumTop.Value)) plenumTop = mz;
+                if (lowestStructureAboveCeilingZ is { } sz) plenumTop = sz;
+                if (lowestMepAboveCeilingZ is { } mz && (plenumTop is null || mz < plenumTop.Value)) plenumTop = mz;
                 if (plenumTop is { } top)
-                    clearBandFt = Math.Round(top - soffit, 4);
-                else if (down is not null)
-                    clearBandFt = Math.Round(Math.Max(0.0, soffit - down.Z), 4);
-            } else if (down is not null) {
-                double? lowestOverhead = null;
-                if (structZ is { } sz) lowestOverhead = sz;
-                if (mepZ is { } mz && (lowestOverhead is null || mz < lowestOverhead.Value)) lowestOverhead = mz;
-                if (up is not null && (lowestOverhead is null || up.Z < lowestOverhead.Value)) lowestOverhead = up.Z;
-                if (lowestOverhead is { } overhead)
-                    clearBandFt = Math.Round(Math.Max(0.0, overhead - down.Z), 4);
+                    clearBandFt = Math.Round(Math.Max(0.0, top - observedSoffit), 4);
             }
 
             samples.Add(new ProbePointSample(
                 [Math.Round(px, 3), Math.Round(py, 3), Math.Round(pz, 3)],
                 down?.Z,
                 ceilingSoffitZ,
-                structZ,
-                mepZ,
+                ceilingSoffitZ.HasValue ? lowestStructureAboveCeilingZ : structZ,
+                ceilingSoffitZ.HasValue ? lowestMepAboveCeilingZ : mepZ,
                 clearBandFt));
         }
 

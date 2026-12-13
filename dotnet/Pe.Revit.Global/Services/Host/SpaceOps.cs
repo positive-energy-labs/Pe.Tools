@@ -106,6 +106,8 @@ internal static class SpaceOps {
         return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
     }
 
+    private const int MaxCachedEvidenceFiles = 32;
+
     internal static SpatialEvidence ProjectEvidence(SpatialEvidence evidence, bool includeFull, string? cacheRoot = null) {
         if (includeFull) return evidence;
         string? fullRef = null;
@@ -118,22 +120,43 @@ internal static class SpaceOps {
         try {
             var root = cacheRoot ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-evidence");
             Directory.CreateDirectory(root);
-            var json = SliceJson.SerializeCompact(evidence);
-            var bytes = Encoding.UTF8.GetBytes(json);
+            // Canonicalize ObservedAt so identical evidence produces the same cache file id across timestamps.
+            var canonicalJson = SliceJson.SerializeCompact(evidence with { ObservedAt = DateTime.UnixEpoch });
             string sha;
             using (var hash = SHA256.Create())
-                sha = BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                sha = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(canonicalJson))).Replace("-", "").ToLowerInvariant();
             var id = sha.Substring(0, 16);
-            var path = Path.Combine(root, id + ".json");
+            var fileName = id + ".json";
+            var path = Path.Combine(root, fileName);
             if (!File.Exists(path)) {
+                var bytes = Encoding.UTF8.GetBytes(SliceJson.SerializeCompact(evidence));
                 var tmp = Path.Combine(root, id + "." + Guid.NewGuid().ToString("N") + ".tmp");
                 File.WriteAllBytes(tmp, bytes);
                 try { File.Move(tmp, path); } catch (IOException) when (File.Exists(path)) { try { File.Delete(tmp); } catch { } }
+                PruneEvidenceCache(root, MaxCachedEvidenceFiles, fileName);
+            } else {
+                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
             }
             return $"space-evidence/{id}";
         } catch {
             return null;
         }
+    }
+
+    private static void PruneEvidenceCache(string root, int maxFiles, string keepFileName) {
+        try {
+            var files = new DirectoryInfo(root).GetFiles("*.json");
+            if (files.Length <= maxFiles) return;
+            var others = files
+                .Where(f => !string.Equals(f.Name, keepFileName, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ThenByDescending(f => f.Name, StringComparer.Ordinal)
+                .ToArray();
+            var keepOthers = Math.Max(0, maxFiles - 1);
+            for (var i = keepOthers; i < others.Length; i++) {
+                try { others[i].Delete(); } catch { }
+            }
+        } catch { }
     }
 
     private static Aabb Box(double[]? values, string name) {
