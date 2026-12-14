@@ -49,7 +49,7 @@ For signature-driven campaigns without full 5-role staffing, freeze a declaratio
 
 ## This repo
 
-- Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default role staffing: `root`/`implementor`/`purger` on Opus or Neon; `driver`/`integrator` on Sol (`medium`–`high`, capped at `high`).
+- Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default role staffing: `root`/`implementor`/`purger` on Opus, Neon, or Astra; `driver`/`integrator` on Sol (`medium`–`high`, capped at `high`).
 - Root the run on a Linux checkout on `ext4` (`execute` → "Capabilities and placement"): writers' worktrees land there, and only `windows-desk` rows (Revit, WPF, MSI) leave as exit-5 `NEEDS` requests. Started on Windows? Re-root to a Linux host through your environment's dispatcher when one is available, before creating a run directory or partners, unless the owner said to stay.
 - Run directories live under `.artifacts/runs/<run>-<yyyymmdd>/`; remove worktrees/scratch dirs with `python tools/clean.py <path>`.
 - Runbook mechanics (Revit custody, `machine.py` admission, `tools/acceptance.py`) live in `execute`; run scripts (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; model routing lives in `delegate`.
