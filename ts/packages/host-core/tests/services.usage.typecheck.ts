@@ -50,11 +50,9 @@ export const loadedFamilies = defineRead({
       const cache = yield* HeavyReadCache;
       const docs = yield* revit.documents;
       const tiers = yield* homes.tiers("families", document);
-      const hit = yield* cache.getOrCompute(
-        { kind: "families.loaded", scope: document, digest },
-        json,
-        Effect.succeed({ n: docs.length + tiers.length }),
-      );
+      const hit = yield* cache.put({ kind: "families.loaded", scope: document, digest }, json, {
+        n: docs.length + tiers.length,
+      });
       return hit.value;
     }),
 });

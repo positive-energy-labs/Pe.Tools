@@ -317,6 +317,10 @@ export interface Cached<A> {
   readonly blob: BlobRef;
   readonly reused: boolean;
 }
+export interface Observation {
+  readonly id: string;
+  readonly capturedAt: string;
+}
 export class HeavyReadCache extends Context.Service<
   HeavyReadCache,
   {
@@ -328,7 +332,18 @@ export class HeavyReadCache extends Context.Service<
       key: CacheKey,
       codec: CacheCodec<A>,
       value: A,
+      observation?: Observation,
     ) => Effect.Effect<Cached<A>, Refused>;
+    readonly byId: <A>(
+      kind: string,
+      id: string,
+      codec: CacheCodec<A>,
+    ) => Effect.Effect<Option.Option<Cached<A>>>;
+    readonly history: (
+      kind: string,
+      scope: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<Observation>>;
     /** The newest entry of a kind and scope whatever its digest: "show the last capture, marked stale". */
     readonly latest: <A>(
       kind: string,

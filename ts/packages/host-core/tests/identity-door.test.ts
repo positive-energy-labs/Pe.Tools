@@ -916,11 +916,7 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
         decode: (bytes: Uint8Array) => Number(new TextDecoder().decode(bytes)),
       };
       const key = { kind: "probe", scope: "s", digest: sha256Hex("k") };
-      const cached = yield* Context.get(host.ctx, HeavyReadCache).getOrCompute(
-        key,
-        codec,
-        Effect.succeed(42),
-      );
+      const cached = yield* Context.get(host.ctx, HeavyReadCache).put(key, codec, 42);
       expect(cached.value).toBe(42);
       const point = yield* Context.get(host.ctx, CheckpointHistory).record(DOC, {
         kind: "captured",

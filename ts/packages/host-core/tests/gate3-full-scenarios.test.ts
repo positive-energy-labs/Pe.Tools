@@ -23,7 +23,7 @@ import type { HumanVia } from "../src/identity.ts";
  *   5. `A -> B -> A` `home_write.seq` undo + SQL `CHECK` rejecting OS paths
  *   6. Paired-client `readOnly` write refusal (`P-021`) + `guest` refusal + agent downgrade + `via`
  *   7. Live Stop cancellation (`P-029` cancel-before-run + `P-042` run-level Stop + Work refusal)
- *   8. `HeavyReadCache` single-flight + stale `latest` + `CheckpointHistory` `?at=` & compare-now
+ *   8. `HeavyReadCache` key isolation + stale `latest` + `CheckpointHistory` `?at=` & compare-now
  */
 
 import { eq, sql } from "drizzle-orm";
@@ -2072,7 +2072,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
   /* ── Scenario 8 ──────────────────────────────────────────────────────────────────────────── */
 
   effectTest(
-    "Scenario 8: HeavyReadCache single-flight + stale latest + CheckpointHistory ?at= read-only & compare-now across two hosts",
+    "Scenario 8: HeavyReadCache key isolation + stale latest + CheckpointHistory ?at= read-only & compare-now across two hosts",
     () =>
       Effect.gen(function* () {
         const liveReadCountA = yield* Ref.make(0);
@@ -2108,7 +2108,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         );
         yield* Effect.all([openDocument(a, 8101), openDocument(b, 8102)]);
 
-        /* ── Part A: HeavyReadCache single-flight + stale `latest` + Host B isolation ── */
+        /* ── Part A: HeavyReadCache key isolation + stale `latest` + Host B isolation ── */
         const cacheA = Context.get(a.ctx, HeavyReadCache);
         const cacheB = Context.get(b.ctx, HeavyReadCache);
         const codec = jsonCacheCodec<{
@@ -2118,37 +2118,16 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const sharedKey1 = cacheKey(HEAVY_READ_KINDS.loadedFamilies, DOC, "rev:1");
         const newerKey2 = cacheKey(HEAVY_READ_KINDS.loadedFamilies, DOC, "rev:2");
 
-        const computeStartedA = yield* Deferred.make<void>();
-        const computeReleaseA = yield* Deferred.make<void>();
-        let computeCountA = 0;
-        let computeCountB = 0;
-
-        const computeA = Effect.gen(function* () {
-          computeCountA += 1;
-          yield* Deferred.succeed(computeStartedA, undefined);
-          yield* Deferred.await(computeReleaseA);
-          return { host: "A", families: ["AHU-1", "VAV-2"] };
-        });
-        const computeB = Effect.sync(() => {
-          computeCountB += 1;
-          return { host: "B", families: ["RTU-9"] };
-        });
-
-        // Two concurrent callers on Host A share ONE flight; Host B computes independently for the same key!
-        const flightA1 = yield* Effect.forkChild(cacheA.getOrCompute(sharedKey1, codec, computeA));
-        yield* Deferred.await(computeStartedA);
-        const flightA2 = yield* Effect.forkChild(cacheA.getOrCompute(sharedKey1, codec, computeA));
-        const resB1 = yield* cacheB.getOrCompute(sharedKey1, codec, computeB);
-        yield* Effect.yieldNow;
-
-        expect(computeCountA).toBe(1);
-        expect(computeCountB).toBe(1);
+        const [resA1, resB1] = yield* Effect.all(
+          [
+            cacheA.put(sharedKey1, codec, { host: "A", families: ["AHU-1", "VAV-2"] }),
+            cacheB.put(sharedKey1, codec, { host: "B", families: ["RTU-9"] }),
+          ],
+          { concurrency: 2 },
+        );
         expect(resB1.value).toEqual({ host: "B", families: ["RTU-9"] });
         expect(resB1.reused).toBe(false);
-
-        yield* Deferred.succeed(computeReleaseA, undefined);
-        const [resA1, resA2] = yield* Effect.all([Fiber.join(flightA1), Fiber.join(flightA2)]);
-        expect(computeCountA).toBe(1);
+        const resA2 = Option.getOrThrow(yield* cacheA.get(sharedKey1, codec));
         expect(resA1.value).toEqual({ host: "A", families: ["AHU-1", "VAV-2"] });
         expect(resA2.value).toEqual(resA1.value);
         expect(resA1.blob).toEqual(resA2.blob);

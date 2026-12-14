@@ -1,4 +1,11 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  uniqueIndex,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
 
 /**
  * Canonical portable Drizzle definitions for `cache.db` `reading`, `blob`, and `kv` tables
@@ -7,7 +14,9 @@ import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlit
 export const cacheReading = sqliteTable(
   "reading",
   {
-    id: text("id").primaryKey(),
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    id: text("id").notNull().unique(),
+    observationId: text("observation_id"),
     kind: text("kind").notNull(),
     scopeKey: text("scope_key").notNull(),
     documentKey: text("document_key"),
@@ -20,6 +29,8 @@ export const cacheReading = sqliteTable(
     metadataJson: text("metadata_json").notNull().default("{}"),
   },
   (table) => [
+    uniqueIndex("idx_reading_observation").on(table.kind, table.observationId),
+    index("idx_reading_recent").on(table.kind, table.scopeKey, table.seq),
     index("idx_reading_kind_scope").on(table.kind, table.scopeKey, table.completedAt),
     index("idx_reading_kind_doc_filter").on(table.kind, table.documentKey, table.filterKey),
     index("idx_reading_pointer").on(table.kind, table.scopeKey, table.pointerSlot),
