@@ -335,6 +335,28 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       await spoofedFind.body?.cancel();
     }
     // A loopback peer that names another host is not the local person (DNS rebinding).
+    const typed = {
+      host: `localhost:${port}`,
+      accept: "text/html",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "none",
+      "sec-fetch-dest": "document",
+    };
+    for (const path of ["/", "/fans?place=example"]) {
+      const redirect = await raw(port, path, typed);
+      expect(redirect.status).toBe(303);
+      expect(redirect.headers.location).toBe(`http://127.0.0.1:${port}${path}`);
+      expect(redirect.headers["set-cookie"]).toBeUndefined();
+    }
+    for (const headers of [
+      { ...typed, "sec-fetch-dest": "iframe" },
+      { ...typed, "sec-fetch-site": "cross-site" },
+      { ...typed, "x-forwarded-for": "127.0.0.1" },
+      { ...typed, host: `pe.example:${port}` },
+    ]) {
+      expect((await raw(port, "/", headers)).status).toBe(401);
+    }
+    expect((await raw(port, "/host/status", typed)).status).toBe(401);
     for (const name of [`localhost:${port}`, `[::1]:${port}`, `pe.example:${port}`]) {
       expect((await raw(port, "/host/status", { host: name })).status, name).toBe(401);
       expect((await raw(port, "/find", { host: name })).status, name).toBe(401);

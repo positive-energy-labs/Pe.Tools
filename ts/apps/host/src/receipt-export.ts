@@ -20,7 +20,7 @@ import { and, asc, eq, gt, lte, max, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
-import { receiptBuildStamp } from "./build-stamp.ts";
+import { receiptBuildStamp, servedWebStamp } from "./build-stamp.ts";
 import {
   receiptSchema,
   receiptStampSchema,
@@ -1054,9 +1054,6 @@ export type ReceiptExporter = ReturnType<typeof createReceiptExport>;
 declare const __PE_HOST_RECEIPT_BUILD__:
   | { version: string; build: string; commit: string }
   | undefined;
-declare const __PE_WEB_RECEIPT_BUILD__:
-  | { version: string; build: string; commit: string }
-  | undefined;
 function admitBuild(
   component: "host" | "web",
   metadata: unknown,
@@ -1098,13 +1095,7 @@ export function admittedReceiptStamps(
       processSessionId,
       lane,
     ),
-    web: admitBuild(
-      "web",
-      typeof __PE_WEB_RECEIPT_BUILD__ !== "undefined" ? __PE_WEB_RECEIPT_BUILD__ : null,
-      install,
-      processSessionId,
-      lane,
-    ),
+    web: admitBuild("web", servedWebStamp, install, processSessionId, lane),
   };
 }
 /** One exporter, client, and action cursor per desktop host scope. */

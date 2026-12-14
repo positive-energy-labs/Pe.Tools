@@ -250,17 +250,7 @@ internal sealed class TrayContext : ApplicationContext {
             core.Settings.IsBuiltInErrorPageEnabled = false;
             core.Settings.IsNonClientRegionSupportEnabled = true;
             _window.ConfigureFrame(_web);
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                CoreWebView2WebResourceRequestSourceKinds.All);
-            core.WebResourceRequested += (_, e) => {
-                var current = IsOriginalService();
-                if (!IsHostUrl(e.Request.Uri)) {
-                    e.Request.Headers.RemoveHeader(TokenHeader);
-                    return;
-                }
-                if (current) e.Request.Headers.SetHeader(TokenHeader, _service.Token);
-                else e.Response = environment.CreateWebResourceResponse(null, 503, "Parent service retired", "");
-            };
+            BindBrowserRequests(core);
             core.NavigationStarting += (_, e) => {
                 if (!IsOriginalService()) { e.Cancel = true; return; }
                 if (!IsViewUrl(e.Uri)) { e.Cancel = true; OpenExternalUrl(e.Uri, e.IsUserInitiated); }
@@ -330,6 +320,18 @@ internal sealed class TrayContext : ApplicationContext {
         }
     }
 
+    // Both WebViews use the same browser session flow as Edge. Only the native
+    // client may present a service credential, even on the installed origin.
+    private void BindBrowserRequests(CoreWebView2 core) {
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, e) => {
+            e.Request.Headers.RemoveHeader(TokenHeader);
+            if (IsHostUrl(e.Request.Uri) && !IsOriginalService())
+                e.Response = core.Environment.CreateWebResourceResponse(null, 503, "Parent service retired", "");
+        };
+    }
+
     private async Task InitializeNoticeWebAsync(CoreWebView2Environment environment) {
         await _noticeWeb.EnsureCoreWebView2Async(environment);
         if (_closing) return;
@@ -338,14 +340,7 @@ internal sealed class TrayContext : ApplicationContext {
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsBuiltInErrorPageEnabled = false;
         _noticeWindow.ConfigureFrame(_noticeWeb);
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-            CoreWebView2WebResourceRequestSourceKinds.All);
-        core.WebResourceRequested += (_, e) => {
-            var current = IsOriginalService();
-            if (!IsHostUrl(e.Request.Uri)) { e.Request.Headers.RemoveHeader(TokenHeader); return; }
-            if (current) e.Request.Headers.SetHeader(TokenHeader, _service.Token);
-            else e.Response = environment.CreateWebResourceResponse(null, 503, "Parent service retired", "");
-        };
+        BindBrowserRequests(core);
         core.NavigationStarting += (_, e) => {
             if (!IsOriginalService() || e.Uri != NoticeUrl) { e.Cancel = true; return; }
             _noticeNavigating = true;

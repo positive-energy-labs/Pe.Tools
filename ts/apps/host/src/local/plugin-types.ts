@@ -53,6 +53,11 @@ const hasForwardingHeaders = (headers: Readonly<Record<string, string | undefine
     );
   });
 
+export const isLocalConnection = (
+  headers: Readonly<Record<string, string | undefined>>,
+  peerAddress: string | undefined,
+): boolean => isLoopbackPeer(peerAddress) && !hasForwardingHeaders(headers);
+
 /**
  * The one local-person predicate (Pe's sign-in door and every role check): a loopback peer, no
  * forwarding header, and Host exactly `127.0.0.1:<port>`. A rebinding name or `localhost` is not it.
@@ -62,6 +67,5 @@ export const isDirectLoopback = (
   peerAddress: string | undefined,
   port: number,
 ): boolean =>
-  isLoopbackPeer(peerAddress) &&
-  !hasForwardingHeaders(headers) &&
+  isLocalConnection(headers, peerAddress) &&
   headers.host?.trim().toLowerCase() === `127.0.0.1:${port}`;

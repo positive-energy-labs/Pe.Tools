@@ -38,6 +38,7 @@ import { acquireHostServiceClaim, HostLifecycle, startCheckoutFrontend } from ".
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   isDirectLoopback,
+  isLocalConnection,
   type T3McpSession,
   type T3PluginAuthResult,
   type T3RunLifecycleEvent,
@@ -505,7 +506,30 @@ export default async function registerPePlugin(
       const detected = req.socket.localPort;
       activePort = () => boundPort || detected;
     }
-    if (normalizePePath(req.url) === PE_SIGN_IN_PATH) {
+    const pathname = normalizePePath(req.url);
+    const port = activePort(req);
+    // A typed localhost address is a shortcut to the one browser origin. Never
+    // sign in here or redirect API calls, embeds, or forwarded traffic.
+    if (
+      req.method === "GET" &&
+      req.headers.host === `localhost:${port}` &&
+      req.headers["sec-fetch-mode"] === "navigate" &&
+      req.headers["sec-fetch-dest"] === "document" &&
+      req.headers["sec-fetch-site"] === "none" &&
+      !req.headers.origin &&
+      isLocalConnection(flatHeaders(req), req.socket.remoteAddress) &&
+      pathname &&
+      (pathname === "/" || appRouteByPath(pathname))
+    ) {
+      const search = new URL(req.url!, "http://pe.invalid").search;
+      res.writeHead(303, {
+        location: `http://127.0.0.1:${port}${pathname}${search}`,
+        "cache-control": "no-store",
+      });
+      res.end();
+      return true;
+    }
+    if (pathname === PE_SIGN_IN_PATH) {
       signInDoor(host, req, res, activePort(req)).catch(() => {
         if (!res.headersSent) res.writeHead(500, { "cache-control": "no-store" });
         res.end();

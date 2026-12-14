@@ -40,7 +40,12 @@ import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { and, eq } from "drizzle-orm";
 import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse as Response } from "effect/http";
+import {
+  HttpEffect,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse as Response,
+} from "effect/http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -99,6 +104,7 @@ import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
 import { settingsSchemaPath } from "./settings-schema.ts";
 import { staticSpaLayer } from "./static-spa.ts";
+import { servedWebStamp } from "./build-stamp.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -146,6 +152,7 @@ export const coreRequestIdentityMiddleware = (
   port: () => number,
   config: DesktopHostConfigValue,
   frontendOrigin: Effect.Effect<string | undefined>,
+  webBuild?: string,
 ) => {
   const browserCookieName = `pe-browser-${config.serviceName}`;
   const mintedBrowserTokens = new Set<string>();
@@ -401,6 +408,16 @@ export const coreRequestIdentityMiddleware = (
               "Origin is not this host or its recorded checkout frontend.",
               403,
             );
+          }
+          // An open tab can outlive the host that served it. Report the installed
+          // build even on deleted routes, and refuse stale writes before dispatch.
+          const pageBuild = flatHeaders["x-pe-web-build"];
+          if (webBuild && pageBuild !== undefined) {
+            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+              Effect.succeed(Response.setHeader(response, "x-pe-web-build", webBuild)),
+            );
+            if (!documentRead && req.method !== "OPTIONS" && pageBuild !== webBuild)
+              return identityRefusal("context.missing", "Reload to use the updated Pe.Tools.", 403);
           }
           const staticResource = isStaticPublicRead(documentRead, pathname);
           if (
@@ -699,7 +716,12 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const baseUrl = () => `http://127.0.0.1:${port()}`;
 
   const readRuntime: DesktopReadRuntime = options.readRuntime ?? {};
-  const identity = coreRequestIdentityMiddleware(port, options.config, frontendOrigin);
+  const identity = coreRequestIdentityMiddleware(
+    port,
+    options.config,
+    frontendOrigin,
+    options.config.lane === "installed" ? servedWebStamp?.build : undefined,
+  );
 
   // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
   // `ThreadPointerPort`, ONE `doorPermissionMiddleware`, and ONE `peRoutesLayer` (zero double-build

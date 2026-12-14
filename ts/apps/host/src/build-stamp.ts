@@ -8,6 +8,11 @@ import { resolve } from "node:path";
 
 export type ReceiptBuildStamp = { version: string; build: string; commit: string };
 
+// Browser recovery needs the served build even when no install ID can be recorded.
+declare const __PE_WEB_RECEIPT_BUILD__: ReceiptBuildStamp | undefined;
+export const servedWebStamp =
+  typeof __PE_WEB_RECEIPT_BUILD__ !== "undefined" ? __PE_WEB_RECEIPT_BUILD__ : undefined;
+
 /** `release` carries the product version; `dev` carries version `dev` (export still needs its opt-in key). */
 export function receiptBuildStamp(
   kind: "release" | "dev",
