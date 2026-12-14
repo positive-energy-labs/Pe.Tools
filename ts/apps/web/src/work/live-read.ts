@@ -7,6 +7,7 @@ interface LiveReadOptions<TState> {
   readonly fetch: (signal: AbortSignal, startedSeq: number, current: TState) => Promise<TState>;
   readonly isStale: (state: TState, fact: FeedFact) => boolean;
   readonly project: (state: TState, loading: boolean) => TState;
+  readonly isAuthoritative?: (state: TState) => boolean;
   readonly waitReady?: () => Promise<void>;
 }
 
@@ -35,6 +36,7 @@ export function createLiveRead<TState>({
   fetch,
   isStale,
   project,
+  isAuthoritative,
   waitReady,
 }: LiveReadOptions<TState>) {
   let state = initial;
@@ -72,6 +74,11 @@ export function createLiveRead<TState>({
       const next = await fetch(ctrl.signal, snap.startedSeq, state);
       if (stopped || ctrl.signal.aborted || isHeld()) return;
       inflight = null;
+      if (isAuthoritative && !isAuthoritative(next)) {
+        state = next;
+        publish(project(next, false));
+        return;
+      }
       clearedEpoch = Math.max(clearedEpoch, snap.epoch);
       arrived = arrived.filter((e) => e.id > snap.factId && isStale(next, e.fact));
       state = next;
@@ -162,9 +169,7 @@ export function mountable<
   T extends { get(): TState; subscribe(l: () => void): () => void; start(): () => void },
 >(initial: TState, create: () => T) {
   const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const l of listeners) l();
-  };
+  const notify = () => listeners.forEach((l) => l());
   let active: T | null = null;
   return {
     current: () => active,

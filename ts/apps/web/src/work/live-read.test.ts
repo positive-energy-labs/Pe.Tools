@@ -705,6 +705,148 @@ describe("openWork real adapter invariants", () => {
 
     stop();
   });
+
+  test("P-011: queued edit B uses edit A's accepted revision after stop() while UI snapshot stays frozen with 0 post-stop GETs", async () => {
+    const { client: feedClient, current } = makeFeed();
+    const writeAGate = deferred<Response>();
+    const expectedRevisions: number[] = [];
+    let gets = 0;
+
+    const pe = createPeClient("", async (_url, init) => {
+      if (init?.method === "GET") {
+        gets += 1;
+        return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+      }
+      const body = JSON.parse(String(init?.body)) as { expectedRevision: number };
+      expectedRevisions.push(body.expectedRevision);
+      if (expectedRevisions.length === 1) return writeAGate.promise;
+      return Response.json({ ok: true, doc: { note: "v3" }, revision: 3 });
+    });
+
+    const work = openWork(key, workSchema, { feed: feedClient, client: pe });
+    const stop = work.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+    expect(work.get().value?.revision).toBe(1);
+
+    const editA = work.apply([{ path: ["note"], value: "v2" }]);
+    const editB = work.apply([{ path: ["note"], value: "v3" }]);
+    await flush();
+    expect(expectedRevisions).toEqual([1]);
+
+    const frozen = work.get();
+    let postStopNotifications = 0;
+    const unsub = work.subscribe(() => {
+      postStopNotifications += 1;
+    });
+
+    // Unmount before edit A settles.
+    stop();
+
+    // Edit A lands rev 2; queued edit B must send expectedRevision: 2 (not frozen rev 1) and land rev 3.
+    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    expect(await editA).toEqual({ ok: true, revision: 2 });
+    expect(await editB).toEqual({ ok: true, revision: 3 });
+    await flush();
+
+    expect(expectedRevisions).toEqual([1, 2]);
+    expect(gets).toBe(1);
+    expect(postStopNotifications).toBe(0);
+    expect(work.get()).toBe(frozen);
+    unsub();
+  });
+
+  test("P-012: failed recovery GET (503) surfaces error without infinite retry and keeps gap debt until next commit recovers", async () => {
+    const { client: feedClient, current } = makeFeed();
+    const writeAGate = deferred<Response>();
+    const writeBGate = deferred<Response>();
+    let gets = 0;
+    let applies = 0;
+
+    const pe = createPeClient("", async (_url, init) => {
+      if (init?.method === "GET") {
+        gets += 1;
+        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        if (gets === 2) return new Response("Service Unavailable", { status: 503 });
+        return Response.json({ doc: { note: "v4-recovered" }, revision: 4, seq: 25 });
+      }
+      applies += 1;
+      return applies === 1 ? writeAGate.promise : writeBGate.promise;
+    });
+
+    const work = openWork(key, workSchema, { feed: feedClient, client: pe });
+    const stop = work.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+
+    // Hold write A + gap -> commit A (rev 2) -> recovery GET #2 fails with 503.
+    const pA = work.apply([{ path: ["note"], value: "v2" }]);
+    await flush();
+    current().emit("gap", { seq: 15 });
+    writeAGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    expect(await pA).toEqual({ ok: true, revision: 2 });
+    await flush();
+
+    // Error surfaced, loading:false, and NO infinite retry loop (gets stayed at 2).
+    expect(gets).toBe(2);
+    expect(work.get()).toEqual({
+      value: { doc: { note: "v2" }, revision: 2, seq: 10 },
+      error: "Work read refused (503)",
+      loading: false,
+    });
+
+    // Subsequent commit B (rev 3) must still see unretired gap debt, launch GET #3 (200), and settle clean.
+    const pB = work.apply([{ path: ["note"], value: "v3" }]);
+    await flush();
+    writeBGate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3 }));
+    expect(await pB).toEqual({ ok: true, revision: 3 });
+    await flush();
+
+    expect(gets).toBe(3);
+    expect(work.get()).toEqual({
+      value: { doc: { note: "v4-recovered" }, revision: 4, seq: 25 },
+      error: null,
+      loading: false,
+    });
+
+    stop();
+  });
+
+  test("P-013: openWork.start() cleanup aborts inflight GET, closes feed, and suppresses later updates", async () => {
+    const { client: feedClient, current } = makeFeed();
+    const pendingGet = deferred<Response>();
+    const signals: AbortSignal[] = [];
+
+    const pe = createPeClient("", async (_url, init) => {
+      if (init?.signal) signals.push(init.signal);
+      return pendingGet.promise;
+    });
+
+    const work = openWork(key, workSchema, { feed: feedClient, client: pe });
+    const stop = work.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    let notifiedAfterStop = 0;
+    const unsub = work.subscribe(() => {
+      notifiedAfterStop += 1;
+    });
+
+    stop();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(current().closed).toBe(true);
+
+    pendingGet.resolve(Response.json({ doc: { note: "late" }, revision: 1, seq: 2 }));
+    current().emit("gap", { seq: 3 });
+    await flush();
+    expect(notifiedAfterStop).toBe(0);
+    expect(work.get().value).toBeUndefined();
+    unsub();
+  });
 });
 
 describe("createResourceStore non-freshness on buffered invalidation (P-002)", () => {

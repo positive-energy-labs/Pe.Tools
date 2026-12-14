@@ -102,6 +102,7 @@ export function openWork<TSchema extends z.ZodType>(
   const input = { params: { route: key.route }, query: workQuery(key) };
 
   let written: Promise<unknown> = Promise.resolve();
+  let latestHeld: Held<Doc> | undefined;
 
   const engine = createLiveRead<WorkState<Doc>>({
     initial: { value: undefined, error: null, loading: true },
@@ -110,16 +111,15 @@ export function openWork<TSchema extends z.ZodType>(
       staleUnder({ seq: state.value?.seq ?? -1, deps }, fact) &&
       (fact.event.kind !== "work" || fact.event.revision !== state.value?.revision),
     project: (state, loading) => (state.loading === loading ? state : { ...state, loading }),
+    isAuthoritative: (state) => state.error === null,
     async fetch(signal, _startedSeq, current) {
       try {
         const response = await client.response("work.get", input, { signal });
         if (!response.ok) throw Error(`Work read refused (${response.status})`);
         const view = viewSchema.parse(await response.json());
-        return {
-          value: { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq },
-          error: null,
-          loading: false,
-        };
+        const value = { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq };
+        if (!signal.aborted) latestHeld = value;
+        return { value, error: null, loading: false };
       } catch (error: unknown) {
         if (signal.aborted) throw error;
         return {
@@ -137,13 +137,14 @@ export function openWork<TSchema extends z.ZodType>(
     ) => Promise<{ readonly result: R; readonly value?: Held<Doc>; readonly reload?: boolean }>,
   ): Promise<R> => {
     const release = engine.hold();
-    const sent = written.then(() => send(engine.get().value));
+    const sent = written.then(() => send(latestHeld));
     written = sent
       .then(
         (answer) => {
-          if (answer.value !== undefined)
+          if (answer.value !== undefined) {
+            latestHeld = answer.value;
             engine.commit({ value: answer.value, error: null, loading: false });
-          else if (answer.reload) engine.invalidate();
+          } else if (answer.reload) engine.invalidate();
         },
         () => undefined,
       )
@@ -165,9 +166,7 @@ export function openWork<TSchema extends z.ZodType>(
     };
   };
 
-  const unloaded: { readonly result: WorkOutcome } = {
-    result: { ok: false, stale: false, error: "Work is not loaded" },
-  };
+  const unloaded = { result: { ok: false as const, stale: false, error: "Work is not loaded" } };
 
   const step = (direction: "undo" | "redo") =>
     write<WorkOutcome>(async (held) => {
