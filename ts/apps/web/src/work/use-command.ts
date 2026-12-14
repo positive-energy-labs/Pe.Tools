@@ -22,8 +22,8 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { submitAction } from "@pe/product-catalog/client/actions";
-import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { opResponseSchema } from "#/host/catalog-client";
+import { peClient } from "#/host/pe-client";
 
 const isCommandKey = (key: string): key is keyof typeof commandTable =>
   Object.hasOwn(commandTable, key);
@@ -31,60 +31,66 @@ const isCommandKey = (key: string): key is keyof typeof commandTable =>
 /** Send a command over whichever transport its contract handle declares (journal or direct read/control). */
 export async function submitCommand(
   admission: ActionAdmission,
+  client: Pick<typeof peClient, "response"> = peClient,
 ): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
   if (!isCommandKey(admission.key)) throw Error(`Unknown command: ${admission.key}`);
-  return sendCommand(handle(admission.key), admission);
+  return sendCommand(handle(admission.key), admission, client);
 }
 
 async function sendCommand(
   command: CommandHandle,
   admission: ActionAdmission,
+  client: Pick<typeof peClient, "response">,
 ): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
   if (command.key !== admission.key) throw Error("Handle and admission command differ");
   if (command.via === "command") return submitAction(admission);
   const route = command.via.route;
-  let path: string;
-  let method = "POST";
-  let body: unknown = admission.input;
+  const init: RequestInit = { signal: AbortSignal.timeout(30_000) };
   let nativeKey: string | undefined;
-  const headers: Record<string, string> = { "content-type": "application/json" };
+  let started = performance.now();
+  let response: Response;
   if (route === "actions.read") {
-    path = "/actions?id=" + encodeURIComponent(String(admission.input.id));
-    method = "GET";
-  } else if (route.startsWith("action.")) {
-    path = "/actions/" + route.slice("action.".length);
+    response = await client.response(
+      "actions.read",
+      { query: { id: String(admission.input.id) } },
+      init,
+    );
+  } else if (route === "action.cancel") {
+    response = await client.response(
+      "action.cancel",
+      { body: httpRoutes["action.cancel"].body.parse(admission.input) },
+      init,
+    );
   } else if (route === "operation.call") {
     const op = z.object({ key: z.string(), effect: z.string() }).parse(admission.input.op);
     if (!isReadEffect(op.effect)) throw Error(`${command.key} requires a native Read`);
     nativeKey = op.key;
-    path = "/call";
-    body = { key: op.key, request: admission.input.request };
+    const headers: Record<string, string> = {};
     if (admission.target.kind === "document") {
       if (!admission.target.key) throw Error("A native document read requires a document key");
       headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(admission.target.key);
     } else if (admission.target.kind === "session")
       headers[HOST_RPC_BRIDGE_SESSION_HEADER] = admission.target.session;
+    started = performance.now();
+    response = await client.response(
+      "operation.call",
+      { body: { key: op.key, request: admission.input.request } },
+      { ...init, headers },
+    );
   } else if (route === familyReadingRoute || route === scheduleReadingRoute) {
-    path = httpRoutes[route].path;
     const { work, ...input } = admission.input;
     const scope =
       route === familyReadingRoute && command.key !== savedFamilyRead
         ? workHandleSchema.parse(work).key
         : undefined;
-    body = {
+    const body = {
       key: command.key,
       input,
       target: admission.target.kind === "document" ? admission.target.key : undefined,
       ...(scope ? { scope } : {}),
     };
+    response = await client.response(route, { body }, init);
   } else throw Error(`Unsupported command transport: ${route}`);
-  const started = performance.now();
-  const response = await hostFetch(path, {
-    method,
-    headers,
-    signal: AbortSignal.timeout(30_000),
-    ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
-  });
   const result = await response.json();
   if (!response.ok)
     throw Error(
@@ -92,7 +98,7 @@ async function sendCommand(
         ? result.error
         : (result?.error?.message ?? `Command refused (${response.status})`),
     );
-  if (route.startsWith("action") && route !== "actions.read")
+  if (route === "action.cancel")
     return { state: "answered", result: actionReceiptSchema.parse(result) };
   if (route === "actions.read") {
     const row = actionReceiptSchema

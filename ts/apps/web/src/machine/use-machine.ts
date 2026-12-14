@@ -3,16 +3,12 @@
  * (`?fixture=<name>`) the reading is a recorded fixture and nothing reaches a host; a mutation there
  * is refused with that reason instead of being sent.
  */
-import { useCallback } from "react";
-import type { Machine, Reading } from "@pe/host-contracts/agent";
-
+import { useState } from "react";
+import { planWaits, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { useBusy } from "@pe/ui/pane";
 import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
 import { useSurfaceHost } from "#/navigation/surface-host";
-
-import { useAction } from "#/actions/use-action";
-
-import { planWaits } from "@pe/host-contracts/agent";
 import { machineOf } from "./model";
 
 export const SEED_REFUSAL = "Actions are unavailable in this example.";
@@ -32,8 +28,8 @@ export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S 
 export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();
-  const run = useCallback((planId: string) => acknowledgeUpdate(planId, surface), [surface]);
-  const apply = useAction(run);
+  const [pending, setPending] = useState(false);
+  useBusy(pending, "saving…");
   const waiting = machine ? planWaits(machine) : null;
   const refusal = fixture
     ? SEED_REFUSAL
@@ -47,7 +43,15 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
   return {
     plan: waiting,
     refusal,
-    pending: apply.isPending,
-    consent: () => waiting && refusal === null && apply.mutate(waiting.planId),
+    pending,
+    consent: () => {
+      if (!waiting || refusal !== null || pending) return;
+      setPending(true);
+      void acknowledgeUpdate(waiting.planId, surface)
+        .catch((error) => {
+          console.error("use-machine: update consent failed", error);
+        })
+        .finally(() => setPending(false));
+    },
   };
 }

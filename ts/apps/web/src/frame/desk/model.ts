@@ -3,12 +3,10 @@ import {
   instancesActions,
   type InstancesStart,
   type MachineSession,
-  placeSearch,
   type DocumentKey,
   type Place,
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
-import { registeredPlace } from "#/shell/places";
 import { previousOf, useEnvironmentReading } from "#/host/environment-state";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
 import { machineOf } from "#/machine/model";
@@ -17,7 +15,6 @@ import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session"
 import { useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { useShellLine, type ShellLine } from "../line-scope";
-import { stagesOf } from "#/shell/places";
 
 export function useDeskReadings() {
   const machine = machineOf(useMachine().reading);
@@ -136,13 +133,12 @@ const clock = (at: string) =>
 
 function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
   const { tab } = entry;
-  const query = placeSearch(tab, registeredPlace(tab.route));
   const decl = routeManifest.find((item) => item.key === tab.route);
   return {
     id: tab.id,
     tab,
     tool: decl?.title ?? entry.name,
-    page: stagesOf(tab.route).find((item) => item.id === query.get("stage"))?.word ?? null,
+    page: null,
     subject: null,
     opened: clock(tab.at),
     unwritten: entry.unwritten,
@@ -154,16 +150,10 @@ function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
 function told(places: Omit<DeskPlace, "tell">[]): DeskPlace[] {
   return places.map((place) => {
     const twins = places
-      .filter(
-        (other) =>
-          other.tool === place.tool &&
-          other.subject?.value === place.subject?.value &&
-          other.page === place.page,
-      )
+      .filter((other) => other.tool === place.tool && other.subject?.value === place.subject?.value)
       .sort((a, b) => a.tab.at.localeCompare(b.tab.at));
     const parts = [
       place.subject?.value ?? null,
-      place.page,
       twins.length > 1 ? `copy ${twins.indexOf(place) + 1} of ${twins.length}` : null,
     ].filter(Boolean);
     return {

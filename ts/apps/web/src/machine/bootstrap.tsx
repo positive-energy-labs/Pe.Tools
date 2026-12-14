@@ -2,9 +2,9 @@ import { useState } from "react";
 import type { ActionReceipt, Machine } from "@pe/host-contracts/agent";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
+import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeDetails, OutcomeLine } from "@pe/ui/write";
 import { alignRevitBootstrap } from "#/host/machine";
-import { useAction } from "#/actions/use-action";
 
 export function BootstrapAlignment({
   machine,
@@ -15,13 +15,21 @@ export function BootstrapAlignment({
 }) {
   const [year, setYear] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
-  const install = useAction(
-    (year: string) => alignRevitBootstrap(year, GENERATED_FROM),
-    (result) => {
-      setReceipt(result);
-      setYear(null);
-    },
-  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useBusy(pending, "saving…");
+  const install = (selectedYear: string) => {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    void alignRevitBootstrap(selectedYear, GENERATED_FROM)
+      .then((res) => {
+        setReceipt(res);
+        setYear(null);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setPending(false));
+  };
   const open = machine.revit.sessions
     ? bootstrapBlockers(machine.revit.sessions.map((session) => session.row))
     : undefined;
@@ -50,7 +58,7 @@ export function BootstrapAlignment({
             key={value}
             label={`Align Revit ${value} add-ins with this build`}
             refusal={blocked}
-            busy={install.isPending}
+            busy={pending}
             onPress={() => setYear(String(value))}
           >
             Revit {value}
@@ -71,21 +79,17 @@ export function BootstrapAlignment({
           <Button
             label={`Install Revit ${year} add-ins for SDK ${GENERATED_FROM}`}
             refusal={blocked}
-            busy={install.isPending}
-            onPress={() => install.mutate(year)}
+            busy={pending}
+            onPress={() => install(year)}
           />
-          <Button label="Cancel alignment" busy={install.isPending} onPress={() => setYear(null)}>
+          <Button label="Cancel alignment" busy={pending} onPress={() => setYear(null)}>
             Cancel
           </Button>
         </div>
       )}
-      {install.isPending && <OutcomeLine kind="busy" text="Installing Revit add-ins…" />}
-      {install.error && (
-        <OutcomeLine
-          kind="error"
-          text="The add-in installation request failed."
-          detail={install.error.message}
-        />
+      {pending && <OutcomeLine kind="busy" text="Installing Revit add-ins…" />}
+      {error && (
+        <OutcomeLine kind="error" text="The add-in installation request failed." detail={error} />
       )}
       {receipt && (
         <OutcomeLine

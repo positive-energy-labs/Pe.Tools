@@ -20,7 +20,7 @@ import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
-import { registeredPlace, stagesOf, tabTitle } from "#/shell/places";
+import { tabTitle } from "#/shell/places";
 import { useDocuments } from "./documents";
 import { chordOf, line, lineMove, LINE_START, type LineChord, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
@@ -73,16 +73,11 @@ function useLineValue(compact: boolean) {
   const route = nav?.route ?? null;
   const manifest = route ? (manifestByKey.get(route) ?? null) : null;
   const needs = manifest?.needs;
-  const stages = route ? stagesOf(route) : [];
   const shown = nav?.active ?? null;
-  const stage = typeof shown?.fields.stage === "string" ? shown.fields.stage : stages[0]?.id;
   const subject = route ? subjectPicker(route) : null;
   // The subject's label reads the shown Place's stored fields, as a link would spell them.
   const label =
-    route && shown
-      ? subjectState(route, Object.fromEntries(placeSearch(shown, registeredPlace(shown.route))))
-          .label
-      : "";
+    route && shown ? subjectState(route, Object.fromEntries(placeSearch(shown))).label : "";
   const key = nav?.document.key;
   const picked = documents.find((doc) => doc.key === key);
   const choose = documents.filter(
@@ -135,7 +130,7 @@ function useLineValue(compact: boolean) {
     tool: manifest
       ? {
           name: manifest.title,
-          page: stages.length > 1 ? (stages.find((item) => item.id === stage)?.word ?? null) : null,
+          page: null,
           subject: subject
             ? {
                 name: "subject",
@@ -168,13 +163,11 @@ function useLineValue(compact: boolean) {
         b.at.localeCompare(a.at),
     )
     .map((tab) => {
-      const stage = tab.fields.stage;
-      const page = stagesOf(tab.route).find((item) => item.id === stage)?.word;
       const document = documents.find((item) => item.key === tab.document)?.title;
       return {
         tab,
         name: tabTitle(tab),
-        context: [document, page].filter(Boolean).join(" · "),
+        context: document ?? "",
         unwritten: works.find((item) => item.id === tab.work)?.staged ?? 0,
       };
     });
@@ -260,8 +253,6 @@ function useLineValue(compact: boolean) {
       }),
     revits,
     subject,
-    stages,
-    stage,
     active: nav?.active?.id,
     press: openPicker,
     close: (slot: SlotName) => send({ kind: "close", slot }),
@@ -281,8 +272,6 @@ function useLineValue(compact: boolean) {
       setPickerRevit(session);
       send({ kind: "walk", slot: "document" });
     },
-    /** The person's stage pick: a field move on the shown Place. */
-    chooseStage: (id: string) => void nav?.patch({ stage: id }),
     select: (tab: Place) => {
       const visit = captureVisit(historyOf(router));
       return arrive(() => nav?.select(visit, tab));
