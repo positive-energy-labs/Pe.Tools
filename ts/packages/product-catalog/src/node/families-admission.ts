@@ -16,9 +16,6 @@ import {
 
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
-import { resolveHostBaseUrl } from "./host-config.ts";
-import { HostRpcCaller } from "./host-rpc-caller.ts";
-
 /** The families loaded in the Work's document, narrowed by its scope. */
 export type LoadedFamilies = (
   target: DocumentKey | null,
@@ -148,17 +145,8 @@ export type HostCall = <K extends "bridge.sessions.list" | "revit.catalog.loaded
   at?: { documentKey: string },
 ) => Promise<OpResponseOf<K>>;
 
-const hostCall =
-  (host?: string): HostCall =>
-  (key, request, at) =>
-    new HostRpcCaller({ hostBaseUrl: resolveHostBaseUrl(host), timeoutMs: 30_000, ...at }).call(
-      key,
-      request,
-    );
-
-/** Loopback to the host: the one Revit session holding the Work's document, then its catalog. */
 export const hostLoadedFamilies =
-  (host?: string, call: HostCall = hostCall(host)): LoadedFamilies =>
+  (call: HostCall): LoadedFamilies =>
   async (target, scope) => {
     if (!target)
       throw new CatalogError("document-unavailable", "this Families Work names no document");

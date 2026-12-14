@@ -212,14 +212,6 @@ const insulation = [
     ],
   },
   {
-    side: "packages/product-catalog",
-    reason: "Catalog clients keep their current contract imports.",
-    declarations: [
-      ["agent/route-graph.ts", "ReadEntry"],
-      ["agent/schedule-grid-data.ts", "ScheduleCatalog"],
-    ],
-  },
-  {
     side: "products/fans/contract",
     reason: "The product keeps its current contract imports.",
     declarations: [

@@ -15,7 +15,6 @@ import type { DocumentKey } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
-import type { RouteDirectory } from "./route-graph.ts";
 import type { RouteStateSpec } from "./route-state.ts";
 import {
   SHEET_COMMANDS,
@@ -273,10 +272,6 @@ type Named<R extends string = string> = R | readonly [R, (page: never) => unknow
  */
 type ProductRoute<R extends string = string> = {
   readonly name: string;
-  readonly directory: Omit<RouteDirectory, "path" | "title" | "category" | "blurb"> & {
-    readonly group: string;
-    readonly summary: string;
-  };
   readonly fields: Readonly<Record<string, ScopedPageField>>;
   readonly subject?: {
     readonly field: string;

@@ -226,14 +226,6 @@ const text = { kind: "text", shape: z.string() } as const;
 const value = <S extends z.ZodType>(shape: S) => ({ kind: "value", shape }) as const;
 const count = { kind: "number", min: 0 } as const;
 const edit = { needs: "project-document", effect: "command", dirties: ["snapshot"] } as const;
-const directory = {
-  exposure: "Main",
-  group: "Calculate loads & airflow",
-  listed: true,
-  resume: "document",
-  satellites: [],
-  surfaces: { pwa: "full", tray: false, web: "full" },
-} as const;
 
 export const ROOM_FIELDS = [
   "name",
@@ -501,14 +493,6 @@ export const product = define({
   routes: {
     rooms: {
       name: "Rooms",
-      directory: {
-        ...directory,
-        aliases: ["room", "zone", "space", "partition"],
-        icon: "LayoutGrid",
-        label: "Rooms",
-        runtimeNeed: "Revit for model reads and writes",
-        summary: "Partition a plan into rooms and state each room's fields",
-      },
       fields: {
         view: targetField(z.string(), "", plans, planIds),
         room: targetSubject(room),
@@ -532,14 +516,6 @@ export const product = define({
     },
     takeoffs: {
       name: "View adoption",
-      directory: {
-        ...directory,
-        aliases: ["manual", "j", "loads", "rhvac", "zones"],
-        icon: "Map",
-        label: "Manual J",
-        runtimeNeed: "Revit for model actions; browsing saved data is separate",
-        summary: "Adopt zoning regions from chosen views.",
-      },
       fields: {
         views: targetField(z.array(z.string()), [], plans, planIds),
         capture: localField(z.string(), "", "query"),

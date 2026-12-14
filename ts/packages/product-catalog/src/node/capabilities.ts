@@ -11,7 +11,6 @@ import type { CapabilitySourceStatus } from "./capability-source-status.ts";
 import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isDeepStrictEqual } from "node:util";
-import { podCapabilities } from "../capability-projections.ts";
 import {
   emptyContent,
   hasCatalogTarget,
@@ -296,12 +295,7 @@ export function createCapabilityCatalogSource(options: {
     return Promise.all(cold);
   }
 
-  function scopedRows(
-    entry: Entry,
-    pointer: string | null | undefined,
-    revit?: ListedRows,
-    podRows: readonly Capability[] = [],
-  ) {
+  function scopedRows(entry: Entry, pointer: string | null | undefined, revit?: ListedRows) {
     const { scope } = entry;
     const native = entry.parts.native.sample?.value;
     const content = entry.parts.content.sample?.value ?? emptyContent;
@@ -372,7 +366,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...projection.rows, ...podRows, ...(revit?.rows ?? [])].filter(
+      capabilities: [...projection.rows, ...(revit?.rows ?? [])].filter(
         (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
       ),
     };
@@ -394,7 +388,7 @@ export function createCapabilityCatalogSource(options: {
   function currentRows(entry: Entry, pointer: string | null | undefined) {
     if (pointer && entry.parts.pages.sample?.value?.pointer !== pointer && options.pages)
       void refresh(entry, entry.parts.pages, reads.pages);
-    const view = scopedRows(entry, pointer, ribbonRows(entry), podCapabilities());
+    const view = scopedRows(entry, pointer, ribbonRows(entry));
     entry.routeRevision = entry.projection?.routes;
     return view;
   }

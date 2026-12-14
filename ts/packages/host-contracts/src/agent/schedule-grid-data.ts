@@ -66,7 +66,6 @@ export const scheduleCatalogSchema = z.object({
   documentTitle: z.string().nullish(),
   schedules: z.array(scheduleCatalogEntrySchema),
 });
-export type ScheduleCatalog = z.infer<typeof scheduleCatalogSchema>;
 
 /* ── Snapshot (revit.detail.schedules, Rows + includeBindings) ─────────────── */
 

@@ -1,18 +1,3 @@
-import type { z } from "zod";
-import type { AppExposure, AppRouteMount, RouteSurface } from "./route-directory.ts";
-/** Executable read entries supplied by product adapters. */
-export interface ReadEntry<S extends z.ZodType = z.ZodType, R = unknown> {
-  key: string;
-  input: S;
-  run(
-    input: z.output<S>,
-    context: {
-      target: import("./target.ts").ExecutionTarget;
-      work: import("./command.ts").WorkHandle | null;
-    },
-  ): Promise<R>;
-}
-
 interface SplitOptions {
   minSize?: number;
   maxSize?: number;
@@ -40,22 +25,6 @@ export const split = (
   ...children: [LayoutNode, LayoutNode, ...LayoutNode[]]
 ): LayoutNode => ({ kind: "split", id, ...options, children });
 export const pane = (id: string): LayoutNode => ({ kind: "pane", id });
-
-export interface RouteDirectory {
-  path: string;
-  title: string;
-  label: string;
-  icon: string;
-  category: string;
-  blurb: string;
-  aliases: readonly string[];
-  exposure: AppExposure;
-  listed: boolean;
-  runtimeNeed: string;
-  resume?: "document";
-  satellites: readonly { to: string; label: string }[];
-  surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
-}
 
 export type GraphJsonValue =
   | null
