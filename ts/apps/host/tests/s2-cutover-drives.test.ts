@@ -66,7 +66,7 @@ import {
   type WireRequest,
 } from "@pe/host-core";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";

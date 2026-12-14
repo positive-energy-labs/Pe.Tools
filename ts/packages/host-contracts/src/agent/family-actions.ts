@@ -217,4 +217,3 @@ export const familyReads = {
     }),
   },
 } as const satisfies Record<string, Command>;
-export type FamilyReadKey = keyof typeof familyReads;

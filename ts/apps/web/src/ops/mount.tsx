@@ -15,7 +15,7 @@ import { PlainRoute } from "#/route/plain-route";
 import { usePlace } from "#/frame/navigation";
 import { useRouteSubject } from "#/route/route-subject";
 import { submitCommand, useCommand } from "#/work/use-command";
-import * as contracts from "./contract";
+import * as contracts from "@pe/host-contracts/agent/reads/ops";
 import { Operation } from "./workspace";
 import { outputRenderers } from "./renderers";
 

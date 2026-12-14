@@ -1,3 +1,4 @@
+import { scheduleReadingSchema, type ScheduleReading } from "./reads/schedule-data.ts";
 /**
  * Typed heavy-read cache facades over `@pe/host-core`'s `HeavyReadCache` (ADR 0072, P-025).
  * Replaces legacy `CacheReadings` for Loaded Families, Parameter Links, and Schedules.
@@ -6,13 +7,11 @@ import {
   canonicalRouteInput,
   familiesObservationSchema,
   familyCaptureSchema,
-  scheduleReadingSchema,
   workKey,
   type AppliedFilter,
   type DocumentKey,
   type FamiliesObservation,
   type FamilyCapture,
-  type ScheduleReading,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { sha256Hex, type HeavyReadCache } from "@pe/host-core";

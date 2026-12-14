@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { listSearchKey, listSearchSchema } from "./list-search.ts";
 import { codecOf, field, text, type RouteDeclaration } from "./route-field.ts";
-import { focusSelectionSchema, subjectSchema } from "./route-types.ts";
+import { focusSelectionSchema, subjectSchema, type Immutable } from "./route-types.ts";
 import { threadListFields } from "./routes/shared.ts";
 import { spaceAddress } from "./routes/space.ts";
 import { picturePoseSchemas as pose } from "./slots/picture.ts";
@@ -21,10 +21,11 @@ const blank = z.string().default("");
 const search = set(listSearchKey());
 const nameSort = set(z.enum(["", "name"]).default(""));
 const fanSearch = set(listSearchSchema.default({ keywords: "", pills: [], v: 1 }));
+const viewport: z.ZodType<Immutable<z.output<typeof pose.viewport>>> = pose.viewport;
 const pictureFields = {
   contextRadiusFt: set(pose.contextRadiusFt),
   sceneView: set(pose.sceneView),
-  viewport: set(pose.viewport),
+  viewport: set(viewport),
   context: set(pose.context),
   layers: set(pose.layers),
   encoding: set(pose.encoding),

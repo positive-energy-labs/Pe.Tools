@@ -31,9 +31,7 @@ import {
   type DocumentActTarget,
   type DocumentKey,
   type ExecutionTarget,
-  type FamilyReadKey,
   type JsonValue,
-  type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
 import { Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
@@ -118,13 +116,13 @@ export function resolveOperationIntent(key: string) {
   if (Object.hasOwn(familyReads, key))
     return {
       door: "family-read" as const,
-      needs: familyReads[key as FamilyReadKey].needs,
+      needs: familyReads[key as keyof typeof familyReads].needs,
       mutates: false,
     };
   if (Object.hasOwn(scheduleReads, key))
     return {
       door: "schedule-read" as const,
-      needs: scheduleReads[key as ScheduleReadKey].needs,
+      needs: scheduleReads[key as keyof typeof scheduleReads].needs,
       mutates: false,
     };
   if (key === "instances.read" || key === "op.cancel")

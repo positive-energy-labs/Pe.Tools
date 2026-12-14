@@ -21,7 +21,7 @@ import { desktopHomeId } from "@pe/host-internal/home-files";
 import { projectSettingsHomeId } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { commands } from "@pe/product-catalog/actions";
-import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
@@ -77,7 +77,7 @@ test("Nested project Work, ribbon and Pod writes follow the open model and undo 
     ),
   );
   const workspace = new RouteWorkspace({
-    registrations: createRouteRegistrations(),
+    registrations: createRouteRegistrations((effect) => settle(effect.pipe(Effect.provide(ctx)))),
     workRead: Context.get(ctx, WorkRead),
     workWrite: Context.get(ctx, WorkWrite),
     workRoutes: Context.get(ctx, WorkRoutes),

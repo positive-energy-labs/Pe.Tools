@@ -8,7 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { CapabilitySourceStatus } from "./capability-source-status.ts";
 
-import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
+import { scriptSourceRevision } from "../script-revision.ts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -26,9 +26,9 @@ import {
   type ScopedPages,
   type Source,
 } from "./capability-scope.ts";
-import type { RouteRegistration } from "./routes.ts";
+import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 
-import { buildCapabilities, type CapabilitySources } from "../capability-rows.ts";
+import { buildCapabilities, type CapabilitySources } from "@pe/product-catalog/capability-rows";
 import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -80,7 +80,7 @@ export type NativeRows = {
 export function createCapabilityCatalogSource(options: {
   readOps: (scope: HostSessionScope) => Promise<NativeRows>;
   readRecents: () => Promise<unknown>;
-  registrations: readonly RouteRegistration[];
+  registrations: readonly HostWorkRegistration[];
   /** The census as its owner last held it. The catalog never waits on a census: tools answer from
    *  registrations, and whether the census is current is the Machine reading's to say. */
   machine: () => Machine;

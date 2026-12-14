@@ -26,15 +26,24 @@ export async function acknowledgeUpdate(planId: string, surface: AppSurface): Pr
     throw Error(body?.error ?? "Tools could not start the update.");
 }
 
-async function updateAction(body: object) {
-  const response = await hostFetch("/host/update", {
+export function setAutomaticUpdates(enabled: boolean) {
+  return updateAction({ enabled: z.boolean().parse(enabled) }, "/host/update/automatic");
+}
+
+async function updateAction(body: object, path = "/host/update") {
+  const response = await hostFetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
     const error = updateReply.safeParse(await response.json().catch(() => null)).data;
-    throw Error(error?.error ?? "The update changed. Check its current status in Settings.");
+    throw Error(
+      error?.error ??
+        (path === "/host/update/automatic"
+          ? `Switch refused (${response.status}).`
+          : "The update changed. Check its current status in Settings."),
+    );
   }
 }
 

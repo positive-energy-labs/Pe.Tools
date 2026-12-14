@@ -93,11 +93,6 @@ export function toldHome(
   return chosen ? { path: productPath(chosen).resolve(chosen), found: "config" as const } : null;
 }
 
-/** The user home: always present. The Documents lookup is cached per process. */
-export function userRoot(): string {
-  return insideTestRoot(toldHome("user")?.path ?? documentsUserRoot());
-}
-
 /** The process shares the Documents result between its sync and async home lookups. */
 export const documentsHome = {
   resolve: () =>

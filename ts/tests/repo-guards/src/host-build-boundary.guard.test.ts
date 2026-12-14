@@ -1,12 +1,5 @@
-/**
- * Slice 5a build guards (docs/features/routes/REGISTRY-SHAPE.md): a route's host read lives in its
- * route directory under apps/web/src, so the two builds must be kept apart by edge, not by folder.
- * The host build (from apps/host/src/plugin.ts) reaches no browser-only module; the web build (from
- * router.tsx and routes/__root.tsx; through routeTree.gen.ts every file route, and through those the web builtin registry, its `import.meta.glob`s expanded) reaches no host
- * module and no `node:` builtin. Each guard also requires
- * the edge it protects to exist, so it is red until the fill lands and prints why.
- */
-import { existsSync, globSync, readFileSync, readdirSync } from "node:fs";
+/** Walk runtime imports from both builds, including Vite globs and lazy routes. */
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import ts from "typescript";
@@ -116,51 +109,35 @@ function closure(
   return { seen, offenders };
 }
 
-/** Route directories that co-locate a host read (`host.ts`) under `apps/web/src`. */
-const routeHostReads = () =>
-  readdirSync(join(root, "apps/web/src"), { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isDirectory() &&
-        entry.name !== "route" &&
-        entry.name !== "scene" &&
-        existsSync(join(root, "apps/web/src", entry.name, "host.ts")),
-    )
-    .map((entry) => slash(join(root, "apps/web/src", entry.name, "host.ts")));
-
 test(
-  "the host build reaches every route directory's host.ts and no browser-only module",
+  "the host registers every screen read and reaches no web module",
   { timeout: 120_000 },
-  () => {
+  async () => {
     const { seen, offenders } = closure(
       [join(root, "apps/host/src/plugin.ts")],
       options("apps/host"),
       (specifier, target) =>
-        /^(?:react(?:-dom)?(?:\/|$)|@tanstack\/react-|lucide-react)|\.(?:css|scss|less)$/.test(
+        /^(?:react(?:-dom)?(?:\/|$)|@tanstack\/react-|lucide-react|@pe\/web(?:-kernel)?(?:\/|$))|\.(?:css|scss|less)$/.test(
           specifier,
-        ) ||
-        !!target?.endsWith("/apps/web/src/host/runtime.ts") ||
-        /\/apps\/web\/src\/[^/]+\/route\.tsx?$/.test(target ?? ""),
+        ) || !!target?.includes("/apps/web/"),
     );
-    const hostReads = routeHostReads();
-    expect(
-      {
-        browserEdges: offenders,
-        routeHostReadsOutsideTheBuild: hostReads
-          .filter((file) => !seen.has(file))
-          .map((file) => file.slice(root.length + 1)),
-        routeDirectoriesWithAHostRead: hostReads.length,
-      },
-      "no route directory holds a host.ts yet: host reads still live under apps/host/src/reads",
-    ).toEqual({
-      browserEdges: [],
-      routeHostReadsOutsideTheBuild: [],
-      routeDirectoriesWithAHostRead: expect.any(Number),
-    });
-    expect(
-      hostReads.length,
-      "no route directory holds a host.ts: the host build registers no route-directory read",
-    ).toBeGreaterThan(0);
+    expect(offenders).toEqual([]);
+    const names = ["families", "controls", "ops", "page", "pods", "settings"];
+    for (const name of names)
+      expect(seen).toContain(slash(join(root, "apps/host/src/reads", name + ".ts")));
+    const { makeDesktopReadDefinitions } =
+      await import("../../../apps/host/src/reads/desktop-reads.ts");
+    const keys = makeDesktopReadDefinitions({}).map((read) => read.key);
+    for (const key of [
+      "families.view",
+      "open.documents",
+      "ops.workspace",
+      "page.roster",
+      "pods.roster",
+      "pods.author",
+      "settings.machine",
+    ])
+      expect(keys.filter((k) => k === key)).toEqual([key]);
   },
 );
 
@@ -175,14 +152,14 @@ test("the web build reaches its plain file routes and no host module", { timeout
     "apps/web/src/routes/ops.tsx",
     "apps/web/src/work/feed.ts",
   ];
-  const reads = new Set(routeHostReads());
   // Vite resolves a client build under the `browser` export condition (@pe/runtime/context's browser twin).
   const { seen, offenders } = closure(
     entries,
     { ...options("apps/web"), customConditions: ["browser"] },
     (specifier, target) =>
       specifier.startsWith("node:") ||
-      (!!target && (target.includes("/apps/host/src/") || reads.has(target))),
+      /^@pe\/host(?:-core|-internal)?(?:\/|$)/.test(specifier) ||
+      !!target?.includes("/apps/host/"),
   );
   expect(
     {

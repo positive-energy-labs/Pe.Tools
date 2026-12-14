@@ -10,8 +10,8 @@ import {
   recheckUpdate,
   respondToUpdate,
   resumeAutomaticUpdate,
+  setAutomaticUpdates,
 } from "#/host/install";
-import { automaticUpdatesRpc } from "@pe/product-catalog/client/automatic-updates";
 
 import {
   blockersOf,
@@ -67,7 +67,7 @@ export function AutomaticUpdates({
         act={async (enabled) => {
           setToggling(true);
           try {
-            await automaticUpdatesRpc.run({ enabled });
+            await setAutomaticUpdates(enabled);
           } finally {
             refreshResource({ kind: "machine" });
             setToggling(false);

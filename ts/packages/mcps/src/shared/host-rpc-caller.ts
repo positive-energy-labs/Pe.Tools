@@ -1,7 +1,7 @@
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
-import { resolveHostBaseUrl } from "./host-config.ts";
+import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,

@@ -37,12 +37,12 @@ import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect, Option, Stream } from "effect";
 import type { z } from "zod";
-import { familiesReads } from "../../../web/src/families/host.ts";
-import { controlsReads } from "../../../web/src/machine/routes/controls/host.ts";
-import { opsReads } from "../../../web/src/ops/host.ts";
-import { pageReads } from "../../../web/src/page/host.ts";
-import { podsReads } from "../../../web/src/pods/host.ts";
-import { settingsReads } from "../../../web/src/settings/host.ts";
+import { familiesReads } from "./families.ts";
+import { controlsReads } from "./controls.ts";
+import { opsReads } from "./ops.ts";
+import { pageReads } from "./page.ts";
+import { podsReads } from "./pods.ts";
+import { settingsReads } from "./settings.ts";
 import { contentHomesFound } from "../content-roots.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
@@ -57,7 +57,7 @@ import { shellTimelineRead } from "./shell-timeline.ts";
 import { workTimelineRead } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
-type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
+export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
 export interface DesktopReadRuntime {
   resource?: Resource;
   resourceTimeoutMs?: number;

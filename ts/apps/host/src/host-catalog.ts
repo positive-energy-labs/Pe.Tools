@@ -5,7 +5,7 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { targetHomeDocument } from "@pe/host-internal/target-homes";
-import { createCapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
+import { createCapabilityCatalogSource } from "./catalog/capabilities.ts";
 import { Effect, Stream } from "effect";
 import type { createContributionContent } from "./content-catalog.ts";
 import { hostMachineFace } from "./machine.ts";

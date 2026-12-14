@@ -1,11 +1,10 @@
-import type { ResourceRead } from "../host/resource-read.ts";
+import type { Resource } from "./desktop-reads.ts";
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
-import * as contracts from "./contract.ts";
-import { opsData } from "./contract.ts";
-export const opsReads = (resource: ResourceRead) => [
+import { workspace, opsData } from "@pe/host-contracts/agent/reads/ops";
+export const opsReads = (resource: Resource) => [
   defineRead(
-    contracts.workspace,
+    workspace,
     Effect.fn("Ops.workspace")(function* ({ target, actionId }) {
       const catalog = opsData.shape.catalog.parse(
         yield* resource({

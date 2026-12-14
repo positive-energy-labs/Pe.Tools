@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./settings-sheet": "./src/settings-sheet.ts",
     "./actions": "./src/product-actions.generated.ts",
     "./capability-rows": "./src/capability-rows.ts",
     "./catalog": "./src/product-catalog.generated.ts",
@@ -12,14 +13,9 @@
     "./client/script-intent": "./src/client/script-intent.ts",
     "./contracts": "./src/product-contracts.generated.ts",
     "./guides": "./src/guides.generated.ts",
-    "./node/capabilities": "./src/node/capabilities.ts",
-    "./node/families-admission": "./src/node/families-admission.ts",
     "./node/host-config": "./src/node/host-config.ts",
-    "./node/host-rpc-caller": "./src/node/host-rpc-caller.ts",
-    "./node/routes": "./src/node/routes.ts",
-    "./node/skill-home": "./src/node/skill-home.ts",
-    "./node/skill-publication": "./src/node/skill-publication.ts",
     "./operations": "./src/product-operations.generated.ts",
+    "./skills": "./src/skills.ts",
     "./skill-snapshot": "./src/skill-snapshot.ts"
   },
   "dependencies": {

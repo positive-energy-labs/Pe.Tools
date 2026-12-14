@@ -4,7 +4,7 @@ import {
   scriptPodSourceBounds,
   type ScriptingExecute,
 } from "@pe/host-contracts/generated";
-import { isCompilerInput, isCompilerSource } from "@pe/host-contracts/script-inputs";
+import { isCompilerInput, isCompilerSource } from "./script-revision.ts";
 import { Refused, sha256Hex, type StepRunner } from "@pe/host-core";
 import { stepResult } from "@pe/host-internal/product-command";
 import { Effect } from "effect";

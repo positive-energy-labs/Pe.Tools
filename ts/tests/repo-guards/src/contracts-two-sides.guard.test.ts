@@ -129,8 +129,6 @@ const insulation = [
     side: "web",
     reason: "Web keeps its current contract imports.",
     declarations: [
-      ["agent/capability.ts", "PageCatalog"],
-      ["agent/capability.ts", "pagesOf"],
       ["agent/contribution.ts", "pageAddress"],
       ["agent/document-key.ts", "unsaved"],
       ["agent/families.ts", "showFamilyCell"],
@@ -179,8 +177,6 @@ const insulation = [
       ["agent/slots/sheet.ts", "servedCells"],
       ["agent/subject-ref.ts", "documentKeyOf"],
       ["agent/subject-ref.ts", "nameOf"],
-      ["agent/target.ts", "documentReadTargetSchema"],
-      ["decoders.ts", "effectDecoder"],
       ["native-adapter.ts", "NativeMessageEvent"],
       ["native-adapter.ts", "NativeWebView"],
       ["native-adapter.ts", "RendererMessage"],

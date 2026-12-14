@@ -1,16 +1,13 @@
-import type { ResourceRead } from "../host/resource-read.ts";
+import type { Resource } from "./desktop-reads.ts";
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { discoveryMachineSchema, type SettingTierRead } from "@pe/host-contracts/agent";
 import { HomeRead } from "@pe/host-core";
 import { settingOwners } from "@pe/product-catalog/contracts";
-import * as contracts from "./contract.ts";
-import { settingsSheet } from "./sheet.ts";
-export const settingsReads = (
-  resource: ResourceRead,
-  tiers: (owner: string) => SettingTierRead[],
-) => [
+import * as contracts from "@pe/host-contracts/agent/reads/settings";
+import { settingsSheet } from "@pe/product-catalog/settings-sheet";
+export const settingsReads = (resource: Resource, tiers: (owner: string) => SettingTierRead[]) => [
   defineRead(
     contracts.machine,
     Effect.fn("Settings.machine")(function* () {

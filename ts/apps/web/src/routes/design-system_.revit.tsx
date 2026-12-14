@@ -1,6 +1,6 @@
 /**
  * The Revit facsimile specimens. Every window here is a plain `Spec` value rendered by
- * `src/revit/revit.js`, the same renderer pages load at /pages/revit.js. Not house style on purpose.
+ * `@pe/ui/revit`, the same renderer pages load at /pages/revit.js. Not house style on purpose.
  *
  * Two authoring modes, both visible below:
  * - flow (Family Types, ASHRAE Table Settings): pieces in `row`/`col` boxes, as read off a screenshot

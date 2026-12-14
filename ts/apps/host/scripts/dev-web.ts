@@ -1,3 +1,4 @@
+import { webRoot } from "../../../scripts/web-paths.ts";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -29,7 +30,7 @@ const [file] = await Promise.race([
     throw new Error("Host exited before frontend startup");
   }),
 ]);
-const webRoot = resolve(import.meta.dirname, "../../web");
+
 const sourceRoot = checkoutRootFrom(webRoot);
 if (!sourceRoot || resolve(file.sourceRoot).toLowerCase() !== sourceRoot.toLowerCase())
   throw new Error("Dev frontend and host must belong to the same checkout.");

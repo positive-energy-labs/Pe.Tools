@@ -21,9 +21,9 @@ import { z } from "zod";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { scriptPodMemberBounds, type ScriptingExecute } from "@pe/host-contracts/generated";
 
-import { isCompilerInput, isCompilerSource } from "@pe/host-contracts/script-inputs";
+import { isCompilerInput, isCompilerSource } from "./script-revision.ts";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
+import { builtinPeaSkillSnapshots } from "./catalog/skill-publication.ts";
 import type { SkillSnapshot } from "@pe/product-catalog/skill-snapshot";
 import {
   acquireContentRoots,

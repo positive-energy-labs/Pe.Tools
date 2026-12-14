@@ -1,10 +1,9 @@
 import {
   author,
   roster,
-  podMemberOfPage,
   type podsValue,
   type podsRosterValue,
-} from "./contract.ts";
+} from "@pe/host-contracts/agent/reads/pods";
 import { defineRead, type ReadR } from "@pe/host-core/reads";
 import { WorkRead, type Refused } from "@pe/host-core";
 import { Effect } from "effect";
@@ -13,6 +12,7 @@ import {
   bindFile,
   canonicalRouteInput,
   podMemberFile,
+  podMemberSchema,
   podsRouteState,
   settingsCandidate,
   type PodMember,
@@ -33,7 +33,7 @@ export const podsReads = (pods: PodReads) => [
   defineRead(
     author,
     Effect.fn("Pods.author")(function* (args) {
-      const ref = podMemberOfPage(args);
+      const ref = podMemberSchema.safeParse({ pod: args.pod, path: args.path }).data ?? null;
       const selected = ref?.path.endsWith(".json")
         ? { member: ref, ...(yield* pods.member(ref)) }
         : null;

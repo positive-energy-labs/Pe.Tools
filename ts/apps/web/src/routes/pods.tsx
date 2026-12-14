@@ -5,15 +5,14 @@ import { podMemberFile, podsRouteState, type ExecutionTarget } from "@pe/host-co
 import {
   author,
   roster,
-  podMemberOfCode,
   type podsRosterValue,
   type podsValue,
-} from "#/pods/contract";
+} from "@pe/host-contracts/agent/reads/pods";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { hostRead } from "@pe/host-contracts/agent/route";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, type CommandName } from "@pe/ui/write";
-import { GoalBody, MemberBody, MembersBody, RunsBody } from "#/pods/bodies";
+import { podMemberOfCode, GoalBody, MemberBody, MembersBody, RunsBody } from "#/pods/bodies";
 import { said } from "#/work/command-button";
 import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";

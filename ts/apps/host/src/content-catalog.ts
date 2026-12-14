@@ -7,13 +7,13 @@ import {
 } from "@pe/host-contracts/agent";
 import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 
-import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
+import { scriptSourceRevision } from "./script-revision.ts";
 import { dirname, join, resolve } from "node:path";
-import type { CapabilityContent } from "@pe/product-catalog/node/capabilities";
-import { publishPeaSkills } from "@pe/product-catalog/node/skill-publication";
+import type { CapabilityContent } from "./catalog/capabilities.ts";
+import { publishPeaSkills } from "./catalog/skill-publication.ts";
 import { skillSnapshot } from "@pe/product-catalog/skill-snapshot";
 
-import { userRoot } from "@pe/host-contracts/node/product-paths";
+import { userRoot } from "@pe/host-internal/target-homes";
 import {
   activePackages,
   captureDirectory,

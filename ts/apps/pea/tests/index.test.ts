@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "vite-plus/test";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { peaStandardSkillsRoot } from "@pe/product-catalog/node/skill-home";
 
 const peaProductHomeEnvVar = productPathNames.productHomeVariable;
 
@@ -19,7 +18,7 @@ test("no CLI subcommand and no --help materializes skills into the user's Docume
     const { runPeaMain } = await import("../src/cli.ts");
     for (const args of [[], ["--help"], ["script", "--help"], ["host", "--help"], ["script"]])
       await runPeaMain(args).catch(() => {});
-    await expect(access(path.join(productHome, peaStandardSkillsRoot))).rejects.toThrow();
+    await expect(access(path.join(productHome, ".agents", "skills"))).rejects.toThrow();
   } finally {
     console.log = log;
     if (originalHome === undefined) delete process.env[peaProductHomeEnvVar];

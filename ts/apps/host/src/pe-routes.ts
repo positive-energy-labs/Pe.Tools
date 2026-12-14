@@ -29,7 +29,7 @@ import {
 } from "@pe/host-core";
 
 import { matchPeRoute } from "@pe/product-catalog/catalog";
-import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
+import type { CapabilityCatalogSource } from "./catalog/capabilities.ts";
 import {
   type RouteWorkspace,
   type RouteWorkspaceRegistration,

@@ -17,7 +17,7 @@ import {
   type ParamColumn,
   type TypeRow,
 } from "#/families/matrix-columns";
-import type { PivotFamily, PivotRow } from "./contract.ts";
+import type { PivotFamily, PivotRow } from "@pe/host-contracts/agent/reads/families";
 import { revitFamily } from "@pe/web-kernel/revit/element-target";
 
 const WIDTH = { identity: 336, type: 112 } as const;

@@ -2,7 +2,7 @@
    app, the product web packages and the kernel. Ground scans @pe/ui itself. */
 @import "tailwindcss" source(none);
 @import "@pe/ui/ground.css";
-@import "./revit/revit.css";
+@import "@pe/ui/revit.css";
 @source ".";
 @source "../../../products/ducts/web/src";
 @source "../../../products/duct-systems/web/src";

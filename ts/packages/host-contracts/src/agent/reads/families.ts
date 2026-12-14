@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
+import { nativeResponseSchema } from "../../native-schemas.ts";
+import { documentReadTargetSchema } from "../target.ts";
 import {
-  documentReadTargetSchema,
   familiesObservationSchema,
   familiesRouteState,
   familyCellValueSchema,
-  measuredDisplayUnitSchema,
-} from "@pe/host-contracts/agent";
-import { contract } from "@pe/host-contracts/agent/handle";
+} from "../families.ts";
+import { measuredDisplayUnitSchema } from "../schedule-grid-data.ts";
+import { contract } from "../handle.ts";
 
 /** One type's values on the wire. Its family's per-parameter facts travel once, in `facts`. */
 const familyTypeValuesSchema = z.object({
@@ -47,7 +47,8 @@ const familyParamColumnSchema = z.object({
   yesNo: z.boolean().optional(),
   displayUnit: measuredDisplayUnitSchema.nullable().optional(),
 });
-export type TypeRow = z.output<typeof familyTypeValuesSchema> & z.output<typeof familyFactsSchema>;
+export type TypeValues = z.output<typeof familyTypeValuesSchema>;
+export type TypeRow = TypeValues & z.output<typeof familyFactsSchema>;
 export type ParamColumn = z.output<typeof familyParamColumnSchema>;
 const familyPivotRowSchema = z.object({
   key: z.string(),
