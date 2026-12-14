@@ -202,6 +202,7 @@ async function remember(info: SessionInfo) {
       processHistory.push(identity);
   }
   for (const pid of pids) processIds.add(pid);
+  return identities;
 }
 async function ownedSurvivors() {
   const current = await processIdentities([...processIds].filter(alive));
@@ -1830,7 +1831,10 @@ test.skipIf(process.platform !== "win32")(
       const entries = await windowsAppRegistrations(profile);
       return entries.uninstall.length && entries.shortcuts.length ? entries : null;
     }, "Chrome registered the fixture app in Windows");
-    const keeper = processHistory.find(({ pid }) => pid === browser.info.keeperPid);
+    // An earlier session can have used this PID. Validate this session's current
+    // processes against its receipt before choosing the keeper to terminate.
+    const owned = await remember(browser.info);
+    const keeper = owned.find(({ pid }) => pid === browser.info.keeperPid);
     if (!keeper) throw new Error("Missing owned keeper process identity");
     expect(await rescueProcess(keeper)).toBe(true);
     await until(() => !alive(browser.info.guardianPid), "app guardian finished the crash sweep");
