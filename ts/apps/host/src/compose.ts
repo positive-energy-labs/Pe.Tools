@@ -48,6 +48,11 @@ import {
   desktopRevitTransportLayer,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
+import {
+  desktopSpaceEngineLayer,
+  SpaceEngineSidecar,
+  type SpaceEngineSidecarOptions,
+} from "./local/space-engine.ts";
 import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
 import { inProcHandler } from "./mcp-route.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
@@ -55,7 +60,12 @@ import { nativeOutputLayer } from "./native-output.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the 9 portable `CorePorts`. */
-type DesktopOnlyServices = DesktopBlobStore | PictureCaptureStore | DesktopHostConfig | RhvacRunner;
+type DesktopOnlyServices =
+  | DesktopBlobStore
+  | PictureCaptureStore
+  | DesktopHostConfig
+  | RhvacRunner
+  | SpaceEngineSidecar;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -79,6 +89,8 @@ export interface LocalPortsOptions {
     readonly localMcp?: LocalMcpToolsOptions;
   };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
+  readonly spaceEngine?: Partial<SpaceEngineSidecarOptions>;
+  readonly spaceEngineLayer?: Layer.Layer<SpaceEngineSidecar>;
 }
 
 export interface DesktopHostOptions {
@@ -142,6 +154,12 @@ export function localPortsLayer(
     }),
     options.rhvacRunner ??
       desktopRhvacRunnerLayer({ sourceRoot: config.sourceRoot, rootPath: config.rootPath }),
+    options.spaceEngineLayer ??
+      desktopSpaceEngineLayer({
+        sourceRoot: config.sourceRoot,
+        rootPath: config.rootPath,
+        ...options.spaceEngine,
+      }),
   );
 }
 

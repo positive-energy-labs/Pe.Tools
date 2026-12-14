@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fleetRosterRow } from "@pe/host-internal/product";
 import { refusalJson } from "./http-problems.ts";
 import type { HomesServices } from "./home-apply.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -78,7 +81,7 @@ import { projectReader } from "./fleet-helpers.ts";
 import { runPods } from "./pod-command-helpers.ts";
 import { admitAnonymousCall, consentedRead, requireEligibleCaller } from "./gateway-catalog.ts";
 import { notifyCaptureChanged } from "./feed.ts";
-import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
+import { cachedSpaceSceneRead, makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   getBridgeSessionSummary,
   getHostStatus,
@@ -373,11 +376,37 @@ const nativeRead = (
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
     const target = nativeTarget(needs, named, roster);
-    // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
-    const answer = yield* (yield* RevitRead)
-      .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    return { value: answer.body as unknown, target };
+    const runNative = () =>
+      Effect.gen(function* () {
+        // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
+        const answer = yield* (yield* RevitRead)
+          .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
+          .pipe(Effect.provide(FeedDepsNoopLayer));
+        return answer.body as unknown;
+      });
+    if (key === "revit.detail.space-scene" && target.kind === "document") {
+      const row = fleetRosterRow(
+        roster,
+        target.key,
+        "fence" in target ? target.fence : undefined,
+        target.session,
+      );
+      if (row) {
+        const cache = yield* HeavyReadCache;
+        const config = yield* DesktopHostConfig;
+        const scenesDir = join(config.rootPath, "cache", "space-scenes");
+        const cached = yield* cachedSpaceSceneRead(
+          cache,
+          row,
+          request,
+          (artifactId) => existsSync(join(scenesDir, `${artifactId}.bin`)),
+          runNative,
+        );
+        return { value: cached.value, target };
+      }
+    }
+    const value = yield* runNative();
+    return { value, target };
   });
 
 /**

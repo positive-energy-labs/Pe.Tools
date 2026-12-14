@@ -444,3 +444,95 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
     },
   };
 }
+
+const SPACE_SCENE_ARTIFACT_RE = /^[a-f0-9]{64}$/;
+
+const spaceSceneCodec = jsonCacheCodec<Record<string, unknown>>((raw) => {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Space scene cache entry must be a JSON object.");
+  }
+  return raw as Record<string, unknown>;
+});
+
+class UncachedSpaceScene extends Refused {
+  constructor(readonly value: unknown) {
+    super({
+      problem: "space-scene.uncached",
+      status: 409,
+      message: "Uncacheable space scene read",
+    });
+  }
+}
+
+export function extractSpaceSceneArtifactId(value: unknown): string | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const scene = (value as { readonly scene?: unknown }).scene;
+  if (scene === null || typeof scene !== "object" || Array.isArray(scene)) return null;
+  const artifactId = (scene as { readonly artifactId?: unknown }).artifactId;
+  const bytes = (scene as { readonly bytes?: unknown }).bytes;
+  if (
+    typeof artifactId === "string" &&
+    SPACE_SCENE_ARTIFACT_RE.test(artifactId) &&
+    typeof bytes === "number" &&
+    bytes > 0
+  ) {
+    return artifactId;
+  }
+  return null;
+}
+
+/**
+ * Singleflight + persistent `HeavyReadCache` facade for `revit.detail.space-scene`
+ * (`HEAVY_READ_KINDS.spaceScene`). Keyed by `(document, documentFreshnessVersion(row), canonicalRequest)`
+ * and verified against `hasArtifact(artifactId)` so pruned `.bin` files never serve dead links.
+ */
+export function cachedSpaceSceneRead<R>(
+  cache: HeavyReadCache["Service"],
+  row: FleetDocument,
+  request: unknown,
+  hasArtifact: (artifactId: string) => boolean,
+  compute: () => Effect.Effect<unknown, Refused, R>,
+): Effect.Effect<{ readonly value: unknown; readonly reused: boolean }, Refused, R> {
+  const document = row.act.key;
+  const basis = canonicalRouteInput({
+    document,
+    freshness: documentFreshnessVersion(row),
+    request: request ?? {},
+  });
+  const key = cacheKey(HEAVY_READ_KINDS.spaceScene, document, basis);
+  const provenance: CacheObservation = {
+    observedAt: new Date().toISOString(),
+    documentRevision: row.changeRevision,
+    completeness: "unknown",
+  };
+
+  return Effect.gen(function* () {
+    const existing = yield* cache
+      .get(key, spaceSceneCodec)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(existing)) {
+      const artifactId = extractSpaceSceneArtifactId(existing.value.value);
+      if (artifactId !== null && hasArtifact(artifactId)) {
+        return { value: existing.value.value, reused: true };
+      }
+      yield* cache.invalidateScope(key.scope, key.kind, key.digest).pipe(Effect.ignore);
+    }
+
+    const collect = Effect.gen(function* () {
+      const value = yield* compute();
+      const artifactId = extractSpaceSceneArtifactId(value);
+      if (artifactId === null || !hasArtifact(artifactId)) {
+        return yield* new UncachedSpaceScene(value);
+      }
+      return value as Record<string, unknown>;
+    });
+
+    return yield* cache.getOrCompute(key, spaceSceneCodec, collect, provenance).pipe(
+      Effect.map((result) => ({ value: result.value as unknown, reused: result.reused })),
+      Effect.catchIf(
+        (error): error is UncachedSpaceScene => error instanceof UncachedSpaceScene,
+        (uncached) => Effect.succeed({ value: uncached.value, reused: false }),
+      ),
+    );
+  });
+}
