@@ -1,22 +1,36 @@
-import { field, text, type RouteDeclaration } from "./route-field.ts";
+import { z } from "zod";
+import { listSearchKey, listSearchSchema } from "./list-search.ts";
+import { codecOf, field, text, type RouteDeclaration } from "./route-field.ts";
+import { focusSelectionSchema, subjectSchema } from "./route-types.ts";
+import { threadListFields } from "./routes/shared.ts";
 import { spaceAddress } from "./routes/space.ts";
-import {
-  chatAddress,
-  designSystemAddress,
-  ductLossAddress,
-  ductSystemsAddress,
-  familiesAddress,
-  fansAddress,
-  homeAddress,
-  machineControlsAddress,
-  opsAddress,
-  pageAddress,
-  podsAddress,
-  roomsAddress,
-  settingsAddress,
-  takeoffsAddress,
-  versionsAddress,
-} from "./routes/table.generated.ts";
+import { picturePoseSchemas as pose } from "./slots/picture.ts";
+
+const set = <S extends z.ZodType>(schema: S) => ({
+  schema,
+  agent: "set" as const,
+  codec: codecOf(schema),
+});
+const selected = {
+  schema: focusSelectionSchema,
+  codec: codecOf(focusSelectionSchema),
+  document: true,
+} as const;
+const subject = (limit: number) => subjectSchema(limit).default({ kind: "ids", ids: [] });
+const blank = z.string().default("");
+const search = set(listSearchKey());
+const nameSort = set(z.enum(["", "name"]).default(""));
+const fanSearch = set(listSearchSchema.default({ keywords: "", pills: [], v: 1 }));
+const pictureFields = {
+  contextRadiusFt: set(pose.contextRadiusFt),
+  sceneView: set(pose.sceneView),
+  viewport: set(pose.viewport),
+  context: set(pose.context),
+  layers: set(pose.layers),
+  encoding: set(pose.encoding),
+  picture: set(pose.picture),
+};
+const declaredFields = { policy: "Use the route fields as declared." };
 
 const APP_TASKS = [
   "Start / open work",
@@ -80,7 +94,18 @@ const noMount = { web: false, pwa: false, tray: false } as const;
 /** A route owns its URL, state, and optional web manifest here. */
 export const routeDeclarations = {
   chat: {
-    ...chatAddress,
+    fields: {
+      threadSearch: field(
+        threadListFields.threadSearch.schema,
+        {},
+        threadListFields.threadSearch.codec,
+      ),
+      threadSort: field(threadListFields.threadSort.schema, {}),
+      turn: field(z.int().positive().optional(), {}),
+      prompt: field(text(), { share: false }),
+      selected,
+    },
+    module: "chat",
     path: "/pea",
     title: "Pea",
     placePolicy: "none",
@@ -110,7 +135,9 @@ export const routeDeclarations = {
     },
   },
   "design-system": {
-    ...designSystemAddress,
+    fields: { selected },
+    agent: declaredFields,
+    module: "design-system",
     path: "/design-system",
     title: "Design System",
     manifest: {
@@ -140,7 +167,19 @@ export const routeDeclarations = {
     },
   },
   "duct-loss": {
-    ...ductLossAddress,
+    fields: {
+      shape: set(z.enum(["round", "rect"]).default("round")),
+      a: set(z.number().default(12)),
+      b: set(z.number().default(8)),
+      cfm: set(z.number().default(1000)),
+      length: set(z.number().default(100)),
+      roughness: set(z.number().default(0.0003)),
+      density: set(z.number().default(0.075)),
+      face: set(z.enum(["commercial", "residential"]).default("commercial")),
+      selected,
+    },
+    agent: declaredFields,
+    module: "../../../products/ducts/web/routes/duct-loss",
     path: "/duct-loss",
     title: "Duct Loss",
     manifest: {
@@ -173,7 +212,29 @@ export const routeDeclarations = {
     },
   },
   "duct-systems": {
-    ...ductSystemsAddress,
+    fields: {
+      ...pictureFields,
+      fan: {
+        ...set(
+          z
+            .object({ uniqueId: z.string().min(1), portIndex: z.int().nonnegative() })
+            .nullable()
+            .default(null),
+        ),
+        document: true,
+      },
+      system: { ...set(subject(512)), document: true },
+      stage: set(z.enum(["network"]).default("network")),
+      systemSearch: search,
+      systemSort: set(z.enum(["", "name", "loss"]).default("")),
+      treeSearch: search,
+      treeSort: nameSort,
+      rulingSearch: search,
+      rulingSort: set(z.enum(["", "name", "status"]).default("")),
+      selected,
+    },
+    agent: { policy: "Choose system through system, using the module's local identities." },
+    module: "../../../products/duct-systems/web",
     path: "/duct-systems",
     title: "Ducts",
     manifest: {
@@ -223,7 +284,9 @@ export const routeDeclarations = {
     },
   },
   families: {
-    ...familiesAddress,
+    fields: { readId: set(blank), focus: set(blank), selected },
+    agent: declaredFields,
+    module: "families",
     path: "/families",
     title: "Families",
     manifest: {
@@ -248,7 +311,19 @@ export const routeDeclarations = {
     },
   },
   fans: {
-    ...fansAddress,
+    fields: {
+      ...pictureFields,
+      fan: { ...set(subject(Number.MAX_SAFE_INTEGER)), document: true },
+      stage: set(z.enum(["calc"]).default("calc")),
+      inputSearch: fanSearch,
+      inputSort: nameSort,
+      rosterSearch: fanSearch,
+      rosterSort: nameSort,
+      calcPath: set(blank),
+      selected,
+    },
+    agent: { policy: "Choose fan through fan, using the module's local identities." },
+    module: "../../../products/fans/web",
     path: "/fans",
     title: "Fans",
     manifest: {
@@ -286,7 +361,9 @@ export const routeDeclarations = {
     },
   },
   home: {
-    ...homeAddress,
+    fields: { selected },
+    agent: declaredFields,
+    module: "home",
     path: "/",
     title: "Home",
     placePolicy: "none",
@@ -311,7 +388,42 @@ export const routeDeclarations = {
     },
   },
   "machine-controls": {
-    ...machineControlsAddress,
+    fields: {
+      draft: field(
+        z
+          .object({
+            doc: z.string().nullable(),
+            target: z.string().nullable(),
+            year: z.int().nullable(),
+            owner: z.enum(["you", "pea"]),
+            addins: z.enum(["on", "off"]),
+            detach: z.boolean(),
+            links: z.enum(["refuse", "allow"]),
+          })
+          .default({
+            doc: null,
+            target: null,
+            year: null,
+            owner: "you",
+            addins: "on",
+            detach: false,
+            links: "refuse",
+          }),
+        {},
+      ),
+      table: field(
+        z
+          .object({
+            query: z.string(),
+            sorts: z.array(z.object({ key: z.string(), dir: z.enum(["asc", "desc"]) })),
+            hiddenColumns: z.array(z.string()).optional(),
+          })
+          .default({ query: "", sorts: [] }),
+        {},
+      ),
+      selected,
+    },
+    module: "machine/routes/controls",
     path: "/machine-controls",
     title: "Machine",
     manifest: {
@@ -335,7 +447,8 @@ export const routeDeclarations = {
     },
   },
   ops: {
-    ...opsAddress,
+    fields: { actionId: field(blank, {}), op: field(subject(1), {}), selected },
+    module: "ops",
     path: "/ops",
     title: "Ops",
     manifest: {
@@ -359,7 +472,14 @@ export const routeDeclarations = {
     },
   },
   page: {
-    ...pageAddress,
+    fields: {
+      query: set(z.record(z.string(), z.string()).default({})),
+      fragment: set(blank),
+      page: set(subject(1)),
+      selected,
+    },
+    agent: { policy: "Choose Page through page, using the module's local identities." },
+    module: "page",
     path: "/page",
     title: "Page",
     placePolicy: { subject: "page" },
@@ -384,7 +504,14 @@ export const routeDeclarations = {
     },
   },
   pods: {
-    ...podsAddress,
+    fields: {
+      runs: set(z.enum(["member", "pod"]).default("member")),
+      view: set(z.enum(["all", "schedules", "schedule-capture", "families"]).default("all")),
+      member: set(subject(1)),
+      selected,
+    },
+    agent: { policy: "Choose member through member, using the module's local identities." },
+    module: "pods",
     path: "/pods",
     title: "Pods",
     placePolicy: { subject: "member" },
@@ -421,7 +548,14 @@ export const routeDeclarations = {
     },
   },
   rooms: {
-    ...roomsAddress,
+    fields: {
+      ...pictureFields,
+      view: { ...set(blank), document: true },
+      room: { ...set(subject(Number.MAX_SAFE_INTEGER)), document: true },
+      selected,
+    },
+    agent: { policy: "Choose room through room, using the module's local identities." },
+    module: "../../../products/rooms/web/routes/rooms",
     path: "/rooms",
     title: "Rooms",
     manifest: {
@@ -461,7 +595,18 @@ export const routeDeclarations = {
     fields: { session: field(text(), {}) },
   },
   settings: {
-    ...settingsAddress,
+    fields: {
+      lane: set(z.string().optional()),
+      section: set(
+        z
+          .enum(["none", "revit", "update", "share", "pea", "host", "notices", "appearance"])
+          .optional(),
+      ),
+      session: set(blank),
+      selected,
+    },
+    agent: declaredFields,
+    module: "settings",
     path: "/settings",
     title: "Settings",
     placePolicy: "singleton",
@@ -506,7 +651,13 @@ export const routeDeclarations = {
     title: "Space",
   },
   takeoffs: {
-    ...takeoffsAddress,
+    fields: {
+      views: { ...set(z.array(z.string()).default([])), document: true },
+      capture: set(blank),
+      selected,
+    },
+    agent: declaredFields,
+    module: "../../../products/rooms/web/routes/takeoffs",
     path: "/takeoffs",
     title: "View adoption",
     manifest: {
@@ -532,7 +683,8 @@ export const routeDeclarations = {
     },
   },
   versions: {
-    ...versionsAddress,
+    fields: { selected },
+    module: "versions",
     path: "/versions",
     title: "Versions",
     manifest: {

@@ -5,7 +5,11 @@
   "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.ts", "tools/kernel-tla/models/TraceWorkCommitReplay.ts"]
+      "entry": [
+        "scripts/*.ts",
+        "scripts/type-sweep.mjs",
+        "tools/kernel-tla/models/TraceWorkCommitReplay.ts"
+      ]
     },
     "tools/host-world": {
       "entry": ["dev.ts", "start-stepper.ts"]
@@ -20,7 +24,7 @@
       "ignoreIssues": { "src/engine/host.ts": ["exports"] }
     },
     "apps/web": {
-      "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"]
+      "entry": ["src/routes/**/*.{ts,tsx}!", "scripts/*"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts", "src/agent/tests/*.typecheck.ts"]

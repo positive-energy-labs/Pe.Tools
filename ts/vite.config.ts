@@ -25,7 +25,6 @@ const config = {
       "packages/host-contracts/generated/**",
       // Route and product codegen compare these projections byte for byte.
       "packages/host-contracts/src/agent/generated/command-axes.generated.ts",
-      "packages/host-contracts/src/agent/routes/table.generated.ts",
       "apps/host/src/product-executors.generated.ts",
       "packages/product-catalog/src/core-skills.generated.ts",
       "packages/product-catalog/src/guides.generated.ts",

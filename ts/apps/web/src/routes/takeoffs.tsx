@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { z } from "zod";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
-import { TakeoffsScreen } from "@pe/takeoffs-web/screen";
+import { TakeoffsScreen } from "@pe/rooms-web/takeoffs";
 import { Pane } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";

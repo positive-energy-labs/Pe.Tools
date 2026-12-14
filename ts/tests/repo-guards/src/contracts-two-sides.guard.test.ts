@@ -34,9 +34,7 @@ function trackedAndUnignoredScripts(cwd: string) {
 
 function contractExempt(file: string) {
   const name = file.slice(contracts.length);
-  return (
-    /^(?:.*\/)?(?:generated|vendor)\//.test(name) || name === "agent/routes/table.generated.ts"
-  );
+  return /^(?:.*\/)?(?:generated|vendor)\//.test(name);
 }
 
 function sideOf(file: string) {

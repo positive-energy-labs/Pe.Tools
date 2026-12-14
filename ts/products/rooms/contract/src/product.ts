@@ -492,7 +492,6 @@ export const product = define({
   },
   routes: {
     rooms: {
-      name: "Rooms",
       fields: {
         view: targetField(z.string(), "", plans, planIds),
         room: targetSubject(room),
@@ -512,10 +511,8 @@ export const product = define({
         }),
       ],
       reads: { plans: "plans", evidence: ["evidence", onPlan], planImage: ["planImage", onPlan] },
-      panes: ["roster", "plan", "fields"],
     },
     takeoffs: {
-      name: "View adoption",
       fields: {
         views: targetField(z.array(z.string()), [], plans, planIds),
         capture: localField(z.string(), "", "query"),
@@ -525,7 +522,6 @@ export const product = define({
         plans: "plans",
         captures: ["captures", (page: { capture: string }) => ({ capture: page.capture })],
       },
-      panes: ["adoption"],
     },
   },
   preflights: [],

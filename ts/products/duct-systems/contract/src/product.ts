@@ -196,13 +196,11 @@ export const product = define({
   },
   routes: {
     [DUCT_SYSTEMS_ROUTE]: {
-      name: "Ducts",
       captureSubject: "system",
       fields,
       subject: { field: "system", noun: "system", pane: "e-systems", read: "overview" },
       reads: { roster: "overview", network: ["network", args] },
       core: ["pricing", args],
-      panes: ["e-systems", "e-sidebar", "e-rules-all", "e-rules", "e-picture", "design", "e-inbox"],
     },
   },
   preflights: [],

@@ -276,7 +276,6 @@ export const product = declare({
   },
   routes: {
     fans: {
-      name: "Fans",
       fields,
       subject: { field: "fan", read: roster, noun: "fan", pane: fansPanes.roster },
       core: [
@@ -287,7 +286,6 @@ export const product = declare({
         }),
       ],
       reads: { roster },
-      panes: Object.values(fansPanes),
     },
   },
   guide: peaGuide,

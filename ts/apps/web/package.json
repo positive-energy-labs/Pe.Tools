@@ -13,14 +13,13 @@
     "dev": "vp dev",
     "generate-routes": "tsr generate",
     "fixture-census": "node scripts/fixture-census.ts",
-    "type-sweep": "node scripts/type-sweep.mjs",
+    "type-sweep": "node ../../scripts/type-sweep.mjs",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp build",
     "preview": "vp preview",
     "check": "vp check"
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
-    "@pe/browser": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
     "@pe/duct-systems-web": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
@@ -28,12 +27,10 @@
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/host-core": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "@pe/takeoffs-web": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
@@ -78,8 +75,7 @@
       "@pe/fans-contract",
       "@pe/fans-web",
       "@pe/rooms-contract",
-      "@pe/rooms-web",
-      "@pe/takeoffs-web"
+      "@pe/rooms-web"
     ]
   }
 }
