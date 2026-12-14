@@ -41,11 +41,12 @@ function fleetRow(changeRevision: number): FleetDocument {
   };
 }
 
-function scenePayload(artifactId: string, bytes = 11_602_812) {
+function scenePayload(id: string, bytes = 11_602_812) {
   return {
+    id,
+    url: `/pe/space/scenes/${id}/artifact`,
+    bytes,
     scene: {
-      artifactId,
-      bytes,
       elements: 2402,
       triangles: 244007,
     },
@@ -152,7 +153,7 @@ describe("HEAVY_READ_KINDS.spaceScene caching", () => {
           () =>
             Effect.sync(() => {
               calls += 1;
-              return { scene: { artifactId: "", bytes: 0 } };
+              return { id: "", bytes: 0, scene: {} };
             }),
         );
         expect(bad.reused).toBe(false);

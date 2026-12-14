@@ -466,17 +466,14 @@ class UncachedSpaceScene extends Refused {
 
 export function extractSpaceSceneArtifactId(value: unknown): string | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const scene = (value as { readonly scene?: unknown }).scene;
-  if (scene === null || typeof scene !== "object" || Array.isArray(scene)) return null;
-  const artifactId = (scene as { readonly artifactId?: unknown }).artifactId;
-  const bytes = (scene as { readonly bytes?: unknown }).bytes;
+  const record = value as { readonly id?: unknown; readonly bytes?: unknown };
   if (
-    typeof artifactId === "string" &&
-    SPACE_SCENE_ARTIFACT_RE.test(artifactId) &&
-    typeof bytes === "number" &&
-    bytes > 0
+    typeof record.id === "string" &&
+    SPACE_SCENE_ARTIFACT_RE.test(record.id) &&
+    typeof record.bytes === "number" &&
+    record.bytes > 0
   ) {
-    return artifactId;
+    return record.id;
   }
   return null;
 }

@@ -248,3 +248,55 @@ public sealed record TreeAnswer(SpatialEvidence Evidence, int Source, int MaxDep
 
 /// <summary>One BVH node: its index, depth, leaf flag, subtree triangle count, and six host-feet bounds.</summary>
 public readonly record struct BvhNode(int Index, int Depth, bool Leaf, int Triangles, float[] Box);
+
+/// <summary>One duct endpoint pose in host internal feet: origin, optional outward normal, and straight lead-out length.</summary>
+public sealed record RoutePortRequest(
+    double[] Origin,
+    double[]? Normal = null,
+    double? LeadFt = null
+);
+
+/// <summary>Search 3D free space inside Region and certify up to MaxOptions (default 4) distinct duct routes via exact Sweep.</summary>
+public sealed record SpaceRouteRequest(
+    Region Region,
+    RoutePortRequest From,
+    RoutePortRequest To,
+    double WidthFt,
+    double HeightFt,
+    double? ClearanceFt = null,
+    bool? IsRound = null,
+    double? VoxelSizeFt = null,
+    int? MaxOptions = null,
+    bool? Allow45 = null,
+    double[][]? KeepOuts = null,
+    double[][]? Waypoints = null,
+    FilterRequest? Filter = null,
+    bool? IncludeFullEvidence = null
+);
+
+/// <summary>One exact-Sweep-certified 3D route option returned by revit.detail.space-route.</summary>
+public sealed record SpaceRouteOption(
+    string Label,
+    IReadOnlyList<double[]> Polyline,
+    double LengthFt,
+    int BendCount,
+    int ElevationChanges,
+    double? MinClearanceFt,
+    string Verdict,
+    string? ClearanceReason,
+    IReadOnlyList<SweepSegment> Segments,
+    double Score
+);
+
+/// <summary>Ranked 3D corridor routing options with exact triangle certification and stage timings.</summary>
+public sealed record SpaceRouteAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<SpaceRouteOption> Options,
+    double GridBuildMs,
+    double SearchMs,
+    double CertifyMs,
+    int RefinementRounds,
+    int ActiveVoxels,
+    double Ms
+) : IEvidenced<SpatialEvidence>;

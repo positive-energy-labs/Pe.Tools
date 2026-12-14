@@ -49,4 +49,49 @@ public static partial class Verbs {
             this.DocumentKey, row.ElementId, row.UniqueId, this.LinkInstanceId, row.Category, row.Kind,
             row.Layer, row.Extrusion, row.HeightRole, this.LinkInstanceUniqueId);
     }
+
+    /// <summary>
+    ///     Search 3D free space inside <paramref name="request" />'s corridor and return ranked multi-option routes,
+    ///     each certified against exact model triangles via <see cref="SweepCore" />.
+    /// </summary>
+    public static SpaceRouteAnswer Route(Document document, RouteRequest request, Filter? filter = null) {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        filter ??= Filter.Default;
+        var pad = Math.Sqrt(request.Profile.WidthFt * request.Profile.WidthFt + request.Profile.HeightFt * request.Profile.HeightFt) * 0.5
+            + Math.Max(0, request.ClearanceFt) + Math.Max(0.25, request.VoxelSizeFt);
+        var scope = new Aabb(
+            request.Corridor.MinX - pad, request.Corridor.MinY - pad, request.Corridor.MinZ - pad,
+            request.Corridor.MaxX + pad, request.Corridor.MaxY + pad, request.Corridor.MaxZ + pad);
+        var world = SpaceWorld.Prepare(document, scope, curves: Curves(filter));
+        var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
+        var evidence = world.EvidenceFor(touched, filter);
+        var sources = touched.Select(ManagedSource.From).ToArray();
+        var result = CorridorRouter.Solve(sources, evidence, request, filter);
+
+        var cats = new HashSet<string>(StringComparer.Ordinal);
+        int candidates = 0, examined = 0;
+        foreach (var src in sources) {
+            foreach (var row in src.Prims) {
+                if (!filter.Wants(row, src.DocumentKey, src.Placement)) continue;
+                candidates++;
+                cats.Add(row.Category);
+                if (row.Box.Overlaps(scope)) examined++;
+            }
+        }
+        var options = result.Options
+            .Select(o => new SpaceRouteOption(
+                o.Label, o.Polyline, o.LengthFt, o.BendCount, o.ElevationChanges,
+                o.MinClearanceFt, o.Verdict, o.ClearanceReason, o.CertifiedSegments, o.Score))
+            .ToList();
+        return new SpaceRouteAnswer(
+            evidence,
+            new Searched(sources.Length, cats.Count, candidates, examined, 0),
+            options,
+            result.GridBuildMs,
+            result.SearchMs,
+            result.CertifyMs,
+            result.RefinementRounds,
+            result.ActiveVoxels,
+            watch.Elapsed.TotalMilliseconds);
+    }
 }

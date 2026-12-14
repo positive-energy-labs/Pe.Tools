@@ -106,6 +106,77 @@ internal static class SpaceOps {
         return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
     }
 
+    [Op("revit.detail.space-route", OpSubject.Region, OpTouches.Geometry, Does = "Search 3D free space inside the declared region and return up to maxOptions (default 4) distinct rectangular or round duct routes from -> to, each certified against exact model triangles via Sweep. Honors waypoints and keep-out boxes; certifies CLEAR only when coverage is complete and reports UNKNOWN honestly otherwise. Evidence is summarized by default.", Title = "Route 3D Corridor", Finds = ["space", "route", "corridor", "duct", "path", "options"], Cost = OpCost.Expensive)]
+    private static SpaceRouteAnswer Route(SpaceRouteRequest request, ProjectDocument document) {
+        Positive(request.WidthFt, nameof(request.WidthFt));
+        Positive(request.HeightFt, nameof(request.HeightFt));
+        var clearance = request.ClearanceFt ?? 0.167;
+        Finite(clearance, nameof(request.ClearanceFt));
+        if (clearance < 0) throw new ArgumentOutOfRangeException(nameof(request.ClearanceFt));
+        var voxel = request.VoxelSizeFt ?? 0.25;
+        Finite(voxel, nameof(request.VoxelSizeFt));
+        if (voxel is < 0.1 or > 2.0) throw new ArgumentOutOfRangeException(nameof(request.VoxelSizeFt), "voxelSizeFt must be between 0.1 and 2.0.");
+        var maxOptions = request.MaxOptions ?? 4;
+        if (maxOptions is < 1 or > 6) throw new ArgumentOutOfRangeException(nameof(request.MaxOptions), "maxOptions must be between 1 and 6.");
+
+        var resolved = request.Region.Resolve(document.Value);
+        var fromOrigin = Point(request.From?.Origin, "from.origin");
+        var toOrigin = Point(request.To?.Origin, "to.origin");
+        resolved.AdmitProbe(fromOrigin);
+        resolved.AdmitProbe(toOrigin);
+
+        var dx = toOrigin.X - fromOrigin.X;
+        var dy = toOrigin.Y - fromOrigin.Y;
+        var horiz = Math.Sqrt(dx * dx + dy * dy);
+        var defaultFromNormal = horiz > 1e-6 ? new XYZ(dx / horiz, dy / horiz, 0) : XYZ.BasisX;
+        var defaultToNormal = new XYZ(-defaultFromNormal.X, -defaultFromNormal.Y, 0);
+
+        var fromNormal = UnitNormal(request.From!.Normal, defaultFromNormal, "from.normal");
+        var toNormal = UnitNormal(request.To!.Normal, defaultToNormal, "to.normal");
+        var fromLead = request.From.LeadFt ?? 1.0;
+        var toLead = request.To.LeadFt ?? 1.0;
+        Finite(fromLead, "from.leadFt");
+        Finite(toLead, "to.leadFt");
+        if (fromLead < 0 || toLead < 0) throw new ArgumentOutOfRangeException("leadFt", "leadFt must be non-negative.");
+
+        List<Aabb>? keepOuts = null;
+        if (request.KeepOuts is { Length: > 0 }) {
+            keepOuts = request.KeepOuts.Select((b, i) => Box(b, $"keepOuts[{i}]")).ToList();
+        }
+        List<double[]>? waypoints = null;
+        if (request.Waypoints is { Length: > 0 }) {
+            waypoints = [];
+            for (var i = 0; i < request.Waypoints.Length; i++) {
+                var wp = Point(request.Waypoints[i], $"waypoints[{i}]");
+                resolved.AdmitProbe(wp);
+                waypoints.Add([wp.X, wp.Y, wp.Z]);
+            }
+        }
+
+        var routeRequest = new RouteRequest(
+            Corridor: resolved,
+            From: new PortPose(fromOrigin.X, fromOrigin.Y, fromOrigin.Z, fromNormal.X, fromNormal.Y, fromNormal.Z, fromLead),
+            To: new PortPose(toOrigin.X, toOrigin.Y, toOrigin.Z, toNormal.X, toNormal.Y, toNormal.Z, toLead),
+            Profile: new DuctProfile(request.WidthFt, request.HeightFt, request.IsRound == true),
+            ClearanceFt: clearance,
+            VoxelSizeFt: voxel,
+            MaxOptions: maxOptions,
+            Allow45: request.Allow45 ?? true,
+            KeepOuts: keepOuts,
+            Waypoints: waypoints);
+
+        var answer = Verbs.Route(document.Value, routeRequest, (request.Filter ?? new FilterRequest()).ToFilter());
+        return answer with { Evidence = ProjectEvidence(answer.Evidence, request.IncludeFullEvidence == true) };
+    }
+
+    private static XYZ UnitNormal(double[]? values, XYZ fallback, string name) {
+        if (values is null) return fallback;
+        var v = Point(values, name);
+        var len = Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
+        if (len < 1e-6) throw new ArgumentException("Normal vector must be non-zero.", name);
+        return new XYZ(v.X / len, v.Y / len, v.Z / len);
+    }
+
     private const int MaxCachedEvidenceFiles = 32;
 
     internal static SpatialEvidence ProjectEvidence(SpatialEvidence evidence, bool includeFull, string? cacheRoot = null) {
