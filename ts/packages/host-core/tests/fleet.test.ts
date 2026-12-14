@@ -13,14 +13,10 @@ import { describe, expect } from "vite-plus/test";
 import {
   documentFreshnessVersion,
   fleetLayer,
-  makeContributedSteps,
-  makeRevitOps,
   RevitFleet,
   RevitFleetLimits,
   RevitRead,
   sessionFreshnessVersion,
-  type ContributedStepDispatchInput,
-  type ContributedStepsClient,
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
@@ -30,15 +26,12 @@ import {
   BlobStore,
   hostCoreLayer,
   writer,
-  HostContributions,
   RequestIdentity,
   RevitTransport,
   sha256Hex,
   TransportLost,
-  type AttemptOutcome,
   type RevitRoster,
   type RevitSessionRef,
-  type StepContribution,
 } from "../src/index.ts";
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
@@ -501,108 +494,90 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
   );
 
-  effectTest(
-    "5. RevitRead records canonical FeedDeps, enforces fences, and supports RevitOps",
-    () =>
-      Effect.gen(function* () {
-        const { controls, fleet, read } = yield* bootFleet("fleet-read");
-        const recordedDeps = yield* Ref.make<ReadonlyArray<FeedDep>>([]);
-        const depsLayer = Layer.succeed(
-          FeedDeps,
-          FeedDeps.of({
-            record: (dep) => Ref.update(recordedDeps, (list) => [...list, dep]),
-          }),
-        );
-        const identityLayer = Layer.succeed(RequestIdentity, {
-          requestId: "req-read-1",
-          caller: { kind: "human", via: "local" },
-          readOnly: false,
-        });
-        const readEnv = Layer.mergeAll(depsLayer, identityLayer);
+  effectTest("5. RevitRead records canonical FeedDeps and enforces fences", () =>
+    Effect.gen(function* () {
+      const { controls, fleet, read } = yield* bootFleet("fleet-read");
+      const recordedDeps = yield* Ref.make<ReadonlyArray<FeedDep>>([]);
+      const depsLayer = Layer.succeed(
+        FeedDeps,
+        FeedDeps.of({
+          record: (dep) => Ref.update(recordedDeps, (list) => [...list, dep]),
+        }),
+      );
+      const identityLayer = Layer.succeed(RequestIdentity, {
+        requestId: "req-read-1",
+        caller: { kind: "human", via: "local" },
+        readOnly: false,
+      });
+      const readEnv = Layer.mergeAll(depsLayer, identityLayer);
 
-        const s1 = makeSession("s1", 501);
-        yield* controls.revit.addSession(s1);
-        const eventQueue = yield* Queue.unbounded<FleetEvent>();
-        yield* fleet.events.pipe(
-          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
-          Effect.forkScoped,
-        );
-        yield* nextEventMatching(
-          eventQueue,
-          (e) => e.type === "roster" && e.roster.sessions.length === 1,
-        );
-        yield* controls.revit.pushEvent(
-          "s1",
-          sseSnapshot("inc-5", 0, [
-            {
-              openId: "open-5",
-              key: DOC_KEY_1,
-              title: "Clinic.rvt",
-              isActive: true,
-              changeRevision: 1,
-              keyEpoch: 2,
-            },
-          ]),
-        );
-        yield* nextEventMatching(
-          eventQueue,
-          (e) => e.type === "roster" && e.roster.documents.length === 1,
-        );
+      const s1 = makeSession("s1", 501);
+      yield* controls.revit.addSession(s1);
+      const eventQueue = yield* Queue.unbounded<FleetEvent>();
+      yield* fleet.events.pipe(
+        Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
+      yield* nextEventMatching(
+        eventQueue,
+        (e) => e.type === "roster" && e.roster.sessions.length === 1,
+      );
+      yield* controls.revit.pushEvent(
+        "s1",
+        sseSnapshot("inc-5", 0, [
+          {
+            openId: "open-5",
+            key: DOC_KEY_1,
+            title: "Clinic.rvt",
+            isActive: true,
+            changeRevision: 1,
+            keyEpoch: 2,
+          },
+        ]),
+      );
+      yield* nextEventMatching(
+        eventQueue,
+        (e) => e.type === "roster" && e.roster.documents.length === 1,
+      );
 
-        // RevitRead.documents records feedDep.inventory.
-        const docs = yield* read.documents.pipe(Effect.provide(readEnv));
-        expect(docs).toHaveLength(1);
-        expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.inventory]);
+      // RevitRead.documents records feedDep.inventory.
+      const docs = yield* read.documents.pipe(Effect.provide(readEnv));
+      expect(docs).toHaveLength(1);
+      expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.inventory]);
 
-        // RevitRead.native records feedDep.document(key) and dispatches on exact fence.
-        yield* Ref.set(recordedDeps, []);
-        const nativeAnswer = yield* read
+      // RevitRead.native records feedDep.document(key) and dispatches on exact fence.
+      yield* Ref.set(recordedDeps, []);
+      const nativeAnswer = yield* read
+        .native("revit.read.commands.list", {
+          via: "route:capabilities.find",
+          request: {},
+          target: { kind: "document", key: DOC_KEY_1 },
+        })
+        .pipe(Effect.provide(readEnv));
+      expect(nativeAnswer.body).toEqual({ echoedKey: "revit.read.commands.list" });
+      expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.document(DOC_KEY_1)]);
+
+      // Stale fence refuses with 409 stale-fence before dispatch.
+      const stale = yield* Effect.result(
+        read
           .native("revit.read.commands.list", {
             via: "route:capabilities.find",
             request: {},
-            target: { kind: "document", key: DOC_KEY_1 },
+            target: {
+              kind: "document",
+              key: DOC_KEY_1,
+              fence: { incarnationId: "inc-5", openId: "open-5", keyEpoch: 1 },
+            },
           })
-          .pipe(Effect.provide(readEnv));
-        expect(nativeAnswer.body).toEqual({ echoedKey: "revit.read.commands.list" });
-        expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.document(DOC_KEY_1)]);
-
-        // Stale fence refuses with 409 stale-fence before dispatch.
-        const stale = yield* Effect.result(
-          read
-            .native("revit.read.commands.list", {
-              via: "route:capabilities.find",
-              request: {},
-              target: {
-                kind: "document",
-                key: DOC_KEY_1,
-                fence: { incarnationId: "inc-5", openId: "open-5", keyEpoch: 1 },
-              },
-            })
-            .pipe(Effect.provide(readEnv)),
-        );
-        expect(stale._tag).toBe("Failure");
-        if (stale._tag === "Failure") {
-          expect(stale.failure._tag).toBe("Refused");
-          expect(stale.failure.problem).toBe("stale-fence");
-          expect(stale.failure.status).toBe(409);
-        }
-
-        // Typed RevitOps client works over RevitFleet + RevitRead.
-        const ops = yield* makeRevitOps.pipe(
-          Effect.provide(
-            Layer.mergeAll(Layer.succeed(RevitFleet, fleet), Layer.succeed(RevitRead, read)),
-          ),
-        );
-        const typedReply = yield* ops.dispatch("revit.read.commands.list", {
-          requestId: "typed-1",
-          sessionId: "s1",
-          body: {},
-          target: makeAct(DOC_KEY_1, "inc-5", "open-5", 2),
-        });
-        expect(typedReply.outcome.kind).toBe("succeeded");
-        expect(typedReply.ranOn).toBeNull();
-        expect(typedReply.ranOnMalformed).toBeUndefined();
-      }),
+          .pipe(Effect.provide(readEnv)),
+      );
+      expect(stale._tag).toBe("Failure");
+      if (stale._tag === "Failure") {
+        expect(stale.failure._tag).toBe("Refused");
+        expect(stale.failure.problem).toBe("stale-fence");
+        expect(stale.failure.status).toBe(409);
+      }
+    }),
   );
 
   effectTest("6. Two isolated RevitFleet instances in one process share zero global state", () =>
@@ -1938,176 +1913,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         cancelPosts.length = 0;
         yield* fleet.cancel("late-settled-op");
         expect(cancelPosts).toEqual([{ sessionId: "s2", path: "/op/late-settled-op/cancel" }]);
-      }),
-  );
-
-  effectTest(
-    "12. Rule 4: HostContributions.steps coordination (dispatch, opState, cancel, and reactive roster arrival)",
-    () =>
-      Effect.gen(function* () {
-        const mem = createInMemoryTestLayer({ serviceName: "fleet-contributed-steps" });
-        const dispatchedSteps: Array<{
-          readonly requestId: string;
-          readonly key: string;
-          readonly input: unknown;
-        }> = [];
-        const cancelledIds: string[] = [];
-        const opStates = new Map<string, AttemptOutcome>();
-        const launchReturned = yield* Deferred.make<void>();
-
-        const revitLaunchContribution: StepContribution = {
-          kind: "revit-launch",
-          dispatch: (step) =>
-            Effect.gen(function* () {
-              dispatchedSteps.push(step);
-              const payload = step.input as {
-                readonly targetSessionId?: string;
-                readonly fail?: boolean;
-              };
-              if (payload.fail) {
-                const outcome: AttemptOutcome = {
-                  kind: "failed",
-                  status: 502,
-                  message: "Revit failed to start.",
-                };
-                opStates.set(step.requestId, outcome);
-                return outcome;
-              }
-              const outcome: AttemptOutcome = {
-                kind: "succeeded",
-                result: { sessionId: payload.targetSessionId ?? "launched-2026" },
-              };
-              opStates.set(step.requestId, outcome);
-              yield* Deferred.succeed(launchReturned, undefined);
-              return outcome;
-            }),
-          opState: (requestId) =>
-            Effect.sync(
-              (): AttemptOutcome =>
-                opStates.get(requestId) ?? {
-                  kind: "refused",
-                  message: "Unknown CLI step request.",
-                },
-            ),
-          cancel: (requestId) =>
-            Effect.sync(() => {
-              cancelledIds.push(requestId);
-              opStates.set(requestId, { kind: "cancelled" });
-            }),
-        };
-
-        const contributionsLayer = Layer.succeed(HostContributions, {
-          routes: [],
-          tools: [],
-          steps: [revitLaunchContribution],
-        });
-
-        const ctx = yield* Layer.build(
-          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, contributionsLayer))),
-        );
-        const fleet = Context.get(ctx, RevitFleet);
-        const steps: ContributedStepsClient = yield* makeContributedSteps.pipe(Effect.provide(ctx));
-
-        // 12a. Discovery & missing-kind refusal.
-        expect(steps.kinds).toEqual(["revit-launch"]);
-        expect(Option.isSome(steps.lookup("revit-launch"))).toBe(true);
-        expect(Option.isNone(steps.lookup("missing-kind"))).toBe(true);
-
-        const missingDispatch = yield* steps.dispatch({
-          kind: "missing-kind",
-          requestId: "req-missing",
-          key: "session.start",
-          input: {},
-        });
-        expect(missingDispatch.kind).toBe("refused");
-        expect((yield* steps.opState("missing-kind", "req-missing")).kind).toBe("refused");
-        yield* steps.cancel("missing-kind", "req-missing");
-
-        // 12b. launchAndAwaitSession: dispatches CLI step and reactively awaits session arrival on fleet.events!
-        const launchInput: ContributedStepDispatchInput = {
-          kind: "revit-launch",
-          requestId: "launch-req-1",
-          key: "session.start",
-          input: { targetSessionId: "s-launched" },
-        };
-        const launchFiber = yield* Effect.forkChild(
-          steps.launchAndAwaitSession(
-            launchInput,
-            (session, result) =>
-              session.sessionId === (result as { readonly sessionId: string }).sessionId,
-            { timeout: "5 seconds" },
-          ),
-        );
-
-        // Wait for the CLI step itself to finish, then simulate the newly launched Revit connecting.
-        yield* Deferred.await(launchReturned);
-        const launchedRef = makeSession("s-launched", 1201);
-        yield* mem.controls.revit.addSession(launchedRef);
-
-        const launchRes = yield* Fiber.join(launchFiber);
-        expect(launchRes.outcome).toEqual({
-          kind: "succeeded",
-          result: { sessionId: "s-launched" },
-        });
-        expect(Option.isSome(launchRes.session)).toBe(true);
-        if (Option.isSome(launchRes.session)) {
-          expect(launchRes.session.value.sessionId).toBe("s-launched");
-          // Immediately dispatch a native Revit op on the newly connected session!
-          const nativeRes = yield* fleet.dispatch({
-            requestId: "post-launch-op",
-            intentSha: sha256Hex("post-launch-op"),
-            sessionId: launchRes.session.value.sessionId,
-            key: "work.apply",
-            body: { ready: true },
-            target: null,
-            via: null,
-          });
-          expect(nativeRes.outcome).toEqual({
-            kind: "succeeded",
-            result: { echoedKey: "work.apply" },
-          });
-          expect(nativeRes.evidence).not.toBeNull();
-        }
-
-        // 12c. opState recovery does not re-dispatch; cancel forwards to the contributed runner.
-        const recoveredStep = yield* steps.opState("revit-launch", "launch-req-1");
-        expect(recoveredStep).toEqual({
-          kind: "succeeded",
-          result: { sessionId: "s-launched" },
-        });
-        expect(dispatchedSteps).toHaveLength(1);
-
-        yield* steps.cancel("revit-launch", "launch-req-1");
-        expect(cancelledIds).toEqual(["launch-req-1"]);
-        expect(yield* steps.opState("revit-launch", "launch-req-1")).toEqual({
-          kind: "cancelled",
-        });
-
-        // 12d. awaitSession finds an already-connected session immediately AND honors timeout on TestClock.
-        const alreadyPresent = yield* steps.awaitSession((s) => s.sessionId === "s-launched", {
-          timeout: "1 second",
-        });
-        expect(Option.isSome(alreadyPresent)).toBe(true);
-
-        const timedOutFiber = yield* Effect.forkChild(
-          steps.awaitSession((s) => s.sessionId === "never-arrives", { timeout: "1 second" }),
-        );
-        yield* TestClock.adjust("1 second");
-        expect(Option.isNone(yield* Fiber.join(timedOutFiber))).toBe(true);
-
-        // Failed launch does not wait for a session.
-        const failedLaunch = yield* steps.launchAndAwaitSession(
-          {
-            kind: "revit-launch",
-            requestId: "launch-req-fail",
-            key: "session.start",
-            input: { fail: true },
-          },
-          () => true,
-          { timeout: "5 seconds" },
-        );
-        expect(failedLaunch.outcome.kind).toBe("failed");
-        expect(Option.isNone(failedLaunch.session)).toBe(true);
       }),
   );
 

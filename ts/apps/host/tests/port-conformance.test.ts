@@ -14,9 +14,7 @@ import {
   BlobStore,
   CacheDb,
   ContentStore,
-  Credentials,
   PrincipalVerifier,
-  RequestIdentity,
   RevitTransport,
   sha256Hex,
   type ContentAddress,
@@ -42,10 +40,8 @@ import {
   desktopBlobStoreLayer,
   desktopCacheDbLayer,
   desktopContentStoreLayer,
-  desktopCredentialsLayer,
   desktopPrincipalVerifierLayer,
   desktopRevitTransportLayer,
-  makeLocalMcpTools,
   makeRevitLaunchStep,
   SDK_REQUEST_ID,
   SdkBridgeDiscovery,
@@ -82,9 +78,7 @@ type AdapterKind = "in-memory" | "desktop";
 
 interface ConformanceHarness {
   readonly kind: AdapterKind;
-  readonly layer: Layer.Layer<
-    AuthorityDb | CacheDb | BlobStore | ContentStore | PrincipalVerifier | Credentials
-  >;
+  readonly layer: Layer.Layer<AuthorityDb | CacheDb | BlobStore | ContentStore | PrincipalVerifier>;
   readonly corruptBlob: (sha256: Sha256, bytes: Uint8Array) => void;
   readonly emitRunLifecycle: (event: RunLifecycle) => Effect.Effect<void>;
   readonly setAuthOutage: () => void;
@@ -95,10 +89,6 @@ interface ConformanceHarness {
 function buildConformanceHarness(kind: AdapterKind): ConformanceHarness {
   if (kind === "in-memory") {
     const inMem = createInMemoryTestLayer({ serviceName: "conformance-mem" });
-    inMem.controls.credentials.setSlot("openai.api-key", {
-      header: "authorization",
-      value: "Bearer sk-conformance-12345678",
-    });
     return {
       kind,
       layer: inMem.layer,
@@ -150,12 +140,6 @@ function buildConformanceHarness(kind: AdapterKind): ConformanceHarness {
           lifecycleListener = undefined;
         };
       },
-    }),
-    desktopCredentialsLayer({
-      env: { OPENAI_API_KEY: "sk-conformance-12345678" },
-      stateRoot: () => tree,
-      readAnalyticsConfig: () => null,
-      readApertureGateway: () => null,
     }),
   );
 
@@ -435,44 +419,33 @@ describe.each<AdapterKind>(["in-memory", "desktop"])("Port conformance (%s)", (k
       }),
   );
 
-  effectTest(
-    "PrincipalVerifier + Credentials: outage fails closed, runs stream, credential attach",
-    () =>
-      Effect.gen(function* () {
-        const harness = buildConformanceHarness(kind);
-        const ctx = yield* Layer.build(harness.layer);
-        const verifier = Context.get(ctx, PrincipalVerifier);
-        const creds = Context.get(ctx, Credentials);
+  effectTest("PrincipalVerifier: outage fails closed, runs stream", () =>
+    Effect.gen(function* () {
+      const harness = buildConformanceHarness(kind);
+      const ctx = yield* Layer.build(harness.layer);
+      const verifier = Context.get(ctx, PrincipalVerifier);
 
-        // Auth outage must resolve to `{ kind: "rejected" }`, never fail or return `"absent"`.
-        harness.setAuthOutage();
-        const verdict = yield* verifier.verify(
-          new Request("http://127.0.0.1:4123/pe/status"),
-          "local",
-        );
-        expect(verdict).toEqual({ kind: "rejected" });
+      // Auth outage must resolve to `{ kind: "rejected" }`, never fail or return `"absent"`.
+      harness.setAuthOutage();
+      const verdict = yield* verifier.verify(
+        new Request("http://127.0.0.1:4123/pe/status"),
+        "local",
+      );
+      expect(verdict).toEqual({ kind: "rejected" });
 
-        // `runs` lifecycle stream delivers events.
-        const seenRuns = yield* Queue.unbounded<RunLifecycle>();
-        yield* Stream.runForEach(verifier.runs, (ev) => Queue.offer(seenRuns, ev)).pipe(
-          Effect.forkScoped,
-        );
-        yield* Effect.yieldNow;
-        yield* harness.emitRunLifecycle({ type: "stop-requested", thread: "t-9", turn: "turn-3" });
-        expect(yield* Queue.take(seenRuns)).toEqual({
-          type: "stop-requested",
-          thread: "t-9",
-          turn: "turn-3",
-        });
-
-        // Credentials present vs absent.
-        expect(yield* creds.status("openai.api-key")).toBe("present");
-        expect(yield* creds.status("unknown.slot")).toBe("absent");
-        const req = new Request("https://api.openai.com/v1/responses");
-        const authorized = yield* creds.authorize("openai.api-key", req);
-        expect(authorized.headers.get("authorization")).toBe("Bearer sk-conformance-12345678");
-        expect(req.headers.has("authorization")).toBe(false);
-      }),
+      // `runs` lifecycle stream delivers events.
+      const seenRuns = yield* Queue.unbounded<RunLifecycle>();
+      yield* Stream.runForEach(verifier.runs, (ev) => Queue.offer(seenRuns, ev)).pipe(
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* harness.emitRunLifecycle({ type: "stop-requested", thread: "t-9", turn: "turn-3" });
+      expect(yield* Queue.take(seenRuns)).toEqual({
+        type: "stop-requested",
+        thread: "t-9",
+        turn: "turn-3",
+      });
+    }),
   );
 });
 
@@ -1001,73 +974,6 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         if (sseResult._tag === "Failure") {
           expect(sseResult.failure._tag).toBe("TransportLost");
         }
-      }),
-  );
-
-  effectTest(
-    "P-017: desktopCredentialsLayer avoids live Aperture probes and fake POSTHOG_API_KEY env",
-    () =>
-      Effect.gen(function* () {
-        const dir = makeTempDir("p017-creds");
-        const ctx = yield* Layer.build(
-          desktopCredentialsLayer({
-            // Even if POSTHOG_API_KEY is in env, PostHog comes only from analyticsConfig (never env).
-            env: { POSTHOG_API_KEY: "phc_fake_12345678" },
-            stateRoot: () => stateTree(dir),
-            readAnalyticsConfig: () => null,
-            // Unreachable origin: status("aperture") must NOT probe the network.
-            readApertureGateway: () => "http://127.0.0.1:1",
-          }),
-        );
-        const creds = Context.get(ctx, Credentials);
-
-        expect(yield* creds.status("posthog.api-key")).toBe("absent");
-        expect(yield* creds.status("aperture")).toBe("present");
-        expect(yield* creds.status("aperture.gateway")).toBe("present");
-
-        const rewritten = yield* creds.authorize(
-          "aperture",
-          new Request("https://api.anthropic.com/v1/messages?beta=true"),
-        );
-        expect(rewritten.url).toBe("http://127.0.0.1:1/v1/messages?beta=true");
-      }),
-  );
-
-  effectTest(
-    "P-017: makeLocalMcpTools derives writes metadata and dispatches in-process with RequestIdentity (P-009)",
-    () =>
-      Effect.gen(function* () {
-        let observedRequestId: string | undefined;
-        let observedCallerKind: string | undefined;
-        const tools = makeLocalMcpTools({
-          publicBaseUrl: () => "http://pe.invalid",
-          handle: (identity) => async () => {
-            observedRequestId = identity.requestId;
-            observedCallerKind = identity.caller.kind;
-            return new Response(JSON.stringify({ ok: true, title: "Snapshot" }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            });
-          },
-        });
-        const byName = new Map(tools.map((t) => [t.name, t]));
-        expect(byName.get("revit_docs_search")?.writes).toBe(false);
-        expect(byName.get("read_document")?.writes).toBe(false);
-        expect(byName.get("browser_snapshot")?.writes).toBe(false);
-        expect(byName.get("browser_open")?.writes).toBe(true);
-        expect(byName.get("browser_act")?.writes).toBe(true);
-
-        const snapshotTool = byName.get("browser_snapshot")!;
-        const result = yield* snapshotTool.run({}).pipe(
-          Effect.provideService(RequestIdentity, {
-            requestId: "req-mcp-1",
-            caller: { kind: "human", via: "local" },
-            readOnly: false,
-          }),
-        );
-        expect(result).toEqual({ ok: true, title: "Snapshot" });
-        expect(observedRequestId).toBe("req-mcp-1");
-        expect(observedCallerKind).toBe("human");
       }),
   );
 

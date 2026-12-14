@@ -4,7 +4,6 @@ import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contra
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
-  RequestIdentity,
   RhvacError,
   RhvacRunner,
   type AttemptOutcome,
@@ -12,10 +11,8 @@ import {
   type RhvacRequest,
   type RouteContribution,
   type StepContribution,
-  type ToolContribution,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { inProcessToolHost, peaProductTools } from "@pe/mcps";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -102,98 +99,7 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
   );
 }
 
-/* ── 3. LocalMcpTools (Revit web scrapers, read_document, read_image, browser_*) ─────────── */
-
-const LOCAL_TOOL_KEYS = [
-  "revit_docs_search",
-  "revit_docs_fetch",
-  "read_document",
-  "read_image",
-  "browser_open",
-  "browser_snapshot",
-  "browser_act",
-  "browser_takeover",
-  "browser_resume",
-  "browser_close",
-] as const satisfies ReadonlyArray<keyof typeof peaProductTools>;
-
-type LocalToolKey = (typeof LOCAL_TOOL_KEYS)[number];
-
-const BROWSER_WRITE_TOOLS = new Set<LocalToolKey>([
-  "browser_open",
-  "browser_act",
-  "browser_takeover",
-  "browser_resume",
-  "browser_close",
-]);
-
-function toolWrites(key: LocalToolKey, tool: unknown): boolean {
-  if (
-    typeof tool === "object" &&
-    tool !== null &&
-    "writes" in tool &&
-    typeof (tool as { readonly writes?: unknown }).writes === "boolean"
-  ) {
-    return (tool as { readonly writes: boolean }).writes;
-  }
-  return BROWSER_WRITE_TOOLS.has(key);
-}
-
-export interface LocalMcpToolsOptions {
-  /** Public address used for links in tool results. */
-  readonly publicBaseUrl: () => string;
-  readonly handle: (
-    identity: import("@pe/host-core").RequestIdentityValue,
-  ) => (request: Request) => Promise<Response>;
-}
-
-/** Build desktop-only MCP `ToolContribution`s over explicit `PeaToolHost` (zero ALS, P-009). */
-export function makeLocalMcpTools(options: LocalMcpToolsOptions): ReadonlyArray<ToolContribution> {
-  return LOCAL_TOOL_KEYS.map((key) => {
-    const tool = peaProductTools[key];
-    return {
-      name: tool.id,
-      description: tool.description,
-      input: tool.inputSchema,
-      writes: toolWrites(key, tool),
-      run: (input: unknown) =>
-        Effect.gen(function* () {
-          const identity = yield* RequestIdentity;
-          const { requestId, caller } = identity;
-          const parsed = yield* Effect.try({
-            try: () => tool.inputSchema.parse(input),
-            catch: (error) => ({
-              message: error instanceof Error ? error.message : String(error),
-            }),
-          });
-          return yield* Effect.tryPromise({
-            try: async (signal) => {
-              const bound = inProcessToolHost({
-                handle: options.handle(identity),
-                caller,
-                publicBaseUrl: options.publicBaseUrl(),
-                signal,
-              });
-              try {
-                return await tool.execute(parsed as never, {
-                  agent: { toolCallId: requestId },
-                  mcp: { extra: { requestId } },
-                  host: bound.host,
-                });
-              } finally {
-                bound.release();
-              }
-            },
-            catch: (error) => ({
-              message: error instanceof Error ? error.message : String(error),
-            }),
-          });
-        }),
-    } satisfies ToolContribution;
-  });
-}
-
-/* ── 4. RevitLaunchStep (`pe-revit` CLI StepContribution) ────────────────────────────────── */
+/* ── 2. RevitLaunchStep (`pe-revit` CLI StepContribution) ────────────────────────────────── */
 
 const revitCliStepInput = z.object({
   argv: z.array(z.string()).min(1),
@@ -346,14 +252,12 @@ const rhvacStep = (runner: RhvacRunner["Service"]): StepContribution => ({
 
 export interface DesktopContributionsOptions {
   readonly routes?: ReadonlyArray<RouteContribution>;
-  readonly tools?: ReadonlyArray<ToolContribution>;
   readonly steps?: ReadonlyArray<StepContribution>;
-  readonly localMcp: LocalMcpToolsOptions;
   readonly revitCliConfig?: SdkCliLaunchConfig;
   readonly revitCliStepOptions?: RevitCliStepOptions;
 }
 
-/** Convenience `HostContributions` Layer bundling desktop tools, `pe-revit` CLI step, and optional routes. */
+/** Convenience `HostContributions` Layer bundling desktop steps, and optional routes. */
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,
 ): Layer.Layer<HostContributions, never, RhvacRunner> {
@@ -362,7 +266,6 @@ export function desktopContributionsLayer(
     RhvacRunner.pipe(
       Effect.map((runner) => ({
         routes: options.routes ?? [],
-        tools: options.tools ?? makeLocalMcpTools(options.localMcp),
         steps: [
           ...(options.steps ?? [
             makeRevitLaunchStep(
