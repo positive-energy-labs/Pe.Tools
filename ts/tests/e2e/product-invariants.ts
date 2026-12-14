@@ -366,15 +366,26 @@ export async function verifyThemeBootAndWebViewYield(
       wait(
         async () => {
           assert.deepEqual(exceptions, [], "browser threw during theme check");
-          const s = await themePage.evaluate(() => ({
-            ready: document.readyState,
-            colorScheme: document.documentElement.style.colorScheme,
-            stored: localStorage.getItem("pe.theme"),
-            hasAppearance: !!document.querySelector('details[aria-label="Appearance"]'),
-          }));
-          return s.ready === "complete" && s.hasAppearance ? s : undefined;
+          const s = await themePage.evaluate(() => {
+            const place = new URLSearchParams(location.search).get("place");
+            // A reload can already have a Place in the URL while the Desk is still loading it.
+            const bound =
+              place &&
+              document.querySelector(
+                `[data-desk-place="${CSS.escape(place)}"] [data-place-open][aria-current="page"]`,
+              );
+            return {
+              ready:
+                document.readyState === "complete" &&
+                !!bound &&
+                !!document.querySelector('details[aria-label="Appearance"]'),
+              colorScheme: document.documentElement.style.colorScheme,
+              stored: localStorage.getItem("pe.theme"),
+            };
+          });
+          return s.ready ? s : undefined;
         },
-        "settings ready for theme check",
+        "settings appearance and its active Place ready for theme check",
         30_000,
       );
 
