@@ -1,4 +1,4 @@
-import type { FanWriteCell } from "@pe/fans-contract/product";
+import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
 import type { APPLY_ROWS } from "../staged.ts";
 
 type Covers<T extends Record<C, unknown>, C extends string> = [T, C];

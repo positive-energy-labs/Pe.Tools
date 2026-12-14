@@ -5,9 +5,11 @@ import {
   homeFile,
   ownerBlob,
   product,
-  type ReadingLoad,
+  type ProductDeclaration,
 } from "@pe/host-contracts/agent/product";
 import { contract } from "@pe/host-contracts/agent/handle";
+
+type ReadingLoad = ProductDeclaration["readings"][string]["load"];
 
 export function productTypeRefusals() {
   // @ts-expect-error Settings paths have string segments.

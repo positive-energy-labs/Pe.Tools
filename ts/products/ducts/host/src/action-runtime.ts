@@ -1,11 +1,11 @@
 import type { HostOffers, CommandBody } from "@pe/host-internal/product";
-import { product as ductSystems } from "@pe/duct-systems-contract/product";
+import { product as ductSystems } from "@pe/ducts-contract/product/duct-systems";
 import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
-import { product as fans } from "@pe/fans-contract/product";
+import { product as fans } from "@pe/ducts-contract/product/fans";
 const fansTool = fans.tool;
 
 import { isRecord, siblingWork, subjectOf, workKey, type WorkPath } from "@pe/host-contracts/agent";
-import { ductsDesign, ownerBlobReplacementSchema } from "@pe/duct-systems-contract/ducts";
+import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts-contract/duct-systems/ducts";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
@@ -58,9 +58,9 @@ export interface DuctActionPreparation {
   read: ReadSnapshot;
   readNative: ReadNative;
   snapshot: DuctSnapshot;
-  design: import("@pe/duct-systems-contract/ducts").DuctsDesign;
+  design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
   doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
-  fans: import("@pe/fans-contract/fans").FansRouteDocument;
+  fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
   firm: import("@pe/ducts-contract/duct-inputs").DuctsFirm;
   pointer: string | null | undefined;
   deps: DuctActionDependencies;

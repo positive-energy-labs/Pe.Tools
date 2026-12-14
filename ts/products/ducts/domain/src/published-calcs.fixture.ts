@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ductsPricingData } from "@pe/duct-systems-contract/ducts-read";
-import { fansCalcData } from "@pe/fans-contract/fans-read";
+import { ductsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { fansCalcData } from "@pe/ducts-contract/product/fans";
 import saved from "./fixtures/published-calcs.fixture.json" with { type: "json" };
 
 const cases = z.record(z.string(), z.unknown()).parse(saved);
