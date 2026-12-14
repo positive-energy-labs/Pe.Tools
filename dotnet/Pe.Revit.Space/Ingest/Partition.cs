@@ -176,7 +176,9 @@ internal sealed partial class Partition {
                     var local = this.Kind == SourceKind.Host ? knownBounds : sourceBounds;
                     geometry = store.Read(element, includeCurves, () => this.Capture(element, includeCurves, budget, symbols, local));
                     geometry = this.Stamp(geometry);
-                } else if (store.CachedAddress(element.UniqueId, element.VersionGuid, includeCurves, element is ImportInstance) is { } cachedAddr && store.MayHaveCached(cachedAddr)) {
+                } else if ((this.Kind != SourceKind.Host || element is not DirectShape)
+                    && store.CachedAddress(element.UniqueId, element.VersionGuid, includeCurves, element is ImportInstance) is { } cachedAddr
+                    && store.MayHaveCached(cachedAddr)) {
                     // Already-cached whole geometry can be served in 0 native calls and clipped in managed memory.
                     if (!store.IsOpen) this.OpenStore(symbols, budget);
                     if (store.TryReadCached(cachedAddr, element.Id.Value(), out var cachedGeom))
@@ -387,9 +389,11 @@ internal sealed partial class Partition {
                 if (!entry.Allowed) { rejected++; continue; }
                 var store = this._store!;
                 var host = entry.HostBox(store.Frame);
-                // Any element already whole in .pseg can resolve via zero-inflation .pman and clip in managed memory.
+                // Link boundary-straddlers already cached whole in .pseg resolve via zero-inflation .pman and clip
+                // in managed memory; host boundary-straddlers keep crop containment so multi-body DirectShapes preserve per-solid scoping.
                 if ((!absorbRunInsulation || (entry.Flags & Traits.Insulation) == 0)
                     && (budget is null || host is not null)
+                    && (crop is null || this.Kind != SourceKind.Host || host is { } h && crop.Value.Contains(h))
                     && store.CachedAddress(entry.UniqueId, entry.VersionGuid, includeCurves, entry.IsImport) is { } address
                     && store.MayHaveCached(address)) {
                     kept.Add(new Candidate(entry.ElementId, null, entry, address,
