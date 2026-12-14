@@ -1,11 +1,9 @@
-import { Suspense, useContext, useLayoutEffect, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Suspense, useContext, type ReactNode } from "react";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Loading, Pane } from "@pe/ui/pane";
 import { OutcomeDetails } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
-import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { BandDestination } from "#/navigation/route-controls";
+import { RouteBand } from "#/navigation/route-controls";
 
 /** Each plain route's panes and how their bodies lay out: a scroller, or a fill that owns its own. */
 const plainRoutes = {
@@ -40,19 +38,6 @@ function readinessOf(name: string, reading: RouteReading | undefined) {
       detail: null,
     } as const;
   return { kind: "ready", says: null, detail: null } as const;
-}
-
-/** Draws into the frame's band slot (the line above the tool), wherever the route renders. */
-function Band({ children }: { children: ReactNode }) {
-  const node = useContext(BandDestination)?.node ?? null;
-  const [host] = useState(() => (browserHasDocument() ? document.createElement("div") : null));
-  useLayoutEffect(() => {
-    if (!node || !host) return;
-    host.className = "contents";
-    node.replaceChildren(host);
-    return () => host.remove();
-  }, [node, host]);
-  return node && host ? createPortal(children, host) : null;
 }
 
 /** Where a lazily loaded route surface suspends: busy on its owner meanwhile (pane B21). */
@@ -109,7 +94,7 @@ export function PlainRoute<K extends PlainRouteKey>({
       data-url-settled=""
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <Band>
+      <RouteBand>
         <span
           role={status.kind === "blocked" ? "alert" : "status"}
           aria-label="Route readiness"
@@ -119,7 +104,7 @@ export function PlainRoute<K extends PlainRouteKey>({
         >
           {status.says} <OutcomeDetails detail={status.detail} />
         </span>
-      </Band>
+      </RouteBand>
       {pane(Object.keys(bodies)[0] ?? "main")}
     </section>
   );

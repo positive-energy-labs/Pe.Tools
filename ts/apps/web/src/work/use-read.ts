@@ -356,20 +356,3 @@ export function useDisplayedRead(read: Pick<ReadResult<unknown>, "ranOn" | "stat
   const works = useMemo(() => readWorks(read.deps), [read.deps]);
   return { ranOn: read.ranOn, stale: read.status !== "ready", works };
 }
-
-/** Adapt a `ReadResult<T>` into the `ReadingState<T>` shape expected by product pane components. */
-export function toReadingState<T>(result: ReadResult<T>): ReadingState<T> {
-  const data = result.data as Immutable<T> | undefined;
-  if (result.error) {
-    return data !== undefined
-      ? { state: "stale", value: data, reason: result.error }
-      : { state: "refused", reason: result.error };
-  }
-  if (result.status === "loading") {
-    return data !== undefined ? { state: "refreshing", value: data } : { state: "reading" };
-  }
-  if (result.status === "idle" || data === undefined) {
-    return { state: "not-yet-run" };
-  }
-  return { state: "ready", value: data };
-}
