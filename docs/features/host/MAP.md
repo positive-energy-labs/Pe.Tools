@@ -73,16 +73,16 @@
 ## Ordered deletable slices
 
 Wave: 1A w1-home-id-and-dead-services w1-web-live-read-and-route-glue
-Wave-Status: 1A ACTIVE
+Wave-Status: 1A CLOSED
 Estimate: w1-home-id-and-dead-services 3h 515L -
 Estimate: w1-web-live-read-and-route-glue 3h 155L -
 
 Wave: 1B w1-screen-sot-host-reads-and-catalog
-Wave-Status: 1B ACTIVE
+Wave-Status: 1B CLOSED
 Estimate: w1-screen-sot-host-reads-and-catalog 4h 135L -
 
 Wave: 2 w2-backend-runtime-collapse w2-hvac-packages-collapse
-Wave-Status: 2 ACTIVE
+Wave-Status: 2 CLOSED
 Estimate: w2-backend-runtime-collapse 4h 130L -
 Estimate: w2-hvac-packages-collapse 4h 5L +
 
@@ -137,3 +137,4 @@ Estimate: w3-proof-and-closeout 2h 0L 0
 - **2026-12-14 (3-seat Fresh-Eyes Cold Audit — Astra 6.3, Neon, Fable):** Unanimously judged the core TS spine already solved and recommended **one final targeted pass** (fixing project-home ID collision, deleting 4 dead backend services, unifying 3 `apps/web` live-read loops, collapsing 3-way screen declarations + inverted `host -> web` imports, cleaning `product-catalog`/`takeoffs`, collapsing backend polling/Revit-read/settings-read/cache duplicates, and merging the 12-package HVAC split into 4), then stopping TS collapse to build product.
 - **2026-12-14 (Owner):** Landed `f3417b33c` onto `main` + `origin/main` (synced across `kp-pc`, WSL, and `pe-workbench`), approved **Option C** full scope for this final TS collapse pass, pre-approved Wait Point #1, and locked out-of-scope deferrals (`families` `product()` rewrite, `@pe/runtime` fold, `web-kernel` scene reshuffle, `command-axes` loop, `zod`/Effect Schema, `@pe/ui` overlays).
 - **2026-12-14 (Kickoff Doubt — Astra 6.3 high + Sol medium census):** Verified exact deletion vs zero-sum move splits, calibrated closeout hard ceiling from `−1,400L` to `−650L` (est `−930L`, realistic `−800L..−1,050L`; HVAC set to structural gate `≤ +30L`), split Wave 1 into `1A` (`w1-home-id-and-dead-services` || `w1-web-live-read-and-route-glue`) → `1B` (`w1-screen-sot-host-reads-and-catalog`), locked 4 Wave 2 reservations, specified 3 logical products in 4 HVAC packages for `product-assembly.ts`, and froze 5-Line Seam Contracts for all 5 slices.
+- **2026-12-14 (Closeout Parked @ `01ae1a5a2`):** Waves 1A, 1B, and 2 closed (`−1,447L` net prod TS vs `f3417b33c`, `T1`–`T6` + `J1` `PROVEN`, live Revit 2026 `J2` passed Duct Systems, Fans, Rooms, Takeoffs in Chromium, Live Stop, and nested project Settings/Work/Pod reads; two pre-existing `J2` gaps + orphan `tsconfig.receipts.json` ruled `[owed]` after non-author `purger` proof; `claude-fable-5-2` returned code **`SIGN-OFF`**). Map retained as parked (not deleted) pending owner disposition on `J3` exact-SHA Blacksmith MSI and landing onto `main` (`main` & `origin/main` untouched at `f3417b33c`).
