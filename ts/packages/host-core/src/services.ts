@@ -149,11 +149,6 @@ export class RevitRead extends Context.Service<
 /* ── 2. w2-journal-and-stop ───────────────────────────────────────────────────────────────── */
 /** Project-document acts held for the person (ADR 0038 / ADR 0052). */
 export type HeldActionKind = "synchronize" | "discard";
-export interface CommandRetirementPlan {
-  readonly key: WorkKey;
-  readonly consumedAt: number;
-  readonly paths: ReadonlyArray<WorkPath>;
-}
 export type WriteEvidence =
   | { readonly kind: "op-attempt"; readonly stepId: string }
   | { readonly kind: "home-write"; readonly seq: number; readonly sha256: Sha256 | null };
@@ -191,8 +186,6 @@ export interface Bound<P> {
   readonly previewRef?: string;
   /** Held project-document acts (synchronize / discard — ADR 0038/0052) are refused unless explicitly released. */
   readonly held?: { readonly kind: HeldActionKind; readonly message: string } | null;
-  /** The Work this command consumed: the most a confirmed success may retire atomically with its receipt. */
-  readonly retire?: ReadonlyArray<CommandRetirementPlan>;
 }
 export interface StepRunner {
   readonly native: (step: {
@@ -222,8 +215,6 @@ export interface StepRecovery {
 }
 export interface CommandRunResult {
   readonly result?: unknown;
-  /** What the run confirmed it wrote: narrows `Bound.retire` (omitted retires the bound plan whole). */
-  readonly confirmedRetirement?: ReadonlyArray<CommandRetirementPlan>;
   /** Runtime-unforgeable confirmation tokens paired with real write evidence for verified leaves. */
   readonly confirmedTokens?: ReadonlyArray<ConfirmedToken>;
 }
@@ -442,7 +433,7 @@ export type WorkPut = (
 export interface WorkRetirement {
   /** Work revision the action consumed; cells edited after this revision survive untouched. */
   readonly consumedAt: number;
-  /** Paths confirmed applied (e.g. cell-level `confirmedRetirement` paths). */
+  /** Paths confirmed applied by verified writes. */
   readonly paths: ReadonlyArray<WorkPath>;
   /** Optional per-path value digests bound at admission; mismatched values never retire. */
   readonly valueHashes?: ReadonlyArray<Sha256 | undefined>;
