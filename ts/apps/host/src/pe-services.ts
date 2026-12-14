@@ -54,6 +54,7 @@ import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { importShippedPods } from "./installed-pods.ts";
+import { SpaceEngineSidecar } from "./local/space-engine.ts";
 import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
@@ -427,10 +428,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     canonical(feedDep.home("pods"));
   };
   const authorityDb = yield* AuthorityDb;
+  const spaceEngine = yield* SpaceEngineSidecar;
   const routes = createPeRoutes({
     shell,
     journal,
     runRouteEffect,
+    spaceEngine,
+    sourceRoot: config.sourceRoot,
     alignBootstrap: (raw, by, identity) =>
       runRouteEffect(
         alignBootstrap(raw, by, journal).pipe(

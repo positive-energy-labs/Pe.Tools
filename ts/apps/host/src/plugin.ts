@@ -163,6 +163,7 @@ const PE_UI_ROUTE_PREFIXES = ROUTE_DIRECTORY.map((route) => route.path).filter(
 export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
   const pathname = normalizePePath(rawUrl);
   if (!pathname) return false;
+  if (pathname.startsWith("/proto-")) return true;
   if (PE_HTTP_EXACT_PATHS.has(pathname)) return true;
   if (ROOT_STATIC_ASSET.test(pathname)) return true;
   for (const prefix of PE_HTTP_PREFIXES) {

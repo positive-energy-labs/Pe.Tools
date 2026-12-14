@@ -71,9 +71,11 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { createSpaceEngineHttpHandlers } from "./local/space-engine-http.ts";
+import type { SpaceEngineService } from "./local/space-engine.ts";
 import { Readable } from "node:stream";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
@@ -153,6 +155,8 @@ interface PeRoutesOptions {
   ) => Promise<unknown>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
+  spaceEngine?: SpaceEngineService;
+  sourceRoot?: string | null;
 }
 
 interface PeRouteInvocation {
@@ -272,8 +276,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const shell = options.shell;
   const work = options.workspace;
   const spaceScenesDir = join(options.stateRoot, "cache", "space-scenes");
+  const spaceScenesFallbackDir = options.sourceRoot
+    ? join(options.sourceRoot, ".artifacts", "pe-tools", "cache", "space-scenes")
+    : null;
+  const spaceScenesDirs = spaceScenesFallbackDir
+    ? [spaceScenesDir, spaceScenesFallbackDir]
+    : [spaceScenesDir];
   const verifiedSceneArtifacts = new Map<string, { size: number; mtimeMs: number }>();
   void pruneSpaceSceneCache(spaceScenesDir);
+  const spaceEngineHandlers = options.spaceEngine
+    ? createSpaceEngineHttpHandlers({
+        spaceEngine: options.spaceEngine,
+        runRouteEffect: options.runRouteEffect,
+        spaceScenesDirs,
+      })
+    : {};
 
   async function openPlace(
     identity: PlaceOpenIdentity,
@@ -409,12 +426,17 @@ export function createPeRoutes(options: PeRoutesOptions) {
   };
 
   const routeHandlers: RouteHandlers = {
+    ...spaceEngineHandlers,
     "reads.value": graphHandler,
 
     "space.scene-artifact": async ({ params, request }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
-      const filePath = join(spaceScenesDir, `${id}.bin`);
+      const primaryPath = join(spaceScenesDir, `${id}.bin`);
+      const filePath =
+        existsSync(primaryPath) || !spaceScenesFallbackDir
+          ? primaryPath
+          : join(spaceScenesFallbackDir, `${id}.bin`);
       const etag = `"${id}"`;
       const ifNoneMatch = request.headers.get("if-none-match");
       try {
