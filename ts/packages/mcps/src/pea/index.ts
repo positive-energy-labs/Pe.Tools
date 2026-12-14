@@ -1,4 +1,4 @@
-import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { HostRpcCaller } from "../shared/host-rpc-caller.ts";
 import { readImage } from "../shared/read-image.ts";
 import { createReadDocumentTool } from "../shared/read-document.ts";
 import { createCaptureViewTool } from "../shared/capture-view.ts";

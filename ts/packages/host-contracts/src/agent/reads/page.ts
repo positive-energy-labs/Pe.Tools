@@ -1,5 +1,6 @@
-import { pageNeedsSchema, executionTargetSchema } from "@pe/host-contracts/agent";
-import { contract } from "@pe/host-contracts/agent/handle";
+import { pageNeedsSchema } from "../contribution.ts";
+import { executionTargetSchema } from "../target.ts";
+import { contract } from "../handle.ts";
 import { z } from "zod";
 
 /** The `page` route's subject roster: every Page the capability catalog serves, by slug, with its need. */

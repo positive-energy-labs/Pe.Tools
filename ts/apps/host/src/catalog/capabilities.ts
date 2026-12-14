@@ -8,10 +8,9 @@ import {
 } from "@pe/host-contracts/agent";
 import type { CapabilitySourceStatus } from "./capability-source-status.ts";
 
-import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
+import { scriptSourceRevision } from "../script-revision.ts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isDeepStrictEqual } from "node:util";
-import { podCapabilities } from "../capability-projections.ts";
 import {
   emptyContent,
   hasCatalogTarget,
@@ -27,9 +26,9 @@ import {
   type ScopedPages,
   type Source,
 } from "./capability-scope.ts";
-import type { RouteRegistration } from "./routes.ts";
+import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 
-import { buildCapabilities, type CapabilitySources } from "../capability-rows.ts";
+import { buildCapabilities, type CapabilitySources } from "@pe/product-catalog/capability-rows";
 import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -81,7 +80,7 @@ export type NativeRows = {
 export function createCapabilityCatalogSource(options: {
   readOps: (scope: HostSessionScope) => Promise<NativeRows>;
   readRecents: () => Promise<unknown>;
-  registrations: readonly RouteRegistration[];
+  registrations: readonly HostWorkRegistration[];
   /** The census as its owner last held it. The catalog never waits on a census: tools answer from
    *  registrations, and whether the census is current is the Machine reading's to say. */
   machine: () => Machine;
@@ -296,12 +295,7 @@ export function createCapabilityCatalogSource(options: {
     return Promise.all(cold);
   }
 
-  function scopedRows(
-    entry: Entry,
-    pointer: string | null | undefined,
-    revit?: ListedRows,
-    podRows: readonly Capability[] = [],
-  ) {
+  function scopedRows(entry: Entry, pointer: string | null | undefined, revit?: ListedRows) {
     const { scope } = entry;
     const native = entry.parts.native.sample?.value;
     const content = entry.parts.content.sample?.value ?? emptyContent;
@@ -372,7 +366,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...projection.rows, ...podRows, ...(revit?.rows ?? [])].filter(
+      capabilities: [...projection.rows, ...(revit?.rows ?? [])].filter(
         (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
       ),
     };
@@ -394,7 +388,7 @@ export function createCapabilityCatalogSource(options: {
   function currentRows(entry: Entry, pointer: string | null | undefined) {
     if (pointer && entry.parts.pages.sample?.value?.pointer !== pointer && options.pages)
       void refresh(entry, entry.parts.pages, reads.pages);
-    const view = scopedRows(entry, pointer, ribbonRows(entry), podCapabilities());
+    const view = scopedRows(entry, pointer, ribbonRows(entry));
     entry.routeRevision = entry.projection?.routes;
     return view;
   }

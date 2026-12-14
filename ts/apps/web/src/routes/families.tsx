@@ -17,7 +17,7 @@ import { useMeasuredParse } from "#/host/measured-parse";
 import { refuse } from "#/route/refusal";
 import { joinRows } from "#/families/families-matrix";
 import { TypeGrid } from "#/families/pivot-grid";
-import { view as viewContract } from "#/families/contract";
+import { view as viewContract } from "@pe/host-contracts/agent/reads/families";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { useCommand } from "#/work/use-command";

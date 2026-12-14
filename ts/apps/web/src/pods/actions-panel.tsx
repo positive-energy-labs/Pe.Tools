@@ -9,7 +9,7 @@ import {
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
 } from "@pe/host-contracts/agent";
-import type { podsValue } from "./contract.ts";
+import type { podsValue } from "@pe/host-contracts/agent/reads/pods";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { Button, Chip, Input, OutcomeLine } from "@pe/ui/write";
 import { workCellAt, type WorkDoor } from "#/work/cell-handle";

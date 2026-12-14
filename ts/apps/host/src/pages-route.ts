@@ -32,7 +32,7 @@ import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classicRevit } from "../../web/src/revit/classic.ts";
+import { classicRevit } from "./pages/classic.ts";
 
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";

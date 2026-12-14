@@ -1,8 +1,13 @@
 import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/host-contracts/agent";
-import { firmHome, noFirmHomeText, userRoot } from "@pe/host-contracts/node/product-paths";
+import { firmHome, noFirmHomeText } from "@pe/host-contracts/node/product-paths";
 import { desktopProject, readSettingsFile } from "./home-files.ts";
 import { basename, join } from "node:path";
-import { projectHomeAcceptance, projectHomeRefusalText, sharedDriveRoot } from "./target-homes.ts";
+import {
+  userRoot,
+  projectHomeAcceptance,
+  projectHomeRefusalText,
+  sharedDriveRoot,
+} from "./target-homes.ts";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { firmOwner } from "./firm-file.ts";

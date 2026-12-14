@@ -15,7 +15,7 @@ import type { HostOpResponse, HostSessionScope } from "@pe/host-contracts/operat
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { ActionResultError, actionResult } from "@pe/product-catalog/client/actions";
 import { firstNonBlank } from "@pe/product-catalog/client/cli-values";
-import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { HostRpcCaller } from "./host-rpc-caller.ts";
 import {
   claimDoOutbox,
   clearDoOutbox,

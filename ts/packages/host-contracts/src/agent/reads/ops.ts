@@ -1,13 +1,10 @@
-import {
-  executionTargetSchema,
-  actionStatusSchema,
-  actionReceiptSchema,
-} from "@pe/host-contracts/agent";
-import { contract } from "@pe/host-contracts/agent/handle";
+import { executionTargetSchema } from "../target.ts";
+import { actionStatusSchema, actionReceiptSchema } from "../action-receipts.ts";
+import { contract } from "../handle.ts";
 
 import { z } from "zod";
-import { effectDecoder } from "@pe/host-contracts/decoders";
-import { hostOperationDefinitionSchema } from "@pe/host-contracts/contracts";
+import { effectDecoder } from "../../decoders.ts";
+import { hostOperationDefinitionSchema } from "../../contracts/index.ts";
 
 export const opsData = z.object({
   catalog: z.object({

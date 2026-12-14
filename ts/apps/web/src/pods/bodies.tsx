@@ -9,13 +9,7 @@ import {
   type RoutePage,
   type podsRouteState,
 } from "@pe/host-contracts/agent";
-import {
-  podMemberCode,
-  podMemberOfCode,
-  type Closer,
-  type podsRosterValue,
-  type podsValue,
-} from "./contract.ts";
+import { type podsRosterValue, type podsValue } from "@pe/host-contracts/agent/reads/pods";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Cell, Empty } from "@pe/ui/write";
@@ -27,6 +21,19 @@ import type { WorkSurface } from "#/work/work-route";
 import { PodActionsPanel } from "./actions-panel";
 import { memberSheet } from "./fields";
 import { RunDetail, runRow } from "./run-row";
+
+import { decode, subjectCode, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
+import { podMemberSchema } from "@pe/host-contracts/agent";
+type Closer = AuthorData["unresolved"][number];
+/** A Pod member as a subject: keyKind `name`, the tuple `[pod, path]` (ADR 0035 rule 2). */
+const podMemberCode = (member: PodMember): SubjectRefCode =>
+  subjectCode({ keyKind: "name", key: [member.pod, member.path] });
+/** The member a subject code names, or null for any other subject. */
+export const podMemberOfCode = (code: string | undefined): PodMember | null => {
+  const ref = code === undefined ? null : decode(code);
+  if (!ref?.ok || ref.value.keyKind !== "name" || ref.value.key.length !== 2) return null;
+  return podMemberSchema.safeParse({ pod: ref.value.key[0], path: ref.value.key[1] }).data ?? null;
+};
 
 type Page = RoutePage<"pods">;
 type AuthorData = z.output<typeof podsValue>;

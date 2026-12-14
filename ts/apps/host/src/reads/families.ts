@@ -1,7 +1,6 @@
-import type { ResourceRead } from "../host/resource-read.ts";
+import type { Resource } from "./desktop-reads.ts";
 import { defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
-import * as contracts from "./contract.ts";
 import { WorkRead, RevitRead } from "@pe/host-core";
 import { z } from "zod";
 import {
@@ -12,13 +11,13 @@ import {
   bindWork,
   type FamiliesObservation,
 } from "@pe/host-contracts/agent";
-import { familiesViewData } from "./contract.ts";
+import { view, type familiesViewData } from "@pe/host-contracts/agent/reads/families";
 import { applyOutcome, applyTally } from "./families-outcome.ts";
 import { matrixModel, buildPivot, splitRows } from "./families-matrix.ts";
 
-export const familiesReads = (resource: ResourceRead) => [
+export const familiesReads = (resource: Resource) => [
   defineRead(
-    contracts.view,
+    view,
     Effect.fn("Families.view")(function* ({ target }) {
       const scope = bindWork("families", target);
       const stored = yield* (yield* WorkRead).get(scope);

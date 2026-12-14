@@ -11,8 +11,8 @@ import { List, useCollection } from "@pe/ui/list";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import type { Refusal } from "#/route/refusal";
 
-import type { TypeRow, ParamColumn } from "./contract.ts";
-export type { TypeRow, ParamColumn } from "./contract.ts";
+import type { TypeRow, ParamColumn } from "@pe/host-contracts/agent/reads/families";
+export type { TypeRow, ParamColumn } from "@pe/host-contracts/agent/reads/families";
 
 type ProposeFamilyCell = (
   address: FamilyCellAddress,

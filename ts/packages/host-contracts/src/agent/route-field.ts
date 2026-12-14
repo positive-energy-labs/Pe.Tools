@@ -12,8 +12,7 @@ import type { JsonValue } from "./places.ts";
  * - `document`: the document a Place is on owns the value. When the Place moves to another
  *   document, the value resets to its default (nothing is remembered per document).
  *
- * Each route declares its
- * fields in its address table row (`routes/table.generated.ts`, or a hand file it imports); every projection (`route-address.ts`) is derived from them; nothing here keeps a second schema of the same key. Contracts are
+ * The fields in route-manifest.ts feed every projection in route-address.ts. Contracts are
  * pure: no router, no DOM. Nothing here is Work, so no transition replays a native action.
  */
 

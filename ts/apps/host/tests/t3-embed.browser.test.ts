@@ -1,11 +1,10 @@
+import { webClient as webRoot } from "../../../scripts/web-paths.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { gestures, openBrowser } from "@pe/browser";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { createMockPluginServer, loadBundledPlugin } from "./plugin-harness.ts";
-
-const webRoot = resolve(import.meta.dirname, "../../web/dist/client");
 
 /**
  * What stands at `/_t3/` here: a page that speaks T3's half of the embed protocol and nothing else.

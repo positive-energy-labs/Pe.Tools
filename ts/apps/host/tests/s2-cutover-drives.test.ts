@@ -66,7 +66,7 @@ import {
   type WireRequest,
 } from "@pe/host-core";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
@@ -119,9 +119,18 @@ const makeSessionRef = (): RevitSessionRef => ({
 type TestWireReply = { readonly status: number; readonly body: Uint8Array };
 
 const makeFakeRevitTransport = (
+  duplicate: boolean,
   exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply,
 ) => {
   const sessionRef = makeSessionRef();
+  const sessions = [sessionRef];
+  if (duplicate)
+    sessions.push({
+      ...sessionRef,
+      sessionId: "second-session",
+      sdkSessionId: "second-sdk",
+      process: { ...sessionRef.process, id: process.pid + 1, instanceId: "second-instance" },
+    });
   const snapshot = JSON.stringify({
     incarnationId: DOC_FENCE.incarnationId,
     seq: 0,
@@ -151,9 +160,7 @@ const makeFakeRevitTransport = (
   return Layer.succeed(
     RevitTransport,
     RevitTransport.of({
-      roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
-        Stream.concat(Stream.never),
-      ),
+      roster: Stream.make({ sessions, complete: true }).pipe(Stream.concat(Stream.never)),
       events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
       exchange: (sessionId, request) =>
         Effect.sync(() => {
@@ -239,7 +246,7 @@ const makeFakeRevitTransport = (
 
 async function bootCutoverHost(options: {
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
-  readonly revit?: boolean;
+  readonly revit?: boolean | "duplicate";
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
   readonly onRouteRegistrations?: () => void;
 }) {
@@ -265,7 +272,12 @@ async function bootCutoverHost(options: {
       cacheDb: { path: join(isolatedStateDir, "cache.db") },
       blobs: { rootDir: join(isolatedStateDir, "blobs") },
       ...(options.revit
-        ? { revitTransportLayer: makeFakeRevitTransport(options.exchangeHandler) }
+        ? {
+            revitTransportLayer: makeFakeRevitTransport(
+              options.revit === "duplicate",
+              options.exchangeHandler,
+            ),
+          }
         : {}),
       principalVerifier: {
         port: () => port,
@@ -334,7 +346,7 @@ async function bootCutoverHost(options: {
     const fleet = Context.get(serviceContext, RevitFleet);
     for (let i = 0; i < 60; i++) {
       const roster = await settle(fleet.roster);
-      if (roster.documents.length >= 2) break;
+      if (roster.documents.length >= (options.revit === "duplicate" ? 4 : 2)) break;
       await new Promise((r) => setTimeout(r, 15));
     }
   }
@@ -867,6 +879,64 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     }
   });
 
+  async function stageFamilies(
+    baseUrl: string,
+    cliHeaders: Record<string, string>,
+    familyNames: string[],
+  ) {
+    const famGet0 = await fetch(
+      `${baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
+      { headers: cliHeaders },
+    );
+    expect(famGet0.status).toBe(200);
+    const fam0 = (await famGet0.json()) as { revision: number };
+
+    return fetch(`${baseUrl}/pe/route-state/families/apply?target=${encodeURIComponent(DOC_KEY)}`, {
+      method: "POST",
+      headers: cliHeaders,
+      body: JSON.stringify({
+        expectedRevision: fam0.revision,
+        press: "press-drive4-1",
+        patches: [
+          {
+            path: ["scope", "edit"],
+            value: {
+              value: {
+                categoryNames: ["Air Terminals"],
+                placementScope: "AllLoaded",
+                familyNames,
+              },
+            },
+          },
+        ],
+      }),
+    });
+  }
+
+  test("Families refuses a named scope when two sessions have the Work document open", async () => {
+    const booted = await bootCutoverHost({ revit: "duplicate" });
+    const cliToken = mintContext({ kind: "human", via: "cli" });
+    try {
+      const result = await stageFamilies(
+        booted.baseUrl,
+        {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: reveal(cliToken),
+          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+        },
+        ["Supply Diffuser"],
+      );
+      expect(await result.json()).toMatchObject({
+        ok: false,
+        code: "document-unavailable",
+        agentHint: expect.stringContaining("open in 2 Revit sessions"),
+      });
+    } finally {
+      retireContext(cliToken);
+      await booted.close();
+    }
+  });
+
   test("Drive 4 (P-067, P-072): Catalog Work routes (parameter-links, data-tables), Family Foundry Work publish, and pointers.*", async () => {
     const booted = await bootCutoverHost({
       revit: true,
@@ -966,38 +1036,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       );
       expect(dtGet.status).toBe(200);
 
-      // 4b. Stage Families Work scope (exercises in-process `hostLoadedFamilies` — zero loopback HTTP!)
-      // and run real Family Foundry command `families.read` which calls `ctx.work.view` + `ctx.work.publish`!
-      const famGet0 = await fetch(
-        `${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`,
-        { headers: cliHeaders },
-      );
-      expect(famGet0.status).toBe(200);
-      const fam0 = (await famGet0.json()) as { revision: number };
-
-      const stageScope = await fetch(
-        `${booted.baseUrl}/pe/route-state/families/apply?target=${encodeURIComponent(DOC_KEY)}`,
-        {
-          method: "POST",
-          headers: cliHeaders,
-          body: JSON.stringify({
-            expectedRevision: fam0.revision,
-            press: "press-drive4-1",
-            patches: [
-              {
-                path: ["scope", "edit"],
-                value: {
-                  value: {
-                    categoryNames: ["Air Terminals"],
-                    placementScope: "AllLoaded",
-                    familyNames: [],
-                  },
-                },
-              },
-            ],
-          }),
-        },
-      );
+      // 4b. Stage a category scope and run the Family Foundry read through Work.
+      const stageScope = await stageFamilies(booted.baseUrl, cliHeaders, []);
       expect(stageScope.status).toBe(200);
       const staged = (await stageScope.json()) as {
         ok?: boolean;

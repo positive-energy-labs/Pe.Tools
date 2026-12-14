@@ -276,20 +276,6 @@ export const product = declare({
   },
   routes: {
     fans: {
-      name: "Fans",
-      directory: {
-        aliases: ["fan", "ESP", "pressure"],
-        exposure: "Main",
-        group: "Calculate loads & airflow",
-        icon: "Wind",
-        label: "Fan ESP",
-        listed: true,
-        resume: "document",
-        runtimeNeed: "Revit for model reads and writes",
-        satellites: [],
-        summary: "Inspect fan paths, inputs and pressure requirements",
-        surfaces: { pwa: "full", tray: false, web: "full" },
-      },
       fields,
       subject: { field: "fan", read: roster, noun: "fan", pane: fansPanes.roster },
       core: [
@@ -300,7 +286,6 @@ export const product = declare({
         }),
       ],
       reads: { roster },
-      panes: Object.values(fansPanes),
     },
   },
   guide: peaGuide,

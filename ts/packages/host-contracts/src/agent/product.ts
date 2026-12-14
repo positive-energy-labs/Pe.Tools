@@ -1,3 +1,4 @@
+import type { routeDeclarations } from "./route-manifest.ts";
 /**
  * The product declaration kernel (ruling 1 of docs/features/routes/MAP.md): one value per product at
  * `ts/products/<p>/contract/src/product.ts`, where the generator finds it. The host binds it with `implement()`
@@ -15,7 +16,6 @@ import type { DocumentKey } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
-import type { RouteDirectory } from "./route-graph.ts";
 import type { RouteStateSpec } from "./route-state.ts";
 import {
   SHEET_COMMANDS,
@@ -267,16 +267,11 @@ type Retained<R> = R extends { load: { scope: "document" } }
 /** A declared reading by name, alone or with the function that makes its arguments from the Page. */
 type Named<R extends string = string> = R | readonly [R, (page: never) => unknown];
 /**
- * Address fields, subject and readings by name; `product()` builds each `HostRead`, so a route reads
- * nothing the host need not serve. `screen()` checks the rest against the kernel's specification, and
- * `panes` names every pane it must draw, no more and no fewer.
+ * Product membership, subject and readings by name; `product()` builds each `HostRead`, so a route reads
+ * nothing the host need not serve. The manifest supplies the route and pane identities.
  */
+type Screens = typeof routeDeclarations;
 type ProductRoute<R extends string = string> = {
-  readonly name: string;
-  readonly directory: Omit<RouteDirectory, "path" | "title" | "category" | "blurb"> & {
-    readonly group: string;
-    readonly summary: string;
-  };
   readonly fields: Readonly<Record<string, ScopedPageField>>;
   readonly subject?: {
     readonly field: string;
@@ -287,7 +282,6 @@ type ProductRoute<R extends string = string> = {
   };
   readonly core?: Named<R>;
   readonly reads?: Readonly<Record<string, Named<R>>>;
-  readonly panes: readonly string[];
   readonly captureSubject?: string;
 };
 type Readings = Readonly<Record<string, Reading<PropertyKey, PropertyKey>>>;
@@ -532,15 +526,19 @@ export function product<
   readonly sheetWrites?: SheetNative & SheetWrites<NoInfer<Id>, H, Sheet, NoInfer<Works>>;
   /** Zero or several, keyed by the route key. A subject's pane is one of the route's panes. */
   readonly routes: Routes & {
-    readonly [K in keyof Routes]: NoExtras<Routes[K], ProductRoute> & {
-      readonly captureSubject?: keyof Routes[K]["fields"] & string;
-      readonly subject?: NoExtras<
-        NonNullable<Routes[K]["subject"]>,
-        NonNullable<ProductRoute["subject"]>
-      > & {
-        readonly pane: Routes[K]["panes"][number];
-      };
-    };
+    readonly [K in keyof Routes]: K extends keyof Screens
+      ? Screens[K] extends { manifest: { product: NoInfer<Id>; panes: infer Panes } }
+        ? NoExtras<Routes[K], ProductRoute> & {
+            readonly captureSubject?: keyof Routes[K]["fields"] & string;
+            readonly subject?: NoExtras<
+              NonNullable<Routes[K]["subject"]>,
+              NonNullable<ProductRoute["subject"]>
+            > & {
+              readonly pane: keyof Panes;
+            };
+          }
+        : never
+      : never;
   };
   readonly guide?: Guide;
   /** Required, so no product gains one beside its declaration. */

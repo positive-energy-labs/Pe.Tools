@@ -5,20 +5,24 @@ import { read as readStoredFile, updateState, stateKind } from "@pe/host-contrac
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { z } from "zod";
-import { bundledPeaSkills, retiredPeaSkillNames } from "../skills.ts";
-import { resolvePeaProductHomePath, type PeaProductHomeOptions } from "./skill-home.ts";
+import { bundledPeaSkills, retiredPeaSkillNames } from "@pe/product-catalog/skills";
 
-import { skillSnapshot, type SkillFile, type SkillSnapshot } from "../skill-snapshot.ts";
+import {
+  skillSnapshot,
+  type SkillFile,
+  type SkillSnapshot,
+} from "@pe/product-catalog/skill-snapshot";
 
 type SkillDirectoryCapture = (
   directory: string,
 ) => Promise<{ members: SkillFile[]; diagnostics: { severity: string; message: string }[] }>;
-export type SkillPublicationOptions = PeaProductHomeOptions & {
+type SkillPublicationOptions = {
+  productHomePath: string;
   /** The agent's working directory: the projections land under it, never in a home. */
   agent: StateDirectory;
   captureDirectory: SkillDirectoryCapture;
 };
-export type SkillPublication = { skills: SkillSnapshot[]; notices: string[] };
+type SkillPublication = { skills: SkillSnapshot[]; notices: string[] };
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const receiptName = ".pe-projection.json";
 const projectionReceipt = z.record(
@@ -45,8 +49,8 @@ export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
  */
 export async function publishPeaSkills(
   options: SkillPublicationOptions,
-  packaged: readonly SkillSnapshot[] = [],
-  builtins: readonly SkillSnapshot[] = builtinPeaSkillSnapshots(),
+  packaged: readonly SkillSnapshot[],
+  builtins: readonly SkillSnapshot[],
 ): Promise<SkillPublication> {
   const capture = async (directory: string) => {
     const admitted = await options.captureDirectory(directory);
@@ -54,7 +58,7 @@ export async function publishPeaSkills(
     if (errors.length) throw Error(errors.map((d) => d.message).join("; "));
     return admitted.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }));
   };
-  const home = resolvePeaProductHomePath(options);
+  const home = options.productHomePath;
   const roots = [
     stateDirectory(options.agent, ".agents", "skills"),
     stateDirectory(options.agent, ".claude", "skills"),
@@ -132,7 +136,7 @@ const signature = (files: readonly SkillFile[]) =>
       .sort()
       .join("\n"),
   );
-export const personalSkillDirectories = (home: string) => directories(join(home, "Skills"));
+const personalSkillDirectories = (home: string) => directories(join(home, "Skills"));
 
 async function directories(root: string) {
   try {

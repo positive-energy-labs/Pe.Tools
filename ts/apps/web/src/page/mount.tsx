@@ -8,7 +8,7 @@ import { useRead } from "#/work/use-read";
 import { PlainRoute } from "#/route/plain-route";
 import { usePlace } from "#/frame/navigation";
 import { useRouteSubject } from "#/route/route-subject";
-import * as contracts from "./contract";
+import * as contracts from "@pe/host-contracts/agent/reads/page";
 import { useShellNavigation } from "#/frame/navigation";
 import { reportPageSeen as reportSeen } from "#/host/page-seen";
 import { useRouter } from "@tanstack/react-router";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { settingsFieldPointer, type FileWorkDocument } from "@pe/host-contracts/agent";
-import type { podsValue } from "./contract.ts";
+import type { podsValue } from "@pe/host-contracts/agent/reads/pods";
 
 const jsonObject = z.record(z.string(), z.unknown());
 function objectOf(text: string) {

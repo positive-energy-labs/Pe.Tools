@@ -37,7 +37,7 @@ export interface ReadHandle<K extends string = string, I = unknown, D = unknown>
 /** A read handle with its input and data erased: what a registry or a `uses` list holds. */
 type AnyReadHandle = Pick<ReadHandle, typeof minted | "key" | "axes">;
 /** Keep schema outputs named at declaration boundaries, including recursive JSON. */
-interface ReadContract<
+export interface ReadContract<
   K extends string,
   I extends z.ZodType<z.output<I>>,
   D extends z.ZodType,

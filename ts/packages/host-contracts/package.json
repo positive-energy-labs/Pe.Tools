@@ -7,6 +7,11 @@
   ],
   "type": "module",
   "exports": {
+    "./agent/reads/settings": "./src/agent/reads/settings.ts",
+    "./agent/reads/pods": "./src/agent/reads/pods.ts",
+    "./agent/reads/page": "./src/agent/reads/page.ts",
+    "./agent/reads/ops": "./src/agent/reads/ops.ts",
+    "./agent/reads/families": "./src/agent/reads/families.ts",
     "./credential-read": "./src/credential-read.ts",
     "./contracts": {
       "types": "./src/contracts/index.ts",
@@ -111,13 +116,11 @@
     "./node/outward-sends": "./src/node/outward-sends.ts",
     "./node/pe-revit-cli": "./src/node/sdk-cli.ts",
     "./node/product-paths": "./src/node/product-paths.ts",
-    "./node/script-revision": "./src/node/script-revision.ts",
     "./node/service-credentials": "./src/node/service-credentials.ts",
     "./node/service-identity": "./src/node/service-identity.ts",
     "./node/shared-keys": "./src/node/shared-keys.ts",
     "./node/windows-path": "./src/node/windows-path.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
-    "./script-inputs": "./src/script-inputs.ts",
     "./storage-types": "./src/storage-types.ts"
   },
   "publishConfig": {

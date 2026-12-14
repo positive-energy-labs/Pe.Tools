@@ -16,7 +16,7 @@ import type { PodList } from "@pe/host-contracts/operation-types";
 import { ActionResultError } from "@pe/product-catalog/client/actions";
 import { asOptionalString, firstNonBlank } from "@pe/product-catalog/client/cli-values";
 import { resolveHostBaseUrl, resolveWorkspaceKey } from "@pe/product-catalog/node/host-config";
-import { HostRpcCaller } from "@pe/product-catalog/node/host-rpc-caller";
+import { HostRpcCaller } from "../shared/host-rpc-caller.ts";
 import {
   ScriptingTools,
   assertPendingDoMatch,

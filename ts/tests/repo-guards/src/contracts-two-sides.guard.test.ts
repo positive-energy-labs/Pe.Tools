@@ -34,9 +34,7 @@ function trackedAndUnignoredScripts(cwd: string) {
 
 function contractExempt(file: string) {
   const name = file.slice(contracts.length);
-  return (
-    /^(?:.*\/)?(?:generated|vendor)\//.test(name) || name === "agent/routes/table.generated.ts"
-  );
+  return /^(?:.*\/)?(?:generated|vendor)\//.test(name);
 }
 
 function sideOf(file: string) {
@@ -131,8 +129,6 @@ const insulation = [
     side: "web",
     reason: "Web keeps its current contract imports.",
     declarations: [
-      ["agent/capability.ts", "PageCatalog"],
-      ["agent/capability.ts", "pagesOf"],
       ["agent/contribution.ts", "pageAddress"],
       ["agent/document-key.ts", "unsaved"],
       ["agent/families.ts", "showFamilyCell"],
@@ -181,8 +177,6 @@ const insulation = [
       ["agent/slots/sheet.ts", "servedCells"],
       ["agent/subject-ref.ts", "documentKeyOf"],
       ["agent/subject-ref.ts", "nameOf"],
-      ["agent/target.ts", "documentReadTargetSchema"],
-      ["decoders.ts", "effectDecoder"],
       ["native-adapter.ts", "NativeMessageEvent"],
       ["native-adapter.ts", "NativeWebView"],
       ["native-adapter.ts", "RendererMessage"],
@@ -209,14 +203,6 @@ const insulation = [
       ["agent/product-homes.ts", "externalFile"],
       ["agent/product-homes.ts", "machineFile"],
       ["agent/product-homes.ts", "machineFileHandle"],
-    ],
-  },
-  {
-    side: "packages/product-catalog",
-    reason: "Catalog clients keep their current contract imports.",
-    declarations: [
-      ["agent/route-graph.ts", "ReadEntry"],
-      ["agent/schedule-grid-data.ts", "ScheduleCatalog"],
     ],
   },
   {

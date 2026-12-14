@@ -1,13 +1,14 @@
-import { createHash } from "node:crypto";
 import {
   scheduleReadingSchema,
-  canonicalRouteInput,
-  scheduleReads,
   scheduleGridSnapshotSchema,
   scheduleCatalogSchema,
+} from "./reads/schedule-data.ts";
+import { createHash } from "node:crypto";
+import {
+  canonicalRouteInput,
+  scheduleReads,
   type DocumentKey,
   type DocumentActTarget,
-  type ScheduleReadKey,
 } from "@pe/host-contracts/agent";
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
 import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
@@ -27,7 +28,7 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   fleet: RevitFleet["Service"],
 ) {
   if (!Object.hasOwn(scheduleReads, raw.key)) return yield* productRefusal("Unknown schedule read");
-  const key = raw.key as ScheduleReadKey;
+  const key = raw.key as keyof typeof scheduleReads;
   const store = makeScheduleHeavyStore(cache);
   if (key === "schedule.grid.saved") {
     const { id } = yield* productDecode(scheduleReads[key].input, raw.input);

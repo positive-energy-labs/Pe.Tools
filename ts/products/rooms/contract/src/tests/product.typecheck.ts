@@ -43,13 +43,13 @@ define({ ...base, commands: { "rooms.merge": { ...write, writes: { traces: ["nam
 define({ ...base, readings: { plans: { ...product.readings.plans, sources: ["carriers"] } } });
 
 // M1: a route reads only a declared reading, by its name.
-const route = { name: "R", directory: product.routes.rooms.directory, fields: {}, panes: ["a"] };
-const routed = define({ ...base, routes: { r: { ...route, core: "plans" } } });
-const key: "r" = routed.routes.r.key;
+const route = { fields: {} };
+const routed = define({ ...base, routes: { rooms: { ...route, core: "plans" } } });
+const key: "rooms" = routed.routes.rooms.key;
 // @ts-expect-error a route that reads what the product does not declare
-define({ ...base, routes: { r: { ...route, core: "stray" } } });
+define({ ...base, routes: { rooms: { ...route, core: "stray" } } });
 // @ts-expect-error a route's reads, by pane, are held to the same list
-define({ ...base, routes: { r: { ...route, reads: { a: ["stray", () => ({})] } } } });
+define({ ...base, routes: { rooms: { ...route, reads: { a: ["stray", () => ({})] } } } });
 
 // M2: a cell carries a value domain, and the sheet's placement follows from the home it lands in.
 const placed = sheetCells(product).name?.home;
@@ -91,17 +91,21 @@ define({
 export const used = [staged, drifted, marks, absent, key, placed];
 
 const proofRoute = {
-  name: "Proof",
-  directory: product.routes.rooms.directory,
   fields: {},
-  panes: ["room"],
-  subject: { field: "room", noun: "room", pane: "room", options: () => [] },
+  subject: { field: "room", noun: "room", pane: "roster", options: () => [] },
 } as const;
-define({ ...base, routes: { proof: proofRoute } });
+define({ ...base, routes: { rooms: proofRoute } });
 define({
   ...base,
   // @ts-expect-error a misspelled subject property must be refused through a spread
-  routes: { proof: { ...proofRoute, subject: { ...proofRoute.subject, optons: 1 } } },
+  routes: { rooms: { ...proofRoute, subject: { ...proofRoute.subject, optons: 1 } } },
 });
 // @ts-expect-error a misspelled route property must be refused through a spread
-define({ ...base, routes: { proof: { ...proofRoute, optons: 1 } } });
+define({ ...base, routes: { rooms: { ...proofRoute, optons: 1 } } });
+define({
+  ...base,
+  // @ts-expect-error a subject must belong to a manifest pane
+  routes: { rooms: { ...proofRoute, subject: { ...proofRoute.subject, pane: "missing" } } },
+});
+// @ts-expect-error a capture can name only a declared product field
+define({ ...base, routes: { rooms: { ...proofRoute, captureSubject: "missing" } } });

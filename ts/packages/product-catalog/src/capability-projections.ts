@@ -46,9 +46,6 @@ const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
 export type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
-export function podCapabilities(): Capability[] {
-  return [];
-}
 
 /** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(

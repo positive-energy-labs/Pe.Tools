@@ -1,6 +1,6 @@
 import { settingLayer, type SheetSlot } from "@pe/host-contracts/agent/slots";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwners } from "./product-contracts.generated.ts";
 
 type SettingsSlotRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;
 

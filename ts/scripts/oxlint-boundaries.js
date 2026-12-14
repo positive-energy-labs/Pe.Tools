@@ -51,31 +51,12 @@ function loadProductPackages() {
 
 function loadRouteFolders() {
   const routes = new Set();
-  const webSrc = join(TS_ROOT, "apps/web/src");
-  if (existsSync(webSrc)) {
-    for (const entry of readdirSync(webSrc, { withFileTypes: true })) {
-      if (
-        !entry.isDirectory() ||
-        entry.name === "design-system" ||
-        entry.name === "scene" ||
-        entry.name === "route"
-      )
-        continue;
-      if (
-        existsSync(join(webSrc, entry.name, "route.ts")) ||
-        existsSync(join(webSrc, entry.name, "host.ts")) ||
-        existsSync(join(webSrc, entry.name, "contract.ts"))
-      ) {
-        routes.add(entry.name);
-      }
-      const subRoutes = join(webSrc, entry.name, "routes");
-      if (existsSync(subRoutes)) {
-        for (const sub of readdirSync(subRoutes, { withFileTypes: true })) {
-          if (sub.isDirectory() && existsSync(join(subRoutes, sub.name, "route.ts"))) {
-            routes.add(`${entry.name}/routes/${sub.name}`);
-          }
-        }
-      }
+  // The file router names each screen even when its contracts and reads live elsewhere.
+  const webRoutes = join(TS_ROOT, "apps/web/src/routes");
+  if (existsSync(webRoutes)) {
+    for (const file of readdirSync(webRoutes)) {
+      const name = /^([\w-]+)\.tsx$/.exec(file)?.[1];
+      if (name && !name.startsWith("_") && name !== "design-system") routes.add(name);
     }
   }
   const productsDir = join(TS_ROOT, "products");

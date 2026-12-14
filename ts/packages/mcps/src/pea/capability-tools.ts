@@ -13,7 +13,7 @@ import { contextFetch as fetch } from "@pe/runtime/context";
 
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
-import { HostRpcCaller, type ResolvedTarget } from "@pe/product-catalog/node/host-rpc-caller";
+import { HostRpcCaller, type ResolvedTarget } from "../shared/host-rpc-caller.ts";
 import { coerceJsonObject } from "../shared/coerce.ts";
 import {
   assertPendingDoMatch,

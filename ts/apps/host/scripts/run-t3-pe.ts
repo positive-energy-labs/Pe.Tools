@@ -3,6 +3,7 @@
  * T3 reads its desktop bootstrap secret from stdin. The checkout launcher owns the
  * child processes and the plugin owns the Pe service receipt.
  */
+import { webClient } from "../../../scripts/web-paths.ts";
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -89,7 +90,7 @@ const inputs = {
     make: "pnpm --dir ts --filter @pe/host build:plugin",
   },
   web: {
-    path: process.env.PE_TOOLS_WEB_DIST?.trim() || join(hostDir, "..", "web", "dist", "client"),
+    path: process.env.PE_TOOLS_WEB_DIST?.trim() || webClient,
     make: "PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build",
   },
 };

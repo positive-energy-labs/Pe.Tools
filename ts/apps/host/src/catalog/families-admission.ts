@@ -14,18 +14,15 @@ import {
   type RouteWriteAdmission,
 } from "@pe/host-contracts/agent";
 
-import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
+import { randomUUID } from "node:crypto";
+import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { Effect } from "effect";
 
-import { resolveHostBaseUrl } from "./host-config.ts";
-import { HostRpcCaller } from "./host-rpc-caller.ts";
+export type RunAdmission = <A, E>(
+  effect: Effect.Effect<A, E, RevitFleet | RevitRead>,
+) => Promise<A>;
 
-/** The families loaded in the Work's document, narrowed by its scope. */
-export type LoadedFamilies = (
-  target: DocumentKey | null,
-  scope: AppliedFilter,
-) => Promise<readonly { familyName: string; types: readonly { typeName: string }[] }[]>;
-
-/** Why the loopback could not answer: a named catalog or document problem. */
 class CatalogError extends Error {
   constructor(
     readonly code: FamiliesRefusalCode,
@@ -57,7 +54,46 @@ const refuse = (
  * F-J1-7: a written cell must name a type loaded in the Work's scope, for either author.
  * Clearing a cell needs no Revit read, so an invalid key can always be withdrawn.
  */
-export function familiesAdmission(loadedFamilies: LoadedFamilies): RouteWriteAdmission {
+export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
+  async function loadedFamilies(target: DocumentKey | null, scope: AppliedFilter) {
+    if (!target)
+      throw new CatalogError("document-unavailable", "this Families Work names no document");
+    // Count and fence the same opening, even if a session changes during admission.
+    const roster = await run(Effect.flatMap(RevitFleet, (fleet) => fleet.roster));
+    const open = roster.documents.filter(
+      (doc) =>
+        doc.act.key === target &&
+        roster.sessions.some((session) => session.sessionId && session.sessionId === doc.sessionId),
+    );
+    if (open.length !== 1)
+      throw new CatalogError(
+        "document-unavailable",
+        open.length
+          ? `${target} is open in ${open.length} Revit sessions`
+          : `${target} is not open`,
+      );
+    const doc = open[0]!;
+    const { body } = await run(
+      Effect.flatMap(RevitRead, (revit) =>
+        revit.native("revit.catalog.loaded-families", {
+          via: null,
+          request: familyCatalogRequest(scope),
+          target: { kind: "document", key: target, fence: doc.act.fence, session: doc.sessionId },
+        }),
+      ).pipe(
+        Effect.provide(FeedDepsNoopLayer),
+        Effect.provideService(RequestIdentity, {
+          requestId: randomUUID(),
+          caller: { kind: "human", via: "local" },
+          readOnly: true,
+        }),
+      ),
+    );
+    const problem = familyCatalogProblem(body);
+    if (problem) throw new CatalogError(problem.code, problem.message, problem.families);
+    return body.families;
+  }
+
   return async (doc, patches, { scope, prior }) => {
     // Families Work is document Work: the key schema refuses a file route anywhere else.
     if (scope.binding !== "document") throw Error("Families Work binds a document");
@@ -108,7 +144,7 @@ export function familiesAdmission(loadedFamilies: LoadedFamilies): RouteWriteAdm
     const keyed = stagedFilter(parsed);
     if (!keyed)
       return refuse("no-scope", "Stage a scope before staging cells", "Nothing was written.");
-    let families: Awaited<ReturnType<LoadedFamilies>>;
+    let families: Awaited<ReturnType<typeof loadedFamilies>>;
     try {
       families = await loadedFamilies(work.target, keyed);
     } catch (error) {
@@ -135,56 +171,8 @@ export function familiesAdmission(loadedFamilies: LoadedFamilies): RouteWriteAdm
     return refuse(
       "unknown-family-type",
       `${bad.length} cell key(s) name no type of a family loaded in this Work's scope: ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? ", ..." : ""}`,
-      `Nothing was written. A key is the SubjectRef name:[\"<familyName>\",\"<typeName>\"]#field:<parameter>: familyName is a family's exact name from revit.catalog.loaded-families, never an element id, and typeName is one of that family's types${sample ? `, e.g. ${familyCellKey({ familyName: sample.familyName, typeName: sample.types[0]!.typeName, parameter: "<parameter>" })}` : ""}.`,
+      `Nothing was written. A key is the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>: familyName is a family's exact name from revit.catalog.loaded-families, never an element id, and typeName is one of that family's types${sample ? `, e.g. ${familyCellKey({ familyName: sample.familyName, typeName: sample.types[0]!.typeName, parameter: "<parameter>" })}` : ""}.`,
       { cells: bad.map(familyCellAddress) },
     );
   };
 }
-
-/** One host op call, at a document when `at` names its key. */
-export type HostCall = <K extends "bridge.sessions.list" | "revit.catalog.loaded-families">(
-  key: K,
-  request?: OpRequestOf<K>,
-  at?: { documentKey: string },
-) => Promise<OpResponseOf<K>>;
-
-const hostCall =
-  (host?: string): HostCall =>
-  (key, request, at) =>
-    new HostRpcCaller({ hostBaseUrl: resolveHostBaseUrl(host), timeoutMs: 30_000, ...at }).call(
-      key,
-      request,
-    );
-
-/** Loopback to the host: the one Revit session holding the Work's document, then its catalog. */
-export const hostLoadedFamilies =
-  (host?: string, call: HostCall = hostCall(host)): LoadedFamilies =>
-  async (target, scope) => {
-    if (!target)
-      throw new CatalogError("document-unavailable", "this Families Work names no document");
-    const { sessions } = await call("bridge.sessions.list");
-    // The catalog is read by key. The roster is counted first so a closed or duplicated document
-    // is named here, in the words of this door.
-    const open = sessions.flatMap((session) =>
-      session.connected
-        ? (session.openDocuments ?? []).flatMap((doc) =>
-            doc.key === target ? [{ documentKey: target }] : [],
-          )
-        : [],
-    );
-    if (open.length !== 1)
-      throw new CatalogError(
-        "document-unavailable",
-        open.length
-          ? `${target} is open in ${open.length} Revit sessions`
-          : `${target} is not open`,
-      );
-    const catalog = await call(
-      "revit.catalog.loaded-families",
-      familyCatalogRequest(scope),
-      open[0],
-    );
-    const problem = familyCatalogProblem(catalog);
-    if (problem) throw new CatalogError(problem.code, problem.message, problem.families);
-    return catalog.families;
-  };

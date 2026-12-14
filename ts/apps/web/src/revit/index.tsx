@@ -3,11 +3,11 @@
  * `revit.js` (one source: pages load the same file at /pages/revit.js). These wrappers only
  * hand its HTML to React.
  */
-import { compare, render } from "./revit.js";
-import type { Note, Spec } from "./revit.js";
+import { compare, render } from "@pe/ui/revit";
+import type { Note, Spec } from "@pe/ui/revit";
 
-export { set } from "./revit.js";
-export type { Dialog, Note, Palette, Piece, Ribbon, Spec, Task } from "./revit.js";
+export { set } from "@pe/ui/revit";
+export type { Dialog, Note, Palette, Piece, Ribbon, Spec, Task } from "@pe/ui/revit";
 
 /** One Revit window from its spec, with optional anchored notes. */
 export function Revit(props: { spec: Spec; notes?: Note[] }) {

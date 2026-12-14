@@ -35,8 +35,7 @@ import {
 import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { firmRootPath, HomeFiles } from "@pe/host-internal/home-files";
-import { hostLoadedFamilies, type HostCall } from "@pe/product-catalog/node/families-admission";
-import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
+import { createRouteRegistrations } from "./catalog/routes.ts";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { and, eq } from "drizzle-orm";
@@ -68,7 +67,7 @@ import {
   resolveHostVersion,
 } from "./host-lifecycle.ts";
 import { identityRefusal } from "./http-problems.ts";
-import { getHostStatus, listBridgeSessions } from "./local-ops.ts";
+import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { currentMachine } from "./machine.ts";
@@ -712,51 +711,10 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const history = yield* CheckpointHistory;
-      const fleet = yield* RevitFleet;
-      const revitRead = yield* RevitRead;
       const callbacks = yield* FiberSet.make();
-      const runCallback = yield* FiberSet.runtimePromise(callbacks)();
-      const inProcHostCall: HostCall = (key, request, at) =>
-        runCallback(
-          Effect.gen(function* () {
-            if (key === "bridge.sessions.list") {
-              return (yield* listBridgeSessions(fleet.roster)) as never;
-            }
-            const roster = yield* fleet.roster;
-            const doc = at?.documentKey
-              ? roster.documents.find((entry) => entry.act.key === at.documentKey)
-              : (roster.documents.find((entry) => entry.isActive) ?? roster.documents[0]);
-            if (!doc) {
-              throw Error(
-                at?.documentKey ? `${at.documentKey} is not open` : "No open Revit document",
-              );
-            }
-            const answer = yield* revitRead
-              .native("revit.catalog.loaded-families", {
-                via: null,
-                request: (request ?? {}) as never,
-                target: {
-                  kind: "document",
-                  key: doc.act.key,
-                  fence: doc.act.fence,
-                  session: doc.sessionId,
-                },
-              })
-              .pipe(
-                Effect.provide(FeedDepsNoopLayer),
-                Effect.provideService(RequestIdentity, {
-                  requestId: randomUUID(),
-                  caller: { kind: "human", via: "local" },
-                  readOnly: true,
-                }),
-              );
-            return answer.body as never;
-          }),
-        );
+      const runCallback = yield* FiberSet.runtimePromise(callbacks)<RevitFleet | RevitRead>();
       const registrations = [
-        ...(options.routeRegistrations ?? createRouteRegistrations)({
-          loadedFamilies: hostLoadedFamilies(undefined, inProcHostCall),
-        }),
+        ...(options.routeRegistrations ?? createRouteRegistrations)(runCallback),
         // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
         ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
       ];

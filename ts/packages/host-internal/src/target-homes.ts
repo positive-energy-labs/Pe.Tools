@@ -21,7 +21,7 @@ import {
   parseDocumentsKnownFolder,
   testHomeRootVariable,
   toldHome,
-  userRoot,
+  documentsUserRoot,
   userShellFolders,
 } from "@pe/host-contracts/node/product-paths";
 import { filesystemPath, productPath, windowsPath } from "@pe/host-contracts/node/windows-path";
@@ -31,6 +31,11 @@ import { execFile } from "node:child_process";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
+
+/** The user home: always present. The Documents lookup is cached per process. */
+export function userRoot(): string {
+  return insideTestRoot(toldHome("user")?.path ?? documentsUserRoot());
+}
 
 /** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
 type ProjectHomeRefusal =

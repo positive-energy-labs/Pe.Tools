@@ -1,18 +1,5 @@
 import type { Command } from "./command.ts";
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
-import { nativeProcessSchema } from "./action-receipts.ts";
-import { scheduleGridSnapshotSchema } from "./schedule-grid-data.ts";
-
-export const scheduleReadingSchema = z.object({
-  id: z.string().regex(/^[a-f0-9]{64}$/),
-  capturedAt: z.string(),
-  process: nativeProcessSchema,
-  document: documentKeySchema,
-  workspaceId: z.string().min(1),
-  snapshot: scheduleGridSnapshotSchema,
-});
-export type ScheduleReading = z.infer<typeof scheduleReadingSchema>;
 
 export const scheduleReadingRoute = "schedules.readings";
 export const scheduleReads = {
@@ -66,4 +53,3 @@ export const scheduleReads = {
     input: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }),
   },
 } as const satisfies Record<string, Command>;
-export type ScheduleReadKey = keyof typeof scheduleReads;

@@ -51,7 +51,7 @@ import {
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
-import { createRouteRegistrations } from "@pe/product-catalog/node/routes";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vite-plus/test";
@@ -420,7 +420,9 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       const findingsRuntime = Context.get(ctx, FindingsRuntime);
 
       const workspace = new RouteWorkspace({
-        registrations: createRouteRegistrations(),
+        registrations: createRouteRegistrations((effect) =>
+          settle(effect.pipe(Effect.provide(ctx))),
+        ),
         workRead,
         workWrite,
         workRoutes,
@@ -1645,7 +1647,9 @@ process.exit(1);
       const runRegistry = Context.get(ctx, RunRegistry);
 
       const workspace = new RouteWorkspace({
-        registrations: createRouteRegistrations(),
+        registrations: createRouteRegistrations((effect) =>
+          settle(effect.pipe(Effect.provide(ctx))),
+        ),
         workRead,
         workWrite,
         workRoutes,
