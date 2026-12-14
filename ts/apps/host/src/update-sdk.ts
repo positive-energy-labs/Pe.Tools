@@ -25,8 +25,15 @@ export async function bounded<A>(read: Promise<A>, ms: number, signal?: AbortSig
   }
 }
 
-export async function readReceipt(run: UpdateRunner, record: Admission) {
+export class UnknownUpdateRequest extends Error {}
+
+export async function readReceipt(
+  run: UpdateRunner,
+  record: Pick<Admission, "requestId" | "planId">,
+) {
   const envelope = await bounded(run(opResultArgv({ requestId: record.requestId })), READ_MS);
+  if (envelope.diagnostics.some((d) => d.code === "op.unknown-request"))
+    throw new UnknownUpdateRequest(said(envelope));
   const result = z
     .object({
       requestId: z.string(),

@@ -63,6 +63,7 @@ export function createMockPluginServer(
     registerMcpServer: (spec) => void mcpServers.push({ ...spec }),
     resolveMcpSession: async (bearer) => mcpSessions.get(bearer),
     onRunLifecycle: (cb) => void lifecycle.push(cb),
+    hasLiveRun: () => false,
     issueDesktopSession: async () => {
       if (!desktop.cookies) return undefined;
       desktop.issued += 1;

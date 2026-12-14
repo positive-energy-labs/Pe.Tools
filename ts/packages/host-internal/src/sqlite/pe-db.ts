@@ -171,7 +171,7 @@ function recoverFence(
   fencePath: string,
   db: DrizzleDb,
   epoch: string,
-  fencePending: boolean,
+  pending: string | null,
   fsOps: FenceFs,
 ): PeDbAdmission {
   const closed = (reason: string): PeDbAdmission => ({
@@ -179,7 +179,10 @@ function recoverFence(
     reason: `Command admission is closed: ${reason} An operator must reset the discard fence at ${fencePath}.`,
   });
   let fence = readFence(fencePath);
+  const fencePending = pending !== null;
   let wroteFence = false;
+  // A committed schema discard can finish replacing only the fence it observed.
+  if (fence.kind === "ok" && pending === "replace:" + fence.epoch) fence = { kind: "missing" };
   if (fence.kind === "missing") {
     const record: Exclude<Fence, { kind: "missing" }> = fencePending
       ? // First boot (or retry after a transient fence write failure before any command could run).
@@ -218,6 +221,38 @@ function recoverFence(
   return admitted;
 }
 
+// Rebuild in place under SQLite's exclusive file lock. A crash leaves either the old
+// schema or the complete new authority with its replay cutoff, never an unfenced empty file.
+function discardIncompatibleSchema(path: string, fencePath: string) {
+  const raw = new DatabaseSync(toNamespacedPath(resolve(path)));
+  try {
+    raw.exec(
+      "PRAGMA foreign_keys=OFF; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE",
+    );
+    if (inspectSchemaFingerprint(raw, PE_DB_MIGRATIONS).kind === "mismatch") {
+      const fence = readFence(fencePath);
+      const objects = raw
+        .prepare(
+          "SELECT type, name FROM sqlite_master WHERE type IN ('view','table') AND name NOT GLOB 'sqlite_*' ORDER BY type DESC",
+        )
+        .all();
+      for (const { type, name } of objects) {
+        const quoted = String(name).replaceAll('"', '""');
+        raw.exec(`DROP ${type === "view" ? "VIEW" : "TABLE"} IF EXISTS main."${quoted}"`);
+      }
+      applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
+      const db = drizzle({ client: raw }) as DrizzleDb;
+      setMeta(db, "epoch", randomUUID());
+      setMeta(db, "discarded_at", new Date().toISOString());
+      if (fence.kind !== "unreadable")
+        setMeta(db, "fence_pending", fence.kind === "ok" ? "replace:" + fence.epoch : "1");
+    }
+    raw.exec("COMMIT");
+  } finally {
+    raw.close();
+  }
+}
+
 /** Open FULL/WAL authority, verify triggers, and open dead-incarnation dispatches for recovery. */
 export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   const fenceFs = options?.fenceFs ?? defaultFenceFs;
@@ -225,17 +260,16 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   const incarnation = randomUUID();
   let handle: OpenedSqliteDatabase | undefined;
   try {
-    const opened = (handle = openSqliteDatabase({ path }));
-    const { db, raw } = opened;
-    const schemaStatus = inspectSchemaFingerprint(raw, PE_DB_MIGRATIONS);
-    if (schemaStatus.kind === "mismatch") {
-      throw new PeSqliteError({
-        operation: "migrate:schema-check",
-        code: "SQLITE_SCHEMA_MISMATCH",
-        constraint: null,
-        message: `pe.db at ${path} has an incompatible schema (${schemaStatus.reason}). Reset this database while the host is stopped by deleting ${path} (and its -wal and -shm siblings) and the discard fence file ${fencePath}.`,
-      });
+    handle = openSqliteDatabase({ path });
+    if (inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind === "mismatch") {
+      handle.close();
+      discardIncompatibleSchema(path, fencePath);
+      handle = openSqliteDatabase({ path });
+      if (inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind !== "current")
+        throw Error("pe.db changed during schema discard");
     }
+    const opened = handle;
+    const { db, raw } = opened;
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");
@@ -244,7 +278,7 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
         setMeta(tx, "epoch", epoch);
         setMeta(tx, "fence_pending", "1");
       }
-      const fencePending = !existing || getMeta(tx, "fence_pending") !== null;
+      const fencePending = getMeta(tx, "fence_pending");
       tx.update(opAttempt)
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))

@@ -169,9 +169,9 @@ function Get-CodexConfig([string]$text, [switch]$IncludeArrayTables) {
 
 function Read-DiagnosticHomes([string]$state, [string]$fixture) {
   $path = Resolve-DiagnosticPath (Join-Path $state 'diagnostics-homes.json') @($state)
-  if (!$path) { throw 'The host has not recorded diagnostics homes. Start the updated host before exporting.' }
+  if (!$path) { return }
   $manifest = Read-DiagnosticJson $path 'diagnostics homes'
-  if ($manifest.schemaVersion -ne 2) { throw 'The diagnostics homes manifest version is unsupported.' }
+  if ($manifest.schemaVersion -ne 2) { return }
   foreach ($property in 'firm','codex','claude','claudeConfigFiles') {
     $entries = $manifest.$property
     if (($property -eq 'firm' -and $entries -isnot [pscustomobject]) -or
@@ -392,8 +392,7 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     }
   }
 
-  # The host records its actual provider homes. Pea starts Codex in existing mode, so no
-  # T3-managed shadow home is inferred here.
+  # Use only explicitly inventoried provider paths, even on older installations.
   $paths = @(
     foreach ($entry in @($manifest.codex) + @($manifest.claude)) {
       $engineHome = Get-InventoryPath $entry

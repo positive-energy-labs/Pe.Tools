@@ -20,7 +20,15 @@ export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
   /** The revision a person last read of each row. */
   seen: z.record(z.string(), counter),
-  delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
+  delivery: z.strictObject({
+    tray: z.boolean(),
+    looking: z.array(z.string()),
+    /**
+     * The Place Pea last opened for each conversation, numbered per host start so a window
+     * showing that conversation follows each open once. Memory only: a restart forgets it.
+     */
+    shown: z.record(z.string(), z.strictObject({ place: z.uuid(), n: counter })),
+  }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
 export const shellWorkSchema = navigationSnapshotSchema;

@@ -29,7 +29,7 @@ import type { HostFacts } from "./host-facts.ts";
 import { InvalidRead } from "./http-problems.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
-import { recordRevitConnection } from "./update-startup.ts";
+import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
 
 const sdkSessionTargetSchema = z.union([sdkSessionSelectionSchema, sdkSessionReferenceSchema]);
 
@@ -264,6 +264,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
         knownSessions.delete(event.sessionId);
         return refresh(true);
       }
+      if (config.lane === "installed") observeRevitRoster(event.roster.sessions);
       const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
       const arrivals = event.roster.sessions.filter((s) => !knownSessions.has(s.sessionId));
       for (const { sdkSessionId } of arrivals) recordRevitConnection(sdkSessionId, config);

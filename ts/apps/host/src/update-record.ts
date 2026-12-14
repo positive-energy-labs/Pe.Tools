@@ -1,5 +1,5 @@
 import { isOfferedUpdate, updateSourceSchema } from "@pe/host-contracts/agent";
-import { stateKind } from "@pe/host-contracts/node/kinds";
+import { readState, stateKind } from "@pe/host-contracts/node/kinds";
 import type { MachineLeg } from "./machine.ts";
 
 import {
@@ -116,14 +116,15 @@ const admissionSchema = z.object({
   reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
   receiptObservedAtUtc: z.string().nullable(),
   bannerShownAtUtc: z.iso.datetime().nullable(),
-  // Host history can predate the SDK copying a reader for the install window.
-  receipt: receiptSchema.extend({ readerPath: sdkReceipt.readerPath.default(null) }).nullable(),
+  receipt: receiptSchema.nullable(),
   receiptError: z.string().nullable(),
   /** The version this request installs, read from the plan it was admitted against. */
   candidate: z.string().nullable(),
-  /** The installed version the plan was checked against. Records written before 0.7.42 lack it. */
-  fromVersion: z.string().nullable().default(null),
+  /** The installed version the plan was checked against. */
+  fromVersion: z.string().nullable(),
   source: updateSourceSchema,
+  /** Recovery can verify SDK phases without knowing who admitted the update or when. */
+  sdkOnly: z.literal(true).optional(),
   /** A confirmed failure before the SDK could create an operation receipt. */
   launchFailure: z.string().nullable(),
   /** When an earlier record at this path was discarded; every later record carries it forward. */
@@ -146,45 +147,22 @@ const updateHistory = {
 /** A discard watermark prevents replay of a plan this host did not check. */
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
 const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
-// Recover the exact saved request through the SDK before persisting the current admission.
-const predecessorAdmissionSchema = admissionSchema
-  .pick({
-    requestId: true,
-    planId: true,
-    admittedAtUtc: true,
-    receiptObservedAtUtc: true,
-  })
-  .extend({
-    receipt: z.object({ requestId: z.string(), planId: z.string() }).nullable(),
-    receiptError: z.string().nullable().default(null),
-    candidate: z.string().nullable().default(null),
-    fromVersion: z.string().nullable().default(null),
-    automatic: z.boolean().nullable().default(null),
-    discardedAtUtc: z.string().nullable().default(null),
-  })
-  .strict()
-  .refine(
-    ({ requestId, planId, receipt }) =>
-      receipt === null || (receipt.requestId === requestId && receipt.planId === planId),
-  )
-  .transform(
-    ({ receipt: _, automatic, ...record }): Admission => ({
-      ...record,
-      deadlineAtUtc: record.admittedAtUtc,
-      port: null,
-      revits: [],
-      reopenNames: [],
-      receipt: null,
-      receiptObservedAtUtc: null,
-      bannerShownAtUtc: null,
-      launchFailure: null,
-      source: automatic ? "automatic" : "command",
-    }),
-  );
 export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
 export const updateAdmissionKind = stateKind<StoredUpdate, [name?: string]>({
   onInvalid: "fence",
-  schema: z.union([storedAdmissionSchema, predecessorAdmissionSchema, discardedSchema]),
+  schema: z.union([storedAdmissionSchema, discardedSchema]),
   place: (_name: string = "host-update.json") => "Update status",
   segments: (name: string = "host-update.json") => [name],
 });
+
+// Rejected host bytes can only address an SDK lookup. No status, history or
+// admission metadata from them participates in the result.
+const lookupSchema = z.object({ requestId: z.uuid(), planId: z.uuid() });
+export function rejectedUpdateLookup(file: ReturnType<typeof updateAdmissionKind.in>) {
+  const read = readState(
+    file.path,
+    (bytes) => lookupSchema.parse(JSON.parse(bytes.toString("utf8"))),
+    "keep",
+  );
+  return read.kind === "ok" ? read.value : null;
+}

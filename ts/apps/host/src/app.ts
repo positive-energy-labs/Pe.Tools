@@ -643,6 +643,8 @@ interface PeAppOptions {
   /** Boot-scoped shutdown latch + service token, injected by the launch root. */
   readonly lifecycle: HostLifecycle["Service"];
   readonly updateReader?: UpdateReader["Service"];
+  /** Whether a Pea turn is live; absent, automatic updates never apply (fail closed). */
+  readonly peaActive?: () => boolean;
   /** The spine's intake for update facts, handed to the reader this app builds. */
   readonly updateFact?: (fact: UpdateFact) => void;
   /**
@@ -787,6 +789,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
+          options.peaActive,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, frontendOrigin, views, inProcProxy),

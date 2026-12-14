@@ -8,6 +8,7 @@ export function testPluginHost(overrides: Partial<T3PluginHost> = {}): T3PluginH
     registerMcpServer: () => {},
     resolveMcpSession: async () => undefined,
     onRunLifecycle: () => {},
+    hasLiveRun: () => false,
     issueDesktopSession: async () => undefined,
     onListening: () => {},
     onShutdown: () => {},

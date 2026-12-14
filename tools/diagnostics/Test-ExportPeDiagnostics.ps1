@@ -579,6 +579,25 @@ foreach ($invalidPath in 'C:\', 'C:\test\..', '\\example.invalid\export') {
   if (!$rejected) { throw 'The production manifest parser accepted a drive root or UNC path.' }
 }
 
+# A new install has no manifest, even if the host has already written logs.
+foreach ($scenario in 'clean','retired') {
+  $cleanRoot = Join-Path $Root $scenario
+  if ($scenario -eq 'retired') {
+    Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\state\diagnostics-homes.json') '{"schemaVersion":1}'
+  }
+  $cleanDestination = Join-Path $cleanRoot 'published'
+  Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\logs\host.log') 'uncatalogued provider text'
+  $cleanOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exporter -FixtureRoot $cleanRoot -Destination $cleanDestination
+  if ($LASTEXITCODE -ne 0 -or !($cleanOutput -match '^DONE:')) { throw "Limited export failed for $scenario." }
+  $cleanArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $cleanDestination -Filter '*.zip').FullName)
+  try {
+    $names = @($cleanArchive.Entries.FullName -replace '\\','/')
+    if ($names -match 'host\.log' -or !($names -match 'product/logs/withheld-') -or $names -notcontains 'SUMMARY.md') {
+      throw 'Clean export failed to withhold unverified logs or publish its summary.'
+    }
+  } finally { $cleanArchive.Dispose() }
+}
+
 $stale = $manifest.Clone()
 $stale.codex = @(New-Location (Join-Path $Root 'missing-codex'))
 $stale.claude = @((New-Location (Join-Path $Root 'missing-claude')), (New-Location (Join-Path $Root 'user\.claude')), (New-Location $junction))

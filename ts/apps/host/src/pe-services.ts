@@ -98,6 +98,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+  peaActive: (() => boolean) | undefined,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -420,7 +421,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
             elapsedMs: fault.elapsedMs,
           }),
         ),
-      automaticUpdates: config.lane === "installed" ? { peaActive: () => false } : undefined,
+      automaticUpdates: config.lane === "installed" && peaActive ? { peaActive } : undefined,
     } satisfies MachineOptions,
   };
   const { catalog, scopedPointer, scopedPages } = yield* openHostCatalog({
@@ -600,6 +601,7 @@ export const peRoutesLayer = (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+  peaActive?: () => boolean,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -612,6 +614,7 @@ export const peRoutesLayer = (
           readRuntime,
           callOwners,
           readInstances,
+          peaActive,
         );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(

@@ -52,8 +52,7 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import type { UpdateFact } from "./update-reader.ts";
-import type { Receipt as UpdateRecordReceipt } from "./update-record.ts";
-import type { readUpdateTimings } from "./update-timings.ts";
+import { updateDurations, type UpdateTimingsReader } from "./update-timings.ts";
 
 /** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
@@ -134,6 +133,18 @@ const eventFields = {
     "file_copy_ms",
     "host_start_ms",
     "tray_ready_ms",
+    "package_digest_ms",
+    "first_run_unpack_ms",
+    "revit_bridge_wait_ms",
+    "document_reopen_ms",
+    "last_revit_addin_ready_ms",
+    "download_to_handoff_ms",
+    "handoff_to_install_ms",
+    "install_wall_ms",
+    "install_result_to_done_ms",
+    "install_validate_ms",
+    "process_components_ms",
+    "revit_start_before_install_result",
     "mode",
     "failed_leg",
     "exit_code",
@@ -1198,54 +1209,6 @@ export const acceptNativeProducer = Effect.fn("ReceiptExport.acceptNativeProduce
   const stamp = candidate.success && c.buildStamp === candidate.data.build ? candidate.data : null;
   yield* exporter.recordEffect(fact.body, join, stamp, { id: fact.id, at: fact.at });
 });
-type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
-/** Measured update phases the field cares about, by the SDK's phase name. */
-const updatePhaseCounters = {
-  download: "downloadMs",
-  "handoff-wait": "handoffWaitMs",
-  "windows-installer": "installMs",
-  "package-verification": "packageVerificationMs",
-  "file-removal": "fileRemovalMs",
-  "file-copy": "fileCopyMs",
-  "host-start": "hostStartMs",
-  "tray-window-ready": "trayReadyMs",
-} as const satisfies Record<string, keyof UsageCounters>;
-const isUpdatePhase = (phase: string): phase is keyof typeof updatePhaseCounters =>
-  Object.hasOwn(updatePhaseCounters, phase);
-
-/** Reads a settled update's saved timing sidecar and the successor's witnesses; `null` when absent. */
-export type UpdateTimingsReader = (
-  receipt: UpdateRecordReceipt,
-) => ReturnType<typeof readUpdateTimings>;
-
-/**
- * Whole-millisecond durations of a settled update. The successor's saved timings (with its tray
- * witness) are preferred; the receipt's own published phases stand in when they are absent. Only
- * `measured` rows count. Timing is best-effort evidence: a missing or malformed sidecar yields
- * less, never a failure, and never holds the outcome back.
- */
-async function updateDurations(
-  fact: Extract<UpdateFact, { kind: "settled" }>,
-  readTimings: UpdateTimingsReader | undefined,
-): Promise<UsageCounters> {
-  const counters: Record<string, number> = {};
-  try {
-    const saved = fact.receipt && readTimings ? await readTimings(fact.receipt) : null;
-    for (const row of saved?.timings ?? fact.receipt?.timings?.phases ?? []) {
-      if (row.status !== "measured" || row.durationMs === null || !isUpdatePhase(row.phase))
-        continue;
-      const key = updatePhaseCounters[row.phase];
-      if (counters[key] === undefined && Number.isFinite(row.durationMs) && row.durationMs >= 0)
-        counters[key] = Math.round(row.durationMs);
-    }
-  } catch (error) {
-    console.warn("ts/apps/host/src/receipt-export.ts: update timings unreadable", error);
-  }
-  return {
-    ...counters,
-    ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
-  };
-}
 
 /** `readTimings` supplies the saved timing sidecar; without it only the receipt's own phases count. */
 export function recordUpdateFact(
@@ -1280,7 +1243,9 @@ export function recordUpdateFact(
                       ? "incomplete"
                       : fact.state,
                 ...(fact.state === "failed" ? { faultCode: "update.failed" as const } : {}),
-                mode: fact.automatic ? "automatic" : "manual",
+                ...(fact.automatic === null
+                  ? {}
+                  : { mode: fact.automatic ? "automatic" : "manual" }),
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
                 ...(await updateDurations(fact, readTimings)),

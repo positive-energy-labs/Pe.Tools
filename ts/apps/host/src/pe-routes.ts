@@ -599,6 +599,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       let resolvedTarget: Agent.ExecutionTarget | undefined;
       let notDispatched = false;
+      // Limit one response wait below the transport's five-minute headers timeout.
+      // The command continues under its original id if the observer detaches.
+      const wait = /^wait=(\d+)$/i.exec(request.headers.get("prefer") ?? "");
       const outcome = await actCapability(
         body,
         invocation.identity,
@@ -643,6 +646,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         },
         {
           actionId: body.id ?? headerActionId,
+          ...(wait && (body.key === "op:instances.open" || body.key === "op:instances.start")
+            ? { timeoutMs: Math.min(270, Number(wait[1])) * 1000 }
+            : {}),
           sentAt: request.headers.get(Agent.ADMISSION_RESEND_HEADER) ?? undefined,
           onResolvedTarget: (target) => {
             resolvedTarget = target;
@@ -823,10 +829,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
       if (caller.kind === "pea" && caller.thread !== thread)
         return json({ error: "A Pea context may only read a view for its own conversation" }, 403);
       const places = shell.read().Places.outcome;
-      const openPlaceRow =
-        places.kind === "success" && Array.isArray(places.value?.places)
-          ? places.value.places.find((p) => p.route === route)
-          : undefined;
+      const rows: readonly Agent.Place[] =
+        places.kind === "success" && Array.isArray(places.value?.places) ? places.value.places : [];
+      // The named instance, else the Place Pea last opened for this conversation, else the
+      // route's newest: never an older Place another conversation or window left behind.
+      const wanted = url.searchParams.get("instance") ?? shell.shownFor(thread);
+      const ofRoute = rows.filter((p) => p.route === route);
+      const openPlaceRow = wanted ? ofRoute.find((p) => p.id === wanted) : ofRoute.at(-1);
       if (!openPlaceRow) return json({ ok: false, error: "view unavailable", instances: [] }, 409);
       const mounted = Agent.workKeySchema.safeParse(openPlaceRow.work);
       const mountedWork =

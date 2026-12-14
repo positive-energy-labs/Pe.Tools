@@ -60,7 +60,8 @@ export type {
  * (`apps/server/src/t3pe/PluginHost.ts` in t3code-pe); Pe imports nothing else of T3's. Pe claims
  * its paths and `/pe/bridge`, asks T3 who a browser request is (`authenticateRequest`) and who a
  * `/pe/mcp` bearer is (`resolveMcpSession`), hears Stop and turn end (`onRunLifecycle`), adds its
- * `pea` MCP server beside `t3-code` (`registerMcpServer`), mints the local person's T3 session at
+ * `pea` MCP server beside `t3-code` (`registerMcpServer`), asks whether a run is live before an
+ * automatic update (`hasLiveRun`), mints the local person's T3 session at
  * its sign-in door (`issueDesktopSession`), writes the service receipt on `onListening`, closes
  * `pe.db`, `cache.db`, bridge and MCP sessions on `onShutdown`, and may `requestShutdown`.
  */
@@ -73,6 +74,8 @@ export interface T3PluginHost {
   registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
   resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
   onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
+  /** T3's own word that a run it started since boot is not yet terminal: Pea is mid-turn. */
+  hasLiveRun: () => boolean;
   issueDesktopSession: (req: IncomingMessage) => Promise<ReadonlyArray<string> | undefined>;
   onListening: (cb: (info: { host: string; port: number }) => void) => void;
   onShutdown: (cb: () => void | Promise<void>) => void;
@@ -88,6 +91,7 @@ const requiredHostMethods = [
   "registerMcpServer",
   "resolveMcpSession",
   "onRunLifecycle",
+  "hasLiveRun",
   "issueDesktopSession",
   "onListening",
   "onShutdown",
@@ -409,6 +413,7 @@ export default async function registerPePlugin(
         capabilities: toDesktopCapabilities(config),
         lifecycle,
         updateReader: updates?.reader,
+        peaActive: () => host.hasLiveRun(),
         receipts: telemetry,
         webRoot,
         webUrl,

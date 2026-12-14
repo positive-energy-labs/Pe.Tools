@@ -334,5 +334,6 @@ export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* 
       ),
     ),
   );
-  return { reader, recovering: reader.resumeHandoff(), requestId: () => requestId };
+  const recovering = yield* Effect.promise(() => reader.resumeHandoff());
+  return { reader, recovering, requestId: () => requestId };
 });

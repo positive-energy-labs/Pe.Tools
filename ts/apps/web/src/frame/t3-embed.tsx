@@ -1,15 +1,18 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
+import type { ShellRuns } from "@pe/host-contracts/agent";
 import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
-import { useEnvironmentAccess } from "#/host/environment-state";
+import { readShellCut, subscribeShellCut, useEnvironmentAccess } from "#/host/environment-state";
+import { currentRegister } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { browserAddress, openSeparateWindow, useAddressVisit } from "#/route/url";
 import { useFace } from "./desk";
 import { useShellLine } from "./line-scope";
+import { useShellNavigation } from "./navigation";
 
 /**
  * The conversation is T3's, served by the same server under `/_t3/` (ADR 0067, Contract 4). The
@@ -25,6 +28,8 @@ const T3_FULL = "/_t3/";
  */
 const fromEmbed = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pe:ready") }),
+  /** The conversation the embed now shows; null on a page with none (T3's home, settings). */
+  z.strictObject({ type: z.literal("pe:thread"), threadId: z.string().min(1).nullable() }),
   z.strictObject({
     type: z.literal("pe:navigate"),
     href: z.string(),
@@ -41,6 +46,11 @@ const fromEmbed = z.discriminatedUnion("type", [
 type ToEmbed =
   | { type: "pe:theme"; mode: "dark" | "light" }
   | { type: "pe:select-thread"; environmentId: string; threadId: string };
+
+type ShownOpen = ShellRuns["delivery"]["shown"][string];
+/** Pea's last open for `threadId` in the host's Runs reading (`delivery.shown`). */
+const lastOpen = (threadId: string | null): ShownOpen | undefined =>
+  threadId ? currentRegister(readShellCut())?.delivery.shown[threadId] : undefined;
 
 const T3_ENVIRONMENT_DESCRIPTOR = "/.well-known/t3/environment";
 
@@ -65,6 +75,13 @@ export function T3Embed() {
   const line = useShellLine();
   const face = useFace();
   const thread = useRouterState({ select: (state) => state.location.search.thread });
+  const navigation = useShellNavigation();
+  /** The conversation on screen, and the last of its opens this window has followed (or saw
+   *  already standing when it arrived): only an open made while it is on screen moves the window. */
+  const following = useRef<{ thread: string | null; open: ShownOpen | undefined }>({
+    thread: null,
+    open: undefined,
+  });
   // Ground owns the theme; a toggle here or in another tab re-renders with the new scheme.
   const scheme = useScheme();
 
@@ -99,6 +116,14 @@ export function T3Embed() {
       if (resolved) post({ type: "pe:select-thread", environmentId: resolved, threadId });
     });
   });
+  const follow = useEffectEvent(() => {
+    const { thread: on, open: before } = following.current;
+    const open = lastOpen(on);
+    if (!open || (open.n === before?.n && open.place === before.place)) return;
+    following.current.open = open;
+    void navigation?.showPlace(visit(), open.place, "pea");
+  });
+  useEffect(() => (remote ? subscribeShellCut(() => follow()) : undefined), [remote]);
   const receive = useEffectEvent((event: MessageEvent) => {
     if (event.origin !== browserAddress().origin) return;
     if (event.source !== frame.current?.contentWindow) return;
@@ -108,6 +133,8 @@ export function T3Embed() {
       ready.current = true;
       post({ type: "pe:theme", mode: scheme });
       if (thread) sendThread(thread);
+    } else if (message.type === "pe:thread") {
+      following.current = { thread: message.threadId, open: lastOpen(message.threadId) };
     } else if (message.type === "pe:navigate") {
       // T3's embed bridge intercepts `/pe/*` links inside chat (t3code-pe AppRoot.tsx); Pe's own
       // routes live at the root, and the router's admission still refuses anything unknown.

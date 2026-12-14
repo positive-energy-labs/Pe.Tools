@@ -133,7 +133,11 @@ if ($FixtureRoot) {
 $product = Join-Path $local 'Positive Energy\Pe.Tools'
 $state = Join-Path $product 'state'
 $manifest = Read-DiagnosticHomes $state $fixture
-$credentialInventory = @{ verified = $true }
+$credentialInventory = @{ verified = $null -ne $manifest }
+if (!$manifest) {
+  # A clean install has no provider inventory. Never infer additional collection roots.
+  $manifest = @{ firm = @{ status = 'absent' }; codex = @(); claude = @(); claudeConfigFiles = @() }
+}
 Import-DiagnosticSecrets $state $user $manifest $fixture
 $who = if ($credentialInventory.verified) {
   (Protect-ExportName ($env:USERNAME + '-' + $env:COMPUTERNAME)) -replace '[^A-Za-z0-9_.-]', '_'
@@ -271,6 +275,7 @@ foreach ($path in $engineConfigs | Sort-Object) {
   $index++
   Export-TextFile $path ("config\{0:D3}-{1}.summary.json" -f $index, [IO.Path]::GetFileName($path)) $MaxFullTextBytes -Config
 }
+if (!$credentialInventory.verified) { Note 'Limited export. Provider inventory was missing or stale, so raw logs were withheld.' }
 foreach ($message in @($inventoryNotes) + @($privacyRepairs)) { Note $message }
 Note ("collected in {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
 $summary = @(
@@ -289,7 +294,7 @@ if ((Test-Known "$name.zip") -or (Test-Known "$name.SUMMARY.md")) { throw 'A pub
 $zipBytes = (Get-Item -LiteralPath $zip).Length
 
 if (!$Destination) {
-  if ($manifest.firm.status -ceq 'present') { $Destination = Join-Path $manifest.firm.path 'Diagnostics' }
+  if ($credentialInventory.verified -and $manifest.firm.status -ceq 'present' -and (Test-Path -LiteralPath $manifest.firm.path -PathType Container)) { $Destination = Join-Path $manifest.firm.path 'Diagnostics' }
   else { $Destination = Join-Path $user 'Desktop' }
 }
 [IO.Directory]::CreateDirectory($Destination) | Out-Null

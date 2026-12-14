@@ -135,22 +135,24 @@ export function applyEmbeddedMigrations(
       skipped.push(migration.id);
       continue;
     }
-    raw.exec("BEGIN IMMEDIATE");
+    const nested = raw.isTransaction;
+    const commit = nested ? "RELEASE pe_migration" : "COMMIT";
+    raw.exec(nested ? "SAVEPOINT pe_migration" : "BEGIN IMMEDIATE");
     try {
       // A competing opener may have migrated while this connection waited for the lock.
       if (hasMigration.get(migration.id)) {
-        raw.exec("COMMIT");
+        raw.exec(commit);
         skipped.push(migration.id);
         continue;
       }
       raw.exec(migration.sql);
       recordStmt.run(migration.id, Date.now());
       if (index === migrations.length - 1) recordSchema.run(fingerprint);
-      raw.exec("COMMIT");
+      raw.exec(commit);
       applied.push(migration.id);
     } catch (error) {
       try {
-        raw.exec("ROLLBACK");
+        raw.exec(nested ? "ROLLBACK TO pe_migration; RELEASE pe_migration" : "ROLLBACK");
       } catch {
         // Preserve the primary migration failure.
       }

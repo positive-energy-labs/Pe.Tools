@@ -23,6 +23,7 @@ import {
 } from "./update-reader-contract.ts";
 import {
   unreadLeg,
+  rejectedUpdateLookup,
   updateAdmissionKind,
   validateReceipt,
   validateUpdatePlan,
@@ -30,7 +31,7 @@ import {
   type HistoryEntry,
   type StoredUpdate,
 } from "./update-record.ts";
-import { bounded, READ_MS, readReceipt } from "./update-sdk.ts";
+import { bounded, READ_MS, readReceipt, UnknownUpdateRequest } from "./update-sdk.ts";
 import {
   after,
   announceSettlements,
@@ -212,6 +213,11 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   function persist(record: Admission, attemptedAtUtc = record.receiptObservedAtUtc) {
     const prior = admission;
     save((fresh) => {
+      if (rejected && record.receipt) {
+        const lookup = rejectedUpdateLookup(options.file);
+        if (lookup?.requestId !== record.requestId || lookup.planId !== record.planId)
+          throw new UpdateApplyRefusal(RECHECK);
+      }
       const history = fresh?.previous ?? [];
       return {
         ...record,
@@ -223,6 +229,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
       };
     }, !prior);
     admission = record;
+    discardedAtUtc = record.discardedAtUtc;
     if (settledState(record)) automaticPending = false;
     const handingOff = phase === "preparing" && interpretUpdate(record).status === "handoff";
     const late = Date.parse(now()) >= Date.parse(record.deadlineAtUtc);
@@ -240,6 +247,67 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     };
     publish();
     if (handingOff) options.handoff?.(record.requestId, late ? LATE_HANDOFF_WARNING_MS : 0);
+  }
+
+  // Only SDK evidence can establish an operation after a discard. A successor can
+  // first observe it after completion, when the phase timings are already final.
+  async function sdkOperation(
+    lookup = rejectedUpdateLookup(options.file),
+  ): Promise<Admission | null> {
+    if (!lookup) return null;
+    const operation = await readReceipt(options.run, lookup).catch((error) => {
+      if (error instanceof UnknownUpdateRequest) return null;
+      throw error;
+    });
+    if (!operation) return null;
+    const { receipt, error } = operation;
+    const at = now();
+    return shortenWait(
+      {
+        requestId: receipt.requestId,
+        planId: receipt.planId,
+        admittedAtUtc: at,
+        deadlineAtUtc: after(at, PREPARATION_MS),
+        port: null,
+        revits: [],
+        reopenNames: [],
+        receipt,
+        receiptObservedAtUtc: at,
+        receiptError: error,
+        bannerShownAtUtc: receipt.state === "running" ? null : at,
+        candidate: null,
+        fromVersion: null,
+        source: "command",
+        sdkOnly: true,
+        launchFailure: null,
+        discardedAtUtc: at,
+      },
+      at,
+    );
+  }
+
+  async function recoverRejected() {
+    if (!rejected) return;
+    try {
+      const lookup = rejectedUpdateLookup(options.file);
+      const record = await sdkOperation(lookup);
+      load();
+      if (record && rejected) persist(record);
+      else if (rejected) {
+        save(() => {
+          const latest = rejectedUpdateLookup(options.file);
+          if (lookup?.requestId !== latest?.requestId || lookup?.planId !== latest?.planId)
+            throw new UpdateApplyRefusal(RECHECK);
+          return { discardedAtUtc: discardedAtUtc ?? now() };
+        }, true);
+        value = { ...value, receiptLeg: unreadLeg() };
+      }
+    } catch (error) {
+      value = {
+        ...value,
+        receiptLeg: { ...unreadLeg(), attemptedAtUtc: now(), error: String(error) },
+      };
+    }
   }
 
   async function recover(record: Admission | null = admission) {
@@ -313,7 +381,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
               }
             })()
           : Promise.resolve(),
-        recover(),
+        rejected ? recoverRejected() : recover(),
         ...previous.map(({ record }) => recover(record)),
       ]);
       // An explicit Recheck reaches every observer even while the Machine census is busy.
@@ -343,6 +411,10 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     const result = (async () => {
       if (refreshing) await refreshing;
       load();
+      if (rejected) {
+        await recoverRejected();
+        if (rejected && value.receiptLeg.error) throw new UpdateApplyRefusal(UNREADABLE);
+      }
       if (unavailable) throw new UpdateApplyRefusal(UNREADABLE);
       if (admission?.planId === planId) {
         const requestId = admission.requestId;
@@ -565,14 +637,21 @@ export function createUpdateReader(options: UpdateReaderOptions) {
       phase = "host-stopping";
       publish();
     },
-    resumeHandoff() {
+    async resumeHandoff() {
       if (!options.installed) return null;
       // Binding precedes custody. Only the eventual owner may rewrite the record.
       const read = saved.read();
-      return read.kind === "ok" &&
-        "requestId" in read.value &&
-        interpretUpdate(read.value).status === "handoff"
-        ? { port: read.value.port, requestId: read.value.requestId }
+      const record =
+        read.kind === "ok" && "requestId" in read.value
+          ? read.value
+          : read.kind === "unavailable" && read.error instanceof StateRejected
+            ? await sdkOperation().catch(() => null)
+            : null;
+      const inFlight =
+        record?.receipt?.state === "running" &&
+        record.receipt.legs.some((leg) => leg.name === "handoff");
+      return record && (inFlight || interpretUpdate(record).status === "handoff")
+        ? { port: record.port, requestId: record.requestId }
         : null;
     },
     automaticPending() {

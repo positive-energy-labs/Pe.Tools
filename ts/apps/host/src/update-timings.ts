@@ -4,6 +4,10 @@ import { z } from "zod";
 import { updateTimingReportSchema, updateTimingSchema } from "@pe/host-contracts/agent";
 import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 
+import type { ReceiptFact } from "./host-facts.ts";
+import type { Receipt } from "./update-record.ts";
+import { observedRevitStart } from "./update-startup.ts";
+
 const timestamp = z.string().regex(/^\d{1,20}$/);
 const record = updateTimingReportSchema.extend({
   successor: z
@@ -112,5 +116,111 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
       window,
       ...(addins.length ? addins : [row("revit-add-in-ready", "skipped")]),
     ],
+  };
+}
+
+type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
+/** Measured update phases the field cares about, by the SDK's phase name. */
+const updatePhaseCounters = {
+  download: "downloadMs",
+  "handoff-wait": "handoffWaitMs",
+  "windows-installer": "installMs",
+  "package-verification": "packageVerificationMs",
+  "file-removal": "fileRemovalMs",
+  "file-copy": "fileCopyMs",
+  "host-start": "hostStartMs",
+  "tray-window-ready": "trayReadyMs",
+  "package-digest": "packageDigestMs",
+  "first-run-unpack": "firstRunUnpackMs",
+  "revit-sdk-bridge-ready": "revitBridgeWaitMs",
+  "document-reopen": "documentReopenMs",
+  "revit-add-in-ready": "lastRevitAddinReadyMs",
+} as const satisfies Record<string, keyof UsageCounters>;
+
+const installerCounters = {
+  InstallValidate: "installValidateMs",
+  ProcessComponents: "processComponentsMs",
+} as const satisfies Record<string, keyof UsageCounters>;
+
+export type UpdateTimingsReader = (receipt: Receipt) => ReturnType<typeof readUpdateTimings>;
+
+/** Journal windows include staging and concurrent recovery. Never sum them with subphases. */
+function journalWindows(legs: Receipt["legs"]) {
+  const download = legs.find((leg) => leg.name === "download" && leg.status === "ok");
+  const handoff = legs.find((leg) => leg.name === "handoff");
+  const start = legs.find((leg) => leg.name === "install" && leg.status === "started");
+  const result = legs.find(
+    (leg) => leg.name === "install" && (leg.status === "ok" || leg.status === "failed"),
+  );
+  const done = legs.find((leg) => leg.name === "done");
+  const between = (from?: string, to?: string) => {
+    if (!from || !to) return undefined;
+    const ms = Date.parse(to) - Date.parse(from);
+    return ms >= 0 ? ms : undefined;
+  };
+  return {
+    downloadToHandoffMs: between(download?.observedAtUtc, handoff?.observedAtUtc),
+    handoffToInstallMs: between(handoff?.observedAtUtc, start?.observedAtUtc),
+    installWallMs: between(start?.observedAtUtc, result?.observedAtUtc),
+    installResultToDoneMs: between(result?.observedAtUtc, done?.observedAtUtc),
+    // The SDK can relaunch Revit itself after the install result. Never infer who opened it.
+    ...(handoff && result && observedRevitStart(handoff.observedAtUtc, result.observedAtUtc)
+      ? { revitStartBeforeInstallResult: true as const }
+      : {}),
+  };
+}
+
+export async function updateDurations(
+  fact: { receipt: Receipt | null; elapsedMs: number | null },
+  readTimings?: UpdateTimingsReader,
+): Promise<UsageCounters> {
+  const counters: Record<string, number> = {};
+  const receipt = fact.receipt;
+  let saved = null;
+  try {
+    if (receipt && readTimings) saved = await readTimings(receipt);
+  } catch {
+    // An unavailable witness must never suppress the outcome or the journal's own timings.
+  }
+  const published = receipt?.timings;
+  for (const [phase, key] of Object.entries(updatePhaseCounters)) {
+    // A sidecar and its receipt repeat the same measurements. Use one source per phase.
+    const rows = saved?.timings.some((row) => row.phase === phase && row.status === "measured")
+      ? saved.timings
+      : published?.phases;
+    const durations = (rows ?? []).flatMap((row) =>
+      row.phase === phase &&
+      row.status === "measured" &&
+      row.durationMs !== null &&
+      Number.isSafeInteger(row.durationMs) &&
+      row.durationMs >= 0
+        ? [row.durationMs]
+        : [],
+    );
+    if (!durations.length) continue;
+    if (
+      phase === "revit-add-in-ready" &&
+      durations.length !== rows?.filter((row) => row.phase === phase).length
+    )
+      continue;
+    // Sequential restore calls measure individual waits. Add-in observations share a host epoch.
+    const total =
+      phase === "revit-add-in-ready"
+        ? durations.reduce((a, b) => Math.max(a, b))
+        : phase === "revit-sdk-bridge-ready" || phase === "document-reopen"
+          ? durations.reduce((a, b) => a + b)
+          : durations[0];
+    if (Number.isSafeInteger(total)) counters[key] = total;
+  }
+  const actions = saved?.installerActions ?? published?.installerActions ?? [];
+  for (const [name, key] of Object.entries(installerCounters)) {
+    const action = actions.find((entry) => entry.name === name);
+    if (action && Number.isSafeInteger(action.durationMs) && action.durationMs >= 0)
+      counters[key] = action.durationMs;
+  }
+  return {
+    ...counters,
+    ...journalWindows(receipt?.legs ?? []),
+    ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
   };
 }

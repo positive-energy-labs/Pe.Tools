@@ -253,7 +253,8 @@ export interface ShellNavigationValue {
   /** A window-key move (the desk, the face, a recorded point): never a save, never a Back step. */
   readonly write: (visit: Visit, query: URLSearchParams) => void;
   readonly duplicate: (visit: Visit) => Promise<Landing>;
-  readonly showPlace: (visit: Visit, id: string) => Promise<void>;
+  /** Show Place `id` once its row arrives; `"pea"` counts it as Pea's open (reveals the pane). */
+  readonly showPlace: (visit: Visit, id: string, source?: "pea") => Promise<void>;
   readonly work: (
     visit: Visit,
     thread: string,
@@ -586,7 +587,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   // A Place Pea opened may reach this window before its row does: show it when the row arrives.
   const wanted = useRef<{ id: string; visit: Visit } | null>(null);
   const showPlace = useCallback<ShellNavigationValue["showPlace"]>(
-    async (visit, id) => {
+    async (visit, id, source) => {
+      if (source === "pea") setPeaOpens((n) => n + 1);
       const match = rows.current.find((tab) => tab.id === id);
       wanted.current = match ? null : { id, visit };
       if (match) await select(visit, match);

@@ -81,11 +81,6 @@ const refuse = (
   kind: "refused",
   reason,
 });
-type ShownPlace = (
-  route: string,
-  show: { thread: string; facing?: "tutorial" | "settings" },
-  id: string,
-) => void;
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;
@@ -117,7 +112,7 @@ export function createShellState({
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
     Work: { kind: "failure", error: "Work census has not published" },
-    Runs: ok({ rows: [], seen: shared.seen, delivery: { tray: false, looking: [] } }),
+    Runs: ok({ rows: [], seen: shared.seen, delivery: { tray: false, looking: [], shown: {} } }),
   };
   let cut = cutOf((domain) => makeFrame(domain, start, outcomes[domain], hostStart));
   const subscribers = new Set<Subscriber>();
@@ -254,7 +249,11 @@ export function createShellState({
     });
   };
 
-  function act(request: ShellAct, showPlace?: ShownPlace) {
+  /** Pea's last open per conversation (`ShellRuns.delivery.shown`); `n` orders them. */
+  let shown: ShellRuns["delivery"]["shown"] = {};
+  let shownN = 0;
+
+  function act(request: ShellAct) {
     const unavailable = refresh();
     if (unavailable) throw unavailable;
     if (request.kind === "open-place") {
@@ -291,8 +290,14 @@ export function createShellState({
           result.kind === "place-saved" &&
           "show" in request.destination &&
           request.destination.show
-        )
-          showPlace?.(request.destination.route, request.destination.show, result.place.id);
+        ) {
+          shown = {
+            ...shown,
+            [request.destination.show.thread]: { place: result.place.id, n: ++shownN },
+          };
+          const runs = value(cut.Runs.outcome);
+          commit({ Runs: ok({ ...runs, delivery: { ...runs.delivery, shown } }) });
+        }
       }
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
     }
@@ -419,12 +424,12 @@ export function createShellState({
     project(
       projection: Pick<Update, "Work" | "Machine"> & {
         rows: ShellRuns["rows"];
-        delivery: ShellRuns["delivery"];
+        delivery: Omit<ShellRuns["delivery"], "shown">;
       },
     ) {
       refresh();
       const { Machine, Work, rows, delivery } = projection;
-      const Runs = ok({ rows, seen: shared.seen, delivery });
+      const Runs = ok({ rows, seen: shared.seen, delivery: { ...delivery, shown } });
       commit({ Machine, Work, Runs });
     },
     async ingest(
@@ -540,15 +545,17 @@ export function createShellState({
       }
     },
     act,
+    /** The Place Pea last opened for `thread`, if any since this host start. */
+    shownFor: (thread: string): string | undefined => shown[thread]?.place,
     /**
      * The door's act. One that arrives while a Save As store move applies is held until the move
      * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
      * window never retries, and an edit is never dropped by a Save As.
      */
-    async answer(request: ShellAct, showPlace?: ShownPlace): Promise<ShellActResult> {
+    async answer(request: ShellAct): Promise<ShellActResult> {
       for (;;) {
         const ends = lineageEnds;
-        const result = act(request, showPlace);
+        const result = act(request);
         if (result.kind !== "held") return result;
         await ends;
       }

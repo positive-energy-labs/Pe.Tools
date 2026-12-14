@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -25,7 +24,6 @@ import {
   applyEmbeddedMigrations,
   decodeSafeInteger,
   openPeDb,
-  peDbFencePath,
   resetPeDbDiscardFenceOffline,
   peDbSchema,
   type FenceFs,
@@ -327,47 +325,57 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
     ).toThrow(/CHECK constraint failed: home_write_undo_of/);
   });
 
-  test("P-092: stale pe.db with incompatible migrations or schema fingerprint fails fast with reset instructions", () => {
-    // 1. Old multi-migration pe.db (extra migration IDs recorded).
-    const staleIdsPath = tempDb();
-    const first = open(staleIdsPath);
-    first.raw
-      .prepare(
-        "INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0002_native_evidence_and_prune', 2000)",
-      )
-      .run();
+  test.each([
+    "INSERT INTO _pe_migrations VALUES ('retired', 2000)",
+    "UPDATE _pe_schema SET fingerprint = 'stale'",
+  ])("discard is exclusive, durable and fences pre-reset commands (%s)", (sql) => {
+    const path = tempDb();
+    const first = open(path);
+    first.raw.exec("CREATE TABLE obsolete (id INTEGER);" + sql);
+    expect(() => openPeDb(path)).toThrow(/locked|busy/i);
+    first.raw.prepare("SELECT * FROM obsolete").all();
     first.close();
-
-    let thrownIds: unknown;
-    try {
-      openPeDb(staleIdsPath);
-    } catch (error) {
-      thrownIds = error;
-    }
-    expect(thrownIds).toBeInstanceOf(PeSqliteError);
-    expect((thrownIds as PeSqliteError).code).toBe("SQLITE_SCHEMA_MISMATCH");
-    expect((thrownIds as PeSqliteError).message).toContain(staleIdsPath);
-    expect((thrownIds as PeSqliteError).message).toContain(peDbFencePath(staleIdsPath));
-
-    // 2. Modified schema fingerprint (e.g. old 0001_pe_db DDL with different SQL).
-    const staleHashPath = tempDb();
-    const second = open(staleHashPath);
-    second.raw.prepare("UPDATE _pe_schema SET fingerprint = 'stale-hash' WHERE id = 1").run();
-    second.close();
-
-    let thrownHash: unknown;
-    try {
-      openPeDb(staleHashPath);
-    } catch (error) {
-      thrownHash = error;
-    }
-    expect(thrownHash).toBeInstanceOf(PeSqliteError);
-    expect((thrownHash as PeSqliteError).code).toBe("SQLITE_SCHEMA_MISMATCH");
-    expect((thrownHash as PeSqliteError).message).toContain(staleHashPath);
+    const before = Date.now();
+    const fresh = open(path);
+    expect(fresh.epoch).not.toBe(first.epoch);
+    expect(fresh.admission()).toEqual({ open: true });
+    expect(() => fresh.raw.prepare("SELECT * FROM obsolete")).toThrow();
+    const cutoff = fresh.discardedAt();
+    expect(Date.parse(cutoff ?? "")).toBeGreaterThanOrEqual(before);
+    fresh.close();
+    const reopened = open(path);
+    expect(reopened.epoch).toBe(fresh.epoch);
+    expect(reopened.discardedAt()).toBe(cutoff);
+    expect(reopened.admission()).toEqual({ open: true });
   });
 });
 
 describe("pe.db discard-epoch fence", () => {
+  test("a committed discard retries only its own interrupted fence replacement", () => {
+    const path = tempDb();
+    const first = open(path);
+    const epoch = first.epoch;
+    first.raw.exec("UPDATE _pe_schema SET fingerprint = 'retired'");
+    first.close();
+    const fresh = open(path);
+    const cutoff = fresh.discardedAt();
+    // Restore the exact durable state between SQLite commit and fence publication.
+    fresh.raw
+      .prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'fence_pending', ?)")
+      .run("replace:" + epoch);
+    fresh.close();
+    writeFileSync(fresh.fencePath, JSON.stringify({ version: 1, epoch: "unrelated" }));
+    const blocked = open(path);
+    expect(blocked.admission()).toMatchObject({ open: false });
+    blocked.close();
+    writeFileSync(fresh.fencePath, JSON.stringify({ version: 1, epoch }));
+    const recovered = open(path);
+    expect(recovered.admission()).toEqual({ open: true });
+    expect(recovered.discardedAt()).toBe(cutoff);
+    recovered.close();
+    expect(open(path).admission()).toEqual({ open: true });
+  });
+
   test("a discarded pe.db keeps command admission closed until an operator resets the fence", () => {
     const path = tempDb();
     const first = open(path);

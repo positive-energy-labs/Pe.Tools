@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
+import { receiptBodySchema } from "@pe/host-contracts/agent";
+import type { Receipt } from "../src/update-record.ts";
 import { BlobStore, RevitFleet, RevitTransport, type RevitRoster } from "@pe/host-core";
 import { revitFleetLayer } from "@pe/host-core/fleet";
 import { Effect, Layer, Queue, Stream } from "effect";
@@ -15,7 +16,7 @@ import { makeDesktopBlobStore } from "../src/local/blob-store.ts";
 import { openShellState } from "../src/places.ts";
 import { bindShellInventory } from "../src/session-inventory.ts";
 import { recordRevitConnection } from "../src/update-startup.ts";
-import { readUpdateTimings } from "../src/update-timings.ts";
+import { readUpdateTimings, updateDurations } from "../src/update-timings.ts";
 import { settle } from "./effect-test.ts";
 
 test("installed Revit connections persist the first observation of each session", async () => {
@@ -79,7 +80,7 @@ test("installed update timings measure a roster session when its SDK ID arrives"
     buildStamp: null,
     selector: { lane: "installed", serviceName, sourceRoot: null, installedRoot: rootPath },
   };
-  const receipt: UpdateReceipt = {
+  const receipt: Receipt = {
     requestId,
     planId: requestId,
     receiptPath: join(rootPath, `${requestId}.${process.ppid}-1.started.json`),
@@ -111,6 +112,26 @@ test("installed update timings measure a roster session when its SDK ID arrives"
     }),
   );
   const serviceFile = serviceFilePath(rootPath, serviceName);
+  const at = (offset: number) => new Date(session.process.startUtcUnixMs + offset).toISOString();
+  const window = (handoff: number, result: number) => {
+    const step = { argument: null, detail: null, exitCode: null, status: "ok" } as const;
+    return updateDurations(
+      {
+        elapsedMs: 5000,
+        receipt: {
+          ...receipt,
+          legs: [
+            { ...step, name: "download", observedAtUtc: at(-2000) },
+            { ...step, name: "handoff", observedAtUtc: at(handoff) },
+            { ...step, name: "install", status: "started", observedAtUtc: at(0) },
+            { ...step, name: "install", observedAtUtc: at(result) },
+            { ...step, name: "done", observedAtUtc: at(3000) },
+          ],
+        },
+      },
+      (r) => readUpdateTimings(r, serviceFile),
+    );
+  };
   const addInTiming = async () =>
     (await readUpdateTimings(receipt, serviceFile))?.timings.find(
       ({ phase }) => phase === "revit-add-in-ready",
@@ -145,6 +166,22 @@ test("installed update timings measure a roster session when its SDK ID arrives"
               type: "roster",
               roster: { sessions: [session] },
             });
+          // A process start is observable before SDK identity arrives. Boundary ties are ambiguous.
+          expect(await window(-1000, 1000)).toMatchObject({
+            downloadToHandoffMs: 1000,
+            handoffToInstallMs: 1000,
+            installWallMs: 1000,
+            installResultToDoneMs: 2000,
+            revitStartBeforeInstallResult: true,
+          });
+          for (const [start, end] of [
+            [0, 1],
+            [-1, 0],
+            [-2, -1],
+            [1, 2],
+            [1, -1],
+          ])
+            expect(await window(start, end)).not.toHaveProperty("revitStartBeforeInstallResult");
           expect(await addInTiming()).toMatchObject({ detail: sdkSessionId, status: "unobserved" });
         });
         yield* Queue.offer(rosters, { sessions: [{ ...session, sdkSessionId }], complete: true });
@@ -154,6 +191,12 @@ test("installed update timings measure a roster session when its SDK ID arrives"
             status: "measured",
             observedAtUtc: expect.any(String),
           });
+          const counters = await window(-1000, 1000);
+          expect(counters.lastRevitAddinReadyMs).toBeGreaterThanOrEqual(0);
+          expect(
+            receiptBodySchema.parse({ kind: "usage", event: "update_outcome", counters }),
+          ).toMatchObject({ counters });
+          expect(JSON.stringify(counters)).not.toContain(sdkSessionId);
         });
       }).pipe(
         Effect.scoped,

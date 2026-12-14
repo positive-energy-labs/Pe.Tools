@@ -36,7 +36,7 @@ export type UpdateFact =
       /** The terminal SDK receipt: the source of phase timings, read for them on demand. */
       readonly receipt: Receipt | null;
       readonly detail: string | null;
-      readonly automatic: boolean;
+      readonly automatic: boolean | null;
       /** The first leg that did not finish ok, and its exit code: the remote-safe failure reason. */
       readonly failedLeg: string | null;
       readonly exitCode: number | null;

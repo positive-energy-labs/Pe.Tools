@@ -112,6 +112,23 @@ function receiptRow(
       : [];
   const group = RECEIPT_GROUP[receipt.state] ?? (kept.length ? "unread" : undefined);
   if (!group) return null;
+  if (receipt.state === "running")
+    return {
+      key: `action:${receipt.id}`,
+      group,
+      revision,
+      verb: receipt.state,
+      what: receipt.key === "instances.open" ? "Opening model" : receipt.key,
+      where: who,
+      says:
+        receipt.key === "instances.open"
+          ? last?.key === "instances.open.start"
+            ? "Starting Revit…"
+            : "Waiting for the model to open in Revit…"
+          : null,
+      at: receipt.startedAt,
+      url: null,
+    };
   const failure =
     "error" in receipt
       ? summarizeFailure(receipt.error)

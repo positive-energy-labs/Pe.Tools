@@ -342,10 +342,13 @@ function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): Up
     state,
     version: record.candidate,
     fromVersion: record.fromVersion,
-    elapsedMs: elapsedBetween(record.admittedAtUtc, finishedAt(record)),
+    elapsedMs:
+      record.sdkOnly || record.receipt?.state === "abandoned"
+        ? null
+        : elapsedBetween(record.admittedAtUtc, finishedAt(record)),
     receipt: record.receipt,
     detail: record.receipt?.legs.at(-1)?.detail ?? null,
-    automatic: record.source === "automatic",
+    automatic: record.sdkOnly ? null : record.source === "automatic",
     failedLeg: failed?.name ?? null,
     exitCode: failed?.exitCode ?? null,
   };

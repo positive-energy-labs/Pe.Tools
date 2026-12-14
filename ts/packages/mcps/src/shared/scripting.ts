@@ -137,7 +137,14 @@ const sendDoFetch = (
     { body },
     {
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
-      ...(headers && Object.keys(headers).length ? { headers } : {}),
+      // Cold Revit opens take minutes. Give the journal the caller's wait budget,
+      // reserving time for the receipt to arrive before the HTTP client aborts.
+      headers: {
+        ...headers,
+        ...((body.key === "op:instances.open" || body.key === "op:instances.start") && {
+          Prefer: `wait=${Math.max(1, Math.floor(timeoutMs / 1000) - 3)}`,
+        }),
+      },
     },
   );
 
