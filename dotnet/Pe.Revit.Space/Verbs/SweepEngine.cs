@@ -104,69 +104,56 @@ public static partial class Verbs {
 
             var witnesses = new Dictionary<(int Source, long ElementId), WitnessAccumulator>();
 
-            // Pass 1: find all distinct elements within clearanceFt (or in exact face contact d <= ContactTolFt).
+            // Pass 1: BVH-accelerated search for all distinct elements within clearanceFt (or exact contact d <= ContactTolFt).
             foreach (var s in sources) {
                 var prims = s.Prims;
                 var tris = s.Tris;
-                var starts = s.Starts;
+                var bvh = s.Bvh;
                 candidates += prims.Length;
 
+                // Pre-filter PrimRows once per source so leaf triangles check a flat bool[] instead of Filter.Wants per tri.
+                var primAllowed = new bool[prims.Length];
                 for (var pi = 0; pi < prims.Length; pi++) {
+                    if (filter.Wants(prims[pi], s.DocumentKey, s.Placement)) primAllowed[pi] = true;
+                    else skipped++;
+                }
+
+                bvh.VisitOverlapping(in reachBox, ti => {
+                    ref readonly var t = ref tris[ti];
+                    var pi = t.Prim;
+                    if ((uint)pi >= (uint)prims.Length || !primAllowed[pi]) return;
                     var row = prims[pi];
-                    if (!filter.Wants(row, s.DocumentKey, s.Placement)) {
-                        skipped++;
-                        continue;
-                    }
+                    var key = (s.Source, row.ElementId);
+                    var hasExisting = witnesses.TryGetValue(key, out var existing);
+                    var queryCap = hasExisting ? existing!.DistanceFt : Math.Max(clearanceFt, 1e-6);
+                    if (hasExisting && existing!.DistanceFt <= ContactTolFt) return;
 
-                    if (!row.Box.Overlaps(reachBox)) {
-                        skipped++;
-                        continue;
-                    }
-
-                    var elemBest = clearanceFt;
-                    (double X, double Y, double Z) elemAt = (frame.Cx, frame.Cy, frame.Cz);
-                    var elemHit = false;
-                    var tStart = starts[pi];
-                    var tEnd = starts[pi + 1];
-                    for (var k = tStart; k < tEnd; k++) {
-                        examined++;
-                        // When clearanceFt == 0 and no hit yet, pass a small positive cap so exact face contact
-                        // (d == 0) is reported with its contact point rather than pruned by BoxTriangle's `d >= cap`.
-                        var queryCap = elemHit ? elemBest : Math.Max(clearanceFt, 1e-6);
-                        var d = Geom.BoxTriangle(in frame, in tris[k], queryCap, out var cp);
-                        var isContact = d <= ContactTolFt;
-                        if (!isContact && d >= clearanceFt) continue;
-                        if (elemHit && d >= elemBest) continue;
-                        elemBest = d;
-                        elemAt = cp;
-                        elemHit = true;
-                    }
-
-                    if (!elemHit) continue;
+                    examined++;
+                    var d = Geom.BoxTriangle(in frame, in t, queryCap, out var cp);
+                    var isContact = d <= ContactTolFt;
+                    if (!isContact && d >= clearanceFt) return;
+                    if (hasExisting && d >= existing!.DistanceFt) return;
 
                     _ = cats.Add(row.Category);
-                    var key = (s.Source, row.ElementId);
-                    var rel = elemBest <= ContactTolFt ? "HIT" : "NEAR";
-                    if (!witnesses.TryGetValue(key, out var existing)) {
+                    var rel = isContact ? "HIT" : "NEAR";
+                    if (!hasExisting) {
                         witnesses[key] = new WitnessAccumulator {
                             Handle = s.HandleFor(row),
                             Relation = rel,
-                            DistanceFt = elemBest,
-                            ClosestPoint = elemAt,
+                            DistanceFt = d,
+                            ClosestPoint = cp,
                             MinZ = row.Box.MinZ,
                             MaxZ = row.Box.MaxZ,
                         };
                     } else {
-                        existing.MinZ = Math.Min(existing.MinZ, row.Box.MinZ);
+                        existing!.MinZ = Math.Min(existing.MinZ, row.Box.MinZ);
                         existing.MaxZ = Math.Max(existing.MaxZ, row.Box.MaxZ);
-                        if (elemBest < existing.DistanceFt) {
-                            existing.DistanceFt = elemBest;
-                            existing.ClosestPoint = elemAt;
-                            existing.Relation = rel;
-                            existing.Handle = s.HandleFor(row);
-                        }
+                        existing.DistanceFt = d;
+                        existing.ClosestPoint = cp;
+                        existing.Relation = rel;
+                        existing.Handle = s.HandleFor(row);
                     }
-                }
+                });
             }
 
             // Pass 2: strict oriented 2-manifold shell decomposition + Van Oosterom-Strackee winding test

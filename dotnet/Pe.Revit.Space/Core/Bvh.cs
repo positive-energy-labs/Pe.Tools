@@ -255,6 +255,51 @@ internal sealed class Bvh {
         return best;
     }
 
+    /// <summary>Visit every triangle index whose BVH leaf overlaps <paramref name="box" /> (stack-allocated, zero heap).</summary>
+    internal void VisitOverlapping(in Aabb box, Action<int> visit) {
+        if (this._used == 0) return;
+        Span<int> stack = stackalloc int[64];
+        var pending = 0;
+        stack[pending++] = 0;
+        while (pending > 0) {
+            var i = stack[--pending];
+            ref var node = ref this._nodes[i];
+            if (node.MaxX < box.MinX || node.MinX > box.MaxX
+                || node.MaxY < box.MinY || node.MinY > box.MaxY
+                || node.MaxZ < box.MinZ || node.MinZ > box.MaxZ) continue;
+            if (node.Count > 0) {
+                var end = node.Start + node.Count;
+                for (var k = node.Start; k < end; k++) visit(this._order[k]);
+                continue;
+            }
+            stack[pending++] = i + 1;
+            stack[pending++] = -node.Count;
+        }
+    }
+
+    /// <summary>Visit every triangle index whose BVH leaf overlaps the vertical column (px, py, z &lt;= maxZ).</summary>
+    internal void VisitVerticalLine(double px, double py, double maxZ, Action<int> visit) {
+        if (this._used == 0) return;
+        const double Tol = 1e-6;
+        Span<int> stack = stackalloc int[64];
+        var pending = 0;
+        stack[pending++] = 0;
+        while (pending > 0) {
+            var i = stack[--pending];
+            ref var node = ref this._nodes[i];
+            if (node.MaxX < px - Tol || node.MinX > px + Tol
+                || node.MaxY < py - Tol || node.MinY > py + Tol
+                || node.MinZ > maxZ + Tol) continue;
+            if (node.Count > 0) {
+                var end = node.Start + node.Count;
+                for (var k = node.Start; k < end; k++) visit(this._order[k]);
+                continue;
+            }
+            stack[pending++] = i + 1;
+            stack[pending++] = -node.Count;
+        }
+    }
+
     /// <summary>
     ///     The first triangle a ray meets, exactly. Moller-Trumbore per candidate through the same
     ///     routine SegmentTriangle's pierce case uses, so nothing new is trusted here.

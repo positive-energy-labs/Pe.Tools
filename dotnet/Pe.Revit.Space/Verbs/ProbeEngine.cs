@@ -229,31 +229,25 @@ public static partial class Verbs {
                 foreach (var s in sources) {
                     var prims = s.Prims;
                     var tris = s.Tris;
-                    var starts = s.Starts;
-                    for (var pi = 0; pi < prims.Length; pi++) {
+                    s.Bvh.VisitVerticalLine(px, py, maxZ, ti => {
+                        ref readonly var tri = ref tris[ti];
+                        var pi = tri.Prim;
+                        if ((uint)pi >= (uint)prims.Length) return;
                         var row = prims[pi];
-                        if (px < row.Box.MinX - 1e-6 || px > row.Box.MaxX + 1e-6
-                            || py < row.Box.MinY - 1e-6 || py > row.Box.MaxY + 1e-6
-                            || row.Box.MinZ > maxZ) continue;
                         var isStruct = IsStructureCategory(row.Category);
                         var isMep = !isStruct && IsMepCategory(row.Category);
-                        if (!isStruct && !isMep) continue;
-                        if (!filter.Wants(row, s.DocumentKey, s.Placement)) continue;
-
-                        var tStart = starts[pi];
-                        var tEnd = starts[pi + 1];
+                        if (!isStruct && !isMep) return;
+                        if (!filter.Wants(row, s.DocumentKey, s.Placement)) return;
+                        if (!VerticalLineHitsTriZ(px, py, in tri, out var hitZ)) return;
+                        if (hitZ > maxZ) return;
                         var elemKey = (s.Source, row.ElementId);
                         var dict = isStruct ? structHits : mepHits;
-                        for (var k = tStart; k < tEnd; k++) {
-                            if (!VerticalLineHitsTriZ(px, py, in tris[k], out var hitZ)) continue;
-                            if (hitZ > maxZ) continue;
-                            if (!dict.TryGetValue(elemKey, out var list)) {
-                                list = new List<double>(4);
-                                dict[elemKey] = list;
-                            }
-                            list.Add(hitZ);
+                        if (!dict.TryGetValue(elemKey, out var list)) {
+                            list = new List<double>(4);
+                            dict[elemKey] = list;
                         }
-                    }
+                        list.Add(hitZ);
+                    });
                 }
 
                 static double? LowestAboveOrStraddling(

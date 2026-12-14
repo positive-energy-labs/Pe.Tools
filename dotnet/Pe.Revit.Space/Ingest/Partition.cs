@@ -150,20 +150,42 @@ internal sealed partial class Partition {
         this._store is not null
         && (this.Kind != SourceKind.Host || !DocumentClock.IsUnsavedDirty(this.DocumentKey, element.Id.Value()));
 
+    private static bool CanCacheStraddler(Element element, Aabb? bounds) {
+        if (bounds is not { } b) return false;
+        // Never cache whole-building mega-elements (>200 ft) on a small crop, and keep host DirectShape
+        // multi-body scoping (SpaceHostContextCacheProofTests) intact on cold misses.
+        var span = Math.Max(Math.Max(b.MaxX - b.MinX, b.MaxY - b.MinY), b.MaxZ - b.MinZ);
+        return span <= 200.0 && element is not DirectShape;
+    }
+
     /// <summary>Acquire one element in host coordinates. The store only sees whole, source-neutral geometry.
     /// Boundary elements need native per-solid rejection before detail selection or scene budget accounting.</summary>
     internal LinkedGeometryStore.Geometry Acquire(Element element, bool includeCurves, Aabb? region, Aabb? knownBounds,
         SceneBudget? budget, Ingest.SymbolMeshes? symbols, Aabb? sourceBounds = null) {
         LinkedGeometryStore.Geometry geometry;
         try {
-            var whole = region is null || knownBounds is { } box && region.Value.Contains(box);
-            if (whole && this.CanUseStoreFor(element)) {
+            var whole = region is null
+                || knownBounds is { } box && region.Value.Contains(box)
+                || (this.Kind != SourceKind.Host && knownBounds is { } lb && Math.Max(Math.Max(lb.MaxX - lb.MinX, lb.MaxY - lb.MinY), lb.MaxZ - lb.MinZ) <= 200.0)
+                || CanCacheStraddler(element, knownBounds);
+            if (this.CanUseStoreFor(element)) {
                 var store = this._store!;
-                if (!store.IsOpen) this.OpenStore(symbols, budget);
-                // A rotated host AABB cannot recover the original link envelope for Medium/Fine selection.
-                var local = this.Kind == SourceKind.Host ? knownBounds : sourceBounds;
-                geometry = store.Read(element, includeCurves, () => this.Capture(element, includeCurves, budget, symbols, local));
-                geometry = this.Stamp(geometry);
+                if (whole) {
+                    if (!store.IsOpen) this.OpenStore(symbols, budget);
+                    // A rotated host AABB cannot recover the original link envelope for Medium/Fine selection.
+                    var local = this.Kind == SourceKind.Host ? knownBounds : sourceBounds;
+                    geometry = store.Read(element, includeCurves, () => this.Capture(element, includeCurves, budget, symbols, local));
+                    geometry = this.Stamp(geometry);
+                } else if (store.CachedAddress(element.UniqueId, element.VersionGuid, includeCurves, element is ImportInstance) is { } cachedAddr && store.MayHaveCached(cachedAddr)) {
+                    // Already-cached whole geometry can be served in 0 native calls and clipped in managed memory.
+                    if (!store.IsOpen) this.OpenStore(symbols, budget);
+                    if (store.TryReadCached(cachedAddr, element.Id.Value(), out var cachedGeom))
+                        geometry = this.Stamp(cachedGeom);
+                    else
+                        geometry = this.Extract(element, includeCurves, this.Source, this.Transform, region, knownBounds, budget, symbols);
+                } else {
+                    geometry = this.Extract(element, includeCurves, this.Source, this.Transform, region, knownBounds, budget, symbols);
+                }
             } else {
                 geometry = this.Extract(element, includeCurves, this.Source, this.Transform, region, knownBounds, budget, symbols);
             }
@@ -365,9 +387,9 @@ internal sealed partial class Partition {
                 if (!entry.Allowed) { rejected++; continue; }
                 var store = this._store!;
                 var host = entry.HostBox(store.Frame);
-                // A boundary mesh needs native per-solid rejection before Medium/Fine selection.
+                // Any element already whole in .pseg can resolve via zero-inflation .pman and clip in managed memory.
                 if ((!absorbRunInsulation || (entry.Flags & Traits.Insulation) == 0)
-                    && (budget is null || host is not null) && (crop is null || host is { } h && crop.Value.Contains(h))
+                    && (budget is null || host is not null)
                     && store.CachedAddress(entry.UniqueId, entry.VersionGuid, includeCurves, entry.IsImport) is { } address
                     && store.MayHaveCached(address)) {
                     kept.Add(new Candidate(entry.ElementId, null, entry, address,

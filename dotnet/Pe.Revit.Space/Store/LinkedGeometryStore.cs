@@ -220,12 +220,15 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         if (this.Lifetime is { } lifetime) Witnessed[(lifetime, segment.Path)] = Verdict.Verified;
     }
 
+    private static readonly TimeSpan TouchInterval = TimeSpan.FromHours(1);
+
     private void Touch(Segment segment) {
         if (!this._touched.Add(segment)) return;
         lock (this._index!) {
             if (segment.Removed) return;
+            var now = DateTime.UtcNow;
+            if (now - segment.Stamp < TouchInterval) return;
             try {
-                var now = DateTime.UtcNow;
                 File.SetLastWriteTimeUtc(segment.Path, now);
                 segment.Stamp = now;
             } catch (Exception ex) { Log.Debug(ex, "Geometry segment touch failed at {Path}", segment.Path); }
