@@ -66,22 +66,38 @@
     "./tables.fixture": "./src/tables.fixture.ts",
     "./fixtures/manual-d-20261102.json": "./src/fixtures/manual-d-20261102.json",
     "./fixtures/manual-d-tables.json": "./src/fixtures/manual-d-tables.json",
-    "./published-calcs.fixture": "./src/published-calcs.fixture.ts"
+    "./published-calcs.fixture": "./src/published-calcs.fixture.ts",
+    "./duct-systems/action-targets": "./src/duct-systems/action-targets.ts",
+    "./duct-systems/equivalent-length": "./src/duct-systems/equivalent-length.ts",
+    "./duct-systems/fan-headroom": "./src/duct-systems/fan-headroom.ts",
+    "./duct-systems/inbox-rows": "./src/duct-systems/inbox-rows.ts",
+    "./duct-systems/loss-split": "./src/duct-systems/loss-split.ts",
+    "./duct-systems/no-runs": "./src/duct-systems/no-runs.ts",
+    "./duct-systems/pricing-value": "./src/duct-systems/pricing-value.ts",
+    "./duct-systems/system-list-search": "./src/duct-systems/system-list-search.ts",
+    "./duct-systems/system-list": "./src/duct-systems/system-list.ts",
+    "./duct-systems/system-search": "./src/duct-systems/system-search.ts",
+    "./fans/calc/beyond": "./src/fans/calc/beyond.ts",
+    "./fans/calc/calc-breakdown": "./src/fans/calc/calc-breakdown.ts",
+    "./fans/calc/index": "./src/fans/calc/index.ts",
+    "./fans/calc/network-calcs": "./src/fans/calc/network-calcs.ts",
+    "./fans/calc/state": "./src/fans/calc/state.ts",
+    "./fans/calc/tiers": "./src/fans/calc/tiers.ts",
+    "./fans/calc/types": "./src/fans/calc/types.ts",
+    "./fans/slots": "./src/fans/slots.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/duct-systems-contract": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
-    "@pe/host-contracts": "workspace:*"
+    "@pe/host-contracts": "workspace:*",
+    "zod": "4.3.6"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
     "typescript": "^6.0.3",
-    "vite-plus": "catalog:",
-    "zod": "4.3.6"
+    "vite-plus": "catalog:"
   }
 }

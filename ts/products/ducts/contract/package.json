@@ -14,7 +14,21 @@
     "./duct-loss-read": "./src/duct-loss-read.ts",
     "./fan-scope.neutral": "./src/fan-scope.neutral.ts",
     "./finding": "./src/finding.ts",
-    "./product": "./src/product.ts"
+    "./product": "./src/product.ts",
+    "./duct-systems/contract": "./src/duct-systems/contract.ts",
+    "./duct-systems/ducts-pricing-read": "./src/duct-systems/ducts-pricing-read.ts",
+    "./duct-systems/ducts-read": "./src/duct-systems/ducts-read.ts",
+    "./duct-systems/ducts": "./src/duct-systems/ducts.ts",
+    "./product/duct-systems": "./src/duct-systems/product.ts",
+    "./duct-systems/slots": "./src/duct-systems/slots.ts",
+    "./fans/calc-read": "./src/fans/calc-read.ts",
+    "./fans/fan-calc-data": "./src/fans/fan-calc-data.ts",
+    "./fans/fan-calc": "./src/fans/fan-calc.ts",
+    "./fans/fans-inputs": "./src/fans/fans-inputs.ts",
+    "./fans/fans": "./src/fans/fans.ts",
+    "./fans/link": "./src/fans/link.ts",
+    "./product/fans": "./src/fans/product.ts",
+    "./fans/slots": "./src/fans/slots.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit"

@@ -7,7 +7,7 @@ import { ductInputError, solve } from "@pe/ducts-domain/duct-loss-math";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { product } from "@pe/ducts-contract/product";
-import { fansDocumentSchema } from "@pe/fans-contract/fans";
+import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
 import {
   bindWork,
   documentKeySchema,

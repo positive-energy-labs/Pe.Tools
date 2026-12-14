@@ -4,10 +4,10 @@ import {
   stagedValues,
   type DuctsApplyInput,
   type DuctsDesign,
-} from "@pe/duct-systems-contract/ducts";
+} from "@pe/ducts-contract/duct-systems/ducts";
 import { type DuctAssumption } from "@pe/ducts-contract/system-work";
-import { ductSystemWriteSegments } from "@pe/duct-systems-contract/product";
-import { neutralFansWork } from "@pe/fans-contract/fans";
+import { ductSystemWriteSegments } from "@pe/ducts-contract/product/duct-systems";
+import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
 
 import { decode } from "@pe/host-contracts/agent";
 

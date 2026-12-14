@@ -1,6 +1,6 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
-import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/duct-systems-contract/ducts";
+import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
+import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import { withStoredRulings } from "./rulings.ts";
@@ -364,7 +364,7 @@ export function healFindings(
   findings: readonly DuctFinding[],
   plan:
     | HealPlan
-    | import("@pe/duct-systems-contract/ducts-read").DuctsPricingData["analysis"]["heal"]
+    | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
     | null = null,
 ) {
   const hard: [string, { ids: number[]; covers: string[]; note: string }][] = !plan

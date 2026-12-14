@@ -80,7 +80,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
   ],
   "shared-pkg-imports-product": [
     "packages/runtime/src/bad-prod.ts",
-    `import { x } from "@pe/fans-contract";\nexport { x };\n`,
+    `import { x } from "@pe/ducts-contract";\nexport { x };\n`,
     "import-boundaries",
   ],
   "shared-pkg-imports-mcps": [
@@ -114,7 +114,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "import-boundaries",
   ],
   "product-imports-app": [
-    "products/fans/web/src/bad-app.ts",
+    "products/ducts/web/src/fans/bad-app.ts",
     `import { x } from "@pe/web/route";\nexport { x };\n`,
     "import-boundaries",
   ],
@@ -159,8 +159,13 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "import-boundaries",
   ],
   "product-layer-upward": [
-    "products/fans/contract/src/bad-layer.ts",
-    `import { x } from "@pe/fans-web";\nexport { x };\n`,
+    "products/ducts/contract/src/fans/bad-layer.ts",
+    `import { x } from "@pe/ducts-web/fans/mount";\nexport { x };\n`,
+    "product-layers",
+  ],
+  "product-layer-cross-product-domain": [
+    "products/rooms/web/src/bad-layer.ts",
+    `import { x } from "@pe/ducts-domain/airflow";\nexport { x };\n`,
     "product-layers",
   ],
   "route-chrome-pane-import": [
@@ -199,7 +204,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "route-boundaries",
   ],
   "ducts-composition-pane": [
-    "products/fans/web/src/picture.tsx",
+    "products/ducts/web/src/fans/picture.tsx",
     `export const P = () => <Pane />;\n`,
     "route-boundaries",
   ],
@@ -209,7 +214,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "route-boundaries",
   ],
   "snapshot-slots-bypass": [
-    "products/fans/web/src/bad-slot.ts",
+    "products/ducts/web/src/fans/bad-slot.ts",
     `declare const ductParameterSlots: unknown;\nexport const x = ductParameterSlots;\n`,
     "domain-invariants",
   ],
@@ -301,8 +306,8 @@ const allowed: Record<string, [relPath: string, source: string]> = {
     `declare function useState<T>(x: T): [T, (v: T) => void];\ndeclare function useRef<T>(x: T): { current: T };\nexport function C() { const [selection] = useState<boolean>(false); const activeId = useRef<HTMLInputElement | null>(null); return [selection, activeId]; }\n`,
   ],
   "product-layer-downward-contract": [
-    "products/fans/web/src/ok-layer.ts",
-    `import { x } from "@pe/fans-contract/product";\nexport { x };\n`,
+    "products/ducts/web/src/fans/ok-layer.ts",
+    `import { x } from "@pe/ducts-contract/product/fans";\nexport { x };\n`,
   ],
   "host-core-effect-stream-run": [
     "packages/host-core/src/ok-stream.ts",

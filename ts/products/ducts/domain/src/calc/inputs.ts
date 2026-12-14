@@ -8,7 +8,7 @@ import {
   type ValueSource,
 } from "@pe/host-contracts/agent";
 /** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
-import type { FanWriteCell } from "@pe/fans-contract/product";
+import type { FanWriteCell } from "@pe/ducts-contract/product/fans";
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
 import type {
   DuctsCriteriaLayer,

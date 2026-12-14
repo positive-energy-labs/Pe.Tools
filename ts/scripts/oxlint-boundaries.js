@@ -210,11 +210,11 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
 const CHROME_NAMES = new Set(["Pane", "Split"]);
 const PANE_MODULE = /(^|\/)pane(\.tsx?)?$/;
 const DUCTS_COMPOSITION_FILES = new Set([
-  "products/duct-systems/web/src/screen/screen.tsx",
-  "products/duct-systems/web/src/screen/picture.tsx",
-  "products/fans/web/src/calc/picture.tsx",
-  "products/fans/web/src/mount.tsx",
-  "products/fans/web/src/picture.tsx",
+  "products/ducts/web/src/duct-systems/screen/screen.tsx",
+  "products/ducts/web/src/duct-systems/screen/picture.tsx",
+  "products/ducts/web/src/fans/calc/picture.tsx",
+  "products/ducts/web/src/fans/mount.tsx",
+  "products/ducts/web/src/fans/picture.tsx",
 ]);
 const DUCTS_FORBIDDEN_TAGS = new Set(["Pane", "PaneSplit", "Halves", "TeachingLayoutView"]);
 const ROUTE_HOST_DOORS = new Set(["peClient", "callOp", "callCompose", "callHostRpc", "hostFetch"]);
@@ -370,7 +370,10 @@ const importBoundariesRule = {
         const catalogDeclaration =
           /^packages\/product-catalog\/src\/(?:product-[a-z]+|guides)\.generated\.ts$/.test(file) &&
           PRODUCT_PACKAGES.some(
-            ({ layer, name }) => layer === "contract" && spec === name + "/product",
+            ({ layer, name, exports }) =>
+              layer === "contract" &&
+              (spec === name + "/product" || spec.startsWith(name + "/product/")) &&
+              Object.hasOwn(exports, "." + spec.slice(name.length)),
           );
         const importsProduct =
           PRODUCT_NAMES.has(pkgRoot) ||
@@ -583,12 +586,12 @@ const productLayersRule = {
         to.layer === "contract" ||
         to.layer === from.layer ||
         (to.layer === "domain" && (from.layer === "web" || from.layer === "host"));
-      const forbidden =
-        !downward ||
-        (from.product === "ducts" && to.product !== "ducts" && to.layer !== "contract");
       const crossProduct = from.product !== to.product;
-      const allowed = to.layer === "contract" || (to.product === "ducts" && downward);
-      if (forbidden || (named && !declared) || (crossProduct && (!allowed || !declared))) {
+      if (
+        !downward ||
+        (named && !declared) ||
+        (crossProduct && (to.layer !== "contract" || !declared))
+      ) {
         context.report({ node, messageId: "violation", data: { from: file, spec } });
       }
     });

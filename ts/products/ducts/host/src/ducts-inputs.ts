@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { RevitRead } from "@pe/host-core";
-import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
+import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
 /**
  * The host side of the inputs resolver (ducts LEDGER 2026-10-29): load the layers the pure
  * `resolveInputs` reads (Work's staged edits, the firm file) and turn a sheet's `edits` into Work

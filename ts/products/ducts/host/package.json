@@ -8,16 +8,16 @@
     "./action-runtime": "./src/action-runtime.ts",
     "./duct-catalogs": "./src/duct-catalogs.ts",
     "./ducts-inputs": "./src/ducts-inputs.ts",
-    "./product": "./src/product.ts"
+    "./product": "./src/product.ts",
+    "./product/duct-systems": "./src/duct-systems/product.ts",
+    "./product/fans": "./src/fans/product.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit"
   },
   "dependencies": {
-    "@pe/duct-systems-contract": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",

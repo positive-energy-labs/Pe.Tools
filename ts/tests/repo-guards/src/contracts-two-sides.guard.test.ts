@@ -3,9 +3,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { posix, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
+import { discoverProductAssembly } from "../../../packages/product-catalog/scripts/product-assembly.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const checkout = resolve(root, "..");
+const sharedPackageProducts = new Set(
+  discoverProductAssembly(checkout)
+    .declared.filter(({ key }) => key !== "./product")
+    .map(({ folder, id }) => `${folder}/${id}`),
+);
 const contractPackage = "packages/host-contracts/";
 const contracts = `${contractPackage}src/`;
 const tooling = new Set([
@@ -43,11 +49,14 @@ function sideOf(file: string) {
   const area = /^(apps\/[^/]+|packages\/[^/]+|products\/[^/]+\/[^/]+)\/(?:src|page|routes)\//.exec(
     file,
   )?.[1];
-  // Each product layer and independent package is its own caller. In particular host-core
-  // is the portable kernel and a separate caller from the desktop host and its internals.
+  // Each declared product has its own consumers, even when it shares packages with another one.
+  // Host Core is a separate caller from the desktop host and its internals.
   if (area === "apps/host" || area === "packages/host-internal") return "host";
   if (area === "apps/pea" || area === "packages/mcps") return "pea";
   if (area === "apps/web" || area === "packages/web-kernel") return "web";
+  const [kind, folder, , , feature] = file.split("/");
+  if (area && kind === "products" && sharedPackageProducts.has(`${folder}/${feature}`))
+    return `${area}/${feature}`;
   return area;
 }
 
@@ -206,7 +215,7 @@ const insulation = [
     ],
   },
   {
-    side: "products/fans/contract",
+    side: "products/ducts/contract/fans",
     reason: "The product keeps its current contract imports.",
     declarations: [
       ["agent/route.ts", "listFields"],
@@ -215,7 +224,7 @@ const insulation = [
     ],
   },
   {
-    side: "products/fans/web",
+    side: "products/ducts/web/fans",
     reason: "The product keeps its current contract imports.",
     declarations: [["agent/slots/sheet.ts", "espWord"]],
   },

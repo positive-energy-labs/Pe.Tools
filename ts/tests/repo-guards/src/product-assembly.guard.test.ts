@@ -8,6 +8,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
+import {
+  productExecutors,
+  productReads,
+} from "../../../apps/host/src/product-executors.generated.ts";
 import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
 import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
 import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
@@ -41,6 +45,37 @@ test("every product declaration is in the checked-in assembly and workspace link
   });
   expect(stale, "Run codegen:routes to project the product declarations").toEqual([]);
   expect(productDependencyChanges(checkout, dependencies).map((change) => change.file)).toEqual([]);
+});
+
+test("the HVAC package binds separate sheet executors for both Work routes", () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-hvac-assembly-"));
+  const state = stateTree(root).directory("host", "assembly");
+  try {
+    const { sheets } = productExecutors({
+      captures: {
+        kept: new CaptureKinds({
+          db: authorityForState(state, true),
+          blobs: makeDesktopBlobStore(root),
+          roster: Effect.succeed({ documents: [], sessions: [], complete: true }),
+          run: runEffect,
+        }),
+      },
+      files: { firm: unused, home: unused },
+    });
+    expect(productReads.map(({ key }) => key)).toEqual(
+      expect.arrayContaining(["ducts.catalogs", "ducts.roster", "fans.roster"]),
+    );
+    for (const command of ["sheet.plan", "sheet.apply"] as const) {
+      const systems = sheets.get("duct-systems")?.[command];
+      const fans = sheets.get("fans")?.[command];
+      expect(systems?.key).toBe(command);
+      expect(fans?.key).toBe(command);
+      expect(systems?.bind).not.toBe(fans?.bind);
+    }
+  } finally {
+    closeSharedPeDb(join(state.path, "pe.db"));
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 const freshCommand = "proof.inspect-fresh-assembly";
@@ -270,10 +305,21 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
     });
 
-    // A product is found by its declaration's path: one half without the other is refused.
+    // Both the main product and each additional product require a host source export.
+    write(
+      product + "contract/package.json",
+      JSON.stringify({
+        ...contractManifest,
+        exports: { ...contractManifest.exports, "./product/other": "./src/product.ts" },
+      }),
+    );
+    expect(() => renderProductAssembly(root)).toThrow(
+      "Product other: ./product/other needs a contract and host source export",
+    );
+    write(product + "contract/package.json", JSON.stringify(contractManifest));
     rmSync(join(root, product, "host/src/product.ts"));
     expect(() => renderProductAssembly(root)).toThrow(
-      "contract/src/product.ts needs host/src/product.ts",
+      "./product needs a contract and host source export",
     );
   } finally {
     closeSharedPeDb(join(stateTree(root).directory("host", "assembly").path, "pe.db"));

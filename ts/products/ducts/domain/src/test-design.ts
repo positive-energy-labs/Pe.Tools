@@ -1,6 +1,6 @@
 /** Test support: one Work literal cut into the ducts and fans Works by segment, then joined (`ductsDesign`). */
 import { ductsDocumentSchema, type DuctsRouteDocument } from "@pe/ducts-contract/system-work";
-import { fansDocumentSchema, type FansRouteDocument } from "@pe/fans-contract/fans";
+import { fansDocumentSchema, type FansRouteDocument } from "@pe/ducts-contract/fans/fans";
 
 const fanSegment = (key: string) => key !== "writeIntent" && key in fansDocumentSchema.shape;
 
