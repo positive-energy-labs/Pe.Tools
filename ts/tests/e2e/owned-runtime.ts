@@ -2,6 +2,19 @@ import { execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 const exec = promisify(execFile);
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+export function checkoutHostArgs(built: boolean) {
+  if (built && !process.env.T3CODE_PE_DIR?.trim())
+    throw Error("Set T3CODE_PE_DIR to a built p3 checkout");
+  return ["scripts/run-t3-pe.ts", ...(built ? [] : ["--frontend"]), "--no-revit", "--no-tray"];
+}
+
+export function checkoutBrowserOrigin(output: string, built: boolean) {
+  if (!built) return /Browser: (http:\/\/127\.0\.0\.1:\d+)/.exec(output)?.[1];
+  const port = /pe-host service claim acquired pid=\d+ port=(\d+)/.exec(output)?.[1];
+  return port ? `http://127.0.0.1:${port}` : undefined;
+}
+
 export async function wait<T>(
   read: () => Promise<T | undefined>,
   label: string,
