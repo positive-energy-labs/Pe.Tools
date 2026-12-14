@@ -666,14 +666,14 @@ const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: strin
   stepId.trim().length > 0 &&
   hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
 const homeWriteMatchesFileWork = (
-  hw: { tier: string; homeId: string; relPath: string },
+  hw: Pick<typeof homeWrite.$inferSelect, "tier" | "publicHomeId" | "relPath">,
   work: WorkKey,
 ) => {
   if (work.binding !== "file") return false;
   const { home, path } = work.file;
   if (home === "user" || home === "firm") return hw.tier === home && hw.relPath === path;
   if (home.startsWith("project:"))
-    return hw.tier === "project" && hw.homeId === home.slice(8) && hw.relPath === path;
+    return hw.tier === "project" && hw.publicHomeId === home.slice(8) && hw.relPath === path;
   return (
     home.startsWith("pod:") &&
     hw.relPath === `${productPathNames.podsDirectoryName}/${home.slice(4)}/${path}`

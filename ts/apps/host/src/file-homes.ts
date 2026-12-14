@@ -1,7 +1,9 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
-import { projectSettingsHomeId, tierHome } from "@pe/host-internal/settings-files";
+import { desktopProject } from "@pe/host-internal/home-files";
+import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
+import { tierHome } from "@pe/host-internal/settings-files";
 import { productPodsRoots, readPackage, type PodsRoots } from "./pod-index.ts";
 import type { DocumentRow } from "./session-inventory.ts";
 
@@ -52,11 +54,19 @@ async function resolveFileHome(
       (pod) => pod.directory,
       () => null,
     );
-  const id = home.slice("project:".length);
-  const pointer = documents.find(
-    ({ projectHome }) => projectHome && projectSettingsHomeId(projectHome) === id,
-  )?.projectHome;
-  return pointer ? tierHome("project", pointer).home : null;
+  return openProject(home, documents)?.root ?? null;
+}
+
+/** File Work addresses a home, not a document key. Multiple models can share that home. */
+export function openProject(home: FileHome, documents: OpenModels) {
+  for (const { projectHome } of documents) {
+    if (!projectHome) continue;
+    const accepted = projectHomeAcceptance(projectHome);
+    if (accepted.kind === "refused") continue;
+    const project = desktopProject(accepted);
+    if (home === `project:${project.publicId}`) return project;
+  }
+  return null;
 }
 
 /**

@@ -17,7 +17,7 @@ import {
   type RouteContribution,
   type StepContribution,
 } from "@pe/host-core";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer } from "effect";
 import {
   desktopBlobsRoot,
   desktopCacheDbPath,
@@ -136,17 +136,6 @@ export function desktopHostLayer(
 ): Layer.Layer<DesktopHostServices> {
   const readRuntime = options.readRuntime ?? {};
   const ports = localPortsLayer(config, options.ports);
-  const projectPointer =
-    options.core?.homeRead?.projectPointer ??
-    ((document) =>
-      readRuntime.fleet
-        ? readRuntime.fleet.roster.pipe(
-            Effect.map((roster) => {
-              const found = roster.documents.find((d) => d.act.key === document)?.projectHome;
-              return found ? Option.some(found) : Option.none<string>();
-            }),
-          )
-        : Effect.succeed(Option.none<string>()));
   const coreOptions: HostCoreOptions = {
     productFile: (key, args, opening) =>
       readRuntime.productFile
@@ -159,10 +148,6 @@ export function desktopHostLayer(
             }),
           ),
     ...options.core,
-    homeRead: {
-      ...options.core?.homeRead,
-      projectPointer,
-    },
     ...(options.core?.reads !== undefined
       ? {}
       : { reads: makeDesktopReadDefinitions(readRuntime) }),

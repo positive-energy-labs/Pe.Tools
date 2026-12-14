@@ -5,7 +5,6 @@ import {
   workHandleSchema,
   type ActionAdmission,
   type ActionReceipt,
-  type ExecutionTarget,
 } from "@pe/host-contracts/agent";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
@@ -14,7 +13,6 @@ import {
   FeedDeps,
   HeavyReadCache,
   HomeRead,
-  HomesService,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -36,7 +34,7 @@ import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { DocumentMarks } from "./document-marks.ts";
 import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
-import { fleetLifetime, readFleet } from "./fleet-helpers.ts";
+import { fleetLifetime } from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -47,6 +45,7 @@ import { pagePublicationExecutor } from "./page-publication.ts";
 import { pageLibrary } from "./pages-route.ts";
 import {
   type PodDependencies,
+  podContextFor,
   sealPodSpec,
   sourceRunDirectory,
   writeCaptureRun,
@@ -57,7 +56,7 @@ import {
   productExecutors,
   productLocal,
 } from "./product-executors.generated.ts";
-import { readMember, writeMemberWithEvidence, type PodContext } from "./settings.ts";
+import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
@@ -184,7 +183,6 @@ export const operationDeclaration = (key: string) => linkedCatalog().entries.get
 type CommandDependencies = PodDependencies &
   Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
     families?: FamiliesReader["Service"];
-    homes: HomesService["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
     marks: DocumentMarks;
@@ -242,30 +240,6 @@ export function bindCommandRuntime(
     };
   };
   const products = productExecutors({ ...deps, ...offer, documentMark });
-  const podContext = (target: ExecutionTarget | undefined): Effect.Effect<PodContext> =>
-    target?.kind === "document"
-      ? fleet.roster.pipe(
-          Effect.map(({ documents }) => ({
-            podsRoot: deps.podsRoot,
-            homesServices: deps.homesServices,
-            pointer: documents.find(
-              (doc) =>
-                doc.act.key === target.key && (!target.session || doc.sessionId === target.session),
-            )?.projectHome,
-            invokeBridge: (key, body) =>
-              readFleet(
-                fleet,
-                {
-                  session: target.session,
-                  key: target.key,
-                  fence: "fence" in target ? target.fence : undefined,
-                },
-                key,
-                body,
-              ),
-          })),
-        )
-      : Effect.succeed({ podsRoot: deps.podsRoot, homesServices: deps.homesServices });
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
   const native: Record<string, CoreCommand<any, any>> = {
@@ -278,7 +252,7 @@ export function bindCommandRuntime(
       captures: makeFamiliesHeavyStore(offer.cache),
       mark: documentMark,
       process: async (target) => (await fleetLifetime(fleet, target, "project")).process,
-      pods: podContext,
+      pods: (target) => podContextFor(deps, fleet, target),
       compose: (source, pods) => localFile(sealPodSpec(source, pods)),
       runDirectory: (pod, pods) => localFile(sourceRunDirectory(pod, pods)),
       readMember: (request, pods) => localFile(readMember(request, pods)),
@@ -305,12 +279,7 @@ export function bindCommandRuntime(
     sheetExecutors(fleet, deps, documentMark),
     catalogWorkExecutors(fleet, deps.marks, documentMark),
     findingsExecutors(deps.workspace, fleet, deps.config, deps.findings),
-    settingsFileExecutors(fleet, {
-      homeRead: deps.homeRead,
-      homes: deps.homes,
-      homesServices: deps.homesServices,
-      workspace: deps.workspace,
-    }),
+    settingsFileExecutors(fleet, deps),
   ]) {
     for (const [key, cmd] of Object.entries(group)) {
       if (Object.hasOwn(native, key)) throw Error(`Command '${key}' has two implementations`);
@@ -373,7 +342,6 @@ export function bindCommandRuntime(
     if (cached) return cached;
     const cmd = gatewayExecutor(key, fleet, local, deps.pictures, {
       config: deps.config,
-      homeRead: deps.homeRead,
       homesServices: deps.homesServices,
     });
     if (!linkedCatalog().entries.get(key)?.internal) gatewayCache.set(key, cmd);

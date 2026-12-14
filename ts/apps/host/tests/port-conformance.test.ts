@@ -124,7 +124,6 @@ function buildConformanceHarness(kind: AdapterKind): ConformanceHarness {
         { tier: "user", root: userHome, label: "User", writable: true },
         { tier: "firm", root: firmHome, label: "Firm", writable: true },
       ],
-      locateProject: async () => null,
       subscribeChanges: () => () => {},
       stateRoot: () => tree,
     }),

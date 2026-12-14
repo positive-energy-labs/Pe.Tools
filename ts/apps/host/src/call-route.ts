@@ -702,8 +702,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const revitRead = yield* RevitRead;
   const journal = yield* ActionJournal;
   const cache = yield* HeavyReadCache;
-  const homeRead = yield* HomeRead;
-  const homes = yield* HomesService;
   const authorityDb = yield* AuthorityDb;
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
@@ -873,8 +871,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       marks,
       pictures,
       families: composition.families,
-      homeRead,
-      homes,
       homesServices,
       nativeRead: revitRead,
       rhvac: yield* RhvacRunner,

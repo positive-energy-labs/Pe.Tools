@@ -31,7 +31,6 @@ import { DOCUMENT_IDENTITY_AUTHORITY, productPathNames } from "@pe/host-contract
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
-  HomeRead,
   HostContributions,
   Refused,
   RequestIdentity,
@@ -1644,7 +1643,6 @@ process.exit(1);
       const workRoutes = Context.get(ctx, WorkRoutes);
       const journal = Context.get(ctx, ActionJournal);
       const runRegistry = Context.get(ctx, RunRegistry);
-      const homeRead = Context.get(ctx, HomeRead);
 
       const workspace = new RouteWorkspace({
         registrations: createRouteRegistrations(),
@@ -1704,7 +1702,6 @@ process.exit(1);
 
       const fleet = { roster: Effect.succeed(makeRoster()) };
       const cmds = settingsFileExecutors(fleet, {
-        homeRead,
         homesServices: ctx as unknown as Context.Context<HomesServices>,
         workspace: conflictingWorkspace,
       });

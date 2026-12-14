@@ -117,9 +117,10 @@ export class ContentStore extends Context.Service<
   ContentStore,
   {
     readonly homes: Effect.Effect<ReadonlyArray<HomeRef>, ContentError>;
-    /** Turns what Revit reports for a document's project home (an OS path today) into a `HomeRef`.
-     *  The pointer itself is never persisted by core. */
+    /** Resolve the target document's full relative pointer to a logical home. */
     readonly locate: (pointer: string) => Effect.Effect<Option.Option<HomeRef>, ContentError>;
+    /** Work identity of a registered project storage address, from this adapter alone. */
+    readonly projectPublicId: (homeId: string) => string | null;
     readonly read: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, ContentError>;

@@ -1,17 +1,16 @@
 import { createHash } from "node:crypto";
-import { Context, Effect, Option, type FileSystem } from "effect";
+import { Context, Effect, type FileSystem } from "effect";
 import { NodeFileSystem } from "@effect/platform-node";
-import type { DocumentKey, PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
+import type { ExecutionTarget, PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
 import type {
   PodMemberSaveRequest,
   PodMemberWriteRequest,
   PodMemberWritten,
 } from "@pe/host-contracts/operation-types";
-import { RequestIdentity, type HomeRead, type RevitFleet, type Writer } from "@pe/host-core";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { RequestIdentity, type Refused, type RevitFleet, type Writer } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal } from "@pe/host-internal/product-command";
-import { readFleet } from "./fleet-helpers.ts";
+import { fleetResolveSession, readFleet } from "./fleet-helpers.ts";
 import type { HomesServices } from "./home-apply.ts";
 import {
   composedSpec,
@@ -27,7 +26,6 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 export type PodDependencies = {
   podsRoot?: string;
-  homeRead?: HomeRead["Service"];
   homesServices?: Context.Context<HomesServices>;
 };
 
@@ -90,25 +88,24 @@ export const sealPodSpec = Effect.fnUntraced(function* (
 export const podContextFor = (
   deps: PodDependencies,
   fleet: RevitFleet["Service"],
-  target: DocumentKey | undefined,
-): Effect.Effect<PodContext> =>
-  target === undefined
-    ? Effect.succeed({ podsRoot: deps.podsRoot, homesServices: deps.homesServices })
-    : Effect.gen(function* () {
-        const project = deps.homeRead
-          ? yield* deps.homeRead.projectHome(target).pipe(
-              Effect.provide(FeedDepsNoopLayer),
-              Effect.orElseSucceed(() => Option.none()),
-            )
-          : Option.none();
-        return {
-          ...(Option.isSome(project) ? { pointer: project.value.label } : {}),
-          podsRoot: deps.podsRoot,
-          homesServices: deps.homesServices,
-          invokeBridge: (key: string, input: unknown) =>
-            readFleet(fleet, { key: target }, key, input),
-        };
-      });
+  target: ExecutionTarget | undefined,
+): Effect.Effect<PodContext, Refused> =>
+  Effect.gen(function* () {
+    const base = { podsRoot: deps.podsRoot, homesServices: deps.homesServices };
+    if (target?.kind !== "document") return base;
+    const { fleetDocument: doc } = yield* fleetResolveSession(fleet, {
+      documentKey: target.key,
+      bridgeSessionId: target.session,
+      documentFence: "fence" in target ? target.fence : undefined,
+    });
+    if (!doc) return yield* productRefusal("The Pod document is no longer open.");
+    return {
+      ...base,
+      pointer: doc.projectHome ?? null,
+      invokeBridge: (key: string, input: unknown) =>
+        readFleet(fleet, { ...doc.act, session: doc.sessionId }, key, input),
+    };
+  });
 
 /**
  * A capture run's receipt. A receipt's member fields name what the run consumed; a capture consumed

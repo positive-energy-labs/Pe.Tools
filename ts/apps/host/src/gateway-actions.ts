@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import {
   canonicalRouteInput,
   packageIdSchema,
+  SETTING_TIERS,
   type Consumed,
   type DocumentActTarget,
   type ExecutionTarget,
@@ -13,7 +14,6 @@ import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   defineCommand,
-  HomeRead,
   Refused,
   RequestIdentity,
   type Command as CoreCommand,
@@ -29,17 +29,17 @@ import {
   productTry,
   stepResult,
 } from "@pe/host-internal/product-command";
-import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { commands } from "@pe/product-catalog/actions";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
-import { type Context, Effect, type FileSystem, Layer, Option, type Path, Schema } from "effect";
+import { type Context, Effect, type FileSystem, Layer, type Path, Schema } from "effect";
 import type { HttpClient } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { commandLeafRefusal, fleetResolveSession } from "./fleet-helpers.ts";
+import { commandLeafRefusal, fleetResolveSession, fleetRosterRow } from "./fleet-helpers.ts";
 import { stepCheck } from "./gateway-action-contract.ts";
 import {
   admitScript,
@@ -168,7 +168,6 @@ export function gatewayExecutor(
   pictures: import("./captures-route.ts").PictureCaptures,
   options?: {
     readonly config?: DesktopHostConfigValue;
-    readonly homeRead?: HomeRead["Service"];
     readonly revitRead?: RevitRead["Service"];
     readonly homesServices?: Context.Context<HomesServices>;
   },
@@ -355,17 +354,17 @@ export function gatewayExecutor(
           let promote: PromotedPage | undefined;
           switch (key) {
             case "settings.tiers.write": {
-              if (input.tier === "project") yield* exactAct(actual);
-              const homeRead = options?.homeRead ?? (yield* HomeRead);
-              const home = target
-                ? yield* homeRead
-                    .projectHome(target.key)
-                    .pipe(Effect.orElseSucceed(() => Option.none()))
-                : Option.none();
-              const pointer = Option.isSome(home) ? home.value.label : undefined;
-              const tier = readSettingTiers(String(input.owner), pointer).find(
-                (t) => t.tier === input.tier,
-              );
+              let pointer: string | null | undefined;
+              if (input.tier === "project") {
+                const act = yield* exactAct(actual);
+                const doc = fleetRosterRow(roster, act.key, act.fence, target?.session);
+                if (!doc)
+                  return yield* productRefusal("The project opening is missing or ambiguous.");
+                pointer = doc.projectHome;
+              }
+              const selected = SETTING_TIERS.find((name) => name === input.tier);
+              if (!selected) return yield* productRefusal("Unknown settings tier.");
+              const tier = readTier(selected, String(input.owner), pointer);
               if (input.owner === "toolbar" && input.tier === "project") {
                 const homeId = projectSettingsHomeId(pointer);
                 if (!homeId || homeId !== input.expectedHomeId)
@@ -373,8 +372,8 @@ export function gatewayExecutor(
                     "Project toolbar settings home changed. Reopen the toolbar menu.",
                   );
               }
-              if (!tier?.path)
-                return yield* productRefusal(tier?.notFound ?? "The setting home was not found");
+              if (!tier.path)
+                return yield* productRefusal(tier.notFound ?? "The setting home was not found");
               settingPath = tier.path;
               footprint.push({ kind: "file", path: tier.path });
               break;

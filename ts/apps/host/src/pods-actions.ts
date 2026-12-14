@@ -144,7 +144,7 @@ export function podsExecutors(
         );
         if (!member) return yield* productRefusal("Choose a Pod schedule member first.");
         const { process } = yield* fleetLifetimeEffect(fleet, ctx.target, "project");
-        const pods = yield* podContextFor(deps, fleet, ctx.act.key);
+        const pods = yield* podContextFor(deps, fleet, ctx.target);
         const rootRead = yield* runPodFs(readMember(member, pods)).pipe(
           Effect.mapError((error) =>
             productRefusal(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`),
@@ -282,7 +282,7 @@ export function podsExecutors(
           );
           const input = yield* productDecode(commands["schedule.capture"].authoredInput, derived);
           const { process } = yield* fleetLifetimeEffect(fleet, opening.target, "project");
-          const pods = yield* podContextFor(deps, fleet, opening.act.key);
+          const pods = yield* podContextFor(deps, fleet, opening.target);
           const runDir = yield* runPodFs(sourceRunDirectory(input.pod, pods));
           return {
             prepared: {

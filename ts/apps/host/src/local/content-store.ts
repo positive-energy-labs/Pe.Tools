@@ -1,7 +1,7 @@
 import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
-import type { Home } from "@pe/host-contracts/homes";
-import { resolveProjectHome } from "@pe/host-internal/target-homes";
+import { desktopHomeId, desktopProject } from "@pe/host-internal/home-files";
+import { acceptProjectHomeAsync } from "@pe/host-internal/target-homes";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { readdir, readFile, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -39,8 +39,6 @@ export interface DesktopContentStoreOptions {
   readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
   /** Override home discovery (defaults to `contentRootsReady` + `contentHomes`). */
   readonly resolveHomes?: () => Promise<readonly ResolvedDesktopHome[]>;
-  /** Override Revit project-pointer resolution (defaults to `resolveProjectHome` against the firm home). */
-  readonly locateProject?: (pointer: string) => Promise<ResolvedDesktopHome | null>;
   /** Subscribe to external root change notifications (defaults to `observeContentRoots`). */
   readonly subscribeChanges?: (listener: () => void) => () => void;
   /** Override machine state tree for ADR 0037 rule-7 prior-byte resting. */
@@ -48,6 +46,7 @@ export interface DesktopContentStoreOptions {
 }
 
 interface HomeRecord {
+  readonly publicId: string | null;
   readonly ref: HomeRef;
   readonly root: string;
 }
@@ -135,7 +134,6 @@ export function desktopContentStoreLayer(
     ContentStore,
     Effect.gen(function* () {
       const idToRecord = new Map<string, HomeRecord>();
-      const rootKeyToId = new Map<string, string>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
       const watchedSettings = new Map<string, FSWatcher>();
       yield* Effect.addFinalizer(() =>
@@ -175,45 +173,16 @@ export function desktopContentStoreLayer(
       const readStateRoot =
         options.stateRoot ?? options.config?.stateTree ?? contextConfig?.stateTree;
 
-      const registerHome = (home: ResolvedDesktopHome): HomeRecord => {
-        const canonicalRoot = resolve(home.root);
-        const key = `${home.tier}\0${canonicalRoot}`;
-        let id = rootKeyToId.get(key);
-        if (!id) {
-          id = `home_${sha256Hex(key).slice(0, 16)}`;
-          rootKeyToId.set(key, id);
-        }
-        const record: HomeRecord = {
-          root: canonicalRoot,
-          ref: {
-            tier: home.tier,
-            homeId: id,
-            label: defaultLabel(home),
-            writable: home.writable ?? true,
-          },
-        };
-        idToRecord.set(id, record);
-        return record;
+      const registerHome = (record: HomeRecord): HomeRef => {
+        idToRecord.set(record.ref.homeId, record);
+        return record.ref;
       };
 
       const fetchHomes =
         options.resolveHomes ??
         (async (): Promise<readonly ResolvedDesktopHome[]> => {
           await contentRootsReady();
-          return contentHomes().map((home: Home) => ({
-            tier: home.tier,
-            root: home.root,
-            writable: true,
-          }));
-        });
-
-      const resolveLocatedProject =
-        options.locateProject ??
-        (async (pointer: string): Promise<ResolvedDesktopHome | null> => {
-          await contentRootsReady();
-          const firm = contentHomes().find((h) => h.tier === "firm")?.root ?? null;
-          const root = await resolveProjectHome(pointer, firm);
-          return root ? { tier: "project", root, writable: true } : null;
+          return contentHomes();
         });
 
       const subscribe = options.subscribeChanges ?? observeContentRoots;
@@ -257,7 +226,19 @@ export function desktopContentStoreLayer(
       };
 
       const homes = Effect.tryPromise({
-        try: async () => (await fetchHomes()).map((h) => registerHome(h).ref),
+        try: async () =>
+          (await fetchHomes()).map((home) =>
+            registerHome({
+              root: resolve(home.root),
+              publicId: null,
+              ref: {
+                tier: home.tier,
+                homeId: desktopHomeId(home.tier, home.root),
+                label: defaultLabel(home),
+                writable: home.writable ?? true,
+              },
+            }),
+          ),
         catch: (error) => toContentError("homes", error),
       });
 
@@ -265,11 +246,22 @@ export function desktopContentStoreLayer(
         pointer: string,
       ): Effect.fn.Return<Option.Option<HomeRef>, ContentError> {
         const found = yield* Effect.tryPromise({
-          try: () => resolveLocatedProject(pointer),
+          try: async () => {
+            await contentRootsReady();
+            const firm = contentHomes().find((h) => h.tier === "firm")?.root ?? null;
+            return acceptProjectHomeAsync(pointer, firm);
+          },
           catch: (error) => toContentError("locate", error),
         });
-        if (!found) return Option.none();
-        return Option.some(registerHome(found).ref);
+        if (found.kind === "refused") return Option.none();
+        const { root, publicId, storageId, label } = desktopProject(found);
+        return Option.some(
+          registerHome({
+            root,
+            publicId,
+            ref: { tier: "project", homeId: storageId, label, writable: true },
+          }),
+        );
       });
 
       const read = Effect.fn("DesktopContentStore.read")(function* (
@@ -443,6 +435,7 @@ export function desktopContentStoreLayer(
       return ContentStore.of({
         homes,
         locate,
+        projectPublicId: (id) => idToRecord.get(id)?.publicId ?? null,
         read,
         list,
         write,

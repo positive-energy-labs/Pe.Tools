@@ -565,6 +565,8 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       return ContentStore.of({
         homes,
         locate,
+        projectPublicId: (id) =>
+          homeRefs.get(id)?.tier === "project" ? sha256Hex(`project\0${id}`) : null,
         read,
         list,
         write,
