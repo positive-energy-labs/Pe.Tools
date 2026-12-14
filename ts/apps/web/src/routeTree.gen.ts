@@ -21,7 +21,10 @@ import { Route as OpsRouteImport } from "./routes/ops";
 import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
+import { Route as ProtoMansAstraRouteImport } from "./routes/proto-mans-astra";
+import { Route as ProtoMansNeonRouteImport } from "./routes/proto-mans-neon";
 import { Route as ProtoSpaceAstraRouteImport } from "./routes/proto-space-astra";
+import { Route as ProtoSpaceNeonRouteImport } from "./routes/proto-space-neon";
 import { Route as RoomsRouteImport } from "./routes/rooms";
 import { Route as SettingsRouteImport } from "./routes/settings";
 import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
@@ -88,9 +91,24 @@ const PodsRoute = PodsRouteImport.update({
   path: "/pods",
   getParentRoute: () => rootRouteImport,
 } as any);
+const ProtoMansAstraRoute = ProtoMansAstraRouteImport.update({
+  id: "/proto-mans-astra",
+  path: "/proto-mans-astra",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoMansNeonRoute = ProtoMansNeonRouteImport.update({
+  id: "/proto-mans-neon",
+  path: "/proto-mans-neon",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const ProtoSpaceAstraRoute = ProtoSpaceAstraRouteImport.update({
   id: "/proto-space-astra",
   path: "/proto-space-astra",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const ProtoSpaceNeonRoute = ProtoSpaceNeonRouteImport.update({
+  id: "/proto-space-neon",
+  path: "/proto-space-neon",
   getParentRoute: () => rootRouteImport,
 } as any);
 const RoomsRoute = RoomsRouteImport.update({
@@ -132,7 +150,10 @@ export interface FileRoutesByFullPath {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-mans-astra": typeof ProtoMansAstraRoute;
+  "/proto-mans-neon": typeof ProtoMansNeonRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
+  "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -152,7 +173,10 @@ export interface FileRoutesByTo {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-mans-astra": typeof ProtoMansAstraRoute;
+  "/proto-mans-neon": typeof ProtoMansNeonRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
+  "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -173,7 +197,10 @@ export interface FileRoutesById {
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
+  "/proto-mans-astra": typeof ProtoMansAstraRoute;
+  "/proto-mans-neon": typeof ProtoMansNeonRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
+  "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
   "/settings": typeof SettingsRoute;
   "/takeoffs": typeof TakeoffsRoute;
@@ -195,7 +222,10 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-mans-astra"
+    | "/proto-mans-neon"
     | "/proto-space-astra"
+    | "/proto-space-neon"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -215,7 +245,10 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-mans-astra"
+    | "/proto-mans-neon"
     | "/proto-space-astra"
+    | "/proto-space-neon"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -235,7 +268,10 @@ export interface FileRouteTypes {
     | "/page"
     | "/pea"
     | "/pods"
+    | "/proto-mans-astra"
+    | "/proto-mans-neon"
     | "/proto-space-astra"
+    | "/proto-space-neon"
     | "/rooms"
     | "/settings"
     | "/takeoffs"
@@ -256,7 +292,10 @@ export interface RootRouteChildren {
   PageRoute: typeof PageRoute;
   PeaRoute: typeof PeaRoute;
   PodsRoute: typeof PodsRoute;
+  ProtoMansAstraRoute: typeof ProtoMansAstraRoute;
+  ProtoMansNeonRoute: typeof ProtoMansNeonRoute;
   ProtoSpaceAstraRoute: typeof ProtoSpaceAstraRoute;
+  ProtoSpaceNeonRoute: typeof ProtoSpaceNeonRoute;
   RoomsRoute: typeof RoomsRoute;
   SettingsRoute: typeof SettingsRoute;
   TakeoffsRoute: typeof TakeoffsRoute;
@@ -350,11 +389,32 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PodsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/proto-mans-astra": {
+      id: "/proto-mans-astra";
+      path: "/proto-mans-astra";
+      fullPath: "/proto-mans-astra";
+      preLoaderRoute: typeof ProtoMansAstraRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-mans-neon": {
+      id: "/proto-mans-neon";
+      path: "/proto-mans-neon";
+      fullPath: "/proto-mans-neon";
+      preLoaderRoute: typeof ProtoMansNeonRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/proto-space-astra": {
       id: "/proto-space-astra";
       path: "/proto-space-astra";
       fullPath: "/proto-space-astra";
       preLoaderRoute: typeof ProtoSpaceAstraRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/proto-space-neon": {
+      id: "/proto-space-neon";
+      path: "/proto-space-neon";
+      fullPath: "/proto-space-neon";
+      preLoaderRoute: typeof ProtoSpaceNeonRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/rooms": {
@@ -408,7 +468,10 @@ const rootRouteChildren: RootRouteChildren = {
   PageRoute: PageRoute,
   PeaRoute: PeaRoute,
   PodsRoute: PodsRoute,
+  ProtoMansAstraRoute: ProtoMansAstraRoute,
+  ProtoMansNeonRoute: ProtoMansNeonRoute,
   ProtoSpaceAstraRoute: ProtoSpaceAstraRoute,
+  ProtoSpaceNeonRoute: ProtoSpaceNeonRoute,
   RoomsRoute: RoomsRoute,
   SettingsRoute: SettingsRoute,
   TakeoffsRoute: TakeoffsRoute,
