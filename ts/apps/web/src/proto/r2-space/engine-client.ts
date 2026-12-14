@@ -8,10 +8,10 @@ export const corridor = [446.5, 678.6, 12.3, 451.5, 684.1, 16.8];
 export const profile = { widthFt: 0.32, heightFt: 0.28, clearanceFt: 0.12 };
 export const xyz = z.tuple([z.number(), z.number(), z.number()]);
 export type Point = z.infer<typeof xyz>;
-export const from: Point = [447, 681.6, 13.8],
-  to: Point = [451, 681.6, 13.8],
-  clear: Point = [447.3, 681.12, 13.8],
-  clash: Point = [449, 681.6, 13.8];
+export const from: Point = [447, 681.6, 13.8];
+export const to: Point = [451, 681.6, 13.8];
+export const clear: Point = [447.3, 681.12, 13.8];
+export const clash: Point = [449, 681.6, 13.8];
 const hit = z.object({
   elementId: z.union([z.number(), z.string()]),
   uniqueId: z.string().nullable(),
