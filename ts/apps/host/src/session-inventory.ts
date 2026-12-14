@@ -151,73 +151,7 @@ export function resolveSessionInRoster(
 ): Effect.Effect<
   { readonly sessionId: string; readonly document?: TargetDocumentRow },
   InvalidRead
-> {
-  if (!scope.bridgeSessionId && !scope.documentKey && !scope.session) {
-    return Effect.fail(
-      new InvalidRead({
-        message:
-          "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
-        status: 409,
-        problem: "session-required",
-      }),
-    );
-  }
-  let candidates = roster.sessions;
-  if (scope.bridgeSessionId) {
-    candidates = candidates.filter((s) => s.sessionId === scope.bridgeSessionId);
-  }
-  if (scope.session) {
-    const sdk = scope.session;
-    candidates = candidates.filter((s) =>
-      "id" in sdk
-        ? sdk.id === s.sdkSessionId
-        : "pid" in sdk
-          ? sdk.pid === s.process.id
-          : sdk.session === s.sdkSessionId &&
-            sdk.processIncarnation.pid === s.process.id &&
-            sdk.processIncarnation.startedAt === s.process.startUtcUnixMs,
-    );
-  }
-  if (scope.documentKey) {
-    const key = documentKeySchema.safeParse(scope.documentKey).data;
-    if (!key) {
-      return Effect.fail(
-        new InvalidRead({
-          message: "Invalid document key",
-          status: 400,
-          problem: "invalid-document-key",
-        }),
-      );
-    }
-    const allowed = new Set(candidates.map((s) => s.sessionId));
-    const doc = matchRosterDocument(
-      roster.documents.filter((d) => allowed.has(d.sessionId)),
-      key,
-      scope.documentFence,
-    );
-    if (!doc) {
-      return Effect.fail(
-        new InvalidRead({
-          message: "No connected Revit session holds the requested document",
-          status: 409,
-          problem: "target.closed",
-        }),
-      );
-    }
-    return Effect.succeed({ sessionId: doc.sessionId, document: doc });
-  }
-  if (candidates.length === 1) return Effect.succeed({ sessionId: candidates[0]!.sessionId });
-  return Effect.fail(
-    new InvalidRead({
-      message:
-        candidates.length > 1
-          ? "Session selector matches more than one Revit session."
-          : "No connected Revit session matches the requested selector.",
-      status: candidates.length > 1 ? 409 : 503,
-      problem: candidates.length > 1 ? "session-ambiguous" : "no-revit-session",
-    }),
-  );
-}
+> {}
 
 /** Fleet arrivals and document lineage advance the same shell inventory. */
 export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (

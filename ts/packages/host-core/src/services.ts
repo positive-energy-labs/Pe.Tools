@@ -320,12 +320,6 @@ export interface Cached<A> {
 export class HeavyReadCache extends Context.Service<
   HeavyReadCache,
   {
-    /** Single flight per key: concurrent callers share one `compute`. A failed compute stores nothing. */
-    readonly getOrCompute: <A, R>(
-      key: CacheKey,
-      codec: CacheCodec<A>,
-      compute: Effect.Effect<A, Refused, R>,
-    ) => Effect.Effect<Cached<A>, Refused, R>;
     readonly get: <A>(
       key: CacheKey,
       codec: CacheCodec<A>,

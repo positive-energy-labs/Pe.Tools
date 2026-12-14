@@ -1,5 +1,5 @@
 import { and, desc, eq, like } from "drizzle-orm";
-import { Cause, Clock, Deferred, Effect, Exit, Layer, Option } from "effect";
+import { Clock, Effect, Layer, Option } from "effect";
 import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
@@ -64,13 +64,6 @@ const toStoredKind = (kind: string): string =>
 const rowIdFor = (key: CacheKey): string =>
   `hrc:${sha256Hex(`${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`)}`;
 
-const flightKeyFor = (key: CacheKey): string =>
-  `${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`;
-
-type FlightOutcome =
-  | { readonly _tag: "ready"; readonly value: Cached<unknown> }
-  | { readonly _tag: "leader-interrupted" };
-
 /** Zero-padded sortable stamp so `ORDER BY completed_at DESC` is deterministic even at equal `Clock` ms. */
 const sortableStamp = (nowMs: number, seq: number): string =>
   `${String(Math.max(0, Math.trunc(nowMs))).padStart(16, "0")}:${String(seq).padStart(12, "0")}`;
@@ -80,7 +73,6 @@ const isSha256 = (value: string | null): value is Sha256 =>
 
 /**
  * Construct an isolated `HeavyReadCache` instance over `CacheDb` and `BlobStore`.
- * Holds all single-flight state inside this closure (zero module globals).
  */
 export const makeHeavyReadCache: Effect.Effect<
   HeavyReadCache["Service"],
@@ -91,7 +83,6 @@ export const makeHeavyReadCache: Effect.Effect<
   const blobs = yield* BlobStore;
 
   let writeSeq = 0;
-  const flights = new Map<string, Deferred.Deferred<FlightOutcome, Refused>>();
 
   const decodeStored = <A>(
     blobSha: string | null,
@@ -230,61 +221,6 @@ export const makeHeavyReadCache: Effect.Effect<
     return { value, blob, reused: false };
   });
 
-  const getOrCompute = Effect.fn("HeavyReadCache.getOrCompute")(function* <A, R>(
-    key: CacheKey,
-    codec: CacheCodec<A>,
-    compute: Effect.Effect<A, Refused, R>,
-  ): Effect.fn.Return<Cached<A>, Refused, R> {
-    const fKey = flightKeyFor(key);
-
-    for (;;) {
-      const cached = yield* get(key, codec);
-      if (Option.isSome(cached)) return cached.value;
-
-      // Claiming the flight slot and installing `onExit` share one uninterruptible section so a
-      // leader cannot be interrupted after inserting into `flights` without settling joiners.
-      const step = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const existing = flights.get(fKey);
-          if (existing) return { _tag: "join" as const, deferred: existing };
-
-          const fresh = yield* Deferred.make<FlightOutcome, Refused>();
-          flights.set(fKey, fresh);
-
-          // Leader runs `compute` -> `put`, settling the shared Deferred on EVERY exit. If the
-          // leader is interrupted (e.g. client disconnect), joiners receive `leader-interrupted`
-          // and loop to elect a new leader rather than failing; domain `Refused` errors propagate.
-          const value = yield* restore(
-            Effect.gen(function* () {
-              const doubleChecked = yield* get(key, codec);
-              if (Option.isSome(doubleChecked)) return doubleChecked.value;
-              const computed = yield* compute;
-              return yield* put(key, codec, computed);
-            }),
-          ).pipe(
-            Effect.onExit((exit) =>
-              Effect.gen(function* () {
-                if (flights.get(fKey) === fresh) flights.delete(fKey);
-                const waiterExit: Exit.Exit<FlightOutcome, Refused> = Exit.isSuccess(exit)
-                  ? Exit.succeed({ _tag: "ready", value: { ...exit.value, reused: true } })
-                  : Cause.hasInterruptsOnly(exit.cause)
-                    ? Exit.succeed({ _tag: "leader-interrupted" })
-                    : Exit.failCause(exit.cause);
-                yield* Deferred.done(fresh, waiterExit);
-              }),
-            ),
-          );
-          return { _tag: "lead" as const, value };
-        }),
-      );
-
-      if (step._tag === "lead") return step.value;
-      const outcome = yield* Deferred.await(step.deferred);
-      if (outcome._tag === "leader-interrupted") continue;
-      return { ...(outcome.value as Cached<A>), reused: true };
-    }
-  });
-
   const latest = Effect.fn("HeavyReadCache.latest")(function* <A>(
     kind: string,
     scope: string,
@@ -337,7 +273,6 @@ export const makeHeavyReadCache: Effect.Effect<
   });
 
   return HeavyReadCache.of({
-    getOrCompute,
     get,
     put,
     latest,

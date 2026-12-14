@@ -18,8 +18,6 @@ export const settingsReads = (resource: Resource, tiers: (owner: string) => Sett
           Object.entries(settingOwners).filter(([, owner]) => owner.bindings.length > 0),
           ([owner]) =>
             Effect.gen(function* () {
-              // Read the logical files before projecting desktop paths and unavailable tiers.
-              yield* homes.tiers(owner, null).pipe(Effect.ignore);
               return [owner, tiers(owner)] as const;
             }),
         ),

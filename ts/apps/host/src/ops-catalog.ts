@@ -41,64 +41,6 @@ const unavailableCatalog = (error: Refused) => ({
 
 export const readOpsCatalog = Effect.fn("OpsCatalog.read")(
   function* (scope: HostSessionScope) {
-    // A live catalog names its session; without one the static catalog answers, with
-    // `bridgeCatalogError` saying why. The host never picks the sole attached Revit.
-    const { bridgeSessionId } = scope;
-    if (!bridgeSessionId && !scope.documentKey && !scope.session) {
-      return yield* refused(
-        "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
-        "session-required",
-        409,
-      );
-    }
-    const roster = yield* (yield* RevitFleet).roster;
-    let candidates = roster.sessions;
-    if (bridgeSessionId) {
-      candidates = candidates.filter(
-        (s) => s.sessionId === bridgeSessionId || s.sdkSessionId === bridgeSessionId,
-      );
-    }
-    if (scope.session) {
-      const sdk = scope.session;
-      candidates = candidates.filter((s) =>
-        "id" in sdk
-          ? sdk.id === s.sdkSessionId
-          : "pid" in sdk
-            ? sdk.pid === s.process.id
-            : sdk.session === s.sdkSessionId &&
-              sdk.processIncarnation.pid === s.process.id &&
-              sdk.processIncarnation.startedAt === s.process.startUtcUnixMs,
-      );
-    }
-    let sessionId: string | undefined;
-    if (scope.documentKey) {
-      const key = documentKeySchema.safeParse(scope.documentKey).data;
-      if (!key) return yield* refused("Invalid document key.", "invalid.scope", 400);
-      const allowed = new Set(candidates.map((s) => s.sessionId));
-      const doc = matchRosterDocument(
-        roster.documents.filter((d) => allowed.has(d.sessionId)),
-        key,
-        scope.documentFence,
-      );
-      if (!doc) return yield* refused("No connected Revit session holds this document.");
-      sessionId = doc.sessionId;
-    } else {
-      if (candidates.length === 0)
-        return yield* refused(
-          bridgeSessionId
-            ? "The exact bridge attachment is no longer available"
-            : "No connected Revit session matches the requested selector.",
-          "no-revit-session",
-          503,
-        );
-      if (candidates.length > 1)
-        return yield* refused(
-          "Session selector matches more than one Revit session.",
-          "session-ambiguous",
-          409,
-        );
-      sessionId = candidates[0]!.sessionId;
-    }
     const answer = yield* (yield* RevitRead)
       .native("host.ops.catalog", {
         via: null,

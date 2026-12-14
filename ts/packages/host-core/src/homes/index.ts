@@ -149,47 +149,6 @@ const makeHomesService = Effect.gen(function* () {
   /** Rows this instance recorded and has not settled; recovery never touches them. */
   const inflight = new Set<number>();
 
-  const commitContentDeps = (at: ContentAddress) =>
-    Effect.gen(function* () {
-      if (!factClock) return;
-      const segments = at.relPath.split("/").filter((segment) => segment !== "");
-      const deps: FeedDep[] = [];
-      for (let i = 0; i < segments.length; i++) {
-        try {
-          deps.push(feedDep.file(at.homeId, segments.slice(0, i + 1).join("/")));
-        } catch {
-          // Ignore unspellable adapter ids.
-        }
-      }
-      try {
-        deps.push(feedDep.home(at.homeId));
-      } catch {
-        // Ignore unspellable adapter ids.
-      }
-      if (!deps.length) return;
-      const nowMs = yield* Clock.currentTimeMillis;
-      const committed = yield* db
-        .tx("home-write-facts", (t) =>
-          deps.map((dep) => ({
-            dep,
-            seq: t
-              .insert(hostFact)
-              .values({
-                kind: "reading",
-                runRef: null,
-                payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
-                createdMs: nowMs,
-              })
-              .returning({ seq: hostFact.seq })
-              .get()!.seq,
-          })),
-        )
-        .pipe(Effect.orElseSucceed(() => deps.map((dep) => ({ dep, seq: undefined }))));
-      for (const entry of committed) {
-        yield* factClock.commit(entry.dep, entry.seq);
-      }
-    });
-
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     db.tx(label, f).pipe(Effect.mapError(fromDb));
   const read = <A>(f: (db: CoreDb) => Sync<A>) => db.read(f).pipe(Effect.mapError(fromDb));

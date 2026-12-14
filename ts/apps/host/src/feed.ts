@@ -247,7 +247,6 @@ function feedResponse(facts: HostFacts, request: Request): Response {
 
 export const feedRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
-    const facts = yield* openHostFacts();
     yield* router.add(
       ...requireHostMount("GET", FEED_PATH, "Reading").address,
       HttpEffect.fromWebHandler(async (request) => feedResponse(facts, request)),
