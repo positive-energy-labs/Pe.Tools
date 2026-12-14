@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, type ReactNode } from "react";
-import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
 import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { Pane, Split } from "@pe/ui/pane";
-import { toReadingState, useRead } from "#/work/use-read";
+import { useRead } from "#/work/use-read";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const panes = () => import("@pe/ducts-web/duct-loss/panes");
@@ -12,7 +12,7 @@ const Wheel = lazy(() => panes().then((m) => ({ default: m.WheelBody })));
 const Inputs = lazy(() => panes().then((m) => ({ default: m.InputsBody })));
 const Charts = lazy(() => panes().then((m) => ({ default: m.ChartsBody })));
 /** Each pane's title and purpose from the Route Manifest: its region of the Foldout manual. */
-const words = routeManifest.find((r) => r.key === "duct-loss")!.panes;
+const words = routeDeclarations["duct-loss"].manifest.panes;
 
 /** /duct-loss?shape=&a=&b=&cfm=&length=&roughness=&density=&face=: the duct friction calculator. */
 export const Route = createFileRoute("/duct-loss")({
@@ -24,11 +24,13 @@ function useDuctLoss(s: WorkSurface<"duct-loss">): WorkView {
   const set = (change: Parameters<typeof patch>[0]) => void patch(change);
   const reading = useRead(result, ductLossArgs.parse(page));
   const loading = reading.status === "loading";
-  const value = toReadingState(reading);
-  const ctx: DuctLossContext = { page: { read: () => page, pose: set, query: set }, value };
+  const ctx: DuctLossContext = {
+    page: { read: () => page, pose: set, query: set },
+    value: reading.reading,
+  };
   const held = reading.data !== undefined;
-  const pane = (id: "wheel" | "inputs" | "charts", body: ReactNode) => (
-    <Pane id={id} title={words[id]?.title} help={words[id]?.purpose} busy={loading}>
+  const pane = (id: keyof typeof words, body: ReactNode) => (
+    <Pane id={id} title={words[id].title} help={words[id].purpose} busy={loading}>
       {body}
     </Pane>
   );

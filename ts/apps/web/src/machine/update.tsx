@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 
 import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
 import { refreshResource } from "#/host/environment-state";
-import { useAction } from "#/actions/use-action";
 import {
   readSavedUpdateTimings,
   recheckUpdate,
@@ -34,14 +33,20 @@ export function AutomaticUpdates({
   fixture: boolean;
 }) {
   const machine = machineOf(reading);
-  const toggle = useAction<boolean, void>(async (enabled) => {
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const resume = async (version: string) => {
+    if (resuming) return;
+    setResuming(true);
+    setResumeError(null);
     try {
-      await automaticUpdatesRpc.run({ enabled });
+      await resumeAutomaticUpdate(version);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : String(err));
     } finally {
-      refreshResource({ kind: "machine" });
+      setResuming(false);
     }
-  });
-  const resume = useAction<string, void>(resumeAutomaticUpdate);
+  };
   if (!machine) return null;
   const { pausedVersion } = machine.update;
   return (
@@ -51,7 +56,13 @@ export function AutomaticUpdates({
         label="Update automatically"
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
-        act={(enabled) => toggle.mutateAsync(enabled)}
+        act={async (enabled) => {
+          try {
+            await automaticUpdatesRpc.run({ enabled });
+          } finally {
+            refreshResource({ kind: "machine" });
+          }
+        }}
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
       {machine.update.automatic && pausedVersion ? (
@@ -64,11 +75,11 @@ export function AutomaticUpdates({
             <Button
               label="Resume"
               kind="quiet"
-              busy={resume.isPending}
-              onPress={() => resume.mutate(pausedVersion)}
+              busy={resuming}
+              onPress={() => void resume(pausedVersion)}
             />
           ) : null}
-          {resume.error ? <OutcomeLine kind="error" text={resume.error.message} /> : null}
+          {resumeError ? <OutcomeLine kind="error" text={resumeError} /> : null}
         </div>
       ) : null}
     </>
@@ -171,7 +182,20 @@ function Receipt({
   timings: UpdateTimingReport | null;
 }) {
   const { lifecycle, applyRefusal } = machine.update;
-  const abandon = useAction<string, void>((requestId) => respondToUpdate(requestId, "abandon"));
+  const [abandoning, setAbandoning] = useState(false);
+  const [abandonError, setAbandonError] = useState<string | null>(null);
+  const abandon = async (id: string) => {
+    if (abandoning) return;
+    setAbandoning(true);
+    setAbandonError(null);
+    try {
+      await respondToUpdate(id, "abandon");
+    } catch (err) {
+      setAbandonError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAbandoning(false);
+    }
+  };
   const mayAbandon = "dialog" in lifecycle && lifecycle.dialog !== "blocking";
   const requestId = machine.update.requestId;
   const report = timings?.requestId === requestId ? timings : null;
@@ -203,10 +227,10 @@ function Receipt({
           <Button
             label="Abandon update request"
             kind="quiet"
-            busy={abandon.isPending}
-            onPress={() => abandon.mutate(lifecycle.requestId)}
+            busy={abandoning}
+            onPress={() => void abandon(lifecycle.requestId)}
           />
-          {abandon.error ? <OutcomeLine kind="error" text={abandon.error.message} /> : null}
+          {abandonError ? <OutcomeLine kind="error" text={abandonError} /> : null}
         </div>
       ) : null}
     </div>
@@ -228,15 +252,23 @@ export function UpdateGroup({
   const gap = disconnected(reading);
   const consent = useUpdateConsent(reading, fixture);
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
-  const check = useAction<void, void>(async () => {
+  const [checkingNow, setCheckingNow] = useState(false);
+  const [checkError, setCheckError] = useState(false);
+  const recheckNow = async () => {
+    if (checkingNow) return;
+    setCheckingNow(true);
+    setCheckError(false);
     try {
       await recheckUpdate();
+    } catch {
+      setCheckError(true);
     } finally {
       refreshResource({ kind: "machine" });
+      setCheckingNow(false);
     }
-  });
+  };
   useEffect(() => {
-    if (!receipt || fixture || gap || check.isPending) return;
+    if (!receipt || fixture || gap || checkingNow) return;
     const controller = new AbortController();
     void readSavedUpdateTimings(controller.signal)
       .then((report) => {
@@ -244,19 +276,19 @@ export function UpdateGroup({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [receipt, fixture, gap, check.isPending]);
+  }, [receipt, fixture, gap, checkingNow]);
   if (!machine) return null;
-  const status = updateStatus(machine, check.isPending || checking);
+  const status = updateStatus(machine, checkingNow || checking);
   const recheck = (
     <>
       <Button
         label="recheck"
         hint="Check for updates and check which Revit windows are open."
         refusal={fixture ? SEED_REFUSAL : gap ? "Tools is disconnected." : null}
-        busy={check.isPending}
-        onPress={() => check.mutate()}
+        busy={checkingNow}
+        onPress={() => void recheckNow()}
       />
-      {check.error ? <OutcomeLine kind="error" text="The update check failed." /> : null}
+      {checkError ? <OutcomeLine kind="error" text="The update check failed." /> : null}
     </>
   );
   if (

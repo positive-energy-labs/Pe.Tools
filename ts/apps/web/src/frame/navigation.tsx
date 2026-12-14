@@ -54,7 +54,6 @@ import {
   rawQuery,
   type Visit,
 } from "#/route/url";
-import { registeredPlace } from "#/shell/places";
 import type { HistoryAddressPort } from "#/work/history-rail";
 import type { WorkBinding } from "#/work/use-work";
 import { useDocuments } from "./documents";
@@ -100,7 +99,7 @@ function placePath(route: string): string | null {
 /** A sendable link to Place `row`: its route and stored fields only. */
 export function linkOf(row: Place): string | null {
   const path = placePath(row.route);
-  return path ? placeLink(path, row, registeredPlace(row.route)) : null;
+  return path ? placeLink(path, row) : null;
 }
 
 /* ── Place acts (ADR 0063 rule 3): every change is a host act that names a Place by id ───────── */
@@ -170,7 +169,7 @@ function placeActs(ports: PlacePorts) {
      * `fallback`, the document of the Place it was followed from.
      */
     follow(route: string, search: URLSearchParams, fallback: DocumentKey | null = null) {
-      const read = openerOf(route, search, registeredPlace(route));
+      const read = openerOf(route, search);
       if (!read.ok)
         return Promise.resolve(
           refused("invalid-place-link", `${shellRefusalText("invalid-place-link")} ${read.error}`),
@@ -293,7 +292,7 @@ const withChanges = (row: Place, changes: readonly Unanswered[]): Place =>
         : place,
     row,
   );
-const hasPlace = (route: string) => placeFieldsOf(route, registeredPlace(route)) !== null;
+const hasPlace = (route: string) => placeFieldsOf(route) !== null;
 
 export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -618,7 +617,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 
   const workLink = useCallback(() => {
     if (!shown) return undefined;
-    const fields = Object.fromEntries(placeSearch(shown, registeredPlace(shown.route)));
+    const fields = Object.fromEntries(placeSearch(shown));
     return subjectState(shown.route, fields).link ?? linkOf(shown) ?? undefined;
   }, [shown]);
 
@@ -719,10 +718,7 @@ export function usePlace<R extends RouteKey>(route: R) {
     if (named?.binding === "file") return named.route === route ? { file: named.file } : null;
     return document ? { target: document } : null;
   }, [document, work, route]);
-  const search = useMemo(
-    () => (row ? Object.fromEntries(placeSearch(row, registeredPlace(row.route))) : {}),
-    [row],
-  );
+  const search = useMemo(() => (row ? Object.fromEntries(placeSearch(row)) : {}), [row]);
   const historyAddress = useMemo<HistoryAddressPort>(
     () => ({
       read: () => rawQuery(router),

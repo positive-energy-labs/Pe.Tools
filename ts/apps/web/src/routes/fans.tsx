@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { cellPatches, routeAddress } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
+import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
 import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
@@ -14,7 +15,7 @@ import { calc as calcRead, roster as rosterReadOf, type FansCalcData } from "@pe
 import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { toReadingState, useDisplayedRead, useRead } from "#/work/use-read";
+import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import {
@@ -28,6 +29,12 @@ import {
 const FanPicture = lazy(() =>
   import("@pe/fans-web/picture").then((module) => ({ default: module.FanPicture })),
 );
+const words = routeDeclarations.fans.manifest.panes;
+const region = (id: keyof typeof words) => ({
+  id,
+  title: words[id].title,
+  help: words[id].purpose,
+});
 
 export const Route = createFileRoute("/fans")({
   component: FansRoute,
@@ -86,9 +93,6 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     target,
     fixture,
   });
-
-  const rosterReading = toReadingState(rosterRead);
-  const calcReading = toReadingState(calc);
 
   // The one Write to Revit (it was also a second, unread handle on the draw context): press stages
   // the write scope when one fan is in scope, then plans `sheet.apply`.
@@ -159,17 +163,11 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             startSide={{ floor: 160 }}
             endSide={{ floor: 180 }}
             start={
-              <Pane
-                id="calc-roster"
-                title="Fans"
-                help="Open fan ports"
-                scroll="auto"
-                busy={rosterRead.status === "loading"}
-              >
-                {rosterReading.state !== "reading" && (
+              <Pane {...region("calc-roster")} scroll="auto" busy={rosterRead.status === "loading"}>
+                {rosterRead.reading.state !== "reading" && (
                   <RosterBody
-                    roster={rosterReading}
-                    calc={calcReading}
+                    roster={rosterRead.reading}
+                    calc={calc.reading}
                     target={target}
                     fan={fanSubject.value}
                     rosterSearch={page.rosterSearch}
@@ -183,14 +181,8 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
               </Pane>
             }
             end={
-              <Pane
-                id="calc-inputs"
-                title="Inputs"
-                help="Edit fan inputs"
-                scroll="auto"
-                busy={calc.status === "loading"}
-              >
-                {calcReading.state !== "reading" && (
+              <Pane {...region("calc-inputs")} scroll="auto" busy={calc.status === "loading"}>
+                {calc.reading.state !== "reading" && (
                   <Sheet
                     slot={fansCalc}
                     work={hvac.work}
@@ -211,10 +203,10 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             sized={{ side: "start", px: 360 }}
             startSide={{ floor: 200 }}
             start={
-              calcReading.state !== "reading" && (
+              calc.reading.state !== "reading" && (
                 <Suspense fallback={<Loading what="loading 3D fan scene" />}>
                   <FanPicture
-                    calc={calcReading}
+                    calc={calc.reading}
                     target={target}
                     fan={fanSubject.value}
                     pose={pose.page}
@@ -238,16 +230,10 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
               )
             }
             end={
-              <Pane
-                id="calc-ledger"
-                title="Ledger"
-                help="Inspect ESP and provenance"
-                scroll="auto"
-                busy={calc.status === "loading"}
-              >
-                {calcReading.state !== "reading" && (
+              <Pane {...region("calc-ledger")} scroll="auto" busy={calc.status === "loading"}>
+                {calc.reading.state !== "reading" && (
                   <LedgerBody
-                    calc={calcReading}
+                    calc={calc.reading}
                     target={target}
                     selected={selected}
                     onSelect={onSelect}

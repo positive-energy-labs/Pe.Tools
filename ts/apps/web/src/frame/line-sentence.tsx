@@ -6,18 +6,16 @@ import {
   Dropped,
   LineMark,
   LineShell,
-  PageSlot,
   RevitSlot,
   SubjectSlot,
   ToolSlot,
   useLine,
 } from "./line-slots";
 
-const SLOTS: Record<Slot["name"], (props: { slot: Slot }) => ReactNode> = {
+const SLOTS: Partial<Record<Slot["name"], (props: { slot: Slot }) => ReactNode>> = {
   revit: RevitSlot,
   document: DocumentSlot,
   tool: ToolSlot,
-  page: PageSlot,
   subject: SubjectSlot,
 };
 
@@ -57,6 +55,7 @@ export function SentenceLine() {
                 </span>
               );
             const Picker = SLOTS[part.slot.name];
+            if (!Picker) return null;
             return (
               <span key={key} data-cap={part.slot.name} data-shed={part.shed || undefined}>
                 <Picker slot={part.slot} />

@@ -13,7 +13,6 @@ import { Button, OutcomeLine } from "@pe/ui/write";
 import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 
 import { disconnected, machineOf, updateProgressWords } from "./model";
-import { useAction } from "#/actions/use-action";
 import { useMachine } from "./use-machine";
 import { UpdateResultLine } from "./update";
 
@@ -40,7 +39,20 @@ function InstallGate({
   const gone = state !== null && disconnected(reading);
   const [expired, setExpired] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const dismiss = useAction<string, void>((id) => respondToUpdate(id, "dismiss"));
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
+  const dismiss = async (id: string) => {
+    if (dismissing) return;
+    setDismissing(true);
+    setDismissError(null);
+    try {
+      await respondToUpdate(id, "dismiss");
+    } catch (err) {
+      setDismissError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDismissing(false);
+    }
+  };
   const dialog = state && "dialog" in state ? state.dialog : null;
   const mayDismiss = dialog === "dismissible";
   const blocked = state !== null && (gone ? !dismissed : dialog !== "dismissed");
@@ -128,18 +140,16 @@ function InstallGate({
           ) : state ? (
             <OutcomeLine kind="busy" text={updateProgressWords(state)} />
           ) : null}
-          {dismiss.error && !gone ? (
-            <OutcomeLine kind="error" text={dismiss.error.message} />
-          ) : null}
+          {dismissError && !gone ? <OutcomeLine kind="error" text={dismissError} /> : null}
           {notices}
           {gone || mayDismiss ? (
             <Button
               label="Dismiss"
               kind="quiet"
-              busy={dismiss.isPending}
+              busy={dismissing}
               onPress={() => {
                 if (gone) setDismissed(true);
-                else if (requestId) dismiss.mutate(requestId);
+                else if (requestId) void dismiss(requestId);
               }}
             />
           ) : null}

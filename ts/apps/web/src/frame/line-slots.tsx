@@ -322,24 +322,6 @@ export function RevitSlot({ slot }: { slot: Slot }) {
   );
 }
 
-export function PageSlot({ slot }: { slot: Slot }) {
-  const line = useLine();
-  return (
-    <SlotPicker
-      slot={slot}
-      triggerLabel={"Page: " + slot.word + "; choose another page"}
-      label="This tool's pages"
-      rows={line.stages.map((stage) =>
-        leaf(stage.id, {
-          label: stage.word,
-          current: stage.id === line.stage,
-          run: () => line.chooseStage(stage.id),
-        }),
-      )}
-    />
-  );
-}
-
 export function LineMark({ mark }: { mark: Mark }) {
   const line = useLine();
   const open = useOpenRegisterRow(line.state.find ? line.closeFind : undefined);

@@ -2,6 +2,7 @@ import { Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { routeAddress, type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
+import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { DUCTS_DETAIL_LIMIT } from "@pe/duct-systems-contract/ducts-read";
 import { ductSystemsWork } from "@pe/duct-systems-contract/product";
 import { useDuctAttention } from "@pe/ducts-web/attention";
@@ -27,7 +28,7 @@ import {
 } from "@pe/duct-systems-web/screen/screen";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { toReadingState, useDisplayedRead, useRead } from "#/work/use-read";
+import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
 import {
@@ -38,16 +39,13 @@ import {
   type WorkView,
 } from "#/work/work-route";
 
-/** Each region's purpose, read by the Foldout manual from the pane's `id` and `help`. */
-const HELP = {
-  systems: "Choose a system to inspect",
-  tree: "Inspect the opened systems and their runs",
-  design: "Stage the design criteria and friction rate over the firm file",
-  picture: "Inspect the model or schematic",
-  allRules: "Price every read fitting type",
-  rules: "Price this system's fitting types",
-  rulings: "Review assumptions and planned writes",
-};
+/** Each pane's title and purpose from the Route Manifest: its region of the Foldout manual. */
+const words = routeDeclarations["duct-systems"].manifest.panes;
+const region = (id: keyof typeof words) => ({
+  id,
+  title: words[id].title,
+  help: words[id].purpose,
+});
 
 export const Route = createFileRoute("/duct-systems")({
   component: DuctSystemsRoute,
@@ -116,9 +114,6 @@ function useDuctSystemsScreen(
     target,
     fixture,
   });
-  const rosterReading = toReadingState(roster);
-  const networkReading = toReadingState(network);
-  const pricingReading = toReadingState(pricing);
   const displayed = useDisplayedRead(pricing);
 
   const evidence = () => ({
@@ -156,8 +151,8 @@ function useDuctSystemsScreen(
 
   const pane: DuctsPaneProps = {
     target,
-    pricing: pricingReading,
-    network: networkReading,
+    pricing: pricing.reading,
+    network: network.reading,
     work: {
       state: hvac.workState,
       revision: hvac.work.revision ?? null,
@@ -177,14 +172,8 @@ function useDuctSystemsScreen(
   // Each body draws once its first read answers, so arriving data moves nothing.
   const hasSubject = systemSubject.ids.length > 0 || systemSubject.value.kind === "all";
   const design = (
-    <Pane
-      id="design"
-      title="Design"
-      help={HELP.design}
-      scroll="auto"
-      busy={pricing.status === "loading"}
-    >
-      {pricingReading.state !== "reading" && (
+    <Pane {...region("design")} scroll="auto" busy={pricing.status === "loading"}>
+      {pricing.reading.state !== "reading" && (
         <Sheet
           slot={designCalc}
           work={hvac.work}
@@ -216,15 +205,9 @@ function useDuctSystemsScreen(
             sized={{ side: "start", px: 240 }}
             startSide={{ floor: 160 }}
             start={
-              <Pane
-                id="e-systems"
-                title="Systems"
-                help={HELP.systems}
-                scroll="clip"
-                busy={roster.status === "loading"}
-              >
-                {rosterReading.state !== "reading" && (
-                  <SystemsPane pane={pane} roster={rosterReading} systemSearch={systemSearch} />
+              <Pane {...region("e-systems")} scroll="clip" busy={roster.status === "loading"}>
+                {roster.reading.state !== "reading" && (
+                  <SystemsPane pane={pane} roster={roster.reading} systemSearch={systemSearch} />
                 )}
               </Pane>
             }
@@ -239,13 +222,11 @@ function useDuctSystemsScreen(
                   endSide={{ floor: 140 }}
                   start={
                     <Pane
-                      id="e-sidebar"
-                      title="System tree"
-                      help={HELP.tree}
+                      {...region("e-sidebar")}
                       scroll="clip"
                       busy={pricing.status === "loading"}
                     >
-                      {pricingReading.state !== "reading" && (
+                      {pricing.reading.state !== "reading" && (
                         <TreePane pane={pane} treeSearch={treeSearch} />
                       )}
                     </Pane>
@@ -271,15 +252,8 @@ function useDuctSystemsScreen(
                 sized={{ side: "end", px: 176 }}
                 endSide={{ floor: 120 }}
                 start={
-                  <Pane
-                    id="e-picture"
-                    title="Picture"
-                    help={HELP.picture}
-                    head={false}
-                    body="flush"
-                    scroll="clip"
-                  >
-                    {pricingReading.state !== "reading" && (
+                  <Pane {...region("e-picture")} head={false} body="flush" scroll="clip">
+                    {pricing.reading.state !== "reading" && (
                       <Suspense fallback={<Loading what="loading 3D duct scene" />}>
                         <NetworkPicture
                           pane={pane}
@@ -303,38 +277,24 @@ function useDuctSystemsScreen(
                 }
                 end={
                   hasSubject ? (
-                    <Pane
-                      id="e-rules"
-                      title="This system’s rules"
-                      help={HELP.rules}
-                      scroll="auto"
-                      busy={pricing.status === "loading"}
-                    >
-                      {pricingReading.state !== "reading" && <RulesBody pane={pane} />}
+                    <Pane {...region("e-rules")} scroll="auto" busy={pricing.status === "loading"}>
+                      {pricing.reading.state !== "reading" && <RulesBody pane={pane} />}
                     </Pane>
                   ) : (
                     <Pane
-                      id="e-rules-all"
-                      title="All-systems rules"
-                      help={HELP.allRules}
+                      {...region("e-rules-all")}
                       scroll="auto"
                       busy={pricing.status === "loading"}
                     >
-                      {pricingReading.state !== "reading" && <AllRulesBody pane={pane} />}
+                      {pricing.reading.state !== "reading" && <AllRulesBody pane={pane} />}
                     </Pane>
                   )
                 }
               />
             }
             end={
-              <Pane
-                id="e-inbox"
-                title="Rulings"
-                help={HELP.rulings}
-                scroll="clip"
-                busy={pricing.status === "loading"}
-              >
-                {pricingReading.state !== "reading" && (
+              <Pane {...region("e-inbox")} scroll="clip" busy={pricing.status === "loading"}>
+                {pricing.reading.state !== "reading" && (
                   <InboxBody pane={pane} rulingSearch={rulingSearch} />
                 )}
               </Pane>
