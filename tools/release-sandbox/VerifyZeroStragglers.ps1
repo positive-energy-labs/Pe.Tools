@@ -14,7 +14,7 @@ $claimPath = Join-Path $root 'state\service\host.json'
 if (!(Test-Path -LiteralPath $claimPath)) { throw "Service receipt not found: $claimPath" }
 
 $claim = Get-Content -LiteralPath $claimPath -Raw | ConvertFrom-Json
-$serverPid = [int]$claim.pid
+$shimPid = [int]$claim.pid
 if (!('PeConsoleObserver' -as [type])) { Add-Type -Path "$PSScriptRoot\Windows.cs" }
 
 function Get-ProcessTable {
@@ -42,16 +42,15 @@ function Get-Descendants([hashtable]$ByPid, [int]$RootPid) {
 }
 
 $before = Get-ProcessTable
-if (!$before.ContainsKey($serverPid)) { throw "Claimed Node server PID $serverPid is not running." }
-$server = $before[$serverPid]
-if ($server.Executable -ne $nodeExe -or !$server.StartUtc -or
-    [math]::Abs(([datetimeoffset]::Parse($server.StartUtc) - [datetimeoffset]::Parse($claim.processStartUtc)).TotalSeconds) -gt 2) {
-    throw "Claimed server PID $serverPid does not match the installed Node path and process start."
+$launcher = $before[$shimPid]
+if (!$launcher -or $claim.lane -ne 'installed' -or $claim.executablePath -ne $hostExe -or
+    $launcher.Executable -ne $hostExe -or !$launcher.StartUtc -or
+    [math]::Abs(([datetimeoffset]::Parse($launcher.StartUtc) - [datetimeoffset]::Parse($claim.processStartUtc)).TotalSeconds) -gt 2) {
+    throw "Claimed launcher PID $shimPid does not match the installed host path and process start."
 }
-$shimPid = [int]$server.ParentPid
-if (!$before.ContainsKey($shimPid) -or $before[$shimPid].Executable -ne $hostExe) {
-    throw "Expected Pe.Host.exe parent for Node PID $serverPid; found parent PID $shimPid ($($before[$shimPid].Executable))."
-}
+$servers = @($before.Values | Where-Object { $_.ParentPid -eq $shimPid -and $_.Executable -eq $nodeExe })
+if ($servers.Count -ne 1) { throw "Expected one installed Node server child of Pe.Host.exe ($shimPid)." }
+$serverPid = [int]$servers[0].Pid
 
 $tracked = @(Get-Descendants $before $shimPid)
 $trackedIds = @($tracked | ForEach-Object { [int]$_.Pid })
