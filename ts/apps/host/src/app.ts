@@ -840,9 +840,10 @@ const familiesReaderLayer = FamiliesReader.layer(
       documentRow: fleetRosterRow,
       readNative: readFleet,
       workerDocument: (fleet, sdkSession, openId) =>
-        fleetResolveSession(fleet, { sdkSession }).pipe(
+        fleetResolveSession(fleet, { session: { id: sdkSession } }).pipe(
           Effect.map((attached) => {
-            const match = attached.documents.find((doc) => doc.act.fence.openId === openId);
+            const matches = attached.documents.filter((doc) => doc.act.fence.openId === openId);
+            const match = matches.length === 1 ? matches[0] : undefined;
             return match
               ? { session: attached.sessionId, key: match.act.key, fence: match.act.fence }
               : undefined;

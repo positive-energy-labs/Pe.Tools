@@ -236,7 +236,6 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     }
     case "schedule-reading": {
       const cache = yield* HeavyReadCache;
-      const doc = (yield* fleet.roster).documents.find((d) => d.act.key === request.target);
       return yield* readSchedule(
         {
           key: `schedule.grid.${request.subject}`,
@@ -246,7 +245,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
               : request.subject === "saved"
                 ? { id: request.id }
                 : {},
-          target: doc ? { ...doc.act, session: doc.sessionId } : undefined,
+          target: request.target,
         },
         cache,
         fleet,

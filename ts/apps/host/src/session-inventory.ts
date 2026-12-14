@@ -21,8 +21,8 @@ import {
   HOST_RPC_SDK_SESSION_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
-import { RevitFleet, type FleetRoster } from "@pe/host-core";
-import { matchRosterDocument, type TargetDocumentRow } from "@pe/host-internal/target-homes";
+import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-core";
+import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import type { HostFacts } from "./host-facts.ts";
@@ -151,7 +151,18 @@ export function resolveSessionInRoster(
 ): Effect.Effect<
   { readonly sessionId: string; readonly document?: TargetDocumentRow },
   InvalidRead
-> {}
+> {
+  const result = resolveRoster(roster, scope);
+  if (result instanceof Refused)
+    return Effect.fail(
+      new InvalidRead({
+        status: result.status,
+        message: result.message,
+        problem: scope.documentKey && result.status === 409 ? "target.closed" : result.problem,
+      }),
+    );
+  return Effect.succeed({ sessionId: result.sessionId, document: result.document });
+}
 
 /** Fleet arrivals and document lineage advance the same shell inventory. */
 export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (

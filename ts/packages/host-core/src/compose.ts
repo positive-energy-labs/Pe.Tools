@@ -65,6 +65,8 @@ import {
   type WorkWrite,
 } from "./services.ts";
 
+export { resolveRoster, dispatchRead } from "./fleet/revit-read.ts";
+
 /** Every bottom port a shell (desktop, Cloudflare Worker/DO, or Gate 3 in-memory test) provides. */
 export type CorePorts =
   | AuthorityDb

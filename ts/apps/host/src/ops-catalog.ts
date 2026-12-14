@@ -1,4 +1,3 @@
-import { documentKeySchema } from "@pe/host-contracts/agent";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   type HostSessionScope,
@@ -10,11 +9,10 @@ import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { matchRosterDocument } from "@pe/host-internal/target-homes";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import { requireHostMount } from "./command-registry.ts";
 import { boundOperations } from "./gateway-catalog.ts";
-import { readSessionScope } from "./session-inventory.ts";
+import { resolveSessionInRoster, readSessionScope } from "./session-inventory.ts";
 
 // A selected bridge names the operations it binds and the generated catalog supplies their rows.
 // Without one, the generated catalog keeps the vocabulary discoverable; bridgeCatalogError reports
@@ -41,6 +39,20 @@ const unavailableCatalog = (error: Refused) => ({
 
 export const readOpsCatalog = Effect.fn("OpsCatalog.read")(
   function* (scope: HostSessionScope) {
+    const { sessionId } = yield* resolveSessionInRoster(
+      yield* (yield* RevitFleet).roster,
+      scope,
+    ).pipe(
+      Effect.mapError((error) =>
+        refused(
+          scope.bridgeSessionId && error.problem === "no-revit-session"
+            ? "The exact bridge attachment is no longer available"
+            : error.message,
+          error.problem,
+          error.status,
+        ),
+      ),
+    );
     const answer = yield* (yield* RevitRead)
       .native("host.ops.catalog", {
         via: null,
