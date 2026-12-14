@@ -1,88 +1,94 @@
-import { createHash } from "node:crypto";
+import * as Agent from "@pe/host-contracts/agent";
+import { createPeClient, httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import { documentRequestSchema } from "@pe/host-contracts/agent/target";
 import { timelineReads } from "@pe/product-catalog/contracts";
-import { callCatalogRoute, createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
-import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { mentionOf, readDocumentMention } from "./mention.ts";
+
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
+import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { contextFetch as fetch } from "@pe/runtime/context";
-import {
-  sdkSessionSelectionSchema,
-  actionControls,
-  machineAttachments,
-  familiesRouteState,
-  routeAddress,
-  routeFacingSchema,
-  builtinViewRoute,
-  familyCatalogRequest,
-  refusalSchema,
-  workKey,
-  readWorks,
-  statelessReadResponse,
-  workHandleSchema,
-  workTimelineSchema,
-  WORK_TIMELINE_READ,
-  type ActionReceipt,
-  type CapabilityActOutcome,
-  capabilityCatalogSchema,
-  capabilityOpensPlace,
-  doCapabilityKindOf,
-  capabilityKindSchema,
-  capabilityMap,
-  capabilityNeedsSchema,
-  documentRequestSchema,
-  documentKeySchema,
-  findCapabilities,
-  mentionOf,
-  readDocumentMention,
-  message,
-  parseContributionKey,
-  parseRouteKey,
-  pageSlugOf,
-  type Capability,
-  type CapabilityCatalog,
-  type DocumentRequest,
-  bindFile,
-  fileAddressSchema,
-  workQuery,
-} from "@pe/host-contracts/agent";
+
+import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
 import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
-import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
+import { HostRpcCaller, type ResolvedTarget } from "@pe/product-catalog/node/host-rpc-caller";
+import { coerceJsonObject } from "../shared/coerce.ts";
 import {
   assertPendingDoMatch,
   callHostDoRaw,
   cliDo,
   readPlaceOpening,
 } from "../shared/scripting.ts";
-import z from "zod";
-import { HostRpcCaller, type ResolvedTarget } from "@pe/product-catalog/node/host-rpc-caller";
-import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
-import { coerceJsonObject } from "../shared/coerce.ts";
+import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
 import { peSourceTree } from "./source-tree.ts";
+
+type DocumentRequest = z.infer<typeof documentRequestSchema>;
+
+/** The compressed map: counts per kind and a few rows per kind. Map before territory. */
+function capabilityMap(rows: readonly Agent.Capability[], perKind = 4) {
+  const kinds = Agent.capabilityKindSchema.options.map((kind) => {
+    const of = rows.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
+    return {
+      kind,
+      count: of.length,
+      mutating: of.filter((row) => row.mutates).length,
+      top: of.slice(0, perKind).map((row) => ({ key: row.key, title: row.title })),
+    };
+  });
+  return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
+}
+
+/** Dispatch a discoverable HTTP entry through its declared method and schema. */
+async function callCatalogRoute(
+  base: string,
+  key: string,
+  input: unknown,
+  transport: typeof fetch = fetch,
+): Promise<Response> {
+  const id = key.replace(/^route:/, "") as keyof Agent.Routes;
+  const row = httpRoutes[id];
+  if (!row?.discovery) throw Error(`No callable catalog route: ${key}`);
+  const url = new URL(row.path, base);
+  if (row.method === "GET") {
+    url.searchParams.set(
+      "query",
+      JSON.stringify(row.discovery.input ? row.discovery.input.parse(input) : input),
+    );
+    return transport(url);
+  }
+  return transport(url, {
+    method: row.method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(row.body.parse(input)),
+  });
+}
 
 const pageAfterSchema = z.strictObject({ after: z.number().int().nonnegative().optional() });
 const requireDocumentKey = (needs: string, key: string | undefined) => {
-  if (needs !== "nothing" && needs !== "session" && !documentKeySchema.safeParse(key).success)
+  if (needs !== "nothing" && needs !== "session" && !Agent.documentKeySchema.safeParse(key).success)
     throw Error("Target choose: missing. Pass documentKey from pe_find.");
 };
 
 /** `<home>/<path>` as the file Work of `route`; a file whose home holds another route refuses. */
 function fileWorkKey(address: string, route: string) {
   const cut = address.indexOf("/");
-  const file = fileAddressSchema.safeParse({
+  const file = Agent.fileAddressSchema.safeParse({
     home: address.slice(0, cut),
     path: address.slice(cut + 1),
   });
   if (cut < 1 || !file.success)
     throw Error(`Expected a file address <home>/<path>, not "${address}".`);
-  const key = bindFile(file.data);
+  const key = Agent.bindFile(file.data);
   if (key.route !== route)
     throw Error(`${address} holds route:${key.route} Work, not route:${route}.`);
   return key;
 }
 
-function routeWorkScope(target: DocumentRequest, catalog?: CapabilityCatalog) {
+function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatalog) {
   const matches = catalog
-    ? machineAttachments(catalog.machine).flatMap((a) =>
+    ? Agent.machineAttachments(catalog.machine).flatMap((a) =>
         (a.documents ?? [])
           .filter((d) => d.key === target.key && (!target.session || a.session === target.session))
           .map(() => a.session),
@@ -120,8 +126,8 @@ export const peFind = createTool({
     "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
     query: z.string().optional().describe("Keywords describing what you need."),
-    kind: capabilityKindSchema.optional(),
-    needs: capabilityNeedsSchema
+    kind: Agent.capabilityKindSchema.optional(),
+    needs: Agent.capabilityNeedsSchema
       .optional()
       .describe(
         "document includes project-document and family-document capabilities. Other needs match exactly. This filters requirements, not current availability.",
@@ -149,7 +155,7 @@ export const peFind = createTool({
         map: capabilityMap(offered),
         hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
       };
-    const rows = findCapabilities(offered, input);
+    const rows = Agent.findCapabilities(offered, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     return {
       at: catalog.at,
@@ -181,7 +187,7 @@ const runInputSchema = z.object({
     ),
   key: z.string().min(1).describe("A capability key from pe_find."),
   input: z.unknown().optional().describe("Matches the row's input schema."),
-  documentKey: documentKeySchema
+  documentKey: Agent.documentKeySchema
     .optional()
     .describe("Required for document capabilities. Use the key returned by pe_find."),
   session: z
@@ -190,7 +196,7 @@ const runInputSchema = z.object({
     .optional()
     .describe("With documentKey, constrain the call to this exact Revit session from pe_find."),
   target: z
-    .union([sdkSessionSelectionSchema, documentRequestSchema])
+    .union([Agent.sdkSessionSelectionSchema, documentRequestSchema])
     .optional()
     .describe(
       "SDK selection {id} or {pid} for session work. Document requests may instead use flat documentKey and session.",
@@ -270,9 +276,9 @@ export const peDo = createTool({
     const { key, documentKey, session, target } = parsed;
     if ((target && (documentKey || session)) || (session && !documentKey))
       return refuse(key, "Use documentKey with optional session, or pass target.");
-    if (parseContributionKey(key)?.kind === "member")
+    if (Agent.parseContributionKey(key)?.kind === "member")
       return refuse(key, "Members are read/mention-only and cannot execute.");
-    if (!doCapabilityKindOf(key))
+    if (!Agent.doCapabilityKindOf(key))
       return executeTool(parsed, context, (row) => {
         if (row.effect === "command" && (row.kind === "route-doc" || row.key.endsWith(".set")))
           return null;
@@ -287,7 +293,7 @@ export const peDo = createTool({
         input: wantInput,
         mode: parsed.mode,
         target: wantTarget,
-        opening: capabilityOpensPlace(key)
+        opening: Agent.capabilityOpensPlace(key)
           ? await readPlaceOpening(context.host.baseUrl, id)
           : undefined,
       });
@@ -315,12 +321,14 @@ export const peDo = createTool({
             );
       return formatDoOutcome(key, outcome);
     } catch (error) {
-      return refuse(key, message(error));
+      return refuse(key, Agent.message(error));
     }
   },
 });
 
-const pageMutationKey = z.string().refine((key) => pageSlugOf(key) !== null, "Expected a Page key");
+const pageMutationKey = z
+  .string()
+  .refine((key) => Agent.pageSlugOf(key) !== null, "Expected a Page key");
 export const pePageAppend = createTool({
   id: "pe_page_append",
   description:
@@ -333,7 +341,7 @@ export const pePageAppend = createTool({
   // The row names the document Pea worked on, as a Page's own row names its load's (ADR 0062).
   execute: ({ key, event, documentKey }, { host }) =>
     createPeClient(host.baseUrl, fetch).call("page.append", {
-      params: { slug: pageSlugOf(key)! },
+      params: { slug: Agent.pageSlugOf(key)! },
       body: event,
       ...(documentKey ? { query: { target: documentKey } } : {}),
     }),
@@ -342,7 +350,7 @@ export const pePageAppend = createTool({
 async function executeTool(
   input: RunInput,
   context: McpToolContext,
-  gate: (row: Capability) => string | null,
+  gate: (row: Agent.Capability) => string | null,
 ): Promise<Record<string, unknown>> {
   const { host } = context;
   if (
@@ -355,7 +363,7 @@ async function executeTool(
       ...input,
       target: { kind: "document", key: input.documentKey, session: input.session },
     };
-  const contribution = parseContributionKey(input.key);
+  const contribution = Agent.parseContributionKey(input.key);
   if (/^(pod|script|page|skill|member):/.test(input.key) && !contribution)
     return refuse(
       input.key,
@@ -434,14 +442,14 @@ async function executeTool(
   }
 }
 
-function formatDoOutcome(key: string, outcome: CapabilityActOutcome, rawScript = false) {
+function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome, rawScript = false) {
   if (outcome.kind === "refused")
     return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
   if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
   if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
   const receipt = outcome.result.receipt;
   return {
-    ok: receipt.state === "succeeded" || Object.hasOwn(actionControls, key.slice(3)),
+    ok: receipt.state === "succeeded" || Object.hasOwn(Agent.actionControls, key.slice(3)),
     key,
     target: {
       session: receipt.target.kind === "session" ? receipt.target.session : null,
@@ -459,16 +467,16 @@ type Outcome = {
   target: ResolvedTarget;
   result: unknown;
   elapsedMs?: number;
-  source?: Capability["package"];
+  source?: Agent.Capability["package"];
   bytesBase64?: string;
 };
 
 async function dispatch(
   host: PeaToolHost,
-  row: Capability,
+  row: Agent.Capability,
   input: RunInput,
   viewThread?: string,
-  catalog?: CapabilityCatalog,
+  catalog?: Agent.CapabilityCatalog,
 ): Promise<Outcome> {
   const coerced = coerceJsonObject(input.input);
   const payload: Record<string, unknown> =
@@ -520,7 +528,7 @@ async function dispatch(
     }
     case "page": {
       if (input.target) throw Error("A Page shelf takes no Revit target override.");
-      const slug = pageSlugOf(row.key);
+      const slug = Agent.pageSlugOf(row.key);
       if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
       const res = await createPeClient(host.baseUrl, fetch).response("page.state", {
         params: { slug },
@@ -571,10 +579,10 @@ async function dispatch(
         if (view[2] === "view") response = await read(payload.instance);
         else {
           const { place: named, facing: face, ...rest } = payload;
-          const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
+          const facing = face === undefined ? undefined : Agent.routeFacingSchema.parse(face);
           if (facing && named !== undefined) throw Error("facing opens the tool: omit place.");
-          const builtin = builtinViewRoute(route);
-          const spec = builtin && routeAddress(builtin).agent;
+          const builtin = Agent.builtinViewRoute(route);
+          const spec = builtin && Agent.routeAddress(builtin).agent;
           // Values the lease takes open the Place on them (one step); a name the view's facts
           // must resolve opens the Place, then sets.
           const lease =
@@ -665,7 +673,7 @@ async function dispatch(
           result,
         };
       }
-      const parsed = parseRouteKey(row.key);
+      const parsed = Agent.parseRouteKey(row.key);
       if (parsed && row.source === "route graph")
         return { ok: true, target: scopeTarget, result: await routeGraph(host, parsed.route) };
       if (!parsed) throw new Error(`Malformed route key '${row.key}'.`);
@@ -680,7 +688,7 @@ async function dispatch(
       const file = input.file === undefined ? undefined : fileWorkKey(input.file, parsed.route);
       const document = documentTarget(input.target);
       const scope = file
-        ? { query: new URLSearchParams(workQuery(file)).toString(), target: scopeTarget }
+        ? { query: new URLSearchParams(Agent.workQuery(file)).toString(), target: scopeTarget }
         : document
           ? routeWorkScope(document, catalog)
           : { query: "", target: scopeTarget };
@@ -689,13 +697,14 @@ async function dispatch(
           await routeFetch(host, parsed.route, scope.query),
           payload.schema === true,
         );
-        if (parsed.route === familiesRouteState.route && !("isError" in result))
+        if (parsed.route === Agent.familiesRouteState.route && !("isError" in result))
           result.hint =
             "This is authored Work. Read route:families.view for the currently visible matrix or past reading; no matrix read is started.";
         // ponytail: families is the only route keyed by loaded Revit types; generalize when a second route needs it
-        if (parsed.route !== familiesRouteState.route || "isError" in result)
+        if (parsed.route !== Agent.familiesRouteState.route || "isError" in result)
           return { ok: !("isError" in result), target: scope.target, result };
-        const familyScope = familiesRouteState.schema.safeParse(result.doc).data?.scope.edit?.value;
+        const familyScope = Agent.familiesRouteState.schema.safeParse(result.doc).data?.scope.edit
+          ?.value;
         if (!familyScope)
           return {
             ok: true,
@@ -716,7 +725,7 @@ async function dispatch(
             timeoutMs: input.timeoutSeconds * 1000,
           }).call(
             "revit.catalog.loaded-families",
-            familyCatalogRequest(familyScope),
+            Agent.familyCatalogRequest(familyScope),
           )) as RevitCatalogLoadedFamilies.Res.Response;
           const scopeTypes = res.families.map((f) => ({
             familyName: f.familyName,
@@ -727,7 +736,7 @@ async function dispatch(
           return {
             ok: true,
             target: scope.target,
-            result: { ...result, scopeTypesError: message(error) },
+            result: { ...result, scopeTypesError: Agent.message(error) },
           };
         }
       }
@@ -773,7 +782,7 @@ function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
   };
 }
 
-async function contributionRead(host: PeaToolHost, row: Capability) {
+async function contributionRead(host: PeaToolHost, row: Agent.Capability) {
   if (!row.package) throw Error("Contribution has no admitted source");
   const res = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
     query: { key: row.key, sha256: row.package.sha256 },
@@ -794,7 +803,9 @@ const documentTarget = (t: RunInput["target"]): DocumentRequest | undefined =>
 const transportScope = (t: RunInput["target"]): HostSessionScope =>
   !t ? {} : "kind" in t ? { documentKey: t.key, bridgeSessionId: t.session } : { session: t };
 
-function scriptResultForModel(action: Extract<ActionReceipt, { state: "succeeded" }>): unknown {
+function scriptResultForModel(
+  action: Extract<Agent.ActionReceipt, { state: "succeeded" }>,
+): unknown {
   const res = action.result as
     | { status?: string; diagnostics?: { stage?: string; severity?: string }[] }
     | undefined;
@@ -839,15 +850,15 @@ async function valueOnce(host: PeaToolHost, read: string, args: unknown) {
     return {
       status: res.status,
       value: undefined,
-      works: [] as ReturnType<typeof readWorks>,
+      works: [] as ReturnType<typeof Agent.readWorks>,
       ok: false as const,
       text: await res.text(),
     };
-  const answer = statelessReadResponse(z.unknown()).safeParse(await res.json()).data;
+  const answer = Agent.statelessReadResponse(z.unknown()).safeParse(await res.json()).data;
   return {
     status: res.status,
     value: answer?.value,
-    works: readWorks(answer?.deps ?? []),
+    works: Agent.readWorks(answer?.deps ?? []),
     ok: true as const,
   };
 }
@@ -862,7 +873,7 @@ async function timelineStep(
   target: ResolvedTarget,
 ): Promise<Record<string, unknown>> {
   const view = await routeFetch(host, route, queryString);
-  const key = workHandleSchema.safeParse(view.handle).data?.key;
+  const key = Agent.workHandleSchema.safeParse(view.handle).data?.key;
   if (!key || view.revision !== expectedRevision)
     throw Error(
       `Work changed before restoring. Read route:${route} again and pass its expectedRevision.`,
@@ -873,9 +884,9 @@ async function timelineStep(
       ? ((await valueOnce(host, place, { target: target.documentKey }).catch(() => null))?.works ??
         [])
       : [];
-  const works = [...new Map([key, ...read].map((m) => [workKey(m), m])).values()];
-  const { status, value } = await valueOnce(host, WORK_TIMELINE_READ, { works });
-  const timeline = workTimelineSchema.safeParse(value).data;
+  const works = [...new Map([key, ...read].map((m) => [Agent.workKey(m), m])).values()];
+  const { status, value } = await valueOnce(host, Agent.WORK_TIMELINE_READ, { works });
+  const timeline = Agent.workTimelineSchema.safeParse(value).data;
   if (!timeline) throw Error(`The Timeline for route:${route} could not be read (${status}).`);
   const expected = timeline[direction];
   if (!expected)
@@ -928,7 +939,7 @@ async function routeFetch(
 export async function readCatalog(
   url: string,
   scope: HostSessionScope = {},
-): Promise<CapabilityCatalog | { isError: true; content: string }> {
+): Promise<Agent.CapabilityCatalog | { isError: true; content: string }> {
   try {
     const res = await createPeClient(url, fetch).response("capabilities.find", {
       query: {
@@ -937,14 +948,14 @@ export async function readCatalog(
         ...(scope.session && { sdk: JSON.stringify(scope.session) }),
       },
     });
-    const parsed = capabilityCatalogSchema.safeParse(await res.json());
+    const parsed = Agent.capabilityCatalogSchema.safeParse(await res.json());
     return res.ok && parsed.success
       ? parsed.data
       : { isError: true, content: `GET ${url}/pe/capabilities failed (${res.status}).` };
   } catch (error) {
     return {
       isError: true,
-      content: `Couldn't reach the host at ${url} (${message(error)}). Is the host running?`,
+      content: `Couldn't reach the host at ${url} (${Agent.message(error)}). Is the host running?`,
     };
   }
 }
@@ -968,10 +979,12 @@ const refuse = (key: string, content: string) => ({
   target: { session: null } satisfies ResolvedTarget,
 });
 const refuseError = (key: string, error: unknown) => {
-  const refusal = refusalSchema.safeParse((error as { refusal?: unknown } | null)?.refusal).data;
+  const refusal = Agent.refusalSchema.safeParse(
+    (error as { refusal?: unknown } | null)?.refusal,
+  ).data;
   return refusal
     ? { ...refuse(key, JSON.stringify({ refusal })), refusal }
-    : refuse(key, message(error));
+    : refuse(key, Agent.message(error));
 };
 
 const derivedDoId = (ctx: McpToolContext): string => {
@@ -1009,7 +1022,7 @@ export const peFeedback = createTool({
         ? { feedbackId: ans.feedbackId }
         : fail(res.status);
     } catch (error) {
-      return fail(message(error));
+      return fail(Agent.message(error));
     }
   },
 });

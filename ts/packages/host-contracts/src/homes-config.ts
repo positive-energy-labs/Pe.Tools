@@ -44,4 +44,3 @@ export const homesStatusSchema = z.strictObject({
   ),
   firmNotice: z.string().nullable(),
 });
-export type HomesStatus = z.infer<typeof homesStatusSchema>;

@@ -45,7 +45,7 @@ export const nativeOutputSchema = <K extends HostOperationKey>(
  * `native(key)` in `handle.ts` and the host's native body both decode with these.
  */
 const role = z.enum(["acquire", "validate", "join", "beyond", "none"]);
-export const nativeArgs = z.object({
+const nativeArgs = z.object({
   key: z.string(),
   request: z.unknown(),
   target: executionTargetSchema,

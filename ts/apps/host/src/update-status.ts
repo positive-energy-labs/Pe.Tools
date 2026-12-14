@@ -1,20 +1,24 @@
 import {
   INSTALL_FAILED,
+  updateEvidence,
   type FinalUpdateOutcome,
-  type UpdateEvidence,
   type UpdateLifecycle,
   type UpdateOutcome,
   type UpdateProgress,
   type UpdateResult,
   type UpdateVerdict,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
 import { type Envelope, type UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import { basename } from "node:path";
-import { z } from "zod";
+
 import type { HistoryEntry, StoredUpdate } from "./update-record.ts";
 
 import type { UpdateFact } from "./update-reader-contract.ts";
 import { type Admission, type leg, type Receipt, type ReceiptLeg } from "./update-record.ts";
+
+type UpdateEvidence = z.infer<typeof updateEvidence>;
 
 const UPDATE_EVIDENCE_MS = 30_000;
 const RESULT_MS = 120_000;

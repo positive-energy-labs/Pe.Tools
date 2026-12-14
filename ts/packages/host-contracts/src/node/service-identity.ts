@@ -1,32 +1,26 @@
+import type { HomeRoot, StateDirectory, StateRoot } from "../storage-types.ts";
 // Product service identity owns the product root and lane-to-name mapping.
 // The SDK owns the worktree hash shared with its C# client.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { filesystemPath, productPath } from "./windows-path.ts";
 import {
   hostProcessIdentity,
   productIdentity,
   productInstallLayout,
   productPathNames,
 } from "../contracts/product.ts";
-import {
-  documentsUserRoot,
-  firmHome,
-  insideTestRoot,
-  useHomesConfig,
-  homesConfigKind,
-} from "./product-paths.ts";
 import type { Home } from "../homes.ts";
 import type { HostLane, RuntimeOwner } from "../runtime-owner.ts";
 import { mintStatePath } from "../store-paths.ts";
-import { derivedIn } from "./kinds.ts";
-import type {
-  DerivedDir,
-  HomeRoot,
-  StateDirectory,
-  StatePath,
-  StateRoot,
-} from "../storage-types.ts";
+import {
+  documentsUserRoot,
+  firmHome,
+  homesConfigKind,
+  insideTestRoot,
+  useHomesConfig,
+} from "./product-paths.ts";
+import { filesystemPath, productPath } from "./windows-path.ts";
+
 import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
 
 /**
@@ -35,7 +29,7 @@ import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-serv
  * under a content home (ADR 0037 rule 6): `homes` is the home list, and every home in it fences.
  * The C# twin is `ProductPathing.StateRoot`; both suites assert `runtime-ownership.fixture.json`.
  */
-export function stateRoot(
+function stateRoot(
   lane: HostLane,
   ownerRoot: string,
   productHome?: string,
@@ -65,7 +59,7 @@ export function stateRoot(
   return root;
 }
 
-function containsPath(root: string, child: string): boolean {
+export function containsPath(root: string, child: string): boolean {
   const path = productPath(root);
   if (path !== productPath(child)) return false;
   const away = path.relative(root, child);
@@ -152,13 +146,6 @@ export function stateTree(root: string): StateRoot & {
   };
 }
 
-/** Bind a table row to its machine, retaining the machine root. */
-export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
-  if (!containsPath(machine.state, path))
-    throw Error(`State scope belongs to another machine: ${path}`);
-  return { path, machine };
-}
-
 export function stateDirectory(
   root: StateRoot | StateDirectory,
   ...segments: string[]
@@ -173,16 +160,6 @@ export function stateDirectory(
   };
 }
 
-/**
- * The derived store (ADR 0037 rule 6): the `Derived` folder of the project home the caller names
- * (resolved from its target document's pointer, ADR 0064), so every person on that project finds
- * the same files; with none, this machine's `state\Derived`. Never the user home, never a temp folder.
- */
-export function derivedFor(root: string, project: string | null): DerivedDir {
-  const tree = stateTree(root);
-  return derivedIn(project ? tree.home({ root: project, tier: "project" }) : tree);
-}
-
 /** OS-user product state namespace, independent of product-home overrides; test isolation still applies. */
 export function osUserProductRoot(): string {
   const { join } = filesystemPath;
@@ -195,13 +172,6 @@ export function osUserProductRoot(): string {
   );
 }
 
-/** The owner prefix every tray launch carries (`Pe.Host.Tray` Program.ParseOwner reads it); the tray never guesses. */
-export function trayOwnerArguments(owner: RuntimeOwner): string[] {
-  const root = owner.lane === "dev" ? owner.sourceRoot : owner.installedRoot;
-  if (!root) throw Error(`A ${owner.lane} tray owner has no root.`);
-  return ["--lane", owner.lane, "--root", root];
-}
-
 /** Product-owned temporary files follow the same lane as durable state. */
 export const productScratchPath = (root: string): string => productPath(root).join(root, "scratch");
 
@@ -210,7 +180,7 @@ export const hostContextTokenPath = (root: string, serviceName: string): string 
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
 
 /** An installed app runs on the shared, manifest-declared Node image. */
-export function installedNodeRoot(executablePath = process.execPath): string | null {
+function installedNodeRoot(executablePath = process.execPath): string | null {
   const path = productPath(executablePath);
   const node = productInstallLayout["VersionedApp:runtime"];
   const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
@@ -257,7 +227,7 @@ export function installedNodeApp() {
 }
 
 /** Worktree-scoped dev-host name for a checkout root (SDK hash — byte-stable across languages). */
-export function sourceHostServiceName(sourceRoot: string): string {
+function sourceHostServiceName(sourceRoot: string): string {
   return sourceServiceName(hostProcessIdentity.serviceName, sourceRoot);
 }
 
@@ -269,8 +239,8 @@ export function sourceHostServiceName(sourceRoot: string): string {
  * other. Vite walks to the next free port on a collision; the host learns the origin that actually
  * bound (dev.ts), never this number.
  */
-export const DEV_LANE_FRONTEND_PORT = 5175;
-export const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
+const DEV_LANE_FRONTEND_PORT = 5175;
+const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
 export function devFrontendPort(sourceRoot: string): number {
   // An isolated product home shares the checkout; it takes any free port, never the owner's.
   if (process.env[productPathNames.productHomeVariable]?.trim()) return 0;
@@ -280,12 +250,6 @@ export function devFrontendPort(sourceRoot: string): number {
   if (!hash) throw new Error("Dev host service name carries no checkout hash.");
   return DEV_FRONTEND_PORTS.first + (Number.parseInt(hash, 16) % DEV_FRONTEND_PORTS.count);
 }
-
-/**
- * The checkout's language roots, named once. C# mirror: `TsHostLauncher` (the one C# spelling of
- * the TS root). Everything else derives paths from a checkout root through these.
- */
-export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
 
 /**
  * A Pe.Tools checkout root — the ONE dev identity input, hashed by host, MCP clients, pea, and the
@@ -302,12 +266,6 @@ export function checkoutRootFrom(start: string): string | null {
     dir = parent;
   }
 }
-
-/** Windows per-user local application data directory, when set in the process environment. */
-export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
-
-/** Spawn plumbing: a supervisor tells the host it just spawned which checkout it serves. */
-export const sourceRootVariable = "PE_TOOLS_SOURCE_ROOT";
 
 /**
  * The service name for a host lane: the installed host is the one global name; a dev host derives a

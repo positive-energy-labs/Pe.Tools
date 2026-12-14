@@ -1,13 +1,14 @@
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
-import * as fs from "node:fs/promises";
-import * as path from "node:path";
-import { createHash } from "node:crypto";
-import { PNG } from "pngjs";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { PNG } from "pngjs";
 import z from "zod";
-import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
-import { derivedKey, writeDerivedIn } from "@pe/host-contracts/node/kinds";
+import { derivedKey } from "./derived-store.ts";
+
 import {
   llamaParser,
   parsedPagesSchema,
@@ -212,7 +213,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
         pages: parsed.pages.map((page) => ({ pageNum: page.pageNum, text: page.text })),
       };
     }
-    writeDerivedIn(store, key, JSON.stringify(kept));
+    store.write(key, JSON.stringify(kept));
   }
   const pageTexts = kept.pages;
   const counted = hosted

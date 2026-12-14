@@ -1,15 +1,16 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
 import {
   HOST_CONTEXT_VARIABLE,
   hostProcessIdentity,
   scriptingWorkspaceIdentity,
 } from "@pe/host-contracts/contracts";
+import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import {
-  discoverServiceSync,
   normalizeSourceRoot,
+  serviceCredentials,
 } from "@pe/host-contracts/node/service-credentials";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import {
   checkoutRootFrom,
@@ -17,8 +18,8 @@ import {
   productRoot,
   runtimeOwnerRejection,
 } from "@pe/host-contracts/node/service-identity";
-import { firstNonBlank } from "../client/cli-values.ts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
+import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
 
@@ -57,7 +58,7 @@ function laneTokenBaseUrl(token: string): string | null | undefined {
 }
 
 function discoverOwnHost(expected: ReturnType<typeof resolveLaneAndRoot>): string | null {
-  const live = discoverServiceSync(productRoot(expected), expected.serviceName);
+  const live = serviceCredentials.discoverServiceSync(productRoot(expected), expected.serviceName);
   if (!live) return null;
   if (
     expected.lane === "installed" &&
@@ -142,7 +143,7 @@ export async function adoptTerminalContext() {
   }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
-    const token = readCredential(
+    const token = credentialRegistry.read(
       "caller:terminal",
       () =>
         readFileSync(

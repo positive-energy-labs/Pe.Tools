@@ -1,3 +1,4 @@
+import { firmSettingsDir, homes } from "./target-homes.ts";
 /**
  * The host's file inputs (ADR 0031 rule 1): the firm files, and each home a product reads itself. A
  * body reads them through this service so a test or a recording can answer instead of the disk. A
@@ -5,12 +6,12 @@
  * owner's schema and seed, so the recording holds the input, never a derived fallback.
  */
 import { Context, Effect, Layer } from "effect";
-import type { z } from "zod";
 import { createHash } from "node:crypto";
 import { existsSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { firmSettingsDir, homes } from "@pe/host-contracts/node/product-paths";
+import type { z } from "zod";
+
 import type { Home } from "@pe/host-contracts/homes";
 import { firmOwner, type FirmFile } from "./firm-file.ts";
 import { readSettingsFile } from "./settings-files.ts";

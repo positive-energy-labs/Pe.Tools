@@ -1,29 +1,55 @@
-import { Effect, Schema } from "effect";
-import type { z } from "zod";
-import type { ExecutionTarget } from "@pe/host-contracts/agent";
+import type { Emitting, ExecutionTarget, OwnRead } from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
   HttpRequest,
-  OwedBodies,
   ProductDeclaration,
 } from "@pe/host-contracts/agent/product";
-import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
-import type { CaptureKinds } from "./kept-captures.ts";
+import { Effect, Schema } from "effect";
+import type { z } from "zod";
+
 import {
+  type Command as CoreCommand,
   type HeavyReadCache,
   type Refused,
-  type RhvacRunner,
   type RevitRead,
-  type Command as CoreCommand,
+  type RhvacRunner,
 } from "@pe/host-core";
+import type { RegisteredRead } from "@pe/host-core/reads";
+import type { DeclaredHomeReader, HomeFiles, HomeReader } from "./home-files.ts";
+import type { CaptureKinds } from "./kept-captures.ts";
 import {
   productDecode,
   productIO,
   productRefusal,
   type ProductDocumentMark,
 } from "./product-command.ts";
-import type { RegisteredRead } from "@pe/host-core/reads";
+
+/** A reading that declares no `emits` can have no emitting body, so an undeclared capture fails `tsc`. */
+type Undeclared<P extends ProductDeclaration> = {
+  readonly emits?: { readonly [K in Exclude<keyof P["readings"], Emitting<P>>]?: never };
+};
+/** The slot's name when the product declares a key in it, so a product with none owes no table. */
+type Declares<Table, Slot extends string> = [keyof Table] extends [never] ? never : Slot;
+/**
+ * The tables a product owes for what it declares. Kept off `HostBodies` so that type stays one plain
+ * object: `implement()` intersects this in, and a declared `http` route or local operation with no
+ * body fails `tsc`.
+ */
+type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
+  Required<
+    Pick<
+      Bodies,
+      (
+        | Declares<P["http"], "http">
+        | Declares<P["local"], "local">
+        | Declares<P["files"], "files">
+        | ([Emitting<P>] extends [never] ? never : "emits")
+        | ([OwnRead<P>] extends [never] ? never : "homes")
+      ) &
+        keyof Bodies
+    >
+  >;
 
 /** What a host always holds, so every product body takes it whole, on every path. */
 export type HostOffer = {

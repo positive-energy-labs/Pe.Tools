@@ -1,4 +1,14 @@
-import { hostEventSchema } from "../src/host-facts.ts";
+import {
+  actionReceiptSchema,
+  bindWork,
+  documentKeySchema,
+  feedDep,
+  type Caller,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
+import { homes } from "@pe/host-internal/target-homes";
+import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { readFeedUntil } from "./feed-test.ts";
 /**
  * Zero-mock Stage S2 Grand Cutover Round 2 product-surface drives and mutant witnesses (`P-062`..`P-072`):
@@ -25,22 +35,13 @@ import { readFeedUntil } from "./feed-test.ts";
  *   & `listBridgeSessions` reports real document facts (P-068); single Pe route build & zero import
  *   cycle through `home-apply.ts` (P-070, P-072).
  */
+import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { NodeHttpServer } from "@effect/platform-node";
-import {
-  actionReceiptSchema,
-  bindWork,
-  documentKeySchema,
-  feedDep,
-  persistedReceiptSchema,
-  type Caller,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
-import { homes } from "@pe/host-contracts/node/product-paths";
+
 import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -49,12 +50,9 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  hostSessionSummaryDataSchema,
-  ribbonReadDataSchema,
-} from "@pe/host-contracts/operation-types";
+import { builtinLocalSchemas } from "@pe/host-contracts/operation-types";
 import {
   FactClock,
   HeavyReadCache,
@@ -81,7 +79,7 @@ import {
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
 import { fleetCurrentDocument } from "../src/fleet-helpers.ts";
-import { guardDiscard, guardSave, guards } from "../src/guards.ts";
+import { guardDiscard, guards, guardSave } from "../src/guards.ts";
 import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
@@ -911,7 +909,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect.soft(summary.status, JSON.stringify(headers)).toBe(200);
         if (!summary.ok) continue;
         expect(
-          Schema.decodeUnknownSync(hostSessionSummaryDataSchema)(await summary.json()),
+          Schema.decodeUnknownSync(builtinLocalSchemas["bridge.sessions.summary"].response)(
+            await summary.json(),
+          ),
         ).toMatchObject({
           bridgeIsConnected: true,
           sessionId: SESSION_ID,
@@ -937,7 +937,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const currentRibbon = await ribbon(DOC_FENCE.keyEpoch);
       expect(currentRibbon.status).toBe(200);
       expect(
-        Schema.decodeUnknownSync(ribbonReadDataSchema)(await currentRibbon.json()).projectHome,
+        Schema.decodeUnknownSync(builtinLocalSchemas["toolbar.ribbon.read"].response)(
+          await currentRibbon.json(),
+        ).projectHome,
       ).toBe("needs-folder");
       const staleRibbon = await ribbon(DOC_FENCE.keyEpoch + 1);
       expect(staleRibbon.status).toBe(409);

@@ -1,3 +1,14 @@
+import {
+  actionReceiptSchema,
+  bindFile,
+  bindWork,
+  documentKeySchema,
+  familiesRouteState,
+  familyCellKey,
+  podMemberFile,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock driven-fix witnesses for D-003 and D-004:
  * - D-003: real `@pe/product-catalog/client/actions` (`runSemanticAction`) against a live cutover
@@ -6,69 +17,64 @@
  *   a different `target` still fails `intentSha` conflict.
  * - A booted ReadDoor reads project settings, catalogs, raster output and timelines.
  */
+import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
+import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { readFeedUntil } from "./feed-test.ts";
-import {
-  actionReceiptSchema,
-  bindFile,
-  bindWork,
-  documentKeySchema,
-  familiesRouteState,
-  familyCellKey,
-  parameterLinksRouteState,
-  podMemberFile,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+
 import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
-  documentFreshnessVersion,
   ActionJournal,
-  RhvacError,
-  RhvacRunner,
-  WorkWrite,
   AuthorityDb,
   BlobStore,
+  documentFreshnessVersion,
   HeavyReadCache,
   RevitFleet,
   RevitTransport,
+  RhvacError,
+  RhvacRunner,
   RunRegistry,
-  WorkRead,
-  writer,
   sha256Hex,
+  WorkRead,
+  WorkWrite,
+  writer,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
-import { eq } from "drizzle-orm";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { snapshot as ductSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
-import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
+import { tools } from "@pe/product-catalog/actions";
+import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { localOperations } from "@pe/rooms-contract/local-operations";
+import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
 import {
   takeoffCaptureSchema,
   takeoffEditKey,
   takeoffSnapshotSchema,
 } from "@pe/rooms-contract/takeoffs";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { tools } from "@pe/product-catalog/actions";
-import { runSemanticAction } from "@pe/product-catalog/client/actions";
 import { bindHostOrigin } from "@pe/runtime/context";
+import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Layer, Option, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { describe, expect, test } from "vite-plus/test";
+import { snapshot as ductSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
+import {
+  parameterLinksRouteState,
+  sealedFamilySource,
+} from "../../../products/families/host/src/family-actions.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -77,15 +83,13 @@ import {
   resolveDesktopHostConfig,
   toDesktopCapabilities,
 } from "../src/desktop-config.ts";
+import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
+import { DesktopBlobStore } from "../src/local/blob-store.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
-import { settle } from "./effect-test.ts";
-import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
-import { DesktopBlobStore } from "../src/local/blob-store.ts";
-import { CaptureKinds } from "@pe/host-internal/kept-captures";
-import { sealedFamilySource } from "../../../products/families/host/src/family-actions.ts";
 import { readMember } from "../src/settings.ts";
+import { settle } from "./effect-test.ts";
 
 /** A local person's admitted identity, as the door mints it per request. */
 const localWriter = () => ({

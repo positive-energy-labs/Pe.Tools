@@ -18,7 +18,7 @@ import {
   versionsAddress,
 } from "./routes/table.generated.ts";
 
-export const APP_TASKS = [
+const APP_TASKS = [
   "Start / open work",
   "Build / audit families",
   "Calculate loads & airflow",
@@ -29,9 +29,9 @@ export const APP_TASKS = [
 export type AppTask = (typeof APP_TASKS)[number] | "Inspect changes";
 
 /** static: draws without the host. read: draws host readings (`useReading`). work: edits a Work (`useWork`). */
-export type RouteKind = "static" | "read" | "work";
+type RouteKind = "static" | "read" | "work";
 /** How a route mounts on one surface; false mounts none, so the route opens a full window. */
-export type RouteMount = "full" | "compact" | false;
+type RouteMount = "full" | "compact" | false;
 
 export interface RouteManifestEntry {
   readonly key: ManifestRouteKey;

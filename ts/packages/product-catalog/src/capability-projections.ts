@@ -1,26 +1,48 @@
-import { z } from "zod";
 import {
-  capabilityPrincipals,
-  defaultCapabilityIcon,
-  nativePrincipals,
-  routeAddress,
-  routeFacingSchema,
-  routeNeeds,
-  viewRoutes,
   ROUTE_DIRECTORY,
   agentFields,
-  parseContributionKey,
-  routeOpenKey,
+  builtinViewRoute,
+  capabilityPrincipals,
+  defaultCapabilityIcon,
   isDoToolRoute,
+  nativePrincipals,
+  packageProjectionSchema,
+  parseContributionKey,
+  routeAddress,
+  routeFacingSchema,
+  routeViewRoutes,
+  viewRoute,
   type Capability,
   type RouteStateSpec,
-  type PackageProjection,
   type ViewRoute,
 } from "@pe/host-contracts/agent";
-import { isTsOnlyOperationKey } from "./product-operations.generated.ts";
+import { z } from "zod";
+
+import type { AdmittedListing } from "./capability-rows.ts";
+
 import { isReadEffect, type HostOperationDefinition } from "@pe/host-contracts/contracts";
-import type { SkillSnapshot } from "./skill-snapshot.ts";
 import type { CapabilitySources, ScriptRevision } from "./capability-rows.ts";
+import { isTsOnlyOperationKey } from "./product-operations.generated.ts";
+import type { SkillSnapshot } from "./skill-snapshot.ts";
+
+export type PackageProjection = z.infer<typeof packageProjectionSchema>;
+
+/** What a caller must supply before this route's Work opens: an open document, or nothing. */
+const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "document" | "nothing" =>
+  spec.scopeKind === "file" ? "nothing" : "document";
+
+const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
+
+/** Every leasing route once: builtin agent addresses, then registered opt-in admissions. */
+const viewRoutes = (admitted: readonly AdmittedListing[]): ViewRoute[] => [
+  ...routeViewRoutes.map(
+    (key) => viewRoute(key, admitted.find((each) => each.key === key) ?? null)!,
+  ),
+  ...admitted.flatMap((each) =>
+    builtinViewRoute(each.key) ? [] : (viewRoute(each.key, each) ?? []),
+  ),
+];
+
 export type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };

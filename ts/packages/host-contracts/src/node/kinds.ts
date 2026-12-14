@@ -1,49 +1,25 @@
+import type { At, HomeRoot, LogKind, PathAt, StateDirectory, StateRoot } from "../storage-types.ts";
 /** A kind binds location, decode and preservation. Only Kind.in mints a StoredFile. */
-import { join } from "node:path";
 import type { z } from "zod";
-import { productPathNames } from "../contracts/product.ts";
 export {
-  derivedKey,
-  derivedName,
-  sha256Hex,
-  read,
-  writeHome,
-  updateState,
-  updateFence,
-  patchState,
-  serializeStateSync,
-  createStateCache,
-  stateMarker,
-  isStateTemporary,
-  StateRejected,
-  readStateAsync,
-  readState,
-  stateValue,
-  StateUnavailable,
-  StateOverLimit,
-  type StateRead,
-  writeRunOutput,
-  publishStateArtifact,
-  readLines,
-  appendLine,
   appendStateLine,
-  readDerivedIn,
-  writeDerivedIn,
-  rest,
+  createStateCache,
+  read,
+  readState,
+  readStateAsync,
+  sha256Hex,
+  StateRejected,
+  StateUnavailable,
+  stateValue,
+  storedFiles,
+  updateState,
 } from "./store.ts";
 
 const mintToken = Symbol("kind-mint");
 
-import { mintHomePath, mintStatePath, type HomePath, type StatePath } from "../store-paths.ts";
-import type {
-  At,
-  DerivedDir,
-  HomeRoot,
-  LogKind,
-  PathAt,
-  StateDirectory,
-  StateRoot,
-} from "../storage-types.ts";
+import { mintHomePath, mintStatePath } from "../store-paths.ts";
+import { under } from "./store.ts";
+
 type RootAt<A extends At> = {
   home: HomeRoot;
   state: StateRoot | StateDirectory;
@@ -72,7 +48,7 @@ type KindRule<T, A extends At> = {
    *  bounded handle, and a write that would cross it is refused (`StateOverLimit`). */
   readonly maxBytes?: number;
 };
-export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
+type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
   in(root: RootAt<A>, ...args: Args): StoredFile<T, A>;
 };
@@ -122,13 +98,6 @@ export class StoredFile<T, A extends At> {
 }
 Object.freeze(StoredFile);
 
-const under = (root: string, segments: readonly string[]): string => {
-  for (const segment of segments)
-    if (!segment || segment === "." || segment === ".." || /[\\/]/.test(segment))
-      throw Error(`'${segment}' is not one path segment, so no stored path is made from it.`);
-  return join(root, ...segments);
-};
-
 function kind<T, A extends At, Args extends readonly unknown[]>(
   at: A,
   spec: KindSpec<T, Args>,
@@ -159,10 +128,11 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
 /** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
   spec: KindSpec<T, Args> & {
-    empty?: () => NoInfer<T>;
-    onInvalid?: "discard" | "keep";
     maxBytes?: number;
-  },
+  } & (
+      | { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" }
+      | { empty?: never; onInvalid: "fence" }
+    ),
 ) =>
   kind(
     "state",
@@ -175,20 +145,6 @@ export const stateKind = <T, Args extends readonly unknown[] = []>(
     spec.onInvalid,
     spec.maxBytes,
   );
-/** Replay authority cannot turn rejected bytes into an empty default. */
-export const fenceKind = <T, Args extends readonly unknown[] = []>(
-  spec: KindSpec<T, Args> & { empty?: never; onInvalid?: never },
-) =>
-  kind(
-    "state",
-    spec,
-    (root, segments) => ({
-      path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
-      machine: "machine" in root ? root.machine : root,
-    }),
-    undefined,
-    "fence",
-  );
 
 export const stateLog = <T, Args extends readonly unknown[] = []>(
   spec: Pick<KindSpec<T, Args>, "place" | "schema" | "segments">,
@@ -200,26 +156,3 @@ export const stateLog = <T, Args extends readonly unknown[] = []>(
     machine: "machine" in root ? root.machine : root,
   }),
 });
-
-export type DerivedFile<P extends HomePath | StatePath = HomePath | StatePath> = {
-  readonly path: P;
-  readonly bytes: Buffer;
-};
-const derivedDir = <P extends HomePath | StatePath>(
-  path: P,
-  machine: StateRoot,
-  mint: (path: string) => P,
-): DerivedDir<P> => ({ path, machine, file: (name) => mint(under(path, [name])) });
-/** The Derived folder of a project home, or this machine's state. */
-export function derivedIn(root: HomeRoot): DerivedDir<HomePath>;
-export function derivedIn(root: StateRoot): DerivedDir<StatePath>;
-export function derivedIn(root: HomeRoot | StateRoot): DerivedDir;
-export function derivedIn(root: HomeRoot | StateRoot): DerivedDir {
-  return "machine" in root
-    ? derivedDir(
-        mintHomePath(under(root.root, [productPathNames.derivedDirectoryName])),
-        root.machine,
-        mintHomePath,
-      )
-    : derivedDir(root.derived, root, mintStatePath);
-}

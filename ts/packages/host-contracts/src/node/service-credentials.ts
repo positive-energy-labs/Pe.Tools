@@ -15,10 +15,9 @@ import {
   claimServiceHost as sdkClaimServiceHost,
   type ServiceHostDescriptor as SdkServiceHostDescriptor,
 } from "@pe/revit-client/pe-service-host";
-import { readCredential, releaseCredential, reveal, type Secret } from "../credential-read.ts";
+import { credentialRegistry, reveal, type Secret } from "../credential-read.ts";
 
 export { normalizeSourceRoot, serviceFilePath } from "@pe/revit-client/pe-service";
-export { chooseServicePort, rememberServicePort } from "@pe/revit-client/pe-service-host";
 
 export type ServiceFile = Omit<SdkServiceFile, "token"> & { readonly token: Secret };
 export type ServiceHostDescriptor = Omit<SdkServiceHostDescriptor, "wrapToken" | "onEvict"> & {
@@ -43,7 +42,7 @@ function sdkToken(secret: Secret): ServiceToken {
 
 function wrapReceiptToken(value: string, path?: string): ServiceToken {
   if (path === undefined) throw new TypeError("Expected a service receipt path");
-  return sdkToken(readCredential(receiptSlot(path), () => value));
+  return sdkToken(credentialRegistry.read(receiptSlot(path), () => value));
 }
 
 function project(file: SdkServiceFile): ServiceFile {
@@ -53,7 +52,7 @@ function project(file: SdkServiceFile): ServiceFile {
 }
 
 function releaseMissingReceipt(path: string) {
-  if (!existsSync(path)) releaseCredential(receiptSlot(path));
+  if (!existsSync(path)) credentialRegistry.release(receiptSlot(path));
 }
 
 function receipt(appBase: string, name: string, file: SdkServiceFile | null): ServiceFile | null {
@@ -62,11 +61,11 @@ function receipt(appBase: string, name: string, file: SdkServiceFile | null): Se
   return null;
 }
 
-export async function readServiceFile(appBase: string, name: string): Promise<ServiceFile | null> {
+async function readServiceFile(appBase: string, name: string): Promise<ServiceFile | null> {
   return receipt(appBase, name, await sdkReadServiceFile(appBase, name, wrapReceiptToken));
 }
 
-export async function discoverService(
+async function discoverService(
   appBase: string,
   name: string,
   options?: { readonly verifyOwner?: boolean },
@@ -78,11 +77,11 @@ export async function discoverService(
   );
 }
 
-export function discoverServiceSync(appBase: string, name: string): ServiceFile | null {
+function discoverServiceSync(appBase: string, name: string): ServiceFile | null {
   return receipt(appBase, name, sdkDiscoverServiceSync(appBase, name, wrapReceiptToken));
 }
 
-export async function sweepDeadServiceFiles(
+async function sweepDeadServiceFiles(
   ...args: Parameters<typeof sdkSweepDeadServiceFiles>
 ): Promise<string[]> {
   const swept = await sdkSweepDeadServiceFiles(...args);
@@ -90,7 +89,7 @@ export async function sweepDeadServiceFiles(
   return swept;
 }
 
-export async function claimServiceHost(
+async function claimServiceHost(
   appBase: string,
   { onEvict, ...descriptor }: ServiceHostDescriptor,
 ): Promise<ClaimResult> {
@@ -103,8 +102,9 @@ export async function claimServiceHost(
       ...descriptor,
       onEvict: onEvict && ((file) => onEvict(project(file))),
       wrapToken(value, sourcePath) {
-        if (sourcePath === undefined) return sdkToken(readCredential(claimSlot, () => value));
-        prior = readCredential(receiptSlot(sourcePath), () => value);
+        if (sourcePath === undefined)
+          return sdkToken(credentialRegistry.read(claimSlot, () => value));
+        prior = credentialRegistry.read(receiptSlot(sourcePath), () => value);
         return sdkToken(prior);
       },
     });
@@ -113,7 +113,7 @@ export async function claimServiceHost(
 
     const { handle } = result;
     const serviceFile = project(handle.serviceFile);
-    if (prior) releaseCredential(receiptSlot(path), prior);
+    if (prior) credentialRegistry.release(receiptSlot(path), prior);
     acquired = true;
     return {
       claimed: true,
@@ -123,7 +123,7 @@ export async function claimServiceHost(
           try {
             await handle.release();
           } finally {
-            releaseCredential(claimSlot, serviceFile.token);
+            credentialRegistry.release(claimSlot, serviceFile.token);
             // Reconcile the receipt slot with the SDK's compare-and-delete, including a successor.
             receipt(
               appBase,
@@ -136,13 +136,23 @@ export async function claimServiceHost(
     };
   } finally {
     if (!acquired) {
-      releaseCredential(claimSlot);
+      credentialRegistry.release(claimSlot);
       releaseMissingReceipt(path);
     }
   }
 }
 
-export function authorizeShutdownFor(handle: ServiceHostHandle) {
+function authorizeShutdownFor(handle: ServiceHostHandle) {
   return (headers: Record<string, string | string[] | undefined>, body: unknown) =>
     isAuthorizedShutdown(headers, body, () => reveal(handle.serviceFile.token));
 }
+
+/** Owns service receipt discovery, claims, and the lifetime of their credentials. */
+export const serviceCredentials = {
+  readServiceFile,
+  discoverService,
+  discoverServiceSync,
+  sweepDeadServiceFiles,
+  claimServiceHost,
+  authorizeShutdownFor,
+};

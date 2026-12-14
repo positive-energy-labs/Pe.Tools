@@ -1,14 +1,14 @@
-import { Effect } from "effect";
-import { z } from "zod";
 import {
   bindWork,
   SCHEDULE_BATCH_SCHEMA,
-  SCHEDULE_MEMBER_DIR,
+  scheduleMemberReceiptSchema,
   workKey,
   type Consumed as Dependency,
   type PodMember,
-  type ScheduleMemberReceipt,
 } from "@pe/host-contracts/agent";
+import { Effect } from "effect";
+import { z } from "zod";
+
 import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
 import { defineCommand, type Command as CoreCommand, type RevitFleet } from "@pe/host-core";
 import {
@@ -34,6 +34,10 @@ import {
   type PodDependencies,
 } from "./pod-command-helpers.ts";
 import { readMember, type PodContext } from "./settings.ts";
+
+const SCHEDULE_MEMBER_DIR = "settings/schedules/";
+
+type ScheduleMemberReceipt = z.infer<typeof scheduleMemberReceiptSchema>;
 
 const errorText = (error: unknown): string => {
   if (error instanceof Error) return error.message;

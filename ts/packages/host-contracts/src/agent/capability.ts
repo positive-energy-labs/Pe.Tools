@@ -7,19 +7,19 @@ import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts
  * `needs` filter replace hiding.
  */
 import { z } from "zod";
+import type { HostOperationActor } from "../contracts/index.ts";
 import {
   capabilityProjectionSchema,
   contributionKindSchema,
   contributionSourcePath,
   contributionSourceSchema,
-  scriptModeSchema,
   isCanonicalSlug,
   pageSlugOf,
   parseContributionKey,
+  scriptModeSchema,
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
 import { principalSchema, type Principal } from "./principal.ts";
-import type { HostOperationActor } from "../contracts/index.ts";
 
 /** Project C# source metadata once; Work and semantic commands use actual principals. */
 export const nativePrincipals = (actor: HostOperationActor | undefined): Principal[] | undefined =>
@@ -38,7 +38,7 @@ export function capabilityPrincipals(
 }
 
 export const DO_CAPABILITY_KINDS = ["op", "script", "page", "tool", "revit"] as const;
-export type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
+type DoCapabilityKind = (typeof DO_CAPABILITY_KINDS)[number];
 
 export const capabilityKindSchema = z.enum([
   "op",
@@ -50,10 +50,7 @@ export const capabilityKindSchema = z.enum([
   "document",
   "recent",
 ]);
-export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
-
-export const revitCommandKey = (commandId: string) => `revit:${commandId}` as const;
-export const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
+type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
 /** The Ops console is person-only. Pea invokes catalog operations directly. */
 export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
@@ -76,7 +73,7 @@ export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
 export const capabilityAssetPathSchema = z
   .string()
   .regex(/^\/(?!\/)[^\\\u0000-\u0020\u007f]*$/u, "Expected a same-origin path");
-export const capabilityIconSchema = z.union([
+const capabilityIconSchema = z.union([
   z.strictObject({ glyph: z.string().min(1) }),
   z.strictObject({ image: capabilityAssetPathSchema }),
 ]);
@@ -191,7 +188,6 @@ export const capabilitySourceStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ready"), reason: z.string().optional() }),
   z.strictObject({ state: z.literal("unknown"), reason: z.string() }),
 ]);
-export type CapabilitySourceStatus = z.infer<typeof capabilitySourceStatusSchema>;
 
 export const capabilityCatalogSchema = z.object({
   at: z.string(),
@@ -259,7 +255,7 @@ export function parseRouteKey(key: string): { route: string; member?: string } |
   return dot === -1 ? { route: rest } : { route: rest.slice(0, dot), member: rest.slice(dot + 1) };
 }
 
-export interface CapabilityQuery {
+interface CapabilityQuery {
   key?: string;
   query?: string;
   kind?: CapabilityKind;
@@ -343,18 +339,4 @@ function scoreCapability(row: Capability, terms: readonly string[]) {
     quality += Math.max(keyMatch, aliasMatch, titleMatch, descriptionMatch);
   }
   return { score, quality };
-}
-
-/** The compressed map: counts per kind and a few rows per kind. Map before territory. */
-export function capabilityMap(rows: readonly Capability[], perKind = 4) {
-  const kinds = capabilityKindSchema.options.map((kind) => {
-    const of = rows.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
-    return {
-      kind,
-      count: of.length,
-      mutating: of.filter((row) => row.mutates).length,
-      top: of.slice(0, perKind).map((row) => ({ key: row.key, title: row.title })),
-    };
-  });
-  return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
 }

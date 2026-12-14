@@ -1,15 +1,19 @@
 import {
-  workKey,
   sameReceiptWork,
+  timelineRowSchema,
+  workKey,
   type ActionStatus,
   type StepRef,
-  type TimelineRow,
   type WorkAuthor,
   type WorkKey,
   type WorkTimeline,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
 import { createWorkJournal, type WorkJournal } from "./work-journal.ts";
+
+type TimelineRow = z.infer<typeof timelineRowSchema>;
 
 /** One Work as the host holds it: its key, its current value and its retained acks, oldest first. */
 export interface TimelineWork {

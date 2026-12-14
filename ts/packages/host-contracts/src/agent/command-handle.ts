@@ -11,7 +11,7 @@ import { commandTable, type CommandKey } from "./command-axes.ts";
 import type { httpRoutes } from "./command-catalog.ts";
 import type { builtinHostActions } from "./semantic-actions.ts";
 
-export type Effect = Exclude<(typeof opEffect)[keyof typeof opEffect], "Unset"> | "WorkWrite";
+type Effect = Exclude<(typeof opEffect)[keyof typeof opEffect], "Unset"> | "WorkWrite";
 export const minted: unique symbol = Symbol("handle");
 export interface CommandHandle<
   K extends string = string,
@@ -38,14 +38,14 @@ type Row<K extends CommandKey> = (typeof commandTable)[K];
 /** The generated table (K1) names every key: semantic commands, raw native commands, pe-api routes. */
 export type { CommandKey };
 /** A semantic command's own schema first, then the native DTO, then the pe-api route. */
-export type CommandInput<K extends CommandKey> = K extends keyof Commands
+type CommandInput<K extends CommandKey> = K extends keyof Commands
   ? z.input<Commands[K]["input"]>
   : K extends OpKey
     ? OpRequestOf<K>
     : K extends keyof Routes
       ? PeRouteInput<Routes, K>
       : unknown;
-export type CommandOutput<K extends CommandKey> = K extends keyof Commands
+type CommandOutput<K extends CommandKey> = K extends keyof Commands
   ? Commands[K] extends { result: z.ZodType }
     ? z.output<Commands[K]["result"]>
     : unknown
@@ -54,7 +54,7 @@ export type CommandOutput<K extends CommandKey> = K extends keyof Commands
     : K extends keyof Routes
       ? PeRouteOutput<Routes, K>
       : unknown;
-export type CommandEffect<K extends CommandKey> = Extract<Row<K>["effect"], Effect>;
+type CommandEffect<K extends CommandKey> = Extract<Row<K>["effect"], Effect>;
 /** A sealed write's plan is required on its handle, so a verb declaration can demand `present`. */
 type Planned<K extends CommandKey, I> =
   Row<K> extends { plan: string }

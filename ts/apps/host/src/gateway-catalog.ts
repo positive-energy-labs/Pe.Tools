@@ -1,4 +1,3 @@
-import { Effect, Schema } from "effect";
 import {
   shellTimelineActor,
   type Caller,
@@ -9,7 +8,9 @@ import {
   type Principal,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { Effect, Schema } from "effect";
+import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
+
 import { Refused, RequestIdentity, type FleetRoster, type RevitRead } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
@@ -72,15 +73,6 @@ export function requireEligibleCaller(
       "human.only",
       403,
       `Refused at ${door}: '${definition.key}' is unavailable to ${caller.kind} callers.`,
-    );
-}
-
-function assertExplicitDocumentKey(key: string, needs: string, documentKey?: string | null): void {
-  if (!isTsOnlyOperationKey(key) && needs !== "nothing" && needs !== "session" && !documentKey)
-    throw refuse(
-      "read.target",
-      409,
-      "A matching exact open document lifetime is required; no active-document fallback",
     );
 }
 

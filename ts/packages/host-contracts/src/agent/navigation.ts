@@ -19,6 +19,3 @@ export const navigationSnapshotSchema = z.object({
   observations: z.array(z.string()),
   truncated: z.boolean(),
 });
-
-export type NavigationSnapshot = z.infer<typeof navigationSnapshotSchema>;
-export type NavigationWork = NavigationSnapshot["works"][number];

@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { open, mkdir, unlink } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { mkdir, open, unlink } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { trayOwnerArguments } from "../src/desktop-config.ts";
 import { devTrayDirectory, readJson, writeAtomic } from "./dev-tray-session.ts";
-import { trayOwnerArguments } from "@pe/host-contracts/node/service-identity";
 
 const alive = (pid: number) => {
   try {

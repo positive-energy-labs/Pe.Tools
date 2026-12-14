@@ -1,4 +1,8 @@
 import { z } from "zod";
+import type { OpRequestOf } from "../../operation-types.ts";
+import { authorSchema, type Author } from "../author.ts";
+import type { native } from "../handle.ts";
+import { canonicalRouteInput } from "../route-doc.ts";
 import {
   SETTING_TIERS,
   serveSetting,
@@ -6,12 +10,8 @@ import {
   type SettingTierRead,
 } from "../tiered-setting.ts";
 import type { ValueSource } from "../work-value.ts";
-import { authorSchema, type Author } from "../author.ts";
-import { canonicalRouteInput } from "../route-doc.ts";
-import type { native } from "../handle.ts";
-import type { OpRequestOf } from "../../operation-types.ts";
 type OptionsRequest = OpRequestOf<"revit.catalog.field-options">;
-export type OptionsDomain = {
+type OptionsDomain = {
   kind: "options";
   handle: ReturnType<typeof native<"revit.catalog.field-options">>;
   input: OptionsRequest | ((read: unknown) => OptionsRequest);
@@ -19,7 +19,7 @@ export type OptionsDomain = {
   mode: "constraint" | "suggestion";
 };
 
-export type NumberDomain = {
+type NumberDomain = {
   kind: "number";
   unit?: string;
   min?: number;
@@ -91,7 +91,7 @@ export function schemaOf(domain: Domain): z.ZodType {
  * Value domains derive decoding; homes declare where an edit belongs.
  */
 
-export type BindingPer = "subject" | "route";
+type BindingPer = "subject" | "route";
 
 /** A layer under Work for one row: what the model, the store, a home tier or a default holds, and from where. */
 export interface CellLayer {
@@ -172,7 +172,7 @@ export interface SheetSlot<
  * `user`, `project` and `firm` name the home that served it; a home that was not
  * found is never a source.
  */
-export type CellSource = "work" | "model-store" | SettingTier | "default" | "model";
+type CellSource = "work" | "model-store" | SettingTier | "default" | "model";
 export const cellSource = (source: ValueSource): CellSource =>
   source === "Work" || source === "run" ? "work" : source;
 export const espWord = (complete: boolean | null | undefined) =>
@@ -186,7 +186,7 @@ export const espWord = (complete: boolean | null | undefined) =>
 export const SHEET_COMMANDS = { plan: "sheet.plan", apply: "sheet.apply" } as const;
 
 /** Schema-backed domains travel as JSON Schema; callbacks and read bodies stay local. */
-export type DomainData =
+type DomainData =
   | NumberDomain
   | { kind: "enum" | "text" | "value"; shape: Record<string, unknown> }
   | {
@@ -220,7 +220,7 @@ export const domainDataSchema: z.ZodType<DomainData> = z.lazy(() =>
     z.strictObject({ kind: z.literal("object"), fields: z.record(z.string(), domainDataSchema) }),
   ]),
 );
-export const placementSchema = z.discriminatedUnion("at", [
+const placementSchema = z.discriminatedUnion("at", [
   z.strictObject({ at: z.literal("parameter"), parameter: z.string().min(1) }),
   z.strictObject({ at: z.literal("store"), store: z.string().min(1) }),
   z.strictObject({ at: z.literal("local") }),
@@ -231,7 +231,7 @@ export const placementSchema = z.discriminatedUnion("at", [
     tiers: z.array(z.enum(SETTING_TIERS)).min(1).readonly(),
   }),
 ]);
-export const sheetSlotDataSchema = z.strictObject({
+const sheetSlotDataSchema = z.strictObject({
   draft: z.literal(true).optional(),
   bindings: z.record(
     z.string(),
@@ -287,17 +287,6 @@ const domainData = (domain: Domain): DomainData => {
       return domain;
   }
 };
-export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
-  if ("shape" in domain) return z.fromJSONSchema(domain.shape);
-  if (domain.kind === "object")
-    return z.strictObject(
-      Object.fromEntries(
-        Object.entries(domain.fields).map(([key, value]) => [key, schemaOfData(value)]),
-      ),
-    );
-  if (domain.kind === "options") return z.string().min(1);
-  return schemaOf(domain);
-}
 
 /* ── The host-computed 7-axis cell (wire-safe) ─────────────────────────────── */
 
@@ -306,7 +295,7 @@ export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodTy
  * one "work". `unknown` is Work a layer evaluated without saying who staged it; `none` is a cell
  * no layer, Work or default served a value for.
  */
-export const stateCellSourceSchema = z.enum([
+const stateCellSourceSchema = z.enum([
   "human",
   "pea",
   "unknown",
@@ -316,14 +305,14 @@ export const stateCellSourceSchema = z.enum([
   ...SETTING_TIERS,
   "default",
 ]);
-export type StateCellSource = z.output<typeof stateCellSourceSchema>;
+type StateCellSource = z.output<typeof stateCellSourceSchema>;
 /** A drift axis: proven yes, proven no, or no evidence either way. */
 const driftEvidenceSchema = z.union([z.boolean(), z.literal("unknown")]);
 /**
  * Two drifts that a single flag conflated. `modelDrift`: the model changed beneath what Pe last
  * wrote (receipt evidence). `stagedDiffersFromModel`: the staged value is not what the model holds.
  */
-export const cellDriftSchema = z.strictObject({
+const cellDriftSchema = z.strictObject({
   modelDrift: driftEvidenceSchema,
   stagedDiffersFromModel: driftEvidenceSchema,
 });
@@ -354,7 +343,7 @@ const servedCellsSchema = z.object({ cells: z.array(stateCellSchema) });
 export const servedCells = (read: unknown): readonly StateCellData[] | undefined =>
   servedCellsSchema.safeParse(read).data?.cells;
 
-export interface StateCellsInput {
+interface StateCellsInput {
   /** The route subject's rows, from the read's arguments (the Place's subject fields), never view state. */
   readonly rows: readonly string[];
   /** The route's Work document, or null before any is stored. */

@@ -1,12 +1,36 @@
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { toldHome } from "@pe/host-contracts/node/product-paths";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { HostLane } from "@pe/host-contracts/runtime-owner";
+import { containsPath, stateTree } from "@pe/host-contracts/node/service-identity";
+import type { HostLane, RuntimeOwner } from "@pe/host-contracts/runtime-owner";
+import type { StateDirectory, StatePath, StateRoot } from "@pe/host-contracts/storage-types";
 import type { HostConfig } from "@pe/host-core";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { Context, Layer } from "effect";
 import { join } from "node:path";
+
+/** Bind a table row to its machine, retaining the machine root. */
+export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
+  if (!containsPath(machine.state, path))
+    throw Error(`State scope belongs to another machine: ${path}`);
+  return { path, machine };
+}
+
+/** The owner prefix every tray launch carries (`Pe.Host.Tray` Program.ParseOwner reads it); the tray never guesses. */
+export function trayOwnerArguments(owner: RuntimeOwner): string[] {
+  const root = owner.lane === "dev" ? owner.sourceRoot : owner.installedRoot;
+  if (!root) throw Error(`A ${owner.lane} tray owner has no root.`);
+  return ["--lane", owner.lane, "--root", root];
+}
+
+/**
+ * The checkout's language roots, named once. C# mirror: `TsHostLauncher` (the one C# spelling of
+ * the TS root). Everything else derives paths from a checkout root through these.
+ */
+export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
+
+/** Windows per-user local application data directory, when set in the process environment. */
+export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
 
 export type { HostLane } from "@pe/host-contracts/runtime-owner";
 

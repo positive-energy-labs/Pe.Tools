@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { DOCUMENT_IDENTITY_AUTHORITY } from "../contracts/index.ts";
 import {
   machineSessionObservationSchema,
   machineUpdatePlanSchema,
   sdkSchema,
   type MachineUpdatePlan,
 } from "../decoders.ts";
-import { DOCUMENT_IDENTITY_AUTHORITY } from "../contracts/index.ts";
 import type { NativeNotice } from "../native-adapter.ts";
 import type { UpdateBlocker } from "../sdk-contract.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
@@ -18,10 +18,6 @@ export const machineLegSchema = z
     error: z.string().nullable(),
   })
   .readonly();
-
-/** A retained answer predates this host or its latest failed attempt. */
-export const keptMachineLegAt = (leg: MachineLeg | undefined) =>
-  leg && (leg.attemptedAtUtc === null || leg.error !== null) ? leg.observedAtUtc : null;
 const processSchema = sdkSchema("ProcessIdentity").pick({ pid: true, processStartUtc: true });
 export const machinePeerSchema = z
   .object({
@@ -115,7 +111,6 @@ export const machineSessionSchema = z
   .readonly();
 export const updateSurfaceSchema = z.enum(["web", "pwa", "tray", "revit-pane", "revit-strip"]);
 export const updateSourceSchema = z.union([updateSurfaceSchema, z.enum(["automatic", "command"])]);
-export type UpdateSource = z.infer<typeof updateSourceSchema>;
 
 const updateAttempt = z.object({
   requestId: z.string(),
@@ -130,18 +125,13 @@ const wait = progress.extend({
   deadlineAtUtc: z.string(),
 });
 const handoff = progress.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
-export const updateVerdictSchema = z.enum([
-  "succeeded",
-  "failed",
-  "not-confirmed",
-  "not-attempted",
-]);
+const updateVerdictSchema = z.enum(["succeeded", "failed", "not-confirmed", "not-attempted"]);
 export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
 const resultContext = z.strictObject({
   closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
   reason: z.string().nullable(),
 });
-const updateEvidence = z.discriminatedUnion("kind", [
+export const updateEvidence = z.discriminatedUnion("kind", [
   resultContext.extend({ kind: z.literal("up-to-date") }),
   resultContext.extend({ kind: z.literal("not-attempted") }),
   resultContext.extend({
@@ -171,7 +161,6 @@ const finalOutcome = z.discriminatedUnion("status", [
 ]);
 const updateOutcome = z.union([waitingOutcome, finalOutcome]);
 export type UpdateOutcome = z.infer<typeof updateOutcome>;
-export type UpdateEvidence = z.infer<typeof updateEvidence>;
 export type FinalUpdateOutcome = z.infer<typeof finalOutcome>;
 const updateResult = updateAttempt.extend({
   state: z.literal("result"),
@@ -233,15 +222,7 @@ export const machineSchema = z
     legs: z.record(z.string(), machineLegSchema).readonly(),
   })
   .readonly();
-
-export type MachineLeg = z.infer<typeof machineLegSchema>;
-export type MachinePeer = z.infer<typeof machinePeerSchema>;
-export type MachineHost = z.infer<typeof machineHostSchema>;
-export type MachineAccess = z.infer<typeof machineAccessSchema>;
-export type MachineAttachmentDocument = z.infer<typeof machineAttachmentDocumentSchema>;
-export type MachineAttachment = z.infer<typeof machineAttachmentSchema>;
 export type MachineSession = z.infer<typeof machineSessionSchema>;
-export type MachineUpdate = z.infer<typeof machineUpdateSchema>;
 const durationMs = z.number().int().nonnegative();
 export const updateTimingSchema = z.object({
   phase: z.string(),
@@ -265,7 +246,7 @@ export type MachineNotice = NativeNotice;
    Settings body (web) say the same sentences. */
 
 /** The SDK only offers a release when it has a version to install. */
-export type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
+type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
 export function isOfferedUpdate(plan: MachineUpdatePlan): plan is OfferedUpdatePlan {
   return plan.available && !!plan.latest;
 }

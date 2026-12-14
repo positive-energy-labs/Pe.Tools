@@ -1,3 +1,4 @@
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 /**
  * Zero-mock live wiring witnesses for Wave 3 & Wave 4 integrity hold fixes:
  * - P-034 + P-044(a): live duct catalogs read real Catalogs/<folder>/catalog.json files through HomeFiles and reject symlink escapes
@@ -5,33 +6,33 @@
  * - P-036 + P-044(c): dead POST /pe/reading route removed & borrowed-mode dev-proxy allows POST /pe/reads/value while refusing writes and `readsOnly` write-kinds (`families-matrix`)
  * - P-038(b): `host.resource` read on `@pe/host-core` `ReadDoor` enforces timeout/abort instead of hanging forever
  */
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { NodeHttpServer } from "@effect/platform-node";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-import { reveal } from "@pe/host-contracts/credential-read";
+
+import { catalogsHome, readCatalogs } from "@pe/ducts-host/duct-catalogs";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { ReadDoor, Refused, RequestIdentity, RhvacRunner } from "@pe/host-core";
 import { HomeFiles, desktopHomeDirectorySource } from "@pe/host-internal/home-files";
-import { readCatalogs, catalogsHome } from "@pe/ducts-host/duct-catalogs";
 import { rhvacRunnerOps } from "@pe/rooms-host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test } from "vite-plus/test";
+import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { checkoutIngress, checkoutServiceName } from "../../web/dev-proxy.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
 import { desktopRhvacRunnerLayer } from "../src/local/contributions.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
-import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { settle, settleExit, selectedAct } from "./effect-test.ts";
 import { productHomeReaders } from "../src/product-executors.generated.ts";
+import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { selectedAct, settle, settleExit } from "./effect-test.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const PRICE_CATALOG_JSON = readFileSync(

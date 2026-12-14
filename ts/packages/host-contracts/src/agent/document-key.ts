@@ -19,19 +19,7 @@ export const documentKeyCodec = z.codec(wireKey, documentKeySchema, {
   encode: (key) => key,
 });
 
-export const sameDocumentKey = (left: DocumentKey, right: DocumentKey): boolean => left === right;
-
 export const encodeDocumentKeyForUrl = (key: DocumentKey): string => encodeURIComponent(key);
-
-/** Decodes a raw query component before the query parser has unescaped it. */
-export function decodeDocumentKeyFromUrl(component: string): DocumentKey | null {
-  try {
-    return documentKeyCodec.safeDecode(decodeURIComponent(component)).data ?? null;
-  } catch (error) {
-    if (error instanceof URIError) return null;
-    throw error;
-  }
-}
 
 export const openFenceSchema = z
   .strictObject({
@@ -64,32 +52,6 @@ export const documentLineageEventSchema = z
   .readonly();
 export type DocumentLineageEvent = z.infer<typeof documentLineageEventSchema>;
 
-export const liveDocumentSchema = z
-  .strictObject({
-    key: documentKeySchema,
-    fence: openFenceSchema,
-    kind: z.enum(["project", "family"]),
-    persistence: z.enum(["cloud", "local-workshared", "local", "unsaved"]),
-    title: z.string(),
-    path: z.string().nullable(),
-    centralPath: z.string().nullable(),
-    window: z.enum(["windowed", "headless"]).nullable(),
-    isActive: z.boolean(),
-    // beta.227: the model the bytes descend from, the save count and modified flag, and the documents
-    // that load this one. A non-empty `hosts` is a loaded link, read-only through its hosts.
-    source: documentKeySchema,
-    stamp: z.strictObject({ saves: z.int().nonnegative(), isModified: z.boolean() }).readonly(),
-    hosts: z.array(documentKeySchema).readonly(),
-    changeRevision: z.int().nonnegative(),
-  })
-  .readonly();
-export type LiveDocument = z.infer<typeof liveDocumentSchema>;
-
 /** Does a document row hold unsaved work? An absent or unread stamp counts as unsaved (fail closed). */
 export const unsaved = (doc: { readonly stamp?: { readonly isModified: boolean } | null }) =>
   doc.stamp?.isModified !== false;
-
-export type DocumentResolutionRefusal = "document-closed" | "ambiguous" | "stale-fence";
-export type DocumentResolution =
-  | { readonly kind: "resolved"; readonly document: LiveDocument }
-  | { readonly kind: DocumentResolutionRefusal };

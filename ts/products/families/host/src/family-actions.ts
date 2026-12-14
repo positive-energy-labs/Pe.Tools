@@ -1,8 +1,18 @@
-import { Clock, Effect } from "effect";
+import * as Agent from "@pe/host-contracts/agent";
+import type { CellLike } from "@pe/host-contracts/agent/draft";
+import type { RouteStateSpec } from "@pe/host-contracts/agent/route-state";
 import {
+  type TsOnlyOperationSchemas,
+  type PodMember,
+  type PodMemberComposeResponse,
+  type PodMemberSaveRequest,
+  type PodMemberWriteRequest,
+  type PodMemberWritten,
+} from "@pe/host-contracts/operation-types";
+import {
+  RequestIdentity,
   RevitFleet,
   RevitRead,
-  RequestIdentity,
   defineCommand,
   defineWorkWrite,
   sha256Hex,
@@ -16,65 +26,11 @@ import {
 } from "@pe/host-core";
 import { HEAVY_READ_KINDS } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import {
-  authorSchema,
-  sameCaller,
-  sameOpenFence,
-  familyActions,
-  familyMemberPath,
-  familyReads,
-  familiesCaptureEvidenceSchema,
-  familiesExcluded,
-  familiesIncluded,
-  familyCellAddress,
-  familyStagedPatch,
-  editedEntries,
-  parameterLinksRouteState,
-  mergeParameterProfile,
-  parameterLinksDataSchema,
-  parameterLinksReadingSchema,
-  settingsCandidate,
-  podMemberFile,
-  bindFile,
-  nativeProcessSchema,
-  canonicalRouteInput,
-  workKeySchema,
-  workHandleSchema,
-  workKey,
-  bindWork,
-  familiesObservationSchema,
-  summarizeFamiliesObservation,
-  type FamilyActionKey,
-  type DocumentActTarget,
-  type DocumentKey,
-  type PodDraftSource,
-  type PodMemberSource,
-  type FamilyCapture,
-  type FamilyPlanResult,
-  type FamiliesObservation,
-  type RouteStatePatch,
-  appliedScopeSchema,
-  familyExecutionOptionsSchema,
-  familyCatalogProblem,
-  familyCatalogRequest,
-  stagedFilter,
-  type Consumed,
-  type NativeProcess,
-  type WorkHandle,
-  type WorkKey,
-  type FamiliesRouteDocument,
-  familyPlanResultSchema,
-  ffPlanEntrySchema,
-} from "@pe/host-contracts/agent";
+import { Clock, Effect, Schema } from "effect";
+import { z } from "zod";
+
 import { builtinTools } from "@pe/host-contracts/agent/semantic-actions";
-import type {
-  PodMember,
-  PodMemberComposeResponse,
-  PodMemberRead,
-  PodMemberSaveRequest,
-  PodMemberWriteRequest,
-  PodMemberWritten,
-} from "@pe/host-contracts/operation-types";
+
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   confirmable,
@@ -83,20 +39,168 @@ import {
   productDecode,
   productIO,
   productTry,
-  productRefusal as refused,
   productWorkWrite,
   readProductWork,
+  productRefusal as refused,
   stepResult,
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
-import { z } from "zod";
+
 import type { FamiliesReader } from "./families-reader.ts";
 
-type Source = PodMemberSource | PodDraftSource;
+function editedEntries<TCell extends CellLike>(cells: Record<string, TCell>): [string, TCell][] {
+  return Object.entries(cells).filter(([, cell]) => cell.edit != null);
+}
+
+type PodMemberRead = TsOnlyOperationSchemas["pod.member.read"]["response"]["Type"];
+
+type FamilyPlanDecisionEntry = {
+  familyId?: number | null;
+  familyName: string;
+  planHash: string;
+  changes: readonly unknown[];
+  runEffects: readonly unknown[];
+  refusals: readonly unknown[];
+};
+
+/** What `families.capture` saw, per family, beside the members it filed; a failure files nothing. */
+const familiesCaptureEvidenceSchema = z.object({
+  diagnostics: z.array(Agent.diagnosticSchema),
+  families: z.array(
+    z.object({
+      familyId: z.number(),
+      familyName: z.string().nullish(),
+      success: z.boolean(),
+      coverage: z.record(z.string(), z.string()).default({}),
+      unmodeledCount: z.number().default(0),
+      issues: z.array(Agent.revitDataIssueSchema).default([]),
+      error: z.string().nullish(),
+      /** The capture's run folder (`output/<runId>`); its `unmodeled.json` holds the facts. */
+      run: z.string().nullish(),
+    }),
+  ),
+});
+
+/** Only a declared numeric storage type permits numeric coercion; Text always preserves its bytes. */
+const patchValue = (
+  text: string,
+  storageType: Agent.FamilyCellValue["storageType"],
+): string | number | boolean => {
+  if (storageType === "Integer" && (text === "true" || text === "false")) return text === "true";
+  if (
+    (storageType === "Double" || storageType === "Integer") &&
+    text.trim() !== "" &&
+    Number.isFinite(Number(text))
+  )
+    return Number(text);
+  return text;
+};
+
+/**
+ * The patch member one family's staged cells generate, without its `$schema`, and the cell keys it
+ * consumed. Web files it; the host proves a planned member is exactly this before a plan may retire
+ * those cells. Null when the family has nothing staged.
+ */
+function familyStagedPatch(
+  cells: Record<string, Agent.FamilyCellState>,
+  familyName: string,
+): {
+  familyName: string;
+  spec: { select: { names: string[] }; patch: { types: Record<string, Record<string, unknown>> } };
+  keys: string[];
+} | null {
+  const types: Record<string, Record<string, unknown>> = {};
+  const keys: string[] = [];
+  for (const [key, cell] of Object.entries(cells)) {
+    const address = Agent.familyCellAddress(key);
+    if (address.familyName !== familyName || !cell.edit) continue;
+    const { value, unit, storageType } = cell.edit.value;
+    (types[address.typeName] ??= {})[address.parameter] =
+      unit === undefined ? patchValue(value, storageType) : { value, unit };
+    keys.push(key);
+  }
+  return keys.length === 0
+    ? null
+    : { familyName, spec: { select: { names: [familyName] }, patch: { types } }, keys };
+}
+
+type FamilyExclusions = Record<string, { by: z.infer<typeof Agent.exclusionAuthorSchema> }>;
+
+/**
+ * The included plan hashes an apply must reproduce exactly, keyed by the id each name resolved to in
+ * that sealed plan. Server and client share this.
+ */
+const familiesIncluded = (
+  plan: { entries: readonly FamilyPlanDecisionEntry[] },
+  excluded: FamilyExclusions,
+): Record<string, string> =>
+  Object.fromEntries(
+    plan.entries
+      .filter(
+        (entry) =>
+          entry.familyId != null &&
+          !Object.hasOwn(excluded, entry.familyName) &&
+          entry.refusals.length === 0 &&
+          (entry.changes.length > 0 || entry.runEffects.length > 0),
+      )
+      .map((entry) => [String(entry.familyId), entry.planHash]),
+  );
+
+/** The planned families held back, and by whom: what the plan sheet states line by line. */
+const familiesExcluded = (
+  plan: { entries: readonly FamilyPlanDecisionEntry[] },
+  excluded: FamilyExclusions,
+) =>
+  plan.entries.flatMap((entry) => {
+    const held = Object.hasOwn(excluded, entry.familyName) ? excluded[entry.familyName] : undefined;
+    return held ? [{ familyName: entry.familyName, by: held.by }] : [];
+  });
+
+/** An observation without its matrix: what a receipt or a listing carries (the matrix stays in the capture). */
+const summarizeFamiliesObservation = ({
+  result,
+  ...reading
+}: Agent.FamiliesObservation): FamiliesObservationSummary => ({
+  ...reading,
+  familyCount: result.families.length,
+  typeCount: result.families.reduce((count, family) => count + family.typeNames.length, 0),
+  issueCount: result.issues.length,
+});
+type FamiliesObservationSummary = Omit<Agent.FamiliesObservation, "result"> & {
+  familyCount: number;
+  typeCount: number;
+  issueCount: number;
+};
+
+const parameterLinksDataSchema = z.object({
+  profile: Agent.parameterLinkProfileSchema.nullish(),
+  evaluation: Agent.parameterLinkEvaluationSchema.nullish(),
+  status: Agent.parameterLinksRuntimeStatusSchema,
+  profileChanged: z.boolean(),
+  appliedWriteCount: z.number().int(),
+});
+
+export const parameterLinksRouteState = {
+  route: "parameter-links",
+  scopeKind: "document",
+  title: "Parameter Links",
+  description:
+    "Either author stages definitions and assignments of the model-owned parameter linkage profile by id, evaluates them, and reconciles them through the host.",
+  schema: Agent.parameterLinksDocumentSchema,
+  // Evaluate and Apply consume every staged cell, each whoever wrote it last.
+  // Reading and applying are host ports, not route commands: an observation of Revit can
+  // never be written into authored Work.
+} satisfies RouteStateSpec<typeof Agent.parameterLinksDocumentSchema>;
+
+const familyMemberPath = (name: string) => `${Agent.FAMILY_MEMBER_DIR}${name}.json`;
+
+type FamilyActionKey = keyof typeof Agent.familyActions;
+
+type Source = Agent.PodMemberSource | Agent.PodDraftSource;
 type Draft = {
   source: Source;
   familyNames?: string[];
-  executionOptions?: z.infer<typeof familyExecutionOptionsSchema>;
+  executionOptions?: z.infer<typeof Agent.familyExecutionOptionsSchema>;
 };
 type Sealed = {
   specJson: string;
@@ -109,8 +213,8 @@ type ProjectReader = {
   read(key: string, input: unknown): Effect.Effect<unknown, unknown>;
   fence(): Promise<void>;
   capturedAt: string;
-  lifetime: DocumentActTarget;
-  process: NativeProcess;
+  lifetime: Agent.DocumentActTarget;
+  process: Agent.NativeProcess;
 };
 type Target = BindContext["target"];
 type Opening = Effect.Success<ReturnType<typeof openProductDocument>>;
@@ -121,17 +225,17 @@ interface FamilyCommandPorts<Pods> {
   readonly cache: HeavyReadCache["Service"];
   readonly families?: Pick<FamiliesReader["Service"], "read" | "cancel">;
   readonly captures: {
-    latestFamilies(work: WorkKey): Promise<FamiliesObservation | null>;
+    latestFamilies(work: Agent.WorkKey): Promise<Agent.FamiliesObservation | null>;
     saveFamiliesReadback(
       sourceId: string,
-      document: DocumentKey,
+      document: Agent.DocumentKey,
       names: readonly string[],
       at: string,
       result: unknown,
-    ): Promise<FamiliesObservation>;
+    ): Promise<Agent.FamiliesObservation>;
   };
   readonly mark: ProductDocumentMark | undefined;
-  readonly process: (target: Opening["target"]) => Promise<NativeProcess>;
+  readonly process: (target: Opening["target"]) => Promise<Agent.NativeProcess>;
   readonly pods: (target: Target) => Effect.Effect<Pods, Refused>;
   readonly compose: (source: Source, pods: Pods) => Effect.Effect<Sealed, Refused>;
   readonly runDirectory: (
@@ -152,13 +256,13 @@ interface FamilyCommandPorts<Pods> {
     outputs: Record<string, string>,
   ) => Effect.Effect<string, Refused>;
   readonly publish: (
-    work: WorkKey,
+    work: Agent.WorkKey,
     by: Writer,
     receipt: string,
-    patches: RouteStatePatch[],
+    patches: Agent.RouteStatePatch[],
     revision: number,
   ) => Promise<{ ok: true; revision: number } | { ok: false }>;
-  readonly readWork: (work: WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
+  readonly readWork: (work: Agent.WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
 }
 
 const familiesWork = builtinTools.families.work;
@@ -199,15 +303,15 @@ const rootText = (source: Sealed["source"]) =>
     .replace(/^\uFEFF/, "");
 const unstamped = (source: Sealed["source"]) => {
   const { $schema: _, ...rest } = JSON.parse(rootText(source));
-  return canonicalRouteInput(rest);
+  return Agent.canonicalRouteInput(rest);
 };
 
 const planLeaf = z.object({
   kind: z.literal("native"),
-  process: nativeProcessSchema,
+  process: Agent.nativeProcessSchema,
   planned: z.object({
-    scope: appliedScopeSchema,
-    excluded: z.record(z.string(), z.strictObject({ by: authorSchema })),
+    scope: Agent.appliedScopeSchema,
+    excluded: z.record(z.string(), z.strictObject({ by: Agent.authorSchema })),
     familyNames: z.array(z.string()).optional(),
     written: z.array(z.string()),
   }),
@@ -216,26 +320,26 @@ const planLeaf = z.object({
     source: sealedFamilySource,
     consumed: z
       .object({
-        key: workKeySchema,
+        key: Agent.workKeySchema,
         route: z.literal("families"),
         cells: z.array(z.string()),
         patch: z.literal(true).optional(),
       })
       .nullable(),
     takenAt: z.string().nullable().optional(),
-    executionOptions: familyExecutionOptionsSchema.optional(),
+    executionOptions: Agent.familyExecutionOptionsSchema.optional(),
   }),
 });
 const plans = z.union([planLeaf, z.object({ kind: z.literal("batch"), items: z.array(planLeaf) })]);
 type Plan = z.infer<typeof planLeaf>;
 type SourceInput = Pick<
-  z.output<(typeof familyActions)["families.apply"]["input"]>,
+  z.output<(typeof Agent.familyActions)["families.apply"]["input"]>,
   "source" | "sources" | "familyNames" | "executionOptions"
 >;
 
-const draftSources = (doc: FamiliesRouteDocument): Draft[] => {
+const draftSources = (doc: Agent.FamiliesRouteDocument): Draft[] => {
   const names = [
-    ...new Set(editedEntries(doc.cells).map(([cell]) => familyCellAddress(cell).familyName)),
+    ...new Set(editedEntries(doc.cells).map(([cell]) => Agent.familyCellAddress(cell).familyName)),
   ].sort();
   if (doc.patch.edit && names.length)
     throw refused("Stage either a native Family Foundry patch or per-type cells, not both");
@@ -252,7 +356,7 @@ const draftSources = (doc: FamiliesRouteDocument): Draft[] => {
     executionOptions: doc.executionOptions,
   }));
 };
-const sourcesFor = (input: SourceInput, doc: FamiliesRouteDocument) =>
+const sourcesFor = (input: SourceInput, doc: Agent.FamiliesRouteDocument) =>
   Effect.try({
     try: () =>
       input.sources ??
@@ -267,14 +371,15 @@ const sourcesFor = (input: SourceInput, doc: FamiliesRouteDocument) =>
         : draftSources(doc)),
     catch: (error) => (error instanceof Error ? refused(error.message) : refused(String(error))),
   });
-const scopedWork = (handle: WorkHandle | undefined, target?: DocumentKey) =>
-  handle && (!target || workKey(handle.key) === workKey(bindWork("families", target)))
+const scopedWork = (handle: Agent.WorkHandle | undefined, target?: Agent.DocumentKey) =>
+  handle &&
+  (!target || Agent.workKey(handle.key) === Agent.workKey(Agent.bindWork("families", target)))
     ? Effect.succeed(handle)
     : Effect.fail(refused("Reviewed Work for the selected document is required", "work.target"));
 
 const model = (opening: Opening, step: StepRunner) => (key: string, body: unknown) =>
   step.native({ key, body, sessionId: opening.sessionId, target: opening.act });
-const docFootprint = (key: DocumentKey) => ({ kind: "document" as const, key });
+const docFootprint = (key: Agent.DocumentKey) => ({ kind: "document" as const, key });
 const memberFootprint = ({ pod, path }: PodMember) => ({ kind: "member" as const, pod, path });
 const dirFootprint = ({ path }: { path: string }) => ({ kind: "directory" as const, path });
 const referenceStem = (reference: string) => sha256Hex(reference).slice(0, 24);
@@ -284,7 +389,7 @@ const captureName = (reference: string, familyId: number) =>
 const nativePlanInput = z
   .object({ plan: z.string(), source: sealedFamilySource })
   .and(nativeRequestSchema("families.apply"));
-const planResults = z.object({ results: z.array(familyPlanResultSchema) });
+const planResults = z.object({ results: z.array(Agent.familyPlanResultSchema) });
 
 export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   const { cache, captures } = deps;
@@ -295,12 +400,12 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   });
   const bindPlan = Effect.fn("Families.bindPlan")(function* (
     input: SourceInput,
-    work: WorkHandle,
-    doc: FamiliesRouteDocument,
+    work: Agent.WorkHandle,
+    doc: Agent.FamiliesRouteDocument,
     opening: Opening,
     pods: Pods,
   ) {
-    const scope = stagedFilter(doc);
+    const scope = Agent.stagedFilter(doc);
     if (!scope) return yield* refused("Stage a scope before planning");
     const cells = editedEntries(doc.cells);
     if (doc.patch.edit && cells.length)
@@ -314,7 +419,8 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         const source = yield* productDecode(sealedFamilySource, sealed.source, "families.source");
         if (
           doc.patch.edit &&
-          canonicalRouteInput(draft.source) !== canonicalRouteInput(doc.patch.edit.value)
+          Agent.canonicalRouteInput(draft.source) !==
+            Agent.canonicalRouteInput(doc.patch.edit.value)
         )
           return yield* refused("Plan the exact native patch source staged in Families Work");
         const generated =
@@ -323,7 +429,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             : null;
         const consumed: Plan["sealed"]["consumed"] = doc.patch.edit
           ? { key: work.key, route: "families", cells: [], patch: true }
-          : generated && canonicalRouteInput(generated.spec) === unstamped(source)
+          : generated && Agent.canonicalRouteInput(generated.spec) === unstamped(source)
             ? { key: work.key, route: "families", cells: generated.keys }
             : null;
         if (consumed) {
@@ -362,7 +468,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
 
   // Preserve the actual inclusion order and digest of every member in the receipt.
   const sourceFacts = (source: z.output<typeof sealedFamilySource>) =>
-    [source.root, ...source.dependencies].flatMap((member, index): Consumed[] =>
+    [source.root, ...source.dependencies].flatMap((member, index): Agent.Consumed[] =>
       member.id && (index > 0 || source.root.origin === "SavedMember")
         ? [
             {
@@ -402,10 +508,13 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   ) {
     const catalog = yield* productDecode(
       nativeResponseSchema("revit.catalog.loaded-families"),
-      yield* read("revit.catalog.loaded-families", familyCatalogRequest(prepared.planned.scope)),
+      yield* read(
+        "revit.catalog.loaded-families",
+        Agent.familyCatalogRequest(prepared.planned.scope),
+      ),
       "families.catalog",
     );
-    const problem = familyCatalogProblem(catalog);
+    const problem = Agent.familyCatalogProblem(catalog);
     if (problem) return yield* refused(problem.message);
     const resolved = [...new Set(catalog.families.map((x) => x.familyName))];
     const outside = prepared.planned.familyNames?.filter((name) => !resolved.includes(name)) ?? [];
@@ -423,7 +532,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     if (result.diagnostics.length)
       return yield* refused(result.diagnostics.map(diagnosticLine).join(" · "));
     const entries = yield* productDecode(
-      z.array(ffPlanEntrySchema),
+      z.array(Agent.ffPlanEntrySchema),
       result.families,
       "families.plan",
     );
@@ -439,10 +548,10 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       included: familiesIncluded({ entries }, prepared.planned.excluded),
       excluded: familiesExcluded({ entries }, prepared.planned.excluded),
       orphaned: prepared.planned.written.filter((cell) => {
-        const { familyName, typeName } = familyCellAddress(cell);
+        const { familyName, typeName } = Agent.familyCellAddress(cell);
         return !loaded.has(JSON.stringify([familyName, typeName]));
       }),
-    } satisfies FamilyPlanResult;
+    } satisfies Agent.FamilyPlanResult;
   });
   const readPlan =
     (opening: Opening, by: Writer): PlanRead =>
@@ -516,12 +625,15 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       familiesWork,
       deps.mark,
       Effect.fn("Families.bindApply")(function* (ctx) {
-        const input = yield* productDecode(familyActions["families.apply"].input, ctx.authored);
+        const input = yield* productDecode(
+          Agent.familyActions["families.apply"].input,
+          ctx.authored,
+        );
         const { by, doc, work, target } = ctx;
         const pods = yield* deps.pods(target);
         const opening = { act: ctx.act, openDoc: ctx.openDoc, sessionId: ctx.sessionId, target };
         if (ctx.openDoc.isFamilyDocument) return yield* refused("Select an open project document");
-        let paired: { item: Plan; result: FamilyPlanResult }[];
+        let paired: { item: Plan; result: Agent.FamilyPlanResult }[];
         let batch: boolean;
         if (input.plan) {
           const [row] = yield* ctx.readReceipts({ id: input.plan, document: ctx.act.key });
@@ -530,7 +642,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             row.state !== "succeeded" ||
             row.target.kind !== "document" ||
             !("fence" in row.target) ||
-            !sameOpenFence(row.target.fence, ctx.act.fence) ||
+            !Agent.sameOpenFence(row.target.fence, ctx.act.fence) ||
             row.target.key !== ctx.act.key ||
             (row.target.session && row.target.session !== ctx.sessionId)
           )
@@ -538,11 +650,14 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               "Apply must name a succeeded Families plan for this exact opening",
               "preview.stale",
             );
-          if (!sameCaller(row.caller, by.caller))
+          if (!Agent.sameCaller(row.caller, by.caller))
             return yield* refused("Plan belongs to another caller", "preview.caller");
           const bound = row.consumes.find((item) => item.kind === "work");
-          const reviewed = workHandleSchema.safeParse(bound?.probe.handle);
-          if (!reviewed.success || canonicalRouteInput(reviewed.data) !== canonicalRouteInput(work))
+          const reviewed = Agent.workHandleSchema.safeParse(bound?.probe.handle);
+          if (
+            !reviewed.success ||
+            Agent.canonicalRouteInput(reviewed.data) !== Agent.canonicalRouteInput(work)
+          )
             return yield* refused(
               "Families Work changed since the plan; plan again",
               "preview.stale",
@@ -562,12 +677,17 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             paired = [
               {
                 item: saved,
-                result: yield* productDecode(familyPlanResultSchema, row.result, "preview.stale"),
+                result: yield* productDecode(
+                  Agent.familyPlanResultSchema,
+                  row.result,
+                  "preview.stale",
+                ),
               },
             ];
           if (
             paired.some(
-              ({ item }) => canonicalRouteInput(item.process) !== canonicalRouteInput(process),
+              ({ item }) =>
+                Agent.canonicalRouteInput(item.process) !== Agent.canonicalRouteInput(process),
             )
           )
             return yield* refused(
@@ -585,7 +705,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           );
           batch = !input.source;
         }
-        const consumes: Consumed[] = [];
+        const consumes: Agent.Consumed[] = [];
         const footprint = [docFootprint(ctx.act.key)];
         const sources = new Set<string | null>();
         const leaves = yield* Effect.forEach(paired, ({ item, result }) =>
@@ -633,7 +753,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
               request,
               included: Object.keys(hashes).length > 0,
               cells: (consumed?.cells ?? []).map((cell) => ({
-                family: familyCellAddress(cell).familyName,
+                family: Agent.familyCellAddress(cell).familyName,
                 token: ctx.mint(["cells", cell]),
               })),
               patchNames,
@@ -704,7 +824,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 if (succeeded.size) {
                   // Scope matches the canonical loaded-families store. By-id captures remain available for history.
                   yield* cache.invalidateScope(
-                    workKey(p.work.key),
+                    Agent.workKey(p.work.key),
                     HEAVY_READ_KINDS.loadedFamilies,
                   );
                   yield* step.confirm([
@@ -769,9 +889,9 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     );
 
   const publish = (
-    work: WorkHandle,
+    work: Agent.WorkHandle,
     ctx: Pick<BindContext, "by" | "admissionId">,
-    patches: RouteStatePatch[],
+    patches: Agent.RouteStatePatch[],
   ) =>
     Effect.gen(function* () {
       const result = yield* productIO("work.publish", () =>
@@ -786,7 +906,9 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     ctx: BindContext,
   ) {
     const handle = yield* scopedWork(input.work);
-    if (workKey(handle.key) !== workKey(bindFile(podMemberFile(input.member))))
+    if (
+      Agent.workKey(handle.key) !== Agent.workKey(Agent.bindFile(Agent.podMemberFile(input.member)))
+    )
       return yield* refused("Exact member Work and expected revision are required");
     const doc = yield* readProductWork(podsWork.schema, handle);
     const saved = yield* deps.readMember(input.member, yield* deps.pods(ctx.target));
@@ -797,7 +919,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         "Pending edits retain their original basis; explicitly replace edits to adopt another baseline",
       );
     const basis = {
-      file: podMemberFile(input.member),
+      file: Agent.podMemberFile(input.member),
       rawContent: saved.content,
       sha256: saved.sha256,
     };
@@ -836,7 +958,10 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     if (key.binding !== "file" || !key.file.home.startsWith("pod:") || key.route !== "pods")
       return yield* refused("Reviewed member Work is required");
     const doc = yield* readProductWork(podsWork.schema, handle);
-    if (doc.basis && canonicalRouteInput(doc.basis.file) !== canonicalRouteInput(key.file))
+    if (
+      doc.basis &&
+      Agent.canonicalRouteInput(doc.basis.file) !== Agent.canonicalRouteInput(key.file)
+    )
       return yield* refused("The original member basis changed");
     if (!destination && !doc.basis)
       return yield* refused(
@@ -845,7 +970,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const member = destination ?? { pod: key.file.home.slice(4), path: key.file.path };
     const request = {
       ...member,
-      content: settingsCandidate(doc.basis?.rawContent ?? "{}", doc.fields),
+      content: Agent.settingsCandidate(doc.basis?.rawContent ?? "{}", doc.fields),
       ...(!destination && doc.basis && { expectedSha256: doc.basis.sha256 }),
     };
     const tokens = destination
@@ -884,7 +1009,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           const publication = yield* publish({ ...handle, revision: live.revision }, ctx, [
             {
               path: ["basis"],
-              value: { file: podMemberFile(file), rawContent: content, sha256: file.sha256 },
+              value: { file: Agent.podMemberFile(file), rawContent: content, sha256: file.sha256 },
             },
           ]);
           return { result: { file, publication } };
@@ -899,7 +1024,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const handle = yield* scopedWork(work, opening.act.key);
     const doc = yield* readProductWork(familiesWork.schema, handle);
     const input = yield* productDecode(
-      familyActions["families.capture"].input,
+      Agent.familyActions["families.capture"].input,
       yield* Effect.try({
         try: () => familyCommands["families.capture"].workIntent.derive(doc),
         catch: (error) => refused(error instanceof Error ? error.message : String(error)),
@@ -1015,7 +1140,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const opening = yield* open(ctx.target);
     const handle = yield* scopedWork(work, opening.act.key);
     const doc = yield* readProductWork(familiesWork.schema, handle);
-    const filter = stagedFilter(doc);
+    const filter = Agent.stagedFilter(doc);
     if (!filter?.categoryNames.length)
       return yield* refused("Choose a family category before reading");
     return {
@@ -1051,8 +1176,8 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           const live = yield* productIO("work.read", () => deps.readWork(handle.key));
           if (
             !live ||
-            canonicalRouteInput(stagedFilter(familiesWork.schema.parse(live.doc))) !==
-              canonicalRouteInput(filter)
+            Agent.canonicalRouteInput(Agent.stagedFilter(familiesWork.schema.parse(live.doc))) !==
+              Agent.canonicalRouteInput(filter)
           )
             return yield* refused(
               "Families Work changed during the read; read the current scope again",
@@ -1062,7 +1187,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           ]);
           return {
             result: summarizeFamiliesObservation(
-              familiesObservationSchema.parse({
+              Agent.familiesObservationSchema.parse({
                 ...saved,
                 envelope: { revision: published.revision },
               }),
@@ -1116,29 +1241,29 @@ export const readFamily = Effect.fn("Family.read")(function* (
   raw: {
     key: string;
     input?: unknown;
-    target?: DocumentActTarget & { session?: string };
+    target?: Agent.DocumentActTarget & { session?: string };
     scope: unknown;
   },
   deps: {
     captures: {
-      family(id: string): Promise<FamilyCapture>;
+      family(id: string): Promise<Agent.FamilyCapture>;
       saveFamily(
-        value: Omit<FamilyCapture, "id">,
+        value: Omit<Agent.FamilyCapture, "id">,
         current: () => Promise<void>,
-      ): Promise<FamilyCapture>;
+      ): Promise<Agent.FamilyCapture>;
     };
-    readWork: (key: WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
-    projectReader: (target: DocumentActTarget) => Effect.Effect<ProjectReader, unknown>;
+    readWork: (key: Agent.WorkKey) => Promise<{ doc: unknown; revision: number } | null>;
+    projectReader: (target: Agent.DocumentActTarget) => Effect.Effect<ProjectReader, unknown>;
   },
 ) {
   const { captures } = deps;
   if (raw.key === "family.saved") {
-    const { id } = yield* productDecode(familyReads[raw.key].input, raw.input ?? {});
+    const { id } = yield* productDecode(Agent.familyReads[raw.key].input, raw.input ?? {});
     return yield* productIO("family.saved", () => captures.family(id));
   }
   if (raw.key !== "parameter-links.read") return yield* refused("Unknown Family reading");
-  const { evaluate } = yield* productDecode(familyReads[raw.key].input, raw.input ?? {});
-  const scope = yield* productDecode(workKeySchema, raw.scope);
+  const { evaluate } = yield* productDecode(Agent.familyReads[raw.key].input, raw.input ?? {});
+  const scope = yield* productDecode(Agent.workKeySchema, raw.scope);
   if (!raw.target) return yield* refused("A document key is required for a live Family reading");
   const reader = yield* deps.projectReader(raw.target);
   const view = yield* productIO("family.work", () => deps.readWork(scope));
@@ -1149,7 +1274,7 @@ export const readFamily = Effect.fn("Family.read")(function* (
   const profile = evaluate
     ? yield* productTry(
         "family.read",
-        () => mergeParameterProfile(document, liveProfile ?? null).request.profile,
+        () => Agent.mergeParameterProfile(document, liveProfile ?? null).request.profile,
       )
     : null;
   const data = profile
@@ -1157,9 +1282,9 @@ export const readFamily = Effect.fn("Family.read")(function* (
     : stored;
   const reading = {
     kind: "parameter-links" as const,
-    value: yield* productDecode(parameterLinksReadingSchema, {
+    value: yield* productDecode(Agent.parameterLinksReadingSchema, {
       ...(data as object),
-      basis: canonicalRouteInput(profile ?? liveProfile ?? null),
+      basis: Agent.canonicalRouteInput(profile ?? liveProfile ?? null),
       workRevision: view.revision,
       evaluated: evaluate,
       stored: liveProfile,
@@ -1167,7 +1292,7 @@ export const readFamily = Effect.fn("Family.read")(function* (
     }),
   };
   yield* productIO("family.opening", () => reader.fence());
-  const provenance: FamilyCapture["provenance"] = {
+  const provenance: Agent.FamilyCapture["provenance"] = {
     kind: "live",
     target: reader.lifetime,
     process: reader.process,

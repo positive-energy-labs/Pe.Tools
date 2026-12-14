@@ -26,18 +26,7 @@ export const apertureGatewaySchema = z
     );
   }, "an http(s) origin such as https://aperture.example.ts.net");
 
-/** Stored value in `Settings/aperture.json`: an origin URL, or `false` at the user tier to stay off over a firm default. */
-export const apertureGatewaySettingSchema = z.union([apertureGatewaySchema, z.literal(false)]);
-
-/** Bounded, control-char-free model id allowlist for `GET <gateway>/v1/models` rows. */
-export const apertureModelIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9._:/-]+$/);
-
 export const apertureFamilies = ["messages", "responses"] as const;
-export type ApertureFamily = (typeof apertureFamilies)[number];
 
 /** `current`: T3 holds what the reading derives; `stale`: it holds something else; `missing`: absent;
  * `unchecked`: T3 holds a lane but the gateway did not answer, so it cannot be compared. */
@@ -74,7 +63,6 @@ export const apertureStatusSchema = z.strictObject({
     }),
   ),
 });
-export type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
 /** Saving the gateway probes it first; `null` clears the user tier and removes Pe-owned lanes. */
 export const apertureSaveSchema = z.strictObject({ gateway: apertureGatewaySchema.nullable() });

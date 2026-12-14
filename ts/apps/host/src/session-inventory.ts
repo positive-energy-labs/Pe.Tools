@@ -1,18 +1,20 @@
-import { z } from "zod";
-import { Effect, Stream } from "effect";
 import {
   addressSchema,
   documentActTargetSchema,
   documentKeySchema,
   openFenceSchema,
-  sdkSessionTargetSchema,
+  sdkSessionReferenceSchema,
   sdkSessionSelectionSchema,
-  type ExecutionTarget,
   type Address,
   type DocumentKey,
   type DocumentLineageEvent,
+  type ExecutionTarget,
   type OpenFence,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
+import { Effect, Stream } from "effect";
+
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
@@ -21,13 +23,15 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { RevitFleet, type FleetRoster } from "@pe/host-core";
 import { matchRosterDocument, type TargetDocumentRow } from "@pe/host-internal/target-homes";
-import { listBridgeSessions } from "./local-ops.ts";
-import type { HostFacts } from "./host-facts.ts";
-import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
-import { InvalidRead } from "./http-problems.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
+import type { HostFacts } from "./host-facts.ts";
+import { InvalidRead } from "./http-problems.ts";
+import { listBridgeSessions } from "./local-ops.ts";
+import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { recordRevitConnection } from "./update-startup.ts";
+
+const sdkSessionTargetSchema = z.union([sdkSessionSelectionSchema, sdkSessionReferenceSchema]);
 
 export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 

@@ -29,25 +29,13 @@ export const pagePublicationResultSchema = z.strictObject({
   openUrl: z.url(),
 });
 /**
- * The journal refusal codes of a Page publication refused before anything is written: at validation
- * (`check`), or at the save because the Page's file changed since it was read
- * (`changed`) or more than one place claims its name (`claimed`).
- */
-export const pageRefusalCodes = {
-  check: "page.check",
-  changed: "page.changed",
-  claimed: "page.claimed",
-} as const;
-/** The Page refusal codes a frame may report; any other code is logged as `other`. */
-export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
-/**
  * A canonical Page key and nothing else: a scratch Page as publication mints it
  * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
  * hold. A path, title or other free text never passes, so a report cannot carry one into the host
  * log. `@pe/host-contracts/agent`' `pageKeySchema` is the full rule (reserved names too); its tests hold
  * that every key it accepts has this shape.
  */
-export const pageKeyShape =
+const pageKeyShape =
   /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 /** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
 export const pageSeenSchema = z.strictObject({
@@ -57,7 +45,7 @@ export const pageSeenSchema = z.strictObject({
   code: z.string().max(100).optional(),
 });
 
-export const peErrorSchema = z.object({
+const peErrorSchema = z.object({
   error: z.object({
     code: z.string(),
     message: z.string(),
@@ -69,7 +57,6 @@ export const threadPresenceSchema = z.strictObject({
   visible: z.boolean(),
   focused: z.boolean(),
 });
-export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
 export const bootstrapAlignmentSchema = z.strictObject({
   id: z.string().min(1).max(200),
   year: z.string().regex(/^20\d{2}$/),
@@ -157,7 +144,7 @@ export type PeRouteInput<T extends Record<string, PeRouteLike>, K extends keyof 
 export type PeRouteOutput<T extends Record<string, PeRouteLike>, K extends keyof T> = z.output<
   T[K]["output"]
 >;
-export interface PeClient<T extends Record<string, PeRouteLike>> {
+interface PeClient<T extends Record<string, PeRouteLike>> {
   call<K extends keyof T & string>(
     id: K,
     input: PeRouteInput<T, K>,

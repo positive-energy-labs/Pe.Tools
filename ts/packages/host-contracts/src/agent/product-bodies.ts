@@ -1,11 +1,11 @@
 /** The host half of the declaration grammar: the bodies a product owes for what it declares. */
-import type { z } from "zod";
 import type { Effect, Schema } from "effect";
+import type { z } from "zod";
 import type { BridgeSessionsListData, HostLocalCatalogEntry } from "../operation-types.ts";
+import type { DocumentKey } from "./document-key.ts";
 import type { ProductDeclaration } from "./product.ts";
 import type { SHEET_COMMANDS } from "./slots/sheet.ts";
 import type { Address } from "./target.ts";
-import type { DocumentKey } from "./document-key.ts";
 
 type CatalogRow = HostLocalCatalogEntry<string>;
 /**
@@ -146,7 +146,7 @@ export type HostBodies<
   };
 };
 /** The readings that declare `emits`, and the value each one's body returns: the kind's, less the id. */
-type Emitting<P extends ProductDeclaration> = {
+export type Emitting<P extends ProductDeclaration> = {
   [K in keyof P["readings"]]: P["readings"][K] extends { readonly emits: PropertyKey } ? K : never;
 }[keyof P["readings"]];
 type Kept<P extends ProductDeclaration, K extends keyof P["readings"]> = Omit<
@@ -154,7 +154,7 @@ type Kept<P extends ProductDeclaration, K extends keyof P["readings"]> = Omit<
   "id"
 >;
 /** The homes a product both owns and reads itself. */
-type OwnRead<P extends ProductDeclaration> = {
+export type OwnRead<P extends ProductDeclaration> = {
   [K in keyof P["homes"]]: P["homes"][K] extends { read: "product"; owner: P["id"] } ? K : never;
 }[keyof P["homes"]];
 /**
@@ -166,31 +166,6 @@ type ProductRead<P extends ProductDeclaration, Reader> = string extends keyof P[
   : { readonly [K in OwnRead<P>]: Reader } & {
       readonly [K in Exclude<keyof P["homes"], OwnRead<P>>]?: never;
     };
-/** A reading that declares no `emits` can have no emitting body, so an undeclared capture fails `tsc`. */
-type Undeclared<P extends ProductDeclaration> = {
-  readonly emits?: { readonly [K in Exclude<keyof P["readings"], Emitting<P>>]?: never };
-};
-/** The slot's name when the product declares a key in it, so a product with none owes no table. */
-type Declares<Table, Slot extends string> = [keyof Table] extends [never] ? never : Slot;
-/**
- * The tables a product owes for what it declares. Kept off `HostBodies` so that type stays one plain
- * object: `implement()` intersects this in, and a declared `http` route or local operation with no
- * body fails `tsc`.
- */
-export type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
-  Required<
-    Pick<
-      Bodies,
-      (
-        | Declares<P["http"], "http">
-        | Declares<P["local"], "local">
-        | Declares<P["files"], "files">
-        | ([Emitting<P>] extends [never] ? never : "emits")
-        | ([OwnRead<P>] extends [never] ? never : "homes")
-      ) &
-        keyof Bodies
-    >
-  >;
 export type FileBody<Deps, Answer = unknown> = (
   args: unknown,
   host: {

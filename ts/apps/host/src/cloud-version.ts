@@ -1,12 +1,15 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { cloudVersionSchema } from "@pe/host-contracts/agent";
+import { credentialRegistry, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHash } from "node:crypto";
 import { mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import type { CloudVersion } from "@pe/host-contracts/agent";
+
 import type { makeAutodeskSignIn } from "./autodesk-sign-in.ts";
+
+export type CloudVersion = z.infer<typeof cloudVersionSchema>;
 
 const API = "https://developer.api.autodesk.com";
 const versionResource = z.object({
@@ -50,7 +53,7 @@ export const cloudVersionDownloader =
     downloadCloudVersion(source, version, to, {
       token: async () => {
         const { accessToken } = await aps.token({ scopeProfile: "AutomationUserContext" });
-        return readCredential("aps:access", () => accessToken);
+        return credentialRegistry.read("aps:access", () => accessToken);
       },
       fetch: options?.fetch,
       apiBaseUrl: options?.apiBaseUrl,

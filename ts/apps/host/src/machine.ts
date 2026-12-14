@@ -1,10 +1,8 @@
-import { cliFence } from "./sdk-document-identity.ts";
-import { execHostFile } from "@pe/host-internal/host-child";
-import { randomUUID } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import * as Agent from "@pe/host-contracts/agent";
+import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
-import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
+import { execHostFile } from "@pe/host-internal/host-child";
 import {
   Cause,
   Clock,
@@ -17,50 +15,32 @@ import {
   Schema,
   Stream,
 } from "effect";
+import { randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { z } from "zod";
+import { cliFence } from "./sdk-document-identity.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
-import {
-  canonicalRouteInput,
-  documentKeySchema,
-  documentLineageEventSchema,
-  keptMachineLegAt,
-  updateInProgress,
-  isOfferedUpdate,
-} from "@pe/host-contracts/agent";
+
 import { inputClock, type ClockStamp } from "@pe/runtime";
-import type {
-  ActionReceipt,
-  DocumentActTarget,
-  MachineAccess,
-  Machine,
-  MachineAttachment,
-  MachineAttachmentDocument,
-  MachineHost,
-  MachineLeg,
-  MachineReadingLeg,
-  MachinePeer,
-  MachineSession,
-} from "@pe/host-contracts/agent";
-import { sameOpenFence } from "@pe/host-contracts/agent";
+
 import {
   docListArgv,
   doctorArgv,
   sessionListArgv,
-  type DocListResult,
   type DocHoldingsListResult,
+  type DocListResult,
   type DoctorResult,
   type Envelope,
   type ProcessIdentity,
-  type SessionListResult,
   type SessionObservation as SdkSessionObservation,
+  type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import { discoverService, readServiceFile } from "@pe/host-contracts/node/service-credentials";
+
 import { RequestIdentity, type ActionJournal, type RevitFleet } from "@pe/host-core";
-import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
-import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import {
   acquiredDocuments,
   foldAcquisitions,
@@ -68,18 +48,44 @@ import {
   processWhose,
   type Acquisition,
 } from "./acquisition.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { hostRedirectionTrust } from "./redirection-trust.ts";
+import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 
-type SessionObservation = MachineSession["row"];
+/** A retained answer predates this host or its latest failed attempt. */
+const keptMachineLegAt = (leg: MachineLeg | undefined) =>
+  leg && (leg.attemptedAtUtc === null || leg.error !== null) ? leg.observedAtUtc : null;
 
-const sessionKey = ({ row, whose, attachment, documentsLeg, holdingsLeg }: MachineSession) => {
+export type UpdateSource = z.infer<typeof Agent.updateSourceSchema>;
+
+export type MachineLeg = z.infer<typeof Agent.machineLegSchema>;
+type MachinePeer = z.infer<typeof Agent.machinePeerSchema>;
+type MachineHost = z.infer<typeof Agent.machineHostSchema>;
+type MachineAccess = z.infer<typeof Agent.machineAccessSchema>;
+type MachineAttachmentDocument = z.infer<typeof Agent.machineAttachmentDocumentSchema>;
+type MachineAttachment = z.infer<typeof Agent.machineAttachmentSchema>;
+
+export type MachineUpdate = z.infer<typeof Agent.machineUpdateSchema>;
+
+type MachineReadingLeg = z.infer<typeof Agent.machineReadingLegSchema>;
+
+type SessionObservation = Agent.MachineSession["row"];
+
+const sessionKey = ({
+  row,
+  whose,
+  attachment,
+  documentsLeg,
+  holdingsLeg,
+}: Agent.MachineSession) => {
   const process =
     row.case === "controlled-pending" && row.attempt.attempt === "launched"
       ? row.attempt.process
       : "process" in row
         ? row.process
         : null;
-  return canonicalRouteInput([
+  return Agent.canonicalRouteInput([
     row.case,
     "id" in row ? row.id : null,
     row.year,
@@ -94,8 +100,8 @@ const sessionKey = ({ row, whose, attachment, documentsLeg, holdingsLeg }: Machi
   ]);
 };
 /** What people can act on: SDK sampling time and bridge ticks never move it. */
-const machineActionKey = ({ revit, legs }: Machine) =>
-  canonicalRouteInput([
+const machineActionKey = ({ revit, legs }: Agent.Machine) =>
+  Agent.canonicalRouteInput([
     revit.years?.slice().sort((a, b) => a - b) ?? null,
     legs.years?.error != null,
     keptMachineLegAt(legs.years),
@@ -105,7 +111,7 @@ const machineActionKey = ({ revit, legs }: Machine) =>
   ]);
 /** The Machine's InputClock; the owner stamps every publication with it. */
 const machineClock = () => inputClock(machineActionKey);
-type MachineListener = (value: Machine, clock: ClockStamp) => void;
+type MachineListener = (value: Agent.Machine, clock: ClockStamp) => void;
 
 /** What the bridge socket says; Machine adds `access`. */
 export type AttachmentRead = Omit<MachineAttachment, "documents"> & {
@@ -130,7 +136,7 @@ function withAccess(
 }
 
 export interface MachineSources {
-  actions(this: void): Promise<readonly ActionReceipt[]>;
+  actions(this: void): Promise<readonly Agent.ActionReceipt[]>;
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
   sessions(this: void, pid?: number): Effect.Effect<readonly SessionObservation[], unknown>;
@@ -141,7 +147,7 @@ export interface MachineSources {
   holdings(
     this: void,
     process: ProcessIdentity,
-  ): Effect.Effect<MachineSession["holdings"], unknown>;
+  ): Effect.Effect<Agent.MachineSession["holdings"], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
   readonly update: Omit<
@@ -223,7 +229,7 @@ export interface MachineOptions {
   /** The spine's intake for leg faults; absent where nothing observes them. */
   fault?: (fault: MachineLegFault) => void;
   /** Capture the shell dependencies before the async census starts. */
-  shellPublication?: () => (value: Machine) => void;
+  shellPublication?: () => (value: Agent.Machine) => void;
 }
 
 const INSTALLED_YEARS_NS = "machine";
@@ -277,7 +283,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let attemptState: { candidate: string; count: number; notBefore: number } | null = null;
   let announced: string | null = null;
   const listeners = new Set<MachineListener>();
-  let inFlight: Deferred.Deferred<Machine> | undefined;
+  let inFlight: Deferred.Deferred<Agent.Machine> | undefined;
   let release: (() => void) | undefined;
   let closed = false;
   let host: Omit<MachineHost, "peers"> | null = null;
@@ -305,10 +311,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let acquisitions: readonly Acquisition[] = [];
   const documents = new Map<
     string,
-    { value: MachineSession["documents"]; leg: MachineLeg; attachmentSig?: string }
+    { value: Agent.MachineSession["documents"]; leg: MachineLeg; attachmentSig?: string }
   >();
-  const holdings = new Map<string, MachineSession["holdings"]>();
-  let latest: Machine = {
+  const holdings = new Map<string, Agent.MachineSession["holdings"]>();
+  let latest: Agent.Machine = {
     observedAtUtc: yield* nowIso,
     host: null,
     revit: { years, sessions: null, unclassifiedAttachments: [] },
@@ -318,7 +324,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   const stamp = machineClock();
   let clock = stamp(latest);
   let published = false;
-  let lastPublishShell: ((value: Machine) => void) | undefined;
+  let lastPublishShell: ((value: Agent.Machine) => void) | undefined;
 
   /** Bound one source by the leg deadline; a stall is a typed failure, not an unsettled frame. */
   const deadline = <A, E>(effect: Effect.Effect<A, E>, key: string) =>
@@ -368,7 +374,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     });
 
   // The one choke point: the clock is stamped from typed state here, never parsed from output.
-  const publish = (value: Machine) => {
+  const publish = (value: Agent.Machine) => {
     latest = value;
     published = true;
     clock = stamp(value);
@@ -439,7 +445,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   /** One census pass over every leg. It never fails: a bad leg is a leg error in the frame. */
   const collect = Effect.gen(function* () {
     const publishShell = options.shellPublication?.();
-    let actions: readonly ActionReceipt[] = [];
+    let actions: readonly Agent.ActionReceipt[] = [];
     const [censusRead, attachmentsRead] = yield* Effect.all(
       [
         read("sessions", sources.sessions(), (value) => {
@@ -531,13 +537,13 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       const candidate = plan?.latest ?? plan?.planId ?? "";
       if (
         plan &&
-        isOfferedUpdate(plan) &&
+        Agent.isOfferedUpdate(plan) &&
         !plan.revits.length &&
         !plan.blockers.length &&
         !update.planLeg.error &&
         plan.latest !== update.pausedVersion &&
         (attemptState?.candidate !== candidate || tickAt >= attemptState.notBefore) &&
-        !updateInProgress(update.lifecycle)
+        !Agent.updateInProgress(update.lifecycle)
       ) {
         const count = attemptState?.candidate === candidate ? attemptState.count + 1 : 1;
         attemptState = {
@@ -605,7 +611,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
               const sig =
                 liveAttachment?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY &&
                 liveAttachment.documents
-                  ? canonicalRouteInput(
+                  ? Agent.canonicalRouteInput(
                       liveAttachment.documents.map((d) => [d.openId, d.key, d.fence, d.isActive]),
                     )
                   : undefined;
@@ -645,7 +651,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     const classified = new Set<AttachmentRead>();
     acquisitions = foldAcquisitions(actions);
     const rows =
-      sessions?.map((row): MachineSession => {
+      sessions?.map((row): Agent.MachineSession => {
         const process = processOf(row);
         const matched = process
           ? attachments.filter((attachment) => matches(attachment, process))
@@ -718,10 +724,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
    * Single flight: a second ask joins the pass in progress. The pass runs as a fiber of this scope,
    * so a caller that is interrupted (a browser that left) never cancels the pass others await.
    */
-  const refresh: Effect.Effect<Machine> = Effect.suspend(() => {
+  const refresh: Effect.Effect<Agent.Machine> = Effect.suspend(() => {
     if (closed) return Effect.succeed(latest);
     if (inFlight) return Deferred.await(inFlight);
-    const flight = Deferred.makeUnsafe<Machine>();
+    const flight = Deferred.makeUnsafe<Agent.Machine>();
     inFlight = flight;
     return Effect.forkIn(
       collect.pipe(
@@ -941,7 +947,7 @@ export type MachineOwnerPromise = ReturnType<typeof machineOwnerPromise>;
  * summary and list) but run outside the Machine's own routes. Set once at boot.
  */
 let hostMachine: MachineOwnerPromise | undefined;
-export function currentMachine(): Machine {
+export function currentMachine(): Agent.Machine {
   if (!hostMachine) throw Error("Machine census is unavailable.");
   return hostMachine.current();
 }
@@ -1012,10 +1018,10 @@ export async function readMachineSession(
 }
 
 /** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
-function machineAcquisition(lifetime: DocumentActTarget): string | null {
+function machineAcquisition(lifetime: Agent.DocumentActTarget): string | null {
   for (const row of hostMachine?.current().revit.sessions ?? [])
     for (const doc of row.attachment?.documents ?? [])
-      if (doc.key === lifetime.key && doc.fence && sameOpenFence(doc.fence, lifetime.fence))
+      if (doc.key === lifetime.key && doc.fence && Agent.sameOpenFence(doc.fence, lifetime.fence))
         return doc.access.kind === "pea" ? doc.access.acquisition : null;
   return null;
 }
@@ -1106,7 +1112,7 @@ const cliLineageEvent = z
     fromFence: event.FromFence,
     toFence: event.ToFence,
   }))
-  .pipe(documentLineageEventSchema);
+  .pipe(Agent.documentLineageEventSchema);
 
 function machineSessionRow(row: SdkSessionObservation): SessionObservation {
   if (row.case !== "controlled-active" || row.bridge.bridge !== "ready")
@@ -1146,7 +1152,9 @@ export function machineSources(
         ),
       ),
     host: Effect.fn("machine.host")(function* () {
-      const file = yield* attempt(() => readServiceFile(config.rootPath, config.serviceName));
+      const file = yield* attempt(() =>
+        serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
+      );
       if (!file || file.pid !== process.pid)
         return yield* unreadable("This host has no matching SDK service identity.");
       const roster = fleet ? yield* fleet.roster : undefined;
@@ -1211,7 +1219,7 @@ export function machineSources(
               z.object({
                 sessionId: z.string(),
                 openId: z.string().nullable(),
-                key: documentKeySchema.nullable(),
+                key: Agent.documentKeySchema.nullable(),
                 fence: cliFence,
                 kind: z.string().nullable(),
                 persistence: z.string().nullable(),
@@ -1219,8 +1227,8 @@ export function machineSources(
                 title: z.string().nullable(),
                 path: z.string().nullable(),
                 stamp: cliStamp,
-                source: documentKeySchema.nullable(),
-                hosts: z.array(documentKeySchema).nullable(),
+                source: Agent.documentKeySchema.nullable(),
+                hosts: z.array(Agent.documentKeySchema).nullable(),
                 isActive: z.boolean(),
                 isFamily: z.boolean(),
                 window: z.string().nullable(),
@@ -1338,9 +1346,11 @@ async function readMachinePeers(
       .map(async (filename) => {
         const serviceName = filename.slice(0, -5);
         if (serviceName === ownServiceName) return null;
-        const file = await readServiceFile(appBase, serviceName);
+        const file = await serviceCredentials.readServiceFile(appBase, serviceName);
         if (!file || file.lane !== "dev") return null;
-        const live = await discoverService(appBase, serviceName, { verifyOwner: true });
+        const live = await serviceCredentials.discoverService(appBase, serviceName, {
+          verifyOwner: true,
+        });
         let reachable = false;
         if (live?.instanceId === file.instanceId && file.health) {
           const url = new URL(file.health, `http://127.0.0.1:${file.port}`);

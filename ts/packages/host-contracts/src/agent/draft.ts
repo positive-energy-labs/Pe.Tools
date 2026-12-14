@@ -13,15 +13,15 @@ import { type RouteStatePatch } from "./route-state.ts";
  * opt-in per route, kept only where a shipped consumer sets it (rulings 2026-09-18 16:00 #3): on a
  * route without it a delete rung is refused by the schema and has no type.
  */
-const valueRung = <V extends z.ZodType>(value: V) =>
+export const valueRung = <V extends z.ZodType>(value: V) =>
   z.object({ value, delete: z.never().optional() });
-const deletableRung = <V extends z.ZodType>(value: V) =>
+export const deletableRung = <V extends z.ZodType>(value: V) =>
   z.object({ value: value.optional(), delete: z.literal(true).optional() });
-const oneWrite = (rung: { value?: unknown; delete?: true }) =>
+export const oneWrite = (rung: { value?: unknown; delete?: true }) =>
   (rung.delete === true) !== Object.hasOwn(rung, "value");
-const ONE_WRITE = { error: "a rung sets a value or deletes the property: exactly one" };
+export const ONE_WRITE = { error: "a rung sets a value or deletes the property: exactly one" };
 export { authorSchema, type Author } from "./author.ts";
-const CALLER_META = {
+export const CALLER_META = {
   ref: z
     .string()
     .min(1)
@@ -60,25 +60,6 @@ const deletableCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, e
     .strict()
     .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
 
-/** Caller edit input: attribution belongs only to the stored cell, never to the request. */
-export function draftEditSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
-  value: V,
-  options?: { deletable?: boolean; extend?: E },
-): ReturnType<typeof callerEdit<V, E>>;
-export function draftEditSchema(
-  value: z.ZodType,
-  { deletable = false, extend = {} }: { deletable?: boolean; extend?: z.ZodRawShape } = {},
-) {
-  return callerEdit(value, { deletable, extend });
-}
-const callerEdit = <V extends z.ZodType, E extends z.ZodRawShape>(
-  value: V,
-  { deletable, extend }: { deletable: boolean; extend: E },
-) =>
-  deletable
-    ? deletableRung(value).extend(CALLER_META).extend(extend).strict().refine(oneWrite, ONE_WRITE)
-    : valueRung(value).extend(CALLER_META).extend(extend).strict().refine(oneWrite, ONE_WRITE);
-
 /** One staged edit; domain metadata (`extend`) may ride on it. */
 export function draftCellSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
   value: V,
@@ -96,12 +77,12 @@ export function draftCellSchema(
 }
 
 /** What a rung writes: a value, or the deletion of the addressed property. */
-export interface Rung {
+interface Rung {
   value?: unknown;
   delete?: true;
 }
 
-export type Change = Rung & {
+type Change = Rung & {
   by?: Author;
   ref?: string;
   at?: string | null;
@@ -118,7 +99,7 @@ export interface CellLike {
  * proven native success. A `set` equal to `baseline` stages nothing (the cell resolves to the model).
  * `baseline` omitted means the caller already diffed against its own baseline (Family's draft).
  */
-export type CellWrite =
+type CellWrite =
   | { kind: "set"; rung: Rung; baseline?: Rung }
   | { kind: "clear" }
   | { kind: "retire"; consumedAt: number; writtenAt: number | null };
@@ -160,10 +141,4 @@ export function cellPatches(
         ? edit(null)
         : [];
   }
-}
-
-export function editedEntries<TCell extends CellLike>(
-  cells: Record<string, TCell>,
-): [string, TCell][] {
-  return Object.entries(cells).filter(([, cell]) => cell.edit != null);
 }

@@ -1,8 +1,6 @@
-import {
-  capabilityRecentSchema,
-  type CapabilityRecent,
-  type CapabilitySourceStatus,
-} from "@pe/host-contracts/agent";
+import { capabilityRecentSchema, type CapabilityRecent } from "@pe/host-contracts/agent";
+import type { CapabilitySourceStatus } from "./capability-source-status.ts";
+
 import { z } from "zod";
 
 const ready = { state: "ready" } as const;

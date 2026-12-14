@@ -1,6 +1,15 @@
+import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
+import { createPeCatalog } from "./assemble-catalog.ts";
 // Compiled by this package's `check`, never run: every `@ts-expect-error` is a call `tsc` must refuse.
-import { createPeCatalog, noProducts } from "../command-catalog.ts";
-import { builtinHostActions } from "../semantic-actions.ts";
+
+import { builtinHostActions } from "@pe/host-contracts/agent/semantic-actions";
+
+const noProducts = {
+  local: builtinLocalCatalog,
+  reads: { inputs: {}, help: "" },
+  policies: {},
+  http: {},
+};
 
 export function productRowsTypecheck() {
   createPeCatalog(builtinHostActions, noProducts);

@@ -1,9 +1,10 @@
-import { requireHostMount } from "./command-registry.ts";
-import { readHoldings } from "./holdings-reading.ts";
+import { sdkReadingSchema, type Machine } from "@pe/host-contracts/agent";
 import { Effect, Option, RcMap } from "effect";
-import { sdkReadingSchema, type Machine, type SdkReading } from "@pe/host-contracts/agent";
-import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { join } from "node:path";
+import { requireHostMount } from "./command-registry.ts";
+import { checkoutLayout } from "./desktop-config.ts";
+import { readHoldings } from "./holdings-reading.ts";
+import type { SdkReading } from "./pe-services.ts";
+
 import {
   docListArgv,
   doctorArgv,
@@ -12,7 +13,9 @@ import {
   sessionListArgv,
   sessionLogsArgv,
 } from "@pe/host-contracts/pe-revit-contract";
-import { checkoutLayout } from "@pe/host-contracts/node/service-identity";
+import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { join } from "node:path";
+
 import { DesktopHostConfig, type HostLane } from "./desktop-config.ts";
 import { runPeRevitCliWithConfig, type SdkCliLaunchConfig } from "./local/sdk-cli-step.ts";
 

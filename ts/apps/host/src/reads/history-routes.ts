@@ -1,20 +1,19 @@
 import {
   canonicalRouteInput,
-  documentKeySchema,
+  historyBindingSchema,
   historyPointSchema,
-  historyPoseKind,
   historyPoseSchema,
-  historyRecordSchema,
   recordedWorkSchema,
   workHandle,
   type Caller,
   type DocumentKey,
-  type HistoryBinding,
   type HistoryPoint,
-  type HistoryPose,
   type StatelessRead,
   type WorkKey,
 } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent/subject-ref";
+import { z } from "zod";
+
 import {
   CheckpointHistory,
   Refused,
@@ -26,9 +25,22 @@ import {
 import { assertNotHistoryReadOnly, HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { z } from "zod";
+
 import { requireHostMount } from "../command-registry.ts";
-import { InvalidRead, httpProblems } from "../http-problems.ts";
+import { httpProblems, InvalidRead } from "../http-problems.ts";
+
+const historyPoseKind = "page";
+const historyRecordSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("captured"), document: documentKeySchema }),
+  z.object({
+    kind: z.literal(historyPoseKind),
+    document: documentKeySchema,
+    pose: historyPoseSchema,
+  }),
+]);
+
+type HistoryPose = z.infer<typeof historyPoseSchema>;
+type HistoryBinding = z.infer<typeof historyBindingSchema>;
 
 /** Synthetic publication read key used to persist Page poses inside `CheckpointHistory`. */
 const HISTORY_POSE_READ = "__history.pose";

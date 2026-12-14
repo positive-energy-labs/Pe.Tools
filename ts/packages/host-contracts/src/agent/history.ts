@@ -11,15 +11,6 @@ export const historyPoseSchema = z.object({
     .max(16384)
     .refine((href) => href.startsWith("/") && !href.startsWith("//")),
 });
-export const historyPoseKind = "page";
-export const historyRecordSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("captured"), document: documentKeySchema }),
-  z.object({
-    kind: z.literal(historyPoseKind),
-    document: documentKeySchema,
-    pose: historyPoseSchema,
-  }),
-]);
 /** One read a Page answered at a point: keyed by `(read, args, document)` (`key`), never by reader. */
 export const historyBindingSchema = z.object({
   instance: z.string(),
@@ -31,7 +22,7 @@ export const historyBindingSchema = z.object({
   state: z.enum(["current", "refresh-needed"]),
   reason: z.string().optional(),
 });
-export const historyStateSchema = z.object({
+const historyStateSchema = z.object({
   address: documentKeySchema,
   poses: z.array(historyPoseSchema),
   publications: z.array(historyBindingSchema).max(128),
@@ -63,6 +54,4 @@ export const historyListSchema = z.object({
   problem: z.string().nullable(),
   capturing: z.boolean(),
 });
-export type HistoryPose = z.infer<typeof historyPoseSchema>;
-export type HistoryBinding = z.infer<typeof historyBindingSchema>;
 export type HistoryPoint = z.infer<typeof historyPointSchema>;

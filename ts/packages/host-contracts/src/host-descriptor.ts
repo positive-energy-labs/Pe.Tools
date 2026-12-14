@@ -9,9 +9,3 @@ export const hostDescriptorSchema = z.strictObject({
     nativeAdapter: z.literal(NATIVE_ADAPTER_VERSION),
   }),
 });
-export type HostDescriptor = z.infer<typeof hostDescriptorSchema>;
-export const hostDescriptor = (version: string): HostDescriptor =>
-  hostDescriptorSchema.parse({
-    version,
-    features: { peApi: 1, nativeAdapter: NATIVE_ADAPTER_VERSION },
-  });

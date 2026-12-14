@@ -1,15 +1,14 @@
+import { Schema } from "effect";
+import { type HostOps } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
   hostRuntimeAssemblyDataSchema,
   type HostOperationDefinition,
 } from "./contracts/index.ts";
-import { hostOpKeys, type HostOps } from "../generated/host-ops.generated.ts";
-import { Schema } from "effect";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 
 /** Bridge op keys, sourced from the checked-in live-session typegen output. */
 export type HostOperationKey = keyof HostOps;
-const hostOperationKeySet: ReadonlySet<string> = new Set(hostOpKeys);
 
 type NoRequest = Record<string, never> | undefined;
 type SchemaType<T extends Schema.Schema<any>> = Schema.Schema.Type<T>;
@@ -30,7 +29,6 @@ const apsTokenRequestSchema = Schema.Struct({
   flowKind: Schema.optional(apsAuthFlowKindSchema),
   scopeProfile: Schema.optional(apsScopeProfileSchema),
 });
-export type ApsTokenRequest = Schema.Schema.Type<typeof apsTokenRequestSchema>;
 
 export const apsPersistedTokenStatusSchema = Schema.Struct({
   exists: Schema.Boolean,
@@ -54,10 +52,10 @@ export const apsLogoutResultSchema = Schema.Struct({
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
 export {
-  HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
+  HOST_RPC_SDK_SESSION_HEADER,
 } from "./contracts/session-contracts.ts";
 
 const hostSessionScopeSchema = Schema.Struct({
@@ -96,12 +94,6 @@ export type HostLogTarget = (typeof HostLogTarget)[keyof typeof HostLogTarget];
 
 const hostLogTargetSchema = Schema.Literals(["Host", "Revit", "All"]);
 
-export type HostLogFileData = Schema.Schema.Type<typeof hostLogFileDataSchema>;
-
-export type HostLogsData = Schema.Schema.Type<typeof hostLogsDataSchema>;
-
-export type HostLogsRequest = Schema.Schema.Type<typeof hostLogsRequestSchema>;
-
 const hostLogFileDataSchema = Schema.Struct({
   label: Schema.String,
   filePath: Schema.String,
@@ -120,13 +112,11 @@ const hostLogsRequestSchema = Schema.Struct({
 const hostShellOpenRequestSchema = Schema.Struct({
   path: Schema.String,
 });
-export type HostShellOpenRequest = Schema.Schema.Type<typeof hostShellOpenRequestSchema>;
 
 const hostShellOpenDataSchema = Schema.Struct({
   opened: Schema.Boolean,
   path: Schema.String,
 });
-export type HostShellOpenData = Schema.Schema.Type<typeof hostShellOpenDataSchema>;
 
 // --- Pointers (ADR 0030 rule 10; host-contracts/agent pointers.ts): per-thread, kept until dismissed ---
 /** A SubjectRef code, or a route place in its attention codec text. */
@@ -162,7 +152,7 @@ const pointersDataSchema = Schema.Struct({
 // --- Pod members (host-local: the host owns member I/O so the web works offline) -------------
 
 /** A pod member, everywhere: manifest `id` plus the member's pod-relative path. */
-export const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
+const podMemberSchema = Schema.Struct({ pod: Schema.String, path: Schema.String });
 export type PodMember = Schema.Schema.Type<typeof podMemberSchema>;
 
 const memberIssueSchema = Schema.Struct({
@@ -172,7 +162,6 @@ const memberIssueSchema = Schema.Struct({
   severity: Schema.Literals(["error", "warning", "info"]),
   suggestion: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type MemberIssue = Schema.Schema.Type<typeof memberIssueSchema>;
 
 /** `sourcePath` is the entrypoint identity; canonical keys live on `contributions`. */
 const podEntrypointSchema = Schema.Struct({
@@ -277,7 +266,6 @@ const podRunsRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type PodRunsRequest = Schema.Schema.Type<typeof podRunsRequestSchema>;
 
 /** The C# `PodRunOrigin`: a saved member's bytes, a supplied draft, or operation input with no member. */
 /** The C# `PodRunOutcome`; Cancelled is its own answer, never a rollback claim. */
@@ -311,7 +299,6 @@ const podReceiptSchema = Schema.Union([
     memberSha256: Schema.NullOr(Schema.String),
   }),
 ]);
-export type PodReceipt = Schema.Schema.Type<typeof podReceiptSchema>;
 
 /**
  * What a run consumed, from its `input.json`: a pod composition (saved member or supplied draft), a pod
@@ -325,7 +312,6 @@ const podRunSourceSchema = Schema.Struct({
   sha256: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.NullOr(Schema.String)),
 });
-export type PodRunSource = Schema.Schema.Type<typeof podRunSourceSchema>;
 
 export const podRunsResponseSchema = Schema.Struct({
   runs: Schema.Array(
@@ -350,7 +336,6 @@ const podMemberReadResponseSchema = Schema.Struct({
   /** When the file was last written, from the file itself (ISO instant). It names no writer. */
   modifiedAt: Schema.optional(Schema.String),
 });
-export type PodMemberRead = Schema.Schema.Type<typeof podMemberReadResponseSchema>;
 
 /** Create only: refuses an existing path. */
 const podMemberWriteRequestSchema = Schema.Struct({
@@ -385,7 +370,6 @@ const podMemberComposeRequestSchema = Schema.Struct({
   /** A schema the editor already holds; lets structural validation run with no session. */
   schemaJson: Schema.optional(Schema.String),
 });
-export type PodMemberComposeRequest = Schema.Schema.Type<typeof podMemberComposeRequestSchema>;
 
 export const podMemberComposeResponseSchema = Schema.Struct({
   sha256: Schema.String,
@@ -448,8 +432,6 @@ export const bridgeSessionsListSchema = Schema.Struct({
 
 export type BridgeSessionsListData = Schema.Schema.Type<typeof bridgeSessionsListSchema>;
 export type BridgeSessionListEntry = BridgeSessionsListData["sessions"][number];
-
-export type HostProbeData = Schema.Schema.Type<typeof hostProbeDataSchema>;
 
 export const hostProbeDataSchema = Schema.Struct({
   runtimeMatch: Schema.optional(
@@ -532,9 +514,7 @@ const hostActiveDocumentSummarySchema = Schema.Struct({
   title: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-export type HostSessionSummaryData = Schema.Schema.Type<typeof hostSessionSummaryDataSchema>;
-
-export const hostSessionSummaryDataSchema = Schema.Struct({
+const hostSessionSummaryDataSchema = Schema.Struct({
   activeDocument: Schema.optional(Schema.NullOr(hostActiveDocumentSummarySchema)),
   bridgeIsConnected: Schema.Boolean,
   // Observed session metadata (custody/lane/sdkSessionId/buildStamp) — facts as reported, never
@@ -573,7 +553,7 @@ const settingsTiersDataSchema = Schema.Struct({
 const ribbonReadRequestSchema = Schema.Struct({
   picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
 });
-export const ribbonReadDataSchema = Schema.Struct({
+const ribbonReadDataSchema = Schema.Struct({
   projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
   projectSettingsHomeId: Schema.NullOr(Schema.String),
   tiers: Schema.Array(
@@ -949,10 +929,6 @@ export type TsOnlyRequest<K extends TsOnlyOperationKey> = TsOnlyOperationSchemas
 type TsOnlyResponse<K extends TsOnlyOperationKey> = SchemaType<
   TsOnlyOperationSchemas[K]["response"]
 >;
-
-export function isHostOperationKey(key: string): key is HostOperationKey {
-  return hostOperationKeySet.has(key);
-}
 
 /**
  * Strict key space for the typed client surface: only keys the checked-in

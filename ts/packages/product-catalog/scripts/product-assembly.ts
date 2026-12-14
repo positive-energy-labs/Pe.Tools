@@ -65,8 +65,8 @@ export function renderProductAssembly(checkout: string) {
   return {
     outputs: {
       [productAssemblyPaths.operations]: source(
-        'import { builtinLocalCatalog, builtinLocalSchemas, isHostOperationKey, type HostLocalCatalogEntry, type HostOperationKey } from "@pe/host-contracts/operation-types";',
-        'import { localCatalog } from "./assembly-checks.ts";',
+        'import { builtinLocalCatalog, builtinLocalSchemas, type HostLocalCatalogEntry, type HostOperationKey } from "@pe/host-contracts/operation-types";',
+        'import { isHostOperationKey, localCatalog } from "./assembly-checks.ts";',
         ...contractImports,
         "// A product key that is also a platform key would replace it in the spread below, so it fails `tsc` here.",
         ...products.map(
@@ -82,8 +82,9 @@ export function renderProductAssembly(checkout: string) {
         "export const isAnyOperationKey = (key: string): key is AnyOperationKey => isHostOperationKey(key) || isTsOnlyOperationKey(key);",
       ),
       [productAssemblyPaths.actions]: source(
-        'import { builtinCommands, builtinTools, targetForCommand, withHostActions, type CommandDocument } from "@pe/host-contracts/agent/semantic-actions";',
-        'import { assertProductCatalogKeys } from "@pe/host-contracts/agent/pe-api";',
+        'import { builtinCommands, builtinTools, withHostActions } from "@pe/host-contracts/agent/semantic-actions";',
+        'import { assertProductCatalogKeys } from "./assemble-catalog.ts";',
+        'import { targetForCommand, type CommandDocument } from "./action-target.ts";',
         'import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";',
         'import type { Tool } from "@pe/host-contracts/agent";',
         'import type { ProductDeclaration } from "@pe/host-contracts/agent/product";',
@@ -115,7 +116,7 @@ export function renderProductAssembly(checkout: string) {
         "}",
       ),
       [productAssemblyPaths.catalog]: source(
-        'import { createPeCatalog, type PeCatalog } from "@pe/host-contracts/agent/pe-api";',
+        'import { createPeCatalog, type PeCatalog } from "./assemble-catalog.ts";',
         'import { assertUniqueProductKeys } from "./assembly-checks.ts";',
         'import { hostActions } from "./product-actions.generated.ts";',
         'import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";',
@@ -149,8 +150,8 @@ export function renderProductAssembly(checkout: string) {
         ),
       ),
       [productAssemblyPaths.contracts]: source(
-        'import { NATIVE_BODY_VERSION_HEADER, readingRequestSchema } from "@pe/host-contracts/agent";',
-        'import { platformSettingOwners, type SettingOwner } from "@pe/host-contracts/agent/setting-owners";',
+        'import { readingRequestSchema } from "@pe/host-contracts/agent";',
+        'import { assembleSettingOwners } from "./settings-registry.ts";',
         'import { z } from "zod";',
         'import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.ts";',
         ...contractImports,
@@ -164,14 +165,12 @@ export function renderProductAssembly(checkout: string) {
         "  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */",
         "  interface ProductReadings { declared: Declared }",
         "}",
-        "const owners = [platformSettingOwners, ...products.map(product => product.settingOwners)];",
-        'assertUniqueProductKeys("settings owner", owners);',
-        "export const settingOwners: Readonly<Record<string, SettingOwner>> = Object.freeze(Object.assign({}, ...owners));",
+        "export const settingOwners = assembleSettingOwners(products);",
         "const headersByProduct = products.map(product => product.basisHeaders);",
         'assertUniqueProductKeys("basis header", headersByProduct);',
         "export const readingBasisHeaders = (headers: Readonly<Record<string, string | undefined>>) => ({",
         "  ...Object.fromEntries(headersByProduct.flatMap(names => Object.entries(names).map(([name, header]) => [name, headers[header]]))),",
-        "  version: headers[NATIVE_BODY_VERSION_HEADER],",
+        '  version: headers["x-pe-native-body-version"],',
         "});",
       ),
       [productAssemblyPaths.guides]: source(

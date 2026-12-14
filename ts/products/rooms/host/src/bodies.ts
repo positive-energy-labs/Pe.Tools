@@ -1,31 +1,36 @@
-/** The Rooms bodies the kernel calls outside a command: the HTTP route, the local operations, the host files and the snapshot call. */
-import { Effect } from "effect";
 import {
   addressSchema,
   documentActTargetSchema,
   documentKeySchema,
-  sameAddress,
   type DocumentActTarget,
 } from "@pe/host-contracts/agent";
-import type { z } from "zod";
+import type { Address } from "@pe/host-contracts/agent/target";
+/** The Rooms bodies the kernel calls outside a command: the HTTP route, the local operations, the host files and the snapshot call. */
+import { Effect } from "effect";
+
 import type { HostBodies } from "@pe/host-contracts/agent/product";
-import { RevitRead } from "@pe/host-core";
-import { productDecode, productRefusal, productTry } from "@pe/host-internal/product-command";
-import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { RevitRead } from "@pe/host-core";
+import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
+import { productDecode, productRefusal, productTry } from "@pe/host-internal/product-command";
 import { product } from "@pe/rooms-contract/product";
 import {
   takeoffSnapshotInput,
   takeoffSnapshotSchema,
   type TakeoffSnapshot,
 } from "@pe/rooms-contract/takeoffs";
+import type { z } from "zod";
+import { rhvacRunnerOps } from "./rhvac-portable.ts";
 import {
   projectTakeoffSnapshot,
   projectTakeoffViews,
   takeoffProjectIndexRequest,
 } from "./takeoff-ops.ts";
-import { rhvacRunnerOps } from "./rhvac-portable.ts";
 import { takeoffs, type Deps } from "./takeoffs.ts";
+
+/** GUID case and Windows path case/separators do not distinguish documents. */
+const sameAddress = (a: Address, b: Address): boolean =>
+  a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
 
 type Bodies = Required<HostBodies<typeof product, never, never, Deps, LocalRun, EmitCall>>;
 const observations = product.readings.observations.handle;

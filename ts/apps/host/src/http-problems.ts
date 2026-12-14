@@ -1,6 +1,6 @@
+import type { Refusal } from "@pe/host-internal/refused";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import type { Refusal } from "@pe/host-contracts/agent";
 
 export class InvalidRead extends Schema.TaggedError<InvalidRead>()("InvalidRequest", {
   message: Schema.String,

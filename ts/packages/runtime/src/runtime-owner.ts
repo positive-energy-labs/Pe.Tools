@@ -1,16 +1,19 @@
-import { isAbsolute, resolve } from "node:path";
 import { HOST_CONTEXT_VARIABLE, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {
   checkoutRootFrom,
   hostServiceName,
-  productRoot,
-  sourceRootVariable,
-  stateTree,
-  runtimeOwnerRejection,
   installedNodeApp,
+  productRoot,
+  runtimeOwnerRejection,
+  stateTree,
 } from "@pe/host-contracts/node/service-identity";
+import { isAbsolute, resolve } from "node:path";
+
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
+
+/** Spawn plumbing: a supervisor tells the host it just spawned which checkout it serves. */
+const sourceRootVariable = "PE_TOOLS_SOURCE_ROOT";
 
 export type ResolveRuntimeOwnerOptions = {
   /** Require PE_LANE (or PE_HOST_LANE) to be explicitly configured ('dev' or 'installed') rather than defaulting. */

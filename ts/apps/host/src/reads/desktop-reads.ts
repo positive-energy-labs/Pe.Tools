@@ -1,21 +1,20 @@
-import { readPromise } from "./read-promise.ts";
-import { LocalOpError, localOpHttpStatus } from "@pe/host-internal/local-error";
 import { NodeServices } from "@effect/platform-node";
-import { composeMember, listPods, listRuns, readMember } from "../settings.ts";
 import {
   actionStatusSchema,
   feedDep,
   readingRequestSchema,
-  receiptsForWork,
   workKey,
-  type WorkKey,
   type FeedDep,
   type ShellTimeline,
+  type WorkKey,
 } from "@pe/host-contracts/agent";
+import { LocalOpError, localOpHttpStatus } from "@pe/host-internal/local-error";
+import { receiptsForWork } from "../host-facts.ts";
+import { composeMember, listPods, listRuns, readMember } from "../settings.ts";
+import { readPromise } from "./read-promise.ts";
+
+import { designLayers } from "@pe/ducts-host";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { commandTool } from "@pe/product-catalog/actions";
-import { Clock, Effect, Option, Stream } from "effect";
-import type { z } from "zod";
 import {
   HeavyReadCache,
   Refused,
@@ -26,35 +25,37 @@ import {
   type RevitFleet,
 } from "@pe/host-core";
 import {
-  readValue,
   defineRead,
-  recordFeedDeps,
+  readValue,
   recordFeedDep,
-  type RegisteredRead,
+  recordFeedDeps,
   type ReadR,
+  type RegisteredRead,
 } from "@pe/host-core/reads";
-import type { RouteWorkspace } from "@pe/runtime";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
-import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
-import { contentHomesFound } from "../content-roots.ts";
-import { readThreadWork, type NavigationSources } from "../navigation.ts";
-import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
-import { readSchedule } from "../schedule-actions.ts";
-import type { openShellState } from "../places.ts";
-import type { openHostCatalog } from "../host-catalog.ts";
-import type { openThreadPointers } from "../thread-pointers.ts";
-import type { DocumentRow } from "../session-inventory.ts";
-import { productReads } from "../product-executors.generated.ts";
-import { designLayers } from "@pe/ducts-host";
+import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
-import { workTimelineRead } from "./work-timeline.ts";
-import { shellTimelineRead } from "./shell-timeline.ts";
+import type { RouteWorkspace } from "@pe/runtime";
+import { Clock, Effect, Option, Stream } from "effect";
+import type { z } from "zod";
 import { familiesReads } from "../../../web/src/families/host.ts";
 import { controlsReads } from "../../../web/src/machine/routes/controls/host.ts";
 import { opsReads } from "../../../web/src/ops/host.ts";
 import { pageReads } from "../../../web/src/page/host.ts";
 import { podsReads } from "../../../web/src/pods/host.ts";
 import { settingsReads } from "../../../web/src/settings/host.ts";
+import { contentHomesFound } from "../content-roots.ts";
+import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
+import type { openHostCatalog } from "../host-catalog.ts";
+import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
+import { readThreadWork, type NavigationSources } from "../navigation.ts";
+import type { openShellState } from "../places.ts";
+import { productReads } from "../product-executors.generated.ts";
+import { readSchedule } from "../schedule-actions.ts";
+import type { DocumentRow } from "../session-inventory.ts";
+import type { openThreadPointers } from "../thread-pointers.ts";
+import { shellTimelineRead } from "./shell-timeline.ts";
+import { workTimelineRead } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
 type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;

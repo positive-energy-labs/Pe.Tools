@@ -1,3 +1,5 @@
+import { productScratchPath } from "@pe/host-contracts/node/service-identity";
+import { checkoutLayout } from "../desktop-config.ts";
 /**
  * Desktop RHVAC .r10 local ops (Node/PowerShell/FS implementation — lives exclusively in
  * `apps/host/src/local/` so `@pe/rooms-host` stays 100% Worker-portable with zero `node:*` imports).
@@ -13,7 +15,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { checkoutLayout, productScratchPath } from "@pe/host-contracts/node/service-identity";
+
 import { runHostChild } from "@pe/host-internal/host-child";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import {

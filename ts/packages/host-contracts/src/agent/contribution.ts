@@ -9,14 +9,13 @@ const namespaceIdSchema = z
   .string()
   .regex(slug)
   .refine((id) => id.trim() === id);
-export const reservedPackageIds = ["pages", "skills", "product"] as const;
+const reservedPackageIds = ["pages", "skills", "product"] as const;
 /** Installed identity comes from pod.json, never its folder or version. */
 export const packageIdSchema = namespaceIdSchema.refine(
   (id) => !reservedPackageIds.some((reserved) => reserved === id),
   "Reserved package namespace",
 );
 export const contributionKindSchema = z.enum(["script", "page", "skill", "member"]);
-export type ContributionKind = z.infer<typeof contributionKindSchema>;
 
 /** Exact portable spelling; never normalize untrusted keys into another member. */
 export const packageMemberPathSchema = z
@@ -44,7 +43,7 @@ export const packageMemberPathSchema = z
     "Expected an exact portable package-relative path",
   );
 
-export const contributionReferenceSchema = z
+const contributionReferenceSchema = z
   .strictObject({
     kind: contributionKindSchema,
     packageId: namespaceIdSchema,
@@ -60,7 +59,7 @@ export const contributionReferenceSchema = z
     if (kind === "skill") return /^skills\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
     return true;
   }, "Contribution kind does not match its namespace or entry path");
-export type ContributionReference = z.infer<typeof contributionReferenceSchema>;
+type ContributionReference = z.infer<typeof contributionReferenceSchema>;
 
 export function parseContributionKey(key: string): ContributionReference | null {
   const match = /^([^:]+):@([^/]+)\/(.+)$/.exec(key);
@@ -88,10 +87,6 @@ export function pageSlugOf(key: string): string | null {
     ? ref.path
     : `${ref.packageId}--${ref.path.slice("pages/".length)}`;
 }
-export function pageOpenUrl(key: string): string | null {
-  const slug = pageSlugOf(key);
-  return slug === null ? null : `/pages/${slug}/`;
-}
 /**
  * A Page's frame address (ADR 0062): its slug, its own query and fragment, and the document it works
  * on as `target`. The one way to write it: the Place pane, the host's redirect and Pea's links use it.
@@ -113,7 +108,7 @@ export function contributionKey(reference: ContributionReference): string {
   const { kind, packageId, path } = contributionReferenceSchema.parse(reference);
   return `${kind}:@${packageId}/${path}`;
 }
-export const contributionKeySchema = z
+const contributionKeySchema = z
   .string()
   .refine((key) => parseContributionKey(key) !== null, "Expected a canonical contribution key");
 export const pageKeySchema = contributionKeySchema.refine(
@@ -121,7 +116,7 @@ export const pageKeySchema = contributionKeySchema.refine(
   "Expected a Page key",
 );
 
-export const packageMemberSchema = z.strictObject({
+const packageMemberSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   sizeBytes: z.number().int().nonnegative(),
@@ -138,7 +133,6 @@ export const packageDiagnosticSchema = z.strictObject({
  * A Page that declares nothing needs no document: most Pages are explanations.
  */
 export const pageNeedsSchema = z.enum(["none", "document", "project", "family"]);
-export type PageNeeds = z.infer<typeof pageNeedsSchema>;
 /** Host-derived navigation metadata cannot grant execution authority. */
 export const capabilityProjectionSchema = z.strictObject({
   pane: z.string().min(1).optional(),
@@ -150,10 +144,8 @@ export const contributionSourceSchema = z.strictObject({
   path: packageMemberPathSchema,
   sha256: packageMemberSchema.shape.sha256,
 });
-export type ContributionSource = z.infer<typeof contributionSourceSchema>;
 export const scriptModeSchema = z.enum(["ReadOnly", "WriteTransaction", "NoTransaction"]);
-export type ScriptMode = z.infer<typeof scriptModeSchema>;
-export const contributionProjectionSchema = z
+const contributionProjectionSchema = z
   .strictObject({
     key: contributionKeySchema,
     sourcePath: packageMemberPathSchema,
@@ -211,4 +203,3 @@ export const packageProjectionSchema = z
       keys.add(contribution.key);
     }
   });
-export type PackageProjection = z.infer<typeof packageProjectionSchema>;

@@ -8,8 +8,6 @@ import {
   podsRouteState,
   type PodMember,
 } from "./settings.ts";
-
-export const SCHEDULE_MEMBER_DIR = "settings/schedules/";
 export const SCHEDULE_PROFILE_SCHEMA = "/schemas/settings/CmdScheduleManager/schedules.json";
 export const SCHEDULE_BATCH_SCHEMA = "/schemas/settings/CmdScheduleManager/batch.json";
 export const FAMILY_MODEL_SCHEMA = "/schemas/settings/FamilyFoundry/models.json";
@@ -33,7 +31,6 @@ export const scheduleMemberReceiptSchema = z.object({
   uncertain: z.literal(true).optional(),
   notRun: z.literal(true).optional(),
 });
-export type ScheduleMemberReceipt = z.infer<typeof scheduleMemberReceiptSchema>;
 
 export const scheduleApplyResultSchema = z.object({
   executionContext: documentActTargetSchema,
@@ -47,7 +44,7 @@ export const scheduleApplyResultSchema = z.object({
 });
 export type ScheduleApplyResult = z.infer<typeof scheduleApplyResultSchema>;
 
-export const scheduleCaptureInputSchema = z.strictObject({
+const scheduleCaptureInputSchema = z.strictObject({
   pod: packageIdSchema,
   scheduleId: z.number().int(),
   path: packageMemberPathSchema.optional(),

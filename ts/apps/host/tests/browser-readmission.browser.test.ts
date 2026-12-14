@@ -1,20 +1,20 @@
-import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Deferred, Effect, Layer } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
-import { expect } from "vite-plus/test";
 import { openBrowser } from "@pe/browser";
 import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
+import { Deferred, Effect, Layer } from "effect";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "vite-plus/test";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { RequestIdentity, RunRegistry } from "@pe/host-core";
-import { effectTest } from "./effect-test.ts";
 import { coreRequestIdentityMiddleware, makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
@@ -25,6 +25,7 @@ import {
 import { HostLifecycle } from "../src/host-lifecycle.ts";
 import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { effectTest } from "./effect-test.ts";
 
 /**
  * The crossing the web's `readmit` (apps/web/src/host/runtime.ts) depends on, on real parts: a real

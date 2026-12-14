@@ -1,5 +1,5 @@
 import { routeManifest, type AppTask, type RouteManifestEntry } from "./route-manifest.ts";
-export { APP_TASKS, type AppTask } from "./route-manifest.ts";
+export { type AppTask } from "./route-manifest.ts";
 
 export type AppExposure = "Main" | "Preview" | "Archive";
 /** The surfaces a route declares its own mount for. */
@@ -7,7 +7,7 @@ export type RouteSurface = "web" | "pwa" | "tray";
 /** Revit's ribbon strip and dockable pane host the same app without a per-route column of their own. */
 export type AppSurface = RouteSurface | "revit-strip" | "revit-pane";
 export type AppRouteMount = "full" | "compact";
-export interface AppRoute {
+interface AppRoute {
   key: RouteManifestEntry["key"];
   surfaces: Readonly<Record<RouteSurface, AppRouteMount | false>>;
   path: string;

@@ -1,7 +1,8 @@
+import { storedFiles, sha256Hex, type StoredFile } from "@pe/host-contracts/node/kinds";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { publishStateArtifact, sha256Hex, type StoredFile } from "@pe/host-contracts/node/kinds";
+
 import type { At } from "@pe/host-contracts/storage-types";
 
 function artifactRelative(root: string, path: string) {
@@ -53,7 +54,7 @@ export async function writeArtifact(
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    publishStateArtifact(file, bytes);
+    storedFiles.publishArtifact(file, bytes);
     return path;
   }
   const expected = sha256Hex(bytes);

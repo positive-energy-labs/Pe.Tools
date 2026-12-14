@@ -40,7 +40,7 @@ const eventFields = {
   target: targetSchema.nullable(),
 };
 
-export const shellTimelineEventSchema = z.discriminatedUnion("kind", [
+const shellTimelineEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.enum([
       "work-edit",

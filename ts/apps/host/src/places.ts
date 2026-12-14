@@ -1,18 +1,35 @@
 import {
+  canonicalPlace,
   documentLineageEventSchema,
-  matchesPlaceDeclaration,
-  placesFileSchema,
   placePolicy,
+  placesFileSchema,
   routeOf,
+  sameFields,
   type AdmittedRoutes,
   type Place,
+  type RegisteredPlace,
 } from "@pe/host-contracts/agent";
-import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
+
 import { readKvJson, updateKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { createShellState } from "./shell-state.ts";
+
+export type PlacesFile = z.infer<typeof placesFileSchema>;
+
+/** A saved row must already be canonical under the current declaration. */
+function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
+  const checked = canonicalPlace(
+    place.route,
+    place,
+    registered,
+    new Set(Object.keys(place.fields)),
+  );
+  return checked.ok && sameFields(place.fields, checked.fields);
+}
 
 /** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2 as const;

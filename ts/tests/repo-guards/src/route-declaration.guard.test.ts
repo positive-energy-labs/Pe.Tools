@@ -4,7 +4,7 @@ import { expect, it } from "vite-plus/test";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 
-it("lets a product contract import all route helpers without browser dependencies", () => {
+it("lets a product contract import the public route helpers without browser dependencies", () => {
   const fixture = resolve(ROOT, "products/fans/contract/src/route-declaration-proof.ts").replaceAll(
     "\\",
     "/",
@@ -25,7 +25,7 @@ it("lets a product contract import all route helpers without browser dependencie
     file === fixture
       ? ts.createSourceFile(
           file,
-          `export { field, picturePose, subjectSchema, stageField, listFields, read, hostRead }
+          `export { picturePose, subjectSchema, stageField, listFields, read, hostRead }
             from "@pe/host-contracts/agent/route";`,
           args[0],
         )

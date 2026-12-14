@@ -1,10 +1,13 @@
-import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/host-contracts/agent";
+import { isOfferedUpdate, updateSourceSchema } from "@pe/host-contracts/agent";
+import { stateKind } from "@pe/host-contracts/node/kinds";
+import type { MachineLeg } from "./machine.ts";
+
 import {
   machineUpdatePlanSchema,
   sdkSchema,
   type MachineUpdatePlan,
 } from "@pe/host-contracts/decoders";
-import { fenceKind } from "@pe/host-contracts/node/kinds";
+
 import { z } from "zod";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
@@ -179,7 +182,8 @@ const predecessorAdmissionSchema = admissionSchema
     }),
   );
 export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
-export const updateAdmissionKind = fenceKind<StoredUpdate, [name?: string]>({
+export const updateAdmissionKind = stateKind<StoredUpdate, [name?: string]>({
+  onInvalid: "fence",
   schema: z.union([storedAdmissionSchema, predecessorAdmissionSchema, discardedSchema]),
   place: (_name: string = "host-update.json") => "Update status",
   segments: (name: string = "host-update.json") => [name],

@@ -1,27 +1,27 @@
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { Effect } from "effect";
+import { createJiti } from "jiti";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import { createJiti } from "jiti";
-import { Effect } from "effect";
 import { expect, test } from "vite-plus/test";
+import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
+import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
+import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
+import { closeSharedPeDb } from "../../../packages/host-internal/src/sqlite/pe-db.ts";
+import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";
+import {
+  commandTableSource,
+  generateCommandTable,
+} from "../../../packages/product-catalog/scripts/command-axes.ts";
 import {
   productAssemblyPaths,
   productDependencyChanges,
   renderProductAssembly,
 } from "../../../packages/product-catalog/scripts/product-assembly.ts";
-import { CaptureKinds } from "../../../packages/host-internal/src/kept-captures.ts";
-import { makeDesktopBlobStore } from "../../../apps/host/src/local/blob-store.ts";
-import { closeSharedPeDb } from "../../../packages/host-internal/src/sqlite/pe-db.ts";
-import { authorityForState } from "../../../apps/host/src/local/authority-db.ts";
-import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  commandTableSource,
-  generateCommandTable,
-} from "../../../packages/product-catalog/scripts/command-axes.ts";
-import { execFileSync } from "node:child_process";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 
@@ -87,7 +87,7 @@ const fixtureFiles = {
     exports: { "./product": "./src/product.ts" },
   }),
   "host/src/product.ts": [
-    'import { runEffect } from "../../../packages/host-internal/src/tests/effect-test.ts";',
+    'import { Effect } from "effect";',
     'import { defineRead } from "@pe/host-core/reads";',
     'import { implement } from "@pe/host-internal/product";',
     'import { product } from "@pe/proof-contract/product";',
@@ -116,6 +116,10 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
   for (const [file, source] of Object.entries(assembly.outputs)) write(file, source);
   for (const helper of [
     "ts/packages/product-catalog/src/assembly-checks.ts",
+    "ts/packages/product-catalog/src/assemble-catalog.ts",
+    "ts/packages/product-catalog/src/action-target.ts",
+    "ts/packages/product-catalog/src/link-catalog.ts",
+    "ts/packages/product-catalog/src/settings-registry.ts",
     "ts/apps/host/src/product-runtime.ts",
   ])
     copyFileSync(join(checkout, helper), join(root, helper));
@@ -137,6 +141,11 @@ function loadFixtureModules(root: string, commandTable?: string) {
     "@pe/host-contracts/agent/slots",
     "@pe/host-contracts/agent",
     "@pe/host-contracts/catalog",
+    "@pe/host-contracts/aperture",
+    "@pe/host-contracts/generated",
+    "@pe/host-contracts/agent/catalog",
+    "@pe/host-contracts/agent/command-axes",
+    "@pe/host-contracts/agent/value",
     "@pe/host-contracts/native-homes",
     "@pe/host-contracts/operation-types",
     "@pe/host-contracts/pe-api",

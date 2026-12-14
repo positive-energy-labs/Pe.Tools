@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { addressSchema, documentRequestSchema } from "./target.ts";
-import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { basisSchema } from "./caller.ts";
-import { consumedSchema, commandRefusalSchema } from "./command.ts";
-import { effectSchema } from "./run-registry.ts";
+import { commandRefusalSchema, consumedSchema } from "./command.ts";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { workKeySchema } from "./route-state.ts";
+import { effectSchema } from "./run-registry.ts";
+import { addressSchema, documentRequestSchema } from "./target.ts";
 
 // Retained evidence is not fresh authority. ADR 0060: a row written before the key cutover names
 // its document by a session and openId; it fails these strict shapes and is dropped, never migrated.
@@ -28,7 +28,6 @@ export const retainedOriginalTargetSchema = z.discriminatedUnion("kind", [
   }),
   documentRequestSchema.extend({ fence: openFenceSchema.optional() }),
 ]);
-export type RetainedOriginalTarget = z.infer<typeof retainedOriginalTargetSchema>;
 
 const workFields = {
   route: z.string().min(1).max(100),

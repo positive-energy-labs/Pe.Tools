@@ -1,10 +1,7 @@
 import { documentKeySchema } from "@pe/host-contracts/agent";
-import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
-import {
-  currentDiagnosticSecrets,
-  findCredential,
-  reveal,
-} from "@pe/host-contracts/credential-read";
+import { maskSerializedSecrets } from "../src/receipt-export.ts";
+
+import { credentialRegistry, diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 import { expect, test } from "vite-plus/test";
 import { admitScript } from "../src/gateway-catalog.ts";
 import {
@@ -31,7 +28,7 @@ test("an opaque browser needs a minted Page load and can act only through its Pa
   expect(opaqueAdmitted({ ...browser, [PAGE_LOAD_HEADER]: reveal(load) }, "/actions", "POST")).toBe(
     true,
   );
-  const resolved = pageLoadOf(findCredential(reveal(load)));
+  const resolved = pageLoadOf(credentialRegistry.find(reveal(load)));
   expect(resolved).toMatchObject({ page, target: null });
   const pageCaller = {
     kind: "page" as const,
@@ -65,7 +62,7 @@ test("overlapping Page doors and terminal contexts have independent credential s
     expect(contextCallerOf(terminalRaw)).toEqual({ kind: "human", via: "cli" });
     expect(contextCallerOf(reveal(otherTerminal))).toEqual({ kind: "human", via: "local" });
     door.retire();
-    expect(findCredential(raw)).toBeUndefined();
+    expect(credentialRegistry.find(raw)).toBeUndefined();
     expect(contextCallerOf(otherRaw)).toEqual({ kind: "page", page: otherPage });
   } finally {
     door.retire();
@@ -82,10 +79,10 @@ test("Page loads stay live together until their exact 24-hour expiry", () => {
   const raw = reveal(first);
   const second = mintPageLoad(page, null, now + 1);
   const expiry = now + 24 * 60 * 60 * 1000;
-  expect(findCredential(raw)).toBe(first);
+  expect(credentialRegistry.find(raw)).toBe(first);
   expect(pageLoadOf(first, expiry - 1)).toMatchObject({ page, issuedAt: now });
   expect(pageLoadOf(first, expiry)).toBeNull();
-  expect(findCredential(raw)).toBeUndefined();
+  expect(credentialRegistry.find(raw)).toBeUndefined();
   expect(pageLoadOf(second, expiry)).toMatchObject({ page, issuedAt: now + 1 });
 });
 
@@ -96,14 +93,14 @@ test("Page load pressure evicts the oldest load and export redacts retired crede
   const raw = reveal(oldest);
   expect(pageLoadOf(oldest)).not.toBeNull(); // Access does not move insertion order.
   const newest = mintPageLoad(page, null);
-  expect(findCredential(raw)).toBeUndefined();
+  expect(credentialRegistry.find(raw)).toBeUndefined();
   expect(pageLoadOf(oldest)).toBeNull();
   expect(pageLoadOf(next)).not.toBeNull();
   expect(pageLoadOf(newest)).not.toBeNull();
-  expect(currentDiagnosticSecrets().has(raw)).toBe(true);
+  expect(diagnosticSecrets.current().has(raw)).toBe(true);
   expect(maskSerializedSecrets(JSON.stringify({ url: `/pages/tour/?pe-page-load=${raw}` }))).toBe(
     JSON.stringify({ url: "/pages/tour/?pe-page-load=[redacted]" }),
   );
   for (let i = 0; i < 256; i++) mintPageDoor(page).retire();
-  expect(currentDiagnosticSecrets().has(raw)).toBe(false);
+  expect(diagnosticSecrets.current().has(raw)).toBe(false);
 });

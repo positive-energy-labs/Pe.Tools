@@ -1,42 +1,20 @@
-import type { NavigationReceipt, RouteFacing } from "@pe/host-contracts/agent";
-import { fileHomes, type FileHomes } from "./file-homes.ts";
+import * as Agent from "@pe/host-contracts/agent";
+
 import {
-  ADMISSION_RESEND_HEADER,
-  appRouteByKey,
-  appRouteMount,
-  bindWork,
-  parseWorkKey,
-  isFileWorkRoute,
-  capabilityFindQuerySchema,
-  doCapabilityKindOf,
-  documentKeySchema,
-  documentRows,
-  findCapabilities,
-  hostAuthoredRefusal,
-  isDoToolRoute,
-  workKeySchema as mountedWorkKeySchema,
-  parseContributionKey,
-  recentRows,
-  routeAddress,
-  routeFacingSchema,
-  routeOf,
-  sdkSessionSelectionSchema,
-  shellRefusalText,
-  viewOpenFields,
-  viewRoute,
-  workHandle,
-  type Caller,
-  type DocumentKey,
-  type ExecutionTarget,
-  type JsonValue,
-  type PlaceOpenIdentity,
-  type ShellActResult,
-  type TurnElementNamesObservation,
-  type TurnElementNamesRequest,
-  type WorkKey,
-} from "@pe/host-contracts/agent";
+  normalizePeError,
+  peProblem,
+  serveDeclaredRoute,
+  type DeclaredPeRoute,
+  type ParsedPeInput,
+} from "@pe/host-contracts/pe-api";
+import { fileHomes, type FileHomes } from "./file-homes.ts";
+import type { ThreadPresence } from "./pe-services.ts";
+import type { PlaceOpenIdentity } from "./shell-state.ts";
+import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
+import { hostAuthoredRefusal } from "./work-start.ts";
+
 import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
-import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
+
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
@@ -49,16 +27,9 @@ import {
   type RequestIdentityValue,
   type Writer,
 } from "@pe/host-core";
-import {
-  normalizePeError,
-  peProblem,
-  serveDeclaredRoute,
-  type DeclaredPeRoute,
-  type ParsedPeInput,
-  type ThreadPresence,
-} from "@pe/host-contracts/pe-api";
-import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
+
 import { matchPeRoute } from "@pe/product-catalog/catalog";
+import type { CapabilityCatalogSource } from "@pe/product-catalog/node/capabilities";
 import {
   type RouteWorkspace,
   type RouteWorkspaceRegistration,
@@ -77,21 +48,20 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
-import type { HomesServices } from "./home-apply.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
-import { workActorOf } from "./gateway-catalog.ts";
 import { familySpecAsset } from "./family-spec.ts";
-import type { ThreadPointerPort } from "./thread-pointers.ts";
+import { workActorOf } from "./gateway-catalog.ts";
+import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import {
   InvalidRead,
   doorProblemJson,
+  isDoorFailure,
   refusalHeaders,
   refusalJson,
-  isDoorFailure,
 } from "./http-problems.ts";
 import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
@@ -100,10 +70,111 @@ import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { documentRowSchema, readSessionScope } from "./session-inventory.ts";
 import type { ShellState } from "./shell-state.ts";
+import type { ThreadPointerPort } from "./thread-pointers.ts";
+
+import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
+import { NATIVE_ADAPTER_VERSION } from "@pe/host-contracts/native-adapter";
+
+/** A recent document's path as words: folders and file for a local one; region, project and
+ * model for a cloud one (its `{guid}` prefixes and %-escapes gone). */
+function recentSegments(recent: Pick<Agent.CapabilityRecent, "path" | "isCloud">): string[] {
+  const parts = recent.path
+    .replace(/^cld:\/\//, "")
+    .split(/[\\/]/)
+    .filter(Boolean);
+  return recent.isCloud
+    ? parts.map((part) => decodeURIComponent(part).replace(/^\{[^}]*\}/, ""))
+    : parts;
+}
+
+/** A path or a cloud guid, the way two observations of one document compare. */
+const sameDocument = (value: string) =>
+  value.replace(/\//g, "\\").replace(/[{}]/g, "").toLowerCase();
+
+/**
+ * Revit's recent documents as capability rows. A recent document that is open now is dropped: its
+ * `doc:` row wins. One row per key (a file in several years' lists keeps its most recent entry).
+ * They rank below every open document: the SDK's rank 1 (most recent) is -1 here.
+ */
+function recentRows(catalog: {
+  machine: Agent.MentionMachine;
+  recents?: Agent.CapabilityRecent[];
+}): Agent.Capability[] {
+  const open = new Set([
+    ...Agent.machineAttachments(catalog.machine)
+      .flatMap((session) => session.documents ?? [])
+      .flatMap((document) => (document.address ? [sameDocument(document.address)] : [])),
+    ...(catalog.machine.revit.sessions ?? [])
+      .flatMap((s) => s.documents ?? [])
+      .flatMap((doc) =>
+        [doc.path, "modelGuid" in doc ? doc.modelGuid : null]
+          .filter((path): path is string => !!path)
+          .map(sameDocument),
+      ),
+  ]);
+  const seen = new Set<string>();
+  return (
+    [...(catalog.recents ?? [])]
+      .sort((a, b) => a.rank - b.rank || b.year - a.year)
+      // A template is never a document Pea acts on; families stay and say so.
+      .filter((recent) => !/\.rte$/i.test(recent.path))
+      .filter((recent) => {
+        const key = sameDocument(Agent.recentKey(recent));
+        const isOpen =
+          open.has(sameDocument(recent.path)) ||
+          (recent.modelGuid !== null && open.has(sameDocument(recent.modelGuid)));
+        if (isOpen || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((recent) => ({
+        key: Agent.recentKey(recent),
+        kind: "recent" as const,
+        icon: Agent.defaultCapabilityIcon("recent"),
+        title: recent.title,
+        // A local key already carries the path, so its words count once; a cloud key is guids, so its
+        // decoded project and model names are the search words. Open documents then win the tie on rank.
+        finds: recent.isCloud ? recentSegments(recent) : [],
+        description: `Recent ${recent.isCloud ? "cloud model" : /\.rfa$/i.test(recent.path) ? "family file" : "local file"} from Revit ${recent.year}'s recent list; ${Agent.inventoryKnown(catalog.machine) ? "not open" : "open state unknown"}. pe_read it for openWith, then resolve an open lifetime before an op can target it.`,
+        needs: "nothing" as const,
+        effect: "query" as const,
+        mutates: false,
+        principal: Agent.capabilityPrincipals(false),
+        input: {},
+        source: "recents",
+        rank: -recent.rank,
+      }))
+  );
+}
+
+type HostDescriptor = z.infer<typeof hostDescriptorSchema>;
+const hostDescriptor = (version: string): HostDescriptor =>
+  hostDescriptorSchema.parse({
+    version,
+    features: { peApi: 1, nativeAdapter: NATIVE_ADAPTER_VERSION },
+  });
+
+/**
+ * The fields an open puts a Place on: a builtin's subject, as values (the `view.set` patch). A
+ * registered Pod's fields are its owner's, so it opens on a document only and its fields are set
+ * once open.
+ */
+function viewOpenFields(
+  view: Agent.ViewRoute,
+  subject?: Record<string, Agent.JsonValue>,
+): { ok: true; fields?: Record<string, Agent.JsonValue> } | { ok: false; error: string } {
+  if (!subject) return { ok: true };
+  if (!view.builtin)
+    return { ok: false, error: `${view.key} opens on a document only; set its fields once open` };
+  const checked = Agent.routeAddress(view.builtin).agent.patch.safeParse(subject);
+  return checked.success
+    ? { ok: true, fields: checked.data }
+    : { ok: false, error: `${view.key} subject: ${checked.error.message}` };
+}
 
 type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 
-const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
+const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.thread : null);
 
 export interface HostWork {
   workspace: RouteWorkspace;
@@ -135,7 +206,7 @@ interface PeRoutesOptions {
   contributionRead: (key: string, sha256?: string) => unknown;
   telemetry: ReceiptExporter;
   navigationLog: (
-    receipt: NavigationReceipt,
+    receipt: Agent.NavigationReceipt,
     join?: { browserSessionId?: string; requestId?: string },
   ) => void;
   readGraph: (
@@ -176,10 +247,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const HISTORICAL_PE_ROUTES = new Set(["reads.value", "features.get", "capabilities.list"]);
 
 /** A Place act's refusal, in words Pea and a person can act on. */
-const placeRefusal = (result: ShellActResult) =>
+const placeRefusal = (result: Agent.ShellActResult) =>
   result.kind !== "refused"
     ? { error: `unexpected ${result.kind}` }
-    : { reason: result.reason, error: shellRefusalText(result.reason) };
+    : { reason: result.reason, error: Agent.shellRefusalText(result.reason) };
 
 type RouteContext<B = unknown> = {
   readonly id: string;
@@ -188,7 +259,7 @@ type RouteContext<B = unknown> = {
   readonly body: B;
   readonly request: Request;
   readonly url: URL;
-  readonly caller: Caller;
+  readonly caller: Agent.Caller;
   readonly invocation: PeRouteInvocation;
 };
 
@@ -210,10 +281,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
   async function openPlace(
     identity: PlaceOpenIdentity,
     route: string,
-    document: DocumentKey | null,
-    fields: Record<string, JsonValue> | undefined,
-    source: NavigationReceipt["source"],
-    show?: { thread: string; facing?: RouteFacing },
+    document: Agent.DocumentKey | null,
+    fields: Record<string, Agent.JsonValue> | undefined,
+    source: Agent.NavigationReceipt["source"],
+    show?: { thread: string; facing?: Agent.RouteFacing },
   ) {
     const result = await shell.answer({
       kind: "open-place",
@@ -230,7 +301,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     options.navigationLog(
       {
         source,
-        destination: routeOf(route),
+        destination: Agent.routeOf(route),
         history: "none",
         place: result.kind === "place-saved" ? result.place.id : null,
         refusal: result.kind === "refused" ? result.reason : null,
@@ -263,10 +334,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     <T>(
       run: (
         input: {
-          scope: WorkKey;
+          scope: Agent.WorkKey;
           route: string;
           by: "pea" | "human";
-          caller: Caller;
+          caller: Agent.Caller;
           writer: Writer;
         },
         write: T,
@@ -320,13 +391,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
       run: (
         ctx: RouteContext<B>,
         route: string,
-        leased: NonNullable<ReturnType<typeof viewRoute>>,
+        leased: NonNullable<ReturnType<typeof Agent.viewRoute>>,
         conversation: (thread: string | null) => string | null,
       ) => Promise<Response> | Response,
     ): RouteHandler<B> =>
     (ctx) => {
       const route = ctx.params.route;
-      const leased = route ? viewRoute(route, null) : null;
+      const leased = route ? Agent.viewRoute(route, null) : null;
       if (!route || !leased)
         return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
       return run(ctx, route, leased, (thread) =>
@@ -453,7 +524,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const matches = z
           .array(
             z.object({
-              key: documentKeySchema.nullable(),
+              key: Agent.documentKeySchema.nullable(),
               projectHome: z.string().nullable().optional(),
             }),
           )
@@ -468,7 +539,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "contributions.read": async ({ url }) => {
       const key = url.searchParams.get("key") ?? "";
-      if (!parseContributionKey(key))
+      if (!Agent.parseContributionKey(key))
         return json({ error: "Expected a canonical contribution key" }, 400);
       try {
         const value = await options.contributionRead(
@@ -507,7 +578,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "capabilities.act": async ({ body, request, invocation }) => {
       const { capabilityAct } = options;
       const findTool = (route: string) => {
-        const builtin = appRouteByKey(route);
+        const builtin = Agent.appRouteByKey(route);
         return {
           builtin,
           path: builtin?.path ?? work.admittedRoutes().find((e) => e.key === route)?.address,
@@ -526,7 +597,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           { error: "Invalid or conflicting x-pe-action-id", code: "capability.invalid-action-id" },
           { status: 400, headers: { "x-pe-not-dispatched": "1" } },
         );
-      let resolvedTarget: ExecutionTarget | undefined;
+      let resolvedTarget: Agent.ExecutionTarget | undefined;
       let notDispatched = false;
       const outcome = await actCapability(
         body,
@@ -535,19 +606,23 @@ export function createPeRoutes(options: PeRoutesOptions) {
           ...capabilityAct,
           tool: (route) => {
             const { builtin, path } = findTool(route);
-            return path && (!builtin || (builtin.key === route && isDoToolRoute(builtin)))
+            return path && (!builtin || (builtin.key === route && Agent.isDoToolRoute(builtin)))
               ? { address: path }
               : undefined;
           },
           open: async ({ route, document, fields, identity }, sent, principal) => {
             const { builtin, path } = findTool(route);
             if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-            if (sent.surface === "revit-strip" && builtin && !appRouteMount(path, "revit-pane"))
+            if (
+              sent.surface === "revit-strip" &&
+              builtin &&
+              !Agent.appRouteMount(path, "revit-pane")
+            )
               return actRefusal(
                 "capability.no-surface",
                 "This tool is unavailable in the Revit pane.",
               );
-            const facing = routeFacingSchema.optional().parse(sent.input?.facing);
+            const facing = Agent.routeFacingSchema.optional().parse(sent.input?.facing);
             const result = await openPlace(
               identity,
               route,
@@ -568,7 +643,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         },
         {
           actionId: body.id ?? headerActionId,
-          sentAt: request.headers.get(ADMISSION_RESEND_HEADER) ?? undefined,
+          sentAt: request.headers.get(Agent.ADMISSION_RESEND_HEADER) ?? undefined,
           onResolvedTarget: (target) => {
             resolvedTarget = target;
           },
@@ -604,18 +679,21 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const target = url.searchParams.get("target");
       if (
         url.searchParams.has("open") ||
-        (target !== null && !documentKeySchema.safeParse(target).success)
+        (target !== null && !Agent.documentKeySchema.safeParse(target).success)
       )
         return json({ error: "Expected a document key" }, 400);
       try {
-        const parsed = capabilityFindQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+        const parsed = Agent.capabilityFindQuerySchema.safeParse(
+          Object.fromEntries(url.searchParams),
+        );
         if (!parsed.success)
           return json({ error: "Invalid catalog filters", diagnostics: parsed.error.issues }, 400);
         const { session, target, sdk, ...filters } = parsed.data;
         const selected = {
           bridgeSessionId: session,
           documentKey: target,
-          session: sdk === undefined ? undefined : sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
+          session:
+            sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
         const revalidate = Boolean(
           session &&
@@ -624,7 +702,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
         const ribbon =
           filters.kind === "revit" ||
-          (!filters.kind && doCapabilityKindOf(filters.key ?? "") === "revit");
+          (!filters.kind && Agent.doCapabilityKindOf(filters.key ?? "") === "revit");
         if (ribbon || filters.actions) {
           const matching = await options.capabilityCatalog.search(
             selected,
@@ -633,20 +711,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
           );
           return json({
             ...matching,
-            capabilities: findCapabilities(matching.capabilities, filters),
+            capabilities: Agent.findCapabilities(matching.capabilities, filters),
           });
         }
         const catalog = await options.capabilityCatalog.read(selected, revalidate);
         // Open and recent documents are rows too, so every door's one search finds them to mention.
         const capabilities = [
           ...catalog.capabilities,
-          ...documentRows(catalog),
+          ...Agent.documentRows(catalog),
           ...recentRows(catalog),
         ];
         return json({
           ...catalog,
           capabilities: Object.keys(filters).length
-            ? findCapabilities(capabilities, filters)
+            ? Agent.findCapabilities(capabilities, filters)
             : capabilities,
         });
       } catch (error) {
@@ -720,7 +798,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       const fields = viewOpenFields(leased, open.subject);
       if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
-      const document = open.target ? documentKeySchema.safeParse(open.target).data : null;
+      const document = open.target ? Agent.documentKeySchema.safeParse(open.target).data : null;
       if (document === undefined)
         return json({ ok: false, error: `not a document key: ${open.target}` }, 400);
       const { requestId, hostStart, ticket } = open;
@@ -750,7 +828,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           ? places.value.places.find((p) => p.route === route)
           : undefined;
       if (!openPlaceRow) return json({ ok: false, error: "view unavailable", instances: [] }, 409);
-      const mounted = mountedWorkKeySchema.safeParse(openPlaceRow.work);
+      const mounted = Agent.workKeySchema.safeParse(openPlaceRow.work);
       const mountedWork =
         mounted.success && mounted.data.route === route
           ? await work.view(mounted.data, route)
@@ -776,7 +854,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           403,
         );
       const keys = leased.builtin
-        ? Object.keys(routeAddress(leased.builtin).agent.fields.shape)
+        ? Object.keys(Agent.routeAddress(leased.builtin).agent.fields.shape)
         : [];
       const named = Object.keys(set.patch);
       if (!named.length || named.some((key) => !keys.includes(key)))
@@ -869,7 +947,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const handler = routeHandlers[id as PeRouteId] as RouteHandler | undefined;
     const url = new URL(request.url);
     if (!handler) return json({ error: `No route ${request.method} ${url.pathname}` }, 404);
-    const caller: Caller = invocation.identity.caller;
+    const caller: Agent.Caller = invocation.identity.caller;
     return handler({ id, params, body, request, url, caller, invocation });
   }
 
@@ -900,7 +978,7 @@ async function workKey(
   route: string,
   shape: "read" | "write",
   homes: FileHomes,
-): Promise<WorkKey | Response> {
+): Promise<Agent.WorkKey | Response> {
   const invalid = (error: string, status = 400) =>
     json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, status);
   const target = url.searchParams.get("target");
@@ -912,15 +990,15 @@ async function workKey(
   )
     return invalid("Provide exactly one of ?target=<document key> or ?file=<home>/<path>");
   if (file !== null) {
-    const key = parseWorkKey(`file:${file}`);
+    const key = Agent.parseWorkKey(`file:${file}`);
     if (!key || key.binding !== "file" || key.route !== route)
       return invalid(`Expected a ${route} file address <home>/<path>`);
     const refusal = await homes.admit(key.file);
     return refusal ? invalid(refusal, 409) : key;
   }
-  const parsed = documentKeySchema.safeParse(target);
-  return parsed.success && !isFileWorkRoute(route)
-    ? bindWork(route, parsed.data)
+  const parsed = Agent.documentKeySchema.safeParse(target);
+  return parsed.success && !Agent.isFileWorkRoute(route)
+    ? Agent.bindWork(route, parsed.data)
     : invalid("Expected a document key");
 }
 
@@ -959,7 +1037,7 @@ export const addPeHttpRoutes = (
                 const query = new URL(request.originalUrl, "http://host").searchParams;
                 const requestedTarget =
                   !query.has("file") && !query.has("open") && !query.has("work")
-                    ? documentKeySchema.safeParse(query.get("target")).data
+                    ? Agent.documentKeySchema.safeParse(query.get("target")).data
                     : undefined;
                 const requestedRoute = rawParams.route;
                 const snapshot = yield* history.at(historyPoint);
@@ -1003,7 +1081,7 @@ export const addPeHttpRoutes = (
                   route: requestedRoute,
                   doc: saved.doc,
                   revision: saved.revision,
-                  handle: workHandle(saved.key, saved.revision),
+                  handle: Agent.workHandle(saved.key, saved.revision),
                   // A checkpoint keeps the bare document and its revision, not the schema stamp.
                   schemaVersion: null,
                   seq: 0,

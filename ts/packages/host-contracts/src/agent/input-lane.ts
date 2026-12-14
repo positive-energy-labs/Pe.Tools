@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema } from "./document-key.ts";
 
 /** Input kinds a historical body may need; a recording serves only the kinds its bundle covers. */
-export const inputKinds = [
+const inputKinds = [
   "native",
   "document",
   "work",
@@ -18,7 +18,7 @@ export const inputKinds = [
  * Where automatic capture stopped: `at` is the failed attempt's ordinal (1-based, in start order).
  * Interrupted or concurrent attempts can leave other gaps; this never claims a complete prefix.
  */
-export const truncationSchema = z.strictObject({
+const truncationSchema = z.strictObject({
   at: z.number().int().positive(),
   stoppedAt: z.number().finite(),
   site: z.enum(["occurrence", "failure", "json", "work", "builtin"]),

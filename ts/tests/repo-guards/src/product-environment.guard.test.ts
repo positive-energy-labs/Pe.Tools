@@ -38,6 +38,7 @@ const shellRootRead =
 const resolvers = new Set([
   "ts/packages/host-contracts/src/node/product-paths.ts",
   "ts/packages/host-contracts/src/node/service-identity.ts",
+  "ts/packages/host-internal/src/target-homes.ts",
   "dotnet/Pe.Shared.Product/ProductPathing.cs",
   "tools/product-paths.ps1",
 ]);
@@ -54,6 +55,12 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     {
       line: ': join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "google-chrome");',
       reason: "Locates Chrome-owned Linux profile data, not product storage.",
+    },
+  ],
+  "ts/apps/host/src/desktop-config.ts": [
+    {
+      line: "export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;",
+      reason: "Locates SDK-owned Revit session receipts for desktop discovery.",
     },
   ],
   "ts/apps/host/src/foreign-addins.ts": [

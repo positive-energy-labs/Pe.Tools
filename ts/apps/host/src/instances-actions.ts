@@ -1,18 +1,38 @@
 import {
+  instancesLaunchSchema,
+  instancesStartSchema,
   nativeProcessSchema,
   sdkSessionSelectionSchema,
   type Consumed,
   type DocumentActTarget,
   type Footprint,
-  instancesLaunchSchema,
-  instancesStartSchema,
-  launchUnsynced,
   type NativeProcess,
   type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
-import { commands } from "@pe/product-catalog/actions";
-import { createHash, randomUUID } from "node:crypto";
-import { z } from "zod";
+import { isCloudSource, type InstancesLaunch } from "./acquisition.ts";
+
+import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
+import {
+  docCloseArgv,
+  docListArgv,
+  docOpenArgv,
+  docSaveArgv,
+  sessionDialogsArgv,
+  sessionHrArgv,
+  sessionListArgv,
+  sessionResetArgv,
+  sessionStartArgv,
+  sessionStopArgv,
+  type ControlledObservation,
+  type DocListResult,
+  type Envelope,
+  type Resolved,
+  type SessionDialogsResult,
+  type SessionDocument,
+  type SessionListResult,
+  type SessionObservation,
+  type SessionStartResult,
+} from "@pe/host-contracts/pe-revit-contract";
 import {
   defineCommand,
   Refused,
@@ -28,7 +48,9 @@ import {
   productTry,
   stepResult,
 } from "@pe/host-internal/product-command";
+import { commands } from "@pe/product-catalog/actions";
 import { Effect } from "effect";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import {
   constants,
@@ -42,46 +64,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
+import { z } from "zod";
 import {
-  docCloseArgv,
-  docListArgv,
-  type DocListResult,
-  docOpenArgv,
-  docSaveArgv,
-  sessionDialogsArgv,
-  sessionHrArgv,
-  sessionListArgv,
-  sessionResetArgv,
-  sessionStartArgv,
-  sessionStopArgv,
-  type ControlledObservation,
-  type Envelope,
-  type Resolved,
-  type SessionDialogsResult,
-  type SessionDocument,
-  type SessionListResult,
-  type SessionObservation,
-  type SessionStartResult,
-} from "@pe/host-contracts/pe-revit-contract";
-import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import {
-  guardDiscard,
-  guardSave,
-  guards,
-  HeldActionError,
-  type GuardedDocument,
-} from "./guards.ts";
-import {
-  SDK_REQUEST_ID as REQUEST_ID,
-  sdkEnvelope as sdkEnvelopeEffect,
-  type SdkCliLaunchConfig,
-} from "./local/index.ts";
-import { resolveHomeRecent } from "./revit-home.ts";
-import { worksharingHint } from "./pea-source.ts";
-import {
-  acquisitionSessionId,
   acquisitionRoot,
+  acquisitionSessionId,
   foldAcquisitions,
   heldProcess,
   planAcquisition,
@@ -90,16 +76,42 @@ import {
   type Acquisition,
   type AcquisitionIntent,
 } from "./acquisition.ts";
-import { resolveStartProject } from "./session-route.ts";
+import type { CloudVersionDownloader } from "./cloud-version.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import {
+  guardDiscard,
+  guards,
+  guardSave,
+  HeldActionError,
+  type GuardedDocument,
+} from "./guards.ts";
+import {
+  SDK_REQUEST_ID as REQUEST_ID,
+  sdkEnvelope as sdkEnvelopeEffect,
+  type SdkCliLaunchConfig,
+} from "./local/index.ts";
 import {
   cliStamp,
   hostMachineFace,
-  type AttachmentRead,
   readMachineSession,
   receiptProcessOf,
+  type AttachmentRead,
 } from "./machine.ts";
+import { worksharingHint } from "./pea-source.ts";
+import { resolveHomeRecent } from "./revit-home.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
-import type { CloudVersionDownloader } from "./cloud-version.ts";
+import { resolveStartProject } from "./session-route.ts";
+
+/**
+ * The SDK's `--unsynced` answer for one open: a cloud source open has no default and must say,
+ * and the launch keeps this machine's unsynced work; the SDK refuses the flag on any other open
+ * ("unsynced belongs to a cloud open"). A `recent:` title the SDK resolves to a cloud model
+ * refuses `doc.unsynced-required`; name its `cld://` identity instead.
+ */
+const launchUnsynced = (
+  launch: Pick<InstancesLaunch, "source" | "template" | "reload">,
+): "keep" | undefined =>
+  !launch.template && !launch.reload && isCloudSource(launch.source) ? "keep" : undefined;
 
 export type InstancesActionDependencies = {
   /** Immutable desktop host configuration (replaces deleted `host-ownership.ts` globals). */

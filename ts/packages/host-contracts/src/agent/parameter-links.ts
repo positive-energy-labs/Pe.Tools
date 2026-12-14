@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { draftCellSchema } from "./draft.ts";
 
-export const parameterIdentitySchema = z.object({
+const parameterIdentitySchema = z.object({
   key: z.string(),
   kind: z.string(),
   name: z.string(),
@@ -8,20 +9,18 @@ export const parameterIdentitySchema = z.object({
   sharedGuid: z.string().nullish(),
   parameterElementId: z.number().nullish(),
 });
-import type { RouteStateSpec } from "./route-state.ts";
-import { draftCellSchema } from "./draft.ts";
 
 const parameterLinkParameterIdentitySchema = parameterIdentitySchema.extend({
   kind: z.enum(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]),
 });
 
-export const parameterReferenceSchema = z.object({
+const parameterReferenceSchema = z.object({
   identity: parameterLinkParameterIdentitySchema.nullish(),
   name: z.string().nullish(),
   sharedGuid: z.string().nullish(),
 });
 
-export const parameterLinkDefinitionSchema = z.object({
+const parameterLinkDefinitionSchema = z.object({
   id: z.string(),
   sourceCategoryId: z.number().int(),
   sourceParameter: parameterReferenceSchema,
@@ -37,7 +36,7 @@ export const parameterLinkDefinitionSchema = z.object({
   reducer: z.enum(["first", "min", "max"]).default("first"),
 });
 
-export const parameterLinkAssignmentSchema = z.object({
+const parameterLinkAssignmentSchema = z.object({
   id: z.string(),
   definitionId: z.string(),
   enabled: z.boolean().default(true),
@@ -51,7 +50,7 @@ export const parameterLinkProfileSchema = z.object({
 });
 export type ParameterLinkProfile = z.infer<typeof parameterLinkProfileSchema>;
 
-export const parameterLinkValueSchema = z.object({
+const parameterLinkValueSchema = z.object({
   storageType: z.string(),
   specTypeId: z.string().nullish(),
   doubleValue: z.number().nullish(),
@@ -61,7 +60,7 @@ export const parameterLinkValueSchema = z.object({
   displayValue: z.string().nullish(),
 });
 
-export const parameterLinkWriteSchema = z.object({
+const parameterLinkWriteSchema = z.object({
   definitionId: z.string(),
   assignmentId: z.string(),
   targetElementId: z.number().int(),
@@ -76,7 +75,7 @@ export const parameterLinkWriteSchema = z.object({
   changed: z.boolean(),
 });
 
-export const parameterLinkIssueSchema = z.object({
+const parameterLinkIssueSchema = z.object({
   code: z.string(),
   severity: z.enum(["warning", "error"]),
   message: z.string(),
@@ -99,14 +98,6 @@ export const parameterLinksRuntimeStatusSchema = z.object({
   updaterRegistered: z.boolean(),
   activeDefinitionCount: z.number().int(),
   activeAssignmentCount: z.number().int(),
-});
-
-export const parameterLinksDataSchema = z.object({
-  profile: parameterLinkProfileSchema.nullish(),
-  evaluation: parameterLinkEvaluationSchema.nullish(),
-  status: parameterLinksRuntimeStatusSchema,
-  profileChanged: z.boolean(),
-  appliedWriteCount: z.number().int(),
 });
 
 /**
@@ -135,15 +126,3 @@ export const parameterLinksReadingSchema = z.object({
   profileChanged: z.boolean(),
   appliedWriteCount: z.number().int(),
 });
-
-export const parameterLinksRouteState = {
-  route: "parameter-links",
-  scopeKind: "document",
-  title: "Parameter Links",
-  description:
-    "Either author stages definitions and assignments of the model-owned parameter linkage profile by id, evaluates them, and reconciles them through the host.",
-  schema: parameterLinksDocumentSchema,
-  // Evaluate and Apply consume every staged cell, each whoever wrote it last.
-  // Reading and applying are host ports, not route commands: an observation of Revit can
-  // never be written into authored Work.
-} satisfies RouteStateSpec<typeof parameterLinksDocumentSchema>;

@@ -1,23 +1,30 @@
-import { ActionJournal, AuthorityDb, Refused, RequestIdentity } from "@pe/host-core";
-import { receiptSchema } from "@pe/host-contracts/agent";
-import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, eq, sql } from "drizzle-orm";
-import { Clock, Effect } from "effect";
-import type { RevitDetailElements } from "@pe/host-contracts/generated";
-import { z } from "zod";
 import {
-  sameOpenFence,
-  type DocumentActTarget,
   TURN_ELEMENT_NAMES_LIMIT,
   TURN_ELEMENT_NAME_MAX_LENGTH,
   TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH,
+  sameOpenFence,
+  turnElementNameSchema,
   turnElementNamesObservationSchema,
   turnElementNamesRequestSchema,
   turnElementNamesSnapshotSchema,
-  type TurnElementName,
-  type TurnElementNamesRequest,
-  type TurnElementNamesSnapshot,
+  type DocumentActTarget,
 } from "@pe/host-contracts/agent";
+import { ActionJournal, AuthorityDb, Refused, RequestIdentity } from "@pe/host-core";
+import { z } from "zod";
+import { receiptSchema } from "./host-facts.ts";
+
+import type { RevitDetailElements } from "@pe/host-contracts/generated";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { and, eq, sql } from "drizzle-orm";
+import { Clock, Effect } from "effect";
+
+export type TurnElementNamesRequest = z.infer<typeof turnElementNamesRequestSchema>;
+
+type TurnElementNamesSnapshot = z.infer<typeof turnElementNamesSnapshotSchema>;
+
+type TurnElementName = z.infer<typeof turnElementNameSchema>;
+
+export type TurnElementNamesObservation = z.infer<typeof turnElementNamesObservationSchema>;
 
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 

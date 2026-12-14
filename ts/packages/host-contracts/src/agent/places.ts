@@ -4,7 +4,7 @@ import { documentKeySchema } from "./document-key.ts";
 /** The most Places this machine keeps. */
 export const THREAD_TABS_MAX = 12;
 /** The most characters a Place's fields hold, as JSON. */
-export const PLACE_FIELDS_MAX = 8192;
+const PLACE_FIELDS_MAX = 8192;
 
 /** A stored value: JSON, so a Place reads back exactly as it was saved. */
 export type JsonValue =
@@ -46,7 +46,6 @@ export type Place = z.infer<typeof placeSchema>;
 export const placesFileSchema = z.strictObject({
   places: z.array(placeSchema).max(THREAD_TABS_MAX),
 });
-export type PlacesFile = z.infer<typeof placesFileSchema>;
 export const placeOpenTicketSchema = z.strictObject({
   hostStart: z.uuid(),
   ticket: z.int().positive(),

@@ -1,18 +1,22 @@
-import { z } from "zod";
 import {
-  routeAddress,
   ROUTE_DIRECTORY,
   addressSchema,
   documentKeySchema,
   encodeDocumentKeyForUrl,
+  routeAddress,
   routeAt,
+  threadWorkSnapshotSchema,
   workKey,
-  READING_MAX_FRAME_BYTES,
-  type ThreadWorkSnapshot,
   type WorkKey,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+
 import type { RouteWorkspace } from "@pe/runtime";
 import type { ThreadWorkContext } from "./thread-work-context.ts";
+
+const READING_MAX_FRAME_BYTES = 2 * 1024 * 1024;
+
+type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;
 
 const documentSchema = z.object({
   key: documentKeySchema.nullable(),

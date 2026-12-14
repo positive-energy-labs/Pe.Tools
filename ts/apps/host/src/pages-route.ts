@@ -1,27 +1,22 @@
+import * as Agent from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
+import type { Refusal } from "@pe/host-internal/refused";
 import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
-import { stateScope } from "@pe/host-contracts/node/service-identity";
+import { stateScope } from "./desktop-config.ts";
+import { pageSeenCodes } from "./page-publication.ts";
+
+import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import { targetHomes } from "@pe/host-internal/target-homes";
+import { matchPeRoute, peClientScript, peRoutes, servePeRoute } from "@pe/product-catalog/catalog";
 import {
   acquireContentRoots,
-  contentRootsReady,
   contentHomes,
   ContentHomeUnavailable,
+  contentRootsReady,
 } from "./content-roots.ts";
-import { targetHomes } from "@pe/host-internal/target-homes";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, readSessionScope } from "./session-inventory.ts";
-import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
-import { servePeRoute, peClientScript, matchPeRoute } from "@pe/product-catalog/catalog";
-import { peRoutes } from "@pe/product-catalog/catalog";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
-import { readFileSync, watch } from "node:fs";
-import { readFile, realpath } from "node:fs/promises";
-import { classicRevit } from "../../web/src/revit/classic.ts";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
-import { Effect, FiberSet, Option, Stream } from "effect";
-import { HttpEffect, HttpRouter } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -30,35 +25,17 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
-import {
-  routeAddress,
-  oneName,
-  addressSchema,
-  capabilityActRequestSchema,
-  commandCatalogAxes,
-  placesReadingSchema,
-  defaultCapabilityIcon,
-  DO_CAPABILITY_KINDS,
-  doCapabilityKindOf,
-  locateInventoryDocument,
-  pageKeyOf,
-  ROUTE_DIRECTORY,
-  resolveCallTarget,
-  type ActionReceipt,
-  type Caller,
-  type DocumentActTarget,
-  type DocumentKey,
-  sameOpenFence,
-  documentActTargetSchema,
-  type OpenFence,
-  documentKeySchema,
-  type Refusal,
-  type TargetInventory,
-  type TargetResolution,
-} from "@pe/host-contracts/agent";
-import { z } from "zod";
-import { lucideSvg } from "./lucide-svg.ts";
-import { parse, type DefaultTreeAdapterMap } from "parse5";
+import { Effect, FiberSet, Option, Stream } from "effect";
+import { HttpEffect, HttpRouter } from "effect/http";
+import { randomUUID } from "node:crypto";
+import { readFileSync, watch } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { classicRevit } from "../../web/src/revit/classic.ts";
+
+import { stateDirectory } from "@pe/host-contracts/node/service-identity";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import {
   ActionJournal,
   RequestIdentity,
@@ -66,11 +43,18 @@ import {
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { Refused } from "@pe/host-internal/refused";
+import { parse, type DefaultTreeAdapterMap } from "parse5";
+import { z } from "zod";
 import {
   DesktopHostConfig,
   resolveDesktopHostConfig,
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
+import { pairedDevice } from "./gateway-catalog.ts";
+import { refusalHeaders } from "./http-problems.ts";
+import { lucideSvg } from "./lucide-svg.ts";
+import { PAGE_MEDIA } from "./page-artifacts.ts";
 import {
   isAppPageFrame,
   mintPageDoor,
@@ -80,9 +64,16 @@ import {
   PAGE_LOAD_QUERY,
   type PageLoad,
 } from "./page-identity.ts";
-import { refusalHeaders } from "./http-problems.ts";
-import { pairedDevice } from "./gateway-catalog.ts";
-import { Refused } from "@pe/host-internal/refused";
+import {
+  pageDescriptors,
+  productPagesRoots,
+  scratchPageDirectory,
+  type PagesRoots,
+} from "./page-libraries.ts";
+import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
+import { nativeViews, type NativeViews } from "./page-native-view.ts";
+import { escapeHtml, withPageKey } from "./page-publication.ts";
+import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
 import {
   activePackages,
   listPackages,
@@ -94,21 +85,150 @@ import {
   type PackageMember,
   type PodsRoots,
 } from "./pod-index.ts";
-import {
-  pageDescriptors,
-  productPagesRoots,
-  scratchPageDirectory,
-  type PagesRoots,
-} from "./page-libraries.ts";
-import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { escapeHtml, withPageKey } from "./page-publication.ts";
-import { PAGE_MEDIA } from "./page-artifacts.ts";
-import { appendKvLog, readKvJson, readKvLog, stateScopeKey, writeKvJson } from "./pe-db-kv.ts";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
-import { stateDirectory } from "@pe/host-contracts/node/service-identity";
-import { nativeViews, type NativeViews } from "./page-native-view.ts";
-import { pageSeenCodes } from "@pe/host-contracts/pe-api";
+
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
+
+import { documentRequestSchema, type ExecutionTarget } from "@pe/host-contracts/agent/target";
+
+/** `needs` comes from the host's capability record, never from untrusted call input.
+ * A call override never rewrites thread scope or authored work. */
+const callTargetSchema = z.discriminatedUnion("needs", [
+  z.strictObject({ needs: z.literal("nothing") }),
+  z.strictObject({
+    needs: z.literal("session"),
+    target: Agent.sdkSessionSelectionSchema.optional(),
+  }),
+  z.strictObject({
+    needs: Agent.capabilityNeedsSchema.exclude(["nothing", "session"]),
+    target: documentRequestSchema.optional(),
+  }),
+]);
+type CallTarget = z.infer<typeof callTargetSchema>;
+
+// A roster row can report an address before it has published a fence.
+const inventoryDocument = z.strictObject({
+  openId: z.string().min(1),
+  address: Agent.addressSchema.nullable(),
+  kind: z.enum(["project", "family"]),
+  key: Agent.documentKeySchema.nullable(),
+  fence: Agent.openFenceSchema.nullable(),
+});
+
+const targetInventorySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("checking") }),
+  z.strictObject({ kind: z.literal("failed"), message: z.string() }),
+  z.strictObject({
+    kind: z.literal("ready"),
+    // Absence is authoritative only in a complete registry snapshot. A bridge outage keeps
+    // the session here with checking/failed documents until process closure is confirmed.
+    sessions: z.record(
+      z.string().min(1),
+      z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("checking") }),
+        z.strictObject({ kind: z.literal("failed"), message: z.string() }),
+        z.strictObject({
+          kind: z.literal("ready"),
+          // All open documents, including inactive, cloud and unsaved documents.
+          values: z.array(inventoryDocument),
+        }),
+      ]),
+    ),
+  }),
+]);
+type TargetInventory = z.infer<typeof targetInventorySchema>;
+
+export type TargetResolution =
+  | {
+      kind: "resolved";
+      target: ExecutionTarget;
+    }
+  | { kind: "checking" }
+  | { kind: "failed"; message: string }
+  | {
+      kind: "choose";
+      reason:
+        | "missing"
+        | "several-targets"
+        | "session-gone"
+        | "document-closed"
+        | "wrong-document-kind"
+        | "ambiguous";
+    };
+
+/** The caller names a document. Admission separately decides whether it may write. */
+function resolveCallTarget(
+  call: Exclude<CallTarget, { needs: "session" }>,
+  inventory: TargetInventory,
+): TargetResolution {
+  if (call.needs === "nothing") return { kind: "resolved", target: { kind: "host" } };
+  const request = call.target;
+  if (!request) return { kind: "choose", reason: "missing" };
+  const result = resolveInventoryDocument(request.key, inventory, request.session);
+  if (result.kind !== "resolved" || result.target.kind !== "document") return result;
+  const document = locateInventoryDocument(request.key, inventory, request.session)?.doc;
+  if (
+    (call.needs === "family-document" && document?.kind !== "family") ||
+    (call.needs === "project-document" && document?.kind !== "project")
+  )
+    return { kind: "choose", reason: "wrong-document-kind" };
+  return result;
+}
+
+/** Every roster row that holds this key, with the session that reported it. */
+const inventoryMatches = (key: Agent.DocumentKey, inventory: TargetInventory, named?: string) =>
+  inventory.kind !== "ready"
+    ? []
+    : Object.entries(inventory.sessions).flatMap(([session, observation]) =>
+        (named === undefined || session === named) && observation.kind === "ready"
+          ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
+          : [],
+      );
+
+/**
+ * The one roster row a key names, with its session. Null when no row or more than one holds the
+ * key: a duplicate is never settled by first match (ADR 0060).
+ */
+function locateInventoryDocument(
+  key: Agent.DocumentKey,
+  inventory: TargetInventory,
+  session?: string,
+) {
+  const matches = inventoryMatches(key, inventory, session);
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+/** Resolve a key across the full roster to an act on its one open lifetime. */
+function resolveInventoryDocument(
+  key: Agent.DocumentKey,
+  inventory: TargetInventory,
+  session?: string,
+): TargetResolution {
+  if (inventory.kind !== "ready") return inventory;
+  const matches = inventoryMatches(key, inventory, session);
+  if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
+  const observed =
+    session === undefined
+      ? Object.values(inventory.sessions)
+      : [inventory.sessions[session]].filter((row) => row !== undefined);
+  const unread = observed.find(
+    (observation): observation is Exclude<typeof observation, { kind: "ready" }> =>
+      observation.kind !== "ready",
+  );
+  if (unread) return unread;
+  const match = matches[0];
+  if (match && !match.doc.fence) return { kind: "checking" };
+  return match?.doc.fence
+    ? {
+        kind: "resolved",
+        target: {
+          kind: "document",
+          key,
+          fence: match.doc.fence,
+          ...(session === undefined ? {} : { session }),
+        },
+      }
+    : { kind: "choose", reason: "document-closed" };
+}
 
 type PageLibraryConfig = Pick<
   DesktopHostConfigValue,
@@ -149,14 +269,14 @@ const RUNTIME_SLOT = "/*pe:runtime*/ null";
 let glyphProjection: string | undefined;
 const pageGlyphs = () => {
   const fallback = Object.fromEntries(
-    DO_CAPABILITY_KINDS.map((kind) => {
-      const icon = defaultCapabilityIcon(kind);
+    Agent.DO_CAPABILITY_KINDS.map((kind) => {
+      const icon = Agent.defaultCapabilityIcon(kind);
       return [kind, "glyph" in icon ? icon.glyph : ""];
     }),
   );
   const names = new Set([
     ...Object.values(fallback),
-    ...ROUTE_DIRECTORY.map((route) => route.iconKey),
+    ...Agent.ROUTE_DIRECTORY.map((route) => route.iconKey),
   ]);
   return JSON.stringify({
     fallback,
@@ -203,7 +323,7 @@ const pageEventRowSchema = z.object({
   at: z.string(),
   origin: z.string(),
   /** The document of the Place that wrote it (ADR 0062): two Places of one Page share one log. */
-  document: documentKeySchema.nullable().default(null),
+  document: Agent.documentKeySchema.nullable().default(null),
   event: z.unknown(),
 });
 export type PageEventRow = z.infer<typeof pageEventRowSchema>;
@@ -228,7 +348,7 @@ type Signal = (event: "file", data: unknown) => void;
 type LiveDocument = {
   openId: string;
   key?: string | null;
-  fence?: OpenFence | null;
+  fence?: Agent.OpenFence | null;
   title: string;
   address?: string | null;
   isFamilyDocument: boolean;
@@ -243,7 +363,7 @@ type PageForward =
   | typeof placesPath
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
-type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
+type PageCatalogScope = { documentKey?: Agent.DocumentKey; bridgeSessionId?: string };
 /** The catalog's own change publications for one document scope (the store behind `capabilities.find`). */
 type CatalogObserver = (notify: () => void, scope: PageCatalogScope) => () => void;
 let pageCatalog: CatalogObserver | undefined;
@@ -273,7 +393,10 @@ export type PageLive = {
 };
 /** Host-side publisher backing `POST /pe/pages/publish`. */
 export interface PagePublisher {
-  readonly publish: (input: unknown, identity: RequestIdentityValue) => Promise<ActionReceipt>;
+  readonly publish: (
+    input: unknown,
+    identity: RequestIdentityValue,
+  ) => Promise<Agent.ActionReceipt>;
 }
 const noLive: PageLive = {
   sessions: async () => [],
@@ -281,10 +404,13 @@ const noLive: PageLive = {
 };
 
 /** Two exact openings of one key are the same act only when their fences agree: a reopen is another. */
-const sameAct = (held: DocumentActTarget | undefined, current: DocumentActTarget | null) =>
-  !!held && !!current && held.key === current.key && sameOpenFence(held.fence, current.fence);
+const sameAct = (
+  held: Agent.DocumentActTarget | undefined,
+  current: Agent.DocumentActTarget | null,
+) =>
+  !!held && !!current && held.key === current.key && Agent.sameOpenFence(held.fence, current.fence);
 /** The exact opening a key resolved to. A resolution that names no fence names no opening. */
-const lifetimeOf = (resolution: TargetResolution): DocumentActTarget | null =>
+const lifetimeOf = (resolution: TargetResolution): Agent.DocumentActTarget | null =>
   resolution.kind === "resolved" &&
   resolution.target.kind === "document" &&
   "fence" in resolution.target
@@ -305,8 +431,8 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
             kind: "ready" as const,
             values: documents.map((doc) => ({
               openId: doc.openId,
-              address: addressSchema.safeParse(doc.address).data ?? null,
-              key: documentKeySchema.safeParse(doc.key).data ?? null,
+              address: Agent.addressSchema.safeParse(doc.address).data ?? null,
+              key: Agent.documentKeySchema.safeParse(doc.key).data ?? null,
               fence: doc.fence ?? null,
               kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
             })),
@@ -321,9 +447,9 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
  * at `/call` or `/actions`. An `expectedDocument` narrows the key to that exact opening.
  */
 function resolvePageTarget(
-  key: DocumentKey | undefined,
+  key: Agent.DocumentKey | undefined,
   sessions: readonly LiveSession[],
-  act?: DocumentActTarget,
+  act?: Agent.DocumentActTarget,
 ): TargetResolution {
   if (key === undefined) return { kind: "resolved", target: { kind: "host" } };
   const inventory = inventoryOf(
@@ -332,7 +458,8 @@ function resolvePageTarget(
           ...session,
           documents:
             session.documents?.filter(
-              (doc) => doc.key !== act.key || (!!doc.fence && sameOpenFence(doc.fence, act.fence)),
+              (doc) =>
+                doc.key !== act.key || (!!doc.fence && Agent.sameOpenFence(doc.fence, act.fence)),
             ) ?? null,
         }))
       : sessions,
@@ -354,7 +481,11 @@ function resolvePageTarget(
 const fromAppOrigin = (request: Request) =>
   isAppPageFrame(request.headers.get("sec-fetch-site"), request.headers.get("sec-fetch-dest"));
 
-function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeof nativeViews>) {
+function fromRevitView(
+  caller: Agent.Caller,
+  request: Request,
+  views: ReturnType<typeof nativeViews>,
+) {
   if (
     request.method !== "GET" ||
     (caller.kind !== "human" && caller.kind !== "anonymous") ||
@@ -378,7 +509,7 @@ function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeo
 
 // ADR 0062 rule 7: the browser's caller comes from callerOf. A native document navigation
 // presents the credential of the view the local operator registered, even on its first load.
-const fromPersonsSurface = (caller: Caller, request: Request, view: PageLoad["view"]) =>
+const fromPersonsSurface = (caller: Agent.Caller, request: Request, view: PageLoad["view"]) =>
   (caller.kind === "human" && fromAppOrigin(request)) || view?.surface === "revit-strip";
 
 /** A receipt whose target is not a document: what a Page loaded on no document acted on. */
@@ -394,7 +525,7 @@ const onNoDocument = (row: unknown) =>
   );
 
 /** The host-stamped origin of a row; never a header. */
-const originOf = (caller: Caller) =>
+const originOf = (caller: Agent.Caller) =>
   caller.kind === "page" ? "page" : caller.kind === "human" ? "person" : "agent";
 
 /** Authored content, never machine state: resolved from the current request's Page directory. */
@@ -474,7 +605,11 @@ export class PageState {
   async rows(): Promise<PageEventRow[]> {
     return readKvLog(this.storage, PAGE_EVENTS_NS, this.scope, pageEventRowSchema);
   }
-  append(event: unknown, origin: string, document: DocumentKey | null): Promise<PageEventRow> {
+  append(
+    event: unknown,
+    origin: string,
+    document: Agent.DocumentKey | null,
+  ): Promise<PageEventRow> {
     const job = this.queue.then(async () => {
       // After the last row that reads, not a count: a line left out must not hand its number out twice.
       const projectionSeq = this.projection()?.seq ?? 0;
@@ -646,7 +781,7 @@ export function createPagesHandler(
       const state = (config ?? resolveDesktopHostConfig()).stateTree();
       return stateScope(state, state.pages);
     })();
-  const sessionsFor = async (caller: Caller) => {
+  const sessionsFor = async (caller: Agent.Caller) => {
     const session = caller.kind === "page" ? caller.load?.view?.session : undefined;
     const sessions = await live.sessions();
     return session ? sessions.filter((entry) => entry.session === session) : sessions;
@@ -775,8 +910,8 @@ export function createPagesHandler(
     dir: string,
     page: string,
     segments: string[],
-    target: DocumentKey | null,
-    caller: Caller,
+    target: Agent.DocumentKey | null,
+    caller: Agent.Caller,
     request: Request,
     view: PageLoad["view"],
     kept?: { prefix: string; members: readonly PackageMember[] },
@@ -935,8 +1070,8 @@ export function createPagesHandler(
 
   /** Search and its observer address the same catalog entry as Pea and the app. */
   async function catalogScope(
-    documentKey: DocumentKey | null,
-    caller: Caller,
+    documentKey: Agent.DocumentKey | null,
+    caller: Agent.Caller,
   ): Promise<PageCatalogScope> {
     if (caller.kind === "page" && caller.load?.view)
       return {
@@ -953,9 +1088,9 @@ export function createPagesHandler(
   }
 
   function followCatalog(
-    document: DocumentKey | null,
+    document: Agent.DocumentKey | null,
     scope: PageCatalogScope,
-    caller: Caller,
+    caller: Agent.Caller,
     notify: () => void,
   ) {
     let unsubscribe = live.subscribeCatalog?.(scope, notify);
@@ -990,7 +1125,7 @@ export function createPagesHandler(
     slug: string,
     page: string,
     url: URL,
-    caller: Caller,
+    caller: Agent.Caller,
     signal: AbortSignal,
     identity: RequestIdentityValue,
   ) {
@@ -1072,10 +1207,10 @@ export function createPagesHandler(
    * Anyone else (a person, Pea, a paired MCP device) names it per call, in `?target=`.
    */
   function documentOf(
-    caller: Caller,
+    caller: Agent.Caller,
     named: string | null,
     at: string,
-  ): { key: DocumentKey | undefined } | Response {
+  ): { key: Agent.DocumentKey | undefined } | Response {
     if (caller.kind === "page") {
       if (!caller.load)
         return refused({
@@ -1093,7 +1228,7 @@ export function createPagesHandler(
       return { key: loaded };
     }
     if (named === null) return { key: undefined };
-    const parsed = documentKeySchema.safeParse(named);
+    const parsed = Agent.documentKeySchema.safeParse(named);
     return parsed.success ? { key: parsed.data } : problem(400, "target is a document key");
   }
 
@@ -1108,7 +1243,7 @@ export function createPagesHandler(
     slug: string,
     page: string,
     request: Request,
-    caller: Caller,
+    caller: Agent.Caller,
     identity: RequestIdentityValue,
   ) {
     const at = `/pages/${slug}/${verb}`;
@@ -1132,7 +1267,7 @@ export function createPagesHandler(
       return undefined;
     });
     try {
-      const bindDoc = (expected: DocumentActTarget | undefined) => {
+      const bindDoc = (expected: Agent.DocumentActTarget | undefined) => {
         const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
         if (chosen instanceof Response) return chosen;
         if (expected && chosen.key !== expected.key)
@@ -1149,7 +1284,7 @@ export function createPagesHandler(
           return problem(400, "a page call is { key, request?, expectedDocument? }");
         const bare = bareOp(body.data.key);
         const decl = operationDeclaration(bare);
-        const axes = commandCatalogAxes[bare as keyof typeof commandCatalogAxes];
+        const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
         if (
           !decl ||
           !axes ||
@@ -1195,7 +1330,7 @@ export function createPagesHandler(
           const fence = response.headers.get("x-pe-resolved-fence");
           const answered =
             answeredKey && fence
-              ? documentActTargetSchema.safeParse({
+              ? Agent.documentActTargetSchema.safeParse({
                   key: decodeURIComponent(answeredKey),
                   fence: JSON.parse(decodeURIComponent(fence)),
                 }).data
@@ -1213,7 +1348,7 @@ export function createPagesHandler(
       if (key instanceof Response) return key;
       // One act resolver: every Page act is a Do key, run by `capabilities.act` as this Page.
       const doKey = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
-      const kind = doCapabilityKindOf(doKey);
+      const kind = Agent.doCapabilityKindOf(doKey);
       if (!kind) return problem(400, "Expected a canonical Do key");
       const opKey = kind === "op" ? doKey.slice(3) : undefined;
       if (opKey && isPageDeniedOperation(opKey))
@@ -1226,7 +1361,7 @@ export function createPagesHandler(
       const isRead = intent !== undefined && !intent.mutates && intent.door !== "cancel";
       const opens = kind === "tool" || kind === "page";
       const sendAct = (target: unknown, readOnly = false) => {
-        const sent = capabilityActRequestSchema.safeParse({
+        const sent = Agent.capabilityActRequestSchema.safeParse({
           key: doKey,
           input,
           surface,
@@ -1329,15 +1464,15 @@ export function createPagesHandler(
    * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
    * itself. The redirect carries the authored query and the explicitly named document.
    */
-  function pagePlace(slug: string, url: URL, target: DocumentKey | null) {
+  function pagePlace(slug: string, url: URL, target: Agent.DocumentKey | null) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
-    const address = routeAddress("page");
+    const address = Agent.routeAddress("page");
     return new Response(null, {
       status: 302,
       headers: {
         location: address.link(
-          { page: oneName(slug), query: pageQuery },
+          { page: Agent.oneName(slug), query: pageQuery },
           { ...address.read(query).carry, ...(target ? { target } : {}) },
         ),
       },
@@ -1412,7 +1547,7 @@ export function createPagesHandler(
           "cache-control": "no-cache",
         },
       });
-    if (!pageKeyOf(slug))
+    if (!Agent.pageKeyOf(slug))
       return problem(
         400,
         "a page slug is its folder name (letters, digits, '.', '_', single '-'); a pod's page is <id>--<page>",
@@ -1434,7 +1569,7 @@ export function createPagesHandler(
       if (url.searchParams.get("opening") === "1") {
         const response = await live.forward(placesPath, {}, undefined, effectiveIdentity);
         if (!response.ok) return problem(503, "The host can't prepare an open right now.");
-        const { hostStart, ticket } = placesReadingSchema.parse(await response.json());
+        const { hostStart, ticket } = Agent.placesReadingSchema.parse(await response.json());
         return Response.json({ hostStart, ticket }, { headers: { "cache-control": "no-store" } });
       }
       let agent = {};
@@ -1525,7 +1660,8 @@ export function createPagesHandler(
     if (request.method !== "GET" && !(request.method === "HEAD" && html))
       return problem(405, `${request.method} has no meaning on a page file`);
     // A browser visit lands on the Page's Place. Only a registered Revit strip loads it directly.
-    const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
+    const fileTarget =
+      Agent.documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
       return pagePlace(slug, url, fileTarget);
     return file(
@@ -1737,7 +1873,7 @@ export const pagesRoute = (
               caller.kind === "page"
                 ? caller.load?.document
                 : view || caller.kind === "human"
-                  ? documentKeySchema.safeParse(url.searchParams.get("target")).data
+                  ? Agent.documentKeySchema.safeParse(url.searchParams.get("target")).data
                   : undefined;
             const scope = {
               ...headerScope,

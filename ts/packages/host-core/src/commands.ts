@@ -1,14 +1,18 @@
+import { writeSealSchema } from "@pe/host-contracts/agent/write-intent";
+import { z } from "zod";
 /** Portable `defineCommand`, `defineWorkWrite`, and seal/preview helpers on `@pe/host-core`'s `Command<I, P>`. Zero Node imports. */
 import { Effect } from "effect";
-import type { z } from "zod";
-import { sameCaller, writePreviewSchema } from "@pe/host-contracts/agent";
+
 import type * as A from "@pe/host-contracts/agent";
-import type { RequestIdentity } from "./ports.ts";
-import { Refused, RevitRead } from "./services.ts";
-import type * as S from "./services.ts";
-import { sha256Hex } from "./sha256.ts";
-import { canonicalJson, sameJson } from "./journal/json.ts";
+import { sameCaller, writePreviewSchema } from "@pe/host-contracts/agent";
 import * as C from "./journal/confirmation.ts";
+import { canonicalJson, sameJson } from "./journal/json.ts";
+import type { RequestIdentity } from "./ports.ts";
+import type * as S from "./services.ts";
+import { Refused, RevitRead } from "./services.ts";
+import { sha256Hex } from "./sha256.ts";
+
+type WriteSeal = z.infer<typeof writeSealSchema>;
 
 export const { isConfirmationToken, valueHashOf } = C;
 const refuse = (problem: string, message: string, status = 409) =>
@@ -99,15 +103,15 @@ const uniq = <T>(xs: ReadonlyArray<T>): T[] =>
   [...new Set(xs.map((v) => canonicalJson(v)))].sort().map((v) => JSON.parse(v) as T);
 
 export function computeWriteSeal(a: {
-  caller: A.WriteSeal["caller"];
+  caller: WriteSeal["caller"];
   request: unknown;
   input: unknown;
   work: A.WorkHandle;
   incarnation: unknown;
-  documentMark: A.WriteSeal["documentMark"];
+  documentMark: WriteSeal["documentMark"];
   consumed: ReadonlyArray<Exclude<A.Consumed, { kind: "document-mark" }>>;
   evidence: unknown;
-}): A.WriteSeal {
+}): WriteSeal {
   const deps = uniq(
     a.consumed.map((i) =>
       i.kind !== "work"
@@ -130,17 +134,17 @@ export function computeWriteSeal(a: {
   };
 }
 
-export const sealDiff = (prev: A.WriteSeal | undefined, next: A.WriteSeal): string[] =>
+export const sealDiff = (prev: WriteSeal | undefined, next: WriteSeal): string[] =>
   [...new Set([...Object.keys(prev ?? {}), ...Object.keys(next)])].filter((k) =>
     k === "caller"
       ? !sameCaller(prev?.caller, next.caller)
-      : canonicalJson({ v: prev?.[k as keyof A.WriteSeal] }) !==
-        canonicalJson({ v: next[k as keyof A.WriteSeal] }),
+      : canonicalJson({ v: prev?.[k as keyof WriteSeal] }) !==
+        canonicalJson({ v: next[k as keyof WriteSeal] }),
   );
 
 export const sealedMarkProbe = (
   key: A.DocumentActTarget["key"],
-  seal: A.WriteSeal | undefined,
+  seal: WriteSeal | undefined,
 ): ReadonlyArray<A.Consumed> => {
   const m = seal?.documentMark;
   if (!m) return [];
@@ -154,7 +158,7 @@ export const workWriteEnvelope = (
     derivedRequest: unknown;
     evidence: unknown;
     input: Record<string, unknown>;
-    seal: A.WriteSeal;
+    seal: WriteSeal;
   },
   body?: unknown,
 ) => ({
@@ -189,15 +193,15 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
   });
 
 const sealOf = (r: A.ActionReceipt | undefined) =>
-  r?.state === "succeeded" ? (r.result as { seal?: A.WriteSeal } | null)?.seal : undefined;
+  r?.state === "succeeded" ? (r.result as { seal?: WriteSeal } | null)?.seal : undefined;
 
 export function selectPreviewReceipt(
   newestFirst: ReadonlyArray<A.ActionReceipt>,
   previewKey: string,
   act: A.DocumentActTarget,
-  caller: A.WriteSeal["caller"],
+  caller: WriteSeal["caller"],
   previewRef?: string,
-): { readonly preview: A.ActionReceipt; readonly seal: A.WriteSeal | undefined } | Refused {
+): { readonly preview: A.ActionReceipt; readonly seal: WriteSeal | undefined } | Refused {
   const previews = newestFirst.filter(
     (r) =>
       r.key === previewKey &&

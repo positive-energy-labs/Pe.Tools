@@ -17,7 +17,7 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
 } from "@pe/host-contracts/contracts";
-import { sourceHostServiceName, checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName, checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { checkoutRoot } from "./checkout-paths.ts";
 
 /** Web-only exception: borrow another checkout's reads, never its host lifecycle or writes. */
@@ -93,7 +93,7 @@ const readsOnly = (requests: ReadingRequest[]) =>
   );
 
 export function checkoutServiceName(): string {
-  const base = sourceHostServiceName(readHostCheckout() ?? checkoutRoot);
+  const base = hostServiceName("dev", readHostCheckout() ?? checkoutRoot);
   const serviceName = process.env[hostProcessIdentity.serviceNameVariable]?.trim() || base;
   if (serviceName !== base && serviceName !== `${base}-no-revit`)
     throw new Error("Dev frontend and host must belong to the same checkout.");

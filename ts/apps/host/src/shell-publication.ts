@@ -1,11 +1,6 @@
-import type {
-  DocumentKey,
-  DocumentLineageEvent,
-  OpenFence,
-  PlacesFile,
-} from "@pe/host-contracts/agent";
-import type { ReadingOutcome } from "@pe/runtime/basis";
-import type { z } from "zod";
+import type { DocumentKey, DocumentLineageEvent, OpenFence } from "@pe/host-contracts/agent";
+import type { PlacesFile } from "./places.ts";
+
 import type {
   ShellBasis,
   ShellDomain,
@@ -13,6 +8,8 @@ import type {
   ShellRuns,
   shellWorkSchema,
 } from "@pe/host-contracts/agent";
+import type { ReadingOutcome } from "@pe/runtime/basis";
+import type { z } from "zod";
 
 export type ShellRoster = Readonly<{
   documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];

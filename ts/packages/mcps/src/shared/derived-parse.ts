@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { derivedFor } from "@pe/host-contracts/node/service-identity";
-import { readDerivedIn } from "@pe/host-contracts/node/kinds";
-import type { DerivedDir } from "@pe/host-contracts/storage-types";
+import { derivedFor } from "./derived-store.ts";
+
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { LLAMA_TIER } from "./llama-parse.ts";
 
@@ -13,7 +12,7 @@ export const parsedPagesSchema = z.strictObject({
 export type ParsedPages = z.infer<typeof parsedPagesSchema>;
 
 /** The derived store of the named project home; else this machine's. */
-export const parseStore = (project: string | null): DerivedDir =>
+export const parseStore = (project: string | null): ReturnType<typeof derivedFor> =>
   derivedFor(runtimeRoot(), project);
 
 /**
@@ -23,8 +22,12 @@ export const parseStore = (project: string | null): DerivedDir =>
 export const llamaParser = (pages: string) => `llamaparse/${LLAMA_TIER}/markdown/1/${pages}`;
 
 /** A derived JSON file; one that does not decode is discarded with a notice and reads as absent (ADR 0039). */
-export function readDerivedJson<T>(store: DerivedDir, key: string, schema: z.ZodType<T>): T | null {
-  const found = readDerivedIn(store, key);
+export function readDerivedJson<T>(
+  store: ReturnType<typeof derivedFor>,
+  key: string,
+  schema: z.ZodType<T>,
+): T | null {
+  const found = store.read(key);
   if (!found) return null;
   try {
     return schema.parse(JSON.parse(Buffer.from(found.bytes).toString("utf8")));

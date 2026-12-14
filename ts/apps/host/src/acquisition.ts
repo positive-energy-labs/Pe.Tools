@@ -1,17 +1,22 @@
-import { createHash } from "node:crypto";
-import { productPath, windowsPath } from "@pe/host-contracts/node/windows-path";
-import { z } from "zod";
 import {
   cloudVersionSchema,
   documentActTargetSchema,
+  instancesLaunchSchema,
   sameOpenFence,
-  type DocumentActTarget,
-  isCloudSource,
   type ActionReceipt,
-  type InstancesLaunch,
+  type DocumentActTarget,
 } from "@pe/host-contracts/agent";
-import { sdkDocumentActSchema } from "./sdk-document-identity.ts";
+import { productPath, windowsPath } from "@pe/host-contracts/node/windows-path";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
 import type { SessionDocument } from "@pe/host-contracts/pe-revit-contract";
+import { sdkDocumentActSchema } from "./sdk-document-identity.ts";
+
+export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
+
+/** A Revit cloud identity. Every other source is a local path or a `recent:` title. */
+export const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 
 /** Intent is frozen before allocation; the journal fold is the sole acquisition authority (ADR 0017 D6). */
 

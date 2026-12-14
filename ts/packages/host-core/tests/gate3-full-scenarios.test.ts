@@ -1,3 +1,11 @@
+import {
+  bindWork,
+  documentKeySchema,
+  type Claim,
+  type DocumentKey,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
+import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
  *
@@ -17,14 +25,7 @@
  *   7. Live Stop cancellation (`P-029` cancel-before-run + `P-042` run-level Stop + Work refusal)
  *   8. `HeavyReadCache` single-flight + stale `latest` + `CheckpointHistory` `?at=` & compare-now
  */
-import {
-  bindWork,
-  documentKeySchema,
-  type Claim,
-  type DocumentKey,
-  type HumanVia,
-  type WorkKey,
-} from "@pe/host-contracts/agent";
+
 import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import {

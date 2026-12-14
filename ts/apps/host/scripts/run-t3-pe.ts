@@ -3,15 +3,16 @@
  * T3 reads its desktop bootstrap secret from stdin. The checkout launcher owns the
  * child processes and the plugin owns the Pe service receipt.
  */
+import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { once } from "node:events";
 import { join, resolve } from "node:path";
-import { createJiti } from "jiti";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import type * as ServiceCredentials from "@pe/host-contracts/node/service-credentials";
 import { preparePinnedT3Runtime } from "./stage-t3-runtime.mjs";
 
 const { values } = parseArgs({
@@ -108,10 +109,12 @@ const jiti = createJiti(import.meta.url);
 const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/desktop-config.ts")>(
   "../src/desktop-config.ts",
 );
-const { chooseServicePort, discoverService, serviceFilePath, sweepDeadServiceFiles } =
-  await jiti.import<typeof import("@pe/host-contracts/node/service-credentials")>(
-    "@pe/host-contracts/node/service-credentials",
-  );
+const { serviceCredentials, serviceFilePath } = await jiti.import<typeof ServiceCredentials>(
+  "@pe/host-contracts/node/service-credentials",
+);
+const { chooseServicePort } = await jiti.import<typeof import("@pe/revit-client/pe-service-host")>(
+  "@pe/revit-client/pe-service-host",
+);
 const { hostProcessIdentity } = await jiti.import<typeof import("@pe/host-contracts/contracts")>(
   "@pe/host-contracts/contracts",
 );
@@ -222,7 +225,7 @@ async function requestFromOwner(
     throw Error(`The checkout service refused ${action} (HTTP ${response.status}).`);
 }
 if (values.open) {
-  const live = await discoverService(config.rootPath, config.serviceName);
+  const live = await serviceCredentials.discoverService(config.rootPath, config.serviceName);
   if (live) {
     await requestFromOwner(live, "/admin/window");
     process.exit(0);
@@ -233,7 +236,7 @@ if (values.open) {
 // actual serving process. The plugin alone publishes a new owner after it has bound.
 async function prepareTakeover() {
   const { rootPath, serviceName } = config;
-  const incumbent = await discoverService(rootPath, serviceName);
+  const incumbent = await serviceCredentials.discoverService(rootPath, serviceName);
   if (!incumbent) return;
   const path = serviceFilePath(rootPath, serviceName).replace(/\.json$/, ".lock");
   const token = randomUUID();
@@ -256,7 +259,7 @@ async function prepareTakeover() {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline)
           throw error;
         // A supervisor can die at any point in the wait. The SDK reconciles its lease.
-        await sweepDeadServiceFiles(rootPath, { prefix: serviceName });
+        await serviceCredentials.sweepDeadServiceFiles(rootPath, { prefix: serviceName });
         if (!waiting) console.log("Waiting for checkout supervisor lease");
         waiting = true;
         await delay(100);
@@ -270,7 +273,7 @@ async function prepareTakeover() {
   }
   process.once("exit", release);
   try {
-    const current = await discoverService(rootPath, serviceName);
+    const current = await serviceCredentials.discoverService(rootPath, serviceName);
     if (current) {
       if (current.instanceId !== incumbent.instanceId)
         throw Error("The checkout service changed during takeover.");
@@ -345,7 +348,8 @@ child.on("message", (claim) => {
     return;
   releaseTakeover?.();
   if (values.open) {
-    void discoverService(config.rootPath, config.serviceName)
+    void serviceCredentials
+      .discoverService(config.rootPath, config.serviceName)
       .then((owner) => {
         if (!owner || owner.instanceId !== claim.claimed)
           throw Error("The new host no longer owns its claim.");

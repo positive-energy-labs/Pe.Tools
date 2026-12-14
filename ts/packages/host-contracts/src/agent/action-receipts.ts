@@ -1,46 +1,26 @@
-import { basisSchema, callerSchema } from "./caller.ts";
 import { z } from "zod";
-import { workKeySchema } from "./route-state.ts";
-import { footprintSchema } from "./run-registry.ts";
-import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
-import { consumedSchema, claimSchema, commandRefusalSchema, workPathSchema } from "./command.ts";
+import { basisSchema, callerSchema } from "./caller.ts";
+import { claimSchema, commandRefusalSchema, consumedSchema, workPathSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
-import { documentKeySchema } from "./document-key.ts";
-import { guardedActSchema, holdOriginSchema } from "./guards.ts";
-export { nativeProcessSchema, type NativeProcess } from "./native-process.ts";
 import {
-  retainedOriginalTargetSchema,
-  retainedWorkKeySchema,
   retainedBasisSchema,
   retainedConsumedSchema,
-  retainedRefusalSchema,
   retainedFootprintSchema,
-  type RetainedOriginalTarget,
+  retainedOriginalTargetSchema,
+  retainedRefusalSchema,
+  retainedWorkKeySchema,
 } from "./receipt-evidence.ts";
+import { workKeySchema } from "./route-state.ts";
+import { footprintSchema } from "./run-registry.ts";
+import { executionTargetSchema } from "./target.ts";
+export { nativeProcessSchema, type NativeProcess } from "./native-process.ts";
 
-/** A narrow projection of script result evidence, including retained string-only results. */
-export const scriptHoldResultSchema = z.object({
-  held: z.string(),
-  heldDetails: z
-    .strictObject({
-      origin: holdOriginSchema.nullable(),
-      documents: z
-        .array(
-          z.strictObject({
-            act: guardedActSchema,
-            documentKey: documentKeySchema.nullable(),
-          }),
-        )
-        .min(1),
-    })
-    .nullish(),
-});
 export {
   retainedOriginalTargetSchema,
-  type RetainedOriginalTarget,
   retainedWorkKeySchema,
   type RetainedWorkKey,
 } from "./receipt-evidence.ts";
+export { sameReceiptWork } from "./receipt-work.ts";
 
 /** Observation only: an original whose public execution identity cannot be established. */
 export const unavailableOriginalTargetSchema = z.strictObject({
@@ -51,16 +31,8 @@ export const receiptTargetSchema = z.union([
   executionTargetSchema,
   unavailableOriginalTargetSchema,
 ]);
-export type ReceiptTarget = ExecutionTarget | z.infer<typeof unavailableOriginalTargetSchema>;
-export { sameReceiptWork } from "./receipt-work.ts";
-export function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
-  // A restored row is the target it was admitted with: its exact key and fence are the act a
-  // recovered step carries (owner ruling 5). Only a retained session incarnation is unavailable.
-  const fresh = executionTargetSchema.safeParse(original);
-  return fresh.success ? fresh.data : { kind: "unavailable-original", original };
-}
 /** One public outcome vocabulary across host receipts, Pea and the shell Timeline. */
-export const invocationOutcomeSchema = z.strictObject({
+const invocationOutcomeSchema = z.strictObject({
   id: z.string(),
   state: z.enum([
     "running",
@@ -140,7 +112,7 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
   ]);
 }
 /** A bridge reply or a decoded C# op receipt carries model-change evidence; dispatch transport stays immutable. */
-export const actionStepSchema = z.union([
+const actionStepSchema = z.union([
   stepStates({
     transport: z.literal("bridge"),
     touched: z.lazy(() => touchedSchema).optional(),
@@ -155,9 +127,8 @@ export const actionStepSchema = z.union([
   }),
   stepStates({ transport: z.literal("sdk").optional() }),
 ]);
-export type ActionStep = z.infer<typeof actionStepSchema>;
 /** Host-filed receipt checkpoint. TODO: docs/features/routes/LEDGER.md#s7-b8dae54505 resolve these references in the owed ?at= viewer. */
-export const timelineSnapshotSchema = z.strictObject({
+const timelineSnapshotSchema = z.strictObject({
   id: z.string(),
   address: workKeySchema,
   workRevision: z.number().int().nonnegative(),
@@ -175,7 +146,7 @@ const retirement = z.strictObject({
   route: z.string().min(1),
   paths: z.array(workPathSchema),
 });
-export const actionRetirementsSchema = z.array(retirement);
+const actionRetirementsSchema = z.array(retirement);
 // "unrecorded" is live too: a first declaration failure commits it with its failure step (PU-51a).
 const retirementState = z.union([
   actionRetirementsSchema,
@@ -235,7 +206,7 @@ const actionAttempt = z.object({
   recovery: z.array(z.strictObject({ stepId: z.string(), at: z.string(), evidence: z.unknown() })),
   startedAt: z.string(),
 });
-function receiptStates<T extends z.ZodRawShape>(actionAttempt: z.ZodObject<T>) {
+export function receiptStates<T extends z.ZodRawShape>(actionAttempt: z.ZodObject<T>) {
   return z.discriminatedUnion("state", [
     actionAttempt.extend({ state: z.literal("running") }).strict(),
     actionAttempt
@@ -267,7 +238,7 @@ function receiptStates<T extends z.ZodRawShape>(actionAttempt: z.ZodObject<T>) {
       .strict(),
   ]);
 }
-const retainedAttempt = actionAttempt.extend({
+export const retainedAttempt = actionAttempt.extend({
   // A missing record preserves the evidence and carries no retirement authority.
   retirements: z
     .union([
@@ -283,16 +254,6 @@ const retainedAttempt = actionAttempt.extend({
   basis: retainedBasisSchema.nullable(),
   target: retainedOriginalTargetSchema,
 });
-const persistedDefinition = receiptStates(
-  retainedAttempt.extend({
-    retirements: retainedAttempt.shape.retirements.removeDefault(),
-    effects: retainedFootprintSchema,
-    consumes: z.array(retainedConsumedSchema),
-  }),
-);
-export type PersistedActionReceipt = z.infer<typeof persistedDefinition>;
-/** Storage owns this decoder. Live identity schema changes cannot discard retained evidence. */
-export const persistedActionReceiptSchema = persistedDefinition;
 const actionReceiptDefinition = receiptStates(
   retainedAttempt.extend({ target: receiptTargetSchema }),
 );
@@ -300,12 +261,6 @@ export type ActionReceipt = z.infer<typeof actionReceiptDefinition>;
 export const actionReceiptSchema: z.ZodType<ActionReceipt> = actionReceiptDefinition.overwrite(
   (row) => ({ ...row, outcome: invocationOutcome(row) }),
 );
-export function projectActionReceipt(row: PersistedActionReceipt): ActionReceipt {
-  return actionReceiptSchema.parse({
-    ...row,
-    target: projectReceiptTarget(row.target),
-  });
-}
 
 const statusAttempt = retainedAttempt
   .extend({ target: receiptTargetSchema })
@@ -342,7 +297,7 @@ export const nativeReceiptSchema = z.object({
 export type NativeReceipt = z.infer<typeof nativeReceiptSchema>;
 
 /** A view is named with its document: an op can touch more than one. */
-export const viewRefSchema = z.strictObject({
+const viewRefSchema = z.strictObject({
   documentKey: z.string(),
   uniqueId: z.string(),
   id: z.number().int(),

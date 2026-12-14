@@ -1,8 +1,8 @@
-import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
+import { workHandleForRoute, workHandleSchema, type Command, type WorkHandle } from "./command.ts";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
-import { workHandleSchema, workHandleForRoute, type Command, type WorkHandle } from "./command.ts";
 
 /** Operation options are authored cells; suggestions never authorize a write. */
 export const writeIntentSchema = z.record(
@@ -29,10 +29,9 @@ export const writeSealSchema = z.object({
   incarnation: z.unknown(),
   dependencies: z.string(),
 });
-export type WriteSeal = z.infer<typeof writeSealSchema>;
 
 /** The write boundary owns this envelope for plan and apply alike. */
-export const writeResponseSchema = z.object({
+const writeResponseSchema = z.object({
   previewOnly: z.boolean(),
   derivedRequest: z.unknown(),
   seal: writeSealSchema,
@@ -47,7 +46,7 @@ export const writePreviewSchema = writeResponseSchema
   })
   .loose();
 
-export const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$loose>>(
+const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$loose>>(
   result: R = z.looseObject({}) as unknown as R,
 ) =>
   z.union([
@@ -59,12 +58,12 @@ export const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z
  * Work → authored input, for every Work command: the derivation the host runs before a leaf and the
  * `authoredInput` schema the web stages into Work. It carries no preview and no seal.
  */
-export interface WorkIntentBinding {
+type WorkIntentBinding = {
   /** The Work owner, or `ANY_ROUTE` for a door every route shares (the sheet pair): the handle names the route. */
   route: string;
   key: string;
   derive(work: unknown): unknown;
-}
+};
 /** A write door bound to no one owner: its input takes any route's Work handle (ADR 0035 rule 3, the sheet pair). */
 export const ANY_ROUTE = "*";
 

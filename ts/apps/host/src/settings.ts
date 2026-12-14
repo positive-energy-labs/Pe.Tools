@@ -1,30 +1,61 @@
-import { settingsSchemaPath } from "./settings-schema.ts";
-import { lstat, stat } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
-import { isUtf8 } from "node:buffer";
-import { basename, dirname, join, win32 } from "node:path";
-import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { Context, Effect, FileSystem, Option, Semaphore } from "effect";
+import { storedFiles } from "@pe/host-contracts/node/kinds";
+import type { StoredFile } from "@pe/host-contracts/node/kinds";
+import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import type {
-  MemberIssue,
   PodList,
   PodMember,
-  PodMemberComposeRequest,
   PodMemberComposeResponse,
   PodMemberSaveRequest,
   PodMemberWriteRequest,
   PodMemberWritten,
-  PodReceipt,
   PodRuns,
+} from "@pe/host-contracts/operation-types";
+import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
+import { Context, Effect, FileSystem, Option, Semaphore } from "effect";
+import { isUtf8 } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, stat } from "node:fs/promises";
+import { basename, dirname, join, win32 } from "node:path";
+import { stateScope } from "./desktop-config.ts";
+import type {
+  MemberIssue,
+  PodMemberComposeRequest,
+  PodReceipt,
   PodRunSource,
   PodRunsRequest,
-} from "@pe/host-contracts/operation-types";
+} from "./local-ops.ts";
+
+import { settingsSchemaPath } from "./settings-schema.ts";
+
+import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
 import type {
   PodMemberCompose,
   SettingsSchema,
   SettingsValidate,
 } from "@pe/host-contracts/generated";
-import type { PodDraftSource, PodMemberSource, SettingTier } from "@pe/host-contracts/agent";
+import {
+  AuthorityDb,
+  ContentStore,
+  HomesService,
+  RequestIdentity,
+  RunRegistry,
+  type ContentAddress,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import { LocalOpError } from "@pe/host-internal/local-error";
+import { invocationContext } from "@pe/runtime/context";
+import { contentHomes, ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
+import { resolveDesktopHostConfig } from "./desktop-config.ts";
+import { fileWorkRefusal } from "./file-homes.ts";
+import {
+  addressOf,
+  applyHome,
+  runHomes,
+  type HomeOutcome,
+  type HomesServices,
+} from "./home-apply.ts";
+import { homeFileKind } from "./home-file-kind.ts";
+import { shippedPodsSettled } from "./installed-pods.ts";
 import {
   activePackages,
   isPackageMember,
@@ -39,38 +70,15 @@ import {
   requirePackageEnabled,
   resolvePackageIdentity,
 } from "./pod-index.ts";
-import { shippedPodsSettled } from "./installed-pods.ts";
-import { LocalOpError } from "@pe/host-internal/local-error";
-import { contentRootsReady, contentHomes, ContentHomeUnavailable } from "./content-roots.ts";
-import { resolveDesktopHostConfig } from "./desktop-config.ts";
-import {
-  AuthorityDb,
-  ContentStore,
-  HomesService,
-  RequestIdentity,
-  RunRegistry,
-  type ContentAddress,
-  type RequestIdentityValue,
-} from "@pe/host-core";
-import {
-  addressOf,
-  applyHome,
-  runHomes,
-  type HomeOutcome,
-  type HomesServices,
-} from "./home-apply.ts";
-import { homeFileKind } from "./home-file-kind.ts";
-import { fileWorkRefusal } from "./file-homes.ts";
-import { invocationContext } from "@pe/runtime/context";
-import { writeRunOutput, type StoredFile } from "@pe/host-contracts/node/kinds";
+
 import type { StateRoot } from "@pe/host-contracts/storage-types";
-import { stateDirectory, stateScope, stateTree } from "@pe/host-contracts/node/service-identity";
-import { runFileKind } from "./run-files.ts";
+
 import {
   localOpFileError,
   makeDirectory,
   readDirectoryEntriesOrEmpty,
 } from "@pe/host-internal/local-files";
+import { runFileKind } from "./run-files.ts";
 
 /**
  * Pod members are host-native file I/O under `Pods/<folder>/` in the home that holds the pod; a pod
@@ -412,7 +420,7 @@ export const writeRun = (
         // Run output is kept machine evidence, so replacement preserves the prior bytes.
         yield* Effect.try({
           try: () =>
-            writeRunOutput(
+            storedFiles.writeRunOutput(
               runFileKind.in(runsDirectory(pod, ctx), runId, name.split(/[\\\\/]/)),
               content,
             ),

@@ -5,18 +5,20 @@ import { Effect } from "effect";
  * native request from both, so the seal refuses an apply whose base moved; only apply reaches the
  * write leaf. No retire: catalog Work is the authored source.
  */
-import type { z } from "zod";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   CatalogWorkRefused,
   catalogWorkCommands,
   catalogWorks,
   isRecord,
+  native,
   workAdmissionSchema,
   type CatalogWork,
   type Command,
+  type WorkPath,
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
+import type { RouteStateSpec } from "@pe/host-contracts/agent/route-state";
+import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { Command as CoreCommand, RevitFleet } from "@pe/host-core";
 import {
   productRefusal,
@@ -25,8 +27,35 @@ import {
   stepResult,
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
+import type { z } from "zod";
 import type { DocumentMarks } from "./document-marks.ts";
 import { projectReader } from "./fleet-helpers.ts";
+
+/** The non-UI owner registrations the runtime binds; the Page-less Work a route may later attach to. */
+/** The staged-cell paths each owner's Work lets a person or Pea write: one StateCell per path. */
+const editable: Record<Owner, readonly WorkPath[]> = {
+  "data-tables": [["name"], ["columns", "*"], ["rows", "*", "*"]],
+  "parameter-links": [
+    ["definitions", "*"],
+    ["assignments", "*"],
+  ],
+};
+export const catalogWorkSpecs = Object.fromEntries(
+  Object.values(catalogWorks).map((work) => [
+    work.owner,
+    {
+      route: work.owner,
+      title: native(work.op).displayName,
+      description: native(work.op).description,
+      schema: work.schema,
+      editable: editable[work.owner as Owner],
+    },
+  ]),
+) as {
+  [O in Owner]: RouteStateSpec<(typeof catalogWorks)[O]["schema"]> & {
+    editable: readonly WorkPath[];
+  };
+};
 
 type Owner = keyof typeof catalogWorks;
 

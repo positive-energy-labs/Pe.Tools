@@ -22,7 +22,7 @@ export type SubjectRefCode = `${string}:${string}` & { readonly [subjectRefCode]
 declare const uniqueId: unique symbol;
 /** A Revit UniqueId; an integer-only ElementId is refused, it is session-local and never identity. */
 export type UniqueId = string & { readonly [uniqueId]: true };
-export const SUBJECT_KEY_KINDS = [
+const SUBJECT_KEY_KINDS = [
   "UniqueId",
   "system-name",
   "name",
@@ -52,7 +52,7 @@ const common = {
   sub: subSchema.optional(),
 };
 /** `key` is typed per kind: a name key is the tuple itself (a family type is `[family, type]`). */
-export const subjectRefSchema = z.discriminatedUnion("keyKind", [
+const subjectRefSchema = z.discriminatedUnion("keyKind", [
   z.strictObject({ ...common, keyKind: z.literal("UniqueId"), key: uniqueIdSchema }),
   z.strictObject({ ...common, keyKind: z.literal("system-name"), key: text }),
   z.strictObject({
@@ -64,7 +64,7 @@ export const subjectRefSchema = z.discriminatedUnion("keyKind", [
   z.strictObject({ ...common, keyKind: z.literal("region"), key: text }),
   z.strictObject({ ...common, keyKind: z.literal("group"), key: text }),
 ]);
-export type SubjectRef = z.output<typeof subjectRefSchema>;
+type SubjectRef = z.output<typeof subjectRefSchema>;
 /** One family/type spelling for subjects and domain readouts. */
 export function familyTypeName(node: { family?: string | null; type?: string | null }): string {
   const family = node.family?.includes("_") && node.type?.trim() ? null : node.family;
@@ -93,7 +93,7 @@ export function subjectName(
   return ref.sub ? `${name} · ${"port" in ref.sub ? `port ${ref.sub.port}` : ref.sub.field}` : name;
 }
 
-export type SubjectRefRefusal = {
+type SubjectRefRefusal = {
   readonly ok: false;
   readonly code:
     | "malformed"
@@ -106,7 +106,7 @@ export type SubjectRefRefusal = {
     | "document-mark";
   readonly reason: string;
 };
-export type SubjectRefResult<T> = { readonly ok: true; readonly value: T } | SubjectRefRefusal;
+type SubjectRefResult<T> = { readonly ok: true; readonly value: T } | SubjectRefRefusal;
 const refuse = (code: SubjectRefRefusal["code"], reason: string): SubjectRefRefusal => ({
   ok: false,
   code,
@@ -167,7 +167,7 @@ const admit = (raw: unknown): SubjectRefResult<SubjectRef> => {
 };
 
 /** The one branded string for a SubjectRef; refuses anything outside the ruled shape. */
-export const encode = (ref: SubjectRef): SubjectRefResult<SubjectRefCode> => {
+const encode = (ref: SubjectRef): SubjectRefResult<SubjectRefCode> => {
   const admitted = admit(ref);
   return admitted.ok ? ok(codeOf(admitted.value)) : admitted;
 };

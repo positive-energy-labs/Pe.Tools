@@ -1,18 +1,19 @@
-import { sheetCommands } from "./slots/sheet-command.ts";
-import { workIntent, workWriteCommands } from "./write-intent.ts";
-import { instancesActions, instancesReading, instancesSessionSelection } from "./instances.ts";
-import { scheduleReads } from "./schedule-actions.ts";
-import { familyActions, familyReads } from "./family-actions.ts";
-import { derivePodsApplyInput, podsActions, scheduleApplyInputSchema } from "./pods-actions.ts";
 import { z } from "zod";
-import { executionTargetSchema, type DocumentExecutionTarget } from "./target.ts";
-import { workKeySchema } from "./route-state.ts";
+import { familyActions, familyReads } from "./family-actions.ts";
+import { instancesActions, instancesReading, instancesSessionSelection } from "./instances.ts";
+import { derivePodsApplyInput, podsActions, scheduleApplyInputSchema } from "./pods-actions.ts";
+import { scheduleReads } from "./schedule-actions.ts";
+import { sheetCommands } from "./slots/sheet-command.ts";
+import { executionTargetSchema } from "./target.ts";
+import { workIntent, workWriteCommands } from "./write-intent.ts";
+
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
-import { builtinLocalCatalog, type HostLocalCatalogEntry } from "../operation-types.ts";
 import { isReadEffect } from "../contracts/index.ts";
+import { builtinLocalCatalog, type HostLocalCatalogEntry } from "../operation-types.ts";
+import { workKeySchema } from "./route-state.ts";
 
 import type { Command } from "./command.ts";
-export type { ActionNeed } from "./command.ts";
+
 export const actionAdmissionSchema = z.strictObject({
   id: z.string().min(1),
   key: z.string().min(1),
@@ -27,10 +28,10 @@ export type ActionAdmission = z.infer<typeof actionAdmissionSchema>;
  */
 export const ADMISSION_RESEND_HEADER = "x-pe-admission-resend";
 
-import { workCommand, type Tool } from "./command.ts";
-import { podsRouteState, settingsFileActions, settingsRouteState } from "./settings.ts";
-import { familiesRouteState } from "./families.ts";
 import { catalogWorkCommands } from "./catalog-work.ts";
+import { workCommand, type Tool } from "./command.ts";
+import { familiesRouteState } from "./families.ts";
+import { podsRouteState, settingsFileActions, settingsRouteState } from "./settings.ts";
 import { findingsCommands, findingsWork } from "./slots/findings.ts";
 export const builtinTools = {
   pods: {
@@ -116,7 +117,7 @@ export const builtinTools = {
     },
   },
 } satisfies Record<string, Tool>;
-export const builtinCommandHead = {
+const builtinCommandHead = {
   "work.start": {
     catalogEffect: "SessionWrite",
     says: "Start this Work",
@@ -136,24 +137,6 @@ export const builtinCommands = {
   ...builtinTools.findings.commands,
   ...builtinTools.instances.commands,
 };
-/** The document a caller holds: its address or act, and the session of its one roster row when known. */
-export type CommandDocument = {
-  readonly session?: string;
-  readonly target: DocumentExecutionTarget;
-};
-export function targetForCommand(
-  actions: Readonly<Record<string, Command>>,
-  key: string,
-  input: Record<string, unknown>,
-  document?: CommandDocument,
-): import("./target.ts").ExecutionTarget {
-  const command = Object.hasOwn(actions, key) ? actions[key] : undefined;
-  if (command?.target) return command.target(input);
-  if (command?.needs === "nothing") return { kind: "host" };
-  if (document && command?.needs !== "session") return document.target;
-  if (document?.session) return { kind: "session", session: document.session };
-  throw Error(`Command '${key}' requires an exact target`);
-}
 
 export const actionControls = {
   "action.read": {

@@ -1,3 +1,11 @@
+import {
+  bindWork,
+  documentKeySchema,
+  type ActionReceipt,
+  type Caller,
+  type DocumentActTarget,
+} from "@pe/host-contracts/agent";
+import type { CloudVersion } from "../src/cloud-version.ts";
 /**
  * Wave 2 Phase 2b zero-mock desktop migration witnesses:
  * 1. `readFleet` D-011 document-target forwarding and stale-fence refusal.
@@ -9,21 +17,14 @@
  * 5. Pod member (`pod.member.write` create-only + `pod.member.save` CAS) through `HomesService.apply`:
  *    stale-CAS 409 refusal and `HomesService.undo(seq)` restoration.
  */
+import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeFileSystem } from "@effect/platform-node";
-import {
-  bindWork,
-  documentKeySchema,
-  type ActionReceipt,
-  type Caller,
-  type CloudVersion,
-  type DocumentActTarget,
-} from "@pe/host-contracts/agent";
+
 import { FINDING_KINDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { DOCUMENT_IDENTITY_AUTHORITY, productPathNames } from "@pe/host-contracts/contracts";
@@ -71,8 +72,8 @@ import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { makeRevitLaunchStep } from "../src/local/contributions.ts";
 import { MachineOwner, type AttachmentRead, type MachineSources } from "../src/machine.ts";
-import { saveMember, writeMember } from "../src/settings.ts";
 import { settingsFileExecutors } from "../src/settings-file-work.ts";
+import { saveMember, writeMember } from "../src/settings.ts";
 import { findingsExecutors, FindingsRuntime } from "../src/slots/findings.ts";
 import { sheetExecutors } from "../src/slots/sheet.ts";
 import { settingsGatewayLocal } from "../src/tiered-settings.ts";

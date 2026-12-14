@@ -4,7 +4,7 @@ import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { machineSchema, machineSessionSchema, type Machine } from "./machine.ts";
 
-export const discoveryHoldingsSchema = z.lazy(() =>
+const discoveryHoldingsSchema = z.lazy(() =>
   sdkSchema("DocumentHoldings")
     // The SDK lists holdings by openId. Discovery joins each row to the roster and names its key.
     .omit({ openId: true })
@@ -53,8 +53,8 @@ export const discoveryMachineSchema = z.lazy(() =>
     })
     .readonly(),
 );
-export type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
-export type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
+type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
+type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
 
 /** Discovery names holdings without copying their potentially model-sized element arrays. */
 export function discoveryMachine(machine: Machine | DiscoveryMachine): DiscoveryMachine {

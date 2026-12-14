@@ -1,28 +1,20 @@
-import { spawnHostChild } from "@pe/host-internal/host-child";
-import { isAbsolute, join, normalize, resolve } from "node:path";
-import { Effect, FileSystem, Option, Schema } from "effect";
-import {
-  HOST_CONTRACT_VERSION,
-  productPathNames,
-  type BridgeStateSnapshot,
-  type Lane,
-} from "@pe/host-contracts/contracts";
+import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import {
   bridgeSessionsListSchema,
   HostLogTarget,
   type BridgeSessionsListData,
-  type HostProbeData,
-  type HostLogFileData,
-  type HostLogsData,
-  type HostLogsRequest,
-  type HostShellOpenData,
-  type HostShellOpenRequest,
-  type HostSessionSummaryData,
 } from "@pe/host-contracts/operation-types";
+import { spawnHostChild } from "@pe/host-internal/host-child";
+import { Effect, FileSystem, Option, Schema } from "effect";
+import { isAbsolute, join, normalize, resolve } from "node:path";
+
 import type { FleetRoster } from "@pe/host-core";
-import { readFileStringOrEmpty, statOrNull } from "@pe/host-internal/local-files";
 import { LocalOpError } from "@pe/host-internal/local-error";
+import { readFileStringOrEmpty, statOrNull } from "@pe/host-internal/local-files";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
+import { consoleLogSegments } from "./console-log.ts";
+import { contentHomesFound } from "./content-roots.ts";
 import {
   DesktopHostConfig,
   resolveDesktopHostConfig,
@@ -30,91 +22,38 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { contentHomesFound } from "./content-roots.ts";
 import { processCustody } from "./machine.ts";
-import { consoleLogSegments } from "./console-log.ts";
 
-/** Minimal bridge/fleet session status view consumed by host status & session-summary ops. */
-export interface HostBridgeSessionView {
-  readonly connected: boolean;
-  readonly sessionId?: string;
-  readonly processId?: number;
-  readonly processStartUtcUnixMs?: number | null;
-  readonly lane?: Lane | null;
-  readonly sourceRoot?: string | null;
-  readonly installedRoot?: string | null;
-  readonly serviceName?: string | null;
-  readonly runtimeMatch?: "verified" | "unknown" | "disconnected" | "refused";
-  readonly sdkSessionId?: string | null;
-  readonly buildStamp?: string | null;
-  readonly state?: BridgeStateSnapshot;
-}
+import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 
-/** Project a `@pe/host-core` `FleetRoster` into `HostBridgeSessionView` rows for status/list ops. */
-function fleetRosterViews(roster: FleetRoster): readonly HostBridgeSessionView[] {
-  return roster.sessions.map((session) => {
-    const docs = roster.documents.filter((doc) => doc.sessionId === session.sessionId);
-    const active = docs.find((doc) => doc.isActive);
-    const lane =
-      session.selector.lane === "dev" || session.selector.lane === "installed"
-        ? session.selector.lane
-        : null;
-    return {
-      connected: true,
-      sessionId: session.sessionId,
-      processId: session.process.id,
-      processStartUtcUnixMs: session.process.startUtcUnixMs,
-      lane,
-      sourceRoot: session.selector.sourceRoot,
-      installedRoot: session.selector.installedRoot,
-      serviceName: session.selector.serviceName,
-      runtimeMatch: roster.complete ? "verified" : "unknown",
-      sdkSessionId: session.sdkSessionId,
-      buildStamp: session.buildStamp,
-      state: {
-        hasActiveDocument: Boolean(active),
-        activeDocumentKey: active?.act.key ?? null,
-        activeDocumentTitle: active?.title ?? null,
-        activeDocumentPath: active?.path ?? null,
-        activeDocumentIsFamilyDocument: active?.isFamilyDocument ?? false,
-        activeDocumentIsWorkshared:
-          active?.persistence === "local-workshared" ||
-          active?.persistence === "cloud" ||
-          Boolean(active?.centralPath),
-        activeDocumentIsModelInCloud: active?.persistence === "cloud",
-        activeDocumentCloudModelGuid: null,
-        activeDocumentCloudModelUrn: null,
-        activeDocumentCloudProjectGuid: null,
-        activeDocumentObservedAtUnixMs: 0,
-        revitVersion: String(session.year),
-        runtimeFramework: null,
-        runtimeAssemblies: [],
-        sharedParametersFilename: null,
-        ...(roster.lineage?.length ? { documentLineage: roster.lineage } : {}),
-        openDocuments: docs.map((doc) => ({
-          openId: doc.act.fence.openId,
-          key: doc.act.key,
-          fence: doc.act.fence,
-          title: doc.title,
-          kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
-          persistence: doc.persistence ?? null,
-          path: doc.path ?? null,
-          centralPath: doc.centralPath ?? null,
-          address: doc.address ?? null,
-          isFamilyDocument: doc.isFamilyDocument ?? false,
-          isWorkshared:
-            doc.persistence === "local-workshared" ||
-            doc.persistence === "cloud" ||
-            Boolean(doc.centralPath),
-          isActive: doc.isActive,
-          projectHome: doc.projectHome ?? null,
-          changeRevision: doc.changeRevision,
-          ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
-        })),
-      } as unknown as BridgeStateSnapshot,
-    };
-  });
-}
+type Request<
+  K extends "aps.auth.token" | "host.shell.open" | "logs.tail" | "pod.runs" | "pod.member.compose",
+> = TsOnlyOperationSchemas[K]["request"]["Type"];
+type Data<K extends keyof TsOnlyOperationSchemas> = TsOnlyOperationSchemas[K]["response"]["Type"];
+
+export type ApsTokenRequest = Request<"aps.auth.token">;
+type HostLogsData = Data<"logs.tail">;
+export type HostLogFileData = HostLogsData["files"][number];
+export type HostLogsRequest = Request<"logs.tail">;
+export type HostShellOpenRequest = Request<"host.shell.open">;
+type HostShellOpenData = Data<"host.shell.open">;
+export type MemberIssue = Data<"pod.member.compose">["diagnostics"][number];
+export type PodRunsRequest = Request<"pod.runs">;
+export type PodReceipt = NonNullable<Data<"pod.runs">["runs"][number]["receipt"]>;
+export type PodRunSource = NonNullable<Data<"pod.runs">["runs"][number]["source"]>;
+export type PodMemberComposeRequest = Request<"pod.member.compose">;
+
+/** The SDK calls the source payload `checkout`; only presentation calls it `dev`. */
+export type Lane = import("./desktop-config.ts").HostLane;
+
+type FleetSession = FleetRoster["sessions"][number];
+type FleetDocument = FleetRoster["documents"][number];
+
+const laneOf = ({ selector }: FleetSession) =>
+  selector.lane === "dev" || selector.lane === "installed" ? selector.lane : null;
+
+const isWorkshared = (doc: FleetDocument) =>
+  doc.persistence === "local-workshared" || doc.persistence === "cloud" || Boolean(doc.centralPath);
 
 /** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
 function hostVersion(config: Pick<DesktopHostConfigValue, "lane" | "rootPath">): string {
@@ -139,7 +78,7 @@ function resolvePeaWorld(config: Pick<DesktopHostConfigValue, "stateTree">) {
 }
 
 export function getHostStatus(
-  bridge: HostBridgeSessionView,
+  bridge: { connected: boolean; runtimeMatch?: "verified" | "unknown" },
   capabilities?: PeaRuntimeCapabilities,
   runtimeRefusal: string | null = null,
   found: ReturnType<typeof contentHomesFound> = contentHomesFound(),
@@ -171,90 +110,104 @@ export function getHostStatus(
       sourceRoot: config.sourceRoot,
       installedRoot: config.installedRoot,
       world: resolvePeaWorld(config),
-    } satisfies HostProbeData;
+    } satisfies Data<"host.status">;
   });
 }
 
 export function getBridgeSessionSummary(roster: FleetRoster, sessionId: string | undefined) {
-  const bridge = fleetRosterViews(roster).find((row) => row.sessionId === sessionId) ?? {
-    connected: false,
-  };
-  const s = bridge.state;
-  const sharedParametersFilename = s?.sharedParametersFilename ?? null;
+  const session = roster.sessions.find((row) => row.sessionId === sessionId);
+  const docs = session ? roster.documents.filter((doc) => doc.sessionId === session.sessionId) : [];
+  const active = docs.find((doc) => doc.isActive);
   return Effect.succeed({
-    buildStamp: bridge.buildStamp ?? null,
-    lane: bridge.lane ?? null,
-    custody: processCustody(bridge.processId, bridge.processStartUtcUnixMs),
-    sdkSessionId: bridge.sdkSessionId ?? null,
-    activeDocument:
-      s?.hasActiveDocument === true
-        ? {
-            cloudModelGuid: s.activeDocumentCloudModelGuid ?? null,
-            cloudModelUrn: s.activeDocumentCloudModelUrn ?? null,
-            cloudProjectGuid: s.activeDocumentCloudProjectGuid ?? null,
-            isFamilyDocument: s.activeDocumentIsFamilyDocument,
-            isModelInCloud: s.activeDocumentIsModelInCloud,
-            isWorkshared: s.activeDocumentIsWorkshared,
-            key: s.activeDocumentKey ?? null,
-            observedAtUnixMs: s.activeDocumentObservedAtUnixMs,
-            path: s.activeDocumentPath ?? null,
-            title: s.activeDocumentTitle ?? null,
-          }
-        : null,
-    bridgeIsConnected: bridge.connected,
-    openDocumentCount: s?.openDocuments.length ?? 0,
-    processId: bridge.processId ?? null,
-    revitVersion: s?.revitVersion ?? null,
-    runtimeAssemblies: s?.runtimeAssemblies ?? [],
-    runtimeFramework: s?.runtimeFramework ?? null,
-    sessionId: bridge.sessionId ?? null,
+    buildStamp: session?.buildStamp ?? null,
+    lane: session ? laneOf(session) : null,
+    custody: processCustody(session?.process.id, session?.process.startUtcUnixMs),
+    sdkSessionId: session?.sdkSessionId ?? null,
+    activeDocument: active
+      ? {
+          cloudModelGuid: null,
+          cloudModelUrn: null,
+          cloudProjectGuid: null,
+          isFamilyDocument: active.isFamilyDocument ?? false,
+          isModelInCloud: active.persistence === "cloud",
+          isWorkshared: isWorkshared(active),
+          key: active.act.key,
+          observedAtUnixMs: 0,
+          path: active.path ?? null,
+          title: active.title ?? null,
+        }
+      : null,
+    bridgeIsConnected: session !== undefined,
+    openDocumentCount: docs.length,
+    processId: session?.process.id ?? null,
+    revitVersion: session ? String(session.year) : null,
+    runtimeAssemblies: [],
+    runtimeFramework: null,
+    sessionId: session?.sessionId ?? null,
     workbenchResources: {
       parameters: {
         globalStateDirectoryPath: "",
         parameterServiceCacheFiles: [],
         sharedParametersFile: {
-          exists: Boolean(sharedParametersFilename),
+          exists: false,
           label: "Shared parameters file",
-          path: sharedParametersFilename,
-          provenance: sharedParametersFilename ? "revit-state-sync" : "unavailable",
+          path: null,
+          provenance: "unavailable",
         },
       },
     },
-  } satisfies HostSessionSummaryData);
+  } satisfies Data<"bridge.sessions.summary">);
 }
 
 export const listBridgeSessions = Effect.fnUntraced(function* (
-  source: Effect.Effect<FleetRoster | readonly HostBridgeSessionView[]>,
+  source: Effect.Effect<FleetRoster>,
 ): Effect.fn.Return<BridgeSessionsListData> {
-  const raw = yield* source;
-  const bridgeList = Array.isArray(raw) ? raw : fleetRosterViews(raw as FleetRoster);
+  const roster = yield* source;
   const payload = {
-    sessions: bridgeList
-      .filter((bridge) => bridge.connected && bridge.sessionId)
-      .map((bridge) => ({
-        activeDocumentCloudModelGuid: bridge.state?.activeDocumentCloudModelGuid ?? null,
-        activeDocumentPath: bridge.state?.activeDocumentPath ?? null,
-        activeDocumentTitle: bridge.state?.activeDocumentTitle ?? null,
-        activeDocumentIsFamilyDocument: bridge.state?.activeDocumentIsFamilyDocument ?? null,
-        // Observation time of the active-document facts — an observation, never computed staleness.
-        activeDocumentObservedAtUnixMs: bridge.state?.activeDocumentObservedAtUnixMs ?? null,
-        // Observed facts only: the lane/buildStamp the session reported. Never staleness.
-        buildStamp: bridge.buildStamp ?? null,
-        connected: true,
-        lane: bridge.lane ?? null,
-        openDocumentCount: bridge.state?.openDocuments.length ?? 0,
-        openDocuments: bridge.state?.openDocuments ?? null,
-        lineage: bridge.state?.documentLineage ?? null,
-        processId: bridge.processId ?? null,
-        processStartUtcUnixMs: bridge.processStartUtcUnixMs ?? null,
-        revitVersion: bridge.state?.revitVersion ?? null,
-        runtimeFramework: bridge.state?.runtimeFramework ?? null,
-        custody: processCustody(bridge.processId, bridge.processStartUtcUnixMs),
-        sdkSessionId: bridge.sdkSessionId ?? null,
-        sessionId: bridge.sessionId!,
-      })),
+    sessions: roster.sessions
+      .filter((session) => session.sessionId)
+      .map((session) => {
+        const docs = roster.documents.filter((doc) => doc.sessionId === session.sessionId);
+        const active = docs.find((doc) => doc.isActive);
+        return {
+          activeDocumentCloudModelGuid: null,
+          activeDocumentPath: active?.path ?? null,
+          activeDocumentTitle: active?.title ?? null,
+          activeDocumentIsFamilyDocument: active?.isFamilyDocument ?? false,
+          activeDocumentObservedAtUnixMs: 0,
+          buildStamp: session.buildStamp ?? null,
+          connected: true,
+          lane: laneOf(session),
+          openDocumentCount: docs.length,
+          openDocuments: docs.map((doc) => ({
+            openId: doc.act.fence.openId,
+            key: doc.act.key,
+            fence: doc.act.fence,
+            title: doc.title,
+            kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
+            persistence: doc.persistence ?? null,
+            path: doc.path ?? null,
+            centralPath: doc.centralPath ?? null,
+            address: doc.address ?? null,
+            isFamilyDocument: doc.isFamilyDocument ?? false,
+            isWorkshared: isWorkshared(doc),
+            isActive: doc.isActive,
+            projectHome: doc.projectHome ?? null,
+            changeRevision: doc.changeRevision,
+            ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
+          })),
+          lineage: roster.lineage?.length ? roster.lineage : null,
+          processId: session.process.id,
+          processStartUtcUnixMs: session.process.startUtcUnixMs ?? null,
+          revitVersion: String(session.year),
+          runtimeFramework: null,
+          custody: processCustody(session.process.id, session.process.startUtcUnixMs),
+          sdkSessionId: session.sdkSessionId ?? null,
+          sessionId: session.sessionId,
+        };
+      }),
   };
-  // Enforce the exact wire contract `environment-state.ts` decodes at the producer seam (D-008).
+  // Enforce the exact wire contract at the producer seam (D-008).
   Schema.decodeUnknownSync(bridgeSessionsListSchema)(payload);
   return payload;
 });

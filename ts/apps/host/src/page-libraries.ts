@@ -1,24 +1,24 @@
-/** The Page projection, with no HTTP: one descriptor per Page the host serves. */
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
-import { parse, type DefaultTreeAdapterMap } from "parse5";
 import {
   contributionKey,
   contributionSourcePath,
   defaultCapabilityIcon,
   packageMemberPathSchema,
-  parseContributionKey,
+  pageNeedsSchema,
   pageSlugOf,
-  pageOpenUrl,
+  parseContributionKey,
   type Capability,
   type CapabilityIcon,
-  pageNeedsSchema,
-  type PageNeeds,
 } from "@pe/host-contracts/agent";
-import { imageMediaType, isPackageMember, type AdmittedPackage } from "./pod-index.ts";
-import { productPathNames } from "@pe/host-contracts/contracts";
+import type { PageNeeds } from "./pod-index.ts";
+/** The Page projection, with no HTTP: one descriptor per Page the host serves. */
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { parse, type DefaultTreeAdapterMap } from "parse5";
 
-import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
+import { productPathNames } from "@pe/host-contracts/contracts";
+import { imageMediaType, isPackageMember, type AdmittedPackage } from "./pod-index.ts";
+
+import { contentHomes, ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 import { sha256Hex as sha } from "./page-artifacts.ts";
 
 /** One Page the host serves, as anything that lists, ranks or opens Pages reads it. */
@@ -355,4 +355,9 @@ export async function packagePageDescriptors(
     )
     .sort((a, b) => a.key.localeCompare(b.key));
   return Promise.all(pages.map(async (page) => ({ ...page, icon: await page.icon })));
+}
+
+export function pageOpenUrl(key: string): string | null {
+  const slug = pageSlugOf(key);
+  return slug === null ? null : `/pages/${slug}/`;
 }

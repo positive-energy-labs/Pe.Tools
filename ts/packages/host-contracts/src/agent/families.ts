@@ -1,13 +1,12 @@
-import { documentKeySchema } from "./document-key.ts";
-import { authorSchema } from "./author.ts";
-import { nativeResponseSchema } from "../decoders.ts";
 import { z } from "zod";
+import { nativeResponseSchema } from "../decoders.ts";
+import { authorSchema } from "./author.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { familiesReadProgressSchema } from "./families-progress.ts";
-import { workKeySchema } from "./route-state.ts";
-import { type RouteStateSpec } from "./route-state.ts";
+import { workKeySchema, type RouteStateSpec } from "./route-state.ts";
 import { showCellValue } from "./schedule-grid-data.ts";
-import { writeIntentSchema } from "./write-intent.ts";
 import { decode, subjectCode, type SubjectRefCode } from "./subject-ref.ts";
+import { writeIntentSchema } from "./write-intent.ts";
 export { familiesReadProgressSchema } from "./families-progress.ts";
 
 import { draftCellSchema } from "./draft.ts";
@@ -47,14 +46,6 @@ export const ffPlanEntrySchema = z.object({
   warnings: z.array(revitDataIssueSchema),
 });
 export type FfPlanEntry = z.infer<typeof ffPlanEntrySchema>;
-type FamilyPlanDecisionEntry = {
-  familyId?: number | null;
-  familyName: string;
-  planHash: string;
-  changes: readonly unknown[];
-  runEffects: readonly unknown[];
-  refusals: readonly unknown[];
-};
 export const ffReceiptSchema = z.object({
   familyId: z.number(),
   familyName: z.string(),
@@ -65,24 +56,6 @@ export const ffReceiptSchema = z.object({
   residue: z.array(changeSchema),
   errors: z.array(z.string()),
   artifactDirectory: z.string().nullish(),
-});
-
-/** What `families.capture` saw, per family, beside the members it filed; a failure files nothing. */
-export const familiesCaptureEvidenceSchema = z.object({
-  diagnostics: z.array(diagnosticSchema),
-  families: z.array(
-    z.object({
-      familyId: z.number(),
-      familyName: z.string().nullish(),
-      success: z.boolean(),
-      coverage: z.record(z.string(), z.string()).default({}),
-      unmodeledCount: z.number().default(0),
-      issues: z.array(revitDataIssueSchema).default([]),
-      error: z.string().nullish(),
-      /** The capture's run folder (`output/<runId>`); its `unmodeled.json` holds the facts. */
-      run: z.string().nullish(),
-    }),
-  ),
 });
 
 export const familyExecutionOptionsSchema = z
@@ -104,7 +77,7 @@ export type AppliedFilter = z.infer<typeof appliedScopeSchema>;
  * One page of the loaded-families catalog a scope may resolve to. The band's matrix and the host's
  * plan both read it at this budget, so they count the same families; more refuses rather than pages.
  */
-export const FAMILY_CATALOG_LIMIT = 5000;
+const FAMILY_CATALOG_LIMIT = 5000;
 
 /**
  * The `revit.catalog.loaded-families` request that answers a scope's family names AND every type.
@@ -194,7 +167,7 @@ export const showFamilyCell = (value: unknown): string => {
   const cell = familyCellValueSchema.parse(value);
   return showCellValue(cell);
 };
-export const familyCellStateSchema = draftCellSchema(familyCellValueSchema);
+const familyCellStateSchema = draftCellSchema(familyCellValueSchema);
 export type FamilyCellState = z.infer<typeof familyCellStateSchema>;
 
 export interface FamilyCellAddress {
@@ -240,53 +213,10 @@ const familyCellKeySchema = z.string().refine(
   { error: "a family cell key is the SubjectRef name:[family,type]#field:<parameter>" },
 );
 
-/** Only a declared numeric storage type permits numeric coercion; Text always preserves its bytes. */
-export const patchValue = (
-  text: string,
-  storageType: FamilyCellValue["storageType"],
-): string | number | boolean => {
-  if (storageType === "Integer" && (text === "true" || text === "false")) return text === "true";
-  if (
-    (storageType === "Double" || storageType === "Integer") &&
-    text.trim() !== "" &&
-    Number.isFinite(Number(text))
-  )
-    return Number(text);
-  return text;
-};
-
-/**
- * The patch member one family's staged cells generate, without its `$schema`, and the cell keys it
- * consumed. Web files it; the host proves a planned member is exactly this before a plan may retire
- * those cells. Null when the family has nothing staged.
- */
-export function familyStagedPatch(
-  cells: Record<string, FamilyCellState>,
-  familyName: string,
-): {
-  familyName: string;
-  spec: { select: { names: string[] }; patch: { types: Record<string, Record<string, unknown>> } };
-  keys: string[];
-} | null {
-  const types: Record<string, Record<string, unknown>> = {};
-  const keys: string[] = [];
-  for (const [key, cell] of Object.entries(cells)) {
-    const address = familyCellAddress(key);
-    if (address.familyName !== familyName || !cell.edit) continue;
-    const { value, unit, storageType } = cell.edit.value;
-    (types[address.typeName] ??= {})[address.parameter] =
-      unit === undefined ? patchValue(value, storageType) : { value, unit };
-    keys.push(key);
-  }
-  return keys.length === 0
-    ? null
-    : { familyName, spec: { select: { names: [familyName] }, patch: { types } }, keys };
-}
-
-export const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
+const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
 
 /** Supplied Family Foundry patch bytes. Native schema and semantic validation remain FF's job. */
-export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
+const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
   try {
     const value: unknown = JSON.parse(source.content);
     return (
@@ -305,11 +235,10 @@ export const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((s
     return false;
   }
 }, "Supply JSON for the native Family Foundry patches schema");
-export const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
+const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
 
 /** Who held a family back. The route door checks it is the writer, so it is never just claimed. */
 export const exclusionAuthorSchema = authorSchema;
-export type FamilyExclusions = Record<string, { by: z.infer<typeof exclusionAuthorSchema> }>;
 
 /**
  * The Families route document is authored Work and nothing else. The spec is the page's member
@@ -351,36 +280,6 @@ export type FamiliesRouteDocument = z.infer<typeof familiesDocumentSchema>;
 /** The current scope edit: the only one the matrix audits and plan resolves. */
 export const stagedFilter = (doc: FamiliesRouteDocument): AppliedFilter | null =>
   doc.scope.edit?.value ?? null;
-
-/**
- * The included plan hashes an apply must reproduce exactly, keyed by the id each name resolved to in
- * that sealed plan. Server and client share this.
- */
-export const familiesIncluded = (
-  plan: { entries: readonly FamilyPlanDecisionEntry[] },
-  excluded: FamilyExclusions,
-): Record<string, string> =>
-  Object.fromEntries(
-    plan.entries
-      .filter(
-        (entry) =>
-          entry.familyId != null &&
-          !Object.hasOwn(excluded, entry.familyName) &&
-          entry.refusals.length === 0 &&
-          (entry.changes.length > 0 || entry.runEffects.length > 0),
-      )
-      .map((entry) => [String(entry.familyId), entry.planHash]),
-  );
-
-/** The planned families held back, and by whom: what the plan sheet states line by line. */
-export const familiesExcluded = (
-  plan: { entries: readonly FamilyPlanDecisionEntry[] },
-  excluded: FamilyExclusions,
-) =>
-  plan.entries.flatMap((entry) => {
-    const held = Object.hasOwn(excluded, entry.familyName) ? excluded[entry.familyName] : undefined;
-    return held ? [{ familyName: entry.familyName, by: held.by }] : [];
-  });
 
 export const familiesRouteState = {
   route: "families",
@@ -426,18 +325,3 @@ export const familiesObservationSummarySchema = familiesObservationSchema
   .omit({ result: true })
   .extend({ familyCount: z.number(), typeCount: z.number(), issueCount: z.number() });
 export type FamiliesObservation = z.output<typeof familiesObservationSchema>;
-/** An observation without its matrix: what a receipt or a listing carries (the matrix stays in the capture). */
-export const summarizeFamiliesObservation = ({
-  result,
-  ...reading
-}: FamiliesObservation): FamiliesObservationSummary => ({
-  ...reading,
-  familyCount: result.families.length,
-  typeCount: result.families.reduce((count, family) => count + family.typeNames.length, 0),
-  issueCount: result.issues.length,
-});
-export type FamiliesObservationSummary = Omit<FamiliesObservation, "result"> & {
-  familyCount: number;
-  typeCount: number;
-  issueCount: number;
-};

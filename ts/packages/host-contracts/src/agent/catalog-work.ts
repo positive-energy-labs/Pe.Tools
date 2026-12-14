@@ -6,21 +6,20 @@
  */
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
-import type { WorkPath } from "./command.ts";
-import type { ActionReadingKey } from "./reading.ts";
-import { draftCellSchema } from "./draft.ts";
 import { authorSchema, type Author } from "./author.ts";
+import type { WorkPath } from "./command.ts";
+import { draftCellSchema } from "./draft.ts";
 import {
   parameterLinkProfileSchema,
   parameterLinksDocumentSchema,
   type ParameterLinkProfile,
   type ParameterLinksDocument,
 } from "./parameter-links.ts";
-import type { RouteStateSpec } from "./route-state.ts";
+import type { ActionReadingKey } from "./reading.ts";
 import { workWriteCommands } from "./write-intent.ts";
 
 /** One staged id the plan changes: the model's value it read (null: absent), the result, and its author. */
-export interface CatalogTouch {
+interface CatalogTouch {
   path: WorkPath;
   before: unknown;
   after: unknown;
@@ -65,14 +64,14 @@ export class CatalogWorkRefused extends Error {}
  */
 const slot = z.string().regex(/^(text|number):(0|[1-9]\d{0,2})$/);
 const rowKey = z.string().min(1);
-export const dataTablesWorkSchema = z.strictObject({
+const dataTablesWorkSchema = z.strictObject({
   name: draftCellSchema(z.string().min(1)).default({}),
   columns: z.record(slot, draftCellSchema(z.string().min(1), { deletable: true })).default({}),
   rows: z.record(rowKey, z.record(slot, draftCellSchema(z.string().nullable()))).default({}),
 });
 type DataTablesWork = z.infer<typeof dataTablesWorkSchema>;
 /** The stored table by slot: headings, and each row's cells. Null: the document has no table of that name. */
-export type DataTableBase = {
+type DataTableBase = {
   name: string;
   columns: Record<string, string>;
   rows: Record<string, Record<string, string | null>>;
@@ -257,36 +256,10 @@ export const catalogWorks = {
 };
 type Owner = keyof typeof catalogWorks;
 
-const native = (op: string) => {
+export const native = (op: string) => {
   const entry = hostOpCatalog.find((candidate) => candidate.key === op);
   if (!entry) throw Error(`catalog Work names unknown native op ${op}`);
   return entry;
-};
-
-/** The non-UI owner registrations the runtime binds; the Page-less Work a route may later attach to. */
-/** The staged-cell paths each owner's Work lets a person or Pea write: one StateCell per path. */
-const editable: Record<Owner, readonly WorkPath[]> = {
-  "data-tables": [["name"], ["columns", "*"], ["rows", "*", "*"]],
-  "parameter-links": [
-    ["definitions", "*"],
-    ["assignments", "*"],
-  ],
-};
-export const catalogWorkSpecs = Object.fromEntries(
-  Object.values(catalogWorks).map((work) => [
-    work.owner,
-    {
-      route: work.owner,
-      title: native(work.op).displayName,
-      description: native(work.op).description,
-      schema: work.schema,
-      editable: editable[work.owner as Owner],
-    },
-  ]),
-) as {
-  [O in Owner]: RouteStateSpec<(typeof catalogWorks)[O]["schema"]> & {
-    editable: readonly WorkPath[];
-  };
 };
 
 function catalogWorkCommand<const K extends string>(

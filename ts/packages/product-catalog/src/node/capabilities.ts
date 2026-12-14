@@ -3,12 +3,13 @@ import {
   type Capability,
   type CapabilityCatalog,
   type CapabilitySearch,
-  type CapabilitySourceStatus,
   type DocumentKey,
   type Machine,
 } from "@pe/host-contracts/agent";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import type { CapabilitySourceStatus } from "./capability-source-status.ts";
+
 import { scriptSourceRevision } from "@pe/host-contracts/node/script-revision";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isDeepStrictEqual } from "node:util";
 import { podCapabilities } from "../capability-projections.ts";
 import {
@@ -28,8 +29,8 @@ import {
 } from "./capability-scope.ts";
 import type { RouteRegistration } from "./routes.ts";
 
-import { recentsSource } from "./capability-readings.ts";
 import { buildCapabilities, type CapabilitySources } from "../capability-rows.ts";
+import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
 // The Revit command list is read on Revit's UI thread, so it is not re-read on every model change or

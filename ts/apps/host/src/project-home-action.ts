@@ -1,14 +1,15 @@
-import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
-import { z } from "zod";
 import {
   acceptProjectHomeAsync,
   projectHomeRefusalText,
   sharedDriveRootOf,
-} from "@pe/host-contracts/node/product-paths";
+  stableProjectSegment,
+} from "@pe/host-internal/target-homes";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { z } from "zod";
+
 import { contentFirmHome, contentRootsReady } from "./content-roots.ts";
 
-import { stableProjectSegment } from "@pe/host-contracts/homes";
 import { productPath } from "@pe/host-contracts/node/windows-path";
 /** A strict descendant expressed as a portable model pointer. */
 function portableProjectPath(root: string, project: string): string | null {

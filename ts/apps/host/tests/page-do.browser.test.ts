@@ -1,3 +1,9 @@
+import { HOST_CONTEXT_HEADER, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import {
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
 /**
  * Real-`p3` Chromium falsifier for Trap 2 & Trap 3 (`w1-b1-caller-host-owns-do`):
  * - Serves a published HTML Page framed inside a host shell under the real `ADR 0062`
@@ -12,25 +18,18 @@
  *      when invoked through `pe.do("op:aps.auth.status")` (`page.act`), with 0 `page.call`.
  *   4. Raw mutation sent to read-only `pe.call("scripting.execute", ...)` is refused with 403.
  */
+import { NodeHttpServer } from "@effect/platform-node";
+import { openBrowser } from "@pe/browser";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeHttpServer } from "@effect/platform-node";
-import { openBrowser } from "@pe/browser";
-import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTRACT_VERSION,
-  hostProcessIdentity,
-} from "@pe/host-contracts/contracts";
+
 import { reveal } from "@pe/host-contracts/credential-read";
-import {
-  claimServiceHost,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-credentials";
+
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
@@ -365,7 +364,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
   const addr = server.address();
   port = addr && typeof addr !== "string" ? addr.port : 0;
 
-  const claimed = await claimServiceHost(productRoot(baseOwnership), {
+  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
     name: hostOwnership.serviceName,
     port,
     version: "0.0.0-test",

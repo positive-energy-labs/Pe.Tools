@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { stateKind } from "@pe/host-contracts/node/kinds";
 import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
 import { readUpdateTimings } from "./update-timings.ts";
 import { requireHostMount } from "./command-registry.ts";
@@ -132,6 +134,12 @@ const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   });
 };
 
+const automaticOffKind = stateKind({
+  schema: z.string(),
+  place: () => "Automatic update pause",
+  segments: () => ["host-update-automatic-off"],
+});
+
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
   handoff?: (requestId: string, warningMs: number) => void,
@@ -141,7 +149,7 @@ export const makeInstalledUpdateReader = (
   createUpdateReader({
     handoff,
     file: updateAdmissionKind.in(config.stateTree()),
-    automaticOffPath: join(config.rootPath, "state", "host-update-automatic-off"),
+    automaticOff: automaticOffKind.in(config.stateTree()),
     fact,
     run: updateVerb,
     installed: config.lane === "installed",

@@ -1,3 +1,13 @@
+import {
+  contributionKey,
+  defaultCapabilityIcon,
+  message,
+  packageIdSchema,
+  packageMemberPathSchema,
+  scriptModeSchema,
+  type CapabilityIcon,
+} from "@pe/host-contracts/agent";
+import type { MemberIssue } from "./local-ops.ts";
 /**
  * Single owner for Pod disk discovery, member capture, per-home SWR caching with hung-drive
  * deadlines, and per-(home, pod) enabled flags stored as direct `pe.db` KV rows.
@@ -7,21 +17,10 @@ import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
-import {
-  contributionKey,
-  defaultCapabilityIcon,
-  message,
-  packageIdSchema,
-  packageMemberPathSchema,
-  scriptModeSchema,
-  type CapabilityIcon,
-  type ContributionKind,
-  type PluginStatus,
-  type ScriptMode,
-} from "@pe/host-contracts/agent";
+
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { scriptPodMemberBounds, type ScriptingExecute } from "@pe/host-contracts/generated";
-import type { MemberIssue } from "@pe/host-contracts/operation-types";
+
 import { isCompilerInput, isCompilerSource } from "@pe/host-contracts/script-inputs";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { builtinPeaSkillSnapshots } from "@pe/product-catalog/node/skill-publication";
@@ -40,6 +39,16 @@ import { PAGE_MEDIA } from "./page-artifacts.ts";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { podModelSchema, type PodModel } from "./pod-model.ts";
 import { productPodsRootPath } from "./product-paths.ts";
+
+import { contributionKindSchema, pageNeedsSchema } from "@pe/host-contracts/agent";
+
+type ContributionKind = z.infer<typeof contributionKindSchema>;
+
+export type PageNeeds = z.infer<typeof pageNeedsSchema>;
+
+export type ScriptMode = z.infer<typeof scriptModeSchema>;
+
+type PluginStatus = { id: string; status: "active" | "disabled" | "error"; error?: string };
 
 type Entrypoint = {
   sourcePath: string;

@@ -1,34 +1,32 @@
-import { httpProblems } from "../src/http-problems.ts";
-import { reveal } from "@pe/host-contracts/credential-read";
-import { requireHostMount } from "../src/command-registry.ts";
-import { RequestIdentity } from "@pe/host-core";
-import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
-import { NetAddress } from "effect/net";
-import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
-import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
-import { addPeHttpRoutes } from "../src/pe-routes.ts";
-import { effectTest } from "./effect-test.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Cause, Context, Effect, Exit, Layer, Schema } from "effect";
-import { expect, test } from "vite-plus/test";
 import {
   builtinLocalCatalog,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
-  hostSessionSummaryDataSchema,
-  ribbonReadDataSchema,
+  builtinLocalSchemas,
 } from "@pe/host-contracts/operation-types";
+import { RequestIdentity } from "@pe/host-core";
+import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
+import { Cause, Context, Effect, Exit, Layer, Schema } from "effect";
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
+import { NetAddress } from "effect/net";
 import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { expect, test } from "vite-plus/test";
 import { exited, stopOwned } from "../../../tests/e2e/owned-runtime.ts";
-
-import { readServiceFile } from "@pe/host-contracts/node/service-credentials";
+import { requireHostMount } from "../src/command-registry.ts";
+import { desktopHostLayer } from "../src/compose.ts";
+import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { httpProblems } from "../src/http-problems.ts";
+import { pagesRoute } from "../src/pages-route.ts";
+import { addPeHttpRoutes } from "../src/pe-routes.ts";
+import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import { effectTest } from "./effect-test.ts";
 
 /**
  * The one vertical boundary test (owner's philosophy: one seam test, no unit sprawl). It boots the
@@ -133,7 +131,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       )
       .toBe(true);
     // (1) service file exists with the ACTUAL bound port + token.
-    const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
+    const file = await waitFor(() =>
+      serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName),
+    );
     expect(file.port).toBeGreaterThan(0);
     expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
     expect(log).toContain(`Plugin host pid=${file.pid}\n`);
@@ -203,7 +203,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const ribbon = await call("toolbar.ribbon.read");
     expect.soft(ribbon.status, "toolbar.ribbon.read").toBe(200);
     if (ribbon.ok) {
-      const data = Schema.decodeUnknownSync(ribbonReadDataSchema)(await ribbon.json());
+      const data = Schema.decodeUnknownSync(builtinLocalSchemas["toolbar.ribbon.read"].response)(
+        await ribbon.json(),
+      );
       expect(data.projectHome).toBe("no-project");
       expect(data.tiers.map(({ tier }) => tier).sort()).toEqual(["firm", "project", "user"]);
     }
@@ -211,7 +213,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const summary = await call("bridge.sessions.summary");
     expect.soft(summary.status, "bridge.sessions.summary").toBe(200);
     if (summary.ok) {
-      const data = Schema.decodeUnknownSync(hostSessionSummaryDataSchema)(await summary.json());
+      const data = Schema.decodeUnknownSync(
+        builtinLocalSchemas["bridge.sessions.summary"].response,
+      )(await summary.json());
       expect(data).toMatchObject({
         bridgeIsConnected: false,
         sessionId: null,
@@ -297,7 +301,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     } finally {
       db.close();
     }
-    expect(await readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
+    expect(await serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
     await expect(fetch(`${base}/host/status`)).rejects.toBeDefined();
   } finally {
     if (host.connected) host.disconnect();

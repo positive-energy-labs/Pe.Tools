@@ -7,7 +7,7 @@ const made: unique symbol = Symbol("declared home");
 /** How a cell is keyed: one for the whole Work, one per free name, or one per subject. */
 export type CellKey = "route" | "name" | "subject";
 /** The six questions every home kind answers (ADR 0058 decision 4). The homes table renders them. */
-export type HomeCost = {
+type HomeCost = {
   readonly readsPerCommand: string;
   readonly placesThatCanDisagree: string;
   readonly setupBeforeFirstUse: string;
@@ -36,7 +36,7 @@ export type OwnedHome = Home & { readonly owner: string };
 /**
  * A home C# declares and writes (ruling 4), identified by its generated handle.
  */
-export type NativeHome<Prefix extends string> = {
+type NativeHome<Prefix extends string> = {
   readonly [made]: "native";
   readonly key: `${Prefix}:${string}`;
 };

@@ -1,18 +1,11 @@
-import type {
-  DocumentActTarget,
-  DocumentKey,
-  DocumentLineageEvent,
-  PlacesFile,
-} from "@pe/host-contracts/agent";
-import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/host-contracts/agent";
-import { StateUnavailable } from "@pe/host-contracts/node/kinds";
-import { basis, compareBasis } from "@pe/runtime/basis";
-import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
-import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
-  shellActReads,
+  domain,
+  placeOpenIdentitySchema,
+  shellBasisSchema,
   shellDomains,
+  type DocumentActTarget,
+  type DocumentKey,
+  type DocumentLineageEvent,
   type OpenPlaceAct,
   type ShellAct,
   type ShellActRefusal,
@@ -21,8 +14,17 @@ import {
   type ShellDomain,
   type ShellRuns,
   type ShellTransfer,
-  type ShellVector,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
+import type { PlacesFile } from "./places.ts";
+
+import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/host-contracts/agent";
+import { StateUnavailable } from "@pe/host-contracts/node/kinds";
+import { basis, compareBasis } from "@pe/runtime/basis";
+import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
 import {
   cutOf,
   immutable,
@@ -32,6 +34,21 @@ import {
   type ShellRoster,
   type Update,
 } from "./shell-publication.ts";
+
+const shellVectorSchema = z.record(domain, shellBasisSchema);
+type ShellVector = z.infer<typeof shellVectorSchema>;
+
+export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
+
+const shellActReads = {
+  "open-place": [],
+  "retarget-place": [],
+  "patch-place": [],
+  "close-place": [],
+  see: ["Runs"],
+  native: ["Inventory"],
+} as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
+
 export type { ShellRoster } from "./shell-publication.ts";
 
 type Shared = {

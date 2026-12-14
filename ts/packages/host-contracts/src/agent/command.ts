@@ -1,8 +1,11 @@
-import { sameReceiptWork } from "./receipt-work.ts";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
-import type { retainedConsumedSchema, retainedRefusalSchema } from "./receipt-evidence.ts";
-import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
+import { blobRefSchema } from "./blob-ref.ts";
+import type { PeRouteId } from "./command-catalog.ts";
+import { packageDiagnosticSchema } from "./contribution.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { heldSchema } from "./guards.ts";
+import { nativeProcessSchema } from "./native-process.ts";
+import type { ActionReadingKey } from "./reading.ts";
 import type { GraphJsonValue } from "./route-graph.ts";
 import {
   bindFile,
@@ -13,12 +16,7 @@ import {
   type RouteStateSpec,
   type WorkKey,
 } from "./route-state.ts";
-import type { ActionReadingKey } from "./reading.ts";
 import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
-import { nativeProcessSchema } from "./native-process.ts";
-import { packageDiagnosticSchema } from "./contribution.ts";
-import { heldSchema } from "./guards.ts";
-import type { PeRouteId } from "./command-catalog.ts";
 
 export const workHandleSchema = z.strictObject({
   key: workKeySchema,
@@ -138,8 +136,7 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
   // A guarded act (ADR 0038): not done, waiting on the person. Never a person's refusal.
   heldSchema,
 ]);
-export type CommandRefusal = z.infer<typeof commandRefusalSchema>;
-export type ActionNeed = import("./capability.ts").CapabilityNeeds;
+type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
 /** A portable operation contract. Execution belongs to the host journal. */
 export interface Command<I = unknown, R = unknown> {
@@ -172,52 +169,6 @@ export interface Command<I = unknown, R = unknown> {
     route: string;
     optional?: true;
     bind(input: Omit<I, "work">, handle: WorkHandle): I;
-  };
-}
-
-export function receiptsForWork<
-  R extends {
-    consumes: z.output<typeof retainedConsumedSchema>[];
-    refusal?: z.output<typeof retainedRefusalSchema>;
-  },
->(rows: readonly R[], key: import("./route-state.ts").WorkKey): R[] {
-  const matches = (items: z.output<typeof retainedConsumedSchema>[]) =>
-    items.some((item) => item.kind === "work" && sameReceiptWork(item.probe.handle.key, key));
-  return rows.filter(
-    (row) =>
-      matches(row.consumes) ||
-      (row.refusal?.kind === "stale_revision" && sameReceiptWork(row.refusal.handle.key, key)) ||
-      (row.refusal?.kind === "stale" && matches(row.refusal.consumed)),
-  );
-}
-
-/** Expand the declared locations without interpreting a user's property names as cell metadata. */
-function editableCells(
-  doc: unknown,
-  paths: readonly WorkPath[],
-): { path: (string | number)[]; cell: import("./draft.ts").CellLike }[] {
-  const cells: ReturnType<typeof editableCells> = [];
-  const visit = (value: unknown, parts: WorkPath, path: (string | number)[]) => {
-    if (!parts.length) {
-      if (value !== null && typeof value === "object")
-        cells.push({ path, cell: value as import("./draft.ts").CellLike });
-      return;
-    }
-    if (value === null || typeof value !== "object") return;
-    const [part, ...rest] = parts;
-    if (part === "*")
-      for (const key of Object.keys(value))
-        visit((value as Record<string, unknown>)[key], rest, [...path, key]);
-    else visit((value as Record<string | number, unknown>)[part!], rest, [...path, part!]);
-  };
-  for (const path of paths) visit(doc, path, []);
-  return cells;
-}
-
-export function workCounts(doc: unknown, paths: readonly WorkPath[]) {
-  const cells = editableCells(doc, paths).map((entry) => entry.cell);
-  return {
-    unfinished: cells.filter((cell) => cell.edit != null).length,
   };
 }
 

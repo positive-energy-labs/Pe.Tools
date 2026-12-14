@@ -1,26 +1,26 @@
 import { z } from "zod";
 
-export const docBBoxSchema = z.object({
+const docBBoxSchema = z.object({
   x: z.number(),
   y: z.number(),
   w: z.number(),
   h: z.number(),
 });
-export const groundedBlockSchema = z.object({
+const groundedBlockSchema = z.object({
   id: z.string(),
   page: z.number(),
   kind: z.string(),
   md: z.string(),
   bboxes: z.array(docBBoxSchema),
 });
-export const parsedPageSchema = z.object({
+const parsedPageSchema = z.object({
   page: z.number(),
   width: z.number().positive(),
   height: z.number().positive(),
   screenshotUrl: z.string().nullable(),
   markdown: z.string(),
 });
-export const docImageSchema = z.object({
+const docImageSchema = z.object({
   id: z.string(),
   page: z.number(),
   category: z.enum(["embedded", "layout"]),
