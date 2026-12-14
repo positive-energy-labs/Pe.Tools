@@ -24,6 +24,7 @@ import { Route as PodsRouteImport } from "./routes/pods";
 import { Route as ProtoGallery2RouteImport } from "./routes/proto-gallery-2";
 import { Route as ProtoMansAstraRouteImport } from "./routes/proto-mans-astra";
 import { Route as ProtoMansNeonRouteImport } from "./routes/proto-mans-neon";
+import { Route as ProtoR2SpaceRouteImport } from "./routes/proto-r2-space";
 import { Route as ProtoSpaceAstraRouteImport } from "./routes/proto-space-astra";
 import { Route as ProtoSpaceNeonRouteImport } from "./routes/proto-space-neon";
 import { Route as RoomsRouteImport } from "./routes/rooms";
@@ -107,6 +108,11 @@ const ProtoMansNeonRoute = ProtoMansNeonRouteImport.update({
   path: "/proto-mans-neon",
   getParentRoute: () => rootRouteImport,
 } as any);
+const ProtoR2SpaceRoute = ProtoR2SpaceRouteImport.update({
+  id: "/proto-r2-space",
+  path: "/proto-r2-space",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const ProtoSpaceAstraRoute = ProtoSpaceAstraRouteImport.update({
   id: "/proto-space-astra",
   path: "/proto-space-astra",
@@ -159,6 +165,7 @@ export interface FileRoutesByFullPath {
   "/proto-gallery-2": typeof ProtoGallery2Route;
   "/proto-mans-astra": typeof ProtoMansAstraRoute;
   "/proto-mans-neon": typeof ProtoMansNeonRoute;
+  "/proto-r2-space": typeof ProtoR2SpaceRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
   "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
@@ -183,6 +190,7 @@ export interface FileRoutesByTo {
   "/proto-gallery-2": typeof ProtoGallery2Route;
   "/proto-mans-astra": typeof ProtoMansAstraRoute;
   "/proto-mans-neon": typeof ProtoMansNeonRoute;
+  "/proto-r2-space": typeof ProtoR2SpaceRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
   "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
@@ -208,6 +216,7 @@ export interface FileRoutesById {
   "/proto-gallery-2": typeof ProtoGallery2Route;
   "/proto-mans-astra": typeof ProtoMansAstraRoute;
   "/proto-mans-neon": typeof ProtoMansNeonRoute;
+  "/proto-r2-space": typeof ProtoR2SpaceRoute;
   "/proto-space-astra": typeof ProtoSpaceAstraRoute;
   "/proto-space-neon": typeof ProtoSpaceNeonRoute;
   "/rooms": typeof RoomsRoute;
@@ -234,6 +243,7 @@ export interface FileRouteTypes {
     | "/proto-gallery-2"
     | "/proto-mans-astra"
     | "/proto-mans-neon"
+    | "/proto-r2-space"
     | "/proto-space-astra"
     | "/proto-space-neon"
     | "/rooms"
@@ -258,6 +268,7 @@ export interface FileRouteTypes {
     | "/proto-gallery-2"
     | "/proto-mans-astra"
     | "/proto-mans-neon"
+    | "/proto-r2-space"
     | "/proto-space-astra"
     | "/proto-space-neon"
     | "/rooms"
@@ -282,6 +293,7 @@ export interface FileRouteTypes {
     | "/proto-gallery-2"
     | "/proto-mans-astra"
     | "/proto-mans-neon"
+    | "/proto-r2-space"
     | "/proto-space-astra"
     | "/proto-space-neon"
     | "/rooms"
@@ -307,6 +319,7 @@ export interface RootRouteChildren {
   ProtoGallery2Route: typeof ProtoGallery2Route;
   ProtoMansAstraRoute: typeof ProtoMansAstraRoute;
   ProtoMansNeonRoute: typeof ProtoMansNeonRoute;
+  ProtoR2SpaceRoute: typeof ProtoR2SpaceRoute;
   ProtoSpaceAstraRoute: typeof ProtoSpaceAstraRoute;
   ProtoSpaceNeonRoute: typeof ProtoSpaceNeonRoute;
   RoomsRoute: typeof RoomsRoute;
@@ -423,6 +436,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ProtoMansNeonRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/proto-r2-space": {
+      id: "/proto-r2-space";
+      path: "/proto-r2-space";
+      fullPath: "/proto-r2-space";
+      preLoaderRoute: typeof ProtoR2SpaceRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/proto-space-astra": {
       id: "/proto-space-astra";
       path: "/proto-space-astra";
@@ -491,6 +511,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProtoGallery2Route: ProtoGallery2Route,
   ProtoMansAstraRoute: ProtoMansAstraRoute,
   ProtoMansNeonRoute: ProtoMansNeonRoute,
+  ProtoR2SpaceRoute: ProtoR2SpaceRoute,
   ProtoSpaceAstraRoute: ProtoSpaceAstraRoute,
   ProtoSpaceNeonRoute: ProtoSpaceNeonRoute,
   RoomsRoute: RoomsRoute,
