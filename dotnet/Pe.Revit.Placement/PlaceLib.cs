@@ -352,6 +352,7 @@ public sealed class SolveDto
     public int Exempted { get; set; }
     public int SelfHits { get; set; }
     public int UnknownPaths { get; set; }
+    public int ConnectionFailures { get; set; }
     public List<string> Report { get; set; } = new List<string>();
 }
 

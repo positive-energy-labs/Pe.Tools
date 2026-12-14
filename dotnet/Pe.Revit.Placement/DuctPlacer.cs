@@ -225,9 +225,9 @@ public sealed class DuctPlacer
         int deleted = TK.DeleteMarked(_doc);
         Say($"CLEAR: {deleted} prior {TK.Marker} elements removed (each solve re-materializes from scratch)");
 
-        var dto = Engine.Solve(_doc, it, Say);          // throws with named-blocker refusal on trunk fail
+        var (dto, ix) = Engine.Solve(_doc, it, Say);    // throws with named-blocker refusal on trunk fail
         foreach (var line in Draft.Materialize(_doc, dto)) Say(line);
-        Report.Scan(_doc, dto, Say);                    // always checks ALL groups + links; avoid only steered the router
+        Report.Scan(_doc, dto, Say, ix);                // reuses Engine's SpaceWorld; always checks ALL groups + links
         Report.EndpointGaps(_doc, dto, Say);            // declared-element endpoints must be physically reached
         foreach (var line in TK.Diff(prev, dto)) Say(line);
         Say(Report.Verdict(dto, false));
@@ -239,7 +239,7 @@ public sealed class DuctPlacer
     }
 
     // ---------- Commit: convert the marked placeholder draft -> real connected ducts + fittings ----------
-    public string Commit()
+    public string Commit(bool allowUncertified = false)
     {
         var sb = new StringBuilder();
         void W(string s) => sb.AppendLine(s);
@@ -250,18 +250,30 @@ public sealed class DuctPlacer
         // of an earlier session and committing it re-materializes stale geometry.
         if (TK.MarkerElements(_doc).Count == 0)
             throw new InvalidOperationException($"stale state: solve '{s.IntentName}' ({s.SolvedAt}) has no {TK.Marker} draft in the model — that solve belongs to an earlier session. Re-run Solve() with your intent first.");
+
+        // Re-check live placeholders before converting so hand-dragged placeholders and uncertified
+        // UNKNOWN clearance (unloaded link / non-manifold enclosure) can never sneak past Commit().
+        var livePhs = TK.MarkerPlaceholders(_doc);
+        if (livePhs.Count > 0)
+            Report.ScanLiveElements(_doc, s, livePhs, W, "PRE-COMMIT PLACEHOLDERS");
+        if (!allowUncertified && s.UnknownPaths > 0)
+            throw new InvalidOperationException(
+                $"COMMIT REFUSED: {s.UnknownPaths} path(s)/element(s) have uncertified UNKNOWN clearance (unloaded link or non-manifold enclosure). Resolve coverage/geometry first, or pass allowUncertified: true explicitly.");
+
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
-        foreach (var line in Draft.CommitConvert(_doc, s)) W(line);
+        var (convLog, connFails) = Draft.CommitConvert(_doc, s);
+        s.ConnectionFailures = connFails;
+        foreach (var line in convLog) W(line);
 
         W("");
-        W("POST-COMMIT CHECK (real geometry vs full index; marked elements excluded from the index):");
-        Report.Scan(_doc, s, W);
+        W("POST-COMMIT CHECK (actual constructed real ducts & fittings vs full index; marked elements excluded):");
+        var mine = TK.MarkerElements(_doc);
+        Report.ScanLiveElements(_doc, s, mine, W, "POST-COMMIT REAL GEOMETRY");
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
-        TK.WriteLastSolve(_stateDir, s);   // keep collision fields current for the next DIFF
+        TK.WriteLastSolve(_stateDir, s);   // keep collision/unknown/connection fields current for the next DIFF
 
-        var mine = TK.MarkerElements(_doc);
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");
         W($"PLACED: {mine.Count} elements [{string.Join(", ", byCat)}]");
         W($"IDS: {string.Join(",", mine.Take(40).Select(e => e.Id.Value()))}{(mine.Count > 40 ? ",..." : "")}");
@@ -318,12 +330,18 @@ public sealed class DuctPlacer
         var sb = new StringBuilder();
         sb.Append(Solve(intentJson));   // throws with the named-blocker refusal on trunk fail
         var dto = TK.ReadLastSolve(_stateDir);
-        if (dto == null || dto.Collisions != 0 || dto.SelfHits != 0)
+        if (dto == null || dto.Collisions != 0 || dto.SelfHits != 0 || dto.UnknownPaths != 0)
         {
-            sb.AppendLine($"NOT COMMITTED: draft has HARD {dto?.Collisions ?? -1} / self-overlaps {dto?.SelfHits ?? -1}. Fix the named blocker in the intent and re-run.");
+            sb.AppendLine($"NOT COMMITTED: draft has HARD {dto?.Collisions ?? -1} / UNKNOWN {dto?.UnknownPaths ?? -1} / self-overlaps {dto?.SelfHits ?? -1}. Fix the named blocker or coverage gap and re-run.");
             return sb.ToString();
         }
         sb.Append(Commit());
+        var committed = TK.ReadLastSolve(_stateDir);
+        if (committed != null && (committed.Collisions != 0 || committed.UnknownPaths != 0 || committed.ConnectionFailures != 0))
+        {
+            sb.AppendLine($"NOT KEPT: post-commit real geometry has HARD {committed.Collisions} / UNKNOWN {committed.UnknownPaths} / connection failures {committed.ConnectionFailures}. Inspect before calling Keep().");
+            return sb.ToString();
+        }
         sb.AppendLine(Keep());
         try { sb.AppendLine("PLAN " + ExportPlan()); } catch (Exception ex) { sb.AppendLine("PLAN export skipped: " + ex.Message); }
         return sb.ToString();

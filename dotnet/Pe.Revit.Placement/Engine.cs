@@ -6,9 +6,9 @@ namespace Pe.Revit.Placement;
 // plus links; `avoid` only steers the router.
 internal static class Engine
 {
-    // Routes the intent. Returns the dto (paths only; collision fields are filled by Report.Scan).
-    // Throws with a named-blocker diagnosis when the trunk cannot be routed.
-    public static SolveDto Solve(Document doc, Intent it, Action<string> Say)
+    // Routes the intent. Returns the dto + prepared obstacle index so Report.Scan reuses SpaceWorld
+    // instead of preparing it a second time. Throws with a named-blocker diagnosis on trunk fail.
+    public static (SolveDto Dto, ObstacleIndex Index) Solve(Document doc, Intent it, Action<string> Say)
     {
         double lvlZ = it.Level.ProjectElevation; // internal-origin frame (matches geometry); see DuctPlacer.Scout
         double zTrunk = lvlZ + it.TrunkElevFt;
@@ -157,7 +157,7 @@ internal static class Engine
             var riserTxt = p.Riser != null ? $", riser {Math.Abs(p.Riser.Z1 - p.Riser.Z0):F1} ft {(p.Riser.Z1 > p.Riser.Z0 ? "up" : "down")}" : "";
             Say($"BRANCH {t.id} ok: len {rr.LengthFt:F1} ft, {rr.Bends} bends{riserTxt}; {p.TerminalStatus}");
         }
-        return dto;
+        return (dto, ix);
     }
 
     // ---------- named-blocker refusal diagnosis (mep-solve, verbatim) ----------
@@ -307,10 +307,9 @@ internal static class Engine
 // ---------- the feedback voice (from mep-route, adapted to bbox scan honesty) ----------
 internal static class Report
 {
-    // Scans dto geometry vs a fresh full obstacle index (ALL groups + links + keepOuts, regardless
-    // of avoid). Fills dto.Collisions/Exempted/SelfHits and per-path fields. Prints route grammar:
-    //   PATH header, then HIT (with computed fix:), PASS (walls when not avoided), NEAR, CLEAR.
-    public static void Scan(Document doc, SolveDto s, Action<string> Say)
+    // Scans dto geometry vs a full obstacle index (ALL groups + links + keepOuts, regardless of avoid).
+    // Reuses existingIndex when it covers the scanned paths so Solve() builds SpaceWorld once.
+    public static void Scan(Document doc, SolveDto s, Action<string> Say, ObstacleIndex? existingIndex = null)
     {
         double rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9, zLo = 1e9, zHi = -1e9;
         foreach (var p in s.Paths)
@@ -320,10 +319,18 @@ internal static class Report
                 rx1 = Math.Max(rx1, b.x1); ry1 = Math.Max(ry1, b.y1); zHi = Math.Max(zHi, b.z1);
             }
         if (rx0 > rx1) { Say("SCAN: no paths to check"); return; }
-        var ix = ObstacleIndex.Build(doc, rx0 - 5, ry0 - 5, rx1 + 5, ry1 + 5, zLo - 1, zHi + 1);
-        for (int k = 0; k < s.KeepOut.Count; k++)
-            ix.AddKeepOut(s.KeepOut[k][0], s.KeepOut[k][1], s.KeepOut[k][2], s.KeepOut[k][3], zLo - 1, zHi + 1,
-                k < s.KeepOutNames.Count ? s.KeepOutNames[k] : $"keepOut{k}");
+        ObstacleIndex ix;
+        if (existingIndex != null && existingIndex.Covers(rx0 - 1, ry0 - 1, rx1 + 1, ry1 + 1, zLo - 0.5, zHi + 0.5))
+        {
+            ix = existingIndex;
+        }
+        else
+        {
+            ix = ObstacleIndex.Build(doc, rx0 - 5, ry0 - 5, rx1 + 5, ry1 + 5, zLo - 1, zHi + 1);
+            for (int k = 0; k < s.KeepOut.Count; k++)
+                ix.AddKeepOut(s.KeepOut[k][0], s.KeepOut[k][1], s.KeepOut[k][2], s.KeepOut[k][3], zLo - 1, zHi + 1,
+                    k < s.KeepOutNames.Count ? s.KeepOutNames[k] : $"keepOut{k}");
+        }
 
         var connZones = s.Paths.Where(p => p.Conn != null).Select(p => p.Conn).ToList();
         var avoid = new HashSet<string>(s.Avoid, StringComparer.OrdinalIgnoreCase);
@@ -421,11 +428,143 @@ internal static class Report
         Say($"SUMMARY '{s.IntentName}': {s.Paths.Count} paths | {totLen:F0} ft | HARD {collisions} | UNKNOWN {unknowns} | PASS {passes} | NEAR {nears} | self-overlaps {selfHits} | exempted-at-connections {exempted}");
     }
 
+    // Scans ACTUAL live Revit elements (hand-dragged placeholders pre-commit, or constructed real ducts,
+    // fittings and insulation post-commit) against the full obstacle index so dragged geometry and real
+    // fitting envelopes are never masked by a stale pre-drag SolveDto.
+    public static void ScanLiveElements(Document doc, SolveDto s, IReadOnlyList<Element> elements, Action<string> Say, string phaseLabel)
+    {
+        var items = new List<(long Id, string Label, double x0, double y0, double z0, double x1, double y1, double z1, bool IsLeg)>();
+        double rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9, zLo = 1e9, zHi = -1e9;
+        foreach (var el in elements)
+        {
+            if (TryElementScanBox(el, out var x0, out var y0, out var z0, out var x1, out var y1, out var z1, out var isLeg))
+            {
+                var cat = el.Category?.Name ?? el.GetType().Name;
+                var mark = el.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+                var label = string.IsNullOrWhiteSpace(mark) ? $"{cat}#{el.Id.Value()}" : $"{cat} {mark} (#{el.Id.Value()})";
+                items.Add((el.Id.Value(), label, x0, y0, z0, x1, y1, z1, isLeg));
+                rx0 = Math.Min(rx0, x0); ry0 = Math.Min(ry0, y0); zLo = Math.Min(zLo, z0);
+                rx1 = Math.Max(rx1, x1); ry1 = Math.Max(ry1, y1); zHi = Math.Max(zHi, z1);
+            }
+        }
+        if (items.Count == 0) { Say($"{phaseLabel}: no live elements to check"); return; }
+
+        var ix = ObstacleIndex.Build(doc, rx0 - 5, ry0 - 5, rx1 + 5, ry1 + 5, zLo - 1, zHi + 1);
+        for (int k = 0; k < s.KeepOut.Count; k++)
+            ix.AddKeepOut(s.KeepOut[k][0], s.KeepOut[k][1], s.KeepOut[k][2], s.KeepOut[k][3], zLo - 1, zHi + 1,
+                k < s.KeepOutNames.Count ? s.KeepOutNames[k] : $"keepOut{k}");
+
+        var connZones = s.Paths.Where(p => p.Conn != null).Select(p => p.Conn).ToList();
+        var avoid = new HashSet<string>(s.Avoid, StringComparer.OrdinalIgnoreCase);
+
+        int collisions = 0, exempted = 0, passes = 0, nears = 0, unknowns = 0;
+        foreach (var item in items)
+        {
+            int itemHits = 0;
+            var lines = new List<string>();
+            foreach (var hb in ix.HardHits(item.x0, item.y0, item.z0, item.x1, item.y1, item.z1))
+            {
+                double cx = (Math.Max(item.x0, hb.X0) + Math.Min(item.x1, hb.X1)) / 2;
+                double cy = (Math.Max(item.y0, hb.Y0) + Math.Min(item.y1, hb.Y1)) / 2;
+                double cz = (Math.Max(item.z0, hb.Z0) + Math.Min(item.z1, hb.Z1)) / 2;
+                bool exempt = connZones.Any(zz => Math.Sqrt(Math.Pow(cx - zz[0], 2) + Math.Pow(cy - zz[1], 2) + Math.Pow(cz - zz[2], 2)) < 1.5);
+                if (exempt) { exempted++; continue; }
+                bool isPass = hb.Group == "walls" && !avoid.Contains("walls");
+                if (isPass)
+                {
+                    passes++;
+                    continue;
+                }
+                itemHits++;
+                if (lines.Count < 8)
+                    lines.Add($"  HIT [{item.Label}] vs {hb.Group} {hb.Label} {hb.Id} @({cx:F1},{cy:F1},z{cz:F1})");
+            }
+
+            var mc = ix.MinClearIn(item.x0, item.y0, item.z0, item.x1, item.y1, item.z1);
+            if (mc.Unknown)
+            {
+                unknowns++;
+                lines.Add($"  UNKNOWN [{item.Label}] clearance uncertified ({mc.UnknownReason ?? "unknown"})");
+            }
+            else if (itemHits == 0 && mc.ClearanceIn < 11.9)
+            {
+                nears++;
+                if (mc.ClearanceIn < s.ClearanceIn)
+                    lines.Add($"  TIGHT [{item.Label}] {mc.Label} gap {mc.ClearanceIn:F1} in (< {s.ClearanceIn:F1} in)");
+            }
+            collisions += itemHits;
+            foreach (var l in lines) Say(l);
+        }
+
+        s.Collisions = collisions; s.Exempted = exempted; s.UnknownPaths = unknowns;
+        Say($"{phaseLabel} SUMMARY '{s.IntentName}': {items.Count} live element(s) | HARD {collisions} | UNKNOWN {unknowns} | PASS {passes} | NEAR {nears} | exempted {exempted}");
+    }
+
+    static bool TryElementScanBox(Element el, out double x0, out double y0, out double z0, out double x1, out double y1, out double z1, out bool isLeg)
+    {
+        x0 = y0 = z0 = x1 = y1 = z1 = 0;
+        isLeg = false;
+        if (el is Duct d && d.Location is LocationCurve lc && lc.Curve is Line ln)
+        {
+            var a = ln.GetEndPoint(0);
+            var b = ln.GetEndPoint(1);
+            double ins = d.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS)?.AsDouble() ?? 0.0;
+            double halfW, halfH;
+            var wParam = d.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+            var hParam = d.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+            var diaParam = d.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
+            if (wParam != null && hParam != null && wParam.AsDouble() > 1e-4 && hParam.AsDouble() > 1e-4)
+            {
+                halfW = (wParam.AsDouble() / 2.0) + ins;
+                halfH = (hParam.AsDouble() / 2.0) + ins;
+            }
+            else if (diaParam != null && diaParam.AsDouble() > 1e-4)
+            {
+                halfW = halfH = (diaParam.AsDouble() / 2.0) + ins;
+            }
+            else
+            {
+                halfW = halfH = 0.25 + ins;
+            }
+            bool vert = Math.Abs(b.Z - a.Z) > 0.05 && Math.Abs(b.X - a.X) < 0.05 && Math.Abs(b.Y - a.Y) < 0.05;
+            bool alongX = !vert && Math.Abs(b.Y - a.Y) < 0.05 && Math.Abs(b.Z - a.Z) < 0.05;
+            bool alongY = !vert && Math.Abs(b.X - a.X) < 0.05 && Math.Abs(b.Z - a.Z) < 0.05;
+            double px = vert || alongY ? halfW : (alongX ? 0 : halfW);
+            double py = vert || alongX ? halfW : (alongY ? 0 : halfW);
+            double pz = vert ? 0 : halfH;
+            x0 = Math.Min(a.X, b.X) - px; x1 = Math.Max(a.X, b.X) + px;
+            y0 = Math.Min(a.Y, b.Y) - py; y1 = Math.Max(a.Y, b.Y) + py;
+            z0 = Math.Min(a.Z, b.Z) - pz; z1 = Math.Max(a.Z, b.Z) + pz;
+            isLeg = !vert;
+            return true;
+        }
+        var bb = el.get_BoundingBox(null);
+        if (bb == null) return false;
+        x0 = bb.Min.X; y0 = bb.Min.Y; z0 = bb.Min.Z;
+        x1 = bb.Max.X; y1 = bb.Max.Y; z1 = bb.Max.Z;
+        return x1 > x0 && y1 > y0 && z1 > z0;
+    }
+
     // Endpoint honesty: when trunk.from/to was declared as {"element": id}, measure the gap from
     // the trunk's path end to that element's nearest physical connector. A run that floats 18 ft
     // above its fan while every collision line reads clean is NOT done — say so, with the fix.
     public static void EndpointGaps(Document doc, SolveDto s, Action<string> Say)
     {
+        var realDucts = TK.MarkerRealDucts(doc);
+        if (realDucts.Count > 0)
+        {
+            var realEnds = realDucts
+                .SelectMany(d => d.ConnectorManager?.Connectors.Cast<Connector>() ?? Enumerable.Empty<Connector>())
+                .Where(c => c.ConnectorType == ConnectorType.End)
+                .Select(c => new[] { c.Origin.X, c.Origin.Y, c.Origin.Z })
+                .ToList();
+            if (realEnds.Count > 0)
+            {
+                CheckClosest(doc, s, "trunk.from", s.FromElementId, realEnds, Say);
+                CheckClosest(doc, s, "trunk.to", s.ToElementId, realEnds, Say);
+                return;
+            }
+        }
         var trunk = s.Paths.FirstOrDefault(p => p.Kind == "trunk");
         if (trunk == null) return;
         List<double[]> pts;
@@ -435,6 +574,31 @@ internal static class Report
         else return;
         Check(doc, s, "trunk.from", s.FromElementId, pts[0], Say);
         Check(doc, s, "trunk.to", s.ToElementId, pts[pts.Count - 1], Say);
+    }
+
+    static void CheckClosest(Document doc, SolveDto s, string which, long? idv, List<double[]> candidates, Action<string> Say)
+    {
+        if (idv == null || candidates.Count == 0) return;
+        var el = doc.GetElement(idv.Value.ToElementId());
+        if (el == null) { Say($"ENDPOINT {which} -> #{idv}: element no longer in model"); return; }
+        var cm = (el as FamilyInstance)?.MEPModel?.ConnectorManager ?? (el as MEPCurve)?.ConnectorManager;
+        var conns = cm?.Connectors.Cast<Connector>()
+            .Where(c => c.ConnectorType == ConnectorType.End || c.ConnectorType == ConnectorType.Curve)
+            .Where(c => { try { return c.Domain == Domain.DomainHvac; } catch { return false; } })
+            .ToList();
+        if (conns == null || conns.Count == 0) { Check(doc, s, which, idv, candidates[0], Say); return; }
+        double[] bestEnd = candidates[0];
+        double bestDist = double.MaxValue;
+        foreach (var cand in candidates)
+        {
+            var pt = new XYZ(cand[0], cand[1], cand[2]);
+            foreach (var c in conns)
+            {
+                var d = c.Origin.DistanceTo(pt);
+                if (d < bestDist) { bestDist = d; bestEnd = cand; }
+            }
+        }
+        Check(doc, s, which, idv, bestEnd, Say);
     }
 
     static void Check(Document doc, SolveDto s, string which, long? idv, double[] end, Action<string> Say)
@@ -471,7 +635,9 @@ internal static class Report
     public static string Verdict(SolveDto s, bool committed)
     {
         if (s.UnknownPaths > 0)
-            return $"VERDICT: {s.UnknownPaths} path(s) have uncertified UNKNOWN clearance (unloaded link or non-manifold enclosure). Inspect coverage/geometry before committing.";
+            return $"VERDICT: {s.UnknownPaths} path(s)/element(s) have uncertified UNKNOWN clearance (unloaded link or non-manifold enclosure). Inspect coverage/geometry before committing.";
+        if (committed && s.ConnectionFailures > 0)
+            return $"VERDICT: {s.ConnectionFailures} required connection(s) failed during conversion (elbows/takeoffs/terminals). Inspect COMMIT log before keeping.";
         if (s.Collisions == 0 && s.SelfHits == 0)
             return committed
                 ? "VERDICT: clear. Export evidence via ExportPlan()/ExportIso() and hand back."

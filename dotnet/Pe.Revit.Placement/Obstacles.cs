@@ -35,6 +35,12 @@ internal sealed class ObstacleIndex
     private readonly Aabb _worldScope;
     private readonly Dictionary<(long? LinkInstanceId, long ElementId), ObstacleBox> _rowLookup = new();
 
+    public bool Covers(double x0, double y0, double x1, double y1, double z0, double z1) =>
+        _world is not null
+        && _worldScope.MinX <= x0 && _worldScope.MaxX >= x1
+        && _worldScope.MinY <= y0 && _worldScope.MaxY >= y1
+        && _worldScope.MinZ <= z0 && _worldScope.MaxZ >= z1;
+
     public ObstacleIndex() { }
 
     private ObstacleIndex(World world, Filter baseFilter, Aabb worldScope)

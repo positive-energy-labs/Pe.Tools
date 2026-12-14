@@ -50,9 +50,10 @@ internal static class Draft
     }
 
     // ---------- COMMIT: current marked placeholders -> connected real ducts + fittings ----------
-    public static List<string> CommitConvert(Document doc, SolveDto s)
+    public static (List<string> Log, int ConnectionFailures) CommitConvert(Document doc, SolveDto s)
     {
         var log = new List<string>();
+        int connectionFailures = 0;
 
         // replace-on-commit: drop previously committed REAL marked elements, keep the placeholders
         var stale = TK.MarkerElements(doc)
@@ -84,6 +85,11 @@ internal static class Draft
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
 
         // elbow-connect consecutive pieces (ConvertDuctPlaceholders then emits the elbow fittings)
+        var branchLiveStarts = new Dictionary<string, XYZ>(StringComparer.Ordinal);
+        foreach (var pair in chains)
+        {
+            if (pair.Value.Count > 0) branchLiveStarts[pair.Key] = pair.Value[0].a;
+        }
         int elbowOk = 0, elbowTry = 0;
         foreach (var pair in chains)
         {
@@ -94,12 +100,20 @@ internal static class Draft
                 double gap = chain[i].b.DistanceTo(chain[i + 1].a);
                 if (gap > 0.05)
                 {
-                    if (gap < 5.0) log.Add($"  corner gap {key}#{i}->{i + 1}: {gap:F2} ft — left unconnected (dragged apart? re-solve or drag back)");
+                    if (gap < 5.0)
+                    {
+                        connectionFailures++;
+                        log.Add($"  corner gap {key}#{i}->{i + 1}: {gap:F2} ft — left unconnected (dragged apart? re-solve or drag back)");
+                    }
                     continue;
                 }
                 elbowTry++;
-                try { if (MechanicalUtils.ConnectDuctPlaceholdersAtElbow(doc, chain[i].ph.Id, chain[i + 1].ph.Id)) elbowOk++; }
-                catch (Exception ex) { log.Add($"  elbow-connect {key}#{i}->{i + 1} failed: {Short(ex)}"); }
+                try
+                {
+                    if (MechanicalUtils.ConnectDuctPlaceholdersAtElbow(doc, chain[i].ph.Id, chain[i + 1].ph.Id)) elbowOk++;
+                    else { connectionFailures++; log.Add($"  elbow-connect {key}#{i}->{i + 1} returned false"); }
+                }
+                catch (Exception ex) { connectionFailures++; log.Add($"  elbow-connect {key}#{i}->{i + 1} failed: {Short(ex)}"); }
             }
         }
         doc.Regenerate();
@@ -140,19 +154,21 @@ internal static class Draft
         foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.Points.Count > 0))
         {
             branchCount++;
-            var start = new XYZ(p.Points[0][0], p.Points[0][1], p.ZFt);
+            var start = branchLiveStarts.TryGetValue(p.Key, out var liveStart)
+                ? liveStart
+                : new XYZ(p.Points[0][0], p.Points[0][1], p.ZFt);
             var tap = fittings.FirstOrDefault(f => f.c.DistanceTo(start) < 0.8);
             if (tap.e != null) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.e.Id.Value()})"); continue; }
             var host = reals.FirstOrDefault(r => DistToSeg(start, r.a, r.b) < 0.1
                 && Math.Abs(r.a.Z - r.b.Z) < 0.05
                 && !(r.a.DistanceTo(start) < 0.15 || r.b.DistanceTo(start) < 0.15));
             var mine = reals.FirstOrDefault(r => (r.a.DistanceTo(start) < 0.5 || r.b.DistanceTo(start) < 0.5) && r.d != host.d);
-            if (host.d == null) { log.Add($"  takeoff skipped ({p.Key}): no trunk duct under ({start.X:F1},{start.Y:F1})"); continue; }
-            if (mine.d == null) { log.Add($"  takeoff skipped ({p.Key}): no branch duct starting at ({start.X:F1},{start.Y:F1})"); continue; }
+            if (host.d == null) { connectionFailures++; log.Add($"  takeoff skipped ({p.Key}): no trunk duct under ({start.X:F1},{start.Y:F1})"); continue; }
+            if (mine.d == null) { connectionFailures++; log.Add($"  takeoff skipped ({p.Key}): no branch duct starting at ({start.X:F1},{start.Y:F1})"); continue; }
             var bc = NearestConnector(mine.d, start);
-            if (bc == null) { log.Add($"  takeoff skipped ({p.Key}): branch connector not found"); continue; }
+            if (bc == null) { connectionFailures++; log.Add($"  takeoff skipped ({p.Key}): branch connector not found"); continue; }
             try { var fi = doc.Create.NewTakeoffFitting(bc, host.d); TK.Tag(fi); takeoffs++; }
-            catch (Exception ex) { log.Add($"  takeoff FAILED ({p.Key}): {Short(ex)}"); }
+            catch (Exception ex) { connectionFailures++; log.Add($"  takeoff FAILED ({p.Key}): {Short(ex)}"); }
         }
         doc.Regenerate();
         log.Add($"TAKEOFFS: {converted + takeoffs}/{branchCount} ({converted} taps from conversion, {takeoffs} takeoff fittings)");
@@ -162,7 +178,7 @@ internal static class Draft
         {
             var term = doc.GetElement(p.TerminalId.ToElementId()) as FamilyInstance;
             var tc = TerminalConnector(term);
-            if (tc == null) { log.Add($"  connect {p.Key}: terminal connector not found"); continue; }
+            if (tc == null) { if (p.Connect) connectionFailures++; log.Add($"  connect {p.Key}: terminal connector not found"); continue; }
             if (tc.IsConnected) { log.Add($"  connect {p.Key}: terminal already connected -> near-connect (duct ends {Setback * 12:F1} in short)"); continue; }
             if (!p.Connect) { log.Add($"  connect {p.Key}: connect=false (drop ends near terminal)"); continue; }
             reals = TK.MarkerRealDucts(doc)
@@ -176,12 +192,12 @@ internal static class Draft
                 .OrderBy(x => x.c.Origin.DistanceTo(tc.Origin))
                 .FirstOrDefault();
             if (end.c == null || end.c.Origin.DistanceTo(tc.Origin) > 0.5)
-            { log.Add($"  connect {p.Key}: no free duct end near terminal connector"); continue; }
+            { connectionFailures++; log.Add($"  connect {p.Key}: no free duct end near terminal connector"); continue; }
             try { end.c.ConnectTo(tc); log.Add($"  connect {p.Key}: CONNECTED"); }
-            catch (Exception ex) { log.Add($"  connect {p.Key}: failed ({Short(ex)})"); }
+            catch (Exception ex) { connectionFailures++; log.Add($"  connect {p.Key}: failed ({Short(ex)})"); }
         }
         doc.Regenerate();
-        return log;
+        return (log, connectionFailures);
     }
 
     static void SetSize(Duct d, PathDto p)
