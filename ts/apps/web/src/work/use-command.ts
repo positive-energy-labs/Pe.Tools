@@ -31,14 +31,16 @@ const isCommandKey = (key: string): key is keyof typeof commandTable =>
 /** Send a command over whichever transport its contract handle declares (journal or direct read/control). */
 export async function submitCommand(
   admission: ActionAdmission,
+  client: Pick<typeof peClient, "response"> = peClient,
 ): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
   if (!isCommandKey(admission.key)) throw Error(`Unknown command: ${admission.key}`);
-  return sendCommand(handle(admission.key), admission);
+  return sendCommand(handle(admission.key), admission, client);
 }
 
 async function sendCommand(
   command: CommandHandle,
   admission: ActionAdmission,
+  client: Pick<typeof peClient, "response">,
 ): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
   if (command.key !== admission.key) throw Error("Handle and admission command differ");
   if (command.via === "command") return submitAction(admission);
@@ -48,13 +50,13 @@ async function sendCommand(
   let started = performance.now();
   let response: Response;
   if (route === "actions.read") {
-    response = await peClient.response(
+    response = await client.response(
       "actions.read",
       { query: { id: String(admission.input.id) } },
       { signal },
     );
   } else if (route === "action.cancel") {
-    response = await peClient.response(
+    response = await client.response(
       "action.cancel",
       { body: httpRoutes["action.cancel"].body.parse(admission.input) },
       { signal },
@@ -70,7 +72,7 @@ async function sendCommand(
     } else if (admission.target.kind === "session")
       headers[HOST_RPC_BRIDGE_SESSION_HEADER] = admission.target.session;
     started = performance.now();
-    response = await peClient.response(
+    response = await client.response(
       "operation.call",
       { body: { key: op.key, request: admission.input.request } },
       { headers, signal },
@@ -81,7 +83,7 @@ async function sendCommand(
       route === familyReadingRoute && command.key !== savedFamilyRead
         ? workHandleSchema.parse(work).key
         : undefined;
-    response = await peClient.response(
+    response = await client.response(
       route,
       {
         body: {

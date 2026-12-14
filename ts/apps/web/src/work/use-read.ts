@@ -133,7 +133,7 @@ async function fetchStateless<T>(
       args: {
         ...parsedArgs,
         target: normalizeTarget(picked),
-        ...(built.args ?? {}),
+        ...built.args,
       },
     };
     const raw = await postReadsValue(options.client, read.key, body, signal);
@@ -265,7 +265,7 @@ export function useRead<T>(
               try {
                 const answer = await fetchStateless<T>(
                   current.read,
-                  { ...(current.args ?? {}) },
+                  { ...current.args },
                   {
                     target: current.target,
                     fixture: current.fixture,
