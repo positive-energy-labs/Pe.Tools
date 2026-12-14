@@ -20,7 +20,6 @@ import {
   Refused,
   RevitRead,
   type ActionJournal,
-  type InProcDoor,
   type ProductFileRead,
   type RevitFleet,
 } from "@pe/host-core";
@@ -66,7 +65,6 @@ export interface DesktopReadRuntime {
   workspace?: RouteWorkspace;
   journal?: ActionJournal["Service"];
   fleet?: RevitFleet["Service"];
-  inProc?: InProcDoor;
   openDocuments?: () => Promise<readonly DocumentRow[]>;
   shellTimeline?: (args: unknown) => Promise<ShellTimeline>;
 }

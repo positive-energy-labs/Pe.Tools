@@ -15,7 +15,7 @@ import { homeKind, read } from "./kinds.ts";
 import { firmHome } from "./product-paths.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
-export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
+const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
 /** `posthog.api-key` is the dev lane's ingest key: a firm file may carry it, a coworker never needs it. */
 export type KeyRole = (typeof keyRoles)[number] | "posthog.api-key";
 

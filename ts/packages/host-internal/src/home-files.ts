@@ -1,4 +1,4 @@
-import { firmSettingsDir, homes } from "./target-homes.ts";
+import { firmSettingsDir, homes, type projectHomeAcceptance } from "./target-homes.ts";
 /**
  * The host's file inputs (ADR 0031 rule 1): the firm files, and each home a product reads itself. A
  * body reads them through this service so a test or a recording can answer instead of the disk. A
@@ -6,25 +6,58 @@ import { firmSettingsDir, homes } from "./target-homes.ts";
  * owner's schema and seed, so the recording holds the input, never a derived fallback.
  */
 import { Context, Effect, Layer } from "effect";
-import { createHash } from "node:crypto";
-import { existsSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { z } from "zod";
 
 import type { Home } from "@pe/host-contracts/homes";
 import { firmOwner, type FirmFile } from "./firm-file.ts";
-import { readSettingsFile } from "./settings-files.ts";
+import { sha256Hex } from "@pe/host-contracts/node/kinds";
+import type { SettingTierRead } from "@pe/host-contracts/agent";
+
+/** Logical ContentStore address, derived from the tier and resolved desktop root. */
+export const desktopHomeId = (tier: string, root: string) =>
+  `home_${sha256Hex(`${tier}\0${resolve(root)}`).slice(0, 16)}`;
+
+/** An accepted pointer is the only input. Work and ribbon use publicId, Homes uses storageId. */
+export function desktopProject(
+  home: Extract<ReturnType<typeof projectHomeAcceptance>, { kind: "bound" }>,
+) {
+  const { pointer, root, identity } = home;
+  return {
+    pointer,
+    root,
+    identity,
+    publicId: sha256Hex(`settings-home\0${identity}`),
+    storageId: desktopHomeId("project", root),
+    label: pointer.slice(pointer.lastIndexOf("/") + 1),
+  } as const;
+}
 
 /**
- * The desktop `ContentStore`'s opaque id for a home root (`apps/host/src/local/content-store.ts`
- * mints the same): a hash of tier and resolved root, so no OS path is ever stored.
+ * The one reader of a `Settings/<owner>.json` file, in any home: absent (no hash and no error), or
+ * its hash with its JSON object. A file that is not a JSON object is kept and reported, never used.
  */
-export const desktopHomeId = (tier: string, root: string) =>
-  `home_${createHash("sha256")
-    .update(`${tier}\0${resolve(root)}`)
-    .digest("hex")
-    .slice(0, 16)}`;
+export function readSettingsFile(path: string): Pick<SettingTierRead, "sha256" | "json" | "error"> {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { sha256: null }
+      : { sha256: null, error: String(error) };
+  }
+  const sha256 = sha256Hex(bytes);
+  try {
+    const json: unknown = JSON.parse(bytes.toString("utf8").replace(/^﻿/, ""));
+    return json !== null && typeof json === "object" && !Array.isArray(json)
+      ? { sha256, json }
+      : { sha256, error: "The file is not a JSON object" };
+  } catch (error) {
+    return { sha256, error: String(error) };
+  }
+}
 
 /**
  * A home whose files the kernel cannot read as cells: its product's reader, given every tier's

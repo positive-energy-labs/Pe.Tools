@@ -693,6 +693,22 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   // Build ONE shared inner router (everything except `/pe/mcp`), with ONE `RouteWorkspace`, ONE
   // `ThreadPointerPort`, ONE `doorPermissionMiddleware`, and ONE `peRoutesLayer` (zero double-build
   // and zero loopback HTTP — P-062, P-067, P-070, P-072).
+  let liveInProc: InProcDoor | undefined;
+  const inProcProxy: InProcDoor = {
+    handle: (request, id) => {
+      if (!liveInProc) return Promise.reject(new TypeError("The in-process Pe door is not ready."));
+      return liveInProc.handle(request, id);
+    },
+    fetch: (id) => (input, init) => {
+      if (!liveInProc) return Promise.reject(new TypeError("The in-process Pe door is not ready."));
+      return liveInProc.fetch(id)(input, init);
+    },
+    client: (id) => {
+      if (!liveInProc) throw new TypeError("The in-process Pe door is not ready.");
+      return liveInProc.client(id);
+    },
+  };
+
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const history = yield* CheckpointHistory;
@@ -782,26 +798,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           )
         : Layer.merge(noRevitBoundary(), noRevitHostStatusRoute);
 
-      let liveInProc: InProcDoor | undefined;
-      const inProcProxy: InProcDoor = {
-        handle: (request, id) => {
-          if (!liveInProc)
-            return Promise.reject(new TypeError("The in-process Pe door is not ready."));
-          return liveInProc.handle(request, id);
-        },
-        fetch: (id) => (input, init) => {
-          if (!liveInProc)
-            return Promise.reject(new TypeError("The in-process Pe door is not ready."));
-          return liveInProc.fetch(id)(input, init);
-        },
-        client: (id) => {
-          if (!liveInProc) throw new TypeError("The in-process Pe door is not ready.");
-          return liveInProc.client(id);
-        },
-      };
-
-      readRuntime.inProc = inProcProxy;
-
       const innerRoutes = Layer.mergeAll(
         revitRoutes,
         callRoutes,
@@ -862,7 +858,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   );
   const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(baseServices));
   const services = familiesReaderLayer.pipe(Layer.provideMerge(marksServices));
-  return { routes, services };
+  return { routes, services, inProc: inProcProxy };
 }
 
 const familiesReaderLayer = FamiliesReader.layer(

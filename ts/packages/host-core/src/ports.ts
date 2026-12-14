@@ -117,9 +117,10 @@ export class ContentStore extends Context.Service<
   ContentStore,
   {
     readonly homes: Effect.Effect<ReadonlyArray<HomeRef>, ContentError>;
-    /** Turns what Revit reports for a document's project home (an OS path today) into a `HomeRef`.
-     *  The pointer itself is never persisted by core. */
+    /** Resolve the target document's full relative pointer to a logical home. */
     readonly locate: (pointer: string) => Effect.Effect<Option.Option<HomeRef>, ContentError>;
+    /** Work identity of a registered project storage address, from this adapter alone. */
+    readonly projectPublicId: (homeId: string) => string | null;
     readonly read: (
       at: ContentAddress,
     ) => Effect.Effect<Option.Option<BlobRef & { readonly bytes: Uint8Array }>, ContentError>;
@@ -193,7 +194,7 @@ export class RevitTransport extends Context.Service<
   }
 >()("pe/RevitTransport") {}
 
-/* ── 5. PrincipalVerifier / Credentials: the auth edge ────────────────────────────────────── */
+/* ── 5. PrincipalVerifier: the auth edge ────────────────────────────────────── */
 export type PersonRole = "owner" | "client" | "guest";
 export interface AgentRunRef {
   readonly thread: string;
@@ -237,18 +238,6 @@ export class PrincipalVerifier extends Context.Service<
     readonly runs: Stream.Stream<RunLifecycle>;
   }
 >()("pe/PrincipalVerifier") {}
-export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", {
-  slot: Schema.String,
-  code: Schema.Literals(["absent", "expired", "unavailable"]),
-}) {}
-export class Credentials extends Context.Service<
-  Credentials,
-  {
-    /** Core never holds a secret. Local: attaches a header. Cloud: may rewrite to a firm proxy. */
-    readonly authorize: (slot: string, request: Request) => Effect.Effect<Request, CredentialError>;
-    readonly status: (slot: string) => Effect.Effect<"present" | "absent" | "expired">;
-  }
->()("pe/Credentials") {}
 
 /* ── 6. HostConfig: a value, not a port ───────────────────────────────────────────────────── */
 /** No OS path, pid or executable here: those are the shell's. Clock and Tracer are Effect's own. */
@@ -295,28 +284,12 @@ export type AttemptOutcome =
   | { readonly kind: "refused"; readonly message: string } // provably not dispatched
   | ({ readonly kind: "cancelled"; readonly notDispatched?: true } & NativeStepEvidence)
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
-interface StandardSchema {
-  readonly "~standard": {
-    readonly version: 1;
-    readonly vendor: string;
-    readonly validate: (value: unknown) => unknown;
-  };
-}
 export interface RouteContribution {
   readonly method: "GET" | "POST" | "PUT" | "DELETE";
   /** Must sit under a prefix the core does not own; a clash fails the boot, never shadows. */
   readonly path: string;
   readonly mount: "Reading" | "Command";
   readonly handle: (request: Request) => Effect.Effect<Response, never, RequestIdentity>;
-}
-export interface ToolContribution {
-  readonly name: string;
-  readonly description: string;
-  readonly input: StandardSchema;
-  readonly writes: boolean;
-  readonly run: (
-    input: unknown,
-  ) => Effect.Effect<unknown, { readonly message: string }, RequestIdentity>;
 }
 /** A journal step kind the core cannot run itself (today: the `pe-revit` CLI child). Same three
  *  verbs and the same honesty as the Fleet: no retry, `opState` is the only recovery read. */
@@ -334,10 +307,9 @@ export class HostContributions extends Context.Service<
   HostContributions,
   {
     readonly routes: ReadonlyArray<RouteContribution>;
-    readonly tools: ReadonlyArray<ToolContribution>;
     readonly steps: ReadonlyArray<StepContribution>;
   }
 >()("pe/HostContributions") {
   /** The cloud shell, and Gate 3's default. */
-  static readonly none = { routes: [], tools: [], steps: [] } as const;
+  static readonly none = { routes: [], steps: [] } as const;
 }

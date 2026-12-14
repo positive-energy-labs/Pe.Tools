@@ -57,11 +57,10 @@ const rpcIdOf = (body: unknown): string | number | undefined => {
 };
 
 /** Dispatch an invocation's private origin inside the host, retaining its verified caller. */
-export const inProcHandler =
-  (door: InProcDoor, identity: RequestIdentityValue) => (request: Request) => {
-    const url = new URL(request.url);
-    return door.fetch(identity)(url.pathname + url.search, request);
-  };
+const inProcHandler = (door: InProcDoor, identity: RequestIdentityValue) => (request: Request) => {
+  const url = new URL(request.url);
+  return door.fetch(identity)(url.pathname + url.search, request);
+};
 
 type McpServer = Awaited<ReturnType<typeof createPeaMcpServer>>;
 type Session = {

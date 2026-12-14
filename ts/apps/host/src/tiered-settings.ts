@@ -1,7 +1,8 @@
 import { NodeServices } from "@effect/platform-node";
 import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
-import { homes, projectHome } from "@pe/host-internal/target-homes";
+import { desktopProject } from "@pe/host-internal/home-files";
+import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import { Effect, type Context } from "effect";
 import { z } from "zod";
@@ -131,11 +132,13 @@ export function createHomeWriteTimelineSource(
         ),
       );
       for (const work of works) {
-        const document = documents.find(
-          (doc) => work.binding === "document" && doc.key === work.target,
-        );
-        const project = projectHome(document?.projectHome);
-        if (project) homeIds.add(homeIdOf("project", project));
+        if (work.binding === "document") {
+          const rows = documents.filter((doc) => doc.key === work.target);
+          if (rows.length === 1) {
+            const project = projectHomeAcceptance(rows[0]!.projectHome);
+            if (project.kind === "bound") homeIds.add(desktopProject(project).storageId);
+          }
+        }
         if (work.binding === "file" && work.route === "settings") {
           const root = await resolver.resolve(work.file.home);
           const tier =
@@ -343,13 +346,19 @@ function prepareSettingWrite(
     seen.add(key);
   }
   const read = readTier(request.tier, request.owner, context.pointer);
-  if (request.owner === "toolbar" && request.tier === "project") {
+  if (
+    request.tier === "project" &&
+    (request.owner === "toolbar" || request.expectedHomeId !== undefined)
+  ) {
     const homeId = projectSettingsHomeId(context.pointer);
     if (!homeId || homeId !== request.expectedHomeId)
       return {
         ok: false,
         status: 409,
-        message: "Project toolbar settings home changed. Reopen the toolbar menu.",
+        message:
+          request.owner === "toolbar"
+            ? "Project toolbar settings home changed. Reopen the toolbar menu."
+            : "Project settings home changed. Reopen the settings file.",
       };
   }
   if (read.home === null || read.path === null)

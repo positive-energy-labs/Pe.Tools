@@ -1,11 +1,10 @@
 import { SETTING_TIERS, type SettingTier, type SettingTierRead } from "@pe/host-contracts/agent";
 import { firmHome, noFirmHomeText, userRoot } from "@pe/host-contracts/node/product-paths";
-import { readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { desktopProject, readSettingsFile } from "./home-files.ts";
+import { basename, join } from "node:path";
 import { projectHomeAcceptance, projectHomeRefusalText, sharedDriveRoot } from "./target-homes.ts";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { firmOwner } from "./firm-file.ts";
 
 /**
@@ -13,8 +12,8 @@ import { firmOwner } from "./firm-file.ts";
  * the first write creates `Pe.Tools` and stays the same afterwards. Null when the pointer is refused.
  */
 export function projectSettingsHomeId(pointer: string | null | undefined): string | null {
-  const accepted = projectHomeAcceptance(pointer);
-  return accepted.kind === "bound" ? sha256Hex(`settings-home\0${accepted.identity}`) : null;
+  const home = projectHomeAcceptance(pointer);
+  return home.kind === "bound" ? desktopProject(home).publicId : null;
 }
 
 export function tierHome(
@@ -33,34 +32,10 @@ export function tierHome(
       : { home: null, name: null, notFound: noFirmHomeText(firm) };
   }
   const accepted = projectHomeAcceptance(pointer);
-  // Pe's files sit in one child folder of the folder the humans use; that folder is the name.
-  return accepted.kind === "bound"
-    ? { home: accepted.root, name: basename(dirname(accepted.root)) }
-    : { home: null, name: null, notFound: projectHomeRefusalText(accepted.reason, pointer) };
-}
-
-/**
- * The one reader of a `Settings/<owner>.json` file, in any home: absent (no hash and no error), or
- * its hash with its JSON object. A file that is not a JSON object is kept and reported, never used.
- */
-export function readSettingsFile(path: string): Pick<SettingTierRead, "sha256" | "json" | "error"> {
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { sha256: null }
-      : { sha256: null, error: String(error) };
-  }
-  const sha256 = sha256Hex(bytes);
-  try {
-    const json: unknown = JSON.parse(bytes.toString("utf8").replace(/^﻿/, ""));
-    return json !== null && typeof json === "object" && !Array.isArray(json)
-      ? { sha256, json }
-      : { sha256, error: "The file is not a JSON object" };
-  } catch (error) {
-    return { sha256, error: String(error) };
-  }
+  if (accepted.kind === "refused")
+    return { home: null, name: null, notFound: projectHomeRefusalText(accepted.reason, pointer) };
+  const { root, label } = desktopProject(accepted);
+  return { home: root, name: label };
 }
 
 /** One tier's file as it stands. */

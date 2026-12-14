@@ -323,7 +323,7 @@ async function bootLiveHost(options: {
     },
   });
 
-  const { routes, services } = makePeAppLayer(
+  const { routes, services, inProc } = makePeAppLayer(
     {
       config: hostOwnership,
       coreLayer,
@@ -411,6 +411,7 @@ async function bootLiveHost(options: {
     homeRead: Context.get(serviceContext, HomeRead),
     homesService: Context.get(serviceContext, HomesService),
     readRuntime,
+    inProc,
     fleet,
     journal,
     history,
@@ -855,7 +856,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       const peaRun = { thread: "thr-stop-d006", turn: "turn-stop-1" };
       await settle(host.runs.open(peaRun, [], false));
       const peaActionId = randomUUID();
-      const peaInProcRes = await host.readRuntime.inProc!.handle(
+      const peaInProcRes = await host.inProc.handle(
         new Request(`${IN_PROC_BASE_URL}/actions`, {
           method: "POST",
           headers: { "content-type": "application/json" },

@@ -22,7 +22,6 @@ import {
   CacheDb,
   CheckpointHistory,
   ContentStore,
-  Credentials,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -508,14 +507,12 @@ describe("Gate 3: two-instance portability harness", () => {
   );
 
   effectTest(
-    "5. PrincipalVerifier, Credentials, HostConfig, HostContributions, and optional desktop layers",
+    "5. PrincipalVerifier, HostConfig, HostContributions, and optional desktop layers",
     () =>
       Effect.gen(function* () {
         const { a, b } = yield* bootTwoHosts;
         const verifierA = Context.get(a.ctx, PrincipalVerifier);
         const verifierB = Context.get(b.ctx, PrincipalVerifier);
-        const credsA = Context.get(a.ctx, Credentials);
-        const credsB = Context.get(b.ctx, Credentials);
         const configA = Context.get(a.ctx, HostConfig);
         const configB = Context.get(b.ctx, HostConfig);
         const contribA = Context.get(a.ctx, HostContributions);
@@ -592,29 +589,6 @@ describe("Gate 3: two-instance portability harness", () => {
         });
         yield* Effect.yieldNow;
         expect(yield* Queue.size(runsB)).toBe(0);
-
-        // Credentials header injection & isolation (`absent` on Host B).
-        a.controls.credentials.setSlot("openai.api-key", {
-          header: "authorization",
-          value: "Bearer secret-host-a",
-        });
-        expect(yield* credsA.status("openai.api-key")).toBe("present");
-        expect(yield* credsB.status("openai.api-key")).toBe("absent");
-
-        const authorized = yield* credsA.authorize(
-          "openai.api-key",
-          new Request("https://api.openai.com/v1/responses"),
-        );
-        expect(authorized.headers.get("authorization")).toBe("Bearer secret-host-a");
-
-        const missingCred = yield* Effect.result(
-          credsB.authorize("openai.api-key", new Request("https://api.openai.com/v1/responses")),
-        );
-        expect(missingCred._tag).toBe("Failure");
-        if (missingCred._tag === "Failure") {
-          expect(missingCred.failure._tag).toBe("CredentialError");
-          expect(missingCred.failure.code).toBe("absent");
-        }
 
         // Optional desktop layers refuse as `unavailable`.
         const rhvacRes = yield* Effect.result(rhvacA.run({ op: "open", input: { path: "a.r10" } }));

@@ -1160,7 +1160,8 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const workRead = Context.get(host.ctx, WorkRead);
         const workWrite = Context.get(host.ctx, WorkWrite);
 
-        const baseHomes = yield* Context.get(host.ctx, ContentStore).homes;
+        const content = Context.get(host.ctx, ContentStore);
+        const baseHomes = yield* content.homes;
         const firmHome = baseHomes.find((h) => h.tier === "firm")!;
         const userHome = baseHomes.find((h) => h.tier === "user")!;
         const projA = host.controls.content.registerPointer("\\\\server\\Projects\\A", {
@@ -1202,12 +1203,18 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
         const projAKey: WorkKey = {
           binding: "file",
           route: "settings",
-          file: { home: `project:${projA.homeId}`, path: "Settings/ducts.json" },
+          file: {
+            home: `project:${content.projectPublicId(projA.homeId)}`,
+            path: "Settings/ducts.json",
+          },
         };
         const projBKey: WorkKey = {
           binding: "file",
           route: "settings",
-          file: { home: `project:${projB.homeId}`, path: "Settings/ducts.json" },
+          file: {
+            home: `project:${content.projectPublicId(projB.homeId)}`,
+            path: "Settings/ducts.json",
+          },
         };
 
         // Historical pre-admission home_write (seq 1) must NEVER satisfy a later command!

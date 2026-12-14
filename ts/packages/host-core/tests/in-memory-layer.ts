@@ -14,8 +14,6 @@ import {
   CacheDb,
   ContentError,
   ContentStore,
-  CredentialError,
-  Credentials,
   DbError,
   HostConfig,
   HostContributions,
@@ -224,12 +222,6 @@ export interface InMemoryHostControls {
     ) => void;
     readonly emitRun: (event: RunLifecycle) => Effect.Effect<void>;
   };
-  readonly credentials: {
-    readonly setSlot: (
-      slot: string,
-      entry: { readonly header: string; readonly value: string; readonly expired?: boolean } | null,
-    ) => void;
-  };
 }
 
 export interface InMemoryTestLayerOptions {
@@ -251,7 +243,6 @@ export type InMemoryHostServices =
   | ContentStore
   | RevitTransport
   | PrincipalVerifier
-  | Credentials
   | HostConfig
   | HostContributions
   | RhvacRunner;
@@ -266,8 +257,7 @@ const jsonWireResponse = (status: number, payload: unknown) => ({
 
 /**
  * Create an isolated in-memory host Layer + test controls.
- * All mutable state (SQLite DBs, blobs, content homes, fences, Revit sessions, verifier,
- * credentials) is allocated fresh inside each `Layer.effect`/`Layer.sync` build so building one
+ * All mutable state (SQLite DBs, blobs, content homes, fences, Revit sessions, verifier) is allocated fresh inside each `Layer.effect`/`Layer.sync` build so building one
  * `Layer` twice yields two completely isolated host instances.
  */
 export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}): {
@@ -575,6 +565,8 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       return ContentStore.of({
         homes,
         locate,
+        projectPublicId: (id) =>
+          homeRefs.get(id)?.tier === "project" ? sha256Hex(`project\0${id}`) : null,
         read,
         list,
         write,
@@ -855,34 +847,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     }),
   );
 
-  /* ── 7. FakeCredentials (per-build Map) ── */
-  type SlotEntry = { readonly header: string; readonly value: string; readonly expired?: boolean };
-  const initialSlots = new Map<string, SlotEntry>();
-  let latestCredentialSlots: Map<string, SlotEntry> | undefined;
-
-  const credentialsLayer = Layer.sync(Credentials, () => {
-    const credentialSlots = new Map(initialSlots);
-    latestCredentialSlots = credentialSlots;
-    return Credentials.of({
-      authorize: (slot, request) =>
-        Effect.suspend(() => {
-          const entry = credentialSlots.get(slot);
-          if (!entry) return Effect.fail(new CredentialError({ slot, code: "absent" }));
-          if (entry.expired) return Effect.fail(new CredentialError({ slot, code: "expired" }));
-          const headers = new Headers(request.headers);
-          headers.set(entry.header, entry.value);
-          return Effect.succeed(new Request(request, { headers }));
-        }),
-      status: (slot) =>
-        Effect.sync(() => {
-          const entry = credentialSlots.get(slot);
-          if (!entry) return "absent" as const;
-          return entry.expired ? ("expired" as const) : ("present" as const);
-        }),
-    });
-  });
-
-  /* ── 8. HostConfig + HostContributions.none + optional desktop layers ── */
+  /* ── 7. HostConfig + HostContributions.none + optional desktop layers ── */
   const configLayer = Layer.sync(HostConfig, () => ({
     serviceName: options.serviceName ?? `test-${crypto.randomUUID().slice(0, 8)}`,
     lane: options.lane ?? "dev",
@@ -898,7 +863,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     contentLayer,
     revitLayer,
     principalLayer,
-    credentialsLayer,
     configLayer,
     contributionsLayer,
     RhvacRunner.unavailable,
@@ -970,17 +934,6 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             ? PubSub.publish(latestPrincipal.pubsub, event).pipe(Effect.asVoid)
             : Effect.void,
         ),
-    },
-    credentials: {
-      setSlot: (slot, entry) => {
-        if (entry === null) {
-          initialSlots.delete(slot);
-          latestCredentialSlots?.delete(slot);
-        } else {
-          initialSlots.set(slot, entry);
-          latestCredentialSlots?.set(slot, entry);
-        }
-      },
     },
   };
 

@@ -50,7 +50,12 @@ type ProjectHomeRefusal =
  * the child does and stays the same once it is created.
  */
 type ProjectHomeAcceptance =
-  | { readonly kind: "bound"; readonly root: string; readonly identity: string }
+  | {
+      readonly kind: "bound";
+      readonly pointer: string;
+      readonly root: string;
+      readonly identity: string;
+    }
   | { readonly kind: "refused"; readonly reason: ProjectHomeRefusal };
 
 type HomesInput = {
@@ -171,6 +176,7 @@ function acceptProjectHome(
   if (!folder) return refused("project-missing");
   return {
     kind: "bound",
+    pointer,
     root,
     identity: productPath(folder).join(folder, productIdentity.productName),
   };

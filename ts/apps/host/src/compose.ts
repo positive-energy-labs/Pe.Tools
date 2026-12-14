@@ -1,7 +1,7 @@
 /**
  * Single desktop composition root (ADR 0072).
  *
- * Wires all 9 `@pe/host-core` bottom ports (`CorePorts`) plus desktop-only services
+ * Wires all `@pe/host-core` bottom ports (`CorePorts`) plus desktop-only services
  * (`DesktopHostConfig`, `RhvacRunner`) from an explicit
  * `DesktopHostConfigValue` — ZERO import-time side effects and ZERO module globals.
  */
@@ -16,9 +16,8 @@ import {
   type HostCoreOptions,
   type RouteContribution,
   type StepContribution,
-  type ToolContribution,
 } from "@pe/host-core";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer } from "effect";
 import {
   desktopBlobsRoot,
   desktopCacheDbPath,
@@ -34,12 +33,7 @@ import {
   desktopContentStoreLayer,
   type DesktopContentStoreOptions,
 } from "./local/content-store.ts";
-import {
-  desktopContributionsLayer,
-  desktopRhvacRunnerLayer,
-  type LocalMcpToolsOptions,
-} from "./local/contributions.ts";
-import { desktopCredentialsLayer, type DesktopCredentialsOptions } from "./local/credentials.ts";
+import { desktopContributionsLayer, desktopRhvacRunnerLayer } from "./local/contributions.ts";
 import {
   desktopPrincipalVerifierLayer,
   type DesktopPrincipalVerifierOptions,
@@ -48,14 +42,12 @@ import {
   desktopRevitTransportLayer,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
-import { resolveHostBaseUrl } from "@pe/product-catalog/node/host-config";
-import { inProcHandler } from "./mcp-route.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { nativeOutputLayer } from "./native-output.ts";
 import { verifyDesktopDocumentFence } from "./instances-actions.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
-/** Desktop-only services provided beside the 9 portable `CorePorts`. */
+/** Desktop-only services provided beside the portable `CorePorts`. */
 type DesktopOnlyServices = DesktopBlobStore | PictureCaptureStore | DesktopHostConfig | RhvacRunner;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
@@ -72,12 +64,9 @@ export interface LocalPortsOptions {
   readonly revitTransport?: DesktopRevitTransportOptions;
   readonly revitTransportLayer?: Layer.Layer<RevitTransport>;
   readonly principalVerifier?: DesktopPrincipalVerifierOptions;
-  readonly credentials?: DesktopCredentialsOptions;
   readonly contributions?: {
     readonly routes?: ReadonlyArray<RouteContribution>;
-    readonly tools?: ReadonlyArray<ToolContribution>;
     readonly steps?: ReadonlyArray<StepContribution>;
-    readonly localMcp?: LocalMcpToolsOptions;
   };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
 }
@@ -91,12 +80,11 @@ export interface DesktopHostOptions {
 
 /**
  * Build the complete desktop bottom-port layer from explicit `DesktopHostConfigValue`.
- * Provides all 9 `CorePorts` plus `DesktopHostConfig` and `RhvacRunner`.
+ * Provides all `CorePorts` plus `DesktopHostConfig` and `RhvacRunner`.
  */
 export function localPortsLayer(
   config: DesktopHostConfigValue,
   options: LocalPortsOptions = {},
-  readRuntime: DesktopReadRuntime = {},
 ): Layer.Layer<DesktopPorts> {
   const authorityPath = options.authorityDb?.path ?? desktopPeDbPath(config);
   const walCheckpointInterval =
@@ -130,22 +118,9 @@ export function localPortsLayer(
         ...options.revitTransport,
       }),
     desktopPrincipalVerifierLayer(options.principalVerifier),
-    desktopCredentialsLayer({
-      config,
-      stateRoot: config.stateTree,
-      lane: config.lane,
-      ...options.credentials,
-    }),
     desktopContributionsLayer({
       revitCliConfig: config,
       revitCliStepOptions: { verifyDocumentFence: verifyDesktopDocumentFence },
-      localMcp: {
-        publicBaseUrl: resolveHostBaseUrl,
-        handle: (identity) => {
-          if (!readRuntime.inProc) throw Error("The in-process Pe door is not ready.");
-          return inProcHandler(readRuntime.inProc, identity);
-        },
-      },
       ...options.contributions,
     }).pipe(Layer.provideMerge(rhvac)),
   );
@@ -160,18 +135,7 @@ export function desktopHostLayer(
   options: DesktopHostOptions = {},
 ): Layer.Layer<DesktopHostServices> {
   const readRuntime = options.readRuntime ?? {};
-  const ports = localPortsLayer(config, options.ports, readRuntime);
-  const projectPointer =
-    options.core?.homeRead?.projectPointer ??
-    ((document) =>
-      readRuntime.fleet
-        ? readRuntime.fleet.roster.pipe(
-            Effect.map((roster) => {
-              const found = roster.documents.find((d) => d.act.key === document)?.projectHome;
-              return found ? Option.some(found) : Option.none<string>();
-            }),
-          )
-        : Effect.succeed(Option.none<string>()));
+  const ports = localPortsLayer(config, options.ports);
   const coreOptions: HostCoreOptions = {
     productFile: (key, args, opening) =>
       readRuntime.productFile
@@ -184,10 +148,6 @@ export function desktopHostLayer(
             }),
           ),
     ...options.core,
-    homeRead: {
-      ...options.core?.homeRead,
-      projectPointer,
-    },
     ...(options.core?.reads !== undefined
       ? {}
       : { reads: makeDesktopReadDefinitions(readRuntime) }),

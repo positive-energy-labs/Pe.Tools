@@ -1,18 +1,13 @@
 /**
  * What a shell adds to the core (ADR 0072 amendment). Two kinds:
- * - `HostContributions` (routes, tools, steps): plain lists the shell registers at boot.
+ * - `HostContributions` (routes, steps): plain lists the shell registers at boot.
  * - Optional desktop services: typed tags core code may `yield*`, each with an `unavailable` Layer
  *   for shells that lack the capability (cloud, Gate 3). The desktop shell (`apps/host/src/local/`)
  *   provides the real ones, so PowerShell and RHVAC never enter the core graph.
  */
 import { Context, Effect, Layer, Schema } from "effect";
 
-export {
-  HostContributions,
-  type RouteContribution,
-  type StepContribution,
-  type ToolContribution,
-} from "./ports.ts";
+export { HostContributions, type RouteContribution, type StepContribution } from "./ports.ts";
 
 /* ── RhvacRunner: the Windows-only Elite RHVAC lane ───────────────────────────────────────── */
 /** One per `rhvac.*` local operation. */

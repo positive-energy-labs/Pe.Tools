@@ -106,10 +106,10 @@ const check = (operation: () => unknown) => () => {
 };
 
 describe("pe.db open-outcome physics (ADR 0050)", () => {
-  test("P-119: pe.db retains the schema fingerprint from 1893a46cb", () => {
+  test("P-119: pe.db pins the schema fingerprint including project write identities", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "2efe55885b29a58938c2a7ef3a4738e998e4f05e5fd4b76b5b14287049ef7c5d",
+      fingerprint: "b6e3231dc53e8e38b0f8e3238beff90fad6a47905660f03f6747420e2a0896a1",
     });
   });
 
@@ -303,6 +303,12 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
         )
         .run("C:\\Users\\pe"),
     ).toThrow(/CHECK constraint failed: home_write_home_id/);
+    const projectWrite = db.raw.prepare(
+      "INSERT INTO home_write (tier, home_id, public_home_id, rel_path, at_ms, by_json, state) VALUES (?, 'home_x', ?, 'a.json', 1, '{}', 'applied')",
+    );
+    for (const bad of [null, "", "home_x", "C:\\path", "a/b", "a".repeat(64) + "\0tail"])
+      expect(() => projectWrite.run("project", bad)).toThrow(/home_write_public_id/);
+    expect(() => projectWrite.run("user", "a".repeat(64))).toThrow(/home_write_public_id/);
     // C1: invalid tier is rejected by home_write_tier CHECK.
     expect(() =>
       db.raw

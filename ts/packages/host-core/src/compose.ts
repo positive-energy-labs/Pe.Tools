@@ -35,7 +35,6 @@ import {
   type BlobStore,
   type CacheDb,
   type ContentAddress,
-  type Credentials,
   type HostConfig,
   type HostContributions,
   type PrincipalVerifier,
@@ -74,7 +73,6 @@ export type CorePorts =
   | ContentStore
   | RevitTransport
   | PrincipalVerifier
-  | Credentials
   | HostConfig
   | HostContributions;
 

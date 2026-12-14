@@ -203,6 +203,9 @@ const makeHomesService = Effect.gen(function* () {
           422,
           `${at.relPath} is not a path inside a home.`,
         );
+      const publicHomeId = at.tier === "project" ? content.projectPublicId(at.homeId) : null;
+      if (at.tier === "project" && !publicHomeId)
+        return yield* refused("home.unavailable", 409, "The project home is no longer available.");
       const current = yield* content.read(at).pipe(Effect.mapError(fromContent(at)));
       const currentSha = Option.isSome(current) ? current.value.sha256 : null;
       if (edit.expect !== "any" && edit.expect.priorSha256 !== currentSha)
@@ -241,6 +244,7 @@ const makeHomesService = Effect.gen(function* () {
           .values({
             tier: at.tier,
             homeId: at.homeId,
+            publicHomeId,
             relPath: at.relPath,
             sha256: next?.sha256 ?? null,
             priorSha256: currentSha,
@@ -540,10 +544,7 @@ export const homesServiceLayer = Layer.effect(HomesService, makeHomesService);
 /* ── HomeRead ─────────────────────────────────────────────────────────────────────────────── */
 
 export interface HomeReadOptions {
-  /**
-   * What Revit reports as a document's project-home pointer. The Fleet's documents do not carry it
-   * yet, so the shell supplies it; absent, no document has a project home.
-   */
+  /** A shell without Fleet may supply its own document lookup. */
   readonly projectPointer?: (document: DocumentKey) => Effect.Effect<Option.Option<string>>;
 }
 
@@ -601,14 +602,16 @@ const makeHomeRead = (options: HomeReadOptions) =>
     const projectHome = (document: DocumentKey) =>
       Effect.gen(function* () {
         yield* record(feedDep.document(document));
-        let pointer = options.projectPointer
-          ? yield* options.projectPointer(document)
-          : Option.none<string>();
-        if (Option.isNone(pointer) && fleet) {
-          const roster = yield* fleet.roster;
-          const found = roster.documents.find((doc) => doc.act.key === document)?.projectHome;
-          if (found) pointer = Option.some(found);
-        }
+        const matches = fleet
+          ? (yield* fleet.roster).documents.filter((doc) => doc.act.key === document)
+          : [];
+        if (matches.length > 1)
+          return yield* refused("ambiguous", 409, "More than one open document holds this key.");
+        const pointer = fleet
+          ? Option.fromNullishOr(matches[0]?.projectHome)
+          : options.projectPointer
+            ? yield* options.projectPointer(document)
+            : Option.none<string>();
         if (Option.isNone(pointer)) return Option.none<HomeRef>();
         return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
       });

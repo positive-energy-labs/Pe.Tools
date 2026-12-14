@@ -21,6 +21,8 @@ export const homeWrite = sqliteTable(
     seq: integer("seq").primaryKey({ autoIncrement: true }),
     tier: text("tier").notNull(),
     homeId: text("home_id").notNull(),
+    /** The accepted project identity used by file Work, independent of the storage address. */
+    publicHomeId: text("public_home_id"),
     relPath: text("rel_path").notNull(),
     /** Null: this write removed the file. */
     sha256: text("sha256"),
@@ -51,6 +53,10 @@ export const homeWrite = sqliteTable(
         AND instr(${t.relPath}, '//') = 0
         AND '/' || ${t.relPath} || '/' NOT LIKE '%/../%'
         AND '/' || ${t.relPath} || '/' NOT LIKE '%/./%'`,
+    ),
+    check(
+      "home_write_public_id",
+      sql`(${t.tier} = 'project') = (${t.publicHomeId} IS NOT NULL) AND (${sha(t.publicHomeId)}) AND coalesce(instr(${t.publicHomeId},char(0)),0) = 0`,
     ),
     check("home_write_sha256", sha(t.sha256)),
     check("home_write_prior_sha256", sha(t.priorSha256)),

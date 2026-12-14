@@ -4,7 +4,7 @@
  * through the tier writer (`writeSettingTier`) and confirms retirement via `home-write` evidence.
  */
 import { readFileSync } from "node:fs";
-import { Context, Effect, Option } from "effect";
+import { Context, Effect } from "effect";
 import {
   canonicalRouteInput,
   HOME_SETTINGS_FILE,
@@ -16,14 +16,7 @@ import {
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
-import {
-  defineCommand,
-  defineWorkWrite,
-  HomeRead,
-  type HomesService,
-  type RevitFleet,
-  type Sha256,
-} from "@pe/host-core";
+import { defineCommand, defineWorkWrite, type RevitFleet, type Sha256 } from "@pe/host-core";
 import {
   confirmable,
   consumedWork,
@@ -32,27 +25,24 @@ import {
   productTry,
   readProductWork,
 } from "@pe/host-internal/product-command";
-import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { readTier } from "@pe/host-internal/settings-files";
 import { commands, tools } from "@pe/product-catalog/actions";
 import { settingOwners } from "@pe/product-catalog/contracts";
 import type { RouteWorkspace } from "@pe/runtime";
+import { openProject } from "./file-homes.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveRibbonPage } from "./ribbon-settings.ts";
 import { writeSettingTier } from "./tiered-settings.ts";
 
 export interface SettingsFileDependencies {
-  readonly homeRead?: HomeRead["Service"];
-  readonly homes?: HomesService["Service"];
   readonly homesServices?: Context.Context<HomesServices>;
   readonly workspace?: RouteWorkspace;
-  readonly projectPointers?: () => Promise<ReadonlyArray<string>>;
 }
 
 /** A Settings file Work's tier file: its declared owner, its tier, and the pointer its home names. */
 const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
   file: FileAddress,
   fleet: Pick<RevitFleet["Service"], "roster">,
-  deps: SettingsFileDependencies = {},
 ) {
   const owner = HOME_SETTINGS_FILE.exec(file.path)?.[1] ?? "";
   if (!Object.hasOwn(settingOwners, owner))
@@ -61,31 +51,17 @@ const settingsFileOf = Effect.fn("SettingsFile.resolve")(function* (
     );
   if (file.home === "user" || file.home === "firm")
     return { owner, tier: file.home, pointer: null as string | null, expectedHomeId: undefined };
-  // The settings route never holds a `pod:` file (`fileWorkRoute`); what is left is a project home.
-  const id = file.home.slice("project:".length);
-  let pointer: string | undefined;
-  if (deps.projectPointers) {
-    const pointers = yield* productIO("settings.pointers", deps.projectPointers);
-    pointer = pointers.find((p) => projectSettingsHomeId(p) === id);
-  }
-  if (!pointer) {
-    const homeRead = yield* HomeRead;
-    const roster = yield* fleet.roster;
-    for (const doc of roster.documents) {
-      const home = yield* homeRead
-        .projectHome(doc.act.key)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(home) && home.value.homeId === id) {
-        pointer = home.value.label;
-        break;
-      }
-    }
-  }
-  if (!pointer)
+  const project = openProject(file.home, (yield* fleet.roster).documents);
+  if (!project)
     return yield* productRefusal(
       `The ${file.home} home does not resolve here; open its model first.`,
     );
-  return { owner, tier: "project" as const, pointer, expectedHomeId: id };
+  return {
+    owner,
+    tier: "project" as const,
+    pointer: project.pointer,
+    expectedHomeId: project.publicId,
+  };
 });
 
 /** The tier file as it stands: its path and exact bytes (`null` when absent). */
@@ -204,7 +180,7 @@ export function settingsFileExecutors(
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
           const doc = yield* readProductWork(tools.settings.work.schema, handle);
-          const at = yield* settingsFileOf(handle.key.file, fleet, deps);
+          const at = yield* settingsFileOf(handle.key.file, fleet);
           const saved = yield* productTry("settings.read", () => settingsFileBytes(at));
           if (input.sha256 !== undefined && input.sha256 !== saved.sha256)
             return yield* productRefusal(
@@ -262,7 +238,7 @@ export function settingsFileExecutors(
             );
           if (canonicalRouteInput(basis.file) !== canonicalRouteInput(handle.key.file))
             return yield* productRefusal("The Work's basis is another file");
-          const at = yield* settingsFileOf(handle.key.file, fleet, deps);
+          const at = yield* settingsFileOf(handle.key.file, fleet);
           const owner = settingOwners[at.owner]!;
           if (owner.managedBy)
             return yield* productRefusal(
@@ -303,7 +279,6 @@ export function settingsFileExecutors(
               admissionId: ctx.admissionId,
               tokens,
               path: saved.path,
-              pointer: at.pointer,
               request: {
                 owner: at.owner,
                 tier: at.tier,
@@ -328,11 +303,12 @@ export function settingsFileExecutors(
               "homes.unavailable",
               503,
             );
+          const at = yield* settingsFileOf(p.key.file, fleet);
           const wrote = yield* productIO("settings.write", () =>
             writeSettingTier(p.request, {
               services: deps.homesServices!,
               identity: p.by,
-              pointer: p.pointer,
+              pointer: at.pointer,
               expectedPath: p.path,
             }),
           );
