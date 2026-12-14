@@ -38,9 +38,13 @@ const refused = (problem: string, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
 /** Intersect selectors on a single snapshot. Only internal reads may opt into the sole session. */
-export function resolveRoster(roster: FleetRoster, scope: HostSessionScope, allowSole = false) {
+export function resolveRoster(
+  roster: FleetRoster,
+  scope: HostSessionScope,
+  policy: "lookup" | "command" | "native" = "lookup",
+) {
   const { bridgeSessionId, session: sdk, documentKey, documentFence } = scope;
-  if (!allowSole && !bridgeSessionId && !sdk && !documentKey)
+  if (policy !== "command" && !bridgeSessionId && !sdk && !documentKey)
     return refused(
       "session-required",
       "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
@@ -65,6 +69,10 @@ export function resolveRoster(roster: FleetRoster, scope: HostSessionScope, allo
     );
     if (!candidates.length)
       return refused("document-closed", "No connected Revit session holds the requested document");
+    // A lookup can name a precise opening. Dispatch must reject a duplicate key before
+    // using the fence to check that the unique candidate is still the admitted opening.
+    if (policy !== "lookup" && candidates.length > 1)
+      return refused("ambiguous", "More than one open Revit document holds this document key.");
     const matches = documentFence
       ? candidates.filter((doc) => sameOpenFence(doc.act.fence, documentFence))
       : candidates;
@@ -112,7 +120,7 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   origin: { caller: string } | { requestId?: string },
 ) {
   const native = "caller" in origin;
-  const resolved = resolveRoster(yield* fleet.roster, scope, !native);
+  const resolved = resolveRoster(yield* fleet.roster, scope, native ? "native" : "command");
   if (resolved instanceof Refused) return yield* resolved;
   const { sessionId, document, session } = resolved;
   const target = document?.act ?? null;
