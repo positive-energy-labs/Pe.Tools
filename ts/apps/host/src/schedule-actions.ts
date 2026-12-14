@@ -4,17 +4,17 @@ import {
   scheduleCatalogSchema,
 } from "./reads/schedule-data.ts";
 import { createHash } from "node:crypto";
-import {
-  canonicalRouteInput,
-  scheduleReads,
-  type DocumentKey,
-  type DocumentActTarget,
-} from "@pe/host-contracts/agent";
+import { canonicalRouteInput, scheduleReads, type DocumentKey } from "@pe/host-contracts/agent";
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
 import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
 import { productDecode, productIO, productRefusal } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
-import { fleetCurrentDocumentEffect, fleetLifetimeEffect, readFleet } from "./fleet-helpers.ts";
+import {
+  type DocumentSelection,
+  fleetCurrentDocumentEffect,
+  fleetLifetimeEffect,
+  readFleet,
+} from "./fleet-helpers.ts";
 import { makeScheduleHeavyStore } from "./heavy-read-stores.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
@@ -23,7 +23,7 @@ const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
     .digest("hex")}`;
 
 export const readSchedule = Effect.fn("Schedule.read")(function* (
-  raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
+  raw: { key: string; input?: unknown; target?: DocumentSelection },
   cache: HeavyReadCache["Service"],
   fleet: RevitFleet["Service"],
 ) {
@@ -44,9 +44,9 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   }
   if (!raw.target)
     return yield* productRefusal("A document key is required for a live Schedule reading");
-  const target = raw.target;
-  const document = target.key;
-  const { process } = yield* fleetLifetimeEffect(fleet, target, "project");
+  const { process, act, session } = yield* fleetLifetimeEffect(fleet, raw.target, "project");
+  const target = { ...act, session: session.sessionId };
+  const document = act.key;
   if (key === "schedule.grid.catalog") {
     yield* productDecode(scheduleReads[key].input, raw.input ?? {});
     const catalog = yield* readFleet<RevitCatalogSchedules.Res.Response>(

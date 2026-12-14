@@ -6,7 +6,8 @@ import { expect, test } from "vite-plus/test";
 
 const repo = resolve(import.meta.dirname, "../../../..");
 /** The host modules that append facts: only a dep one of them names ever moves a read. */
-const PUBLISHERS = ["ts/apps/host/src/feed.ts", "ts/apps/host/src/pe-services.ts"];
+const HOMES = "ts/packages/host-core/src/homes/index.ts";
+const PUBLISHERS = ["ts/apps/host/src/feed.ts", "ts/apps/host/src/pe-services.ts", HOMES];
 /**
  * A tier watcher names every tier it sees, so a setting publisher's variable tier covers each
  * literal tier a reader names. Every other literal (a home key, a capture store) needs its own
@@ -35,7 +36,16 @@ function feedDepUses(file: string, text: string): Use[] {
     }
     ts.forEachChild(node, visit);
   };
-  visit(source);
+  // Homes also records read dependencies. Only count the publisher's expansion functions.
+  if (file === HOMES) {
+    for (const statement of source.statements) {
+      if (ts.isFunctionDeclaration(statement) && statement.name?.text === "settingFileDep")
+        visit(statement);
+      if (ts.isVariableStatement(statement))
+        for (const decl of statement.declarationList.declarations)
+          if (decl.name.getText(source) === "contentDeps") visit(decl);
+    }
+  } else visit(source);
   return uses;
 }
 
@@ -120,6 +130,7 @@ test("every dep a host read leaf names has a fact publisher", () => {
       "--exclude-standard",
       "--",
       "ts/apps/host/src",
+      HOMES,
       "ts/packages/host-internal/src",
       ":(glob)ts/products/*/host/src/**",
     ],

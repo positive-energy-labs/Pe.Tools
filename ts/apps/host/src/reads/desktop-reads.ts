@@ -31,7 +31,6 @@ import {
   type ReadR,
   type RegisteredRead,
 } from "@pe/host-core/reads";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -236,7 +235,6 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
     }
     case "schedule-reading": {
       const cache = yield* HeavyReadCache;
-      const doc = (yield* fleet.roster).documents.find((d) => d.act.key === request.target);
       return yield* readSchedule(
         {
           key: `schedule.grid.${request.subject}`,
@@ -246,7 +244,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
               : request.subject === "saved"
                 ? { id: request.id }
                 : {},
-          target: doc ? { ...doc.act, session: doc.sessionId } : undefined,
+          target: request.target,
         },
         cache,
         fleet,
@@ -330,6 +328,6 @@ export function makeDesktopReadDefinitions(
       compose: (ref) => readPodHome(composeMember(ref)),
       runs: (args) => readPodHome(listRuns(args)),
     }),
-    ...settingsReads(resourceValue, (owner) => readSettingTiers(owner, null)),
+    ...settingsReads(resourceValue),
   ];
 }

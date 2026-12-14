@@ -1,11 +1,12 @@
 import {
   feedDep,
   sameOpenFence,
-  type DocumentActTarget,
+  documentKeySchema,
   type ExecutionTarget,
   type NativeReadOutput,
   type NativeValue,
 } from "@pe/host-contracts/agent";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { Effect, Layer } from "effect";
@@ -33,125 +34,143 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
   return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
 }
 
-function resolveTarget(
-  target: ExecutionTarget,
+const refused = (problem: string, message: string, status = 409) =>
+  new Refused({ problem, message, status });
+
+/** Intersect selectors on a single snapshot. Only internal reads may opt into the sole session. */
+export function resolveRoster(
   roster: FleetRoster,
-):
-  | {
-      readonly ok: true;
-      readonly sessionId: string;
-      readonly act: DocumentActTarget | null;
-      readonly doc: FleetDocument | null;
-      readonly session: RevitSessionRef | null;
-    }
-  | { readonly ok: false; readonly refusal: Refused } {
-  if (target.kind === "host") {
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: "session-required",
-        message: "Native Revit reads require a Revit session or document target.",
-        status: 409,
-      }),
-    };
-  }
-
-  if (target.kind === "session") {
-    const byId = roster.sessions.find((s) => s.sessionId === target.session);
-    if (byId) return { ok: true, sessionId: byId.sessionId, act: null, doc: null, session: byId };
-    const bySdk = roster.sessions.filter((s) => s.sdkSessionId === target.session);
-    if (bySdk.length === 1) {
-      return {
-        ok: true,
-        sessionId: bySdk[0]!.sessionId,
-        act: null,
-        doc: null,
-        session: bySdk[0]!,
-      };
-    }
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: bySdk.length > 1 ? "session-ambiguous" : "no-revit-session",
-        message:
-          bySdk.length > 1
-            ? `Session selector '${target.session}' matches more than one Revit session.`
-            : `No connected Revit session matches '${target.session}'.`,
-        status: bySdk.length > 1 ? 409 : 503,
-      }),
-    };
-  }
-
-  if (target.kind === "sdk-session") {
-    const sel = target.selection;
-    const matches = roster.sessions.filter((s) => {
-      if ("id" in sel && sel.id !== undefined) return s.sdkSessionId === sel.id;
-      if ("pid" in sel && sel.pid !== undefined) return s.process.id === sel.pid;
-      if ("year" in sel && sel.year !== undefined) return String(s.year) === String(sel.year);
-      return false;
-    });
-    if (matches.length === 1) {
-      return {
-        ok: true,
-        sessionId: matches[0]!.sessionId,
-        act: null,
-        doc: null,
-        session: matches[0]!,
-      };
-    }
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: matches.length > 1 ? "session-ambiguous" : "no-revit-session",
-        message:
-          matches.length > 1
-            ? "SDK session selector matches more than one Revit session."
-            : "No connected Revit session matches the SDK selector.",
-        status: matches.length > 1 ? 409 : 503,
-      }),
-    };
-  }
-
-  // Document target
-  const matches = roster.documents.filter(
-    (doc) =>
-      doc.act.key === target.key &&
-      (target.session === undefined || doc.sessionId === target.session),
-  );
-  if (matches.length === 0) {
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: "document-closed",
-        message: "No open Revit document holds this document key.",
-        status: 409,
-      }),
-    };
-  }
-  if (matches.length > 1) {
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: "ambiguous",
-        message: "More than one open Revit document holds this document key.",
-        status: 409,
-      }),
-    };
-  }
-  const matched = matches[0]!;
-  if ("fence" in target && target.fence && !sameOpenFence(matched.act.fence, target.fence)) {
-    return {
-      ok: false,
-      refusal: new Refused({
-        problem: "stale-fence",
-        message: "The document opening changed before read admission.",
-        status: 409,
-      }),
-    };
-  }
-  const session = roster.sessions.find((s) => s.sessionId === matched.sessionId) ?? null;
-  return { ok: true, sessionId: matched.sessionId, act: matched.act, doc: matched, session };
+  scope: HostSessionScope,
+  policy: "lookup" | "command" | "native" = "lookup",
+) {
+  const { bridgeSessionId, session: sdk, documentKey, documentFence } = scope;
+  if (policy !== "command" && !bridgeSessionId && !sdk && !documentKey)
+    return refused(
+      "session-required",
+      "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
+    );
+  const sessions = roster.sessions.filter((s) => {
+    if (bridgeSessionId !== undefined && s.sessionId !== bridgeSessionId) return false;
+    if (!sdk) return true;
+    if ("id" in sdk) return sdk.id === s.sdkSessionId;
+    if ("pid" in sdk) return sdk.pid === s.process.id;
+    return (
+      sdk.session === s.sdkSessionId &&
+      sdk.processIncarnation.pid === s.process.id &&
+      sdk.processIncarnation.startedAt === s.process.startUtcUnixMs
+    );
+  });
+  let document: FleetDocument | undefined;
+  if (documentKey !== undefined) {
+    if (!documentKeySchema.safeParse(documentKey).success)
+      return refused("invalid-document-key", "Invalid document key", 400);
+    const candidates = roster.documents.filter(
+      (doc) => doc.act.key === documentKey && sessions.some((s) => s.sessionId === doc.sessionId),
+    );
+    if (!candidates.length)
+      return refused("document-closed", "No connected Revit session holds the requested document");
+    // A lookup can name a precise opening. Dispatch must reject a duplicate key before
+    // using the fence to check that the unique candidate is still the admitted opening.
+    if (policy !== "lookup" && candidates.length > 1)
+      return refused("ambiguous", "More than one open Revit document holds this document key.");
+    const matches = documentFence
+      ? candidates.filter((doc) => sameOpenFence(doc.act.fence, documentFence))
+      : candidates;
+    if (!matches.length)
+      return refused("stale-fence", "The document opening changed before read admission.");
+    if (matches.length > 1)
+      return refused("ambiguous", "More than one open Revit document holds this document key.");
+    document = matches[0];
+  } else if (sessions.length > 1)
+    return refused("session-ambiguous", "Session selector matches more than one Revit session.");
+  const session = document ? sessions.find((s) => s.sessionId === document.sessionId) : sessions[0];
+  if (!session)
+    return refused(
+      "no-revit-session",
+      "No connected Revit session matches the requested selector.",
+      503,
+    );
+  return { session, sessionId: session.sessionId, document };
 }
+
+function scopeOf(target: ExecutionTarget): HostSessionScope {
+  switch (target.kind) {
+    case "document":
+      return {
+        documentKey: target.key,
+        bridgeSessionId: target.session,
+        documentFence: "fence" in target ? target.fence : undefined,
+      };
+    case "session":
+      return { bridgeSessionId: target.session };
+    case "sdk-session":
+      return { session: target.selection };
+    case "host":
+      return {};
+  }
+}
+
+/** Command leaves supply their own cancellation id. Public reads carry the caller into the intent. */
+export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
+  fleet: RevitFleet["Service"],
+  scope: HostSessionScope,
+  key: string,
+  input: unknown,
+  via: string | null,
+  origin: { caller: string } | { requestId?: string },
+) {
+  const native = "caller" in origin;
+  const resolved = resolveRoster(yield* fleet.roster, scope, native ? "native" : "command");
+  if (resolved instanceof Refused) return yield* resolved;
+  const { sessionId, document, session } = resolved;
+  const target = document?.act ?? null;
+  // Stamp before dispatch. A racing DocumentChanged must never label revision N as N+1.
+  const version = document ? documentFreshnessVersion(document) : sessionFreshnessVersion(session);
+  const body = input ?? {};
+  const intentSha = sha256Hex(
+    JSON.stringify({
+      ...(native && { caller: origin.caller }),
+      sessionId,
+      key,
+      ...(native ? { request: body } : { body }),
+      target,
+      ...(via !== null && { via }),
+    }),
+  );
+  const dispatched = yield* fleet.dispatch({
+    requestId: (!native ? origin.requestId : undefined) ?? crypto.randomUUID(),
+    intentSha,
+    sessionId,
+    key,
+    body,
+    target,
+    via,
+  });
+  const result = dispatched.outcome;
+  if (result.kind !== "succeeded") {
+    const message =
+      result.kind === "cancelled"
+        ? native
+          ? "Native read was cancelled."
+          : "Operation cancelled."
+        : result.message;
+    const status =
+      result.kind === "failed"
+        ? result.status
+        : result.kind === "cancelled"
+          ? 499
+          : result.kind === "refused"
+            ? 409
+            : 503;
+    return yield* refused(`${native ? "native" : "step"}.${result.kind}`, message, status);
+  }
+  if (target && scope.documentFence && !acceptsReportedOpening(target, dispatched))
+    return yield* refused(
+      "stale-fence",
+      "The native read did not confirm the requested document opening.",
+    );
+  return { body: result.result, version };
+});
 
 /**
  * Read-only face of `RevitFleet`, the sole Revit door inside `ReadR`.
@@ -191,93 +210,15 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
         yield* deps.record(feedDep.inventory);
       }
 
-      const roster = yield* fleet.roster;
-      const resolved = resolveTarget(args.target, roster);
-      if (!resolved.ok) {
-        return yield* resolved.refusal;
-      }
-
-      const requestId = crypto.randomUUID();
-      // Revit's `OpCallGate.Require` admits an `Internal == true` Read only with its owner's
-      // provenance; the caller names it (D-015), and it is part of the intent like on `/op`.
-      const via: string | null = args.via;
-      const intentSha = sha256Hex(
-        JSON.stringify({
-          caller: identity.caller.kind,
-          sessionId: resolved.sessionId,
-          key,
-          request: args.request ?? {},
-          target: resolved.act,
-          ...(via !== null ? { via } : {}),
-        }),
-      );
-
-      const dispatched = yield* fleet.dispatch({
-        requestId,
-        intentSha,
-        sessionId: resolved.sessionId,
+      const { body, version } = yield* dispatchRead(
+        fleet,
+        scopeOf(args.target),
         key,
-        body: args.request ?? {},
-        target: resolved.act,
-        via,
-      });
-
-      switch (dispatched.outcome.kind) {
-        case "succeeded": {
-          if (
-            args.target.kind === "document" &&
-            "fence" in args.target &&
-            !acceptsReportedOpening(args.target, dispatched)
-          ) {
-            return yield* new Refused({
-              problem: "stale-fence",
-              status: 409,
-              message: "The native read did not confirm the requested document opening.",
-            });
-          }
-          const body = dispatched.outcome.result as NativeReadOutput<K>;
-          // Authoritative observation version from pre-dispatch Revit document freshness (open fence
-          // + monotonic `DocumentChanged` changeRevision) — NEVER hashing volatile per-call response
-          // fields (`document.readAt`, `elapsedMs`, unstable array order) (D-010), and NEVER
-          // re-reading post-dispatch roster so a racing `DocumentChanged` cannot mislabel an
-          // N-observed read as N+1 (P-109).
-          const version =
-            args.version ??
-            (resolved.doc
-              ? documentFreshnessVersion(resolved.doc)
-              : resolved.session
-                ? sessionFreshnessVersion(resolved.session)
-                : `session:${resolved.sessionId}`);
-          return {
-            body,
-            version,
-          };
-        }
-        case "failed":
-          return yield* new Refused({
-            problem: "native.failed",
-            message: dispatched.outcome.message,
-            status: dispatched.outcome.status,
-          });
-        case "refused":
-          return yield* new Refused({
-            problem: "native.refused",
-            message: dispatched.outcome.message,
-            status: 409,
-          });
-        case "cancelled":
-          return yield* new Refused({
-            problem: "native.cancelled",
-            message: "Native read was cancelled.",
-            status: 499,
-          });
-        case "unknown":
-          return yield* new Refused({
-            problem: "native.unknown",
-            message: dispatched.outcome.message,
-            status: 503,
-          });
-      }
+        args.request,
+        args.via,
+        { caller: identity.caller.kind },
+      );
+      return { body: body as NativeReadOutput<K>, version: args.version ?? version };
     });
 
     return RevitRead.of({ native, documents });

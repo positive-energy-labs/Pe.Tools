@@ -1,5 +1,5 @@
-import { and, desc, eq, like } from "drizzle-orm";
-import { Cause, Clock, Deferred, Effect, Exit, Layer, Option } from "effect";
+import { and, desc, eq, like, sql, isNotNull, type SQL } from "drizzle-orm";
+import { Clock, Effect, Layer, Option } from "effect";
 import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
@@ -8,6 +8,7 @@ import {
   type CacheCodec,
   type Cached,
   type CacheKey,
+  type Observation,
 } from "../services.ts";
 import { cacheBlob, cacheReading } from "./schema.ts";
 
@@ -64,23 +65,11 @@ const toStoredKind = (kind: string): string =>
 const rowIdFor = (key: CacheKey): string =>
   `hrc:${sha256Hex(`${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`)}`;
 
-const flightKeyFor = (key: CacheKey): string =>
-  `${toStoredKind(key.kind)}\0${key.scope}\0${key.digest}`;
-
-type FlightOutcome =
-  | { readonly _tag: "ready"; readonly value: Cached<unknown> }
-  | { readonly _tag: "leader-interrupted" };
-
-/** Zero-padded sortable stamp so `ORDER BY completed_at DESC` is deterministic even at equal `Clock` ms. */
-const sortableStamp = (nowMs: number, seq: number): string =>
-  `${String(Math.max(0, Math.trunc(nowMs))).padStart(16, "0")}:${String(seq).padStart(12, "0")}`;
-
 const isSha256 = (value: string | null): value is Sha256 =>
   value !== null && /^[0-9a-f]{64}$/.test(value);
 
 /**
  * Construct an isolated `HeavyReadCache` instance over `CacheDb` and `BlobStore`.
- * Holds all single-flight state inside this closure (zero module globals).
  */
 export const makeHeavyReadCache: Effect.Effect<
   HeavyReadCache["Service"],
@@ -89,9 +78,6 @@ export const makeHeavyReadCache: Effect.Effect<
 > = Effect.gen(function* () {
   const cacheDb = yield* CacheDb;
   const blobs = yield* BlobStore;
-
-  let writeSeq = 0;
-  const flights = new Map<string, Deferred.Deferred<FlightOutcome, Refused>>();
 
   const decodeStored = <A>(
     blobSha: string | null,
@@ -116,37 +102,72 @@ export const makeHeavyReadCache: Effect.Effect<
       });
     });
 
-  const get = Effect.fn("HeavyReadCache.get")(function* <A>(
-    key: CacheKey,
-    codec: CacheCodec<A>,
-  ): Effect.fn.Return<Option.Option<Cached<A>>> {
-    const id = rowIdFor(key);
-    const storedKind = toStoredKind(key.kind);
-    const row = yield* cacheDb
+  const lookup = (kind: string, predicate: SQL, limit: number) =>
+    cacheDb
       .read((db) =>
         db
-          .select({ blobSha: cacheReading.blobSha })
+          .select({
+            blobSha: cacheReading.blobSha,
+            digest: cacheReading.filterKey,
+            id: cacheReading.observationId,
+            capturedAt: cacheReading.capturedAt,
+          })
           .from(cacheReading)
           .where(
             and(
-              eq(cacheReading.id, id),
-              eq(cacheReading.kind, storedKind),
+              eq(cacheReading.kind, toStoredKind(kind)),
               eq(cacheReading.state, "ready"),
+              predicate,
             ),
           )
-          .limit(1)
-          .get(),
+          .orderBy(desc(cacheReading.seq))
+          .limit(limit)
+          .all(),
       )
-      .pipe(Effect.catch(() => Effect.succeed(undefined)));
-    if (!row) return Option.none<Cached<A>>();
-    return yield* decodeStored(row.blobSha, codec);
+      .pipe(Effect.orElseSucceed(() => []));
+
+  const find = Effect.fn("HeavyReadCache.find")(function* <A>(
+    kind: string,
+    predicate: SQL,
+    codec: CacheCodec<A>,
+  ) {
+    const [row] = yield* lookup(kind, predicate, 1);
+    if (!row || !isSha256(row.digest)) return Option.none<Cached<A> & { digest: Sha256 }>();
+    const digest = row.digest;
+    return Option.map(yield* decodeStored(row.blobSha, codec), (hit) => ({ ...hit, digest }));
+  });
+
+  const history = Effect.fn("HeavyReadCache.history")(function* (
+    kind: string,
+    scope: string,
+    limit: number,
+  ) {
+    const rows = yield* lookup(
+      kind,
+      and(eq(cacheReading.scopeKey, scope), isNotNull(cacheReading.observationId))!,
+      limit,
+    );
+    const history: Observation[] = [];
+    for (const { id, capturedAt, blobSha, digest } of rows) {
+      if (!isSha256(id) || !isSha256(blobSha) || !isSha256(digest)) continue;
+      const blob = yield* blobs.stat(blobSha).pipe(Effect.orElseSucceed(Option.none));
+      if (Option.isSome(blob)) history.push({ id, capturedAt });
+    }
+    return history;
   });
 
   const put = Effect.fn("HeavyReadCache.put")(function* <A>(
     key: CacheKey,
     codec: CacheCodec<A>,
     value: A,
+    observation?: Observation,
   ): Effect.fn.Return<Cached<A>, Refused> {
+    if (observation && !isSha256(observation.id))
+      return yield* new Refused({
+        problem: "cache.id",
+        status: 400,
+        message: "Invalid observation SHA-256",
+      });
     const bytes = yield* Effect.try({
       try: () => codec.encode(value),
       catch: () =>
@@ -167,7 +188,7 @@ export const makeHeavyReadCache: Effect.Effect<
       ),
     );
     const nowMs = yield* Clock.currentTimeMillis;
-    const stamp = sortableStamp(nowMs, ++writeSeq);
+    const stamp = new Date(nowMs).toISOString();
     const id = rowIdFor(key);
     const storedKind = toStoredKind(key.kind);
     const metadataJson = JSON.stringify({
@@ -191,29 +212,21 @@ export const makeHeavyReadCache: Effect.Effect<
           })
           .returning({ sha256: cacheBlob.sha256 })
           .all();
+        // SQLite assigns the order inside this transaction, including re-saves and equal clocks.
+        const row = {
+          id,
+          kind: storedKind,
+          scopeKey: key.scope,
+          filterKey: key.digest,
+          blobSha: blob.sha256,
+          observationId: observation?.id ?? null,
+          capturedAt: observation?.capturedAt ?? stamp,
+          completedAt: stamp,
+          metadataJson,
+        };
         tx.insert(cacheReading)
-          .values({
-            id,
-            kind: storedKind,
-            scopeKey: key.scope,
-            documentKey: null,
-            filterKey: key.digest,
-            blobSha: blob.sha256,
-            state: "ready",
-            pointerSlot: null,
-            capturedAt: stamp,
-            completedAt: stamp,
-            metadataJson,
-          })
-          .onConflictDoUpdate({
-            target: cacheReading.id,
-            set: {
-              blobSha: blob.sha256,
-              state: "ready",
-              completedAt: stamp,
-              metadataJson,
-            },
-          })
+          .values(row)
+          .onConflictDoUpdate({ target: cacheReading.id, set: { ...row, seq: sql`excluded.seq` } })
           .returning({ id: cacheReading.id })
           .all();
       })
@@ -230,96 +243,6 @@ export const makeHeavyReadCache: Effect.Effect<
     return { value, blob, reused: false };
   });
 
-  const getOrCompute = Effect.fn("HeavyReadCache.getOrCompute")(function* <A, R>(
-    key: CacheKey,
-    codec: CacheCodec<A>,
-    compute: Effect.Effect<A, Refused, R>,
-  ): Effect.fn.Return<Cached<A>, Refused, R> {
-    const fKey = flightKeyFor(key);
-
-    for (;;) {
-      const cached = yield* get(key, codec);
-      if (Option.isSome(cached)) return cached.value;
-
-      // Claiming the flight slot and installing `onExit` share one uninterruptible section so a
-      // leader cannot be interrupted after inserting into `flights` without settling joiners.
-      const step = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const existing = flights.get(fKey);
-          if (existing) return { _tag: "join" as const, deferred: existing };
-
-          const fresh = yield* Deferred.make<FlightOutcome, Refused>();
-          flights.set(fKey, fresh);
-
-          // Leader runs `compute` -> `put`, settling the shared Deferred on EVERY exit. If the
-          // leader is interrupted (e.g. client disconnect), joiners receive `leader-interrupted`
-          // and loop to elect a new leader rather than failing; domain `Refused` errors propagate.
-          const value = yield* restore(
-            Effect.gen(function* () {
-              const doubleChecked = yield* get(key, codec);
-              if (Option.isSome(doubleChecked)) return doubleChecked.value;
-              const computed = yield* compute;
-              return yield* put(key, codec, computed);
-            }),
-          ).pipe(
-            Effect.onExit((exit) =>
-              Effect.gen(function* () {
-                if (flights.get(fKey) === fresh) flights.delete(fKey);
-                const waiterExit: Exit.Exit<FlightOutcome, Refused> = Exit.isSuccess(exit)
-                  ? Exit.succeed({ _tag: "ready", value: { ...exit.value, reused: true } })
-                  : Cause.hasInterruptsOnly(exit.cause)
-                    ? Exit.succeed({ _tag: "leader-interrupted" })
-                    : Exit.failCause(exit.cause);
-                yield* Deferred.done(fresh, waiterExit);
-              }),
-            ),
-          );
-          return { _tag: "lead" as const, value };
-        }),
-      );
-
-      if (step._tag === "lead") return step.value;
-      const outcome = yield* Deferred.await(step.deferred);
-      if (outcome._tag === "leader-interrupted") continue;
-      return { ...(outcome.value as Cached<A>), reused: true };
-    }
-  });
-
-  const latest = Effect.fn("HeavyReadCache.latest")(function* <A>(
-    kind: string,
-    scope: string,
-    codec: CacheCodec<A>,
-  ): Effect.fn.Return<Option.Option<Cached<A> & { readonly digest: Sha256 }>> {
-    const storedKind = toStoredKind(kind);
-    const row = yield* cacheDb
-      .read((db) =>
-        db
-          .select({
-            blobSha: cacheReading.blobSha,
-            filterKey: cacheReading.filterKey,
-          })
-          .from(cacheReading)
-          .where(
-            and(
-              eq(cacheReading.kind, storedKind),
-              eq(cacheReading.scopeKey, scope),
-              eq(cacheReading.state, "ready"),
-            ),
-          )
-          .orderBy(desc(cacheReading.completedAt))
-          .limit(1)
-          .get(),
-      )
-      .pipe(Effect.catch(() => Effect.succeed(undefined)));
-    if (!row || !isSha256(row.filterKey)) return Option.none();
-    const decoded = yield* decodeStored(row.blobSha, codec);
-    if (Option.isNone(decoded)) return Option.none();
-    return Option.some({
-      ...decoded.value,
-      digest: row.filterKey,
-    });
-  });
-
   const invalidateScope = Effect.fn("HeavyReadCache.invalidateScope")(function* (
     scope: string,
     kind?: string,
@@ -330,17 +253,34 @@ export const makeHeavyReadCache: Effect.Effect<
           kind === undefined
             ? and(eq(cacheReading.scopeKey, scope), like(cacheReading.kind, `${HRC_KIND_PREFIX}%`))
             : and(eq(cacheReading.scopeKey, scope), eq(cacheReading.kind, toStoredKind(kind)));
-        return tx.delete(cacheReading).where(predicate).returning({ id: cacheReading.id }).all();
+        const detached = tx
+          .update(cacheReading)
+          .set({ scopeKey: null })
+          .where(and(predicate, isNotNull(cacheReading.observationId)))
+          .returning({ id: cacheReading.id })
+          .all();
+        const deleted = tx
+          .delete(cacheReading)
+          .where(predicate)
+          .returning({ id: cacheReading.id })
+          .all();
+        return detached.length + deleted.length;
       })
-      .pipe(Effect.catch(() => Effect.succeed([] as const)));
-    return deleted.length;
+      .pipe(Effect.catch(() => Effect.succeed(0)));
+    return deleted;
   });
 
   return HeavyReadCache.of({
-    getOrCompute,
-    get,
+    get: (key, codec) =>
+      find(
+        key.kind,
+        and(eq(cacheReading.id, rowIdFor(key)), eq(cacheReading.scopeKey, key.scope))!,
+        codec,
+      ),
     put,
-    latest,
+    byId: (kind, id, codec) => find(kind, eq(cacheReading.observationId, id), codec),
+    latest: (kind, scope, codec) => find(kind, eq(cacheReading.scopeKey, scope), codec),
+    history,
     invalidateScope,
   });
 });

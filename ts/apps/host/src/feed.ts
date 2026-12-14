@@ -9,6 +9,7 @@ import { feedEventSchema } from "@pe/host-contracts/agent/feed";
 import { z } from "zod";
 import type { HostEvent, HostFactEntry } from "./host-facts.ts";
 
+import { FactClock, HostFactStart } from "@pe/host-core";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect } from "effect";
@@ -38,22 +39,25 @@ const TAIL_MS = 200;
  * The desktop host's publication order (`host_fact` in the desktop `pe.db`), for this scope: read
  * with the runtime Clock, tailed for rows the core commits, flushed when the scope closes.
  */
-export const openHostFacts = Effect.fn("HostFacts.open")(function* (
-  onCommitted?: (entries: ReadonlyArray<{ readonly dep: FeedDep; readonly seq: number }>) => void,
-) {
+export const openHostFacts = Effect.fn("HostFacts.open")(function* (receiptCursor: () => number) {
+  const factClock = yield* FactClock;
   const path = desktopPeDbPath(yield* DesktopHostConfig);
   const clock = yield* Clock.clockWith(Effect.succeed);
   const facts = new HostFacts(
     () => sharedPeDb(path),
     () => clock.currentTimeMillisUnsafe(),
-    onCommitted,
+    (entries) => {
+      for (const { dep, seq } of entries) factClock.commitSync(dep, seq);
+    },
+    { receiptCursor },
+    yield* HostFactStart,
   );
   const tail = setInterval(() => facts.publish(), TAIL_MS);
   tail.unref();
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       clearInterval(tail);
-      return facts.flush();
+      return facts.close();
     }),
   );
   return facts;
@@ -178,13 +182,14 @@ function quietReadings(facts: Pick<HostFacts, "append">) {
 }
 
 /** One `/feed` stream: the facts after the reader's cursor, then every fact as it is published. */
-function feedResponse(facts: HostFacts, request: Request): Response {
+export function feedResponse(facts: HostFacts, request: Request): Response {
   const asked =
     new URL(request.url).searchParams.get("after") ?? request.headers.get("last-event-id");
   const last = facts.last;
   const after = asked === null ? last : Number(asked);
   if (!Number.isSafeInteger(after) || after < 0)
     return Response.json({ error: "after must be a host fact seq" }, { status: 400 });
+  const signal = AbortSignal.any([request.signal, facts.closed]);
   const encoder = new TextEncoder();
   let release = () => {};
   const body = new ReadableStream<Uint8Array>(
@@ -192,19 +197,20 @@ function feedResponse(facts: HostFacts, request: Request): Response {
       start(controller) {
         let delivered = after;
         let open = true;
-        const frame = (event: "fact" | "gap" | "ping", data: unknown, id?: number) =>
+        const frame = (event: "fact" | "gap" | "ping", data: unknown, id?: number) => {
           controller.enqueue(
             encoder.encode(
               `${id === undefined ? "" : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
             ),
           );
+          if ((controller.desiredSize ?? 0) <= 0) stop();
+        };
         const send = (entry: HostFactEntry) => {
           // The replay and a later publication can both hold a row committed in between.
           if (!open || entry.seq <= delivered) return;
           delivered = entry.seq;
           const event = feedEventOf(entry.event);
           if (event) frame("fact", { seq: entry.seq, event } satisfies FeedFact, entry.seq);
-          if ((controller.desiredSize ?? 0) <= 0) stop();
         };
         const unsubscribe = facts.subscribe(send);
         const beat = setInterval(() => frame("ping", { seq: delivered }), HEARTBEAT_MS);
@@ -212,15 +218,15 @@ function feedResponse(facts: HostFacts, request: Request): Response {
           open = false;
           unsubscribe();
           clearInterval(beat);
-          request.signal.removeEventListener("abort", stop);
+          signal.removeEventListener("abort", stop);
         };
         const stop = () => {
           if (!open) return;
           release();
           controller.close();
         };
-        request.signal.addEventListener("abort", stop);
-        if (request.signal.aborted) return stop();
+        signal.addEventListener("abort", stop);
+        if (signal.aborted) return stop();
         const replay = last - after > REPLAY_MAX ? null : facts.read(after);
         if (!replay || replay.gap) {
           delivered = last;
@@ -245,12 +251,12 @@ function feedResponse(facts: HostFacts, request: Request): Response {
   });
 }
 
-export const feedRoute = HttpRouter.use((router) =>
-  Effect.gen(function* () {
-    const facts = yield* openHostFacts();
-    yield* router.add(
-      ...requireHostMount("GET", FEED_PATH, "Reading").address,
-      HttpEffect.fromWebHandler(async (request) => feedResponse(facts, request)),
-    );
-  }),
-);
+export const feedRoute = (facts: HostFacts) =>
+  HttpRouter.use((router) =>
+    Effect.gen(function* () {
+      yield* router.add(
+        ...requireHostMount("GET", FEED_PATH, "Reading").address,
+        HttpEffect.fromWebHandler(async (request) => feedResponse(facts, request)),
+      );
+    }),
+  );

@@ -1,9 +1,10 @@
+import { JournaledHomeWrite } from "@pe/host-core/homes";
 import { storedFiles } from "@pe/host-contracts/node/kinds";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { desktopHomeId, desktopProject } from "@pe/host-internal/home-files";
 import { acceptProjectHomeAsync } from "@pe/host-internal/target-homes";
-import { existsSync, watch, type FSWatcher } from "node:fs";
-import { readdir, readFile, unlink } from "node:fs/promises";
+import { existsSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isStateTemporary } from "../run-files.ts";
 
@@ -136,38 +137,69 @@ export function desktopContentStoreLayer(
       const idToRecord = new Map<string, HomeRecord>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
       const watchedSettings = new Map<string, FSWatcher>();
+      // Only suppress echoes while disk still holds the exact bytes we published. A different
+      // external edit, even in the same watch burst, must invalidate the read.
+      const published = new Map<string, Sha256 | null>();
+      const remember = (path: string, sha: Sha256 | null) => {
+        if (watchedSettings.has(path)) published.set(path, sha);
+      };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const watcher of watchedSettings.values()) watcher.close();
+          watchedSettings.clear();
         }),
       );
       // Watch the next component of a user or project Settings path, even before it exists.
       const watchSetting = (at: ContentAddress, path: string) => {
         // Host writes publish firm changes. External edits on the firm share surface as CAS conflicts.
         if (at.tier === "firm" || !HOME_SETTINGS_FILE.test(at.relPath)) return;
-        const key = `${at.homeId}/${at.relPath}`;
-        if (watchedSettings.has(key)) return;
+        if (watchedSettings.has(path)) return;
         let base = dirname(path);
         while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
         const next = relative(base, path).split(sep)[0];
         const release = () => {
           watcher.close();
-          watchedSettings.delete(key);
+          watchedSettings.delete(path);
+          published.delete(path);
         };
         const watcher = watch(base, { persistent: false }, (event, name) => {
-          if (watchedSettings.get(key) !== watcher) return;
+          if (watchedSettings.get(path) !== watcher) return;
           const moved = event === "rename" && name === basename(base);
           if (name !== null && name !== next && !moved) return;
-          // The next read rebinds to the newly created or replaced directory.
-          if (base !== dirname(path) || moved || !existsSync(base)) release();
-          PubSub.publishUnsafe(changesPubSub, at);
+          // Null is an announced removal. Undefined means we have no bytes to compare.
+          const own = published.has(path)
+            ? published.get(path)
+            : base !== dirname(path)
+              ? null
+              : undefined;
+          // A read can race ahead of this event. Rebind here even when the event is our own
+          // first save and no invalidation will prompt the reader to subscribe again.
+          if (base !== dirname(path) || moved || !existsSync(base)) {
+            release();
+            try {
+              watchSetting(at, path);
+              if (own !== undefined) remember(path, own);
+            } catch {
+              PubSub.publishUnsafe(changesPubSub, at);
+              return;
+            }
+          }
+          const invalidate = () => {
+            published.delete(path);
+            PubSub.publishUnsafe(changesPubSub, at);
+          };
+          if (own === undefined) return invalidate();
+          void readBytesOrNull(path).then((bytes) => {
+            if (published.get(path) === own && (bytes === null ? null : sha256Hex(bytes)) !== own)
+              invalidate();
+          }, invalidate);
         });
         watcher.on("error", () => {
-          if (watchedSettings.get(key) !== watcher) return;
+          if (watchedSettings.get(path) !== watcher) return;
           release();
           PubSub.publishUnsafe(changesPubSub, at);
         });
-        watchedSettings.set(key, watcher);
+        watchedSettings.set(path, watcher);
       };
       const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
       const readStateRoot =
@@ -391,7 +423,8 @@ export function desktopContentStoreLayer(
           catch: (error) => toContentError("write", error),
         });
 
-        yield* PubSub.publish(changesPubSub, at);
+        remember(target, result.sha256);
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
         return result;
       });
 
@@ -420,7 +453,7 @@ export function desktopContentStoreLayer(
             }
             if (currentBytes !== null) {
               try {
-                await unlink(target);
+                unlinkSync(target);
               } catch (error) {
                 if (!isMissing(error)) throw error;
               }
@@ -429,7 +462,8 @@ export function desktopContentStoreLayer(
           catch: (error) => toContentError("remove", error),
         });
 
-        yield* PubSub.publish(changesPubSub, at);
+        remember(target, null);
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
       });
 
       return ContentStore.of({

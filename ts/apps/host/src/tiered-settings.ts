@@ -199,7 +199,6 @@ export function createHomeWriteTimelineSource(
       if (of.kind === "setting") {
         const undone = await undoHome(services, row.seq, identity);
         if (!undone.ok) throw refusedError(undone.refused);
-        for (const listener of listeners) listener({ tier: row.at.tier, owner: of.owner });
         return undone.value;
       }
       // A Pod member's undo passes the Pod write door, as its save did.
@@ -215,15 +214,6 @@ export function createHomeWriteTimelineSource(
     },
   };
 }
-
-/** Which tier's `Settings/<owner>.json` a home write moved. */
-export type SettingWritten = { readonly tier: SettingTier; readonly owner: string };
-const listeners = new Set<(written: SettingWritten) => void>();
-/** A setting write on this host, after its file is written; the read graph invalidates its settings inputs on it. */
-export const onSettingWritten = (listener: (written: SettingWritten) => void) => {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-};
 
 /** Local gateway dispatcher for host-owned tiered settings writes (keeps `call-route.ts` key-free). */
 export const settingsGatewayLocal = (
@@ -403,19 +393,16 @@ function prepareSettingWrite(
     bytes: `${JSON.stringify(next, null, 2)}\n`,
     expectedSha256: request.expectedSha256,
     identity,
-    done: (write) => {
-      for (const listener of listeners) listener({ tier: request.tier, owner: request.owner });
-      return {
-        ok: true,
-        seq: write.seq,
-        tier: request.tier,
-        path,
-        sha256: write.sha256 ?? "",
-        priorSha256: write.priorSha256,
-        by,
-        at,
-      };
-    },
+    done: (write) => ({
+      ok: true,
+      seq: write.seq,
+      tier: request.tier,
+      path,
+      sha256: write.sha256 ?? "",
+      priorSha256: write.priorSha256,
+      by,
+      at,
+    }),
   };
 }
 

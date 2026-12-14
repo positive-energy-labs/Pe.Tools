@@ -16,7 +16,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { peRoutes } from "@pe/product-catalog/catalog";
-import { and, asc, eq, gt, max, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, max, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
@@ -40,6 +40,7 @@ import {
   ActionJournal,
   AuthorityDb,
   HostConfig,
+  HostFactStart,
   RequestIdentity,
   type CoreDb,
 } from "@pe/host-core";
@@ -550,10 +551,74 @@ function storeReceipt(db: CoreDb, receipt: Receipt, at: number, keepFirstUpdate 
   return true;
 }
 
+export function actionDrainer(
+  db: AuthorityDb["Service"],
+  after: number,
+  stamp: ReceiptStamp | null,
+  enqueue: ((event: ExportEvent) => void) | undefined,
+) {
+  // The exporter owns its cursor independently of browser delivery. Only advance after
+  // processing each receipt, so retention cannot overtake the transactional join.
+  let cursor = after;
+  const drainActions = Effect.fn("ReceiptExport.drainActions")(
+    function* () {
+      if (!stamp || !enqueue) return;
+      const head = yield* db.read(
+        (tx) =>
+          tx
+            .select({ head: max(hostFact.seq) })
+            .from(hostFact)
+            .get()?.head ?? 0,
+      );
+      while (cursor < head) {
+        const rows = yield* db.read((tx) =>
+          tx
+            .select({
+              seq: hostFact.seq,
+              json: hostFact.payloadJson,
+              at: hostFact.createdMs,
+              admitted: command.firstSeq,
+            })
+            .from(hostFact)
+            .leftJoin(command, eq(command.id, receiptId))
+            .where(
+              and(eq(hostFact.kind, "receipt"), gt(hostFact.seq, cursor), lte(hostFact.seq, head)),
+            )
+            .orderBy(asc(hostFact.seq))
+            .limit(128)
+            .all(),
+        );
+        for (const row of rows) {
+          const action = actionPublication.safeParse(JSON.parse(row.json)).data?.receipt;
+          if (
+            row.admitted !== null &&
+            row.admitted > after &&
+            action &&
+            action.state !== "running" &&
+            isAnyOperationKey(action.key)
+          ) {
+            const join = yield* db.tx("receipt.action-join", (tx) =>
+              actionJoin(tx, action.id, action.caller),
+            );
+            const event = projectAction(action, new Date(row.at), stamp, join);
+            if (event) enqueue(event);
+          }
+          cursor = row.seq;
+        }
+        if (rows.length < 128) cursor = head;
+      }
+    },
+    Effect.catch((error) => Effect.logWarning("Receipt action export unavailable", error)),
+  );
+
+  return { drainActions, actionCursor: () => (enqueue && stamp ? cursor : Infinity) };
+}
+
 function createReceiptExport(
   db: AuthorityDb["Service"],
   journal: ActionJournal["Service"],
   stamps: ProducerStamps,
+  after: number,
   client: PostHog | undefined,
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
 ) {
@@ -783,51 +848,6 @@ function createReceiptExport(
     }
   });
 
-  // Core publishes durable action transitions without a subscription API. Read forward from the
-  // authority head captured at boot, in bounded pages, and export only facts from this lifetime.
-  const observeActions = Effect.fn("ReceiptExport.observeActions")(function* (after: number) {
-    const stamp = stamps.host;
-    if (!stamp || !send) return;
-    let cursor = after;
-    yield* Effect.gen(function* () {
-      const rows = yield* db.read((tx) =>
-        tx
-          .select({
-            seq: hostFact.seq,
-            json: hostFact.payloadJson,
-            at: hostFact.createdMs,
-            admitted: command.firstSeq,
-          })
-          .from(hostFact)
-          .leftJoin(command, eq(command.id, receiptId))
-          .where(and(eq(hostFact.kind, "receipt"), gt(hostFact.seq, cursor)))
-          .orderBy(asc(hostFact.seq))
-          .limit(128)
-          .all(),
-      );
-      for (const row of rows) {
-        const action = actionPublication.safeParse(JSON.parse(row.json)).data?.receipt;
-        if (
-          row.admitted !== null &&
-          row.admitted > after &&
-          action &&
-          action.state !== "running" &&
-          isAnyOperationKey(action.key)
-        ) {
-          const join = yield* db.tx("receipt.action-join", (tx) =>
-            actionJoin(tx, action.id, action.caller),
-          );
-          const event = projectAction(action, new Date(row.at), stamp, join);
-          if (event) enqueue(event);
-        }
-        cursor = row.seq;
-      }
-    }).pipe(
-      Effect.catch((error) => Effect.logWarning("Receipt action export unavailable", error)),
-      Effect.repeat(Schedule.spaced("250 millis")),
-    );
-  });
-
   const requestJoin = Effect.fn("ReceiptExport.requestJoin")(function* (requestId: string) {
     const attempt = yield* db.read((tx) =>
       tx
@@ -864,7 +884,7 @@ function createReceiptExport(
     client,
     track,
     replayAgentFeedback,
-    observeActions,
+    ...actionDrainer(db, after, stamps.host, send ? enqueue : undefined),
     recordEffect,
     requestJoin,
     opaqueId: (kind: OpaqueKind, value: string) =>
@@ -1096,23 +1116,7 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
         };
         const analytics =
           admitted.host && desktop.lane === host.lane ? analyticsConfig(host.lane) : null;
-        const after = analytics
-          ? yield* db
-              .read(
-                (tx) =>
-                  tx
-                    .select({ seq: max(hostFact.seq) })
-                    .from(hostFact)
-                    .get()?.seq ?? 0,
-              )
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Receipt action cursor unavailable", error).pipe(
-                    Effect.as(null),
-                  ),
-                ),
-              )
-          : null;
+        const after = yield* HostFactStart;
         // Existing Promise-shaped HTTP and startup callers enter through this layer-owned fiber set.
         const run = yield* FiberSet.makeRuntimePromise();
         const exporter = yield* Effect.acquireRelease(
@@ -1121,6 +1125,7 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
               db,
               journal,
               admitted,
+              after,
               analytics
                 ? new PostHog(reveal(analytics.apiKey), {
                     host: analytics.host,
@@ -1134,9 +1139,13 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
               run,
             ),
           ),
-          (exporter) => Effect.promise(() => exporter.close()),
+          (exporter) =>
+            exporter.drainActions().pipe(Effect.andThen(Effect.promise(() => exporter.close()))),
         );
-        if (after !== null) yield* Effect.forkScoped(exporter.observeActions(after));
+        if (analytics)
+          yield* Effect.forkScoped(
+            exporter.drainActions().pipe(Effect.repeat(Schedule.spaced("250 millis"))),
+          );
         yield* exporter.replayAgentFeedback.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Agent feedback replay unavailable", cause),

@@ -14,23 +14,18 @@ import {
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Scope } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
+import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   AuthorityDb,
-  BlobStore,
   ContentStore,
   RequestIdentity,
-  type BlobRef,
-  type CacheCodec,
-  type CacheKey,
-  type Cached,
   type ContentAddress,
   type HistoryPoint,
   type Publication,
   type SettingTier,
   CheckpointHistory,
   FeedDeps,
-  HeavyReadCache,
   HomeRead,
   ReadDoor,
   Refused,
@@ -194,81 +189,6 @@ function makeTestReadHost(options: {
     }),
   );
 
-  const cacheMap = new Map<
-    string,
-    { readonly blob: BlobRef; readonly bytes: Uint8Array; readonly digest: CacheKey["digest"] }
-  >();
-  const heavyCacheLayer = Layer.effect(
-    HeavyReadCache,
-    Effect.gen(function* () {
-      const blobs = yield* BlobStore;
-      const cacheKeyStr = (key: CacheKey) => `${key.kind}:${key.scope}:${key.digest}`;
-      return HeavyReadCache.of({
-        getOrCompute: <A, R>(
-          key: CacheKey,
-          codec: CacheCodec<A>,
-          compute: Effect.Effect<A, Refused, R>,
-        ) =>
-          Effect.gen(function* () {
-            const existing = cacheMap.get(cacheKeyStr(key));
-            if (existing) {
-              return { value: codec.decode(existing.bytes), blob: existing.blob, reused: true };
-            }
-            const value = yield* compute;
-            const bytes = codec.encode(value);
-            const blob = yield* blobs
-              .put(bytes)
-              .pipe(
-                Effect.mapError(
-                  () =>
-                    new Refused({ problem: "cache.io", status: 500, message: "Blob put failed" }),
-                ),
-              );
-            cacheMap.set(cacheKeyStr(key), { blob, bytes, digest: key.digest });
-            return { value, blob, reused: false };
-          }),
-        get: <A>(key: CacheKey, codec: CacheCodec<A>) =>
-          Effect.sync(() => {
-            const existing = cacheMap.get(cacheKeyStr(key));
-            return existing
-              ? Option.some<Cached<A>>({
-                  value: codec.decode(existing.bytes),
-                  blob: existing.blob,
-                  reused: true,
-                })
-              : Option.none<Cached<A>>();
-          }),
-        put: <A>(key: CacheKey, codec: CacheCodec<A>, value: A) =>
-          Effect.gen(function* () {
-            const bytes = codec.encode(value);
-            const blob = yield* blobs
-              .put(bytes)
-              .pipe(
-                Effect.mapError(
-                  () =>
-                    new Refused({ problem: "cache.io", status: 500, message: "Blob put failed" }),
-                ),
-              );
-            cacheMap.set(cacheKeyStr(key), { blob, bytes, digest: key.digest });
-            return { value, blob, reused: false };
-          }),
-        latest: () => Effect.succeed(Option.none()),
-        invalidateScope: (scope, kind) =>
-          Effect.sync(() => {
-            let removed = 0;
-            for (const key of [...cacheMap.keys()]) {
-              const prefix = kind ? `${kind}:${scope}:` : `:${scope}:`;
-              if (kind ? key.startsWith(prefix) : key.includes(prefix)) {
-                cacheMap.delete(key);
-                removed++;
-              }
-            }
-            return removed;
-          }),
-      });
-    }),
-  );
-
   const historyLayer = Layer.succeed(
     CheckpointHistory,
     CheckpointHistory.of({
@@ -314,7 +234,7 @@ function makeTestReadHost(options: {
     revitReadLayer,
     workReadLayer,
     homeReadLayer,
-    heavyCacheLayer,
+    heavyReadCacheLayer,
     historyLayer,
     FactClock.layer(),
     ReadRegistry.from(options.definitions),
