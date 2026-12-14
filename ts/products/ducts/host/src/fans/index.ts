@@ -1,7 +1,5 @@
 /**
- * Portable Worker-ready entry for `@pe/fans-host` (ADR 0072, Gate 2).
- * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HomeRead`, `sha256Hex`)
- * and `@pe/fans-domain` / `@pe/ducts-domain`, with zero `node:*` imports.
+ * Portable Fans readings (ADR 0072, Gate 2) over Host Core and the Ducts domain.
  */
 import * as acquisition from "@pe/ducts-contract/product/fans";
 import { ductsRosterResponseSchema } from "@pe/ducts-contract/fans/calc-read";
@@ -11,8 +9,8 @@ import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { suggestRoster } from "@pe/ducts-domain/roster";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { designLayers, rosterInputsFor, firmLayer, workLayer } from "../index.ts";
-import { networkCalcs } from "@pe/ducts-domain/calc/network-calcs";
-import { resolveInputs } from "@pe/ducts-domain/calc/index";
+import { networkCalcs } from "@pe/ducts-domain/fans/calc/network-calcs";
+import { resolveInputs } from "@pe/ducts-domain/fans/calc/index";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
@@ -21,7 +19,6 @@ import { Effect } from "effect";
 /** Pure deterministic fingerprint using `@pe/host-core`'s sync SHA-256 (zero `node:crypto`). */
 export const fansFingerprint = (data: unknown) => sha256Hex(canonicalRouteInput([data]));
 
-/** Portable Effect `ReadDefinition`s for `@pe/fans-host` on `ReadR`. */
 export const fanRoster = defineRead(acquisition.fanRoster, ({ target, mark }) =>
   Effect.gen(function* () {
     const saved = yield* readValue(designLayers, target);

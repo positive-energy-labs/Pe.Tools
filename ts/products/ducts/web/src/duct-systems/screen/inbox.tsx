@@ -24,7 +24,7 @@ import {
   type InboxGroup,
   type InboxItem,
   type RowVerb,
-} from "@pe/ducts-domain/inbox-rows";
+} from "@pe/ducts-domain/duct-systems/inbox-rows";
 import { writeRow, type WriteVerbs, type RulingRow } from "./inbox-write.tsx";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { Subjects, revit, useParts } from "./words.tsx";

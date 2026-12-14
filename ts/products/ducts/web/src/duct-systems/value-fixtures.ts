@@ -7,8 +7,8 @@ import {
   ductsNetworkData,
   ductsPricingData,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { pricingValue, pricingWire } from "@pe/ducts-domain/pricing-value";
-import { systemList } from "@pe/ducts-domain/system-list";
+import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
+import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 

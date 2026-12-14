@@ -5,17 +5,16 @@ import {
 } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
 /**
- * Portable Worker-ready entry for `@pe/duct-systems-host` (ADR 0072, Gate 2).
+ * Portable Duct Systems readings (ADR 0072, Gate 2).
  * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HomeRead`) + pure domain
  * modules, with zero `node:*` imports.
  */
 import * as contracts from "@pe/ducts-contract/duct-systems/contract";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
 import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
-import { pricingValue, pricingWire } from "@pe/ducts-domain/pricing-value";
-import { systemList } from "@pe/ducts-domain/system-list";
+import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
+import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
-import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { mergeSnapshots, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
 import { rosterInputsFor, designLayers, ductsCoreReads, firmLayer, workLayer } from "../index.ts";
@@ -139,7 +138,6 @@ const network = defineRead(contracts.network, (args) =>
   }),
 );
 
-/** Portable Effect `ReadDefinition`s for `@pe/duct-systems-host` on `ReadR`. */
 export const ductSystemsCoreReads = {
   roster: rosterRead,
 
@@ -234,15 +232,3 @@ export const ductSystemsCoreReads = {
     }),
   ),
 } as const;
-
-export {
-  designCalcSlot,
-  firmLayer,
-  pricingValue,
-  pricingWire,
-  resolveCriteria,
-  stateCells,
-  TABLE_IDS,
-  toGrids,
-  workLayer,
-};

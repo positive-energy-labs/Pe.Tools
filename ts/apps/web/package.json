@@ -20,12 +20,8 @@
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
-    "@pe/duct-systems-contract": "workspace:*",
-    "@pe/duct-systems-web": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-web": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
-    "@pe/fans-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
@@ -68,12 +64,8 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/duct-systems-contract",
-      "@pe/duct-systems-web",
       "@pe/ducts-contract",
       "@pe/ducts-web",
-      "@pe/fans-contract",
-      "@pe/fans-web",
       "@pe/rooms-contract",
       "@pe/rooms-web"
     ]

@@ -3,8 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { routeAddress, type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { DUCTS_DETAIL_LIMIT } from "@pe/duct-systems-contract/ducts-read";
-import { ductSystemsWork } from "@pe/duct-systems-contract/product";
+import { DUCTS_DETAIL_LIMIT } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { ductSystemsWork } from "@pe/ducts-contract/product/duct-systems";
 import { useDuctAttention } from "@pe/ducts-web/attention";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { presentFan, presentHeal, presentLosses } from "@pe/ducts-web/reviews";
@@ -16,8 +16,8 @@ import {
   type DuctsPaneProps,
   type DuctsPricingData,
   type DuctsRosterData,
-} from "@pe/duct-systems-web/context";
-import { designCalc } from "@pe/duct-systems-web/design-calc";
+} from "@pe/ducts-web/duct-systems/context";
+import { designCalc } from "@pe/ducts-web/duct-systems/design-calc";
 import {
   AllRulesBody,
   InboxBody,
@@ -25,7 +25,7 @@ import {
   RulesBody,
   SystemsPane,
   TreePane,
-} from "@pe/duct-systems-web/screen/screen";
+} from "@pe/ducts-web/duct-systems/screen/screen";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";

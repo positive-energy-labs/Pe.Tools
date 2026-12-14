@@ -3,7 +3,7 @@ import { product as ductSystems } from "@pe/ducts-contract/product/duct-systems"
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 
 import { healPlan, healRequestGroup } from "@pe/ducts-domain/heal";
-import { fanOf } from "@pe/ducts-domain/action-targets";
+import { fanOf } from "@pe/ducts-domain/duct-systems/action-targets";
 
 import { productRefusal } from "@pe/host-internal/product-command";
 
@@ -15,7 +15,7 @@ import {
   type ReadSnapshot,
 } from "../action-runtime.ts";
 /** Resolve group seeds through metadata, then read only their systems' complete geometry. */
-export const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
+const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
   groups: readonly string[],
   read: ReadSnapshot,
 ) {
@@ -38,7 +38,7 @@ export const healSnapshot = Effect.fn("Ducts.healSnapshot")(function* (
 });
 
 /** Only a fully confirmed heal consumes its intent; partial/refused/preview results remain editable. */
-export function healedCellPaths(
+function healedCellPaths(
   input: Record<string, unknown>,
   value: DuctsHeal.Res.Response,
 ): string[][] {

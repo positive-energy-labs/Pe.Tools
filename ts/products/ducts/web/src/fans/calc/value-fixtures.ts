@@ -5,7 +5,7 @@ import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
 import { fansCalcData, openFanCalcSchema } from "@pe/ducts-contract/product/fans";
 import { networkFixtures } from "../../network-fixtures.ts";
 import fixture from "../../fixtures/fan-sheet.json";
-import { calcState } from "@pe/ducts-domain/calc/state";
+import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { stableFanKey } from "./model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 

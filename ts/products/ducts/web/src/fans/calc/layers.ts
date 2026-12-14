@@ -101,7 +101,7 @@ export function calcIssues(
 }
 
 /** The face shapes kept to the blockers' elements; a heal box is a ghost until its pair is accepted. */
-export function blockerShapes(
+function blockerShapes(
   snapshot: DuctSnapshot,
   work: DuctsDesign | null,
   blockers: readonly CalcBlocker[],
@@ -162,7 +162,7 @@ const hash = (value: unknown) => {
 };
 
 /** One centreline mark per blocker leg, answering its own row. */
-export function centrelineLayers(snapshot: DuctSnapshot, blockers: readonly CalcBlocker[]) {
+function centrelineLayers(snapshot: DuctSnapshot, blockers: readonly CalcBlocker[]) {
   const edgesOf = centrelines(snapshot);
   return blockers.flatMap((blocker): Layer3D[] => {
     const style = CENTRELINE.get(blocker.kind);
@@ -187,10 +187,7 @@ export function centrelineLayers(snapshot: DuctSnapshot, blockers: readonly Calc
 }
 
 /** The worst complete path, heavy; drawn as weight and ink, which `markLines` already expresses. */
-export function worstPathLayer(
-  snapshot: DuctSnapshot,
-  worstPathIds: ReadonlySet<number>,
-): Layer3D | null {
+function worstPathLayer(snapshot: DuctSnapshot, worstPathIds: ReadonlySet<number>): Layer3D | null {
   if (!worstPathIds.size) return null;
   const edgesOf = centrelines(snapshot);
   const edges = [...worstPathIds].flatMap(edgesOf);

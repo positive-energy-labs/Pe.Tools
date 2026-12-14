@@ -1,5 +1,5 @@
 // F1 · Find and explain a fan, /fans, reads only. Prose: drive/JOURNEYS.md F1.
-//   node products/fans/web/journeys/f1-fans.ts [--seed N] [--walk 30] [--steps open,selectFan,...]
+//   node products/ducts/web/journeys/f1-fans.ts [--seed N] [--walk 30] [--steps open,selectFan,...]
 // Env: CDP_PORT, CDP_TARGET (own browser), E2E_WEB, E2E_SESSION (the run's controlled session id;
 // the document picker offers only options in it).
 import { BOUND, DOCUMENT_CHOOSER, WEB, type Page } from "../../../../tests/e2e/cdp.ts";

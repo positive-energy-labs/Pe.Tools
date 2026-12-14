@@ -1,5 +1,5 @@
 import type { FanIssue } from "@pe/ducts-contract/fans/fans-inputs";
-import type { InboxItem } from "@pe/ducts-domain/inbox-rows";
+import type { InboxItem } from "@pe/ducts-domain/duct-systems/inbox-rows";
 
 export function encounterRows(issues: readonly FanIssue[]): InboxItem[] {
   return [

@@ -274,10 +274,10 @@ const arbitraryResidue: Record<string, string> = {
   "products/ducts/web/src/legend.tsx": "grid-cols-[auto_1fr_auto]: a swatch/name/value grid",
   "products/ducts/web/src/duct-loss/panes.tsx": "a two-track label/value grid template",
   "products/ducts/web/src/duct-loss/duct/charts.tsx": "min-[64rem] breakpoint and a chart grid",
-  "products/fans/web/src/calc/blocker-row.tsx": "a three-track row grid template",
-  "products/fans/web/src/calc/calc-breakdown-table.tsx": "fixed-track table grid templates",
-  "products/fans/web/src/calc/fitting-readouts.tsx": "a three-track readout grid template",
-  "products/fans/web/src/calc/view.tsx": "readout and auto-fit card grid templates",
+  "products/ducts/web/src/fans/calc/blocker-row.tsx": "a three-track row grid template",
+  "products/ducts/web/src/fans/calc/calc-breakdown-table.tsx": "fixed-track table grid templates",
+  "products/ducts/web/src/fans/calc/fitting-readouts.tsx": "a three-track readout grid template",
+  "products/ducts/web/src/fans/calc/view.tsx": "readout and auto-fit card grid templates",
 };
 
 describe("F6 authoring guard & F7 no native/SVG title hints", () => {

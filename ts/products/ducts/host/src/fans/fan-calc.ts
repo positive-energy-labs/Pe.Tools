@@ -25,7 +25,7 @@ import { elementLabeler } from "@pe/ducts-domain/element-label";
 import { toGrids } from "@pe/ducts-domain/loss-grid";
 import { LOSS_RULES } from "@pe/ducts-domain/loss-rules";
 import { suggestRoster } from "@pe/ducts-domain/roster";
-import { beyondOf, stoppingUnits } from "@pe/ducts-domain/calc/beyond";
+import { beyondOf, stoppingUnits } from "@pe/ducts-domain/fans/calc/beyond";
 import {
   buildChain,
   buildCalc,
@@ -33,9 +33,9 @@ import {
   resolveInputs,
   scopeInputs,
   encounterRulings,
-} from "@pe/ducts-domain/calc/index";
-import type { Chain, Calc as DomainCalc, CalcPath } from "@pe/ducts-domain/calc/types";
-import { calcBreakdown } from "@pe/ducts-domain/calc/calc-breakdown";
+} from "@pe/ducts-domain/fans/calc/index";
+import type { Chain, Calc as DomainCalc, CalcPath } from "@pe/ducts-domain/fans/calc/types";
+import { calcBreakdown } from "@pe/ducts-domain/fans/calc/calc-breakdown";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { z } from "zod";

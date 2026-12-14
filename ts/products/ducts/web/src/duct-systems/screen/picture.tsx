@@ -21,14 +21,14 @@ import type { Layer3D, SceneMeshes } from "@pe/web-kernel/scene/types";
 import { emptyListSearch } from "@pe/host-contracts/agent";
 import { runsOf, worstRun } from "@pe/ducts-domain/calc-runs";
 import type { Neighbour } from "@pe/ducts-domain/neighbours";
-import { noRunBranches } from "@pe/ducts-domain/no-runs";
+import { noRunBranches } from "@pe/ducts-domain/duct-systems/no-runs";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { hint, Prose } from "./words.tsx";
 
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
-import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts-domain/equivalent-length";
+import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts-domain/duct-systems/equivalent-length";
 import type { Priced } from "./priced.ts";
 import { fanFacts } from "./fan-sections.tsx";
 import type { DuctsPaneProps } from "../context.ts";
@@ -38,10 +38,10 @@ import { elementNamer } from "../../element-names.tsx";
 import { coloursOf } from "../../colours.ts";
 import { NodeFactsView, SegmentFactsView } from "../../facts.tsx";
 import { findingLayers, findingShapes, noRunLayers } from "../../finding-layers.ts";
-import type { StageIssue } from "@pe/ducts-domain/inbox-rows";
+import type { StageIssue } from "@pe/ducts-domain/duct-systems/inbox-rows";
 import type { Run } from "../../legs.ts";
 import { labelOfNode, legsOf } from "../../legs.ts";
-import type { Split } from "@pe/ducts-domain/loss-split";
+import type { Split } from "@pe/ducts-domain/duct-systems/loss-split";
 import { activeName, namesOf, systemCode } from "../../identity.ts";
 import { DuctsOverlay, linesOf, useEquipment } from "../../picture-content.tsx";
 import { indexOf, sceneOf, subjectScene } from "../../scene.ts";
@@ -49,8 +49,8 @@ import { Schematic } from "../../schematic.tsx";
 import { paintOfDucts, stubIdsOf } from "../../selection.ts";
 import { stubLabels } from "../../stub-labels.ts";
 import { noRunParts } from "../../subject-text.tsx";
-import type { systemList } from "@pe/ducts-domain/system-list";
-import type { SystemNote } from "@pe/ducts-domain/system-list-search";
+import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
+import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
 import type { LossesWork } from "../../work.ts";
 import { EncodingPicker } from "../../encoding/picker.tsx";
 import { ScaleLegend } from "../../encoding/scale-legend.tsx";
@@ -60,7 +60,6 @@ import { GoToSubject } from "../../screen/go-to.tsx";
 import { RulingBody, useMarks } from "./rulings.tsx";
 import { RunDetail, runOf } from "./run-detail.tsx";
 
-export { DUCTS_FLAT, DUCTS_LAYER_OPTIONS } from "../../picture-options.ts";
 import { DUCTS_FLAT, DUCTS_LAYER_OPTIONS } from "../../picture-options.ts";
 
 import { issueOf, issueSubject } from "../../cell-focus.ts";
@@ -119,7 +118,7 @@ export interface DuctsPictureExtra {
 }
 
 /** Only opened systems are captured; an unscoped page never captures the whole document. */
-export const ductsFocus = (
+const ductsFocus = (
   snapshot: DuctSnapshot | null,
   system: readonly string[],
   drawn: Iterable<number> = [],

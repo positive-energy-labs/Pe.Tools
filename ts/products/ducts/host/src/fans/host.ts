@@ -1,5 +1,5 @@
-import * as contracts from "@pe/ducts-contract/product/fans";
 import {
+  calc,
   FAN_DETAIL_LIMIT,
   fanDetailLimitMessage,
   fansCalcData,
@@ -10,10 +10,10 @@ import { subjectOf } from "@pe/host-contracts/agent";
 import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
 import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
-import { calcState } from "@pe/ducts-domain/calc/state";
+import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { designLayers, rosterInputsFor } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import { fansDomainSlot } from "@pe/ducts-domain/slots";
+import { fansDomainSlot } from "@pe/ducts-domain/fans/slots";
 import { Refused, RevitRead } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
@@ -21,7 +21,7 @@ import { fanPressureRows, openFan } from "./fan-calc.ts";
 import { fanRoster } from "./index.ts";
 
 export const fansCalc = defineRead(
-  contracts.calc,
+  calc,
   Effect.fn("Fans.calc")(function* (args) {
     const revit = yield* RevitRead;
     const fans = yield* args.fan === "all"

@@ -19,9 +19,7 @@
     "./skill-snapshot": "./src/skill-snapshot.ts"
   },
   "dependencies": {
-    "@pe/duct-systems-contract": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
@@ -33,9 +31,7 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/duct-systems-contract",
       "@pe/ducts-contract",
-      "@pe/fans-contract",
       "@pe/rooms-contract"
     ]
   }

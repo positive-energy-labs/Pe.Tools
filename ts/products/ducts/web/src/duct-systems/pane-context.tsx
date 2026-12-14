@@ -15,7 +15,7 @@ export const DuctsOwner = createContext<{
   commands?: (row?: unknown, compact?: boolean) => ReactNode;
 } | null>(null);
 
-export function PaneCommands({ row, compact }: { row?: unknown; compact?: boolean }) {
+function PaneCommands({ row, compact }: { row?: unknown; compact?: boolean }) {
   return useContext(DuctsOwner)?.commands?.(row, compact) ?? null;
 }
 

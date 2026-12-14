@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { compactStatus, type InboxGroup, type WriteRow } from "@pe/ducts-domain/inbox-rows";
+import {
+  compactStatus,
+  type InboxGroup,
+  type WriteRow,
+} from "@pe/ducts-domain/duct-systems/inbox-rows";
 import { Prose } from "./words.tsx";
 
 /** One ruling as the inbox list draws it: plain text for search, the row's parts, and its detail. */

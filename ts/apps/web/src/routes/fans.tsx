@@ -3,16 +3,23 @@ import { createFileRoute } from "@tanstack/react-router";
 import { cellPatches, routeAddress } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
-import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
-import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
+import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
+import {
+  FAN_DETAIL_LIMIT,
+  fanEditPatches,
+  type FansCalcEdits,
+} from "@pe/ducts-contract/product/fans";
 import { useDuctAttention } from "@pe/ducts-web/attention";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { presentLosses } from "@pe/ducts-web/reviews";
-import { fansCalc } from "@pe/fans-web/calc";
-import { calc as calcRead, roster as rosterReadOf, type FansCalcData } from "@pe/fans-web/context";
-import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
+import { fansCalc } from "@pe/ducts-web/fans/calc";
+import {
+  calc as calcRead,
+  roster as rosterReadOf,
+  type FansCalcData,
+} from "@pe/ducts-web/fans/context";
+import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useDisplayedRead, useRead } from "#/work/use-read";
@@ -27,7 +34,7 @@ import {
 } from "#/work/work-route";
 
 const FanPicture = lazy(() =>
-  import("@pe/fans-web/picture").then((module) => ({ default: module.FanPicture })),
+  import("@pe/ducts-web/fans/picture").then((module) => ({ default: module.FanPicture })),
 );
 const words = routeDeclarations.fans.manifest.panes;
 const region = (id: keyof typeof words) => ({

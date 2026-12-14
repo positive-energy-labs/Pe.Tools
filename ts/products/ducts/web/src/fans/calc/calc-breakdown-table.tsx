@@ -10,7 +10,7 @@ import type { CalcInputs } from "./model.ts";
  * and shows the resolved source; the host recomputes.
  */
 import type { FansCalcEdits } from "@pe/ducts-contract/product/fans";
-import { delivers } from "@pe/ducts-domain/calc/calc-breakdown";
+import { delivers } from "@pe/ducts-domain/fans/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
 import { ElementText } from "../../subject-text.tsx";
 import { useContext, useState } from "react";
@@ -51,7 +51,7 @@ export interface CalcBreakdownEditing {
  * siblings share carries the sum of its consumers' draws (R-SHARE, build.ts), any other the
  * balance or split the engine took. Read from the end leg's `flowSource`, never typed.
  */
-export function derivedFlowSource(flowSource: string | null): string {
+function derivedFlowSource(flowSource: string | null): string {
   if (flowSource && /\bsibling\b/.test(flowSource)) return "consumers";
   if (flowSource && /\bbalance\b/.test(flowSource)) return "balance";
   return "derived";
@@ -116,7 +116,7 @@ const END_WORD: Record<Run["end"]["kind"], string> = {
  * ports, streams joined; `delivers`), then the rows that do not, by word. MUAS-1's supply read
  * "0 runs" over three runs to RV-7, RV-15 and FC-23 when only terminals counted (UI5, 2026-10-29).
  */
-export function sideCaption(runs: readonly Pick<Run, "end">[]): string {
+function sideCaption(runs: readonly Pick<Run, "end">[]): string {
   const rest = new Map<string, number>();
   for (const r of runs)
     if (!delivers(r.end)) rest.set(END_WORD[r.end.kind], (rest.get(END_WORD[r.end.kind]) ?? 0) + 1);

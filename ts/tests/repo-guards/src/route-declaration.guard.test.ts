@@ -5,10 +5,10 @@ import { expect, it } from "vite-plus/test";
 const ROOT = resolve(import.meta.dirname, "../../..");
 
 it("lets a product contract import the public route helpers without browser dependencies", () => {
-  const fixture = resolve(ROOT, "products/fans/contract/src/route-declaration-proof.ts").replaceAll(
-    "\\",
-    "/",
-  );
+  const fixture = resolve(
+    ROOT,
+    "products/ducts/contract/src/fans/route-declaration-proof.ts",
+  ).replaceAll("\\", "/");
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ESNext,
     module: ts.ModuleKind.NodeNext,

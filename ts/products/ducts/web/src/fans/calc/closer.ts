@@ -50,7 +50,7 @@ export const DUCTS_FIXES: ReadonlySet<CloserAction["kind"]> = new Set([
 /** One table a fitting may be priced with: the verb names the table, `detail` the rule it reads under. */
 export type PriceChoice = { verb: string; detail: string; action: CloserAction };
 
-export type CloserInput = { unit: "cfm" | "in-wg"; placeholder: number | null };
+type CloserInput = { unit: "cfm" | "in-wg"; placeholder: number | null };
 
 /** A fix another route owns (ruling 2026-11-10, no cross-route write): where to go, named by what it fixes. */
 export type CloserLink = { says: string; href: string };
@@ -126,7 +126,7 @@ export type CloserContext = {
  * reads it); an unmatched fitting takes a rule for its family (every fitting of the family no rule
  * matches), at the rule's own table or one of its options.
  */
-export function priceChoices(
+function priceChoices(
   row: CalcFitting,
   titles: Readonly<Record<string, string>> = {},
 ): PriceChoice[] {

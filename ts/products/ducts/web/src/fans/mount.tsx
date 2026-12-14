@@ -34,7 +34,7 @@ import { editLabel, type EditMeta } from "../calc/input-history.neutral.ts";
 import { rosterOrder, stableFanKey, type FanPort } from "./calc/model.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
-import { EMPTY_CALC_STATE } from "@pe/ducts-domain/calc/state";
+import { EMPTY_CALC_STATE } from "@pe/ducts-domain/fans/calc/state";
 import { Ledger, Roster } from "./calc/view.tsx";
 export interface FansRosterProps {
   readonly roster: ReadingState<FansCalcData>;

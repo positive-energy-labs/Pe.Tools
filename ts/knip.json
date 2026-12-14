@@ -16,11 +16,7 @@
     },
     "apps/host": {
       "entry": ["src/plugin.ts", "src/pages/pe.js", "scripts/*.{ts,mjs}"],
-      "ignoreDependencies": [
-        "@pe/duct-systems-contract",
-        "@pe/ducts-contract",
-        "@pe/fans-contract"
-      ],
+      "ignoreDependencies": ["@pe/ducts-contract"],
       "ignoreIssues": { "src/engine/host.ts": ["exports"] }
     },
     "apps/web": {
@@ -38,7 +34,7 @@
       "ignoreDependencies": ["effect"]
     },
     "products/*/contract": {
-      "entry": ["src/tests/*.typecheck.ts"]
+      "entry": ["src/**/tests/*.typecheck.ts"]
     },
     "products/ducts/domain": {
       "entry": ["src/tests/*.typecheck.ts"]
@@ -46,14 +42,11 @@
     "packages/browser": {
       "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
     },
-    "products/fans/web": {
-      "entry": ["journeys/*.ts", "src/tests/*.typecheck.ts"]
+    "products/ducts/web": {
+      "entry": ["journeys/*.ts", "src/**/tests/*.typecheck.ts"]
     },
     "products/rooms/web": {
       "entry": ["journeys/j-shell-rooms-stage.ts"]
-    },
-    "products/duct-systems/web": {
-      "entry": ["journeys/*.{ts,tsx}"]
     },
     "tests/repo-guards": {
       "entry": ["src/product-removed.ts"]

@@ -1,6 +1,6 @@
 import { plan } from "./fans-plan.ts";
 // Real-Revit target (operator-assisted, never launches Revit):
-// node --import jiti/register products/fans/web/journeys/jv1-live-flow.ts
+// node --import jiti/register products/ducts/web/journeys/jv1-live-flow.ts
 // E2E_WEB, CDP_PORT, CDP_TARGET, E2E_TARGET, E2E_SESSION, E2E_FAN, E2E_PORT,
 // E2E_TERMINAL (UniqueId SubjectRef). Use a disposable controlled Chadds copy.
 // Before starting, write terminal 200 cfm through /fans and retain its receipt.

@@ -25,13 +25,9 @@
     "@effect/platform-node": "catalog:",
     "@lucide/icons": "catalog:",
     "@pe/browser": "workspace:*",
-    "@pe/duct-systems-contract": "workspace:*",
-    "@pe/duct-systems-host": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-host": "workspace:*",
     "@pe/families-host": "workspace:*",
-    "@pe/fans-contract": "workspace:*",
-    "@pe/fans-host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
@@ -65,12 +61,8 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/duct-systems-contract",
-      "@pe/duct-systems-host",
       "@pe/ducts-contract",
       "@pe/ducts-host",
-      "@pe/fans-contract",
-      "@pe/fans-host",
       "@pe/rooms-contract",
       "@pe/rooms-host"
     ]

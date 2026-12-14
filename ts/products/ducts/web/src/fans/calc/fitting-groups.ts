@@ -25,7 +25,7 @@ export const tableMeaning = (
     .trim();
 };
 
-export type GroupChoice = {
+type GroupChoice = {
   key: string;
   label: string;
   /** What picking it means: the ASHRAE fitting, and how far the choice reaches. */
@@ -35,7 +35,7 @@ export type GroupChoice = {
   current: boolean;
 };
 
-export type GroupMember = {
+type GroupMember = {
   key: string;
   subject: SubjectPart[];
   ids: number[];
@@ -66,7 +66,7 @@ const endOf = (end: string) => {
   const [id, connector] = end.split(":").map(Number);
   return { id: id!, connector: connector! };
 };
-export function memberSubject(f: CalcFitting): SubjectPart[] {
+function memberSubject(f: CalcFitting): SubjectPart[] {
   if (!f.proposed) return [{ id: f.elementId! }];
   const [a, b] = f.proposed.pair.map(endOf);
   const toward = f.proposed.toward;

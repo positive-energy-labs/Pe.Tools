@@ -3,7 +3,7 @@ import { NO_SHARED_ROOT } from "@pe/host-contracts/agent/setting-owners";
 import type { EnumChoice, SheetSlot } from "@pe/host-contracts/agent/slots";
 import { ENGINE_DEFAULT_NO_SHARED_ROOT } from "@pe/ducts-contract/product";
 import { snapshotOf, type FanCellDraws, type FansSlotRead } from "@pe/ducts-contract/fans/slots";
-import { createFansDomainSlot } from "@pe/ducts-domain/slots";
+import { createFansDomainSlot } from "@pe/ducts-domain/fans/slots";
 import { fanWriteCells } from "@pe/ducts-domain/staged";
 import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { elementLabeler } from "@pe/ducts-domain/element-label";

@@ -27,7 +27,6 @@
     "./fans/fans-inputs": "./src/fans/fans-inputs.ts",
     "./fans/fans": "./src/fans/fans.ts",
     "./fans/link": "./src/fans/link.ts",
-    "./fans/pea/ducts-skill": "./src/fans/pea/ducts-skill.ts",
     "./product/fans": "./src/fans/product.ts",
     "./fans/slots": "./src/fans/slots.ts"
   },

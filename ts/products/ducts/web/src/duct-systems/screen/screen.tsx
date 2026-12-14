@@ -25,13 +25,13 @@ import { stagedValues } from "@pe/ducts-contract/duct-systems/ducts";
 import { catalogLinkKey } from "@pe/ducts-domain/catalog";
 import { suggestKind } from "@pe/ducts-domain/roster";
 import { kindMeaning, kindDisabledReason } from "../../calc/kind-meaning.ts";
-import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts-domain/equivalent-length";
+import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts-domain/duct-systems/equivalent-length";
 import { neighboursOf, type Neighbour } from "@pe/ducts-domain/neighbours";
-import { noRunBranches } from "@pe/ducts-domain/no-runs";
+import { noRunBranches } from "@pe/ducts-domain/duct-systems/no-runs";
 import { pendingCount } from "@pe/ducts-domain/staged";
 import { runsOf } from "@pe/ducts-domain/calc-runs";
 import { scopeOf, sectionsOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { systemSearch } from "@pe/ducts-domain/system-search";
+import { systemSearch } from "@pe/ducts-domain/duct-systems/system-search";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
 import * as Atom from "effect/reactivity/Atom";
@@ -55,7 +55,7 @@ import {
   inboxRows,
   stageIssues,
   type InboxItem,
-} from "@pe/ducts-domain/inbox-rows";
+} from "@pe/ducts-domain/duct-systems/inbox-rows";
 import { activeName, namesOf, systemCode } from "../../identity.ts";
 import { DuctsOwner, ReadingAbsent, commands } from "../pane-context.tsx";
 import { DUCTS_MULTI } from "../../selection.ts";
@@ -63,8 +63,8 @@ import type { EditMeta } from "../../calc/input-history.neutral.ts";
 import { EMPTY_SNAPSHOT } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { noRunParts, subjectNamer } from "../../subject-text.tsx";
 import { withStoredRulings } from "@pe/ducts-domain/rulings";
-import type { systemList } from "@pe/ducts-domain/system-list";
-import type { SystemNote } from "@pe/ducts-domain/system-list-search";
+import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
+import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
 import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
 import type { TreeNode } from "../network/model.ts";
 import { buildCalcTree, runNodesOf } from "../network/calc-model.ts";

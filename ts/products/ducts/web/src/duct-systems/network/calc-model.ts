@@ -1,7 +1,7 @@
 /** The /ducts tree, read off the fan calcs alone (spike B, landed at the phase-3 cutover). */
 import type { FanPortRef } from "@pe/ducts-contract/fans/fan-calc";
 import { rowOf, type Calc as Calc } from "@pe/ducts-domain/calc-runs";
-import { splitOf } from "@pe/ducts-domain/loss-split";
+import { splitOf } from "@pe/ducts-domain/duct-systems/loss-split";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { elementLabeler } from "@pe/ducts-domain/element-label";
 import type { TreeNode } from "./model.ts";

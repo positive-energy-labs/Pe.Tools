@@ -9,13 +9,7 @@
     "./duct-catalogs": "./src/duct-catalogs.ts",
     "./ducts-inputs": "./src/ducts-inputs.ts",
     "./product": "./src/product.ts",
-    "./duct-systems": "./src/duct-systems/index.ts",
-    "./duct-systems/actions": "./src/duct-systems/actions.ts",
     "./product/duct-systems": "./src/duct-systems/product.ts",
-    "./fans": "./src/fans/index.ts",
-    "./fans/actions": "./src/fans/actions.ts",
-    "./fans/fan-calc": "./src/fans/fan-calc.ts",
-    "./fans/host": "./src/fans/host.ts",
     "./product/fans": "./src/fans/product.ts"
   },
   "scripts": {

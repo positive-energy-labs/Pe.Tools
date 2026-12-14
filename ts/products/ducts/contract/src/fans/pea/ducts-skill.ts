@@ -1,6 +1,6 @@
 import { FAN_CALC_GUIDE, GUIDE_CALC_READS } from "../calc-read.ts";
 
-export function renderDuctsSkill(): string {
+function renderDuctsSkill(): string {
   return [
     "---",
     "name: calc-duct-pressure-drop",

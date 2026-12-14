@@ -52,7 +52,7 @@ export interface CalcPictureProps {
 
 /** The fan sheet's layer strip: the duct walk's, without the network's no-run branches, plus the sheet's own blockers.
  * `findings` is the kernel's: the document's findings Work, never the sheet's computed blockers. */
-export const FAN_LAYER_OPTIONS = [
+const FAN_LAYER_OPTIONS = [
   ...DUCTS_LAYER_OPTIONS.filter((option) => option.key !== "no-run"),
   { key: "blockers" as const, label: "blockers" },
 ];
@@ -65,7 +65,7 @@ const NONE: readonly never[] = [];
  * is every leg past its velocity limit; runs and sections register as groups; a picked element
  * widens to its first section, the one under the critical run.
  */
-export function calcBreakdownPicture(ws: Detail<"worksheet"> | null, elements: ElementIndex) {
+function calcBreakdownPicture(ws: Detail<"worksheet"> | null, elements: ElementIndex) {
   const members = new Map<SubjectKey, readonly SubjectKey[]>();
   const strands: PictureStrand[] = [];
   const over = new Set<SubjectKey>();
@@ -103,7 +103,7 @@ type Beyond = NonNullable<OpenCalc["elements"]>["beyond"];
 const NO_BEYOND: Beyond = [];
 
 /** What a context element past a stopping unit says wherever it is named: whose air it is, and that this fan's calc leaves it out. */
-export const beyondWords = (mark: string) => `beyond ${mark} (its own fan); not in this fan's calc`;
+const beyondWords = (mark: string) => `beyond ${mark} (its own fan); not in this fan's calc`;
 
 /**
  * Beyond as picture content (kaitpw 2026-10-30, "yes show"): a short stub from every port of each
@@ -112,7 +112,7 @@ export const beyondWords = (mark: string) => `beyond ${mark} (its own fan); not 
  * it, and paints as a one-hop neighbour stub, the network stage's mark for a network that is not
  * the one open; it is never walked, so no strand, finding or total stands on it.
  */
-export function beyondPicture(beyond: Beyond, walked: ReadonlySet<number>, on: boolean) {
+function beyondPicture(beyond: Beyond, walked: ReadonlySet<number>, on: boolean) {
   const markOf = new Map<number, string>();
   const cuts = new Map<number, Beyond[number]["cuts"]>();
   if (on)
@@ -130,7 +130,7 @@ export function beyondPicture(beyond: Beyond, walked: ReadonlySet<number>, on: b
  * copies of one sentence swamped the picture). It sits on the unit's first element with a point and
  * carries every such element's id, so the caption anchors on the nearest cut and any of them lights it.
  */
-export const beyondLabels = (
+const beyondLabels = (
   markOf: ReadonlyMap<number, string>,
   pointOf: (id: number) => readonly number[] | null,
 ) => {

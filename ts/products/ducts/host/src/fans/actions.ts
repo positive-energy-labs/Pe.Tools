@@ -27,7 +27,7 @@ import {
   type DomainClaim,
   type FanWriteContext,
   type CalcSnapshot,
-} from "@pe/ducts-domain/calc/index";
+} from "@pe/ducts-domain/fans/calc/index";
 import { followAcceptedJoins } from "@pe/ducts-domain/calc/joins";
 import { pendingRulings, storeRulings, withStoredRulings } from "@pe/ducts-domain/rulings";
 import { suggestRoster } from "@pe/ducts-domain/roster";
@@ -48,13 +48,13 @@ import {
   type ReadSnapshot,
 } from "../action-runtime.ts";
 /** Refused intent cannot authorize ancillary writes, even when those writes planned successfully. */
-export const lossPlanRefusal = (writes: DuctsApply.Res.Response["writes"]) =>
+const lossPlanRefusal = (writes: DuctsApply.Res.Response["writes"]) =>
   writes.some((w) => w.outcome === "refused")
     ? [...new Set(writes.filter((w) => w.outcome === "refused").map((w) => w.reason))].join("; ")
     : null;
 
 /** A fan preview acquires both sides, as its worksheet does. A truncated walk never previews a write. */
-export const lossSnapshot = Effect.fn("Fans.lossSnapshot")(function* (
+const lossSnapshot = Effect.fn("Fans.lossSnapshot")(function* (
   intent: { walk?: { unitId: number; portIndex: number } } | undefined,
   read: ReadSnapshot,
 ) {
@@ -68,7 +68,7 @@ export const lossSnapshot = Effect.fn("Fans.lossSnapshot")(function* (
 });
 
 /** Why a claim writes nothing, in its own evidence (its boundaries, or its coverage gaps and blockers); null when complete. */
-export function claimRefusal(claim: FanClaim): string | null {
+function claimRefusal(claim: FanClaim): string | null {
   if (claim.kind === "complete") return null;
   const held =
     claim.kind === "to-boundary"
@@ -91,7 +91,7 @@ export function claimRefusal(claim: FanClaim): string | null {
  * complete claim, the only place a write request is built. Any other claim is refused with its kind
  * and what holds it open.
  */
-export function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext) {
+function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext) {
   const sheet = buildCalc(input),
     claim = sheet.claim;
   if (claim.kind !== "complete")
@@ -109,7 +109,7 @@ export function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext)
   }
 }
 
-export function unwrittenCells(
+function unwrittenCells(
   request: Pick<DuctsApplyInput, FanApplyRows>,
   cells: readonly (readonly [string, string])[],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
@@ -126,7 +126,7 @@ export function unwrittenCells(
  * Why one requested cell derived no write. A cell whose Work edit is empty (published, restored or
  * never staged) is not a staged value: the scope naming it is no authority to write it.
  */
-export function unwrittenReason(
+function unwrittenReason(
   staged: ReturnType<typeof stagedValues>,
   [segment, key]: readonly [string, string],
 ) {
@@ -141,7 +141,7 @@ export function unwrittenReason(
  * /duct-systems verdict is priced while staged and lands only from the /duct-systems door (`rulingsDoor`,
  * `@pe/ducts-host/action-runtime`), so none is sent or deleted here.
  */
-export function fanRulings(
+function fanRulings(
   design: DuctActionPreparation["design"],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments" | "store">,
   appliedAt: string,
