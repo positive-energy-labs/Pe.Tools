@@ -3,12 +3,10 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   feedDepSchema,
-  staleUnder,
   statelessReadResponse,
   readWorks,
   type ExecutionTarget,
   type FeedDep,
-  type FeedFact,
   type Immutable,
   type RanOn,
   type ReadingState,
@@ -17,10 +15,12 @@ import type { HostRead } from "@pe/host-contracts/agent/route";
 import { peClient } from "#/host/pe-client";
 import { readableRefusal } from "#/route/readable-refusal";
 import { feed, type FeedClient } from "./feed";
+import { createLiveRead } from "./live-read";
 
 export interface ReadResult<T> {
   readonly status: "idle" | "loading" | "ready" | "error";
   readonly data: T | undefined;
+  readonly reading: ReadingState<T>;
   readonly seq: number | undefined;
   readonly deps: readonly FeedDep[];
   readonly ranOn: RanOn | undefined;
@@ -192,6 +192,26 @@ async function postReadsValue(
   throw Error(text);
 }
 
+function readingStateOf<T>(state: ReadState<T>): ReadingState<T> {
+  const value = state.data as Immutable<T> | undefined;
+  if (state.error)
+    return value !== undefined
+      ? { state: "stale", value, reason: state.error }
+      : { state: "refused", reason: state.error };
+  if (state.status === "loading")
+    return value !== undefined ? { state: "refreshing", value } : { state: "reading" };
+  return state.status === "idle" || value === undefined
+    ? { state: "not-yet-run" }
+    : { state: "ready", value };
+}
+
+const idleStore = {
+  get: () => IDLE_STATE,
+  subscribe: () => () => {},
+  start: () => undefined,
+  reload: () => {},
+};
+
 /**
  * Stateless read hook (Seam 1): POST `/pe/reads/value` -> `{ value, seq, deps, ranOn, evaluation }`.
  * Staleness is driven strictly by `staleUnder(held, fact)` (`fact.seq > held.seq && held.deps.includes(fact.event.dep)`)
@@ -222,130 +242,83 @@ export function useRead<T>(
   const latest = useRef({ read, args, target, fixture, schema: options.schema, client });
   latest.current = { read, args, target, fixture, schema: options.schema, client };
 
-  const store = useMemo(() => {
-    let state: ReadState<T> =
-      signature === null ? IDLE_STATE : { ...IDLE_STATE, status: "loading" };
-    const listeners = new Set<() => void>();
-    let inflight: AbortController | null = null;
-    let arrived: FeedFact[] = [];
-    let missed = false;
-    let failedAtSeq: number | null = null;
-
-    const publish = (next: ReadState<T>) => {
-      state = next;
-      for (const listener of listeners) listener();
-    };
-
-    const isStale = (held: ReadState<T>, fact: FeedFact): boolean =>
-      held.seq !== undefined
-        ? staleUnder({ seq: held.seq, deps: held.deps }, fact)
-        : failedAtSeq !== null && fact.seq > failedAtSeq;
-
-    const settle = (next: ReadState<T>) => {
-      inflight = null;
-      const again = missed || arrived.some((fact) => isStale(next, fact));
-      arrived = [];
-      missed = false;
-      publish(again ? { ...next, status: "loading" } : next);
-      if (again) load();
-    };
-
-    const load = () => {
-      if (signature === null) return;
-      inflight?.abort();
-      const controller = (inflight = new AbortController());
-      if (state.status !== "loading") publish({ ...state, status: "loading", error: null });
-      const current = latest.current;
-      const isFixture =
-        current.fixture !== null &&
-        isHostRead(current.read) &&
-        Boolean(current.read.source.provide);
-      const wait = isFixture ? Promise.resolve() : source.ready();
-      let startedSeq = 0;
-      void wait
-        .then(() => {
-          startedSeq = source.seq ?? 0;
-          return fetchStateless<T>(
-            current.read,
-            { ...(current.args ?? {}) },
-            {
-              target: current.target,
-              fixture: current.fixture,
-              schema: current.schema,
-              client: current.client,
+  const store = useMemo(
+    () =>
+      signature === null
+        ? idleStore
+        : createLiveRead<ReadState<T>>({
+            initial: { ...IDLE_STATE, status: "loading" },
+            source,
+            waitForReady: () => {
+              const current = latest.current;
+              return !(
+                current.fixture !== null &&
+                isHostRead(current.read) &&
+                Boolean(current.read.source.provide)
+              );
             },
-            controller.signal,
-          );
-        })
-        .then(
-          (answer) => {
-            if (controller.signal.aborted) return;
-            failedAtSeq = null;
-            settle({
-              status: "ready",
-              data: answer.data,
-              seq: answer.seq,
-              deps: answer.deps,
-              ranOn: answer.ranOn,
-              evaluation: answer.evaluation,
-              error: null,
-            });
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return;
-            if (error instanceof RefreshRefusal) {
-              failedAtSeq = null;
-              settle({
-                ...state,
-                status: "error",
-                seq: error.seq,
-                deps: error.deps,
-                error: error.message,
-              });
-              return;
-            }
-            if (state.seq === undefined) failedAtSeq = startedSeq;
-            settle({
-              ...state,
-              status: "error",
-              error: error instanceof Error ? error.message : String(error),
-            });
-          },
-        );
-    };
-
-    return {
-      get: () => state,
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => void listeners.delete(listener);
-      },
-      refresh: load,
-      start: () => {
-        if (signature === null) return undefined;
-        const release = source.subscribe({
-          fact(fact) {
-            if (inflight) arrived.push(fact);
-            else if (isStale(state, fact)) load();
-          },
-          gap() {
-            if (inflight) missed = true;
-            else load();
-          },
-        });
-        load();
-        return () => {
-          release();
-          inflight?.abort();
-          inflight = null;
-        };
-      },
-    };
-  }, [signature, source]);
+            onStart: (state) =>
+              state.status === "loading" ? undefined : { ...state, status: "loading", error: null },
+            onReloading: (state) => ({ ...state, status: "loading" }),
+            async load(signal, state) {
+              const current = latest.current;
+              try {
+                const answer = await fetchStateless<T>(
+                  current.read,
+                  { ...(current.args ?? {}) },
+                  {
+                    target: current.target,
+                    fixture: current.fixture,
+                    schema: current.schema,
+                    client: current.client,
+                  },
+                  signal,
+                );
+                return {
+                  state: {
+                    status: "ready",
+                    data: answer.data,
+                    seq: answer.seq,
+                    deps: answer.deps,
+                    ranOn: answer.ranOn,
+                    evaluation: answer.evaluation,
+                    error: null,
+                  },
+                  seq: answer.seq,
+                  deps: answer.deps,
+                };
+              } catch (error: unknown) {
+                if (error instanceof RefreshRefusal) {
+                  return {
+                    state: {
+                      ...state,
+                      status: "error",
+                      seq: error.seq,
+                      deps: error.deps,
+                      error: error.message,
+                    },
+                    seq: error.seq,
+                    deps: error.deps,
+                  };
+                }
+                return {
+                  state: {
+                    ...state,
+                    status: "error",
+                    error: error instanceof Error ? error.message : String(error),
+                  },
+                  failed: true,
+                };
+              }
+            },
+          }),
+    [signature, source],
+  );
 
   useEffect(() => store.start(), [store]);
-  const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return { ...snapshot, refresh: store.refresh };
+  const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get) as ReadState<T>;
+  const reading = useMemo(() => readingStateOf(snapshot), [snapshot]);
+  return { ...snapshot, reading, refresh: store.reload };
 }
 
 /**

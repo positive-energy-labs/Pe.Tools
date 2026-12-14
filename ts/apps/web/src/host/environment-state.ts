@@ -7,11 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   readingKey,
   shellTransferSchema,
-  staleUnder,
   statelessReadAnswer,
   type DocumentKey,
-  type FeedDep,
-  type FeedFact,
   type Reading,
   type ReadingRequest,
   type ShellCut,
@@ -26,7 +23,7 @@ import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
 import { peClient } from "./pe-client";
-import { feed } from "#/work/feed";
+import { createLiveRead, type LiveReadEngine } from "#/work/live-read";
 
 const absent: Reading<never> = { state: "absent" };
 
@@ -58,118 +55,61 @@ function decodeResource(request: ReadingRequest, value: unknown): Reading<unknow
 
 interface ResourceEntry {
   readonly key: string;
-  deps: readonly FeedDep[];
-  reading: Reading<unknown>;
-  seq: number | undefined;
-  failedAtSeq: number | null;
+  readonly engine: LiveReadEngine<Reading<unknown>>;
   refs: number;
-  readonly listeners: Set<() => void>;
-  inflight: AbortController | null;
-  arrived: FeedFact[];
-  missed: boolean;
   stop?: () => void;
   evictTimer?: ReturnType<typeof setTimeout>;
-  reload(): void;
 }
 
 const EVICT_GRACE_MS = 500;
 const entries = new Map<string, ResourceEntry>();
 
-const isEntryStale = (entry: ResourceEntry, fact: FeedFact): boolean =>
-  entry.seq !== undefined
-    ? staleUnder({ seq: entry.seq, deps: entry.deps }, fact)
-    : entry.failedAtSeq !== null && fact.seq > entry.failedAtSeq;
-
-interface ResourceFetchResult {
-  readonly reading: Reading<unknown>;
-  readonly seq?: number;
-  readonly deps?: readonly FeedDep[];
-}
+const failedReading = (current: Reading<unknown>, message: string): Reading<unknown> => {
+  const prev = previousOf(current);
+  return { state: "failed", message, ...(prev === undefined ? {} : { previous: prev }) };
+};
 
 function getEntry(request: ReadingRequest): ResourceEntry {
   const key = readingKey(request);
   const existing = entries.get(key);
   if (existing) return existing;
-  const entry: ResourceEntry = {
-    key,
-    deps: [],
-    reading: { state: "loading", requestId: key, deadline: Date.now() + 30_000 },
-    seq: undefined,
-    failedAtSeq: null,
-    refs: 0,
-    listeners: new Set(),
-    inflight: null,
-    arrived: [],
-    missed: false,
-    reload() {
-      entry.inflight?.abort();
-      const controller = (entry.inflight = new AbortController());
-      let startedSeq = 0;
-      void feed
-        .ready()
-        .then(async (): Promise<ResourceFetchResult> => {
-          startedSeq = feed.seq ?? 0;
-          const response = await peClient.response(
-            "reads.value",
-            { body: { read: "host.resource", args: request } },
-            { signal: controller.signal },
-          );
-          if (!response.ok) {
-            const raw = (await response.json().catch(() => null)) as {
-              message?: unknown;
-              error?: unknown;
-            } | null;
-            const prev = previousOf(entry.reading);
-            const detail =
-              typeof raw?.message === "string"
-                ? raw.message
-                : typeof raw?.error === "string"
-                  ? raw.error
-                  : `Resource read refused (${response.status})`;
-            return {
-              reading: {
-                state: "failed",
-                message: detail,
-                ...(prev === undefined ? {} : { previous: prev }),
-              },
-            };
-          }
-          const parsed = statelessReadAnswer.parse(await response.json());
-          return {
-            reading: decodeResource(request, parsed.value),
-            seq: parsed.seq,
-            deps: parsed.deps,
-          };
-        })
-        .catch((error: unknown): ResourceFetchResult => {
-          const prev = previousOf(entry.reading);
-          return {
-            reading: {
-              state: "failed",
-              message: error instanceof Error ? error.message : String(error),
-              ...(prev === undefined ? {} : { previous: prev }),
-            },
-          };
-        })
-        .then((next) => {
-          if (controller.signal.aborted) return;
-          entry.inflight = null;
-          if (next.seq !== undefined && next.deps !== undefined) {
-            entry.seq = next.seq;
-            entry.deps = next.deps;
-            entry.failedAtSeq = null;
-          } else if (entry.seq === undefined) {
-            entry.failedAtSeq = startedSeq;
-          }
-          const again = entry.missed || entry.arrived.some((fact) => isEntryStale(entry, fact));
-          entry.arrived = [];
-          entry.missed = false;
-          entry.reading = next.reading;
-          for (const listener of entry.listeners) listener();
-          if (again) entry.reload();
-        });
+  const engine = createLiveRead<Reading<unknown>>({
+    initial: { state: "loading", requestId: key, deadline: Date.now() + 30_000 },
+    async load(signal, current) {
+      try {
+        const response = await peClient.response(
+          "reads.value",
+          { body: { read: "host.resource", args: request } },
+          { signal },
+        );
+        if (!response.ok) {
+          const raw = (await response.json().catch(() => null)) as {
+            message?: unknown;
+            error?: unknown;
+          } | null;
+          const detail =
+            typeof raw?.message === "string"
+              ? raw.message
+              : typeof raw?.error === "string"
+                ? raw.error
+                : `Resource read refused (${response.status})`;
+          return { state: failedReading(current, detail), failed: true };
+        }
+        const parsed = statelessReadAnswer.parse(await response.json());
+        return {
+          state: decodeResource(request, parsed.value),
+          seq: parsed.seq,
+          deps: parsed.deps,
+        };
+      } catch (error: unknown) {
+        return {
+          state: failedReading(current, error instanceof Error ? error.message : String(error)),
+          failed: true,
+        };
+      }
     },
-  };
+  });
+  const entry: ResourceEntry = { key, engine, refs: 0 };
   entries.set(key, entry);
   return entry;
 }
@@ -180,24 +120,11 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
     clearTimeout(entry.evictTimer);
     entry.evictTimer = undefined;
   }
-  const wasInactive = entry.stop === undefined;
   entry.refs += 1;
-  entry.listeners.add(listener);
-  if (wasInactive) {
-    entry.stop = feed.subscribe({
-      fact(fact) {
-        if (entry.inflight) entry.arrived.push(fact);
-        else if (isEntryStale(entry, fact)) entry.reload();
-      },
-      gap() {
-        if (entry.inflight) entry.missed = true;
-        else entry.reload();
-      },
-    });
-    entry.reload();
-  }
+  const unsubscribe = entry.engine.subscribe(listener);
+  entry.stop ??= entry.engine.start();
   return () => {
-    entry.listeners.delete(listener);
+    unsubscribe();
     entry.refs -= 1;
     if (entry.refs <= 0) {
       entry.refs = 0;
@@ -207,8 +134,6 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
         if (entry.refs > 0) return;
         entry.stop?.();
         entry.stop = undefined;
-        entry.inflight?.abort();
-        entry.inflight = null;
         entries.delete(entry.key);
       }, EVICT_GRACE_MS);
     }
@@ -217,9 +142,9 @@ function acquire(request: ReadingRequest, listener: () => void): () => void {
 
 /** Force an active resource reading (`machine`, `shell`, etc.) to re-read immediately. */
 export function refreshResource(request: ReadingRequest): void {
-  entries.get(readingKey(request))?.reload();
+  entries.get(readingKey(request))?.engine.reload();
   if (request.kind === "machine" || request.kind === "inventory") {
-    entries.get(readingKey({ kind: "shell" }))?.reload();
+    entries.get(readingKey({ kind: "shell" }))?.engine.reload();
   }
 }
 
@@ -234,7 +159,7 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
   );
   const getSnapshot = useCallback(
     (): Reading<T> =>
-      key && reqRef.current ? (getEntry(reqRef.current).reading as Reading<T>) : absent,
+      key && reqRef.current ? (getEntry(reqRef.current).engine.get() as Reading<T>) : absent,
     [key],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -256,12 +181,12 @@ const SHELL_REQUEST: ReadingRequest = { kind: "shell" };
 
 export function readShellCut(): ShellCut | null {
   const entry = entries.get(readingKey(SHELL_REQUEST));
-  return entry ? (previousOf(entry.reading as Reading<ShellCut>) ?? null) : null;
+  return entry ? (previousOf(entry.engine.get() as Reading<ShellCut>) ?? null) : null;
 }
 
 export function subscribeShellCut(listener: (cut: ShellCut | null, fresh: boolean) => void) {
   return acquire(SHELL_REQUEST, () => {
-    const reading = getEntry(SHELL_REQUEST).reading as Reading<ShellCut>;
+    const reading = getEntry(SHELL_REQUEST).engine.get() as Reading<ShellCut>;
     listener(previousOf(reading) ?? null, reading.state === "ready");
   });
 }
