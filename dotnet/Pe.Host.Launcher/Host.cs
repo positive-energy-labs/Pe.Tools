@@ -56,9 +56,10 @@ internal static class Host {
         option == "--open" ? "--open-installed" : "--show-installed");
 
     internal static ProcessStartInfo ServerCommand(string bin, string host, string root, int port) {
+        // The former sidecar owns state/t3. Windows folds case, so state/T3 would open its databases.
         var command = Launcher.Command(Path.Combine(bin, "runtime", "node.exe"), Path.Combine(bin, "t3", "dist", "bin.mjs"),
             "serve", "--mode", "desktop", "--port", port.ToString(CultureInfo.InvariantCulture),
-            "--host", "127.0.0.1", "--base-dir", Path.Combine(root, "state", "T3"), "--bootstrap-fd", "0");
+            "--host", "127.0.0.1", "--base-dir", Path.Combine(root, "state", "PeaServer"), "--bootstrap-fd", "0");
         command.CreateNoWindow = true;
         command.RedirectStandardInput = true;
         command.WorkingDirectory = host;

@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
-import { routeAddress } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
@@ -207,11 +206,9 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   if (!tabs) throw Error("The dock requires the shell root");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);
-  const { pea, standalone } = useRouterState({
-    select: (state) => ({
-      pea: state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
-      standalone: fixtureName(state.location.search) !== null || state.location.search.at != null,
-    }),
+  const standalone = useRouterState({
+    select: (state) =>
+      fixtureName(state.location.search) !== null || state.location.search.at != null,
   });
   const { allDocuments } = useShellLine();
   const desk = useDeskDoor();
@@ -237,14 +234,13 @@ function useDockParts({ children, renderRoute }: FrameProps) {
     !tabs.active?.work &&
     !allDocuments.some((doc) => !doc.family);
   return {
-    pea:
-      tabs.route || pea ? (
-        <BandDestination value={{ node: peaHead }}>
-          <T3Embed />
-        </BandDestination>
-      ) : (
-        children
-      ),
+    pea: tabs.route ? (
+      <BandDestination value={{ node: peaHead }}>
+        <T3Embed />
+      </BandDestination>
+    ) : (
+      children
+    ),
     peaHead: <div ref={setPeaHead} className="contents" />,
     tools: (
       <>

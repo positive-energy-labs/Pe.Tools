@@ -126,7 +126,7 @@ export function stateTree(root: string): StateRoot & {
     ),
     /** The write door's `blobRoot`: prior bytes rest in `sha256\<hash>` under it. */
     blobs: state(productPathNames.blobsDirectoryName),
-    t3: state("T3"),
+    t3: state("PeaServer"),
     agent: state("Agent"),
     /** Derived files of a source in no project home, `<key>.<sha256>` (the derived store's fallback). */
     derived: state(productPathNames.derivedDirectoryName),

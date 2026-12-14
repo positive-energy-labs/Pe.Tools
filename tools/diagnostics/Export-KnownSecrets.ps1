@@ -238,7 +238,7 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     'GITHUB_TOKEN','GITLAB_TOKEN'
   $credentialVariables = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $roots = @($state, $user)
-  $t3 = Join-Path $state 't3'
+  $t3 = Join-Path $state 'PeaServer'
   $engineFiles = 'auth.json','.credentials.json','pea-settings.json','settings.json','settings.local.json','config.toml','pea-mcp.json','.mcp.json'
 
   function Read-SecretFields($node, [string]$source, [bool]$everything = $false) {

@@ -273,14 +273,19 @@ export const startCheckoutFrontend = Effect.fn("HostLifecycle.startCheckoutFront
         requestShutdown();
       };
       const timeout = setTimeout(() => fail(Error("Frontend did not start within 180s")), 180_000);
-      const closed = new Promise<void>((done) =>
-        child.once("close", () => {
+      // Output is inherited. Wait for process exit, since a disconnected Windows IPC
+      // channel can leave "close" pending even after the process has terminated.
+      const exited = new Promise<void>((done) => {
+        child.once("error", (error) => {
+          if (child.pid === undefined) done(); // Spawn failed, so no exit event will follow.
+          fail(error);
+        });
+        child.once("exit", () => {
           clearTimeout(timeout);
           done();
           fail(Error("Frontend process exited"));
-        }),
-      );
-      child.once("error", fail);
+        });
+      });
       child.once("message", (url) => {
         clearTimeout(timeout);
         if (typeof url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
@@ -299,7 +304,7 @@ export const startCheckoutFrontend = Effect.fn("HostLifecycle.startCheckoutFront
         clearTimeout(timeout);
         const kill = setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
         if (child.connected) child.disconnect();
-        await closed;
+        await exited;
         clearTimeout(kill);
       };
     }),

@@ -141,6 +141,9 @@ const config = defineConfig(({ mode, command }) => {
       tailwindcss({ optimize: false }) as never,
       chromiumCss(),
       devtools({
+        // Only the browser's Router panel is used. The server bus owns a second TCP
+        // listener that outlives vite.close() and prevents checkout shutdown.
+        eventBusConfig: { enabled: false },
         injectSource: { enabled: false },
         consolePiping: { enabled: false },
       }) as never,

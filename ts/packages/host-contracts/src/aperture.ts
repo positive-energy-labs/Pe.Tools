@@ -26,6 +26,9 @@ export const apertureGatewaySchema = z
     );
   }, "an http(s) origin such as https://aperture.example.ts.net");
 
+/** Positive Energy's built-in firm default. Explicit firm and user settings take precedence. */
+export const defaultApertureGateway = "https://aperture.taila03488.ts.net";
+
 export const apertureFamilies = ["messages", "responses"] as const;
 
 /** `current`: T3 holds what the reading derives; `stale`: it holds something else; `missing`: absent;

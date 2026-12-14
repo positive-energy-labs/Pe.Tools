@@ -144,12 +144,12 @@ foreach ($label in 't3-key','t3-json','t3-delivery','aps-client','aps-token','ap
     'codex-provider-bearer','codex-provider-env','codex-provider-header','codex-provider-env-header','codex-opaque-gateway-header','claude-header-auth','claude-header-key') {
   $probes[$label] = [Guid]::NewGuid().ToString('N')
 }
-Put (Join-Path $state 't3\userdata\secrets\api.bin') $probes['t3-key']
+Put (Join-Path $state 'PeaServer\userdata\secrets\api.bin') $probes['t3-key']
 $signingBytes = [Guid]::NewGuid().ToByteArray()
 $probes['t3-signing'] = [Convert]::ToBase64String($signingBytes).TrimEnd('=').Replace('+','-').Replace('/','_')
-[IO.File]::WriteAllBytes((Join-Path $state 't3\userdata\secrets\session-signing-key.bin'), $signingBytes)
-Put (Join-Path $state 't3\userdata\secrets\sign-in.bin') (@{ delegated = $probes['t3-json'] } | ConvertTo-Json)
-Put (Join-Path $state 't3\userdata\secrets\requests\secret.txt') $probes['t3-delivery']
+[IO.File]::WriteAllBytes((Join-Path $state 'PeaServer\userdata\secrets\session-signing-key.bin'), $signingBytes)
+Put (Join-Path $state 'PeaServer\userdata\secrets\sign-in.bin') (@{ delegated = $probes['t3-json'] } | ConvertTo-Json)
+Put (Join-Path $state 'PeaServer\userdata\secrets\requests\secret.txt') $probes['t3-delivery']
 Put (Join-Path $state 'aps-auth\credentials.json') (@{ ApsWebClientSecret1 = $probes['aps-client'] } | ConvertTo-Json)
 Add-Type -AssemblyName System.Security
 $protected = [Security.Cryptography.ProtectedData]::Protect(
@@ -170,7 +170,7 @@ Put (Join-Path $Root 'user\.claude\settings.json') (@{
 Put (Join-Path $Root 'user\configured-claude\.credentials.json') (@{ accessToken = $probes['claude-home'] } | ConvertTo-Json)
 $claudeEnvironmentHome = Join-Path $Root 'user\environment-claude'
 Put (Join-Path $claudeEnvironmentHome 'settings.json') (@{ env = @{ ANOTHER_CUSTOM_TOKEN = $probes['claude-env-home'] } } | ConvertTo-Json)
-Put (Join-Path $state 't3\userdata\secrets\provider-env-aW5oZXJpdGVk-Q0xBVURFX0NPTkZJR19ESVI.bin') '~/environment-claude' ([Text.UTF8Encoding]::new($false))
+Put (Join-Path $state 'PeaServer\userdata\secrets\provider-env-aW5oZXJpdGVk-Q0xBVURFX0NPTkZJR19ESVI.bin') '~/environment-claude' ([Text.UTF8Encoding]::new($false))
 Put (Join-Path $Root 'user\configured-codex\auth.json') (@{ refresh_token = $probes['codex-home'] } | ConvertTo-Json)
 Put (Join-Path $Root 'user\shadow-codex\auth.json') (@{ refresh_token = $probes['codex-shadow'] } | ConvertTo-Json)
 Put (Join-Path $Root 'user\environment-codex\auth.json') (@{ refresh_token = $probes['codex-env-home'] } | ConvertTo-Json)
@@ -215,7 +215,7 @@ $environment = @{
 Put (Join-Path $Root 'engine-environment.json') (ConvertTo-Json -InputObject @(
   $environment.GetEnumerator() | ForEach-Object { @{ name = $_.Key; value = $_.Value } }
 ))
-Put (Join-Path $state 't3\userdata\settings.json') (@{
+Put (Join-Path $state 'PeaServer\userdata\settings.json') (@{
   env = @(@{ name = 'MY_SETTING'; value = $fieldValue })
   providerInstances = @{
     claude = @{ driver = 'claudeAgent'; config = @{ homePath = '~/configured-claude' } }
@@ -255,7 +255,7 @@ $manifest = @{
   claudeConfigFiles = @(New-Location $managed)
 }
 Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
-$engineLogs = Join-Path $state 't3\userdata\logs'
+$engineLogs = Join-Path $state 'PeaServer\userdata\logs'
 Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"stallMs":5315}'
 Put (Join-Path $engineLogs 'relay-client.ndjson.1') '{"message":"synthetic transport warning"}'
 Put (Join-Path $engineLogs 'review-transcript.jsonl') ('unexpected synthetic transcript ' + $probes['explicit-engine'])

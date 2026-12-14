@@ -68,6 +68,7 @@ const nativeReceiptBody = z.strictObject({
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
 const receiptUsageEventSchema = z.enum([
   "app_boot",
+  "provider_setup",
   "version_mismatch",
   "host_op",
   "ribbon_click",
@@ -83,6 +84,10 @@ const receiptUsageEventSchema = z.enum([
 ]);
 /** Closed field names; registry-valued labels are validated again by the export owner. */
 const receiptCountersSchema = z.strictObject({
+  harness: z.enum(["claude", "codex"]).optional(),
+  setupStatus: z
+    .enum(["started", "skipped", "checked", "current", "installed", "updated", "retry", "failed"])
+    .optional(),
   count: count.optional(),
   durationMs: milliseconds.optional(),
   elapsedMs: milliseconds.optional(),

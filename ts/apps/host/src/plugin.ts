@@ -1,16 +1,18 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
+import { toldHome } from "@pe/host-contracts/node/product-paths";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { userRoot } from "@pe/host-internal/target-homes";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -326,6 +328,17 @@ export default async function registerPePlugin(
     verifyT3PluginHost(host, config);
     linkedCatalog();
     prepareAgentDirectory();
+    // T3 loads the plugin before opening its first workspace. Mine follows Pe's
+    // user override and Windows Known Folder resolution, including redirected Documents.
+    delete process.env.PE_TOOLS_MINE_HOME;
+    try {
+      const mine = userRoot();
+      // A first install may have no Pe.Tools folder yet. Never recreate a missing custom home.
+      if (config.lane === "installed" && !toldHome("user") && !existsSync(mine)) mkdirSync(mine);
+      process.env.PE_TOOLS_MINE_HOME = mine;
+    } catch (error) {
+      console.warn("pe-plugin: Mine is unavailable for the first workspace", error);
+    }
     // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
     host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};
@@ -514,6 +527,7 @@ export default async function registerPePlugin(
     return true;
   });
 
+  const unbindAperture = bindT3ProviderInstances(host.providerInstances);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
@@ -521,9 +535,18 @@ export default async function registerPePlugin(
     // Write the exact schemaVersion 3 service receipt file on bind so Pe.Host.Tray,
     // Pe.App, Edge PWA, and @pe/browser attach cleanly with zero tray rewrites.
     const claim = acquireHostServiceClaim(port, Math.round(process.uptime() * 1000)).pipe(
-      Effect.tap(() =>
+      Effect.tap(({ handle }) =>
         Effect.sync(() => {
           claimedExporter = runtime.telemetry;
+          void refreshApertureOnStart(
+            (line) => console.info(`pe-plugin: ${line}`),
+            config.lane === "installed" ? handle.serviceFile.version : undefined,
+            (counters) => {
+              void runtime.telemetry
+                .record({ kind: "usage", event: "provider_setup", counters })
+                .catch(() => {});
+            },
+          ).catch((error) => console.warn("pe-plugin: Aperture setup failed", error));
         }),
       ),
       Effect.tap(({ claim }) =>
@@ -570,8 +593,6 @@ export default async function registerPePlugin(
     });
   });
 
-  const unbindAperture = bindT3ProviderInstances(host.providerInstances);
-  void refreshApertureOnStart((line) => console.info(`pe-plugin: ${line}`));
   host.onShutdown(async () => {
     unbindAperture();
     await shutdownPlugin({ awaitClaim: true });

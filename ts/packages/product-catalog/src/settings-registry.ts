@@ -1,7 +1,7 @@
 import { assertUniqueProductKeys } from "./assembly-checks.ts";
 import { pageKeySchema, settingOwner } from "@pe/host-contracts/agent";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
-import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
+import { apertureGatewaySchema, defaultApertureGateway } from "@pe/host-contracts/aperture";
 import { z } from "zod";
 
 /** Stored value in `Settings/aperture.json`: an origin URL, or `false` at the user tier to stay off over a firm default. */
@@ -40,7 +40,7 @@ const platformSettingOwners = {
       {
         name: "aperture.gateway",
         label: "Aperture gateway",
-        default: null,
+        default: defaultApertureGateway,
         domain: { kind: "value", shape: apertureGatewaySettingSchema },
         home: { at: "setting", owner: "aperture", path: ["gateway"], tiers: ["firm", "user"] },
       },

@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
+import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
 import { useEnvironmentAccess } from "#/host/environment-state";
@@ -15,7 +16,6 @@ import { useShellLine } from "./line-scope";
  * frame enters through Pe's sign-in door, which lands on `/_t3/?embed=pea`: on this machine's own
  * loopback it first hands the frame T3's owner session, so the local person never pairs.
  */
-const T3_EMBED = PE_SIGN_IN_PATH;
 const T3_FULL = "/_t3/";
 
 /**
@@ -156,7 +156,7 @@ export function T3Embed() {
       </div>
       <iframe
         ref={frame}
-        src={T3_EMBED}
+        src={runtimeFrameUrl(PE_SIGN_IN_PATH)}
         title="Pea"
         className="min-h-0 w-full flex-1 border-0"
         allow="clipboard-read; clipboard-write"

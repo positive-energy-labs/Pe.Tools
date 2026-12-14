@@ -56,7 +56,7 @@ function stageExternals(server, destination, names) {
     source = realpathSync(source);
     installed.set(target, source);
     const manifest = readJson(join(source, "package.json"));
-    copyTree(source, target);
+    copyTree(source, target, manifest.name);
     const modules = {
       ...manifest.peerDependencies,
       ...manifest.dependencies,
@@ -89,11 +89,20 @@ function stageExternals(server, destination, names) {
   }
 }
 
-function copyTree(source, destination) {
+function copyTree(source, destination, packageName) {
   cpSync(source, destination, {
     recursive: true,
     filter(path) {
       const parts = relative(source, path).split(sep);
+      // ONNX ships every OS and CPU inside one package, outside npm's platform selection.
+      if (
+        packageName === "onnxruntime-node" &&
+        parts[0] === "bin" &&
+        /^napi-v\d+$/.test(parts[1])
+      ) {
+        if (parts.length >= 3 && parts[2] !== "win32") return false;
+        if (parts.length >= 4 && parts[3] !== "x64") return false;
+      }
       if (
         parts.some((part) => part === "node_modules" || part === ".bin" || part === ".git") ||
         path.endsWith(".map")

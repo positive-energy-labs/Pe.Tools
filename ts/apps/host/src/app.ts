@@ -254,20 +254,28 @@ export const coreRequestIdentityMiddleware = (
           );
         }
 
-        // Direct-loopback service claim token (`x-pe-service-token`) strictly for `/admin/shutdown`
-        // and `/admin/window` custody doors (P-062(d): never blanket authority on any other path).
+        // The SDK probes the declared health reading with the service token. Keep P-062(d)'s
+        // local-only boundary and grant that probe read-only access to this one GET.
         // Before `onListening` publishes the service claim (S2 + L5), direct-loopback non-browser
         // owner/unclaimed shutdown requests are admitted so startup shutdown never hangs.
         const isServiceAdminPath = pathname === "/admin/shutdown" || pathname === "/admin/window";
         const presentedServiceToken = flatHeaders["x-pe-service-token"];
-        if (presentedServiceToken !== undefined && !isServiceAdminPath) {
+        const healthProbe = req.method === "GET" && pathname === hostProcessIdentity.healthPath;
+        if (
+          presentedServiceToken !== undefined &&
+          (!directLoopback || browser || (!isServiceAdminPath && !healthProbe))
+        ) {
           return identityRefusal(
             "grant.context-cannot-hold",
-            "Service tokens are valid only on /admin/shutdown and /admin/window.",
+            "Service tokens are limited to local service controls and health checks.",
             403,
           );
         }
-        if (directLoopback && !browser && isServiceAdminPath) {
+        if (
+          directLoopback &&
+          !browser &&
+          (isServiceAdminPath || (healthProbe && presentedServiceToken !== undefined))
+        ) {
           const polled = yield* Deferred.poll(lifecycle.handle);
           const claimed =
             polled._tag === "Some"
@@ -288,10 +296,12 @@ export const coreRequestIdentityMiddleware = (
             const serviceId: RequestIdentityValue = {
               requestId: randomUUID(),
               caller: { kind: "service", service: config.serviceName },
-              readOnly: false,
+              readOnly: healthProbe,
             };
             return yield* Effect.provideService(handler, RequestIdentity, serviceId);
           }
+          if (presentedServiceToken !== undefined)
+            return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
         // Direct-loopback host-minted caller context token (`x-pe-context`, CLI / Page door).

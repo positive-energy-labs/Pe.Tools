@@ -328,7 +328,8 @@ test(
     t.after(async () => {
       if (child && child.exitCode === null && child.signalCode === null) child.kill();
       await exited;
-      rmSync(root, { force: true, recursive: true });
+      // Windows may still hold the fixture's node.exe briefly after the breakaway child exits.
+      rmSync(root, { force: true, recursive: true, maxRetries: 6, retryDelay: 100 });
     });
     function artifact(path, content) {
       const file = join(root, path);
@@ -443,7 +444,7 @@ test(
       "--host",
       "127.0.0.1",
       "--base-dir",
-      join(root, "state/T3"),
+      join(root, "state/PeaServer"),
       "--bootstrap-fd",
       "0",
     ]);

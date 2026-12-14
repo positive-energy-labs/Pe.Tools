@@ -120,7 +120,7 @@ const DUAL_PREFIX_DOORS = ["ops"] as const;
  * Non-app prefix doors excluded from SPA navigation and intercepted in borrowed mode,
  * but not broadly proxied by Vite (only exact `/actions` subpaths below are proxied).
  */
-const NON_APP_EXTRA_PREFIX_DOORS = ["api", "admin", "actions"] as const;
+const NON_APP_EXTRA_PREFIX_DOORS = ["admin", "actions"] as const;
 
 const PROXY_ACTION_SUBPATHS = ["recover", "resume", "cancel"] as const;
 
@@ -137,20 +137,31 @@ const prefixDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")}
 
 const exactDoorPattern = (doors: readonly string[]) => `^/(?:${doors.join("|")})(?:\\?|$)`;
 
+// T3's document namespace and the root-relative HTTP and WebSocket doors its browser uses.
+const T3_DOOR_PATTERN = [
+  prefixDoorPattern(["_t3", "api", "ws"]),
+  exactDoorPattern(["\\.well-known/t3/environment"]),
+].join("|");
+const T3_DOOR_RE = new RegExp(T3_DOOR_PATTERN);
+
 const NON_APP_NAVIGATION_DOOR_RE = new RegExp(
   [
     prefixDoorPattern([...API_ONLY_PREFIX_DOORS, ...NON_APP_EXTRA_PREFIX_DOORS]),
     exactDoorPattern(API_ONLY_READING_DOORS),
+    T3_DOOR_PATTERN,
   ].join("|"),
 );
 
 const BORROWED_HOST_DOOR_RE = new RegExp(
-  prefixDoorPattern([
-    ...API_ONLY_PREFIX_DOORS,
-    ...DUAL_PREFIX_DOORS,
-    ...NON_APP_EXTRA_PREFIX_DOORS,
-    ...READING_DOOR_ROOT_PREFIXES,
-  ]),
+  [
+    prefixDoorPattern([
+      ...API_ONLY_PREFIX_DOORS,
+      ...DUAL_PREFIX_DOORS,
+      ...NON_APP_EXTRA_PREFIX_DOORS,
+      ...READING_DOOR_ROOT_PREFIXES,
+    ]),
+    T3_DOOR_PATTERN,
+  ].join("|"),
 );
 
 const DEV_HOST_PROXY_PATTERN = [
@@ -190,6 +201,24 @@ function isCheckoutRequest(
       req.headers.origin === "null" ||
       req.headers.origin === `http://${authority}`)
   );
+}
+
+function isCheckoutT3Request(req: IncomingMessage): boolean {
+  if (!isCheckoutRequest(req) || req.headers.origin === "null") return false;
+  // Keep a path routed as T3 inside T3's namespace after the backend normalizes it.
+  const base = "http://127.0.0.1";
+  const flatten = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
+  try {
+    const raw = req.url?.split(/[?#]/, 1)[0] ?? "/";
+    const decoded = decodeURIComponent(new URL(flatten(raw), base).pathname);
+    const path = new URL(flatten(decoded).replace(/[?#]/g, encodeURIComponent), base).pathname;
+    if (!T3_DOOR_RE.test(path)) return false;
+  } catch {
+    return false;
+  }
+  if (req.headers.upgrade !== undefined) return req.headers.origin === `http://${req.headers.host}`;
+  const site = req.headers["sec-fetch-site"];
+  return site === "same-origin" || (site === "none" && ["GET", "HEAD"].includes(req.method ?? ""));
 }
 
 function localhostRedirectLocation(
@@ -385,66 +414,81 @@ async function checkoutMiddleware(
   next();
 }
 
-/** Product APIs only. TanStack owns documents and server-function routes. */
+/** TanStack owns Pe documents and server-function routes. T3 serves its own browser surface. */
 export function devHostProxy(target: string): Record<string, ProxyOptions> {
   const serviceName = checkoutServiceName();
-  return {
-    [DEV_HOST_PROXY_PATTERN]: {
-      target,
-      changeOrigin: true,
-      ws: true,
-      // A native read has no response deadline; the downstream reader owns its lifetime.
-      timeout: 0,
-      proxyTimeout: 0,
-      configure(proxy) {
-        // Bind each request, not a prior health probe: the port can change owners between them.
-        proxy.on("proxyReq", (outgoing, _req, response) => {
+  const proxy: ProxyOptions = {
+    target,
+    ws: true,
+    // A native read has no response deadline; the downstream reader owns its lifetime.
+    timeout: 0,
+    proxyTimeout: 0,
+    configure(proxy) {
+      // Bind each request, not a prior health probe: the port can change owners between them.
+      proxy.on("proxyReq", (outgoing, _req, response) => {
+        outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
+        // A completed POST body is not a departed reader. Watch the response socket.
+        response.once("close", () => {
+          if (!response.writableFinished) outgoing.destroy();
+        });
+      });
+      proxy.on("proxyReqWs", (outgoing, req, socket) => {
+        const admitted = T3_DOOR_RE.test(req.url ?? "")
+          ? isCheckoutT3Request(req)
+          : isCheckoutRequest(req);
+        if (!readHostCheckout() && admitted) {
           outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
-          // A completed POST body is not a departed reader. Watch the response socket.
-          response.once("close", () => {
-            if (!response.writableFinished) outgoing.destroy();
-          });
-        });
-        proxy.on("proxyReqWs", (outgoing, req, socket) => {
-          if (!readHostCheckout() && isCheckoutRequest(req)) {
-            outgoing.setHeader(HOST_RUNTIME_SERVICE_HEADER, serviceName);
-            return;
-          }
-          outgoing.destroy();
-          socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-        });
-      },
-      // /ops is both a document and a JSON API. Sending document navigation
-      // to the backend would redirect back here forever.
-      bypass(req, res) {
-        if (isAppNavigation(req)) return req.url;
-        // A Page navigation and its <script>/<link>/<img> loads cannot carry a header. The host
-        // writes its own marker into the pe.js it serves, so every door a Page calls is marked.
-        if (
-          (req.method === "GET" || req.method === "HEAD") &&
-          /^\/pages(?:\/|\?|$)/.test(req.url ?? "") &&
-          ["document", "iframe", "script", "style", "image", "font"].includes(
-            String(req.headers["sec-fetch-dest"]),
-          )
-        )
           return;
-        // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
-        // request it clears still needs the marker here.
-        if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
-        if (
-          (req.headers.origin || req.headers["sec-fetch-site"]) &&
-          !req.headers[HOST_RUNTIME_SERVICE_HEADER] &&
-          !new URL(req.url ?? "/", target).searchParams.has(HOST_RUNTIME_SERVICE_QUERY)
-        ) {
-          if (res) {
-            res.statusCode = 403;
-            res.end(
-              "This browser page has no checkout runtime owner. Reload from the checkout frontend.",
-            );
-          } else req.socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-          return false;
         }
-      },
+        outgoing.destroy();
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      });
     },
+    // /ops is both a document and a JSON API. Sending document navigation
+    // to the backend would redirect back here forever.
+    bypass(req, res) {
+      // Pe binds its own requests to the compiled runtime. T3 uses its own browser session
+      // on the same checkout origin, including after the marked Pe sign-in redirects into it.
+      if (T3_DOOR_RE.test(req.url ?? "")) {
+        if (isCheckoutT3Request(req)) return;
+        if (res) {
+          res.statusCode = 403;
+          res.end("Use the exact checkout frontend origin to open T3.");
+        }
+        return false;
+      }
+      if (isAppNavigation(req)) return req.url;
+      // A Page navigation and its <script>/<link>/<img> loads cannot carry a header. The host
+      // writes its own marker into the pe.js it serves, so every door a Page calls is marked.
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        /^\/pages(?:\/|\?|$)/.test(req.url ?? "") &&
+        ["document", "iframe", "script", "style", "image", "font"].includes(
+          String(req.headers["sec-fetch-dest"]),
+        )
+      )
+        return;
+      // A Page's CORS preflight cannot carry the marker either; it grants nothing, and the
+      // request it clears still needs the marker here.
+      if (req.method === "OPTIONS" && req.headers["access-control-request-method"]) return;
+      if (
+        (req.headers.origin || req.headers["sec-fetch-site"]) &&
+        !req.headers[HOST_RUNTIME_SERVICE_HEADER] &&
+        !new URL(req.url ?? "/", target).searchParams.has(HOST_RUNTIME_SERVICE_QUERY)
+      ) {
+        if (res) {
+          res.statusCode = 403;
+          res.end(
+            "This browser page has no checkout runtime owner. Reload from the checkout frontend.",
+          );
+        } else req.socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        return false;
+      }
+    },
+  };
+  return {
+    [DEV_HOST_PROXY_PATTERN]: { ...proxy, changeOrigin: true },
+    // T3 validates its browser cookie against the request origin, including on WebSocket upgrade.
+    [T3_DOOR_PATTERN]: proxy,
   };
 }

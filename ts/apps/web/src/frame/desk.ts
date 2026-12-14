@@ -74,7 +74,8 @@ export function useDeskAddress() {
     select: (state) => isDown(new URLSearchParams(state.location.searchStr)),
   });
   return {
-    tool: !!nav?.route,
+    // Home and Pea draw in the dock. Neither address has a tool sheet to put over the desk.
+    tool: !!nav?.route && nav.route !== "home" && nav.route !== "chat",
     down,
     /** Put down (true) or pick up (false); it replaces the history entry, adding no Back step. */
     put: (next: boolean) =>

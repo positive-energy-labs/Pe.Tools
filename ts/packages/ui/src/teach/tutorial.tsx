@@ -186,7 +186,7 @@ export function Tutorial(p: {
     <div
       {...{ id: p.id, popover: "manual", role: "dialog" }}
       aria-label="How this tool works"
-      className="inset-y-0 start-auto end-0 m-0 flex h-full w-96 max-w-full flex-col overflow-auto bg-(--page) shadow-(--shadow-float)"
+      className="inset-y-0 start-auto end-0 m-0 h-full w-96 max-w-full flex-col overflow-auto bg-(--page) shadow-(--shadow-float) open:flex"
       onToggle={(e) => {
         const [open, sheet, at] = [e.newState === "open", e.currentTarget, document.activeElement];
         setOpen(open);

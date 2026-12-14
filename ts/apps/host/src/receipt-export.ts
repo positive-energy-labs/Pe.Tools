@@ -98,6 +98,7 @@ const mcpFields = [
   "$mcp_server_build",
 ] as const;
 const eventFields = {
+  provider_setup: ["harness", "setup_status", "duration_ms", "count"],
   app_boot: [
     "revit_version",
     "foreign_addin_count",

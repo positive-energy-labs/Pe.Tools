@@ -226,7 +226,7 @@ function Export-Screenshots([string]$source, [string]$relative, [string]$names) 
 # These locations and names are the archive's evidence boundary. Never traverse a profile or engine home.
 Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'Pea and host logs'
 # The relay log is excluded because raw Cloudflare connector output can contain URL credentials.
-Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
+Export-NamedText (Join-Path $state 'PeaServer\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host\.json\.(?:[0-9]+\.(?:unpack|revit)|[a-f0-9-]{36}\.renderer)\.json$' -LogKind 'host startup observations'
 Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
