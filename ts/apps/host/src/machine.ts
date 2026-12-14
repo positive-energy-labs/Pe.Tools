@@ -1155,7 +1155,7 @@ export function machineSources(
       const file = yield* attempt(() =>
         serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
       );
-      if (!file || file.pid !== process.pid)
+      if (!file || file.pid !== config.processId)
         return yield* unreadable("This host has no matching SDK service identity.");
       const roster = fleet ? yield* fleet.roster : undefined;
       const runtimeRefusal = null;

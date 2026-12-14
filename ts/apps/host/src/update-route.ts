@@ -153,7 +153,7 @@ export const makeInstalledUpdateReader = (
     fact,
     run: updateVerb,
     installed: config.lane === "installed",
-    pid: process.pid,
+    pid: config.processId,
     boundPort,
     manifest: join(config.rootPath, "product.payloads.json"),
     serviceFile: serviceFilePath(config.rootPath, config.serviceName),

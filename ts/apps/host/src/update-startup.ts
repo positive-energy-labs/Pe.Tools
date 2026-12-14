@@ -21,15 +21,15 @@ export function recordStartup(
   observation: object,
   config: Pick<
     DesktopHostConfigValue,
-    "lane" | "rootPath" | "serviceName" | "stateTree"
+    "lane" | "rootPath" | "serviceName" | "stateTree" | "processId"
   > = resolveDesktopHostConfig(),
 ): void {
   if (config.lane !== "installed") return;
   pending = pending
     .then(() => {
       const serviceFileName = basename(serviceFilePath(config.rootPath, config.serviceName));
-      const file = startupKind.in(config.stateTree(), serviceFileName, process.pid, kind);
-      updateState(file, () => ({ ...observation, pid: process.pid }));
+      const file = startupKind.in(config.stateTree(), serviceFileName, config.processId, kind);
+      updateState(file, () => ({ ...observation, pid: config.processId }));
     })
     .catch(() => {});
 }
@@ -38,7 +38,7 @@ export function recordRevitConnection(
   sessionId: string | null,
   config: Pick<
     DesktopHostConfigValue,
-    "lane" | "rootPath" | "serviceName" | "stateTree"
+    "lane" | "rootPath" | "serviceName" | "stateTree" | "processId"
   > = resolveDesktopHostConfig(),
 ): void {
   if (

@@ -79,8 +79,8 @@ export function resolveHostVersion(
 }
 
 /**
- * Build the SDK claim descriptor on bind. `executablePath` names the manifest launch entry
- * for installed reuse, and the receipt's PID belongs to the Node process holding the owner lock.
+ * The installed launcher owns the Windows job. The SDK verifies its image and start time
+ * before publishing its PID. Node holds the service lock for the lifetime of the listener.
  * Dev receipts match by checkout instead of the runner's executable.
  */
 function buildHostDescriptor(
@@ -96,6 +96,7 @@ function buildHostDescriptor(
     version: resolveHostVersion(ownership),
     port,
     executablePath: ownership.executablePath,
+    entryProcess: ownership.lane === "installed" ? "parent" : undefined,
     sourceRoot: ownership.lane === "dev" ? (ownership.sourceRoot ?? undefined) : undefined,
     shutdown: hostProcessIdentity.shutdownPath,
     // Service-file schema 3: the relative path a READER may probe to decide this host is UP.

@@ -403,13 +403,25 @@ test(
       "bin/t3/dist/bin.mjs",
       `
     import { createServer } from "node:http";
+    import { once } from "node:events";
+    import { resolve } from "node:path";
+    import { claimServiceHost, authorizeShutdownFor } from ${JSON.stringify(import.meta.resolve("@pe/revit-client/pe-service-host"))};
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
     const { desktopBootstrapSecret: secret, desktopBootstrapToken: token, ...bootstrap } = JSON.parse(input);
     const server = createServer((req, res) => {
+      if (!authorizeShutdownFor(claim.handle)(req.headers, undefined)) return res.writeHead(403).end();
       res.end();
-      server.close();
-    }).listen(bootstrap.port, "127.0.0.1", () => {
+      if (req.url === "/admin/shutdown") server.close();
+    }).listen(bootstrap.port, "127.0.0.1");
+    await once(server, "listening");
+    const claim = await claimServiceHost(resolve("../.."), {
+      name: "host", lane: "installed", version: "fixture", port: server.address().port,
+      entryProcess: "parent", executablePath: resolve("Pe.Host.exe"),
+      health: "/host/status", shutdown: "/admin/shutdown", policy: { evicts: [] },
+    });
+    if (!claim.claimed) throw Error(claim.reason);
+    try {
       console.log(JSON.stringify({
         pid: process.pid, port: server.address().port, argv: process.argv.slice(2), bootstrap,
         web: process.env.PE_TOOLS_WEB_DIST, plugin: process.env.T3CODE_PLUGIN_ENTRY,
@@ -417,7 +429,10 @@ test(
         leaked: [...process.argv, ...Object.entries(process.env).flat()].some(value => value.includes(secret)),
         secretEnv: Object.keys(process.env).some(name => /bootstrap.*(token|secret)/i.test(name)),
       }));
-    });
+      await once(server, "close");
+    } finally {
+      await claim.handle.release();
+    }
   `,
     );
     child = spawn(host, { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
@@ -462,11 +477,20 @@ test(
       server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
       true,
     );
-    assert.equal(
-      (await fetch(`http://127.0.0.1:${server.port}/admin/shutdown`, { method: "POST" })).ok,
-      true,
-    );
+    // Both shipped updaters require the receipt PID to match the newly launched entry
+    // before they probe health. The worker must still serve that port and release its lock.
+    const { discoverService } = await import("@pe/revit-client/pe-service");
+    const receipt = await discoverService(root, "host", { verifyOwner: true });
+    assert.equal(receipt?.pid, child.pid);
+    assert.notEqual(receipt.pid, server.pid);
+    assert.equal(receipt.executablePath, host);
+    assert.equal(receipt.port, server.port);
+    const headers = { "X-Pe-Service-Token": receipt.token() };
+    const base = `http://127.0.0.1:${receipt.port}`;
+    assert.equal((await fetch(base + receipt.health, { headers })).status, 200);
+    assert.equal((await fetch(base + "/admin/shutdown", { method: "POST", headers })).ok, true);
     assert.deepEqual(await exited, [0, null]);
+    await assert.rejects(readFile(join(root, "state/service/host.json")), { code: "ENOENT" });
     assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
 
     // P34 Windows straggler witness: force-killing Pe.Host.exe kills Node and any normal grandchild

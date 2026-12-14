@@ -118,12 +118,11 @@ export function resolveDesktopHostConfig(
     lane: owner.lane,
     serviceName: owner.serviceName,
     rootPath,
-    // SDK service reuse compares the receipt to the manifest's launch entry. The PID
-    // remains the serving Node process, whose lifetime is proven by the SDK owner lock.
+    // The installed service is the launcher whose Windows job owns this worker.
     executablePath: owner.installedRoot
       ? join(owner.installedRoot, productInstallLayout["VersionedApp:host"])
       : process.execPath,
-    processId: process.pid,
+    processId: owner.lane === "installed" ? process.ppid : process.pid,
     sourceRoot: owner.sourceRoot,
     installedRoot: owner.installedRoot,
     buildStamp: options?.buildStamp ?? null,

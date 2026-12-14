@@ -22,14 +22,23 @@ test("installed Revit connections persist the first observation of each session"
   const rootPath = await mkdtemp(join(tmpdir(), "pe-revit-startup-"));
   const serviceName = "pe-revit-startup-test";
   const tree = stateTree(rootPath);
-  const config = { lane: "installed" as const, rootPath, serviceName, stateTree: () => tree };
-  const path = `${serviceFilePath(rootPath, serviceName)}.${process.pid}.revit.json`;
+  const config = {
+    lane: "installed" as const,
+    processId: process.ppid,
+    rootPath,
+    serviceName,
+    stateTree: () => tree,
+  };
+  const path = `${serviceFilePath(rootPath, serviceName)}.${process.ppid}.revit.json`;
   const readMarker = async () => JSON.parse(await readFile(path, "utf8"));
 
   recordRevitConnection("first-session", config);
-  await expect.poll(readMarker).toMatchObject({ pid: process.pid });
+  await expect.poll(readMarker).toMatchObject({ pid: process.ppid });
   const first = await readMarker();
-  expect(first).toEqual({ pid: process.pid, connections: { "first-session": expect.any(String) } });
+  expect(first).toEqual({
+    pid: process.ppid,
+    connections: { "first-session": expect.any(String) },
+  });
   expect(new Date(first.connections["first-session"]).toISOString()).toBe(
     first.connections["first-session"],
   );
@@ -37,7 +46,7 @@ test("installed Revit connections persist the first observation of each session"
   recordRevitConnection("first-session", config);
   recordRevitConnection("second-session", config);
   await expect.poll(readMarker).toEqual({
-    pid: process.pid,
+    pid: process.ppid,
     connections: { ...first.connections, "second-session": expect.any(String) },
   });
 });
@@ -51,7 +60,7 @@ test("installed update timings measure a roster session when its SDK ID arrives"
     rootPath,
     serviceName,
     stateTree: () => tree,
-    processId: process.pid,
+    processId: process.ppid,
     executablePath: process.execPath,
     sourceRoot: null,
     installedRoot: rootPath,
@@ -73,7 +82,7 @@ test("installed update timings measure a roster session when its SDK ID arrives"
   const receipt: UpdateReceipt = {
     requestId,
     planId: requestId,
-    receiptPath: join(rootPath, `${requestId}.${process.pid}-1.started.json`),
+    receiptPath: join(rootPath, `${requestId}.${process.ppid}-1.started.json`),
     state: "ok",
     outcome: { installation: "ok", restoration: "ok", successor: "ok" },
     legs: [],
@@ -91,7 +100,7 @@ test("installed update timings measure a roster session when its SDK ID arrives"
       timings: [],
       installerActions: [],
       successor: {
-        pid: process.pid,
+        pid: process.ppid,
         instanceId: randomUUID(),
         hostStartedUtc,
         hostStartedTicks: "0",
