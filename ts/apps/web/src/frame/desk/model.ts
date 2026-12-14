@@ -150,16 +150,10 @@ function placeOf(entry: ShellLine["places"][number]): Omit<DeskPlace, "tell"> {
 function told(places: Omit<DeskPlace, "tell">[]): DeskPlace[] {
   return places.map((place) => {
     const twins = places
-      .filter(
-        (other) =>
-          other.tool === place.tool &&
-          other.subject?.value === place.subject?.value &&
-          other.page === place.page,
-      )
+      .filter((other) => other.tool === place.tool && other.subject?.value === place.subject?.value)
       .sort((a, b) => a.tab.at.localeCompare(b.tab.at));
     const parts = [
       place.subject?.value ?? null,
-      place.page,
       twins.length > 1 ? `copy ${twins.indexOf(place) + 1} of ${twins.length}` : null,
     ].filter(Boolean);
     return {

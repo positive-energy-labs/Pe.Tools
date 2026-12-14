@@ -63,26 +63,25 @@ export function FeedbackPicker() {
   };
 
   // A refusal keeps the popover and the typed note; a kept, undelivered note keeps its receipt.
-  const run = async (work: () => Promise<FeedbackReceipt>) => {
+  const run = (work: () => Promise<FeedbackReceipt>) => {
     if (inflight.current) return;
     const attempt = capture.current;
     inflight.current = true;
     setPending(true);
     setError(null);
-    try {
-      const receipt = await work();
-      if (attempt !== capture.current) return;
-      if (receipt.delivery === "accepted") close();
-      else setKept(receipt);
-    } catch (err) {
-      if (attempt !== capture.current) return;
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (attempt === capture.current) {
+    void work()
+      .then(
+        (receipt) =>
+          attempt === capture.current &&
+          (receipt.delivery === "accepted" ? close() : setKept(receipt)),
+        (err) =>
+          attempt === capture.current && setError(err instanceof Error ? err.message : String(err)),
+      )
+      .finally(() => {
+        if (attempt !== capture.current) return;
         inflight.current = false;
         setPending(false);
-      }
-    }
+      });
   };
   const submit = () => {
     if (!captured || !note.trim() || kept || inflight.current) return;

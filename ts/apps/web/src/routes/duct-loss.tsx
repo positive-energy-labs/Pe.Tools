@@ -28,27 +28,13 @@ function useDuctLoss(s: WorkSurface<"duct-loss">): WorkView {
     page: { read: () => page, pose: set, query: set },
     value: reading.reading,
   };
-  const held = reading.data !== undefined;
   const pane = (id: keyof typeof words, body: ReactNode) => (
     <Pane id={id} title={words[id].title} help={words[id].purpose} busy={loading}>
       {body}
     </Pane>
   );
   return {
-    status: {
-      says: reading.error
-        ? held
-          ? "Some information for Duct Loss may be out of date."
-          : "Duct Loss couldn’t load the information it needs."
-        : loading
-          ? held
-            ? "Duct Loss is waiting for updated results."
-            : "Loading Duct Loss…"
-          : null,
-      blocked: !!reading.error,
-      detail: reading.error,
-      readiness: reading.error ? "blocked" : loading ? "pending" : "ready",
-    },
+    status: s.statusOf(reading, "Loading Duct Loss…"),
     panes: (
       <Split
         id="duct-loss-root"

@@ -41,17 +41,13 @@ function InstallGate({
   const [dismissed, setDismissed] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
-  const dismiss = async (id: string) => {
+  const dismiss = (id: string) => {
     if (dismissing) return;
     setDismissing(true);
     setDismissError(null);
-    try {
-      await respondToUpdate(id, "dismiss");
-    } catch (err) {
-      setDismissError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDismissing(false);
-    }
+    void respondToUpdate(id, "dismiss")
+      .catch((err) => setDismissError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setDismissing(false));
   };
   const dialog = state && "dialog" in state ? state.dialog : null;
   const mayDismiss = dialog === "dismissible";
@@ -149,7 +145,7 @@ function InstallGate({
               busy={dismissing}
               onPress={() => {
                 if (gone) setDismissed(true);
-                else if (requestId) void dismiss(requestId);
+                else if (requestId) dismiss(requestId);
               }}
             />
           ) : null}

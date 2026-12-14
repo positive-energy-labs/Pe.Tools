@@ -18,18 +18,17 @@ export function BootstrapAlignment({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useBusy(pending, "saving…");
-  const install = async (selectedYear: string) => {
+  const install = (selectedYear: string) => {
     if (pending) return;
     setPending(true);
     setError(null);
-    try {
-      setReceipt(await alignRevitBootstrap(selectedYear, GENERATED_FROM));
-      setYear(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPending(false);
-    }
+    void alignRevitBootstrap(selectedYear, GENERATED_FROM)
+      .then((res) => {
+        setReceipt(res);
+        setYear(null);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setPending(false));
   };
   const open = machine.revit.sessions
     ? bootstrapBlockers(machine.revit.sessions.map((session) => session.row))
@@ -81,7 +80,7 @@ export function BootstrapAlignment({
             label={`Install Revit ${year} add-ins for SDK ${GENERATED_FROM}`}
             refusal={blocked}
             busy={pending}
-            onPress={() => void install(year)}
+            onPress={() => install(year)}
           />
           <Button label="Cancel alignment" busy={pending} onPress={() => setYear(null)}>
             Cancel

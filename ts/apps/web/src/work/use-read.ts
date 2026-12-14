@@ -15,7 +15,7 @@ import type { HostRead } from "@pe/host-contracts/agent/route";
 import { peClient } from "#/host/pe-client";
 import { readableRefusal } from "#/route/readable-refusal";
 import { feed, type FeedClient } from "./feed";
-import { createLiveRead } from "./live-read";
+import { createLiveRead, mountable, staleBySeq } from "./live-read";
 
 export interface ReadResult<T> {
   readonly status: "idle" | "loading" | "ready" | "error";
@@ -43,15 +43,9 @@ export interface ReadOptions<T = unknown> {
   readonly client?: Pick<typeof peClient, "response">;
 }
 
-interface ReadState<T> {
-  readonly status: "idle" | "loading" | "ready" | "error";
-  readonly data: T | undefined;
-  readonly seq: number | undefined;
-  readonly deps: readonly FeedDep[];
-  readonly ranOn: RanOn | undefined;
-  readonly evaluation: string | undefined;
-  readonly error: string | null;
-}
+type ReadState<T> = Omit<ReadResult<T>, "reading" | "refresh"> & {
+  readonly failedAtSeq: number | null;
+};
 
 const EMPTY_DEPS: readonly FeedDep[] = [];
 const IDLE_STATE: ReadState<never> = {
@@ -62,6 +56,7 @@ const IDLE_STATE: ReadState<never> = {
   ranOn: undefined,
   evaluation: undefined,
   error: null,
+  failedAtSeq: null,
 };
 
 const refreshDetailsSchema = z.object({
@@ -181,15 +176,19 @@ async function postReadsValue(
   throw Error(text);
 }
 
-function readingStateOf<T>(state: ReadState<T>): ReadingState<T> {
-  const value = state.data as Immutable<T> | undefined;
-  if (state.error)
+function readingStateOf<T>({
+  status,
+  data,
+  error,
+}: Omit<ReadState<T>, "failedAtSeq">): ReadingState<T> {
+  const value = data as Immutable<T> | undefined;
+  if (error)
     return value !== undefined
-      ? { state: "stale", value, reason: state.error }
-      : { state: "refused", reason: state.error };
-  if (state.status === "loading")
+      ? { state: "stale", value, reason: error }
+      : { state: "refused", reason: error };
+  if (status === "loading")
     return value !== undefined ? { state: "refreshing", value } : { state: "reading" };
-  return state.status === "idle" || value === undefined
+  return status === "idle" || value === undefined
     ? { state: "not-yet-run" }
     : { state: "ready", value };
 }
@@ -197,8 +196,8 @@ function readingStateOf<T>(state: ReadState<T>): ReadingState<T> {
 const idleStore = {
   get: () => IDLE_STATE,
   subscribe: () => () => {},
-  start: () => undefined,
-  reload: () => {},
+  mount: () => undefined,
+  refresh: () => {},
 };
 
 /**
@@ -217,6 +216,7 @@ export function useRead<T>(
   const fixture = options.fixture ?? null;
   const schema = options.schema;
   const key = readKeyOf(read);
+  const decoder = typeof read === "object" ? (isHostRead(read) ? read : read.data) : schema;
   const signature = useMemo(
     () => (args === null ? null : canonicalRouteInput({ read: key, args, target, fixture })),
     [key, args, target, fixture],
@@ -229,53 +229,55 @@ export function useRead<T>(
       captured.fixture !== null &&
       isHostRead(captured.read) &&
       Boolean(captured.read.source.provide);
-    return createLiveRead<ReadState<T>>({
-      initial: { ...IDLE_STATE, status: "loading" },
-      source,
-      waitForReady: () => !isFixture,
-      onStart: (state) =>
-        state.status === "loading" ? undefined : { ...state, status: "loading", error: null },
-      onReloading: (state) => ({ ...state, status: "loading" }),
-      async load(signal, state) {
-        try {
-          const answer = await fetchStateless<T>(captured.read, captured.args, captured, signal);
-          return {
-            state: { status: "ready", ...answer, error: null },
-            seq: answer.seq,
-            deps: answer.deps,
-          };
-        } catch (error: unknown) {
-          if (error instanceof RefreshRefusal)
-            return {
-              state: {
-                ...state,
+    const initial: ReadState<T> = { ...IDLE_STATE, status: "loading" };
+    const mounted = mountable(initial, () =>
+      createLiveRead<ReadState<T>>({
+        initial,
+        source,
+        waitReady: isFixture ? () => Promise.resolve() : undefined,
+        isStale: staleBySeq,
+        project: (state, loading) =>
+          loading && (state.status !== "loading" || state.error !== null)
+            ? { ...state, status: "loading", error: null }
+            : state,
+        async fetch(signal, startedSeq, current) {
+          try {
+            const answer = await fetchStateless<T>(captured.read, captured.args, captured, signal);
+            return { status: "ready", ...answer, error: null, failedAtSeq: null };
+          } catch (error: unknown) {
+            if (signal.aborted) throw error;
+            if (error instanceof RefreshRefusal)
+              return {
+                ...current,
                 status: "error",
                 seq: error.seq,
                 deps: error.deps,
                 error: error.message,
-              },
-              seq: error.seq,
-              deps: error.deps,
-            };
-          return {
-            state: {
-              ...state,
+                failedAtSeq: null,
+              };
+            return {
+              ...current,
               status: "error",
               error: error instanceof Error ? error.message : String(error),
-            },
-            failed: true,
-          };
-        }
-      },
-    });
-    // `signature` canonically encodes `read` key, `args`, `target`, and `fixture`.
+              failedAtSeq: current.seq === undefined ? startedSeq : null,
+            };
+          }
+        },
+      }),
+    );
+    return { ...mounted, refresh: () => mounted.current()?.refresh() };
+    // `signature` canonically encodes `read` key, `args`, `target`, and `fixture`; `decoder` tracks descriptor/schema identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, source, client, schema]);
+  }, [signature, source, client, decoder]);
 
-  useEffect(() => store.start(), [store]);
-  const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get) as ReadState<T>;
+  useEffect(() => store.mount(), [store]);
+  const { failedAtSeq: _failedAtSeq, ...snapshot } = useSyncExternalStore(
+    store.subscribe,
+    store.get,
+    store.get,
+  ) as ReadState<T>;
   const reading = useMemo(() => readingStateOf(snapshot), [snapshot]);
-  return { ...snapshot, reading, refresh: store.reload };
+  return { ...snapshot, reading, refresh: store.refresh };
 }
 
 /**

@@ -4,8 +4,10 @@ import {
   bindWork,
   documentKeySchema,
   feedDep,
+  staleUnder,
   workKey,
   type FeedDep,
+  type FeedFact,
 } from "@pe/host-contracts/agent";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { createResourceStore } from "#/host/environment-state";
@@ -63,7 +65,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const flushMicrotasks = async () => {
+const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
 };
@@ -80,52 +82,59 @@ const shellTransfer = (sequence: number) => ({
   ],
 });
 
+interface SimpleState {
+  readonly status: "loading" | "ready" | "error";
+  readonly value?: number;
+  readonly seq?: number;
+  readonly deps: readonly FeedDep[];
+  readonly failedAtSeq: number | null;
+}
+
+const simpleStale = (s: SimpleState, fact: FeedFact): boolean =>
+  s.seq !== undefined
+    ? staleUnder({ seq: s.seq, deps: s.deps }, fact)
+    : s.failedAtSeq !== null && fact.seq > s.failedAtSeq;
+
+const simpleProject = (s: SimpleState, loading: boolean): SimpleState =>
+  loading ? (s.status === "loading" ? s : { ...s, status: "loading" }) : s;
+
 describe("createLiveRead", () => {
   test("waits for feed.ready(), invalidates strictly by staleUnder(seq, deps), and aborts inflight on stop", async () => {
     const { client, current } = makeFeed();
     const depA = feedDep.work("duct-systems@doc:a");
     const depB = feedDep.work("duct-systems@doc:b");
     const calls: AbortSignal[] = [];
-    const pendingThird = deferred<{
-      state: { status: string; value?: number };
-      seq: number;
-      deps: readonly FeedDep[];
-    }>();
+    const pendingThird = deferred<SimpleState>();
     let count = 0;
 
-    const engine = createLiveRead<{ status: string; value?: number }>({
-      initial: { status: "loading" },
+    const engine = createLiveRead<SimpleState>({
+      initial: { status: "loading", deps: [], failedAtSeq: null },
       source: client,
-      onStart: (s) => (s.status === "loading" ? undefined : { ...s, status: "loading" }),
-      onReloading: (s) => ({ ...s, status: "loading" }),
-      async load(signal) {
+      isStale: simpleStale,
+      project: simpleProject,
+      async fetch(signal) {
         calls.push(signal);
         const n = ++count;
         if (n === 3) return pendingThird.promise;
-        return {
-          state: { status: "ready", value: n },
-          seq: n * 10,
-          deps: [depA],
-        };
+        return { status: "ready", value: n, seq: n * 10, deps: [depA], failedAtSeq: null };
       },
     });
 
     const stop = engine.start();
-    await flushMicrotasks();
-    // Waiting on feed.ready() before first ping.
+    await flush();
     expect(calls).toHaveLength(0);
 
     current().emit("ping", { seq: 5 });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toHaveLength(1);
-    expect(engine.get()).toEqual({ status: "ready", value: 1 });
+    expect(engine.get().value).toBe(1);
 
     // Matching dep with seq <= held.seq (10) delivered in ascending order does not trigger reload.
     current().emit("fact", {
       seq: 10,
       event: { kind: "work", dep: depA, key: "duct-systems@doc:a", revision: 1 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toHaveLength(1);
 
     // Unrelated dep with seq > held.seq does not trigger reload.
@@ -133,7 +142,7 @@ describe("createLiveRead", () => {
       seq: 11,
       event: { kind: "work", dep: depB, key: "duct-systems@doc:b", revision: 1 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toHaveLength(1);
 
     // Matching dep with seq > held.seq triggers reload #2 (held.seq -> 20).
@@ -141,9 +150,9 @@ describe("createLiveRead", () => {
       seq: 12,
       event: { kind: "work", dep: depA, key: "duct-systems@doc:a", revision: 2 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toHaveLength(2);
-    expect(engine.get()).toEqual({ status: "ready", value: 2 });
+    expect(engine.get().value).toBe(2);
 
     // Start inflight load #3, then stop() while inflight and verify AbortSignal + late resolution ignored.
     let notifiedAfterStop = 0;
@@ -154,7 +163,7 @@ describe("createLiveRead", () => {
       seq: 21,
       event: { kind: "work", dep: depA, key: "duct-systems@doc:a", revision: 3 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toHaveLength(3);
     expect(calls[2]?.aborted).toBe(false);
 
@@ -163,54 +172,60 @@ describe("createLiveRead", () => {
     expect(calls[2]?.aborted).toBe(true);
     expect(current().closed).toBe(true);
 
-    pendingThird.resolve({ state: { status: "ready", value: 99 }, seq: 30, deps: [depA] });
-    await flushMicrotasks();
+    pendingThird.resolve({
+      status: "ready",
+      value: 99,
+      seq: 30,
+      deps: [depA],
+      failedAtSeq: null,
+    });
+    await flush();
     expect(notifiedAfterStop).toBe(0);
-    expect(engine.get()).toEqual({ status: "loading", value: 2 });
+    expect(engine.get().status).toBe("loading");
+    expect(engine.get().value).toBe(2);
     unsubscribe();
   });
 
   test("buffers arrived facts and gaps while inflight and reloads once settled", async () => {
     const { client, current } = makeFeed();
     const dep = feedDep.work("fans@doc:a");
-    const first = deferred<{ state: { n: number }; seq: number; deps: readonly FeedDep[] }>();
+    const first = deferred<SimpleState>();
     let loads = 0;
 
-    const engine = createLiveRead<{ n: number; loading?: boolean }>({
-      initial: { n: 0, loading: true },
+    const engine = createLiveRead<SimpleState>({
+      initial: { status: "loading", deps: [], failedAtSeq: null },
       source: client,
-      onReloading: (s) => ({ ...s, loading: true }),
-      async load() {
+      isStale: simpleStale,
+      project: simpleProject,
+      async fetch() {
         loads += 1;
         if (loads === 1) return first.promise;
-        return { state: { n: loads, loading: false }, seq: 20, deps: [dep] };
+        return { status: "ready", value: loads, seq: 20, deps: [dep], failedAtSeq: null };
       },
     });
 
     const stop = engine.start();
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(loads).toBe(1);
 
-    // Matching fact arrives while load #1 is still inflight.
     current().emit("fact", {
       seq: 15,
       event: { kind: "work", dep, key: "fans@doc:a", revision: 2 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(loads).toBe(1);
 
-    // Load #1 settles at seq 10 (< 15), so buffered fact triggers immediate reload #2.
-    first.resolve({ state: { n: 1 }, seq: 10, deps: [dep] });
-    await flushMicrotasks();
+    first.resolve({ status: "ready", value: 1, seq: 10, deps: [dep], failedAtSeq: null });
+    await flush();
     expect(loads).toBe(2);
-    expect(engine.get()).toEqual({ n: 2, loading: false });
+    expect(engine.get().status).toBe("ready");
+    expect(engine.get().value).toBe(2);
 
-    // Gap triggers reload #3.
     current().emit("gap", { seq: 30 });
-    await flushMicrotasks();
+    await flush();
     expect(loads).toBe(3);
-    expect(engine.get()).toEqual({ n: 3, loading: false });
+    expect(engine.get().value).toBe(3);
 
     stop();
   });
@@ -220,76 +235,269 @@ describe("createLiveRead", () => {
     const dep = feedDep.work("settings@doc:a");
     let attempt = 0;
 
-    const engine = createLiveRead<{ ok: boolean; value?: string }>({
-      initial: { ok: false },
+    const engine = createLiveRead<SimpleState>({
+      initial: { status: "loading", deps: [], failedAtSeq: null },
       source: client,
-      async load() {
+      isStale: simpleStale,
+      project: simpleProject,
+      async fetch(_signal, startedSeq, held) {
         attempt += 1;
-        if (attempt === 1) return { state: { ok: false }, failed: true };
-        return { state: { ok: true, value: "recovered" }, seq: 8, deps: [dep] };
+        if (attempt === 1) return { ...held, status: "error", failedAtSeq: startedSeq };
+        return { status: "ready", value: 42, seq: 8, deps: [dep], failedAtSeq: null };
       },
     });
 
     const stop = engine.start();
     current().emit("ping", { seq: 3 });
-    await flushMicrotasks();
+    await flush();
     expect(attempt).toBe(1);
-    expect(engine.get()).toEqual({ ok: false });
+    expect(engine.get().status).toBe("error");
 
-    // Fact with seq > failedAtSeq (3) recovers even before deps were known.
     current().emit("fact", {
       seq: 4,
       event: { kind: "work", dep: feedDep.work("other@doc:b"), key: "other@doc:b", revision: 1 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(attempt).toBe(2);
-    expect(engine.get()).toEqual({ ok: true, value: "recovered" });
+    expect(engine.get().status).toBe("ready");
+    expect(engine.get().value).toBe(42);
 
-    // After recovery, unrelated deps no longer trigger reload.
     current().emit("fact", {
       seq: 9,
       event: { kind: "work", dep: feedDep.work("other@doc:b"), key: "other@doc:b", revision: 2 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(attempt).toBe(2);
 
     stop();
   });
 
-  test("ignores late settlement from aborted reloads", async () => {
+  test("ignores late settlement from aborted refresh", async () => {
     const { client, current } = makeFeed();
     const dep = feedDep.work("pods@doc:a");
-    const first = deferred<{ state: { tag: string }; seq: number; deps: readonly FeedDep[] }>();
+    const first = deferred<SimpleState>();
     const signals: AbortSignal[] = [];
     let calls = 0;
 
-    const engine = createLiveRead<{ tag: string }>({
-      initial: { tag: "init" },
+    const engine = createLiveRead<SimpleState>({
+      initial: { status: "loading", deps: [], failedAtSeq: null },
       source: client,
-      async load(signal) {
+      isStale: simpleStale,
+      project: simpleProject,
+      async fetch(signal) {
         signals.push(signal);
         calls += 1;
         if (calls === 1) return first.promise;
-        return { state: { tag: "second" }, seq: 2, deps: [dep] };
+        return { status: "ready", value: 2, seq: 2, deps: [dep], failedAtSeq: null };
       },
     });
 
     const stop = engine.start();
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(calls).toBe(1);
 
-    engine.reload();
+    engine.refresh();
     expect(signals[0]?.aborted).toBe(true);
-    await flushMicrotasks();
-    expect(engine.get()).toEqual({ tag: "second" });
+    await flush();
+    expect(engine.get().value).toBe(2);
 
-    // Late resolution of aborted load #1 must not overwrite load #2.
-    first.resolve({ state: { tag: "stale-first" }, seq: 1, deps: [dep] });
-    await flushMicrotasks();
-    expect(engine.get()).toEqual({ tag: "second" });
+    first.resolve({ status: "ready", value: 1, seq: 1, deps: [dep], failedAtSeq: null });
+    await flush();
+    expect(engine.get().value).toBe(2);
 
     stop();
+  });
+
+  test("Test 1b (Held Overlap & Nested Holds): late GET #1 discarded, commit keeps loading while held, release runs 1 recovery GET #2", async () => {
+    const { client, current } = makeFeed();
+    const dep = feedDep.work("rooms@doc:nested");
+    const get1 = deferred<{ rev: number; seq: number; loading: boolean }>();
+    const get2 = deferred<{ rev: number; seq: number; loading: boolean }>();
+    const signals: AbortSignal[] = [];
+    let gets = 0;
+
+    const engine = createLiveRead<{ rev: number; seq: number; loading: boolean }>({
+      initial: { rev: 0, seq: -1, loading: true },
+      source: client,
+      isStale: (s, fact) =>
+        staleUnder({ seq: s.seq, deps: [dep] }, fact) &&
+        (fact.event.kind !== "work" || fact.event.revision !== s.rev),
+      project: (s, loading) => (s.loading === loading ? s : { ...s, loading }),
+      async fetch(signal) {
+        signals.push(signal);
+        gets += 1;
+        return gets === 1 ? get1.promise : get2.promise;
+      },
+    });
+
+    const stop = engine.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+
+    // Nested holds A and B abort GET #1 while keeping debt.
+    const releaseA = engine.hold();
+    const releaseB = engine.hold();
+    expect(signals[0]?.aborted).toBe(true);
+
+    // Gap arrives while held.
+    current().emit("gap", { seq: 15 });
+    await flush();
+    expect(gets).toBe(1);
+
+    // Late GET #1 settles after hold aborted it -> completely discarded.
+    get1.resolve({ rev: 1, seq: 5, loading: false });
+    await flush();
+    expect(engine.get().rev).toBe(0);
+    expect(gets).toBe(1);
+
+    // Hold A commits rev 2 and releases, but hold B is still active -> loading:true, 0 recovery GETs yet.
+    engine.commit({ rev: 2, seq: 5, loading: false });
+    releaseA();
+    await flush();
+    expect(engine.get()).toEqual({ rev: 2, seq: 5, loading: true });
+    expect(gets).toBe(1);
+
+    // Releasing final hold B launches exactly 1 recovery GET #2.
+    releaseB();
+    await flush();
+    expect(gets).toBe(2);
+    expect(engine.get().loading).toBe(true);
+
+    get2.resolve({ rev: 3, seq: 20, loading: false });
+    await flush();
+    expect(engine.get()).toEqual({ rev: 3, seq: 20, loading: false });
+    expect(gets).toBe(2);
+
+    stop();
+  });
+
+  test("Test 2 (Aborted Recovery Keeps Gap — Symptom 3): hold B aborts recovery GET #2, debt survives to GET #3, gap during GET #3 schedules GET #4", async () => {
+    const { client, current } = makeFeed();
+    const dep = feedDep.work("rooms@doc:aborted-recovery");
+    const get2 = deferred<{ rev: number; seq: number; loading: boolean }>();
+    const get3 = deferred<{ rev: number; seq: number; loading: boolean }>();
+    const get4 = deferred<{ rev: number; seq: number; loading: boolean }>();
+    const signals: AbortSignal[] = [];
+    let gets = 0;
+
+    const engine = createLiveRead<{ rev: number; seq: number; loading: boolean }>({
+      initial: { rev: 0, seq: -1, loading: true },
+      source: client,
+      isStale: (s, fact) =>
+        staleUnder({ seq: s.seq, deps: [dep] }, fact) &&
+        (fact.event.kind !== "work" || fact.event.revision !== s.rev),
+      project: (s, loading) => (s.loading === loading ? s : { ...s, loading }),
+      async fetch(signal) {
+        signals.push(signal);
+        gets += 1;
+        if (gets === 1) return { rev: 1, seq: 10, loading: false };
+        if (gets === 2) return get2.promise;
+        if (gets === 3) return get3.promise;
+        return get4.promise;
+      },
+    });
+
+    const stop = engine.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+    expect(engine.get()).toEqual({ rev: 1, seq: 10, loading: false });
+
+    // Hold A -> gap -> commit(rev 2) + releaseA launches recovery GET #2.
+    const releaseA = engine.hold();
+    current().emit("gap", { seq: 20 });
+    engine.commit({ rev: 2, seq: 10, loading: false });
+    expect(engine.get().loading).toBe(true);
+    releaseA();
+    await flush();
+    expect(gets).toBe(2);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Hold B aborts recovery GET #2 while retaining gap debt!
+    const releaseB = engine.hold();
+    expect(signals[1]?.aborted).toBe(true);
+    engine.commit({ rev: 3, seq: 10, loading: false });
+    expect(engine.get()).toEqual({ rev: 3, seq: 10, loading: true });
+    releaseB();
+    await flush();
+    // Gap debt survived abort of GET #2 -> GET #3 launched!
+    expect(gets).toBe(3);
+    expect(engine.get().loading).toBe(true);
+
+    // Even if aborted GET #2 resolves late, it does nothing.
+    get2.resolve({ rev: 99, seq: 21, loading: false });
+    await flush();
+    expect(engine.get().rev).toBe(3);
+
+    // Another gap arrives during GET #3 -> GET #3 settling must schedule GET #4.
+    current().emit("gap", { seq: 30 });
+    get3.resolve({ rev: 4, seq: 25, loading: false });
+    await flush();
+    expect(gets).toBe(4);
+    expect(engine.get()).toEqual({ rev: 4, seq: 25, loading: true });
+
+    // GET #4 settles cleanly -> loading:false.
+    get4.resolve({ rev: 5, seq: 35, loading: false });
+    await flush();
+    expect(engine.get()).toEqual({ rev: 5, seq: 35, loading: false });
+    expect(gets).toBe(4);
+
+    stop();
+  });
+
+  test("Test 3 (Post-Unmount Zombie — Symptom 4): stop() freezes state with 0 post-stop GETs and 0 notifications", async () => {
+    const { client, current } = makeFeed();
+    const dep = feedDep.work("rooms@doc:zombie");
+    let gets = 0;
+
+    const engine = createLiveRead<{ rev: number; seq: number; loading: boolean }>({
+      initial: { rev: 0, seq: -1, loading: true },
+      source: client,
+      isStale: (s, fact) =>
+        staleUnder({ seq: s.seq, deps: [dep] }, fact) &&
+        (fact.event.kind !== "work" || fact.event.revision !== s.rev),
+      project: (s, loading) => (s.loading === loading ? s : { ...s, loading }),
+      async fetch() {
+        gets += 1;
+        return { rev: 1, seq: 10, loading: false };
+      },
+    });
+
+    const stop = engine.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+
+    const releaseA = engine.hold();
+    current().emit("gap", { seq: 15 });
+    await flush();
+    const frozenBeforeStop = engine.get();
+
+    let postStopNotifications = 0;
+    const unsub = engine.subscribe(() => {
+      postStopNotifications += 1;
+    });
+
+    stop();
+
+    // Post-stop commit, release, invalidate, refresh, and feed facts/gaps must all no-op.
+    engine.commit({ rev: 2, seq: 10, loading: false });
+    releaseA();
+    engine.invalidate();
+    engine.refresh();
+    current().emit("fact", {
+      seq: 20,
+      event: { kind: "work", dep, key: "rooms@doc:zombie", revision: 9 },
+    });
+    current().emit("gap", { seq: 21 });
+    await flush();
+
+    expect(gets).toBe(1);
+    expect(postStopNotifications).toBe(0);
+    expect(engine.get()).toBe(frozenBeforeStop);
+    unsub();
   });
 });
 
@@ -317,33 +525,85 @@ describe("openWork real adapter invariants", () => {
     const work = openWork(key, workSchema, { feed: feedClient, client: pe });
     const stop = work.start();
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(1);
     expect(work.get().value).toEqual({ doc: { note: "v1" }, revision: 1, seq: 10 });
 
     const writing = work.apply([{ path: ["note"], value: "v2" }]);
-    await flushMicrotasks();
+    await flush();
 
-    // Feed delivers our own write's fact (revision 2) while apply is inflight.
     current().emit("fact", {
       seq: 11,
       event: { kind: "work", dep, key: wKey, revision: 2 },
     });
-    await flushMicrotasks();
+    await flush();
 
     applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
     const outcome = await writing;
-    await flushMicrotasks();
+    await flush();
 
     expect(outcome).toEqual({ ok: true, revision: 2 });
     expect(work.get().value?.revision).toBe(2);
-    // Same-revision suppression must prevent a redundant work.get.
+    expect(work.get().loading).toBe(false);
     expect(gets).toBe(1);
 
     stop();
   });
 
-  test("preserves gap when an older GET settles during a write (P-001)", async () => {
+  test("Test 1a (External Higher-Revision Fact During Held Write — kills Mutant W6): flips loading:true while held and recovers after release", async () => {
+    const { client: feedClient, current } = makeFeed();
+    const applyGate = deferred<Response>();
+    const recoveryGet = deferred<Response>();
+    let gets = 0;
+
+    const pe = createPeClient("", async (_url, init) => {
+      if (init?.method === "GET") {
+        gets += 1;
+        if (gets === 1) return Response.json({ doc: { note: "v1" }, revision: 1, seq: 10 });
+        return recoveryGet.promise;
+      }
+      return applyGate.promise;
+    });
+
+    const work = openWork(key, workSchema, { feed: feedClient, client: pe });
+    const stop = work.start();
+    current().emit("ping", { seq: 1 });
+    await flush();
+    expect(gets).toBe(1);
+    expect(work.get().loading).toBe(false);
+
+    // Start held write; NO gap — external higher-revision work fact (rev 3) arrives while held.
+    const writing = work.apply([{ path: ["note"], value: "v2" }]);
+    await flush();
+    current().emit("fact", {
+      seq: 12,
+      event: { kind: "work", dep, key: wKey, revision: 3 },
+    });
+    await flush();
+
+    // State must honestly project loading:true while held, with 0 recovery GETs yet.
+    expect(work.get().loading).toBe(true);
+    expect(gets).toBe(1);
+
+    // Write commits rev 2 and releases: external rev 3 fact remains stale -> launches recovery GET #2.
+    applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
+    expect(await writing).toEqual({ ok: true, revision: 2 });
+    await flush();
+    expect(gets).toBe(2);
+    expect(work.get().loading).toBe(true);
+
+    recoveryGet.resolve(Response.json({ doc: { note: "v3-external" }, revision: 3, seq: 12 }));
+    await flush();
+    expect(work.get()).toEqual({
+      value: { doc: { note: "v3-external" }, revision: 3, seq: 12 },
+      error: null,
+      loading: false,
+    });
+
+    stop();
+  });
+
+  test("preserves gap when an older GET overlaps a held write (P-001)", async () => {
     const { client: feedClient, current } = makeFeed();
     const secondGet = deferred<Response>();
     const applyGate = deferred<Response>();
@@ -362,41 +622,41 @@ describe("openWork real adapter invariants", () => {
     const work = openWork(key, workSchema, { feed: feedClient, client: pe });
     const stop = work.start();
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(1);
 
-    // Start GET #2 via an external work fact.
+    // Start GET #2 via external fact.
     current().emit("fact", {
       seq: 11,
       event: { kind: "work", dep, key: wKey, revision: 99 },
     });
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(2);
 
-    // Start a write while GET #2 is still inflight, then emit a feed gap.
+    // Start write (aborts GET #2, retains debt) + emit gap.
     const writing = work.apply([{ path: ["note"], value: "v2" }]);
-    await flushMicrotasks();
+    await flush();
     current().emit("gap", { seq: 20 });
-    await flushMicrotasks();
+    await flush();
 
-    // Older GET #2 settles while write is still held: must NOT clear gap or start GET #3 yet.
+    // Late GET #2 resolves while held -> ignored, 0 recovery GETs yet.
     secondGet.resolve(Response.json({ doc: { note: "v1-old" }, revision: 1, seq: 11 }));
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(2);
 
-    // Write finishes and commits rev 2: retained gap must now trigger recovery GET #3.
+    // Write commits rev 2 + releases -> recovery GET #3 fires and settles rev 3.
     applyGate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
-    const outcome = await writing;
-    await flushMicrotasks();
+    expect(await writing).toEqual({ ok: true, revision: 2 });
+    await flush();
 
-    expect(outcome).toEqual({ ok: true, revision: 2 });
     expect(gets).toBe(3);
     expect(work.get().value).toEqual({ doc: { note: "v3-recovered" }, revision: 3, seq: 25 });
+    expect(work.get().loading).toBe(false);
 
     stop();
   });
 
-  test("serializes queued writes against expectedRevision and preserves gap across writes 2->1->0 (P-001)", async () => {
+  test("serializes queued writes against expectedRevision and preserves gap across holds 2->1->0", async () => {
     const { client: feedClient, current } = makeFeed();
     const write1Gate = deferred<Response>();
     const write2Gate = deferred<Response>();
@@ -417,32 +677,31 @@ describe("openWork real adapter invariants", () => {
     const work = openWork(key, workSchema, { feed: feedClient, client: pe });
     const stop = work.start();
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(1);
 
-    // Queue two writes concurrently: writes = 2.
     const p1 = work.apply([{ path: ["note"], value: "v2" }]);
     const p2 = work.apply([{ path: ["note"], value: "v3" }]);
-    await flushMicrotasks();
+    await flush();
     expect(expectedRevisions).toEqual([1]);
 
-    // Gap arrives during write #1.
     current().emit("gap", { seq: 30 });
-    await flushMicrotasks();
+    await flush();
+    expect(work.get().loading).toBe(true);
 
-    // Write #1 finishes (writes 2 -> 1): write #2 starts with expectedRevision 2, gap stays held.
     write1Gate.resolve(Response.json({ ok: true, doc: { note: "v2" }, revision: 2 }));
     expect(await p1).toEqual({ ok: true, revision: 2 });
-    await flushMicrotasks();
+    await flush();
     expect(expectedRevisions).toEqual([1, 2]);
+    expect(work.get().loading).toBe(true);
     expect(gets).toBe(1);
 
-    // Write #2 finishes (writes 1 -> 0): retained gap now triggers recovery GET #2.
     write2Gate.resolve(Response.json({ ok: true, doc: { note: "v3" }, revision: 3 }));
     expect(await p2).toEqual({ ok: true, revision: 3 });
-    await flushMicrotasks();
+    await flush();
     expect(gets).toBe(2);
     expect(work.get().value).toEqual({ doc: { note: "v4-recovered" }, revision: 4, seq: 35 });
+    expect(work.get().loading).toBe(false);
 
     stop();
   });
@@ -467,22 +726,20 @@ describe("createResourceStore non-freshness on buffered invalidation (P-002)", (
       observed.push({
         seq: cut?.seq ?? null,
         fresh,
-        state: store.getEntry({ kind: "shell" }).engine.get().state,
+        state: store.getEntry({ kind: "shell" }).engine.get().reading.state,
       });
     });
 
     current().emit("ping", { seq: 1 });
-    await flushMicrotasks();
+    await flush();
     expect(reads).toBe(1);
 
-    // Matching fact arrives while shell GET #1 is inflight.
     current().emit("fact", {
       seq: 11,
       event: { kind: "work", dep: shellDep, key: "shell@host", revision: 2 },
     });
-    await flushMicrotasks();
+    await flush();
 
-    // Resolve GET #1 at seq 10 (< 11): must emit loading / fresh:false with previous cut, NEVER ready / fresh:true.
     first.resolve(
       Response.json({
         value: shellTransfer(10),
@@ -492,12 +749,11 @@ describe("createResourceStore non-freshness on buffered invalidation (P-002)", (
         evaluation: "e1",
       }),
     );
-    await flushMicrotasks();
+    await flush();
 
     expect(reads).toBe(2);
     expect(observed).toEqual([{ seq: 10, fresh: false, state: "loading" }]);
 
-    // Resolve replacement GET #2 at seq 11: now emits ready / fresh:true.
     second.resolve(
       Response.json({
         value: shellTransfer(11),
@@ -507,7 +763,7 @@ describe("createResourceStore non-freshness on buffered invalidation (P-002)", (
         evaluation: "e2",
       }),
     );
-    await flushMicrotasks();
+    await flush();
 
     expect(observed).toEqual([
       { seq: 10, fresh: false, state: "loading" },

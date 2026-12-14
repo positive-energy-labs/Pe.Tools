@@ -9,6 +9,7 @@ import {
   shellTransferSchema,
   statelessReadAnswer,
   type DocumentKey,
+  type FeedDep,
   type Reading,
   type ReadingRequest,
   type ShellCut,
@@ -24,7 +25,7 @@ import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
 import { peClient } from "./pe-client";
 import { feed, type FeedClient } from "#/work/feed";
-import { createLiveRead, type LiveReadEngine } from "#/work/live-read";
+import { createLiveRead, staleBySeq } from "#/work/live-read";
 
 const absent: Reading<never> = { state: "absent" };
 
@@ -54,13 +55,12 @@ function decodeResource(request: ReadingRequest, value: unknown): Reading<unknow
   return { state: "ready", observation: value };
 }
 
-interface ResourceEntry {
-  readonly key: string;
-  readonly engine: LiveReadEngine<Reading<unknown>>;
-  refs: number;
-  stop?: () => void;
-  evictTimer?: ReturnType<typeof setTimeout>;
-}
+type ResourceSnapshot = {
+  readonly reading: Reading<unknown>;
+  readonly seq: number | undefined;
+  readonly deps: readonly FeedDep[];
+  readonly failedAtSeq: number | null;
+};
 
 const EVICT_GRACE_MS = 500;
 const SHELL_REQUEST: ReadingRequest = { kind: "shell" };
@@ -69,7 +69,6 @@ const failedReading = (current: Reading<unknown>, message: string): Reading<unkn
   const prev = previousOf(current);
   return { state: "failed", message, ...(prev === undefined ? {} : { previous: prev }) };
 };
-
 const loadingReading = (key: string, previous?: unknown): Reading<unknown> => ({
   state: "loading",
   requestId: key,
@@ -77,25 +76,35 @@ const loadingReading = (key: string, previous?: unknown): Reading<unknown> => ({
   ...(previous === undefined ? {} : { previous }),
 });
 
+const failSnapshot = (
+  current: ResourceSnapshot,
+  startedSeq: number,
+  message: string,
+): ResourceSnapshot => ({
+  ...current,
+  reading: failedReading(current.reading, message),
+  failedAtSeq: current.seq === undefined ? startedSeq : null,
+});
+
 export function createResourceStore(
-  ports: {
-    readonly source?: FeedClient;
-    readonly client?: Pick<typeof peClient, "response">;
-  } = {},
+  ports: { readonly source?: FeedClient; readonly client?: Pick<typeof peClient, "response"> } = {},
 ) {
   const source = ports.source ?? feed;
   const client = ports.client ?? peClient;
-  const entries = new Map<string, ResourceEntry>();
-
-  function getEntry(request: ReadingRequest): ResourceEntry {
-    const key = readingKey(request);
-    const existing = entries.get(key);
-    if (existing) return existing;
-    const engine = createLiveRead<Reading<unknown>>({
-      initial: loadingReading(key),
+  const makeEntry = (key: string, request: ReadingRequest) => ({
+    key,
+    refs: 0,
+    stop: undefined as (() => void) | undefined,
+    evictTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+    engine: createLiveRead<ResourceSnapshot>({
+      initial: { reading: loadingReading(key), seq: undefined, deps: [], failedAtSeq: null },
       source,
-      onReloading: (next) => loadingReading(key, previousOf(next)),
-      async load(signal, current) {
+      isStale: staleBySeq,
+      project: (s, loading) =>
+        loading && s.reading.state !== "loading"
+          ? { ...s, reading: loadingReading(key, previousOf(s.reading)) }
+          : s,
+      async fetch(signal, startedSeq, current) {
         try {
           const response = await client.response(
             "reads.value",
@@ -113,26 +122,33 @@ export function createResourceStore(
                 : typeof raw?.error === "string"
                   ? raw.error
                   : `Resource read refused (${response.status})`;
-            return { state: failedReading(current, detail), failed: true };
+            return failSnapshot(current, startedSeq, detail);
           }
           const parsed = statelessReadAnswer.parse(await response.json());
           return {
-            state: decodeResource(request, parsed.value),
+            reading: decodeResource(request, parsed.value),
             seq: parsed.seq,
             deps: parsed.deps,
+            failedAtSeq: null,
           };
         } catch (error: unknown) {
-          return {
-            state: failedReading(current, error instanceof Error ? error.message : String(error)),
-            failed: true,
-          };
+          if (signal.aborted) throw error;
+          return failSnapshot(
+            current,
+            startedSeq,
+            error instanceof Error ? error.message : String(error),
+          );
         }
       },
-    });
-    const entry: ResourceEntry = { key, engine, refs: 0 };
-    entries.set(key, entry);
+    }),
+  });
+  const entries = new Map<string, ReturnType<typeof makeEntry>>();
+  const getEntry = (request: ReadingRequest) => {
+    const key = readingKey(request);
+    let entry = entries.get(key);
+    if (!entry) entries.set(key, (entry = makeEntry(key, request)));
     return entry;
-  }
+  };
 
   function acquire(request: ReadingRequest, listener: () => void): () => void {
     const entry = getEntry(request);
@@ -160,17 +176,17 @@ export function createResourceStore(
     getEntry,
     acquire,
     refresh(request: ReadingRequest) {
-      entries.get(readingKey(request))?.engine.reload();
+      entries.get(readingKey(request))?.engine.refresh();
       if (request.kind === "machine" || request.kind === "inventory")
-        entries.get(readingKey(SHELL_REQUEST))?.engine.reload();
+        entries.get(readingKey(SHELL_REQUEST))?.engine.refresh();
     },
     readShellCut(): ShellCut | null {
       const entry = entries.get(readingKey(SHELL_REQUEST));
-      return entry ? (previousOf(entry.engine.get() as Reading<ShellCut>) ?? null) : null;
+      return entry ? (previousOf(entry.engine.get().reading as Reading<ShellCut>) ?? null) : null;
     },
     subscribeShellCut(listener: (cut: ShellCut | null, fresh: boolean) => void) {
       return acquire(SHELL_REQUEST, () => {
-        const reading = getEntry(SHELL_REQUEST).engine.get() as Reading<ShellCut>;
+        const reading = getEntry(SHELL_REQUEST).engine.get().reading as Reading<ShellCut>;
         listener(previousOf(reading) ?? null, reading.state === "ready");
       });
     },
@@ -187,30 +203,17 @@ export function useResourceReading<T = unknown>(request: ReadingRequest | null):
   const reqRef = useRef(request);
   reqRef.current = request;
   const subscribe = useCallback(
-    (listener: () => void) =>
-      key && reqRef.current ? resources.acquire(reqRef.current, listener) : () => {},
+    (l: () => void) => (key && reqRef.current ? resources.acquire(reqRef.current, l) : () => {}),
     [key],
   );
   const getSnapshot = useCallback(
-    (): Reading<T> =>
-      key && reqRef.current
-        ? (resources.getEntry(reqRef.current).engine.get() as Reading<T>)
-        : absent,
+    () =>
+      (key && reqRef.current
+        ? resources.getEntry(reqRef.current).engine.get().reading
+        : absent) as Reading<T>,
     [key],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-function useResourceReadingSlice<T, S>(
-  request: ReadingRequest | null,
-  select: (reading: Reading<T>) => S,
-): S {
-  const reading = useResourceReading<T>(request);
-  const held = useRef<S | undefined>(undefined);
-  const next = select(reading);
-  if (held.current !== undefined && deepEqual(held.current, next)) return held.current;
-  held.current = next;
-  return next;
 }
 
 export function useEnvironmentAccess() {
@@ -218,12 +221,10 @@ export function useEnvironmentAccess() {
   return { key: name, remote: name === null };
 }
 
-export function useEnvironmentReading<T>(
+export const useEnvironmentReading = <T>(
   request: ReadingRequest | null,
   slot: string = request?.kind ?? "",
-) {
-  return useEnvironmentReadingSlice<T, Reading<T>>(request, (reading) => reading, slot);
-}
+) => useEnvironmentReadingSlice<T, Reading<T>>(request, (reading) => reading, slot);
 
 export function useEnvironmentReadingSlice<T, S>(
   request: ReadingRequest | null,
@@ -231,20 +232,28 @@ export function useEnvironmentReadingSlice<T, S>(
   slot: string = request?.kind ?? "",
 ) {
   const access = useEnvironmentAccess();
-  const live = useResourceReadingSlice<T, S>(access.remote ? request : null, select);
+  const liveRaw = useResourceReading<T>(access.remote ? request : null);
+  const held = useRef<S | undefined>(undefined);
+  const nextLive = select(liveRaw);
+  const live =
+    held.current !== undefined && deepEqual(held.current, nextLive)
+      ? held.current
+      : (held.current = nextLive);
   const name = access.key;
   const identity = useMemo(() => ({ name, slot }), [name, slot]);
   const [saved, setSaved] = useState<{ key: typeof identity; reading: Reading<T> } | null>(null);
   useEffect(() => {
     if (name === null) return;
     let active = true;
-    void (async () => {
-      const { environmentExample } = await import("./environment-examples.fixture");
-      const reading = environmentExample(name, slot);
-      if (active) setSaved({ key: identity, reading: reading as Reading<T> });
-    })().catch((error: unknown) => {
-      if (active) setSaved({ key: identity, reading: { state: "failed", message: String(error) } });
-    });
+    void import("./environment-examples.fixture")
+      .then(({ environmentExample }) => {
+        if (active)
+          setSaved({ key: identity, reading: environmentExample(name, slot) as Reading<T> });
+      })
+      .catch((error: unknown) => {
+        if (active)
+          setSaved({ key: identity, reading: { state: "failed", message: String(error) } });
+      });
     return () => {
       active = false;
     };
@@ -253,9 +262,7 @@ export function useEnvironmentReadingSlice<T, S>(
     ...access,
     reading: access.remote
       ? live
-      : saved?.key === identity
-        ? select(saved.reading)
-        : select({ state: "absent" }),
+      : select(saved?.key === identity ? saved.reading : { state: "absent" }),
   };
 }
 

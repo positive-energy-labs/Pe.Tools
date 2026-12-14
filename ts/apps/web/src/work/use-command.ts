@@ -45,7 +45,7 @@ async function sendCommand(
   if (command.key !== admission.key) throw Error("Handle and admission command differ");
   if (command.via === "command") return submitAction(admission);
   const route = command.via.route;
-  const signal = AbortSignal.timeout(30_000);
+  const init: RequestInit = { signal: AbortSignal.timeout(30_000) };
   let nativeKey: string | undefined;
   let started = performance.now();
   let response: Response;
@@ -53,13 +53,13 @@ async function sendCommand(
     response = await client.response(
       "actions.read",
       { query: { id: String(admission.input.id) } },
-      { signal },
+      init,
     );
   } else if (route === "action.cancel") {
     response = await client.response(
       "action.cancel",
       { body: httpRoutes["action.cancel"].body.parse(admission.input) },
-      { signal },
+      init,
     );
   } else if (route === "operation.call") {
     const op = z.object({ key: z.string(), effect: z.string() }).parse(admission.input.op);
@@ -75,7 +75,7 @@ async function sendCommand(
     response = await client.response(
       "operation.call",
       { body: { key: op.key, request: admission.input.request } },
-      { headers, signal },
+      { ...init, headers },
     );
   } else if (route === familyReadingRoute || route === scheduleReadingRoute) {
     const { work, ...input } = admission.input;
@@ -83,18 +83,13 @@ async function sendCommand(
       route === familyReadingRoute && command.key !== savedFamilyRead
         ? workHandleSchema.parse(work).key
         : undefined;
-    response = await client.response(
-      route,
-      {
-        body: {
-          key: command.key,
-          input,
-          target: admission.target.kind === "document" ? admission.target.key : undefined,
-          ...(scope ? { scope } : {}),
-        },
-      },
-      { signal },
-    );
+    const body = {
+      key: command.key,
+      input,
+      target: admission.target.kind === "document" ? admission.target.key : undefined,
+      ...(scope ? { scope } : {}),
+    };
+    response = await client.response(route, { body }, init);
   } else throw Error(`Unsupported command transport: ${route}`);
   const result = await response.json();
   if (!response.ok)

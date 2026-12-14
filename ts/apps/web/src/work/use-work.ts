@@ -21,7 +21,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
-import { createLiveRead } from "./live-read";
+import { createLiveRead, mountable } from "./live-read";
 
 /** Where a tool's Work lives: an open document, or one home file. Null opens no Work. */
 export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
@@ -101,37 +101,31 @@ export function openWork<TSchema extends z.ZodType>(
   const deps = [feedDep.work(workKey(key))];
   const input = { params: { route: key.route }, query: workQuery(key) };
 
-  let writes = 0;
   let written: Promise<unknown> = Promise.resolve();
 
   const engine = createLiveRead<WorkState<Doc>>({
     initial: { value: undefined, error: null, loading: true },
     source,
-    isHeld: () => writes > 0,
-    isStale: (fact: FeedFact, state) =>
+    isStale: (state, fact: FeedFact) =>
       staleUnder({ seq: state.value?.seq ?? -1, deps }, fact) &&
       (fact.event.kind !== "work" || fact.event.revision !== state.value?.revision),
-    onStart: (state) => (state.loading ? undefined : { ...state, loading: true }),
-    onReloading: (state) => ({ ...state, loading: true }),
-    async load(signal, state) {
+    project: (state, loading) => (state.loading === loading ? state : { ...state, loading }),
+    async fetch(signal, _startedSeq, current) {
       try {
         const response = await client.response("work.get", input, { signal });
         if (!response.ok) throw Error(`Work read refused (${response.status})`);
         const view = viewSchema.parse(await response.json());
-        const value: Held<Doc> = {
-          doc: schema.parse(view.doc),
-          revision: view.revision,
-          seq: view.seq,
-        };
-        return { state: { value, error: null, loading: false }, seq: view.seq, deps };
-      } catch (error: unknown) {
         return {
-          state: {
-            value: state.value,
-            error: error instanceof Error ? error.message : String(error),
-            loading: false,
-          },
-          failed: true,
+          value: { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq },
+          error: null,
+          loading: false,
+        };
+      } catch (error: unknown) {
+        if (signal.aborted) throw error;
+        return {
+          value: current.value,
+          error: error instanceof Error ? error.message : String(error),
+          loading: false,
         };
       }
     },
@@ -140,37 +134,34 @@ export function openWork<TSchema extends z.ZodType>(
   const write = <R>(
     send: (
       held: Held<Doc> | undefined,
-    ) => Promise<{ readonly result: R; readonly value?: Held<Doc> }>,
+    ) => Promise<{ readonly result: R; readonly value?: Held<Doc>; readonly reload?: boolean }>,
   ): Promise<R> => {
-    writes += 1;
+    const release = engine.hold();
     const sent = written.then(() => send(engine.get().value));
     written = sent
       .then(
-        (answer) => answer.value,
+        (answer) => {
+          if (answer.value !== undefined)
+            engine.commit({ value: answer.value, error: null, loading: false });
+          else if (answer.reload) engine.invalidate();
+        },
         () => undefined,
       )
-      .then((value) => {
-        writes -= 1;
-        if (value !== undefined) engine.commit({ value, error: null, loading: false });
-        else engine.flush();
-      });
+      .finally(release);
     return written.then(() => sent).then((answer) => answer.result);
   };
 
-  const adopt = (
-    held: Held<Doc>,
-    result: RouteStateWriteResult,
-  ): { readonly result: WorkOutcome; readonly value?: Held<Doc> } => {
+  const adopt = (held: Held<Doc>, result: RouteStateWriteResult) => {
     if (!result.ok) {
       const stale = "code" in result && result.code === "stale_revision";
-      if (stale) engine.reload();
-      return { result: { ok: false, stale, error: refusalText(result) } };
+      return { result: { ok: false as const, stale, error: refusalText(result) }, reload: stale };
     }
     const doc = schema.safeParse(result.doc);
-    if (!doc.success) engine.reload();
     return {
-      result: { ok: true, revision: result.revision },
-      ...(doc.success && { value: { ...held, doc: doc.data, revision: result.revision } }),
+      result: { ok: true as const, revision: result.revision },
+      ...(doc.success
+        ? { value: { ...held, doc: doc.data, revision: result.revision } }
+        : { reload: true }),
     };
   };
 
@@ -256,12 +247,16 @@ export function openWork<TSchema extends z.ZodType>(
           restoreHeaders,
         );
         const result = await writeResult(response);
-        if (!result.ok) {
-          const stale = "code" in result && result.code === "stale_revision";
-          return { result: { ok: false, stale, error: refusalText(result) } };
-        }
         // Keep `held` showing the checkpoint snapshot while still viewing `?at=`.
-        return { result: { ok: true, revision: result.revision } };
+        return {
+          result: result.ok
+            ? { ok: true, revision: result.revision }
+            : {
+                ok: false,
+                stale: "code" in result && result.code === "stale_revision",
+                error: refusalText(result),
+              },
+        };
       }),
     undo: () => step("undo"),
     redo: () => step("redo"),
@@ -274,11 +269,12 @@ const closedOutcome = async (): Promise<WorkOutcome> => ({
   error: "No Work is open: pick a document or a file",
 });
 const closedSnapshot: WorkState<never> = { value: undefined, error: null, loading: false };
+const loadingSnapshot: WorkState<never> = { value: undefined, error: null, loading: true };
 const closedWork = {
   key: null,
   get: () => closedSnapshot,
   subscribe: () => () => {},
-  start: () => undefined,
+  mount: () => undefined,
   apply: closedOutcome,
   restore: closedOutcome,
   undo: closedOutcome,
@@ -301,11 +297,26 @@ export function useWork<TSchema extends z.ZodType>(
         ? bindWork(tool.route, binding.target)
         : bindFile(binding.file);
   const address = key && workKey(key);
-  const work = useMemo(
-    () => (key ? openWork(key, tool.schema, ports) : closedWork),
-    [address, tool.schema, ports.feed, ports.client],
-  );
-  useEffect(() => work.start(), [work]);
+  const work = useMemo(() => {
+    if (!key) return closedWork;
+    const capturedKey = key;
+    const mounted = mountable<WorkState<z.infer<TSchema>>, ReturnType<typeof openWork<TSchema>>>(
+      loadingSnapshot,
+      () => openWork(capturedKey, tool.schema, ports),
+    );
+    const live = () => mounted.current() ?? closedWork;
+    return {
+      key: capturedKey,
+      ...mounted,
+      apply: ((p, e) => live().apply(p, e)) satisfies WorkDoor["apply"],
+      restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
+      undo: () => live().undo(),
+      redo: () => live().redo(),
+    };
+    // `address` canonically encodes `key`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, tool.schema, ports.feed, ports.client]);
+  useEffect(() => work.mount(), [work]);
   const { value, error, loading } = useSyncExternalStore(work.subscribe, work.get, work.get);
   return {
     key: work.key,
