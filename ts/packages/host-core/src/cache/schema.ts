@@ -18,7 +18,8 @@ export const cacheReading = sqliteTable(
     id: text("id").notNull().unique(),
     observationId: text("observation_id"),
     kind: text("kind").notNull(),
-    scopeKey: text("scope_key").notNull(),
+    // Invalidating a scope detaches its captured evidence, still addressable by ID for readback.
+    scopeKey: text("scope_key"),
     documentKey: text("document_key"),
     filterKey: text("filter_key"),
     blobSha: text("blob_sha"),

@@ -253,14 +253,30 @@ export const makeHeavyReadCache: Effect.Effect<
           kind === undefined
             ? and(eq(cacheReading.scopeKey, scope), like(cacheReading.kind, `${HRC_KIND_PREFIX}%`))
             : and(eq(cacheReading.scopeKey, scope), eq(cacheReading.kind, toStoredKind(kind)));
-        return tx.delete(cacheReading).where(predicate).returning({ id: cacheReading.id }).all();
+        const detached = tx
+          .update(cacheReading)
+          .set({ scopeKey: null })
+          .where(and(predicate, isNotNull(cacheReading.observationId)))
+          .returning({ id: cacheReading.id })
+          .all();
+        const deleted = tx
+          .delete(cacheReading)
+          .where(predicate)
+          .returning({ id: cacheReading.id })
+          .all();
+        return detached.length + deleted.length;
       })
-      .pipe(Effect.catch(() => Effect.succeed([] as const)));
-    return deleted.length;
+      .pipe(Effect.catch(() => Effect.succeed(0)));
+    return deleted;
   });
 
   return HeavyReadCache.of({
-    get: (key, codec) => find(key.kind, eq(cacheReading.id, rowIdFor(key)), codec),
+    get: (key, codec) =>
+      find(
+        key.kind,
+        and(eq(cacheReading.id, rowIdFor(key)), eq(cacheReading.scopeKey, key.scope))!,
+        codec,
+      ),
     put,
     byId: (kind, id, codec) => find(kind, eq(cacheReading.observationId, id), codec),
     latest: (kind, scope, codec) => find(kind, eq(cacheReading.scopeKey, scope), codec),
