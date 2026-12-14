@@ -232,7 +232,13 @@ function apertureInstance(
     return {
       driver: "claudeAgent",
       ...common,
-      environment: [{ name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false }],
+      environment: [
+        { name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false },
+        // Claude Code refuses a signed-out turn locally without a nonempty token.
+        // This public marker grants no access. laneModels admits only gateway-paid models.
+        { name: "ANTHROPIC_AUTH_TOKEN", value: "aperture", sensitive: false },
+        { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+      ],
       config: {
         ...previous.config,
         customModels: [...models],
