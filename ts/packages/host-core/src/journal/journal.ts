@@ -68,7 +68,6 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
-  type CommandRetirementPlan,
   type CommandRunResult,
   type ConfirmedToken,
   type Dispatched,
@@ -120,7 +119,7 @@ interface Step extends NativeStepEvidence {
   evidence?: { readonly result: unknown };
 }
 interface PersistedBoundRetirement {
-  readonly mode: "tokens" | "legacy-plan";
+  readonly mode: "tokens";
   readonly admittedHomeWriteSeq: number;
   readonly cells: ReadonlyArray<RetirementCellSpec>;
   confirmed: Array<{ readonly cellIndex: number; readonly evidence: WriteEvidence }>;
@@ -325,7 +324,12 @@ const blockPending = (draft: Draft, error: string) => {
 
 /* ── Sync row access (inside one AuthorityDb transaction) ─────────────────────────────────── */
 
-const parseDraft = (json: string): Draft => JSON.parse(json) as Draft;
+const parseDraft = (json: string): Draft => {
+  const draft = JSON.parse(json) as Draft;
+  // Historical receipts can still carry retirement metadata from before token authority.
+  if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
+  return draft;
+};
 
 const load = (db: CoreDb, id: string) => {
   const row = db
@@ -567,15 +571,18 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
 }
 
 /**
- * Retires each confirmed plan's cells (only those untouched since `consumedAt`) in the settling
+ * Retires verified cells (only those untouched since `consumedAt`) in the settling
  * transaction, stamps the consumed edits with the receipt, and publishes each Work that moved.
  */
 function retireCells(
   db: CoreDb,
   draft: Pick<Draft, "id" | "caller">,
-  plans: ReadonlyArray<
-    CommandRetirementPlan & { readonly valueHashes?: ReadonlyArray<Sha256 | undefined> }
-  >,
+  plans: ReadonlyArray<{
+    readonly key: WorkKey;
+    readonly consumedAt: number;
+    readonly paths: ReadonlyArray<WorkPath>;
+    readonly valueHashes: ReadonlyArray<Sha256>;
+  }>,
   routes: WorkRoutes["Service"],
   at: number,
   onFact?: FactCollector,
@@ -587,7 +594,7 @@ function retireCells(
       {
         consumedAt: plan.consumedAt,
         paths: plan.paths,
-        ...(plan.valueHashes ? { valueHashes: plan.valueHashes } : {}),
+        valueHashes: plan.valueHashes,
         receiptId: draft.id,
       },
       draft.caller,
@@ -607,31 +614,6 @@ function retireCells(
       );
     }
     return { work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) };
-  });
-}
-
-/**
- * The plans a confirmed success may retire. A run's `confirmedRetirement` only narrows the bound
- * plans: same Work, same `consumedAt`, paths within the bound ones. Anything else retires nothing;
- * with no bound plan a run can retire nothing at all.
- */
-function narrowed(
-  bound: ReadonlyArray<CommandRetirementPlan>,
-  confirmed: ReadonlyArray<CommandRetirementPlan> | undefined,
-): ReadonlyArray<CommandRetirementPlan> {
-  if (confirmed === undefined) return bound;
-  return confirmed.flatMap((plan) => {
-    const outer = bound.find(
-      (held) => sameJson(held.key, plan.key) && held.consumedAt === plan.consumedAt,
-    );
-    if (!outer) return [];
-    const within = (path: WorkPath) =>
-      outer.paths.some(
-        (prefix) =>
-          prefix.length <= path.length && prefix.every((segment, i) => segment === path[i]),
-      );
-    const paths = plan.paths.filter(within);
-    return paths.length ? [{ ...plan, paths }] : [];
   });
 }
 
@@ -683,8 +665,6 @@ const hasExactSucceededOpAttempt = (db: CoreDb, commandId: string, stepId: strin
   typeof stepId === "string" &&
   stepId.trim().length > 0 &&
   hasAttemptWhere(db, eq(opAttempt.commandId, commandId), eq(opAttempt.id, stepId));
-const hasAnyLegacySucceededOpAttempt = (db: CoreDb, commandId: string) =>
-  hasAttemptWhere(db, eq(opAttempt.commandId, commandId));
 const homeWriteMatchesFileWork = (
   hw: { tier: string; homeId: string; relPath: string },
   work: WorkKey,
@@ -1429,25 +1409,22 @@ export const makeJournal = () =>
 
     /**
      * What settling an `execute` row needs: its run's (or recovery's) answer, whether the run
-     * returned at all (`ran`), its `recover`, and its bound plan.
+     * returned at all (`ran`), and its `recover`.
      */
     interface Parked {
       readonly exit: Exit.Exit<CommandRunResult, Refused>;
       readonly ran: boolean;
       readonly recover: Effect.Effect<CommandRunResult, Refused> | null;
-      readonly plan: ReadonlyArray<CommandRetirementPlan>;
     }
     /**
      * Concludes an `execute` row from its steps (the truth) and its run's answer, in one
      * transaction with the retirement, and parks an `unknown` outcome for `reconcile`. A run
-     * that failed after a step landed is `incomplete`, never `failed`. Only a confirmed success
-     * retires: the bound plan, narrowed by the run's `confirmedRetirement` (`narrowed`);
-     * `retireWork` keeps every cell edited after `consumedAt`. Like the declared retirement
-     * above, it passes no run gate: it records a Revit write that already landed.
+     * that failed after a step landed is `incomplete`. Retirement requires a bound token and
+     * verified write evidence for each cell. `retireWork` keeps cells edited after `consumedAt`.
      */
     const finish = (id: string, park: Parked) =>
       Effect.gen(function* () {
-        const { exit, plan, ran } = park;
+        const { exit, ran } = park;
         const at = yield* Clock.currentTimeMillis;
         yield* db
           .tx("journal.execute-settle", (tx) => {
@@ -1489,14 +1466,7 @@ export const makeJournal = () =>
                       ? []
                       : "none";
               } else {
-                const confirmed = hasAnyLegacySucceededOpAttempt(tx, id)
-                  ? narrowed(plan, answer?.confirmedRetirement)
-                  : [];
-                draft.retirements = confirmed.length
-                  ? retireCells(tx, draft, confirmed, workRoutes, at, onFact)
-                  : plan.length
-                    ? []
-                    : "none";
+                draft.retirements = "none";
               }
             } else if (
               br?.mode === "tokens" &&
@@ -1576,7 +1546,6 @@ export const makeJournal = () =>
       id: string,
       run: Effect.Effect<CommandRunResult, Refused>,
       recover: Effect.Effect<CommandRunResult, Refused> | null,
-      plan: ReadonlyArray<CommandRetirementPlan>,
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -1588,7 +1557,7 @@ export const makeJournal = () =>
             const recovered = yield* Effect.exit(restore(recover));
             if (Exit.isSuccess(recovered)) exit = recovered;
           }
-          yield* finish(id, { exit, ran, recover, plan });
+          yield* finish(id, { exit, ran, recover });
         }),
       ).pipe(
         // A run that parked its row has handed it on (`finish`); a recovery may own it by now.
@@ -1656,7 +1625,6 @@ export const makeJournal = () =>
         const at = yield* Clock.currentTimeMillis;
         const agent = agentOf(caller);
         const runRef = agent?.run ? runKey(agent.run) : null;
-        const plan = bound.retire ?? [];
         const authority = readBoundAuthority(bound);
         const previewRef = bound.previewRef ?? options?.previewRef;
         const claims: Claim[] = [...bound.claims];
@@ -1683,7 +1651,7 @@ export const makeJournal = () =>
           // The prepared value lives in this process only: it is the run's, never a receipt field.
           prepared: { state: "unprepared" },
           recovery: [],
-          retirements: plan.length || (authority?.cells.length ?? 0) > 0 ? "undecided" : "none",
+          retirements: (authority?.cells.length ?? 0) > 0 ? "undecided" : "none",
           ...(previewRef !== undefined ? { previewRef } : {}),
           state: "running",
           steps: [],
@@ -1698,22 +1666,14 @@ export const makeJournal = () =>
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
                 const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
-                const watermark = maxHomeWriteSeq(tx);
                 if (authority) {
                   draft.boundRetirement = {
                     mode: "tokens",
-                    admittedHomeWriteSeq: watermark,
+                    admittedHomeWriteSeq: maxHomeWriteSeq(tx),
                     cells: authority.cells.map(({ bindId: _, index: __, ...cell }) => cell),
                     confirmed: [],
                   };
                   liveBindIds.set(id, authority.bindId);
-                } else if (plan.length > 0) {
-                  draft.boundRetirement = {
-                    mode: "legacy-plan",
-                    admittedHomeWriteSeq: watermark,
-                    cells: [],
-                    confirmed: [],
-                  };
                 }
                 record(tx, draft, intentSha, runRef, at, onFact);
                 remark(tx, draft, false);
@@ -1738,7 +1698,6 @@ export const makeJournal = () =>
                 id,
                 Effect.suspend(() => run(bound.prepared, stepRunner(id))),
                 recover ? Effect.suspend(() => recover(bound.prepared, stepRecovery(id))) : null,
-                plan,
               ),
             );
             return result;

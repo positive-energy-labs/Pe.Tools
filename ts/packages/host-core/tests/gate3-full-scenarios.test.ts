@@ -69,14 +69,16 @@ import {
   TransportLost,
   WorkRead,
   WorkWrite,
+  defineWorkWrite,
   hostCoreLayer,
   identify,
   makeInProcDoor,
   sha256Hex,
+  valueHashOf,
   writer,
   writerFromContext,
   type Command,
-  type CommandRetirementPlan,
+  type ConfirmationToken,
   type ContentAddress,
   type CorePorts,
   type CoreServices,
@@ -91,6 +93,7 @@ import {
   type WireRequest,
   type Writer,
 } from "../src/index.ts";
+import { valueAt } from "../src/journal/json.ts";
 import { defineRead } from "../src/reads/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
@@ -1143,69 +1146,65 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           writerA,
         );
 
-        const makeWriteCommand = (
-          key: string,
-          options: { readonly retire?: boolean; readonly useRecover?: boolean } = {},
-        ): Command<
-          { readonly rid: string },
-          { readonly rid: string; readonly plan: CommandRetirementPlan | null }
-        > => ({
-          key,
-          bind: (input) =>
-            Effect.gen(function* () {
-              const plan: CommandRetirementPlan | null = options.retire
-                ? {
-                    key: FAMILIES_WORK,
-                    consumedAt: (yield* (yield* WorkRead).get(FAMILIES_WORK)).revision,
-                    paths: [
-                      ["cells", "a"],
-                      ["cells", "b"],
-                    ],
+        const makeWriteCommand = (key: string, options: { readonly retire?: boolean } = {}) =>
+          defineWorkWrite<
+            { readonly rid: string },
+            { readonly rid: string; readonly tokens: ReadonlyArray<ConfirmationToken> }
+          >(
+            { key },
+            {
+              bind: (input, { mintConfirmation }) =>
+                Effect.gen(function* () {
+                  const tokens = [];
+                  if (options.retire) {
+                    const { doc, revision } = yield* (yield* WorkRead).get(FAMILIES_WORK);
+                    for (const name of ["a", "b"]) {
+                      const path = ["cells", name];
+                      tokens.push(
+                        mintConfirmation({
+                          work: FAMILIES_WORK,
+                          consumedAt: revision,
+                          path,
+                          valueHash: valueHashOf(valueAt(doc, path)),
+                          stepId: input.rid,
+                        }),
+                      );
+                    }
                   }
-                : null;
-              return {
-                prepared: { rid: input.rid, plan },
-                claims: [],
-                consumes: [],
-                footprint: [],
-                target: { kind: "document", key: DOC, fence: FENCE },
-                ...(plan && { retire: [plan] }),
-              };
-            }),
-          run: (prepared, step) =>
-            Effect.gen(function* () {
-              const sent = yield* step.native({
-                key: `${key}.op`,
-                sessionId: SESSION,
-                body: { rid: prepared.rid },
-                target: { key: DOC, fence: FENCE },
-                requestId: prepared.rid,
-              });
-              if (sent.outcome.kind === "unknown") return {};
-              if (sent.outcome.kind !== "succeeded") {
-                return yield* new Refused({
-                  problem: `step.${sent.outcome.kind}`,
-                  status: 500,
-                  message: "step failed",
-                });
-              }
-              return { result: sent.outcome.result };
-            }),
-          ...(options.useRecover && {
-            recover: (prepared, recovery) =>
-              Effect.gen(function* () {
-                const read = yield* recovery.opState(SESSION, prepared.rid);
-                if (read.outcome.kind !== "succeeded") {
-                  return yield* new Refused({
-                    problem: "recovery.unsettled",
-                    status: 503,
-                    message: "not settled yet",
+                  return {
+                    prepared: { rid: input.rid, tokens },
+                    claims: [],
+                    consumes: [],
+                    footprint: [],
+                    target: { kind: "document", key: DOC, fence: FENCE },
+                  };
+                }),
+              run: (prepared, step) =>
+                Effect.gen(function* () {
+                  const sent = yield* step.native({
+                    key: `${key}.op`,
+                    sessionId: SESSION,
+                    body: { rid: prepared.rid },
+                    target: { key: DOC, fence: FENCE },
+                    requestId: prepared.rid,
                   });
-                }
-                return { result: read.outcome.result };
-              }),
-          }),
-        });
+                  const confirmedTokens = prepared.tokens.map((token) => ({
+                    token,
+                    evidence: { kind: "op-attempt" as const, stepId: sent.stepId },
+                  }));
+                  // An uncertain attempt can be confirmed only if reconcile records its success.
+                  if (sent.outcome.kind === "unknown") return { confirmedTokens };
+                  if (sent.outcome.kind !== "succeeded") {
+                    return yield* new Refused({
+                      problem: `step.${sent.outcome.kind}`,
+                      status: 500,
+                      message: "step failed",
+                    });
+                  }
+                  return { result: sent.outcome.result, confirmedTokens };
+                }),
+            },
+          );
 
         const cmdCaseA = makeWriteCommand("write.a");
         const cmdCaseB1 = makeWriteCommand("write.b1", { retire: true });
@@ -1282,7 +1281,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* workDocOf(a, FAMILIES_WORK)).toEqual({ cells: {} });
 
         // Case B2: changed bridge incarnation + `op.unknown-request` -> NEVER re-posts (`caseB2Posts === 1`),
-        // stays honest `unknown`, then settles via `recover` + `reconcile()` once GET reports terminal `succeeded`!
+        // stays honest `unknown`, then settles via `reconcile()` once GET reports terminal `succeeded`!
         const parkedB2 = yield* executeCommand(a, cmdCaseB2, { rid: "rec-case-b2" }, writerA, {
           id: "cmd-rec-b2",
         });
@@ -1806,77 +1805,93 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           problem: "run.stopped",
         });
 
-        // Two-step Command with retirement plan + pause gate between step 1 and step 2.
+        // Two-step command that confirms its tokens after both steps succeed, with a pause between steps.
         const makeTwoStepCommand = (
           pause: {
             readonly reached: Deferred.Deferred<void>;
             readonly resume: Deferred.Deferred<void>;
           },
           step2Problems: string[],
-        ): Command<
-          { readonly rids: readonly [string, string] },
-          { readonly rids: readonly [string, string]; readonly plan: CommandRetirementPlan }
-        > => ({
-          key: "families.apply-two-step",
-          bind: (input) =>
-            Effect.gen(function* () {
-              const rev = (yield* (yield* WorkRead).get(FAMILIES_WORK)).revision;
-              const plan: CommandRetirementPlan = {
-                key: FAMILIES_WORK,
-                consumedAt: rev,
-                paths: [
-                  ["cells", "s1"],
-                  ["cells", "s2"],
-                ],
-              };
-              return {
-                prepared: { rids: input.rids, plan },
-                claims: [],
-                consumes: [],
-                footprint: [],
-                target: { kind: "document", key: DOC, fence: FENCE },
-                retire: [plan],
-              };
-            }),
-          run: (prepared, step) =>
-            Effect.gen(function* () {
-              const first = yield* step.native({
-                key: "families.step1",
-                sessionId: SESSION,
-                body: { step: 1 },
-                target: { key: DOC, fence: FENCE },
-                requestId: prepared.rids[0],
-              });
-              if (first.outcome.kind !== "succeeded") {
-                return yield* new Refused({
-                  problem: `step1.${first.outcome.kind}`,
-                  status: 500,
-                  message: "step 1 failed",
-                });
-              }
-              yield* Deferred.succeed(pause.reached, undefined);
-              yield* Deferred.await(pause.resume);
-              const second = yield* step
-                .native({
-                  key: "families.step2",
-                  sessionId: SESSION,
-                  body: { step: 2 },
-                  target: { key: DOC, fence: FENCE },
-                  requestId: prepared.rids[1],
-                })
-                .pipe(
-                  Effect.tapError((r) => Effect.sync(() => void step2Problems.push(r.problem))),
-                );
-              if (second.outcome.kind !== "succeeded") {
-                return yield* new Refused({
-                  problem: `step2.${second.outcome.kind}`,
-                  status: 500,
-                  message: "step 2 failed",
-                });
-              }
-              return { result: [first.outcome.result, second.outcome.result] };
-            }),
-        });
+        ) =>
+          defineWorkWrite<
+            { readonly rids: readonly [string, string] },
+            {
+              readonly tokens: ReadonlyArray<ConfirmationToken>;
+              readonly rids: readonly [string, string];
+            }
+          >(
+            { key: "families.apply-two-step" },
+            {
+              bind: (input, { mintConfirmation }) =>
+                Effect.gen(function* () {
+                  const { doc, revision } = yield* (yield* WorkRead).get(FAMILIES_WORK);
+                  const tokens = input.rids.map((stepId, index) => {
+                    const path = ["cells", `s${index + 1}`];
+                    return mintConfirmation({
+                      work: FAMILIES_WORK,
+                      consumedAt: revision,
+                      path,
+                      valueHash: valueHashOf(valueAt(doc, path)),
+                      stepId,
+                    });
+                  });
+                  return {
+                    prepared: { rids: input.rids, tokens },
+                    claims: [],
+                    consumes: [],
+                    footprint: [],
+                    target: { kind: "document", key: DOC, fence: FENCE },
+                  };
+                }),
+              run: (prepared, step) =>
+                Effect.gen(function* () {
+                  const first = yield* step.native({
+                    key: "families.step1",
+                    sessionId: SESSION,
+                    body: { step: 1 },
+                    target: { key: DOC, fence: FENCE },
+                    requestId: prepared.rids[0],
+                  });
+                  if (first.outcome.kind !== "succeeded") {
+                    return yield* new Refused({
+                      problem: `step1.${first.outcome.kind}`,
+                      status: 500,
+                      message: "step 1 failed",
+                    });
+                  }
+                  yield* Deferred.succeed(pause.reached, undefined);
+                  yield* Deferred.await(pause.resume);
+                  const second = yield* step
+                    .native({
+                      key: "families.step2",
+                      sessionId: SESSION,
+                      body: { step: 2 },
+                      target: { key: DOC, fence: FENCE },
+                      requestId: prepared.rids[1],
+                    })
+                    .pipe(
+                      Effect.tapError((r) => Effect.sync(() => void step2Problems.push(r.problem))),
+                    );
+                  if (second.outcome.kind !== "succeeded") {
+                    return yield* new Refused({
+                      problem: `step2.${second.outcome.kind}`,
+                      status: 500,
+                      message: "step 2 failed",
+                    });
+                  }
+                  return {
+                    result: [first.outcome.result, second.outcome.result],
+                    confirmedTokens: prepared.tokens.map((token, index) => ({
+                      token,
+                      evidence: {
+                        kind: "op-attempt",
+                        stepId: index === 0 ? first.stepId : second.stepId,
+                      },
+                    })),
+                  };
+                }),
+            },
+          );
 
         const pauseA = {
           reached: yield* Deferred.make<void>(),

@@ -1508,32 +1508,31 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
   );
 
   effectTest(
-    "13. Loop-Breaker Falsifier 2: legacy raw Command with 0 attempts and 0 home_write retires 0 cells; unproven step.confirm refuses retirement.unproven",
+    "13. A command without bound cells retires nothing; step.confirm without write evidence refuses retirement.unproven",
     () =>
       Effect.gen(function* () {
-        const host = yield* bootHost("legacy-zero-evidence");
+        const host = yield* bootHost("zero-evidence");
         const journal = Context.get(host.ctx, ActionJournal);
         const seeded = yield* seedCells(host, { a: 1 });
 
-        const legacyNoop: Command<Record<string, never>, Record<string, never>> = {
-          key: "legacy.noop",
+        const noop: Command<Record<string, never>, Record<string, never>> = {
+          key: "test.noop",
           bind: () =>
             Effect.succeed({
               prepared: {},
               claims: [],
               consumes: [],
               footprint: [],
-              retire: [{ key: familiesWork, consumedAt: seeded.revision, paths: [["cells", "a"]] }],
             }),
           run: () => Effect.succeed({ result: "noop" }),
         };
-        const legacyRes = yield* asWrite(
+        const noopReceipt = yield* asWrite(
           host,
           human,
-        )((by) => journal.execute(legacyNoop, {}, by, { id: "leg-noop" }));
-        expect(legacyRes.state).toBe("succeeded");
-        expect(legacyRes.retirements).toEqual([]);
-        expect(yield* attempts(host, "leg-noop")).toEqual([]);
+        )((by) => journal.execute(noop, {}, by, { id: "no-evidence" }));
+        expect(noopReceipt.state).toBe("succeeded");
+        expect(noopReceipt.retirements).toBe("none");
+        expect(yield* attempts(host, "no-evidence")).toEqual([]);
         expect((yield* readCells(host)).doc).toEqual({ cells: { a: 1 } });
 
         // `step.confirm` with nonexistent stepId refuses `retirement.unproven`!
@@ -2022,40 +2021,43 @@ describe("Wave 2 Phase 1: defineCommand, defineWorkWrite, tokens & partial confi
           ),
         );
 
-        // 1. Raw command with a retirement plan performs ZERO op_attempts while an independent
-        //    same-author home_write commits -> MUST retire 0 cells!
+        // A bound write with no token confirmation cannot use an independent same-author home write.
         let concurrentWrite: { readonly seq: number; readonly sha256: string | null } | undefined;
-        const zeroWriteCmd: Command<Record<string, never>, null> = {
-          key: "settings.zero-write",
-          bind: () =>
-            Effect.succeed({
-              prepared: null,
-              claims: [],
-              consumes: [],
-              footprint: [],
-              retire: [{ key: firmKey, consumedAt: seeded.revision, paths: [["fields", "x"]] }],
-            }),
-          run: () =>
-            Effect.gen(function* () {
-              const [w] = yield* asWrite(
-                host,
-                human,
-              )((by) =>
-                homes.apply(
-                  [
-                    {
-                      at: firmAddr,
-                      bytes: encoder.encode('{"value":"independent-Y"}'),
-                      expect: "any",
-                    },
-                  ],
-                  by,
-                ),
-              );
-              concurrentWrite = { seq: w!.seq, sha256: w!.sha256 };
-              return { result: { ok: true } };
-            }),
-        };
+        const zeroWriteCmd = defineWorkWrite<Record<string, never>, null>(
+          { key: "settings.zero-write" },
+          {
+            bind: (_input, { mintConfirmation }) =>
+              Effect.sync(() => {
+                mintConfirmation({
+                  work: firmKey,
+                  consumedAt: seeded.revision,
+                  path: ["fields", "x"],
+                  valueHash: valueHashOf({ edit: { value: "staged-X" } }),
+                });
+                return { prepared: null, claims: [], consumes: [], footprint: [] };
+              }),
+            run: () =>
+              Effect.gen(function* () {
+                const [w] = yield* asWrite(
+                  host,
+                  human,
+                )((by) =>
+                  homes.apply(
+                    [
+                      {
+                        at: firmAddr,
+                        bytes: encoder.encode('{"value":"independent-Y"}'),
+                        expect: "any",
+                      },
+                    ],
+                    by,
+                  ),
+                );
+                concurrentWrite = { seq: w!.seq, sha256: w!.sha256 };
+                return { result: { ok: true } };
+              }),
+          },
+        );
 
         const zeroReceipt = yield* asWrite(
           host,

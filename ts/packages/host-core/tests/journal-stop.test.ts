@@ -21,10 +21,13 @@ import {
   RevitFleet,
   RevitTransport,
   sha256Hex,
+  defineWorkWrite,
+  valueHashOf,
   writer,
   type AttemptOutcome,
   type StepContribution,
 } from "../src/index.ts";
+import { valueAt } from "../src/journal/json.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import {
   ActionJournal,
@@ -33,8 +36,7 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
-  type Command,
-  type CommandRetirementPlan,
+  type ConfirmationToken,
 } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
@@ -55,57 +57,61 @@ import {
 } from "./journal-harness.ts";
 
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
-const familiesApplyCmd = (
-  stepId: string,
-): Command<
-  { readonly consumedAt: number; readonly families: readonly string[] },
-  { readonly plan: CommandRetirementPlan }
-> => ({
-  key: "families.apply",
-  bind: (input) => {
-    const plan: CommandRetirementPlan = {
-      key: familiesWork,
-      consumedAt: input.consumedAt,
-      paths: input.families.map((name) => ["cells", name]),
-    };
-    return Effect.succeed({
-      prepared: { plan },
-      claims: [],
-      consumes: [],
-      footprint: [],
-      target: docTarget,
-      retire: [plan],
-    });
-  },
-  run: (prepared, step) =>
-    Effect.gen(function* () {
-      const sent = yield* step.native({
-        key: "families.apply",
-        sessionId: SESSION,
-        body: {},
-        target: { key: DOC, fence },
-        requestId: stepId,
-      });
-      if (sent.outcome.kind === "unknown") return {};
-      if (sent.outcome.kind !== "succeeded")
-        return yield* Effect.fail(
-          new Refused({ problem: "test.failed", message: "The op failed", status: 422 }),
-        );
-      const receipts = (
-        sent.outcome.result as { receipts: { familyName: string; success: boolean }[] }
-      ).receipts;
-      const ok = new Set(receipts.filter((r) => r.success).map((r) => r.familyName));
-      return {
-        result: sent.outcome.result,
-        confirmedRetirement: [
-          {
-            ...prepared.plan,
-            paths: prepared.plan.paths.filter((path) => ok.has(String(path[1]))),
-          },
-        ],
-      };
-    }),
-});
+const familiesApplyCmd = (stepId: string) =>
+  defineWorkWrite<
+    { readonly families: readonly string[] },
+    { readonly tokens: ReadonlyArray<ConfirmationToken> }
+  >(
+    { key: "families.apply" },
+    {
+      bind: (input, { mintConfirmation }) =>
+        Effect.gen(function* () {
+          const { doc, revision } = yield* (yield* WorkRead).get(familiesWork);
+          const tokens = input.families.map((name) => {
+            const path = ["cells", name];
+            return mintConfirmation({
+              work: familiesWork,
+              consumedAt: revision,
+              path,
+              valueHash: valueHashOf(valueAt(doc, path)),
+              stepId,
+            });
+          });
+          return {
+            prepared: { tokens },
+            claims: [],
+            consumes: [],
+            footprint: [],
+            target: docTarget,
+          };
+        }),
+      run: (prepared, step) =>
+        Effect.gen(function* () {
+          const sent = yield* step.native({
+            key: "families.apply",
+            sessionId: SESSION,
+            body: {},
+            target: { key: DOC, fence },
+            requestId: stepId,
+          });
+          if (sent.outcome.kind === "unknown") return {};
+          if (sent.outcome.kind !== "succeeded")
+            return yield* Effect.fail(
+              new Refused({ problem: "test.failed", message: "The op failed", status: 422 }),
+            );
+          const receipts = (
+            sent.outcome.result as { receipts: { familyName: string; success: boolean }[] }
+          ).receipts;
+          const ok = new Set(receipts.filter((r) => r.success).map((r) => r.familyName));
+          return {
+            result: sent.outcome.result,
+            confirmedTokens: prepared.tokens
+              .filter((token) => ok.has(String(token.path[1])))
+              .map((token) => ({ token, evidence: { kind: "op-attempt", stepId: sent.stepId } })),
+          };
+        }),
+    },
+  );
 
 /**
  * The `pe-revit` CLI child as a step runner: the child runs once per id and remembers its
@@ -342,12 +348,11 @@ describe("journal + Stop on two in-process hosts", () => {
         const famStep = "fam-1-step";
         const held = yield* host.controls.revit.holdOp(famStep);
         const admitted = yield* me((by) =>
-          journal.execute(
-            familiesApplyCmd(famStep),
-            { consumedAt: 1, families: ["A", "B", "C"] },
-            by,
-            { id: "fam-1", target: docTarget, wait: false },
-          ),
+          journal.execute(familiesApplyCmd(famStep), { families: ["A", "B", "C"] }, by, {
+            id: "fam-1",
+            target: docTarget,
+            wait: false,
+          }),
         );
         expect(admitted.retirements).toBe("undecided");
         yield* Deferred.await(held.started);

@@ -19,7 +19,6 @@ const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
 type BindR = RevitRead | S.WorkRead | S.HomeRead | S.FeedDeps | RequestIdentity;
-type WorkRun = Omit<S.CommandRunResult, "confirmedRetirement">;
 type MintFn = (cell: S.RetirementCellSpec) => S.ConfirmationToken;
 
 export function defineCommand<I, P = unknown>(
@@ -53,9 +52,12 @@ export function defineWorkWrite<I = unknown, P = unknown>(
     readonly bind: (
       input: I,
       ctx: S.BindContext & { readonly mintConfirmation: MintFn },
-    ) => Effect.Effect<Omit<S.Bound<P>, "retire">, Refused, BindR>;
-    readonly run: (prepared: P, step: S.StepRunner) => Effect.Effect<WorkRun, Refused>;
-    readonly recover?: (prepared: P, recovery: S.StepRecovery) => Effect.Effect<WorkRun, Refused>;
+    ) => Effect.Effect<S.Bound<P>, Refused, BindR>;
+    readonly run: (prepared: P, step: S.StepRunner) => Effect.Effect<S.CommandRunResult, Refused>;
+    readonly recover?: (
+      prepared: P,
+      recovery: S.StepRecovery,
+    ) => Effect.Effect<S.CommandRunResult, Refused>;
   },
 ): S.Command<I, P> {
   return defineCommand(contract, {
@@ -75,7 +77,7 @@ export function defineWorkWrite<I = unknown, P = unknown>(
           return token;
         };
         let handoff = false;
-        let effect: Effect.Effect<Omit<S.Bound<P>, "retire">, Refused, BindR>;
+        let effect: Effect.Effect<S.Bound<P>, Refused, BindR>;
         try {
           effect = handlers.bind(input, { ...ctx, mintConfirmation });
           if (!Effect.isEffect(effect))
