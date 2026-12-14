@@ -33,6 +33,7 @@ export function startFeedback(element?: Element) {
 export function FeedbackPicker() {
   const grab = useRef<Grab | null>(null);
   const capture = useRef(0);
+  const inflight = useRef(false);
   const [picking, setPicking] = useState(false);
   const [hover, setHover] = useState<Rect | null>(null);
   const [captured, setCaptured] = useState<Picked | null>(null);
@@ -51,6 +52,8 @@ export function FeedbackPicker() {
 
   const close = () => {
     capture.current++;
+    inflight.current = false;
+    setPending(false);
     setPicking(false);
     setHover(null);
     setCaptured(null);
@@ -61,21 +64,28 @@ export function FeedbackPicker() {
 
   // A refusal keeps the popover and the typed note; a kept, undelivered note keeps its receipt.
   const run = async (work: () => Promise<FeedbackReceipt>) => {
-    if (pending) return;
+    if (inflight.current) return;
+    const attempt = capture.current;
+    inflight.current = true;
     setPending(true);
     setError(null);
     try {
       const receipt = await work();
+      if (attempt !== capture.current) return;
       if (receipt.delivery === "accepted") close();
       else setKept(receipt);
     } catch (err) {
+      if (attempt !== capture.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setPending(false);
+      if (attempt === capture.current) {
+        inflight.current = false;
+        setPending(false);
+      }
     }
   };
   const submit = () => {
-    if (!captured || !note.trim() || kept || pending) return;
+    if (!captured || !note.trim() || kept || inflight.current) return;
     const { context, rect } = captured;
     void run(async () => {
       const picture = await snapshot(rect).then(

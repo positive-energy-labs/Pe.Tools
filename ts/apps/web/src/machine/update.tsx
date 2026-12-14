@@ -2,6 +2,7 @@
 import type { Machine, Reading, UpdateTimingReport } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 
+import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeDetails, OutcomeLine, Switch } from "@pe/ui/write";
 import { refreshResource } from "#/host/environment-state";
 import {
@@ -33,8 +34,10 @@ export function AutomaticUpdates({
   fixture: boolean;
 }) {
   const machine = machineOf(reading);
+  const [toggling, setToggling] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  useBusy(toggling || resuming, "saving…");
   const resume = async (version: string) => {
     if (resuming) return;
     setResuming(true);
@@ -57,10 +60,12 @@ export function AutomaticUpdates({
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
         act={async (enabled) => {
+          setToggling(true);
           try {
             await automaticUpdatesRpc.run({ enabled });
           } finally {
             refreshResource({ kind: "machine" });
+            setToggling(false);
           }
         }}
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
@@ -184,6 +189,7 @@ function Receipt({
   const { lifecycle, applyRefusal } = machine.update;
   const [abandoning, setAbandoning] = useState(false);
   const [abandonError, setAbandonError] = useState<string | null>(null);
+  useBusy(abandoning, "saving…");
   const abandon = async (id: string) => {
     if (abandoning) return;
     setAbandoning(true);
@@ -254,6 +260,7 @@ export function UpdateGroup({
   const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const [checkingNow, setCheckingNow] = useState(false);
   const [checkError, setCheckError] = useState(false);
+  useBusy(checkingNow, "saving…");
   const recheckNow = async () => {
     if (checkingNow) return;
     setCheckingNow(true);

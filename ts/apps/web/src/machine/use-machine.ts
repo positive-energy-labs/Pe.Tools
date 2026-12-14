@@ -5,6 +5,7 @@
  */
 import { useState } from "react";
 import { planWaits, type Machine, type Reading } from "@pe/host-contracts/agent";
+import { useBusy } from "@pe/ui/pane";
 import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -28,6 +29,7 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();
   const [pending, setPending] = useState(false);
+  useBusy(pending, "saving…");
   const waiting = machine ? planWaits(machine) : null;
   const refusal = fixture
     ? SEED_REFUSAL

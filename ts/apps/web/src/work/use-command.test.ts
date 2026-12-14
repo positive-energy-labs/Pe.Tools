@@ -44,6 +44,13 @@ const baseReceipt = {
   startedAt: "2026-12-14T00:00:00.000Z",
 };
 
+const decoyReceipt = {
+  ...baseReceipt,
+  id: "act-other",
+  state: "succeeded" as const,
+  result: { ok: false },
+};
+
 const succeededReceipt = {
   ...baseReceipt,
   state: "succeeded" as const,
@@ -58,8 +65,8 @@ const cancelledReceipt = {
 };
 
 describe("submitCommand via peClient", () => {
-  test("sends actions.read query with timeout signal and picks matching receipt", async () => {
-    const { client, requests } = makeClient(() => Response.json([succeededReceipt]));
+  test("sends actions.read query with timeout signal and picks matching receipt past decoys", async () => {
+    const { client, requests } = makeClient(() => Response.json([decoyReceipt, succeededReceipt]));
     const answer = await submitCommand(
       {
         id: "call-1",
@@ -75,7 +82,7 @@ describe("submitCommand via peClient", () => {
     expect(requests[0]?.hasSignal).toBe(true);
     expect(answer).toMatchObject({
       state: "answered",
-      result: { id: "act-123", state: "succeeded" },
+      result: { id: "act-123", state: "succeeded", result: { ok: true } },
     });
   });
 
@@ -101,15 +108,16 @@ describe("submitCommand via peClient", () => {
     });
   });
 
-  test("preserves encoded document key header, session header, resolved document header, and native decode on operation.call", async () => {
-    const docKey = documentKeySchema.parse("doc:C:/Projects/Snowdon HVAC.rvt");
+  test("preserves encoded document key header, session header, distinct resolved document header (kills Mutant W3), and native decode", async () => {
+    const requestedDocKey = documentKeySchema.parse("doc:C:/Projects/Requested Model.rvt");
+    const resolvedDocKey = documentKeySchema.parse("doc:C:/Projects/Resolved Model.rvt");
     const { client, requests } = makeClient(
       () =>
         new Response(JSON.stringify({ threadId: "t-1", pointers: [] }), {
           status: 200,
           headers: {
             "content-type": "application/json",
-            "x-pe-resolved-document-key": encodeURIComponent(docKey),
+            "x-pe-resolved-document-key": encodeURIComponent(resolvedDocKey),
           },
         }),
     );
@@ -118,7 +126,7 @@ describe("submitCommand via peClient", () => {
       {
         id: "call-3",
         key: "ops.read",
-        target: { kind: "document", key: docKey },
+        target: { kind: "document", key: requestedDocKey },
         input: {
           op: { key: "pointers.list", effect: "Read" },
           request: { threadId: "t-1" },
@@ -128,7 +136,9 @@ describe("submitCommand via peClient", () => {
     );
     expect(requests[0]?.method).toBe("POST");
     expect(requests[0]?.url).toBe("/call");
-    expect(requests[0]?.headers.get(HOST_RPC_DOCUMENT_KEY_HEADER)).toBe(encodeURIComponent(docKey));
+    expect(requests[0]?.headers.get(HOST_RPC_DOCUMENT_KEY_HEADER)).toBe(
+      encodeURIComponent(requestedDocKey),
+    );
     expect(requests[0]?.headers.get("content-type")).toBe("application/json");
     expect(requests[0]?.hasSignal).toBe(true);
     expect(requests[0]?.body).toEqual({ key: "pointers.list", request: { threadId: "t-1" } });
@@ -138,7 +148,7 @@ describe("submitCommand via peClient", () => {
         kind: "value",
         op: "pointers.list",
         value: { threadId: "t-1", pointers: [] },
-        document: docKey,
+        document: resolvedDocKey,
         request: { threadId: "t-1" },
       },
     });
@@ -158,6 +168,24 @@ describe("submitCommand via peClient", () => {
     expect(requests[1]?.headers.get(HOST_RPC_BRIDGE_SESSION_HEADER)).toBe("bridge-42");
   });
 
+  test("rejects malformed native operation response during opResponseSchema decoding", async () => {
+    const { client } = makeClient(() => Response.json({ malformed: true }));
+    await expect(
+      submitCommand(
+        {
+          id: "call-5",
+          key: "ops.read",
+          target: { kind: "host" },
+          input: {
+            op: { key: "pointers.list", effect: "Read" },
+            request: { threadId: "t-1" },
+          },
+        },
+        client,
+      ),
+    ).rejects.toThrow();
+  });
+
   test("propagates refusal errors from non-ok responses", async () => {
     const { client } = makeClient(() =>
       Response.json({ error: { message: "Refused by host" } }, { status: 409 }),
@@ -165,7 +193,7 @@ describe("submitCommand via peClient", () => {
     await expect(
       submitCommand(
         {
-          id: "call-5",
+          id: "call-6",
           key: "action.cancel",
           target: { kind: "host" },
           input: { id: "act-123" },

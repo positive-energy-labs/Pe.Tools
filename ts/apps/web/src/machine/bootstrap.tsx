@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ActionReceipt, Machine } from "@pe/host-contracts/agent";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
+import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeDetails, OutcomeLine } from "@pe/ui/write";
 import { alignRevitBootstrap } from "#/host/machine";
 
@@ -16,6 +17,7 @@ export function BootstrapAlignment({
   const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useBusy(pending, "saving…");
   const install = async (selectedYear: string) => {
     if (pending) return;
     setPending(true);

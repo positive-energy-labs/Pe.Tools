@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -110,53 +110,42 @@ async function fetchStateless<T>(
   readonly ranOn: RanOn;
   readonly evaluation: string;
 }> {
+  let answer: {
+    readonly value?: unknown;
+    readonly seq: number;
+    readonly deps: readonly FeedDep[];
+    readonly ranOn: RanOn;
+    readonly evaluation: string;
+  };
   if (isHostRead(read)) {
     if (options.fixture !== null && read.source.provide) {
-      const answer = read.output.parse(
+      answer = read.output.parse(
         await read.source.provide(options.fixture, read.input.parse(args)),
       );
-      return {
-        data: answer.value as T,
-        seq: answer.seq,
-        deps: answer.deps,
-        ranOn: answer.ranOn,
-        evaluation: answer.evaluation,
+    } else {
+      const parsedArgs = z.record(z.string(), z.unknown()).parse(read.input.parse(args));
+      const picked: ExecutionTarget = options.target ?? { kind: "host" };
+      const built = builtRequestSchema.parse(
+        (read.request ?? (() => ({ read: read.key })))(parsedArgs, picked),
+      );
+      const body = {
+        read: built.read ?? read.key,
+        args: { ...parsedArgs, target: normalizeTarget(picked), ...built.args },
       };
+      answer = read.output.parse(await postReadsValue(options.client, read.key, body, signal));
     }
-    const parsedArgs = z.record(z.string(), z.unknown()).parse(read.input.parse(args));
-    const picked: ExecutionTarget = options.target ?? { kind: "host" };
-    const built = builtRequestSchema.parse(
-      (read.request ?? (() => ({ read: read.key })))(parsedArgs, picked),
-    );
+  } else {
+    const key = readKeyOf(read);
     const body = {
-      read: built.read ?? read.key,
-      args: {
-        ...parsedArgs,
-        target: normalizeTarget(picked),
-        ...built.args,
-      },
+      read: key,
+      args: options.target ? { ...args, target: normalizeTarget(options.target) } : args,
     };
-    const raw = await postReadsValue(options.client, read.key, body, signal);
-    const answer = read.output.parse(raw);
-    return {
-      data: answer.value as T,
-      seq: answer.seq,
-      deps: answer.deps,
-      ranOn: answer.ranOn,
-      evaluation: answer.evaluation,
-    };
+    const decoder =
+      typeof read === "object"
+        ? statelessReadResponse(read.data)
+        : statelessReadResponse(options.schema ?? z.unknown());
+    answer = decoder.parse(await postReadsValue(options.client, key, body, signal));
   }
-  const key = readKeyOf(read);
-  const body = {
-    read: key,
-    args: options.target ? { ...args, target: normalizeTarget(options.target) } : args,
-  };
-  const raw = await postReadsValue(options.client, key, body, signal);
-  const decoder =
-    typeof read === "object"
-      ? statelessReadResponse(read.data)
-      : statelessReadResponse(options.schema ?? z.unknown());
-  const answer = decoder.parse(raw);
   return {
     data: answer.value as T,
     seq: answer.seq,
@@ -224,96 +213,64 @@ export function useRead<T>(
 ): ReadResult<T> {
   const source = options.feed ?? feed;
   const client = options.client ?? peClient;
-  const target = options.target ?? null;
+  const target = normalizeTarget(options.target);
   const fixture = options.fixture ?? null;
+  const schema = options.schema;
   const key = readKeyOf(read);
   const signature = useMemo(
-    () =>
-      args === null
-        ? null
-        : canonicalRouteInput({
-            read: key,
-            args,
-            target: normalizeTarget(target),
-            fixture,
-          }),
+    () => (args === null ? null : canonicalRouteInput({ read: key, args, target, fixture })),
     [key, args, target, fixture],
   );
-  const latest = useRef({ read, args, target, fixture, schema: options.schema, client });
-  latest.current = { read, args, target, fixture, schema: options.schema, client };
 
-  const store = useMemo(
-    () =>
-      signature === null
-        ? idleStore
-        : createLiveRead<ReadState<T>>({
-            initial: { ...IDLE_STATE, status: "loading" },
-            source,
-            waitForReady: () => {
-              const current = latest.current;
-              return !(
-                current.fixture !== null &&
-                isHostRead(current.read) &&
-                Boolean(current.read.source.provide)
-              );
+  const store = useMemo(() => {
+    if (signature === null || args === null) return idleStore;
+    const captured = { read, args: { ...args }, target, fixture, schema, client };
+    const isFixture =
+      captured.fixture !== null &&
+      isHostRead(captured.read) &&
+      Boolean(captured.read.source.provide);
+    return createLiveRead<ReadState<T>>({
+      initial: { ...IDLE_STATE, status: "loading" },
+      source,
+      waitForReady: () => !isFixture,
+      onStart: (state) =>
+        state.status === "loading" ? undefined : { ...state, status: "loading", error: null },
+      onReloading: (state) => ({ ...state, status: "loading" }),
+      async load(signal, state) {
+        try {
+          const answer = await fetchStateless<T>(captured.read, captured.args, captured, signal);
+          return {
+            state: { status: "ready", ...answer, error: null },
+            seq: answer.seq,
+            deps: answer.deps,
+          };
+        } catch (error: unknown) {
+          if (error instanceof RefreshRefusal)
+            return {
+              state: {
+                ...state,
+                status: "error",
+                seq: error.seq,
+                deps: error.deps,
+                error: error.message,
+              },
+              seq: error.seq,
+              deps: error.deps,
+            };
+          return {
+            state: {
+              ...state,
+              status: "error",
+              error: error instanceof Error ? error.message : String(error),
             },
-            onStart: (state) =>
-              state.status === "loading" ? undefined : { ...state, status: "loading", error: null },
-            onReloading: (state) => ({ ...state, status: "loading" }),
-            async load(signal, state) {
-              const current = latest.current;
-              try {
-                const answer = await fetchStateless<T>(
-                  current.read,
-                  { ...current.args },
-                  {
-                    target: current.target,
-                    fixture: current.fixture,
-                    schema: current.schema,
-                    client: current.client,
-                  },
-                  signal,
-                );
-                return {
-                  state: {
-                    status: "ready",
-                    data: answer.data,
-                    seq: answer.seq,
-                    deps: answer.deps,
-                    ranOn: answer.ranOn,
-                    evaluation: answer.evaluation,
-                    error: null,
-                  },
-                  seq: answer.seq,
-                  deps: answer.deps,
-                };
-              } catch (error: unknown) {
-                if (error instanceof RefreshRefusal) {
-                  return {
-                    state: {
-                      ...state,
-                      status: "error",
-                      seq: error.seq,
-                      deps: error.deps,
-                      error: error.message,
-                    },
-                    seq: error.seq,
-                    deps: error.deps,
-                  };
-                }
-                return {
-                  state: {
-                    ...state,
-                    status: "error",
-                    error: error instanceof Error ? error.message : String(error),
-                  },
-                  failed: true,
-                };
-              }
-            },
-          }),
-    [signature, source],
-  );
+            failed: true,
+          };
+        }
+      },
+    });
+    // `signature` canonically encodes `read` key, `args`, `target`, and `fixture`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, source, client, schema]);
 
   useEffect(() => store.start(), [store]);
   const snapshot = useSyncExternalStore(store.subscribe, store.get, store.get) as ReadState<T>;

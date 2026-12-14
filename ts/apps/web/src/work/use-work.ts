@@ -92,7 +92,7 @@ async function writeResult(response: Response): Promise<RouteStateWriteResult> {
 }
 
 /** One Work, held current by the feed over canonical `feedDep.work`, with serialized write doors. */
-function openWork<TSchema extends z.ZodType>(
+export function openWork<TSchema extends z.ZodType>(
   key: WorkKey,
   schema: TSchema,
   { feed: source, client }: WorkPorts,

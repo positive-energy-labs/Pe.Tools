@@ -67,6 +67,10 @@ export function createLiveRead<TState>(options: LiveReadOptions<TState>): LiveRe
     } else if (update.failed && seq === undefined && startedSeq !== undefined) {
       failedAtSeq = startedSeq;
     }
+    if (options.isHeld?.()) {
+      publish(update.state);
+      return;
+    }
     const again = missed || arrived.some((fact) => checkStale(fact, update.state));
     arrived = [];
     missed = false;
@@ -123,7 +127,7 @@ export function createLiveRead<TState>(options: LiveReadOptions<TState>): LiveRe
       settle({ state: next });
     },
     flush() {
-      if (!inflight && (missed || arrived.length > 0)) settle({ state });
+      if (!inflight && !options.isHeld?.() && (missed || arrived.length > 0)) settle({ state });
     },
   };
 }
