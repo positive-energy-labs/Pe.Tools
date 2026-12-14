@@ -89,7 +89,11 @@ function closure(
       const target = ts.resolveModuleName(specifier, file, compiler, ts.sys).resolvedModule
         ?.resolvedFileName;
       const resolved = target && slash(ts.sys.realpath?.(target) ?? target);
-      if (forbid(specifier, resolved))
+      // Even a deleted file or a non-TS asset still has a destination across the boundary.
+      const destination =
+        resolved ??
+        (specifier.startsWith(".") ? slash(resolve(dirname(file), specifier)) : undefined);
+      if (forbid(specifier, destination))
         offenders.push(`${slash(file).slice(root.length + 1)}: ${specifier}`);
       else if (
         resolved &&

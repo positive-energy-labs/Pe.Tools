@@ -102,9 +102,9 @@ define({
 });
 // @ts-expect-error a misspelled route property must be refused through a spread
 define({ ...base, routes: { rooms: { ...proofRoute, optons: 1 } } });
-// @ts-expect-error a subject must belong to a manifest pane
 define({
   ...base,
+  // @ts-expect-error a subject must belong to a manifest pane
   routes: { rooms: { ...proofRoute, subject: { ...proofRoute.subject, pane: "missing" } } },
 });
 // @ts-expect-error a capture can name only a declared product field

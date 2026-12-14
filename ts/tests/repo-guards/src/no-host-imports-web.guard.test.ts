@@ -24,6 +24,7 @@ test("host files never import or address web sources or assets", () => {
           /^@pe\/web(?:\/|$)/.test(name) ||
           target === web ||
           target.startsWith(web + sep) ||
+          /^(?:ts\/)?apps\/web\/src(?:\/|$)/.test(name) ||
           (rooted && /^(?:ts\/)?apps\/web(?:\/|$)/.test(name))
         ) {
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
