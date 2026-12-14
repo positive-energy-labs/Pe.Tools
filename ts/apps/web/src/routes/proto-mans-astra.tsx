@@ -25,7 +25,7 @@ function Mount() {
       outlets.values().next().value?.(true);
     };
   }, []);
-  return active && import.meta.env.DEV
+  return active
     ? createPortal(
         <Workbench
           variant={variant}

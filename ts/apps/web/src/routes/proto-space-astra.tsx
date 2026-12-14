@@ -34,7 +34,7 @@ function Portal() {
       outlets.values().next().value?.(true);
     };
   }, []);
-  return owner && import.meta.env.DEV ? createPortal(<Workspace />, document.body) : null;
+  return owner ? createPortal(<Workspace />, document.body) : null;
 }
 function Workspace() {
   const { variant, picture } = Route.useSearch();

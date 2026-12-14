@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { peClient } from "#/host/pe-client";
 
 interface EngineHealth {
   readonly ok: boolean;
@@ -118,7 +119,8 @@ function GalleryContent() {
 
   useEffect(() => {
     let active = true;
-    fetch("/pe/space-engine/health", { credentials: "same-origin" })
+    peClient
+      .response("space-engine.health", {}, { signal: AbortSignal.timeout(5000) })
       .then((res) => (res.ok ? (res.json() as Promise<EngineHealth>) : null))
       .then((data) => {
         if (active && data?.ok) setHealth(data);

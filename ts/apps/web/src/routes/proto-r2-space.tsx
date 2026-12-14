@@ -24,7 +24,7 @@ function Portal() {
       outlets.values().next().value?.(true);
     };
   }, []);
-  if (!owner || !import.meta.env.DEV) return null;
+  if (!owner) return null;
   return createPortal(
     <Workspace
       key={recipe}
