@@ -5,9 +5,10 @@ namespace Pe.Host.Tray;
 
 internal static class InstalledTray {
     internal static async Task<int> ActivateAsync(string root, bool open) {
-        var installed = ReadRunningService(root);
+        var host = Path.Combine(root, "bin", "host", "Pe.Host.exe");
+        var installed = ReadRunningService(root, host);
         using var launcher = installed is null
-            ? Process.Start(new ProcessStartInfo(Path.Combine(root, "bin", "host", "Pe.Host.exe")) {
+            ? Process.Start(new ProcessStartInfo(host) {
                 UseShellExecute = false, CreateNoWindow = true,
             }) ?? throw new IOException("Pe.Host.exe did not start.")
             : null;
@@ -20,12 +21,12 @@ internal static class InstalledTray {
                 if (await TraySingleton.RequestShowAsync(launch, null)) return 0;
             } else if (launcher is { HasExited: true, ExitCode: not 0 }) return 1;
             await Task.Delay(100);
-            installed = ReadRunningService(root);
+            installed = ReadRunningService(root, host);
         }
         return 1;
     }
 
-    private static (TrayLaunch, ServiceRecord)? ReadRunningService(string root) {
+    private static (TrayLaunch, ServiceRecord)? ReadRunningService(string root, string host) {
         try {
             var path = Path.Combine(root, "state", "service", "host.json");
             using var json = JsonDocument.Parse(File.ReadAllText(path));
@@ -34,8 +35,7 @@ internal static class InstalledTray {
                 TrayLaunch.ParseStart(receipt.GetProperty("processStartUtc").GetString()!), path);
             using var server = Process.GetProcessById(launch.ParentPid);
             if (server.HasExited || !launch.MatchesParent(server.Id, server.StartTime.ToUniversalTime())
-                || !string.Equals(server.MainModule?.FileName, Path.Combine(root, "bin", "runtime", "node.exe"),
-                    StringComparison.OrdinalIgnoreCase)) return null;
+                || !string.Equals(server.MainModule?.FileName, host, StringComparison.OrdinalIgnoreCase)) return null;
             return (launch, launch.ReadService());
         } catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException
                                        or JsonException or FormatException or InvalidOperationException

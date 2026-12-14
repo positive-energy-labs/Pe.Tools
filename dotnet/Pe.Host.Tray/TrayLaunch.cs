@@ -67,7 +67,7 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
         DateTimeOffset.ParseExact(value, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
-    // The SDK records Node's uptime-derived start, and uses the same 2-second OS-start tolerance.
+    // Compare the claimed launcher's start with the OS using the SDK's two-second tolerance.
     public bool MatchesParent(int pid, DateTimeOffset start) =>
         pid == ParentPid && Math.Abs((start - ParentStart).TotalMilliseconds) <= 2_000;
 
