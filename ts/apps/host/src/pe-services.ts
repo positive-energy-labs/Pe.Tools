@@ -1,5 +1,4 @@
 import {
-  WORK_TIMELINE_READ,
   discoveryMachine,
   feedDep,
   sdkReadingSchema,
@@ -15,7 +14,7 @@ import { homeLogLines } from "@pe/host-internal/target-homes";
 import { HttpRouter } from "effect/http";
 import { z } from "zod";
 import { stateScope } from "./desktop-config.ts";
-import type { Receipt } from "./host-facts.ts";
+import type { Receipt, HostFacts } from "./host-facts.ts";
 import { httpProblems } from "./http-problems.ts";
 import { readLines } from "./run-files.ts";
 import { bindShellInventory } from "./session-inventory.ts";
@@ -25,7 +24,6 @@ import {
   AuthorityDb,
   CheckpointHistory,
   ContentStore,
-  FactClock,
   HomeRead,
   HomesService,
   ReadDoor,
@@ -58,7 +56,7 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
-import { openHostFacts, publishFeedSources } from "./feed.ts";
+import { publishFeedSources } from "./feed.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
@@ -80,7 +78,7 @@ import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import { createHomeWriteTimelineSource, onSettingWritten } from "./tiered-settings.ts";
+import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 
@@ -94,6 +92,7 @@ function readOutwardSends(machine: StateRoot): OutwardSend[] {
 }
 
 const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
+  facts: HostFacts,
   readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
@@ -106,7 +105,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
-  const factClock = yield* FactClock;
   const homeRead = yield* HomeRead;
   const workRead = yield* WorkRead;
   const runs = yield* RunRegistry;
@@ -128,13 +126,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
-  // The core journal commits `host_fact` rows; this tail is how they reach the Register (P-049),
-  // and every `HostFacts.append` advances `FactClock` synchronously with its exact committed seq (P-066, P-074).
-  const facts = yield* openHostFacts((entries) => {
-    for (const { dep, seq } of entries) {
-      factClock.commitSync(dep, seq);
-    }
-  });
   // Fleet changes, fanned out to the route callbacks that follow the open documents.
   // Also discover `projectHome` once per live non-family document opening via `project.home.get`
   // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
@@ -572,11 +563,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     // dep of their own, so the Work fact alone would never reach them.
     canonical(feedDep.shell);
   });
-  const stopSettingsFeed = onSettingWritten(({ tier, owner }) => {
-    facts.append({ kind: "reading", key: "settings.machine", dep: feedDep.settings(tier, owner) });
-    // A home write is a Timeline step: `shell` moves every Timeline that holds it.
-    facts.append({ kind: "reading", key: WORK_TIMELINE_READ, dep: feedDep.shell });
-  });
   // Home writes are a Timeline source of this host, registered here and released with it.
   const stopHomeWriteTimeline = registerTimelineSource(
     createHomeWriteTimelineSource(homesServices),
@@ -585,7 +571,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
-      stopSettingsFeed();
       stopHomeWriteTimeline();
     }),
   );
@@ -609,6 +594,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
 });
 
 export const peRoutesLayer = (
+  facts: HostFacts,
   readRecents: Effect.Effect<unknown, unknown>,
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
@@ -619,7 +605,14 @@ export const peRoutesLayer = (
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
       const { routes, history, machineSpec, register, plugins, shell, inventoryInput } =
-        yield* makeHostPeRoutes(readRecents, hostWork, readRuntime, callOwners, readInstances);
+        yield* makeHostPeRoutes(
+          facts,
+          readRecents,
+          hostWork,
+          readRuntime,
+          callOwners,
+          readInstances,
+        );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),

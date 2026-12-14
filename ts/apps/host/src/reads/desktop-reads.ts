@@ -31,7 +31,6 @@ import {
   type ReadR,
   type RegisteredRead,
 } from "@pe/host-core/reads";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { commandTool } from "@pe/product-catalog/actions";
 import { latestTakeoff } from "@pe/rooms-host";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -329,6 +328,6 @@ export function makeDesktopReadDefinitions(
       compose: (ref) => readPodHome(composeMember(ref)),
       runs: (args) => readPodHome(listRuns(args)),
     }),
-    ...settingsReads(resourceValue, (owner) => readSettingTiers(owner, null)),
+    ...settingsReads(resourceValue),
   ];
 }

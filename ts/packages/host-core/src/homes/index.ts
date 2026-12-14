@@ -9,7 +9,7 @@
  * marks the write it restores (`undone_by_seq`).
  */
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
-import { Cause, Clock, Effect, Exit, Layer, Option } from "effect";
+import { Cause, Context, Clock, Effect, Exit, Layer, Option } from "effect";
 import {
   SETTING_TIERS,
   type Caller,
@@ -140,6 +140,52 @@ interface Landing {
   readonly undoOf: number | null;
 }
 
+/** A dep the clock can hold, or none: an adapter-minted id a dep cannot spell is one no read recorded. */
+export const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
+  try {
+    return [spell()];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * What one content hint moves, matching what `HomeRead` records: the file, every directory that
+ * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
+ * clock matches deps exactly, so a read of one file under that home is not fenced by it.
+ */
+export const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
+  const { homeId, relPath } = at;
+  const setting = settingFileDep(at);
+  const segments = relPath.split("/").filter((segment) => segment !== "");
+  const paths = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  return [
+    ...(setting ? [setting] : []),
+    ...paths.flatMap((path) => spelled(() => feedDep.file(homeId, path))),
+    ...spelled(() => feedDep.home(homeId)),
+  ];
+};
+
+/** The home journal publishes its own writes. Adapters only announce out-of-band changes. */
+export const JournaledHomeWrite = Context.Reference<boolean>("pe/JournaledHomeWrite", {
+  defaultValue: () => false,
+});
+
+export function insertReadingFacts(tx: CoreDb, deps: readonly FeedDep[], createdMs: number) {
+  return deps.map((dep) => ({
+    dep,
+    seq: tx
+      .insert(hostFact)
+      .values({
+        kind: "reading",
+        payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
+        createdMs,
+      })
+      .returning({ seq: hostFact.seq })
+      .get()!.seq,
+  }));
+}
+
 const makeHomesService = Effect.gen(function* () {
   const db = yield* AuthorityDb;
   const blobs = yield* BlobStore;
@@ -152,6 +198,26 @@ const makeHomesService = Effect.gen(function* () {
   const tx = <A>(label: string, f: (tx: CoreDb) => Sync<A>) =>
     db.tx(label, f).pipe(Effect.mapError(fromDb));
   const read = <A>(f: (db: CoreDb) => Sync<A>) => db.read(f).pipe(Effect.mapError(fromDb));
+
+  // Only the transaction that changes pending to applied can stamp the write, including recovery.
+  const markApplied = (seq: number) =>
+    tx("home-write-applied", (t) => {
+      const row = t
+        .update(homeWrite)
+        .set({ state: "applied" })
+        .where(and(eq(homeWrite.seq, seq), eq(homeWrite.state, "pending")))
+        .returning()
+        .get();
+      const facts = row
+        ? insertReadingFacts(t, [...contentDeps(addressOf(row)), feedDep.shell], row.atMs)
+        : [];
+      return { row, facts };
+    }).pipe(
+      Effect.map(({ row, facts }) => {
+        for (const fact of facts) factClock?.commitSync(fact.dep, fact.seq);
+        return row;
+      }),
+    );
 
   const applyOne = ({ edit, caller, admit, undoOf }: Landing) =>
     Effect.gen(function* () {
@@ -227,7 +293,10 @@ const makeHomesService = Effect.gen(function* () {
       inflight.add(recorded);
       const expect = { priorSha256: currentSha };
       const landed = yield* Effect.exit(
-        edit.bytes === null ? content.remove(at, expect) : content.write(at, edit.bytes, expect),
+        (edit.bytes === null
+          ? content.remove(at, expect)
+          : content.write(at, edit.bytes, expect)
+        ).pipe(Effect.provideService(JournaledHomeWrite, true)),
       );
       if (Exit.isFailure(landed)) {
         // The file did not move: the row is taken back, and so is the undo mark it set.
@@ -245,14 +314,7 @@ const makeHomesService = Effect.gen(function* () {
           ? Effect.fail(fromContent(at)(error.value))
           : Effect.failCause(landed.cause as Cause.Cause<never>);
       }
-      const row = yield* tx("home-write-applied", (t) =>
-        t
-          .update(homeWrite)
-          .set({ state: "applied" })
-          .where(eq(homeWrite.seq, recorded))
-          .returning()
-          .get(),
-      ).pipe(
+      const row = yield* markApplied(recorded).pipe(
         Effect.ensuring(Effect.sync(() => inflight.delete(recorded))),
         Effect.mapError(() =>
           refused(
@@ -262,7 +324,6 @@ const makeHomesService = Effect.gen(function* () {
           ),
         ),
       );
-      yield* commitContentDeps(at);
       return toWrite(row!);
     }).pipe(Effect.uninterruptible);
 
@@ -274,15 +335,7 @@ const makeHomesService = Effect.gen(function* () {
         content.read(addressOf(row)).pipe(
           Effect.flatMap((file) => {
             const sha = Option.isSome(file) ? file.value.sha256 : null;
-            if (sha === row.sha256)
-              return tx("home-write-settle", (t) =>
-                t
-                  .update(homeWrite)
-                  .set({ state: "applied" })
-                  .where(and(eq(homeWrite.seq, row.seq), eq(homeWrite.state, "pending")))
-                  .returning()
-                  .all(),
-              );
+            if (sha === row.sha256) return markApplied(row.seq).pipe(Effect.asVoid);
             if (sha === row.priorSha256)
               return tx("home-write-settle", (t) => {
                 t.delete(homeWrite)

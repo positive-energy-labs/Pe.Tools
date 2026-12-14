@@ -1,3 +1,4 @@
+import { JournaledHomeWrite } from "../src/homes/index.ts";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { Deferred, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -536,7 +537,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         const snapshot = new Uint8Array(bytes);
         const sha256 = sha256Hex(snapshot);
         files.set(relPath, snapshot);
-        yield* PubSub.publish(changesPubSub, { tier: ref.tier, homeId: ref.homeId, relPath });
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
         return { sha256, sizeBytes: snapshot.byteLength, priorSha256 };
       });
 
@@ -559,7 +560,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           });
         }
         files.delete(relPath);
-        yield* PubSub.publish(changesPubSub, { tier: ref.tier, homeId: ref.homeId, relPath });
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
       });
 
       return ContentStore.of({

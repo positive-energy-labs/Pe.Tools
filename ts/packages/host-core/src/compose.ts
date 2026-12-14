@@ -13,8 +13,9 @@
  */
 import type { FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
-import { Clock, Effect, Layer, Stream } from "effect";
+import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
+import { Clock, Context, Effect, Layer, Stream } from "effect";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
@@ -25,7 +26,9 @@ import {
 import {
   homeReadLayer,
   homesServiceLayer,
-  settingFileDep,
+  contentDeps,
+  insertReadingFacts,
+  spelled,
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
@@ -34,7 +37,6 @@ import {
   ContentStore,
   type BlobStore,
   type CacheDb,
-  type ContentAddress,
   type HostConfig,
   type HostContributions,
   type PrincipalVerifier,
@@ -78,8 +80,12 @@ export type CorePorts =
   | HostConfig
   | HostContributions;
 
+/** Captured before journal reconciliation or fleet subscriptions can commit startup facts. */
+export class HostFactStart extends Context.Service<HostFactStart, number>()("pe/HostFactStart") {}
+
 /** Every core domain service composed by `hostCoreLayer`. */
 export type CoreServices =
+  | HostFactStart
   | RevitFleet
   | RevitRead
   | ActionJournal
@@ -105,32 +111,6 @@ export interface HostCoreOptions {
   readonly factClockMaxDeps?: number;
 }
 
-/** A dep the clock can hold, or none: an adapter-minted id a dep cannot spell is one no read recorded. */
-const spelled = (spell: () => FeedDep): ReadonlyArray<FeedDep> => {
-  try {
-    return [spell()];
-  } catch {
-    return [];
-  }
-};
-
-/**
- * What one content hint moves, matching what `HomeRead` records: the file, every directory that
- * lists it, and the home root. A whole-home hint (`relPath: ""`) moves the home root only: the
- * clock matches deps exactly, so a read of one file under that home is not fenced by it.
- */
-const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
-  const { homeId, relPath } = at;
-  const setting = settingFileDep(at);
-  const segments = relPath.split("/").filter((segment) => segment !== "");
-  const paths = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
-  return [
-    ...(setting ? [setting] : []),
-    ...paths.flatMap((path) => spelled(() => feedDep.file(homeId, path))),
-    ...spelled(() => feedDep.home(homeId)),
-  ];
-};
-
 const slot = (document: FleetDocument) => `${document.sessionId}\0${document.act.key}`;
 /** Which opening a roster row is. A new revision of the same opening arrives as `document-changed`. */
 const openStamp = ({ act: { fence } }: FleetDocument) =>
@@ -155,21 +135,7 @@ const factFeedLayer = Layer.effectDiscard(
         // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
         // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
         const committed = yield* db
-          .tx("fact-feed.commit", (tx) =>
-            list.map((dep) => ({
-              dep,
-              seq: tx
-                .insert(hostFact)
-                .values({
-                  kind: "reading",
-                  runRef: null,
-                  payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
-                  createdMs: nowMs,
-                })
-                .returning({ seq: hostFact.seq })
-                .get()!.seq,
-            })),
-          )
+          .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
           .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
         for (const entry of committed) {
           yield* clock.commit(entry.dep, entry.seq);
@@ -291,5 +257,19 @@ export function hostCoreLayer(
   // module constants and Effect memoizes layers by reference (a forked memo map reads its parent's
   // entries), so without it a second host built through the same memo map would reuse the first
   // host's fleet, journal and clock. Each call is one host; sharing inside it is unchanged.
-  return Layer.fresh(factFeedLayer.pipe(Layer.provideMerge(door)));
+  const start = Layer.effect(
+    HostFactStart,
+    Effect.gen(function* () {
+      return yield* (yield* AuthorityDb)
+        .read(
+          (db) =>
+            db
+              .select({ head: max(hostFact.seq) })
+              .from(hostFact)
+              .get()?.head ?? 0,
+        )
+        .pipe(Effect.orDie);
+    }),
+  );
+  return Layer.fresh(factFeedLayer.pipe(Layer.provideMerge(door), Layer.provideMerge(start)));
 }

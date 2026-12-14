@@ -288,8 +288,17 @@ type AuthoredEvent = Extract<HostEvent, { kind: "document-lifecycle" | "reading"
 
 /** Committed receipts, Work and host-owned events share one publication order. */
 export class HostFacts {
+  private readonly shutdown = new AbortController();
+  readonly closed = this.shutdown.signal;
+
+  async close() {
+    await this.flush();
+    this.shutdown.abort();
+    this.listeners.clear();
+  }
+
   private readonly listeners = new Set<(entry: HostFactEntry) => void>();
-  private delivered?: number;
+  private delivered: number;
   private sincePrune = 0;
   private appended = Promise.resolve();
   private publishing?: Promise<void>;
@@ -301,13 +310,18 @@ export class HostFacts {
     private readonly onCommitted?: (
       entries: ReadonlyArray<{ readonly dep: Agent.FeedDep; readonly seq: number }>,
     ) => void,
-    private readonly retention: { readonly retainFacts?: number; readonly page?: number } = {},
-  ) {}
+    private readonly retention: {
+      readonly retainFacts?: number;
+      readonly page?: number;
+      readonly receiptCursor?: () => number;
+    } = {},
+    start = lastSeq(open().db),
+  ) {
+    this.delivered = start;
+  }
 
   private get handle(): PeDb {
-    const db = this.open();
-    this.delivered ??= lastSeq(db.db);
-    return db;
+    return this.open();
   }
 
   get last(): number {
@@ -405,8 +419,15 @@ export class HostFacts {
   }
 
   async flush(): Promise<void> {
-    await this.appended;
-    while (this.publishing) await this.publishing;
+    // A listener can append while we deliver. Drain that work too, including core commits
+    // since the last interval.
+    let writes;
+    do {
+      writes = this.appended;
+      await writes;
+      this.publish();
+      while (this.publishing) await this.publishing;
+    } while (writes !== this.appended);
   }
 
   private async deliver() {
@@ -418,7 +439,7 @@ export class HostFacts {
       const rows = handle.db
         .select()
         .from(hostFact)
-        .where(gt(hostFact.seq, this.delivered ?? 0))
+        .where(gt(hostFact.seq, this.delivered))
         .orderBy(asc(hostFact.seq))
         .limit(page)
         .all();
@@ -440,7 +461,12 @@ export class HostFacts {
         let deleted = 0;
         do {
           deleted = await handle.write("host-fact.retain", (tx) => {
-            const cutoff = lastSeq(tx) - retainFacts;
+            // Neither the next delivery page nor the independent receipt exporter may lose rows.
+            const cutoff = Math.min(
+              lastSeq(tx) - retainFacts,
+              this.delivered,
+              this.retention.receiptCursor?.() ?? Infinity,
+            );
             if (cutoff <= 0) return 0;
             // Telemetry facts are the journal's to expire. Bound SQLite's RETURNING buffer too.
             const stale = tx

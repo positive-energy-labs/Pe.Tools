@@ -1,0 +1,154 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { feedDep } from "@pe/host-contracts/agent";
+import {
+  ActionJournal,
+  AuthorityDb,
+  hostCoreLayer,
+  RequestIdentity,
+  writer,
+  type Command,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { Context, Effect, Layer } from "effect";
+import { expect, test } from "vite-plus/test";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { feedResponse } from "../src/feed.ts";
+import { HostFacts } from "../src/host-facts.ts";
+import { actionDrainer } from "../src/receipt-export.ts";
+import { effectTest } from "./effect-test.ts";
+
+test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-facts-"));
+  const db = openPeDb(join(root, "pe.db"));
+  let cursor = 0;
+  const facts = new HostFacts(() => db, Date.now, undefined, {
+    page: 2,
+    retainFacts: 3,
+    receiptCursor: () => cursor,
+  });
+  const read = (key: string) => ({ kind: "reading", key, dep: feedDep.shell }) as const;
+  const connect = (after: number) =>
+    feedResponse(facts, new Request("http://pe/feed?after=" + after));
+  try {
+    const seen: number[] = [];
+    facts.subscribe(({ seq }) => {
+      seen.push(seq);
+      if (seq === 1) facts.append(read("listener"));
+    });
+    db.transaction("core.write", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values(
+          Array.from({ length: 5 }, (_, i) => ({
+            kind: "reading",
+            payloadJson: JSON.stringify(read(String(i))),
+            createdMs: Date.now(),
+          })),
+        )
+        .run(),
+    );
+    await facts.flush();
+    expect(seen).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(facts.floor).toBe(1);
+    cursor = 6;
+    await facts.appendAll([read("seven"), read("eight")]);
+    await facts.flush();
+    expect(facts.floor).toBe(6);
+    const gap = connect(0);
+    const replay = connect(5);
+    const slow = connect(8);
+    await facts.appendAll([read("x".repeat(4 * 1024 * 1024))]);
+    await facts.flush();
+    // Closing on backpressure is observable before host shutdown.
+    expect((await slow.text()).match(/^id: \d+/gm)).toEqual(["id: 9"]);
+    const final = connect(9);
+    facts.append(read("last"));
+    await facts.close();
+    expect(await gap.text()).toContain('event: gap\ndata: {"seq":8}');
+    expect((await replay.text()).match(/^id: \d+/gm)).toEqual(["id: 6", "id: 7", "id: 8", "id: 9"]);
+    expect(await final.text()).toContain("id: 10");
+    expect(seen).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+effectTest(
+  "export drains only terminal recognized actions admitted after boot, with the journal's durable join",
+  () =>
+    Effect.gen(function* () {
+      const ctx = yield* Layer.build(
+        hostCoreLayer().pipe(Layer.provideMerge(createInMemoryTestLayer().layer)),
+      );
+      const db = Context.get(ctx, AuthorityDb);
+      const journal = Context.get(ctx, ActionJournal);
+      const human = {
+        requestId: crypto.randomUUID(),
+        caller: { kind: "human", via: "cli" },
+        readOnly: false,
+      } as const;
+      const run = (id: string, key = "host.ops.catalog") =>
+        Effect.gen(function* () {
+          const command: Command<null, null> = {
+            key,
+            bind: () =>
+              Effect.succeed({
+                target: { kind: "host" },
+                claims: [],
+                consumes: [],
+                footprint: [],
+                prepared: null,
+              }),
+            run: () => Effect.succeed({ result: true }),
+          };
+          const receipt = yield* journal.execute(command, null, yield* writer(human), {
+            id,
+            wait: true,
+          });
+          expect(receipt.state).toBe("succeeded");
+        }).pipe(
+          Effect.provide(ctx),
+          Effect.provideService(RequestIdentity, human),
+          Effect.provide(FeedDepsNoopLayer),
+        );
+      yield* run("before");
+      const boot = yield* db.read((tx) => tx.select().from(peDbSchema.command).get()!.firstSeq);
+      const events: Record<string, unknown>[] = [];
+      const drainer = actionDrainer(
+        db,
+        boot,
+        {
+          installId: crypto.randomUUID(),
+          processSessionId: crypto.randomUUID(),
+          component: "host",
+          lane: "dev",
+          version: "dev",
+          build: "dev",
+          commit: "a".repeat(40),
+        },
+        (event) => events.push(event.properties),
+      );
+      yield* run("unknown", "test.unknown");
+      yield* run("after");
+      yield* drainer.drainActions();
+      yield* drainer.drainActions();
+      const kv = yield* db.read((tx) => tx.select().from(peDbSchema.kv).all());
+      const opaque = (kind: string) =>
+        kv.find((row) => row.ns === "opaque" && row.key === JSON.stringify([kind, "after"]))?.value;
+      expect(opaque("action")).toBeTruthy();
+      expect(opaque("action-request")).toBeTruthy();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        op: "host.ops.catalog",
+        outcome: "succeeded",
+        action_id: opaque("action"),
+        request_id: opaque("action-request"),
+      });
+      expect(drainer.actionCursor()).toBeGreaterThan(boot);
+    }),
+);

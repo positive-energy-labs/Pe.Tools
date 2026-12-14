@@ -57,7 +57,7 @@ import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
-import { feedRoute } from "./feed.ts";
+import { feedRoute, openHostFacts } from "./feed.ts";
 import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
@@ -710,6 +710,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
 
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
+      const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
       const history = yield* CheckpointHistory;
       const callbacks = yield* FiberSet.make();
       const runCallback = yield* FiberSet.runtimePromise(callbacks)<RevitFleet | RevitRead>();
@@ -764,12 +765,13 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
         historyRoutes(history),
-        feedRoute,
+        feedRoute(facts),
         adminShutdownRoute,
         adminWindowRoute(inProcProxy),
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
         peRoutesLayer(
+          facts,
           sdkReadings({ kind: "sdk", read: "recents" }),
           hostWork,
           readRuntime,
