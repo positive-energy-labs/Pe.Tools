@@ -1,0 +1,682 @@
+/* Scoped styling for /proto-mans-neon (Manual S, Equipment Selection, Airflow & Ventilation Workbench)
+ * Strictly built on @pe/ui warm paper/ink ground tokens and intrinsic CSS layouts (zero Tailwind breakpoints). */
+
+.mn-stage {
+  position: fixed;
+  inset: 32px 0 0 0;
+  z-index: 20;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  background-color: var(--recess);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  overflow: clip;
+  container: mn-stage / inline-size;
+}
+
+.mn-stage *,
+.mn-stage *::before,
+.mn-stage *::after {
+  box-sizing: border-box;
+}
+
+.mn-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-serif {
+  font-family: var(--font-serif);
+}
+
+/* ── Top Situation Bar ─────────────────────────────────────────────────────── */
+.mn-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 5px 10px;
+  background-color: var(--page);
+  border-bottom: 1px solid var(--line-2);
+  min-inline-size: 0;
+}
+
+.mn-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.mn-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.mn-cond-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.mn-cond-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--artifact);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.mn-cond-label {
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 10px;
+}
+
+.mn-topbar-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Workspace Canvas ──────────────────────────────────────────────────────── */
+.mn-body {
+  min-block-size: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  padding: 8px 8px 46px 8px;
+  gap: 8px;
+}
+
+/* ── Intrinsic Instrument Panes & Tables ───────────────────────────────────── */
+.mn-panel {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background-color: var(--page);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  overflow: clip;
+}
+
+.mn-panel[data-ground="artifact"] {
+  background-color: var(--artifact);
+}
+
+.mn-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--artifact);
+  min-block-size: 32px;
+  flex-wrap: wrap;
+}
+
+.mn-panel-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mn-scroll {
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* ── Tables (Sticky Headers, Zero Wrap Collapse) ───────────────────────────── */
+.mn-table-wrap {
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+
+.mn-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+.mn-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: var(--artifact);
+  color: var(--ink-2);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-align: left;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line-2);
+  white-space: nowrap;
+}
+
+.mn-table thead th.mn-num,
+.mn-table tbody td.mn-num {
+  text-align: right;
+}
+
+.mn-table tbody td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.mn-table tbody tr {
+  cursor: pointer;
+  transition: background-color 80ms ease;
+}
+
+.mn-table tbody tr:hover {
+  background-color: var(--hover);
+}
+
+.mn-table tbody tr[data-selected="true"] {
+  background-color: var(--select);
+}
+
+.mn-table tbody tr[data-parent="true"] {
+  background-color: color-mix(in srgb, var(--artifact) 70%, var(--page));
+  font-weight: 600;
+}
+
+.mn-table tbody tr[data-parent="true"][data-selected="true"] {
+  background-color: var(--select);
+}
+
+/* ── Semantic Marks & Pills ────────────────────────────────────────────────── */
+.mn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.mn-badge[data-tone="alarm"] {
+  color: var(--alarm);
+  border-color: color-mix(in srgb, var(--alarm) 55%, var(--line));
+  background-color: color-mix(in srgb, var(--alarm) 9%, var(--page));
+}
+
+.mn-badge[data-tone="caution"] {
+  color: var(--caution);
+  border-color: color-mix(in srgb, var(--caution) 55%, var(--line));
+  background-color: color-mix(in srgb, var(--caution) 12%, var(--page));
+}
+
+.mn-badge[data-tone="done"] {
+  color: var(--done);
+  border-color: color-mix(in srgb, var(--done) 45%, var(--line));
+  background-color: color-mix(in srgb, var(--done) 10%, var(--page));
+}
+
+.mn-badge[data-tone="commit"] {
+  color: var(--commit);
+  border-color: color-mix(in srgb, var(--commit) 45%, var(--line));
+  background-color: color-mix(in srgb, var(--commit) 10%, var(--page));
+}
+
+.mn-badge[data-tone="pea"] {
+  color: var(--pea);
+  border-color: color-mix(in srgb, var(--pea) 45%, var(--line));
+  background-color: color-mix(in srgb, var(--pea) 10%, var(--page));
+}
+
+.mn-ov-cell {
+  background-color: color-mix(in srgb, var(--caution) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--caution);
+}
+
+.mn-ov-dot {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background-color: var(--caution);
+  flex-shrink: 0;
+}
+
+/* ── Inline Manual S Bullet Gauge ──────────────────────────────────────────── */
+.mn-gauge {
+  display: inline-grid;
+  grid-template-columns: 52px 40px;
+  align-items: center;
+  gap: 5px;
+}
+
+.mn-gauge-track {
+  position: relative;
+  block-size: 10px;
+  background-color: var(--recess);
+  border: 1px solid var(--line);
+  border-radius: 1px;
+  overflow: visible;
+}
+
+.mn-gauge-band {
+  position: absolute;
+  inset-block: 0;
+  background-color: color-mix(in srgb, var(--done) 22%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--done) 55%, var(--line));
+}
+
+.mn-gauge-tick {
+  position: absolute;
+  inset-block: -2px;
+  inline-size: 3px;
+  transform: translateX(-1.5px);
+  border-radius: 1px;
+  background-color: var(--ink);
+}
+
+.mn-gauge-tick[data-tone="alarm"] {
+  background-color: var(--alarm);
+}
+
+.mn-gauge-tick[data-tone="caution"] {
+  background-color: var(--caution);
+}
+
+.mn-gauge-tick[data-tone="done"] {
+  background-color: var(--done);
+}
+
+/* ── Form Controls (House-framed inputs & selects) ─────────────────────────── */
+.mn-input,
+.mn-select,
+.mn-textarea {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink);
+  background-color: var(--page);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  padding: 3px 6px;
+  min-inline-size: 0;
+}
+
+.mn-input-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-input:focus-visible,
+.mn-select:focus-visible,
+.mn-textarea:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.mn-textarea {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  resize: vertical;
+  width: 100%;
+}
+
+/* ── Filter & Telemetry Strips ─────────────────────────────────────────────── */
+.mn-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--page);
+}
+
+.mn-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.mn-kpi {
+  padding: 6px 10px;
+  background-color: var(--page);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-kpi-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-2);
+}
+
+.mn-kpi-val {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.mn-kpi-sub {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+/* ── Variant B: Four-Truth & Room Pressure Bars ────────────────────────────── */
+.mn-b-grid {
+  display: grid;
+  grid-template-columns: minmax(360px, 1.05fr) minmax(420px, 1.35fr);
+  gap: 8px;
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+@container mn-stage (inline-size < 980px) {
+  .mn-b-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mn-pressure-bar {
+  display: grid;
+  grid-template-columns: 1fr 2px 1fr;
+  align-items: center;
+  block-size: 12px;
+  inline-size: 120px;
+  background-color: var(--recess);
+  border: 1px solid var(--line);
+  border-radius: 1px;
+  overflow: clip;
+}
+
+.mn-pressure-left {
+  display: flex;
+  justify-content: flex-end;
+  block-size: 100%;
+}
+
+.mn-pressure-right {
+  display: flex;
+  justify-content: flex-start;
+  block-size: 100%;
+}
+
+.mn-pressure-center {
+  background-color: var(--ink-2);
+  block-size: 100%;
+}
+
+/* ── Variant C: Staged Engineering Binder ──────────────────────────────────── */
+.mn-c-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 8px;
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+@container mn-stage (inline-size < 1040px) {
+  .mn-c-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mn-stage-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  background-color: var(--page);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+}
+
+.mn-stage-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--artifact);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.mn-stage-tab[aria-selected="true"] {
+  background-color: var(--page);
+  border-color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--ink);
+  font-weight: 600;
+}
+
+.mn-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.mn-field-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--artifact);
+}
+
+.mn-field-box label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-2);
+}
+
+.mn-irc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.mn-irc-table th,
+.mn-irc-table td {
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.mn-irc-table th {
+  background-color: var(--artifact);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+
+.mn-irc-active {
+  background-color: color-mix(in srgb, var(--done) 22%, var(--page));
+  outline: 2px solid var(--done);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.mn-bod-sheet {
+  border: 1px solid var(--line-2);
+  background-color: var(--page);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mn-bod-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 230px) 1fr;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--line);
+  font-size: 12px;
+}
+
+/* ── Variant D: Thermal Envelope & Live Topology Atlas ─────────────────────── */
+.mn-d-grid {
+  display: grid;
+  grid-template-columns: minmax(420px, 1.05fr) minmax(440px, 1.25fr);
+  grid-template-rows: 1fr auto;
+  gap: 8px;
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+@container mn-stage (inline-size < 1020px) {
+  .mn-d-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 360px 360px auto;
+  }
+}
+
+.mn-d-telemetry {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  background-color: var(--page);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+}
+
+.mn-svg-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+/* ── Fixed Bottom-Center Dev Variant Switcher Pill ─────────────────────────── */
+.mn-dev-switcher {
+  position: fixed;
+  inset-block-end: 10px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  background-color: #1c1915;
+  color: #f4efe6;
+  border: 1px solid #4c453a;
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.mn-dev-switcher button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #cfc6b6;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
+}
+
+.mn-dev-switcher button:hover {
+  background-color: rgb(255 255 255 / 10%);
+  color: #ffffff;
+}
+
+.mn-dev-switcher button[aria-current="page"] {
+  background-color: #f4efe6;
+  color: #1c1915;
+  font-weight: 600;
+}
+
+.mn-dev-key {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+/* ── Tree Indent SVG Hairlines (no ASCII guides) ───────────────────────────── */
+.mn-tree-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mn-tree-branch {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 14px;
+  border-inline-start: 1px solid var(--line-2);
+  border-block-end: 1px solid var(--line-2);
+  margin-inline-start: 6px;
+  transform: translateY(-3px);
+  flex-shrink: 0;
+}
+
+.mn-divider-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
