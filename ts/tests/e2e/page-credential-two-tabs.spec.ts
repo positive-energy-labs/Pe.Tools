@@ -2,19 +2,32 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { openBrowser, type BrowserPage } from "@pe/browser";
-import { exited, stopOwned, wait } from "./owned-runtime.ts";
+import {
+  checkoutBrowserOrigin,
+  checkoutHostArgs,
+  exited,
+  stopOwned,
+  wait,
+} from "./owned-runtime.ts";
 
 const p3 = process.env.T3CODE_PE_DIR;
 assert.ok(p3, "Set T3CODE_PE_DIR to a built p3 checkout");
+const built = process.argv.includes("--built");
 const root = await mkdtemp(join(tmpdir(), "pe-page-two-tabs-"));
 const home = join(root, "home");
 const slug = "credential-two-tabs";
 const fixture = `<!doctype html>
 <title>Page credential witness</title>
-<style>body{margin:0}button{position:fixed;inset:0;width:100vw;height:100vh}</style>
-<button disabled>Record a note</button>
+<style>
+body{margin:0}
+#note,pe-do button{position:fixed;left:0;width:100vw;height:50vh}
+#note{top:0}
+pe-do button{bottom:0}
+</style>
+<button id="note" disabled>Record a note</button>
+<pe-do key="op:host.status">Host status</pe-do>
 <script src="/pages/pe.js"></script>
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
@@ -22,16 +35,30 @@ const fixture = `<!doctype html>
     base: 0, reduce: (count) => count + 1, render: () => {},
     describe: () => documentId,
   });
-  const button = document.querySelector("button");
+  const command = document.querySelector("pe-do");
+  const button = document.querySelector("#note");
   button.addEventListener("click", async () => {
     await (await kernel).fire({type: "note", documentId});
   });
-  kernel.then(() => { button.disabled = false; });
+  kernel.then(() => {
+    const ready = () => {
+      if (command.dataset.state === "ready") {
+        button.disabled = false;
+        observer.disconnect();
+      }
+    };
+    const observer = new MutationObserver(ready);
+    observer.observe(command, { attributes: true, attributeFilter: ["data-state"] });
+    ready();
+  });
+  command.addEventListener("pe-do", async ({ detail }) => {
+    await (await kernel).fire({type: "host-status", documentId, state: detail.state});
+  });
 </script>`;
 
 type PageState = {
   text: string | null;
-  events: { origin: string; event: { type: string; documentId: string } }[];
+  events: { origin: string; event: { type: string; documentId: string; state?: string } }[];
 };
 
 async function readState(origin: string): Promise<PageState> {
@@ -55,20 +82,28 @@ async function openPage(tab: BrowserPage, origin: string, previous: string | nul
   );
 }
 
-async function write(tab: BrowserPage, origin: string, documentId: string) {
+async function clickFrame(tab: BrowserPage, vertical: number) {
   await tab.send("Page.bringToFront");
-  const point = await tab.evaluate((pageSlug) => {
-    const frame = document.querySelector(`iframe[title="Page ${pageSlug}"]`);
-    const box = frame?.getBoundingClientRect();
-    if (!box || !box.width || !box.height) return null;
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    return document.elementFromPoint(x, y) === frame ? { x, y } : null;
-  }, slug);
-  assert.ok(point, `Page ${documentId} has an unobstructed write button`);
+  const point = await tab.evaluate(
+    (pageSlug, fraction) => {
+      const frame = document.querySelector(`iframe[title="Page ${pageSlug}"]`);
+      const box = frame?.getBoundingClientRect();
+      if (!box || !box.width || !box.height) return null;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height * fraction;
+      return document.elementFromPoint(x, y) === frame ? { x, y } : null;
+    },
+    slug,
+    vertical,
+  );
+  assert.ok(point, "Page button has an unobstructed frame");
   await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
   for (const type of ["mousePressed", "mouseReleased"] as const)
     await tab.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+}
+
+async function write(tab: BrowserPage, origin: string, documentId: string) {
+  await clickFrame(tab, 0.25);
   await wait(
     async () =>
       (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
@@ -98,15 +133,11 @@ try {
     "PE_TEST_HOME_ROOT",
   ] as const)
     Reflect.deleteProperty(env, key);
-  const host = spawn(
-    process.execPath,
-    ["scripts/run-t3-pe.ts", "--t3-dir", resolve(p3), "--frontend", "--no-revit", "--no-tray"],
-    {
-      cwd: new URL("../../apps/host/", import.meta.url),
-      env,
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-    },
-  );
+  const host = spawn(process.execPath, checkoutHostArgs(built), {
+    cwd: new URL("../../apps/host/", import.meta.url),
+    env,
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
   let output = "";
   let spawnError: Error | undefined;
   host.once("error", (error) => {
@@ -123,7 +154,7 @@ try {
         if (spawnError) throw spawnError;
         if (host.exitCode !== null || host.signalCode !== null)
           throw Error("p3 exited during startup");
-        return /Browser: (http:\/\/127\.0\.0\.1:\d+)/.exec(output)?.[1];
+        return checkoutBrowserOrigin(output, built);
       },
       "p3 frontend",
       180_000,
@@ -146,6 +177,18 @@ try {
           ["page", { type: "note", documentId: secondDocument }],
         ],
       );
+      await clickFrame(first, 0.75);
+      const observed = await wait(
+        async () =>
+          (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
+        "sandboxed <pe-do> received its host.status result and wrote it to Page state",
+        15_000,
+      );
+      assert.deepEqual(observed.event, {
+        type: "host-status",
+        documentId: firstDocument,
+        state: "succeeded",
+      });
     } finally {
       await browser.close();
     }
@@ -162,4 +205,6 @@ try {
     stdio: "inherit",
   });
 }
-console.log("Two p3 Chromium Page tabs committed independent writes after the second load.");
+console.log(
+  "Two p3 Chromium Page tabs committed independent notes, and <pe-do> recorded a successful host.status result.",
+);

@@ -6,6 +6,66 @@ import { Schema } from "effect";
 import { bridgeSessionsListSchema } from "@pe/host-contracts/operation-types";
 import { wait } from "./owned-runtime.ts";
 
+export async function verifyProductRoutes(
+  page: BrowserPage,
+  origin: string,
+  exceptions: unknown[],
+) {
+  const routes = {
+    "/duct-systems": 'section[data-teach="e-systems"]',
+    "/fans": 'section[data-teach="calc-roster"]',
+    "/duct-loss": 'section[data-teach="wheel"]',
+    "/rooms": 'section[aria-label="Rooms"]',
+    "/takeoffs": 'section[data-teach="takeoffs"]',
+    "/families": 'section[data-teach="families"]',
+  };
+  for (const [path, selector] of Object.entries(routes)) {
+    const navigation = await page.send("Page.navigate", { url: `${origin}${path}` });
+    assert.equal(navigation.errorText, undefined, path);
+    try {
+      await wait(
+        async () => {
+          assert.deepEqual(exceptions, [], `browser threw on ${path}`);
+          const rendered = await page.evaluate(
+            (pathname, pane, needsProject) => {
+              if (location.pathname !== pathname || document.readyState !== "complete")
+                return false;
+              const region = document.querySelector(pane);
+              if (!region) return false;
+              if (!needsProject) return Boolean(region.getBoundingClientRect().width);
+              // Linux has no Revit document. The route must mount its pane behind the visible gate.
+              return Boolean(
+                region.closest("[inert]") &&
+                document.body.innerText.includes("Open a Revit document to use this tool."),
+              );
+            },
+            path,
+            selector,
+            path !== "/duct-loss",
+          );
+          return rendered ? true : undefined;
+        },
+        `mounted product pane on ${path}`,
+        15_000,
+      );
+    } catch (error) {
+      console.error(
+        await page.evaluate(() => ({
+          path: location.pathname,
+          ready: document.readyState,
+          panes: Array.from(document.querySelectorAll("section[data-teach]"), (pane) => ({
+            teach: pane.getAttribute("data-teach"),
+            width: pane.getBoundingClientRect().width,
+          })),
+          visibleText: document.body.innerText.slice(0, 900),
+        })),
+      );
+      throw error;
+    }
+    console.log(`  [ok] built route ${path}`);
+  }
+}
+
 export interface ReadResponseRecord {
   readonly url: string;
   readonly status: number;
@@ -16,6 +76,33 @@ export interface ReadResponseRecord {
 export interface ActionResponseRecord {
   readonly url: string;
   readonly status: number;
+}
+
+export async function verifyFeedReconnect(
+  browser: BrowserSession,
+  page: BrowserPage,
+  feedResponses: readonly ActionResponseRecord[],
+) {
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const responsesBefore = feedResponses.length;
+  await withPage(browser, async (other) => {
+    await other.send("Page.bringToFront");
+    await wait(
+      async () => (await page.evaluate(() => document.hidden)) || undefined,
+      "settings tab became hidden",
+      10_000,
+    );
+    await page.send("Page.bringToFront");
+    await wait(
+      async () =>
+        feedResponses
+          .slice(responsesBefore)
+          .find(({ status, url }) => status === 200 && new URL(url).searchParams.has("after")),
+      "visible settings tab resumed its live feed from its previous cursor",
+      15_000,
+    );
+  });
+  assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -156,10 +243,10 @@ export async function verifyFeedAndHostInventory(options: {
 }
 
 /**
- * Invariant 1: Dev-proxy forwards `POST /actions/cancel` to the real host (never SPA 404),
- * fails closed `401 context.missing` anonymously, and reaches `actionCancel` when authenticated.
+ * Invariant 1: `POST /actions/cancel` reaches the host, directly or through the dev proxy.
+ * It fails closed with `401 context.missing` anonymously and reaches `actionCancel` with context.
  */
-export async function verifyDevProxyActionCancel(
+export async function verifyActionCancel(
   origin: string,
   page: BrowserPage,
   runtimeService: string,
@@ -197,9 +284,7 @@ export async function verifyDevProxyActionCancel(
   };
   assert.equal(authBody?.error?.code ?? authBody?.refusal?.code, "action.unknown");
   assert.equal(authBody?.error?.details?.notDispatched ?? authBody?.notDispatched, true);
-  console.log(
-    "  [ok] 1. dev-proxy POST /actions/cancel: anon 401 context.missing, auth 404 action.unknown",
-  );
+  console.log("  [ok] 1. POST /actions/cancel: anon 401 context.missing, auth 404 action.unknown");
 }
 
 /** Invariant 2: Bare `/find` outside WebView2 fires 0 `/pe/*`, `/feed*`, or `/actions*` requests. */

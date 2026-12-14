@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { gestures, openBrowser } from "@pe/browser";
-import { exited, stopOwned, wait } from "./owned-runtime.ts";
+import { feedFactSchema, type FeedFact } from "@pe/host-contracts/agent";
+import {
+  checkoutBrowserOrigin,
+  checkoutHostArgs,
+  exited,
+  stopOwned,
+  wait,
+} from "./owned-runtime.ts";
 import {
   verifyBareFindSilent,
-  verifyDevProxyActionCancel,
+  verifyActionCancel,
   verifyFeedAndHostInventory,
+  verifyFeedReconnect,
   verifyLiveHistoryCompareAndRestore,
+  verifyProductRoutes,
   verifySettingsFirmAndConflictSave,
   verifyThemeBootAndWebViewYield,
   verifyTwoTabPlacePersistenceAndClose,
@@ -19,6 +28,8 @@ import {
   type ReadResponseRecord,
 } from "./product-invariants.ts";
 
+const built = process.argv.includes("--built");
+const hostArgs = checkoutHostArgs(built);
 const started = performance.now();
 const root = await mkdtemp(join(tmpdir(), "pe-boot-"));
 const env: NodeJS.ProcessEnv = {
@@ -87,16 +98,12 @@ writeKvJson(
       stdio: "inherit",
     },
   );
-  const host = spawn(
-    process.execPath,
-    ["scripts/run-t3-pe.ts", "--frontend", "--no-revit", "--no-tray"],
-    {
-      cwd: hostDir,
-      env,
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      windowsHide: true,
-    },
-  );
+  const host = spawn(process.execPath, hostArgs, {
+    cwd: hostDir,
+    env,
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    windowsHide: true,
+  });
   let output = "";
   let spawnError: Error | undefined;
   host.once("error", (error) => {
@@ -112,14 +119,14 @@ writeKvJson(
       async () => {
         if (spawnError) throw spawnError;
         if (host.exitCode !== null || host.signalCode !== null)
-          throw new Error("Source Host exited during startup");
-        return /Browser: (http:\/\/127\.0\.0\.1:\d+)/.exec(output)?.[1];
+          throw new Error("Checkout Host exited during startup");
+        return checkoutBrowserOrigin(output, built);
       },
-      "source frontend URL",
+      "checkout frontend URL",
       180_000,
     );
     const initialResponse = await fetch(origin, { signal: AbortSignal.timeout(180_000) });
-    assert.ok(initialResponse.ok, `Source frontend returned HTTP ${initialResponse.status}`);
+    assert.ok(initialResponse.ok, `Checkout frontend returned HTTP ${initialResponse.status}`);
     assert.match(await initialResponse.text(), /<html\b/);
     // Exercise the generated source in a fresh JS realm, as a sandboxed Page loads it.
     const wire = execFileSync(
@@ -156,6 +163,7 @@ writeKvJson(
         const networkUrls: string[] = [];
         const pendingRequests = new Map<string, { url: string; postData?: string }>();
         const feedResponses: ActionResponseRecord[] = [];
+        const feedFacts: FeedFact[] = [];
         const readResponses: ReadResponseRecord[] = [];
         const actionResponses: ActionResponseRecord[] = [];
         let runtimeService: string | undefined;
@@ -236,6 +244,11 @@ writeKvJson(
                 // Ignore invalid URLs.
               }
             }
+          }
+          if (built && method === "Network.eventSourceMessageReceived") {
+            const event = params as { eventName?: string; data?: string };
+            if (event.eventName === "fact" && event.data)
+              feedFacts.push(feedFactSchema.parse(JSON.parse(event.data)));
           }
         });
         await page.send("Runtime.enable");
@@ -338,12 +351,15 @@ writeKvJson(
           readResponses,
           consoleMessages,
         });
-        // Invariant 1: Dev-proxy POST /actions/cancel forwarding + anonymous 401 context.missing.
-        await verifyDevProxyActionCancel(origin, page, runtimeService);
+        // Invariant 1: POST /actions/cancel reaches the host and requires context.
+        await verifyActionCancel(origin, page, runtimeService);
         // Invariant 2: Bare /find outside WebView2 fires 0 /pe|/feed|/actions requests.
         await verifyBareFindSilent(browser, origin);
         // Invariant 3: Theme boot parity + WebView2 auto-yield without/with ?shell.
         await verifyThemeBootAndWebViewYield(browser, origin);
+        if (built) await verifyFeedReconnect(browser, page, feedResponses);
+        const factsBeforeSave = feedFacts.length;
+        const readsBeforeSave = readResponses.length;
         // Invariant 4: FileEditor firm first-save, overwrite, and real 409 conflict save.
         await verifySettingsFirmAndConflictSave({
           page,
@@ -354,6 +370,33 @@ writeKvJson(
           readResponses,
           actionResponses,
         });
+        if (built) {
+          await wait(
+            async () => {
+              const changes = feedFacts.slice(factsBeforeSave).map(({ event }) => event);
+              const work = changes.some(
+                (event) => event.kind === "work" && event.key.includes("Settings/ducts.json"),
+              );
+              const command = changes.some(
+                (event) =>
+                  event.kind === "command" &&
+                  event.key === "settings.apply" &&
+                  event.state === "succeeded",
+              );
+              const reads = readResponses.slice(readsBeforeSave);
+              return work &&
+                command &&
+                reads.some((read) => read.read === "work.timeline" && read.status === 200)
+                ? true
+                : undefined;
+            },
+            "settings Work and command receipt on the resumed feed, with a successful timeline reread",
+            15_000,
+          );
+          console.log(
+            "  [ok] resumed feed carried Settings Work and command changes; timeline read refreshed",
+          );
+        }
         // Invariant 5: Two-tab Place cross-window persistence & close without resurrection.
         await verifyTwoTabPlacePersistenceAndClose({
           browser,
@@ -372,6 +415,7 @@ writeKvJson(
           runtimeService,
           docAPlaceId,
         });
+        if (built) await verifyProductRoutes(page, origin, exceptions);
       } finally {
         await page.release();
       }
@@ -386,6 +430,9 @@ writeKvJson(
     await exited(host, 15_000).catch(() => stopOwned(host));
   }
 } finally {
-  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  execFileSync("python", ["tools/clean.py", root], {
+    cwd: new URL("../../../", import.meta.url),
+    stdio: "inherit",
+  });
 }
 console.log(`Product boot smoke passed in ${Math.round((performance.now() - started) / 1000)}s`);
