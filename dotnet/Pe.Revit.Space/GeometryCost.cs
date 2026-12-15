@@ -32,13 +32,21 @@ internal static class GeometryLedger {
             Retained[newKey] = ids;
         }
     }
+    /// <summary>An operation's one epoch for a source document, taken before it tessellates (World.InitializeSources). A new
+    ///     epoch folds the earlier tessellations into the count; the same one keeps them current.</summary>
+    internal static void Observe(string key, long epoch) {
+        lock (Sync)
+            if (!Retained.TryGetValue(key, out var ids) || ids.Epoch != epoch)
+                Retained[key] = new Counts { Epoch = epoch, Previous = ids?.Total ?? 0 };
+    }
+    // Never read the epoch per element: unobserved, each read mints a new value and would count a re-touch
+    // twice and drop earlier ids from Snapshot (SCT-26). Only a source no operation observed takes one here.
     internal static void Touch(Element element) {
         var key = PeDocumentIdentity.KeyOf(element.Document).Value;
-        var epoch = SpaceWorld.Epoch(element.Document);
         var id = element.Id.Value();
         lock (Sync) {
-            if (!Retained.TryGetValue(key, out var ids) || ids.Epoch != epoch)
-                Retained[key] = ids = new Counts { Epoch = epoch, Previous = ids?.Total ?? 0 };
+            if (!Retained.TryGetValue(key, out var ids))
+                Retained[key] = ids = new Counts { Epoch = SpaceWorld.Epoch(element.Document) };
             ids.Current.Add(id);
         }
     }

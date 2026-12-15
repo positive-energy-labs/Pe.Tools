@@ -120,15 +120,22 @@ public static class DocumentChanges {
             }
         }
 
+        // A subscription still active here was wired during the pause and leaked by its test. Dispose it and
+        // restore the original before failing that test, so later tests never read a tracker Revit does not feed.
         private sealed class Resume(Subscription paused) : IDisposable {
             private bool _done;
             public void Dispose() {
+                Subscription? leaked;
                 lock (Sync) {
                     if (this._done || paused._disposed) return;
-                    if (_active is not null) throw new InvalidOperationException("Dispose the test subscription before resuming.");
-                    _active = paused;
-                    this._done = true;
+                    leaked = _active;
+                    try { leaked?.Dispose(); }
+                    finally {
+                        _active = paused;
+                        this._done = true;
+                    }
                 }
+                if (leaked is not null) throw new InvalidOperationException("Dispose the test subscription before resuming.");
             }
         }
 
