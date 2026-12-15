@@ -180,18 +180,22 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
       },
     );
     let log = "";
-    const streams = { started: performance.now(), ended: 0, marks: new Map<string, number>() };
-    let commitCategory = "none";
+    const streamStart = performance.now();
+    let endedStreams = 0;
+    let claim: { pid: number; atMs: number } | undefined;
+    let commitWarningMs: number | undefined;
     for (const stream of [host.stdout, host.stderr]) {
+      let tail = "";
       stream?.on("data", (chunk) => {
         log = (log + chunk).slice(-6000);
-        for (const marker of [claimMarker, commitMarker])
-          if (!streams.marks.has(marker) && log.includes(marker)) {
-            streams.marks.set(marker, Math.round(performance.now() - streams.started));
-            if (marker === commitMarker) commitCategory = sqliteCategory(log.split(marker).at(-1));
-          }
+        const text = tail + chunk;
+        tail = text.slice(-128);
+        const atMs = Math.round(performance.now() - streamStart);
+        const claimPid = /pe-host service claim acquired pid=(\d+) port=/.exec(text)?.[1];
+        if (!claim && claimPid) claim = { pid: Number(claimPid), atMs };
+        if (text.includes("Could not commit fatal diagnostic")) commitWarningMs ??= atMs;
       });
-      stream?.once("end", () => streams.ended++);
+      stream?.once("end", () => endedStreams++);
     }
     const receipt = await wait(
       async () => {
@@ -219,15 +223,16 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
         "SELECT json_extract(payload_json, '$.body.code') AS code FROM host_fact WHERE kind = 'receipt' AND json_extract(payload_json, '$.body.kind') = 'diagnostic'",
       )
       .all();
-    // SCT-39: the first read's codes are fixed before any evidence read; the assertion stays primary.
-    const firstCodes = rows.slice(0, 8).map((row) => row.code);
+    // SCT-39: preserve the first assertion's observation before using another connection.
+    const firstCodes = ["reading.failed", "process.uncaught"].filter((code) =>
+      rows.some((row) => row.code === code),
+    );
     try {
       expect(rows).toContainEqual({ code: "process.uncaught" });
     } catch (failure) {
       throw withEvidence(failure, () => {
-        const seen = (marker: string) =>
-          streams.marks.get(marker) ?? (streams.ended === 2 ? "absent" : "unknown");
         const second = observeFatalReceipt(desktopPeDbPath(cfg));
+        const complete = endedStreams === 2;
         return {
           checkpoint: "fatal-receipt",
           fatalFileWitness: true,
@@ -235,15 +240,15 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
           second,
           secondSeesMissedReceipt:
             second.observation === "ok"
-              ? second.processUncaught > 0 && !firstCodes.includes("process.uncaught")
+              ? Number(second.counts?.processUncaught) > 0 &&
+                !firstCodes.includes("process.uncaught")
               : "unknown",
           hostPid: receipt.pid ?? "unknown",
           hostStart: receipt.processStartUtc ?? "unknown",
           launcherPid: host?.pid ?? "unknown",
-          streamCoverage: streams.ended === 2 ? "complete" : "unknown",
-          claimAcquiredMs: seen(claimMarker),
-          commitWarningMs: seen(commitMarker),
-          commitWarningCategory: commitCategory,
+          streamCoverage: complete ? "complete" : "unknown",
+          claimAcquiredMs: claim?.pid === receipt.pid && claim ? claim.atMs : "unknown",
+          commitWarningMs: commitWarningMs ?? (complete ? "absent" : "unknown"),
         };
       });
     }
@@ -257,32 +262,27 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
   }
 }, 150_000);
 
-const claimMarker = "pe-host service claim acquired";
-const commitMarker = "Could not commit fatal diagnostic";
-const categories =
-  /(?<busy>busy|locked)|(?<io>full|disk|ioerr)|(?<open>readonly|unable to open|cantopen)|(?<schema>no such table|malformed|corrupt)/i;
-const sqliteCategory = (text = "") =>
-  Object.entries(categories.exec(text)?.groups ?? {}).find(([, hit]) => hit)?.[0] ?? "other";
-// One bounded, independently opened read-only look at the same fixture: capped counts, no rows.
+// One read-only SQLite statement samples all three receipt kinds before teardown.
 const observeFatalReceipt = (path: string) => {
   try {
-    using db = new DatabaseSync(path, { readOnly: true, timeout: 1_000 });
-    const count = (kind: string, key: string, value: string) =>
-      Number(
-        db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM (SELECT 1 FROM host_fact WHERE kind = 'receipt' AND json_extract(payload_json, '$.body.kind') = ? AND json_extract(payload_json, ?) = ? LIMIT 100)",
-          )
-          .get(kind, `$.body.${key}`, value)?.n,
-      );
-    return {
-      observation: "ok" as const,
-      appBoot: count("usage", "event", "app_boot"),
-      readingFailed: count("diagnostic", "code", "reading.failed"),
-      processUncaught: count("diagnostic", "code", "process.uncaught"),
-    };
+    using db = new DatabaseSync(path, { readOnly: true, timeout: 0 });
+    const counts = db
+      .prepare(`
+      SELECT
+        min(100, count(*) FILTER (WHERE bodyKind = 'usage' AND event = 'app_boot')) AS appBoot,
+        min(100, count(*) FILTER (WHERE bodyKind = 'diagnostic' AND code = 'reading.failed')) AS readingFailed,
+        min(100, count(*) FILTER (WHERE bodyKind = 'diagnostic' AND code = 'process.uncaught')) AS processUncaught
+      FROM (SELECT json_extract(payload_json, '$.body.kind') AS bodyKind,
+                   json_extract(payload_json, '$.body.event') AS event,
+                   json_extract(payload_json, '$.body.code') AS code
+            FROM host_fact WHERE kind = 'receipt')
+    `)
+      .get();
+    return { observation: "ok" as const, counts };
   } catch (error) {
-    return { observation: "failed" as const, category: sqliteCategory(String(error)) };
+    const code = error instanceof Error && "errcode" in error ? error.errcode : undefined;
+    const category = code === 5 || code === 6 ? "busy" : "other";
+    return { observation: "failed" as const, category };
   }
 };
 // Evidence decorates the primary failure; a collection error never replaces it.
