@@ -119,19 +119,23 @@ const makeSessionRef = (): RevitSessionRef => ({
 type TestWireReply = { readonly status: number; readonly body: Uint8Array };
 
 const makeFakeRevitTransport = (
-  duplicate: boolean,
+  revit: true | "duplicate" | "withheld",
+  exchanged: string[],
   exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply,
 ) => {
   const sessionRef = makeSessionRef();
   const sessions = [sessionRef];
-  if (duplicate)
+  if (revit !== true)
     sessions.push({
       ...sessionRef,
       sessionId: "second-session",
       sdkSessionId: "second-sdk",
       process: { ...sessionRef.process, id: process.pid + 1, instanceId: "second-instance" },
     });
+  // The desktop transport folds the SDK's SSE event name into the frame, and a fresh stream
+  // opens with a named snapshot: fleet intake refuses anything else once two sessions exist.
   const snapshot = JSON.stringify({
+    event: "snapshot",
     incarnationId: DOC_FENCE.incarnationId,
     seq: 0,
     documents: [
@@ -161,12 +165,17 @@ const makeFakeRevitTransport = (
     RevitTransport,
     RevitTransport.of({
       roster: Stream.make({ sessions, complete: true }).pipe(Stream.concat(Stream.never)),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      // "withheld": the second session is discovered but never sends its document inventory.
+      events: (sessionId) =>
+        revit === "withheld" && sessionId === "second-session"
+          ? Stream.never
+          : Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
       exchange: (sessionId, request) =>
         Effect.sync(() => {
-          if (exchangeHandler) return exchangeHandler(sessionId, request);
           const body = request.body ? JSON.parse(request.body) : {};
           const opKey = body.key ?? body.operationKey;
+          exchanged.push(opKey ?? request.path);
+          if (exchangeHandler) return exchangeHandler(sessionId, request);
           const requestId = typeof body.requestId === "string" ? body.requestId : undefined;
           const replyMeta = {
             ...(requestId ? { requestId } : {}),
@@ -246,7 +255,7 @@ const makeFakeRevitTransport = (
 
 async function bootCutoverHost(options: {
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
-  readonly revit?: boolean | "duplicate";
+  readonly revit?: boolean | "duplicate" | "withheld";
   readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
   readonly onRouteRegistrations?: () => void;
 }) {
@@ -264,6 +273,7 @@ async function bootCutoverHost(options: {
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const readRuntime: DesktopReadRuntime = {};
   const dbPath = desktopPeDbPath(hostOwnership);
+  const exchanged: string[] = [];
 
   const coreLayer = desktopHostLayer(hostOwnership, {
     readRuntime,
@@ -274,7 +284,8 @@ async function bootCutoverHost(options: {
       ...(options.revit
         ? {
             revitTransportLayer: makeFakeRevitTransport(
-              options.revit === "duplicate",
+              options.revit,
+              exchanged,
               options.exchangeHandler,
             ),
           }
@@ -359,6 +370,7 @@ async function bootCutoverHost(options: {
     dbPath,
     serviceContext,
     readRuntime,
+    exchanged,
     config: hostOwnership,
     close: async () => {
       server.closeAllConnections();
@@ -913,28 +925,91 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     });
   }
 
-  test("Families refuses a named scope when two sessions have the Work document open", async () => {
-    const booted = await bootCutoverHost({ revit: "duplicate" });
+  // The duplicate refuses at the roster: no catalog read reaches Revit and no Work is written.
+  async function familiesRefusalAt(revit: "duplicate" | "withheld") {
+    const booted = await bootCutoverHost({ revit });
     const cliToken = mintContext({ kind: "human", via: "cli" });
+    const cliHeaders = {
+      "content-type": "application/json",
+      [HOST_CONTEXT_HEADER]: reveal(cliToken),
+      [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
+    };
+    // The Work as served (`seq` is the host-wide feed position, so it is left out) and as stored:
+    // every Work, its edits and home-file writes in pe.db.
+    const familiesWork = () =>
+      fetch(`${booted.baseUrl}/pe/route-state/families?target=${encodeURIComponent(DOC_KEY)}`, {
+        headers: cliHeaders,
+      })
+        .then((response) => response.json())
+        .then(({ revision, doc }) => ({ revision, doc }));
+    const storedWork = () => {
+      const inspect = openPeDb(booted.dbPath);
+      try {
+        return ([peDbSchema.subject, peDbSchema.workEdit, peDbSchema.homeWrite] as const).map(
+          (table) => inspect.db.select().from(table).all(),
+        );
+      } finally {
+        inspect.close();
+      }
+    };
     try {
-      const result = await stageFamilies(
-        booted.baseUrl,
-        {
-          "content-type": "application/json",
-          [HOST_CONTEXT_HEADER]: reveal(cliToken),
-          [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
-        },
-        ["Supply Diffuser"],
-      );
-      expect(await result.json()).toMatchObject({
-        ok: false,
-        code: "document-unavailable",
-        agentHint: expect.stringContaining("open in 2 Revit sessions"),
-      });
+      const roster = await settle(Context.get(booted.serviceContext, RevitFleet).roster);
+      const before = { work: await familiesWork(), stored: storedWork() };
+      const result = await stageFamilies(booted.baseUrl, cliHeaders, ["Supply Diffuser"]);
+      return {
+        roster,
+        refusal: await result.json(),
+        before,
+        after: { work: await familiesWork(), stored: storedWork() },
+        exchanged: [...booted.exchanged],
+      };
     } finally {
       retireContext(cliToken);
       await booted.close();
     }
+  }
+  const catalogReads = [
+    "revit.catalog.loaded-families",
+    "revit.matrix.loaded-families",
+    "families.read",
+    "revit.read.families",
+  ];
+
+  test("Families refuses a named scope when two sessions have the Work document open", async () => {
+    const seen = await familiesRefusalAt("duplicate");
+    // Both inventories arrived before the request, so the duplicate itself is what refuses.
+    expect({
+      complete: seen.roster.complete,
+      documents: seen.roster.documents.map((doc) => `${doc.sessionId}:${doc.act.key}`).sort(),
+    }).toEqual({
+      complete: true,
+      documents: [
+        `${SESSION_ID}:${FAM_KEY}`,
+        `${SESSION_ID}:${DOC_KEY}`,
+        `second-session:${FAM_KEY}`,
+        `second-session:${DOC_KEY}`,
+      ],
+    });
+    expect(seen.refusal).toMatchObject({
+      ok: false,
+      code: "document-unavailable",
+      agentHint: expect.stringContaining("open in 2 Revit sessions"),
+    });
+    expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
+    expect(seen.after).toEqual(seen.before);
+  });
+
+  test("Families refuses a named scope as incomplete while a session's inventory is withheld", async () => {
+    const seen = await familiesRefusalAt("withheld");
+    expect(seen.roster.complete).toBe(false);
+    expect(seen.roster.documents.map((doc) => doc.sessionId)).not.toContain("second-session");
+    expect(seen.refusal).toMatchObject({
+      ok: false,
+      code: "document-unavailable",
+      agentHint: expect.stringContaining("are incomplete"),
+    });
+    expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
+    expect(seen.after).toEqual(seen.before);
   });
 
   test("Drive 4 (P-067, P-072): Catalog Work routes (parameter-links, data-tables), Family Foundry Work publish, and pointers.*", async () => {
