@@ -130,6 +130,35 @@ public sealed class ScriptBundleOwnerTests {
         Assert.That(chain, Does.Contain(pair.BPath).And.Contain(elsewhereB), chain);
     }
 
+    // A Resolving handler on the owner that faults for an UNRELATED assembly while the requested one is
+    // unresolved must propagate out of the script run: it is not "the owner cannot find it", so neither
+    // the default-context LoadFrom nor the per-run byte-load may run. The custom host redirects B to a
+    // missing file so its Load returns null and its Resolving event fires; Default fires it (B is not in
+    // the TPA). The handler only answers this case's unique B and is removed in finally.
+    [TestCase(HostKind.Custom, TestName = "Owner_handler_fault_for_another_assembly_propagates_from_a_custom_owner")]
+    [TestCase(HostKind.Default, TestName = "Owner_handler_fault_for_another_assembly_propagates_from_the_default_owner")]
+    public void Owner_handler_fault_for_another_assembly_propagates(HostKind kind) {
+        var pair = this.BuildPair();
+        var host = StartHost(pair, kind, kind == HostKind.Custom
+            ? new Dictionary<string, string> { [pair.BName] = Path.Combine(this._root, "missing", pair.BName + ".dll") }
+            : null);
+        var unrelated = "Sct77Unrelated_" + Guid.NewGuid().ToString("N")[..12];
+        Func<AssemblyLoadContext, AssemblyName, Assembly?> handler = (_, name) => name.Name == pair.BName
+            ? throw new FileNotFoundException("SCT-77 test: handler fault for another assembly", unrelated)
+            : null;
+        host.Resolving += handler;
+        try {
+            var failure = Assert.Catch(() => RunReplayScript(pair))!;
+
+            var chain = string.Join(" | ", Chain(failure).Select(e => $"{e.GetType().Name}({(e as FileNotFoundException)?.FileName}): {e.Message}"));
+            TestContext.WriteLine(chain);
+            Assert.That(chain, Does.Contain(unrelated), chain);
+            Assert.That(LoadedNamed(pair.BName), Is.Empty, "no fallback copy (LoadFrom or byte-load) may be bound");
+        } finally {
+            host.Resolving -= handler;
+        }
+    }
+
     // Loads the runtime stand-in and A into the host, B stays unloaded (cold).
     private static AssemblyLoadContext StartHost(Pair pair, HostKind kind, IReadOnlyDictionary<string, string>? redirects = null) {
         if (kind == HostKind.Default) {

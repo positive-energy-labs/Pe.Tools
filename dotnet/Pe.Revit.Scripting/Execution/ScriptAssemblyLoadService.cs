@@ -460,13 +460,13 @@ public sealed class ScriptAssemblyLoadService {
             Assembly loaded;
             try {
                 loaded = owner.LoadFromAssemblyName(assemblyName);
-            } catch (FileNotFoundException) when (owner == AssemblyLoadContext.Default) {
+            } catch (FileNotFoundException ex) when (owner == AssemblyLoadContext.Default && NamesOnly(ex, assemblyName)) {
                 // Session lane: PayloadHost.LoadDev LoadFrom's the payload into Default, whose by-name
                 // load raises AssemblyResolve with no requesting assembly, so the runtime's LoadFrom
                 // handler cannot answer. That handler binds the host's own later request as
                 // <requester folder>\<name>.dll, which is exactly this in-bundle candidate.
                 loaded = Assembly.LoadFrom(candidatePath);
-            } catch (FileNotFoundException) {
+            } catch (FileNotFoundException ex) when (NamesOnly(ex, assemblyName)) {
                 return null;
             }
             var candidateMvid = TryReadDiskMvid(candidatePath);
@@ -477,6 +477,24 @@ public sealed class ScriptAssemblyLoadService {
                 + $"'{loaded.Location}' (MVID {loaded.ManifestModule.ModuleVersionId}), not the candidate '{candidatePath}' "
                 + $"(MVID {candidateMvid}) the script compiled against. Refusing to bind a different copy.",
                 assemblyName.FullName);
+        }
+
+        // "The owner cannot find it" is a chain of FileNotFoundExceptions that name ONLY the requested
+        // assembly (.NET 8 wraps a Resolving/AssemblyResolve handler's fault as the inner exception
+        // of an outer one naming the request). Any other name is a handler or transitive failure:
+        // it propagates instead of being read as "not found" and falling back.
+        private static bool NamesOnly(Exception? exception, AssemblyName requested) {
+            for (; exception != null; exception = exception.InnerException) {
+                if (exception is not FileNotFoundException { FileName: { } fileName })
+                    return false;
+                try {
+                    if (!string.Equals(new AssemblyName(fileName).Name, requested.Name, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                } catch (Exception) {
+                    return false; // unparsable FileName: no match
+                }
+            }
+            return true;
         }
 #endif
 
