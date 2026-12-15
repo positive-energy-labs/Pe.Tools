@@ -1,3 +1,4 @@
+using Pe.Revit.Documents;
 using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
@@ -32,13 +33,26 @@ internal static class GeometryLedger {
             Retained[newKey] = ids;
         }
     }
+    /// <summary>An operation's one epoch for a source document, taken before it tessellates (World.InitializeSources). A new
+    ///     epoch folds the earlier tessellations into the count; the same one keeps them current.</summary>
+    internal static void Observe(string key, long epoch) {
+        lock (Sync)
+            if (!Retained.TryGetValue(key, out var ids) || ids.Epoch != epoch)
+                Retained[key] = new Counts { Epoch = epoch, Previous = ids?.Total ?? 0 };
+    }
+    // Observed, an opening's epoch holds between edits and advances with each, so a standalone read after an edit
+    // (idle link tripwire, OriginalCurves on an older world) is charged to the live epoch. Unobserved, every read
+    // mints a new value: keep the operation's, or a re-touch counts twice and Snapshot drops earlier ids (SCT-26).
+    // ponytail: an unobserved standalone touch joins the last operation's epoch. Counts only; its entry points
+    // (Partition.PrewitnessOnIdle, Verbs.OriginalCurves) would take their own epoch to close that.
     internal static void Touch(Element element) {
-        var key = PeDocumentIdentity.KeyOf(element.Document).Value;
-        var epoch = SpaceWorld.Epoch(element.Document);
+        var document = element.Document;
+        var key = PeDocumentIdentity.KeyOf(document).Value;
+        long? live = DocumentChanges.Of(document) is null ? null : SpaceWorld.Epoch(document);
         var id = element.Id.Value();
         lock (Sync) {
-            if (!Retained.TryGetValue(key, out var ids) || ids.Epoch != epoch)
-                Retained[key] = ids = new Counts { Epoch = epoch, Previous = ids?.Total ?? 0 };
+            if (!Retained.TryGetValue(key, out var ids) || live is { } epoch && ids.Epoch != epoch)
+                Retained[key] = ids = new Counts { Epoch = live ?? SpaceWorld.Epoch(document), Previous = ids?.Total ?? 0 };
             ids.Current.Add(id);
         }
     }
