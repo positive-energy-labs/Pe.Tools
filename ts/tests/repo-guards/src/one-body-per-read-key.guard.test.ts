@@ -6,6 +6,7 @@ import { expect, test } from "vite-plus/test";
 import { makeDesktopReadDefinitions } from "../../../apps/host/src/reads/desktop-reads.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
+const rel = (file: string) => relative(root, file).replaceAll("\\", "/");
 const registry = "packages/host-core/src/reads/registry.ts";
 const core = "packages/host-core/src/compose.ts";
 
@@ -79,7 +80,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
               (declaration) =>
                 ts.isInterfaceDeclaration(declaration.parent) &&
                 declaration.parent.name.text === name &&
-                relative(root, declaration.getSourceFile().fileName) === owner,
+                rel(declaration.getSourceFile().fileName) === owner,
             ),
           );
   const isDefinition = (type: ts.Type) => hasReadType(type, registry, "RegisteredRead");
@@ -105,7 +106,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
         if (symbol && symbol.flags & ts.SymbolFlags.Alias)
           symbol = checker.getAliasedSymbol(symbol);
         const declaration = symbol?.valueDeclaration;
-        const owner = declaration && relative(root, declaration.getSourceFile().fileName);
+        const owner = declaration && rel(declaration.getSourceFile().fileName);
         if (
           owner === "packages/host-contracts/src/agent/product.ts" &&
           symbol?.name === "product"
@@ -184,6 +185,7 @@ test("every served read has one defineRead body, one registry, and no nested exe
   const definitions = makeDesktopReadDefinitions({});
   expect(definitions.filter((def) => "run" in def).map((def) => def.key)).toEqual([]);
   const served = definitions.map((def) => def.key).sort();
+  expect(declared.length).toBeGreaterThan(0);
   expect(declared.filter((key) => !served.includes(key))).toEqual([]);
   expect(served).toEqual([...new Set(served)]);
   expect(bodies.sort()).toEqual(served);
