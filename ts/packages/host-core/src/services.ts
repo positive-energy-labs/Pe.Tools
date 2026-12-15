@@ -14,6 +14,7 @@ import type {
   DocumentLineageEvent,
   ExecutionTarget,
   FeedDep,
+  OpenFence,
   Footprint,
   NativeArgs,
   NativeValue,
@@ -511,6 +512,10 @@ export interface SettingTier {
   readonly value: unknown;
   readonly problem: string | null;
 }
+/** A document by key, or as the caller named it: key, and optionally its session and exact fence. */
+export type SettingsDocument =
+  | DocumentKey
+  | { readonly key: DocumentKey; readonly session?: string; readonly fence?: OpenFence };
 /** Implemented by w2-homes-and-settings; the read-only face of `HomesService`. */
 export class HomeRead extends Context.Service<
   HomeRead,
@@ -524,10 +529,10 @@ export class HomeRead extends Context.Service<
     /** One owner's settings file in every tier that applies to the document, most specific first. */
     readonly tiers: (
       owner: string,
-      document: DocumentKey | null,
+      document: SettingsDocument | null,
     ) => Effect.Effect<ReadonlyArray<SettingTier>, Refused, FeedDeps>;
     readonly projectHome: (
-      document: DocumentKey,
+      document: SettingsDocument,
     ) => Effect.Effect<Option.Option<HomeRef>, Refused, FeedDeps>;
   }
 >()("pe/HomeRead") {}

@@ -11,9 +11,11 @@ import { join } from "node:path";
 import { bindWork, documentKeySchema, familyCatalogRequest } from "@pe/host-contracts/agent";
 import {
   ActionJournal,
+  HomeRead,
   hostCoreLayer,
   ReadDoor,
   RequestIdentity,
+  RunRegistry,
   RevitFleet,
   RevitRead,
   RevitTransport,
@@ -25,6 +27,9 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { designLayers } from "@pe/ducts-host";
+import { ductsRulings } from "@pe/ducts-host/action-runtime";
+import { HomeFiles } from "@pe/host-internal/home-files";
+import { snapshot as ductSliceSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
@@ -33,11 +38,18 @@ import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
+import { actCapability, type CapabilityActPorts } from "../src/capability-act.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { settingsGatewayLocal } from "../src/tiered-settings.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { pictureCaptures, settle } from "./effect-test.ts";
 
+const ductSnapshot = () => ({
+  ...structuredClone(ductSliceSnapshot),
+  nodes: ductSliceSnapshot.nodes.map((node) =>
+    node.kind === "equipment" ? { ...node, family: "Fan Coil Unit", type: "FC-1" } : node,
+  ),
+});
 const KEY = documentKeySchema.parse("key-only-model");
 const FAMILIES = "revit.catalog.loaded-families";
 const log = (stage: string, value: unknown) =>
@@ -62,7 +74,9 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
   const config = resolveDesktopHostConfig();
 
   // Revit at the wire: record every dispatch; answer the family catalog with one loaded family.
-  const dispatched: Array<{ session: string; key: string }> = [];
+  const dispatched: Array<{ session: string; key: string; body: Record<string, unknown> }> = [];
+  /** Per-key wire answers a test installs (the Ducts plan/apply ops); everything else passes through. */
+  const answers = new Map<string, unknown>();
   const catalog = {
     summary: { truncated: false },
     families: [
@@ -83,14 +97,10 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
           if (request.method !== "POST" || request.path !== "/op/run")
             return wire.exchange(sessionId, request);
           const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
-          dispatched.push({ session: sessionId, key: body.key });
-          if (body.key !== FAMILIES) return wire.exchange(sessionId, request);
-          const reply = {
-            requestId: body.requestId,
-            key: body.key,
-            verdict: "ok",
-            result: catalog,
-          };
+          dispatched.push({ session: sessionId, key: body.key, body });
+          const result = body.key === FAMILIES ? catalog : answers.get(body.key);
+          if (result === undefined) return wire.exchange(sessionId, request);
+          const reply = { requestId: body.requestId, key: body.key, verdict: "ok", result };
           return Effect.succeed({
             status: 200,
             body: new TextEncoder().encode(JSON.stringify(reply)),
@@ -191,6 +201,8 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
     roster,
     homes,
     dispatched,
+    answers,
+    base,
     families: () => dispatched.filter((d) => d.key === FAMILIES).map((d) => d.session),
     fence,
     soleA: async () => {
@@ -420,4 +432,250 @@ test("SCT-47 project home by key waits for every session's inventory and never w
   await h.releaseB(true);
   const duplicate = await read("after-duplicate-snapshot");
   expect(duplicate).toEqual({ refused: expect.stringMatching(/ambiguous/) });
+});
+
+test("SCT-49 a Ducts plan and apply naming A's exact opening read A's settings while B is unknown", async ({
+  onTestFinished,
+}) => {
+  const h = await boot(onTestFinished);
+  // Each home names a different parameter slot. The slot rides on the roster read's wire request,
+  // so the dispatch itself shows whose settings the action read.
+  const settingsOf = { a: h.homes.a.settings, b: h.homes.b.settings };
+  writeFileSync(
+    settingsOf.a,
+    JSON.stringify({ source: "A", parameters: { requiredEsp: "A_ESP" } }),
+  );
+  writeFileSync(
+    settingsOf.b,
+    JSON.stringify({ source: "B", parameters: { requiredEsp: "B_ESP" } }),
+  );
+  const settingsBytes = () => [settingsOf.a, settingsOf.b].map((p) => readFileSync(p, "utf8"));
+  const before = settingsBytes();
+  h.answers.set("ducts.snapshot.roster", ductSnapshot());
+  h.answers.set("ducts.apply.plan", {
+    previewOnly: true,
+    writes: [{ kind: "store", id: 0, outcome: "planned" }],
+    counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
+    storeRevision: 1,
+  });
+  h.answers.set("ducts.apply", {
+    previewOnly: false,
+    writes: [{ kind: "store", id: 0, outcome: "written" }],
+    counts: { planned: 0, written: 1, refused: 0, unchanged: 0 },
+    storeRevision: 2,
+  });
+
+  const by = await settle(
+    writer({ caller: { kind: "human", via: "local" }, requestId: "sct49", readOnly: false }).pipe(
+      Effect.provide(h.ctx),
+    ),
+  );
+  const workspace = new RouteWorkspace({
+    registrations: createRouteRegistrations((effect) => settle(effect.pipe(Effect.provide(h.ctx)))),
+    workRead: Context.get(h.ctx, WorkRead),
+    workWrite: Context.get(h.ctx, WorkWrite),
+    workRoutes: Context.get(h.ctx, WorkRoutes),
+    run: (eff) => settle(eff.pipe(Effect.provide(FeedDepsNoopLayer))),
+  });
+  await workspace.ready;
+  const ducts = bindWork("duct-systems", KEY);
+  expect((await workspace.start(bindWork("fans", KEY), {}, by)).ok).toBe(true);
+  expect((await workspace.start(ducts, {}, by)).ok).toBe(true);
+  const staged = await workspace.write(ducts, "duct-systems", by, {
+    kind: "apply",
+    expectedRevision: (await workspace.view(ducts, "duct-systems"))!.revision,
+    press: "press-sct49",
+    label: "Stage one rule table so the plan has a write",
+    patches: [
+      { path: ["rules", "elbow-round-smooth", "edit"], value: { value: { table: "CD3-21" } } },
+    ],
+  });
+  expect(staged.ok).toBe(true);
+
+  const journal = Context.get(h.ctx, ActionJournal);
+  const files = Context.get(
+    await settle(Layer.build(HomeFiles.layer()).pipe(Scope.provide(Scope.makeUnsafe()))),
+    HomeFiles,
+  );
+  const deps = { files, captures: { kept: {} as never } };
+  const exact = (session: string, fence = h.fence(session)) => ({
+    kind: "document" as const,
+    key: KEY,
+    fence,
+    session,
+  });
+  /** The real Ducts command body through the real journal: bind, prepare (settings), then native. */
+  const act = async (stage: string, key: "sheet.plan" | "sheet.apply", target: object) => {
+    const from = h.dispatched.length;
+    const cmd = ductsRulings(key, key === "sheet.plan" ? "plan" : "apply")(deps);
+    // Apply retires the staged cell, so each act binds the Work revision it reads now.
+    const revision = (await workspace.view(ducts, "duct-systems"))!.revision;
+    const exit = await settle(
+      Effect.exit(
+        journal
+          .execute(cmd, { work: { key: ducts, revision } }, by, {
+            target: target as never,
+            wait: true,
+          })
+          .pipe(Effect.provide(h.ctx), Effect.provide(FeedDepsNoopLayer)),
+      ),
+    );
+    const sent = h.dispatched.slice(from).map(({ session, key, body }) => ({
+      session,
+      key,
+      target: body.target,
+      requiredEsp: JSON.stringify(body).match(/"requiredEsp":"([^"]*)"/)?.[1],
+    }));
+    const outcome = Exit.isSuccess(exit)
+      ? { state: exit.value.state, problem: (exit.value as { problem?: unknown }).problem }
+      : {
+          refused:
+            JSON.stringify(exit.cause).match(/"problem":"([^"]*)"/)?.[1] ??
+            JSON.stringify(exit.cause),
+        };
+    log(stage, { complete: (await h.roster()).complete, ...outcome, sent });
+    return { ...outcome, sent };
+  };
+  const onlyA = (sent: Array<{ session: string; target: unknown; requiredEsp?: string }>) => {
+    expect(sent.length).toBeGreaterThan(0);
+    for (const s of sent) {
+      expect(s.session).toBe("revit-a");
+      expect(s.target).toEqual({ key: KEY, fence: h.fence("revit-a") });
+    }
+  };
+
+  await h.soleA();
+  const sole = await act("ducts-sole-plan", "sheet.plan", exact("revit-a"));
+  expect(sole.state).toBe("succeeded");
+  onlyA(sole.sent);
+  expect(sole.sent.find((s) => s.key === "ducts.snapshot.roster")?.requiredEsp).toBe("A_ESP");
+
+  await h.discoverB();
+  // The witnessed refusal: the plan names A's exact opening, yet its settings lookup went by key.
+  const plan = await act("ducts-withheld-exact-plan", "sheet.plan", exact("revit-a"));
+  expect(plan.state, JSON.stringify(plan)).toBe("succeeded");
+  onlyA(plan.sent);
+  expect(plan.sent.find((s) => s.key === "ducts.snapshot.roster")?.requiredEsp).toBe("A_ESP");
+  expect(plan.sent.map((s) => s.key)).toContain("ducts.apply.plan");
+  const apply = await act("ducts-withheld-exact-apply", "sheet.apply", exact("revit-a"));
+  expect(apply.state, JSON.stringify(apply)).toBe("succeeded");
+  onlyA(apply.sent);
+  expect(apply.sent.map((s) => s.key)).toContain("ducts.apply");
+  expect(apply.sent.find((s) => s.key === "ducts.snapshot.roster")?.requiredEsp).toBe("A_ESP");
+
+  // Fail closed: key only while B is unknown, and a fence that no longer names A's opening.
+  const keyOnly = await act("ducts-withheld-key-only", "sheet.plan", {
+    kind: "document",
+    key: KEY,
+  });
+  expect(keyOnly.refused, JSON.stringify(keyOnly)).toBe("document-inventory-incomplete");
+  expect(keyOnly.sent).toEqual([]);
+  // The same key-only plan through capabilities.act, the door Pea and Pages use. That door turns a
+  // key into an exact opening before the journal sees it, so it must refuse here itself. The only
+  // glue is the registry's lookup of `sheet.plan`; the journal and the Ducts body are the real ones.
+  const ports = {
+    run: <A, E>(work: Effect.Effect<A, E>) =>
+      settle(work.pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(h.ctx))) as Promise<A>,
+    fleet: h.fleet,
+    journal,
+    runs: Context.get(h.ctx, RunRegistry),
+    workspace,
+    owners: {
+      executeCommand: (
+        admission: { key: string; id: string; target: object; input: unknown },
+        identity: { requestId: string },
+      ) =>
+        journal.execute(ductsRulings("sheet.plan", "plan")(deps), admission.input as never, by, {
+          id: admission.id,
+          target: admission.target as never,
+        }),
+    },
+  } as unknown as CapabilityActPorts;
+  const viaAct = async (stage: string) => {
+    const from = h.dispatched.length;
+    const outcome = await actCapability(
+      {
+        key: "op:sheet.plan",
+        target: { kind: "document", key: KEY },
+        input: {
+          work: { key: ducts, revision: (await workspace.view(ducts, "duct-systems"))!.revision },
+        },
+      },
+      { requestId: `sct49-${stage}`, caller: { kind: "human", via: "local" }, readOnly: false },
+      ports,
+    );
+    const sent = h.dispatched.slice(from).map(({ session, key }) => ({ session, key }));
+    log(stage, { complete: (await h.roster()).complete, outcome, sent });
+    return { outcome, sent };
+  };
+  const actKeyOnly = await viaAct("act-withheld-key-only");
+  expect(actKeyOnly.outcome).toMatchObject({
+    kind: "refused",
+    code: "document-inventory-incomplete",
+  });
+  expect(actKeyOnly.sent).toEqual([]);
+  const stale = await act(
+    "ducts-withheld-stale-fence",
+    "sheet.plan",
+    exact("revit-a", { incarnationId: "revit-a", openId: "reopened", keyEpoch: 1 }),
+  );
+  expect(stale.refused).toBe("target.document-closed");
+  expect(stale.sent).toEqual([]);
+  // The settings lookup itself, for an opening that changes between bind and prepare.
+  const tiers = async (stage: string, document: Parameters<HomeRead["Service"]["tiers"]>[1]) => {
+    const exit = await settle(
+      Effect.exit(
+        Effect.flatMap(HomeRead, (homes) => homes.tiers("ducts", document)).pipe(
+          Effect.provide(FeedDepsNoopLayer),
+          Effect.provide(h.ctx),
+        ),
+      ),
+    );
+    const outcome = Exit.isSuccess(exit)
+      ? { project: exit.value.find((t) => t.home.tier === "project")?.value ?? null }
+      : {
+          refused: JSON.stringify(exit.cause)
+            .match(/"problem":"([^"]*)","message":"([^"]*)"/)
+            ?.slice(1),
+        };
+    log(stage, outcome);
+    return outcome;
+  };
+  expect(await tiers("tiers-exact-a", exact("revit-a"))).toEqual({
+    project: { source: "A", parameters: { requiredEsp: "A_ESP" } },
+  });
+  expect(
+    (
+      await tiers(
+        "tiers-stale-fence",
+        exact("revit-a", { ...h.fence("revit-a"), openId: "reopened" }),
+      )
+    ).refused?.[0],
+  ).toBe("stale-fence");
+  expect((await tiers("tiers-gone-session", exact("revit-c"))).refused?.[0]).toBe(
+    "document-closed",
+  );
+  const keyOnlyTiers = await tiers("tiers-key-only", KEY);
+  expect(keyOnlyTiers.refused?.[0]).toBe("document-inventory-incomplete");
+  expect(keyOnlyTiers.refused?.[1]).toMatch(
+    /revit-a, revit-b are incomplete.*Retry after they arrive\.$/,
+  );
+  expect(keyOnlyTiers.refused?.[1]).not.toMatch(/specify a session/);
+
+  // B now holds the same key: the session still names A's opening; the key alone is ambiguous.
+  await h.releaseB(true);
+  const dup = await act("ducts-duplicate-exact-plan", "sheet.plan", exact("revit-a"));
+  expect(dup.state).toBe("succeeded");
+  onlyA(dup.sent);
+  expect(dup.sent.find((s) => s.key === "ducts.snapshot.roster")?.requiredEsp).toBe("A_ESP");
+  const dupKeyOnly = await act("ducts-duplicate-key-only", "sheet.plan", {
+    kind: "document",
+    key: KEY,
+  });
+  expect(dupKeyOnly.refused).toBe("target.ambiguous");
+  expect(dupKeyOnly.sent).toEqual([]);
+
+  // No home was written: both settings files hold their original bytes, and B received no dispatch.
+  expect(settingsBytes()).toEqual(before);
+  expect(h.dispatched.filter((d) => d.session === "revit-b")).toEqual([]);
 });

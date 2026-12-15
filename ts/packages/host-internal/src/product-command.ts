@@ -73,6 +73,8 @@ export const openProductDocument = Effect.fn("Product.openDocument")(function* (
   const resolved = yield* resolveOpenDocument(target);
   return {
     ...resolved,
+    /** The document as the caller named it, before `resolveOpenDocument` picked an opening. */
+    named: target,
     target: { kind: "document" as const, ...resolved.act, session: resolved.sessionId },
   };
 });

@@ -631,7 +631,13 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         );
         const { by, doc, work, target } = ctx;
         const pods = yield* deps.pods(target);
-        const opening = { act: ctx.act, openDoc: ctx.openDoc, sessionId: ctx.sessionId, target };
+        const opening = {
+          act: ctx.act,
+          openDoc: ctx.openDoc,
+          sessionId: ctx.sessionId,
+          named: ctx.named,
+          target,
+        };
         if (ctx.openDoc.isFamilyDocument) return yield* refused("Select an open project document");
         let paired: { item: Plan; result: Agent.FamilyPlanResult }[];
         let batch: boolean;
