@@ -67,7 +67,7 @@ All estimates from wave 2 on are provisional, calibrated from wave 1. Portable g
 - **sct/observations** · Compare SDK keys exactly. Order each admitted edit once per opening in `dotnet/Pe.Revit`. Preserve the SDK filter, empty rollback, idle checks, save, rekey, close and link lifetimes. Invalidate synchronously. Copy bounded values off-thread for private history with gap intervals and witnessed receipt IDs. Cap IDs, queue and retained bytes. Own `AppCore.cs`, `DocumentCacheMaintenance.cs`, `SpaceWorld.cs`, `DocShadow.cs` and change handling in `SyncDigestStore.cs`. Preserve FamilySnapshotStore validation, Parameter Links updater, raw effect monitoring, script save holds and sync status. Check subscription teardown and rekey collisions. T2/J3 — rollback, delete, late completion or reopen must defeat stale reuse.
 
 Wave: 2 sct/acquisition sct/reuse
-Wave-Status: 2 ACTIVE
+Wave-Status: 2 CLOSED
 Estimate: sct/acquisition 1.5h 950L +
 Estimate: sct/reuse 3.5h 650L +
 
@@ -77,6 +77,7 @@ Acquisition keeps its first calibration, with added time for native and host pro
 - **sct/reuse** · Use one decision for actual Space Sweep and schedule grid snapshots through direct and capability requests. Reuse Fleet, FactClock, read dependencies and heavy cache. Invalidate broadly first, including event loss or overflow with unchanged roster entries. Resolve the exact session, refuse ambiguity and preserve read-only history on direct requests. Verify basis on hits and after asynchronous work. Validate natively or reacquire if continuity is uncertain. Keep dated schedule reads, live cell validation and multi-family apply intact. T2/J3 — compare forced fresh values, bindings and coverage after edits, new members, link reload, disconnect, races, active-view changes and reopen. Check row limits independently of page limits. Own `SpaceOps.cs`, `ts/packages/host-core/src/{reads,cache,fleet}` and host `call-route.ts`, `capability-act.ts`, `schedule-actions.ts`, `heavy-read-stores.ts`, `document-marks.ts` and schedule readers. Freeze shared evidence DTOs before splitting. Keep one owner for catalog generation per tip.
 
 Wave: 3 sct/history sct/routing
+Wave-Status: 3 ACTIVE
 Estimate: sct/history 4h 900L +
 Estimate: sct/routing 2.5h 1200L +
 
@@ -86,7 +87,10 @@ Wave 3 estimates are repriced from waves 1 and 2: implementation ran shorter tha
 - **sct/routing** · Use portable math for diverse 3D candidates and steering. Check the assembled continuous path after every edit, including leads, bends, clearances, connection exemptions and keep-outs. Separate advisory paths from certified answers. T5/J5 — require a usable clear route in the fully covered empty control. Never certify the same route through a keep-out or closed solid in the first foot. Refusal is valid. Exercise a mid-route obstacle, missing coverage and a late edit. Time acquisition, loaded queries and end-to-end steering separately. Coordinate catalog changes with history on the shared base. Own portable routing and `SpaceOps.cs`. No duplicate engine or installer work.
 
 Wave: 4 sct/placement
+Wave-Status: 4 ACTIVE
 Estimate: sct/placement 2.5h 200L +
+
+Wave 2 closed at `1b0985ef7`. Acquisition took 1.5 hours as forecast. Replacement reuse changed 1,059 production lines against 650 estimated. Track both changed and net lines for Placement. Keep the approved 1,150 changed-line target and +200 net estimate. The current forecast of 1,165 changed lines needs a checkpoint before further production edits. Placement remains paused pending the SDK-backed baseline and independent conversion proof.
 
 - **sct/placement** · Share acquisition and clearance checks. Retain fixed-elevation orthogonal planning, bend limits, takeoffs, risers, stubs, blocker explanations, manual steering, scoped exemptions, Keep and cleanup. Validate live drafts and coverage inside Revit and inspect resulting ducts, fittings, insulation and connector pairs. T5/J6 — test same-title disposable models with opposing connection intent, rollback after recording a solve, a valid hand drag, a late conflict and a keep-out beside a real connection. Reject obsolete clean decisions. Observe `dotnet/Pe.Revit.Placement`, Space and `ts/products/ducts/contract/src/pea-guide.ts`.
 
