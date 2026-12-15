@@ -107,6 +107,29 @@ public sealed class SpaceRouteTests {
         Assert.That(actual with { Polyline = expected.Polyline }, Is.EqualTo(expected));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BendOrWaypointWithLeadExitsOutsideTheCorridorIsRefusedButTheStraightRunIsNot(bool waypoint) {
+        // Both lead exits (x = 4.5 and 1.5 ft) fall outside this 1.75 to 4.25 ft corridor.
+        var straightOnly = Corridor with {
+            Corridor = [1.75, 0, .5, 4.25, 20, 11.5],
+            To = Corridor.To with { Point = [4, 10, 6] }
+        };
+        var bent = waypoint
+            ? straightOnly with { Waypoints = [[3, 10, 6]] }
+            : straightOnly with { To = straightOnly.To with { Point = [4, 12, 6] } };
+        var read = Capture(request: straightOnly).WithoutBodies();
+        var refused = read.Solve(bent);
+        Assert.That(refused.Refusal, Is.EqualTo("A lead exit or steering point is outside the corridor."));
+        Assert.That(refused.Certified, Is.Empty);
+        Assert.That(refused.Advisory, Is.Empty);
+        // The straight exception: no bend, no waypoint, so the exits never need corridor room.
+        var straight = read.Solve(straightOnly);
+        Assert.That(straight.Refusal, Is.Null);
+        Assert.That(straight.Certified.Single().Polyline,
+            Is.EqualTo(new[] { straightOnly.From.Point, straightOnly.To.Point }));
+    }
+
     [Test]
     public void DistinctOptionsChangeBothElevationAndPlanAndCheckAgain() {
         var read = Capture();
