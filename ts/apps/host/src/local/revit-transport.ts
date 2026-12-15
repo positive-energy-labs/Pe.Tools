@@ -223,7 +223,15 @@ export function desktopRevitTransportLayer(
               Stream.timeout(eventsSilenceTimeout),
               Stream.decodeText(),
               Stream.pipeThroughChannel(Sse.decode()),
-              Stream.map((event) => event.data),
+              // SDK document frames carry their name only in the SSE header.
+              Stream.mapEffect(({ event, data }) =>
+                event === "message"
+                  ? Effect.succeed(data)
+                  : Effect.try({
+                      try: () => JSON.stringify({ ...JSON.parse(data), event }),
+                      catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
+                    }),
+              ),
               Stream.catch((cause) =>
                 cause instanceof TransportLost
                   ? Stream.fail(cause)

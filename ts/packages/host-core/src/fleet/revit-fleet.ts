@@ -1,10 +1,15 @@
-import type { DocumentActTarget, DocumentLineageEvent } from "@pe/host-contracts/agent";
+import type {
+  DocumentKey,
+  DocumentActTarget,
+  DocumentLineageEvent,
+} from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireFields,
   BridgeWireRoutes,
 } from "@pe/host-contracts/pe-revit-contract";
 import {
+  Clock,
   Context,
   Deferred,
   Duration,
@@ -77,6 +82,21 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
     cancelRetryTimeout: DEFAULT_CANCEL_RETRY_TIMEOUT,
   }),
 });
+
+/** Called at intake before lossy UI fan-out. Standalone fleets have no host to invalidate. */
+export class FleetIntake extends Context.Service<
+  FleetIntake,
+  {
+    readonly observedSince: number;
+    readonly changedAt: (key: DocumentKey) => number | null;
+    readonly basis: (doc: FleetDocument) => object | undefined;
+    readonly accept: (
+      roster: FleetRoster,
+      explicit?: readonly FleetDocument[],
+      broken?: string | true,
+    ) => Effect.Effect<void>;
+  }
+>()("pe/FleetIntake") {}
 
 interface ActiveAttempt {
   readonly requestId: string;
@@ -159,7 +179,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
   Layer.effect(
     RevitFleet,
     Effect.gen(function* () {
+      const time = yield* Clock.Clock;
       const transport = yield* RevitTransport;
+      const intake = Option.getOrUndefined(yield* Effect.serviceOption(FleetIntake));
       const blobs = yield* BlobStore;
       const limits = yield* RevitFleetLimits;
 
@@ -213,6 +235,14 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const publishEvent = (event: FleetEvent) =>
         PubSub.publish(eventsPubSub, event).pipe(Effect.asVoid);
+
+      const publishRoster = (explicit?: readonly FleetDocument[], broken?: string | true) => {
+        const roster = buildRoster();
+        return Effect.andThen(
+          intake?.accept(roster, explicit, broken) ?? Effect.void,
+          publishEvent({ type: "roster", roster }),
+        );
+      };
 
       const rememberSettled = (
         requestId: string,
@@ -525,7 +555,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       projectHomeKey(current.act) === cacheKey
                     ) {
                       entry.documents.set(openId, { ...current, projectHome: path });
-                      yield* publishEvent({ type: "roster", roster: buildRoster() });
+                      yield* publishRoster();
                     }
                   }
                 }
@@ -638,10 +668,30 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     }
                   }
 
+                  const gap =
+                    entry.cursor &&
+                    (entry.cursor.incarnationId !== frame.incarnationId ||
+                      frame.seq < entry.cursor.seq ||
+                      frame.seq > entry.cursor.seq + 1);
                   entry.cursor = { incarnationId: frame.incarnationId, seq: frame.seq };
                   entry.streamLost = false;
 
-                  yield* publishEvent({ type: "roster", roster: buildRoster() });
+                  const appliedAtMs = time.currentTimeMillisUnsafe();
+                  yield* publishRoster(changedDocs, gap ? sessionId : undefined);
+                  if (changedDocs.length || gap)
+                    yield* Effect.logInfo(
+                      "fleet.intake " +
+                        JSON.stringify({
+                          sessionId,
+                          appliedAtMs,
+                          event: frame.event,
+                          seq: frame.seq,
+                          incarnationId: frame.incarnationId,
+                          documents: (gap ? [...entry.documents.values()] : changedDocs).map(
+                            (d) => ({ ...d.act, changeRevision: d.changeRevision }),
+                          ),
+                        }),
+                    );
                   for (const doc of changedDocs) {
                     yield* publishEvent({ type: "document-changed", document: doc });
                   }
@@ -657,7 +707,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     // Preserve session and documents on transport loss; mark roster incomplete.
                     if (!entry.streamLost) {
                       entry.streamLost = true;
-                      yield* publishEvent({ type: "roster", roster: buildRoster() });
+                      yield* publishRoster(undefined, sessionId);
                     }
                   }),
               }),
@@ -689,6 +739,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         if (!entry) return;
         entry.closed = true;
         sessions.delete(sessionId);
+        yield* publishRoster();
         yield* FiberMap.remove(watchers, sessionId);
         yield* FiberMap.remove(workers, sessionId);
         yield* drainSessionQueue(entry, "Revit session ended before this request was dispatched.");
@@ -696,6 +747,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
+        if (transportComplete && !next.complete) {
+          transportComplete = false;
+          yield* publishRoster(undefined, true);
+        }
         transportComplete = next.complete;
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
 
@@ -730,7 +785,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           );
           yield* wakeSessionWaiters((sid) => !present.has(sid));
         }
-        yield* publishEvent({ type: "roster", roster: buildRoster() });
+        yield* publishRoster();
       });
 
       yield* transport.roster.pipe(Stream.runForEach(applyRoster), Effect.forkScoped);

@@ -7,7 +7,12 @@ import { expect, test } from "vite-plus/test";
 const repo = resolve(import.meta.dirname, "../../../..");
 /** The host modules that append facts: only a dep one of them names ever moves a read. */
 const HOMES = "ts/packages/host-core/src/homes/index.ts";
-const PUBLISHERS = ["ts/apps/host/src/feed.ts", "ts/apps/host/src/pe-services.ts", HOMES];
+const PUBLISHERS = [
+  "ts/packages/host-core/src/compose.ts",
+  "ts/apps/host/src/feed.ts",
+  "ts/apps/host/src/pe-services.ts",
+  HOMES,
+];
 /**
  * A tier watcher names every tier it sees, so a setting publisher's variable tier covers each
  * literal tier a reader names. Every other literal (a home key, a capture store) needs its own
