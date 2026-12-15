@@ -10,17 +10,39 @@ Start from `826eff15d` on `crusade/space-change-time-20261215`. Treat `crusade/s
 - An **edit** belongs to one open document and an ordered sequence. Remember additions, changes, deletions, undo, redo and gaps as available. A **sync** is an occurrence even if its content repeats or capture fails. **Content** can be deduplicated. Establish shared ancestry only from evidence. Preserve Save As, detach, reopen, renumbering and concurrent-local distinctions under ADR 0060.
 - **History** retains bounded evidence under an explicit retention policy. **Cache** contents are disposable. Removing cache entries must preserve promised history. A digest of IDs, version stamps and bounds cannot replay geometry. Retain selected exact inputs with their coverage for replay. Describe missing, partial, expired and unobserved states honestly.
 - Best effort for recording. Conservative reuse for reads. A frozen preview remains inspectable. A write needs live validation inside Revit at the point of mutation. Never equate freshness, completeness and absence of hits.
-- Preserve public script and Pod capabilities, eight spatial operations, viewer export including overview and focus modes, room inference and measurement, exact slices and original CAD curves. Account for legacy whole-model reads, cancellation and resource budgets. Recover existing Placement intent, draft editing, keep, cleanup, reporting and connection semantics. Seek an owner ruling before retiring relied-on or emerging behavior.
+- Preserve public script and Pod capabilities, eight spatial operations, viewer export including overview and focus modes, room inference and measurement, exact slices and original CAD curves. Retain whole-model script reads, scene cancellation and budgets, and cost reporting on scoped reads. Recover existing Placement intent, draft editing, keep, cleanup, reporting and connection semantics. Seek an owner ruling before retiring relied-on or emerging behavior.
 
-### Ownership contracts
+### Geometry
 
-| Question | Geometry | Change and reuse | History and Placement |
-|---|---|---|---|
-| Who owns the fact? | Revit captures. One portable library computes queries and clearance. | The document tracker orders native observations. Query owners declare scope. One rule decides whether evidence is sufficient for reuse. | Project owns verified workshared versions. Host owns receipts and local observations. T3 owns runs. Revit owns actual construction. |
-| Which identity? | Source, stable element, placement transform, representation and exact reach. Rebind numeric IDs live. | SDK document key, internal opening, sequence and question dependencies including potential new members. | Distinct occurrence, content hash and proven parent links. Join by ID, never by time. |
-| When is it trustworthy? | Publish complete checked bytes atomically. Incomplete sources stay visible. | Reject stale in-flight publication. Unknown previous bounds, indirect dependencies or lost continuity widen invalidation. | Record capture outcome independently. Attach receipt references when witnessed. Validate the current draft before conversion and inspect the result. |
-| What crosses the boundary? | Revit-free values. C# DTOs and generated operations. Viewer output may omit triangles. | Bounded evidence across the existing SDK and host. No Revit objects off-thread. | A derived Timeline read, with private edits separate from project-visible changes. Historical reads have no write authority. |
-| What disappears? | Duplicate math, competing acquisition and mutable pack ownership after parity. | Independent cache change listeners and timestamp guesses for migrated reads. Keep host ordering distinct from native observation order. | No duplicate T3 records, cache-derived ancestry, or independent Placement obstacle walk. |
+1. Revit captures geometry. Portable math answers spatial questions from those values.
+2. Bind an observation to source, opening, placement, stable element, reach, representation and frame.
+3. Publish checked bytes atomically. Preserve coverage and uncertainty independently of cache freshness.
+4. Revit objects stay native. Preserve public script calls, generated operations and the scene file's consumers.
+5. Remove duplicated math and the Placement walk only after behavior is witnessed. Keep distinct planning rules where the questions differ.
+
+### Change and reuse
+
+1. The SDK tracker identifies openings. One native sequence orders admitted edits. Host facts order host publications separately.
+2. Match the exact key, session, opening, key epoch, native revision, resolved question, contributing placements and rules. Include potential new members.
+3. Invalidate synchronously. Check on lookup and again before publishing or returning. A race, ambiguous target, gap or uncertain basis requires a fresh read or an explicit retry.
+4. Keep native objects on the API turn. Carry bounded plain data and witnessed request IDs only. Use existing Fleet, host read and cache services.
+5. Remove redundant cache subscriptions and timestamp guesses. Preserve operation monitoring, save holds, Parameter Links and sync completion status.
+
+### History
+
+1. Revit observes sync outcomes. The project owns verified physical versions, the host owns private observations and receipts, and T3 owns runs.
+2. Distinguish an occurrence from its optional content hash and any evidenced parent. Keep the original opening and local provenance.
+3. Record the outcome independently of content collection. Validate referenced bytes. Bound pending and retained storage. Represent skipped, failed, partial, expired and missing evidence explicitly.
+4. Timeline joins records by witnessed IDs. Replay uses retained inputs, coverage and rules independently of cache. Historical positions have no write authority.
+5. Remove reliance on timestamps, latest cache entries and Work checkpoints as proof of model state. Preserve diagnostic file comparison including nonphysical subjects.
+
+### Placement conversion
+
+1. The selected Revit document and current tagged placeholders own geometry. The originating solve owns branch intent.
+2. Match the document, solve generation and actual draft membership. Preserve deliberate hand edits to those members. A directory name cannot establish identity.
+3. Validate before mutation and inspect construction afterward. A rolled-back or superseded solve must not authorize conversion or Keep.
+4. Keep scripting and draft semantics. Pass one in-memory result through automatic clean gating and conversion.
+5. Remove authority from title-based lookup, mutable rereads and scans of saved paths after conversion.
 
 ## Ordered deletable slices
 
@@ -30,33 +52,33 @@ Wave: 0 sct/obligations
 Wave-Status: 0 ACTIVE
 Estimate: sct/obligations 1.5h 120L 0
 
-- **sct/obligations** · Freeze before/after questions, map each relied-on, emerging and experimental capability to owner, disposition and proof. Check current baseline including guards and dependent packages. Reproduce the connector-lead counterexample on the experiment. Inventory change listeners and hidden script callers. Pin fixtures before deletion. Falsifier T0/J1/J2 — differing acquisition scope or dropped Room, CAD, Pod or viewer behavior invalidates comparison. Observe `dotnet/Pe.Revit.Tests`, `tools/space-proof`, `ts/products/ducts/contract`.
+- **sct/obligations** · Freeze matched questions and map each relied-on, emerging and experimental capability to its owner, disposition and witness. Verify baseline, guards, catalog and importers. Capture real Sweep, Slice and Probe answers and the viewer's scene membership, payload and gaps. Preserve whole-model scripts, the document-profiler Pod, Room and Takeoff consumers and original CAD curves. Pin Placement behavior before deletion. T0/J1/J2 — mismatched scope or a missing consumer invalidates the comparison. Observe `dotnet/Pe.Revit.Tests`, `tools/space-proof`, `examples/pods/document-profiler` and `ts/products/ducts/contract`.
 
 Wave: 1 sct/geometry sct/observations
-Estimate: sct/geometry 3h 450L -
+Estimate: sct/geometry 3h 450L 0
 Estimate: sct/observations 2h 350L +
 
-- **sct/geometry** · Extract one portable kernel for spatial indexing, exact Sweep, Slice, Probe, transforms and containment. Keep Revit acquisition in `dotnet/Pe.Revit.Space`. Preserve evidence for incomplete and non-manifold inputs and compact Pea answers without losing detail. T1/J2 — containment, sparse reach, vertical probes, mirrored winding, loaded links and raw room boundaries must survive. Observe `dotnet/Pe.Space`, `dotnet/Pe.Shared.RevitData/Space`, Partition and Takeoff.
-- **sct/observations** · Consolidate document changes for Space, DocShadow and sync capture. Begin a bounded private sequence with gaps and receipt links where available. Flush plain data off-thread. Preserve save, close, rekey and rollback behavior. T2/J3 — empty rollback, late result, delete and reopen must invalidate old evidence. Observe `dotnet/Pe.Revit`, `dotnet/Pe.App/AppCore.cs`, `dotnet/Pe.Revit.Global/Services/Host`. Settle Space wiring on a shared base with geometry.
+- **sct/geometry** · Extract double-precision spatial indexing, transforms and query math into a Revit-free library. Keep capture native. Preserve public Sweep's UNKNOWN when it lacks a surface witness. Prove closed-solid containment separately for routing. T1/J2 — test open shells, sparse reach, vertical probes, exact slices, mirrored winding, loaded links and raw room boundaries. Observe proposed `dotnet/Pe.Space`, `dotnet/Pe.Revit.Space/{Bvh,Types,Verbs,TriangleBox,SceneFocusIndex}.cs`, `dotnet/Pe.Shared.RevitData/Space`, Partition and Takeoff. Own solution and portable test references. Freeze shared geometry and evidence signatures on the common base before forking. Leave SpaceWorld to observations.
+- **sct/observations** · Compare SDK keys exactly. Order each admitted edit once per opening in `dotnet/Pe.Revit`. Preserve the SDK filter, empty rollback, idle checks, save, rekey, close and link lifetimes. Invalidate synchronously. Copy bounded values off-thread for private history with gap intervals and witnessed receipt IDs. Cap IDs, queue and retained bytes. Own `AppCore.cs`, `DocumentCacheMaintenance.cs`, `SpaceWorld.cs`, `DocShadow.cs` and change handling in `SyncDigestStore.cs`. Preserve FamilySnapshotStore validation, Parameter Links updater, raw effect monitoring, script save holds and sync status. Check subscription teardown and rekey collisions. T2/J3 — rollback, delete, late completion or reopen must defeat stale reuse.
 
 Wave: 2 sct/acquisition sct/reuse
 Estimate: sct/acquisition 3h 750L +
 Estimate: sct/reuse 2h 300L +
 
-- **sct/acquisition** · One acquisition path with bounded immutable records and a cheap warm index. Preserve live IDs, links, level-dependent CAD, worksets, options, cropped multi-solid DirectShapes, transforms and concurrent publication. Separate exact query geometry from display projection. T1/T3/J1 — identical matched answers, fewer native calls, no stale warm hits or permanent full-cache failure. Observe `dotnet/Pe.Revit.Space` and `SpaceSceneOps.cs`.
-- **sct/reuse** · Apply the same reuse rule to a corridor and a real schedule. Use existing host fact ordering, read dependencies and heavy cache. Start with broad eviction. Track old and new bounds or narrower categories only where measured. Compare decisions against forced fresh results before trusting selective reuse. T2/J3 — new membership, indirect edits, disconnect and late completion cannot serve stale current data. Observe `ts/packages/host-core/src/{reads,cache,fleet}`, `ts/apps/host/src/{document-marks,heavy-read-stores,schedule-actions}.ts` and schedule readers. Leave unrelated write journal changes out.
+- **sct/acquisition** · Build on the shared partition reader. Keep the distinct focus, overview, reach and import rules for scene and query planning. Use bounded warm metadata, operation-owned meshes and immutable disk records. Preserve live IDs, links, levels affecting CAD, worksets, options, cropped multi-solid DirectShapes and transforms. Keep exact inputs separate from display projection. T1/T3/J1 — compare matched geometry and native calls. Verify existing bytes on deduplication. Exercise concurrent same-content publication, interruption, corruption and bounded eviction. Own `dotnet/Pe.Revit.Space` including SpaceWorld, `LinkedGeometryStore`, `Scene.cs` and `SpaceSceneOps.cs`. Preserve the scene path, integrity checks and consumers.
+- **sct/reuse** · Use one decision for actual Space Sweep and schedule grid snapshots through direct and capability requests. Reuse Fleet, FactClock, read dependencies and heavy cache. Invalidate broadly first, including event loss or overflow with unchanged roster entries. Resolve the exact session, refuse ambiguity and preserve read-only history on direct requests. Verify basis on hits and after asynchronous work. Validate natively or reacquire if continuity is uncertain. Keep dated schedule reads, live cell validation and multi-family apply intact. T2/J3 — compare forced fresh values, bindings and coverage after edits, new members, link reload, disconnect, races, active-view changes and reopen. Check row limits independently of page limits. Own `SpaceOps.cs`, `ts/packages/host-core/src/{reads,cache,fleet}` and host `call-route.ts`, `capability-act.ts`, `schedule-actions.ts`, `heavy-read-stores.ts`, `document-marks.ts` and schedule readers. Freeze shared evidence DTOs before splitting. Keep one owner for catalog generation per tip.
 
 Wave: 3 sct/history sct/routing
 Estimate: sct/history 3h 650L +
 Estimate: sct/routing 3h 900L +
 
-- **sct/history** · Deliver a narrow read from two observed workshared syncs through physical element comparison and one retained corridor replay after cache eviction. Record failed captures and identical syncs. Preserve observed edit then undo locally. Exercise two locals and distinguish actor from synchronizer. Keep a bounded retention policy and measure bytes and sync latency. T4/J4 — state loss, invented ancestry, misattribution or a false zero diff fails. Observe `ElementVersionDigestCollector.cs`, `ElementVersionDigestContracts.cs`, `SyncDigestStore.cs`, `ElementDigestOps.cs`, host facts, receipts and history reads. Record any revision to ADR 0061 in a successor ADR.
-- **sct/routing** · Reuse the kernel for diverse 3D candidates and interactive steering. Verify the final continuous route including leads, bends, clearances and keep-outs. Separate advisory paths from certified answers. Time matched loaded queries and end-to-end steering separately. T5/J5 — a keep-out crossing the first foot, a newly obstructed path or missing coverage cannot yield current CLEAR. Observe portable routing and `SpaceOps.cs`. Try a bounded resident helper only if measurements justify its lifecycle. No duplicate engine or installer work.
+- **sct/history** · Compare physical changes across two workshared syncs and replay one retained corridor after restart and cache eviction. Exercise two disposable locals, identical content, missed capture, late settlement and edit then undo. Distinguish roster observation from native events and author from synchronizer. Measure bytes and sync time. Keep diagnostic digest comparisons, including nonphysical subjects. T4/J4 — no invented ancestry, false zero diff or lost retained inputs. Own `ElementVersionDigestCollector.cs`, `ElementVersionDigestContracts.cs`, `SyncDigestStore.cs`, `ElementDigestOps.cs`, `pe-services.ts`, `session-inventory.ts`, `host-facts.ts`, `shell-timeline.ts`, receipts and replay reads. Record changes to ADR 0061 in a successor ADR.
+- **sct/routing** · Use portable math for diverse 3D candidates and steering. Check the assembled continuous path after every edit, including leads, bends, clearances, connection exemptions and keep-outs. Separate advisory paths from certified answers. T5/J5 — require a usable clear route in the fully covered empty control. Never certify the same route through a keep-out or closed solid in the first foot. Refusal is valid. Exercise a mid-route obstacle, missing coverage and a late edit. Time acquisition, loaded queries and end-to-end steering separately. Coordinate catalog changes with history on the shared base. Own portable routing and `SpaceOps.cs`. No duplicate engine or installer work.
 
 Wave: 4 sct/placement
-Estimate: sct/placement 2.5h 400L -
+Estimate: sct/placement 2.5h 200L +
 
-- **sct/placement** · Remove duplicate acquisition and routing where the replacement carries the behavior. Preserve typed scripts, manual steering, connection exemptions and human control. Validate live placeholders and current coverage inside the Revit operation before conversion. Report constructed ducts, fittings, insulation and connection failures. T5/J6 — a hand drag or late obstruction must defeat an obsolete clean result. Observe `dotnet/Pe.Revit.Placement`, Space and the Ducts scripting guide.
+- **sct/placement** · Share acquisition and clearance checks. Retain fixed-elevation orthogonal planning, bend limits, takeoffs, risers, stubs, blocker explanations, manual steering, scoped exemptions, Keep and cleanup. Validate live drafts and coverage inside Revit and inspect resulting ducts, fittings, insulation and connector pairs. T5/J6 — test same-title disposable models with opposing connection intent, rollback after recording a solve, a valid hand drag, a late conflict and a keep-out beside a real connection. Reject obsolete clean decisions. Observe `dotnet/Pe.Revit.Placement`, Space and `ts/products/ducts/contract/src/pea-guide.ts`.
 
 ## Deletion criteria
 
@@ -75,6 +97,7 @@ Estimate: sct/placement 2.5h 400L -
 
 ## Decision log
 
+- 2026-12-15 · Owner approved the five waves and revised contracts. Protect Placement steering and validate the live draft. Standalone and automatic conversions stay held for the same-title solve risk pending independent verification of the fix.
 - 2026-12-15 · Owner prioritizes Space, generalized change-aware caching close behind, then Placement. Historical reconstruction is a long-term objective. Preserve useful intermediate evidence with bounded effort.
 - 2026-12-15 · Design proposal for verification against [ADR 0061](../../adr/0061-each-fact-has-one-owner-the-timeline-is-a-view.md) — distinguish the occurrence of sync from its digest and shared ancestry. Keep [ADR 0072](../../adr/0072-portable-effect-host-core.md) separation of rebuildable cache and retained history.
-- 2026-12-15 · Reference evidence only. The experimental warm scene preserved triangle bytes while cutting acquisition time. All 51 segments in six saved live route options were UNKNOWN. A deterministic lead through a keep-out returned CLEAR while the same solid returned HIT. Reproduce these on matched inputs before claiming improvement.
+- 2026-12-15 · Reference evidence only. The experimental warm scene preserved triangle bytes while cutting acquisition time. All 51 segments in six saved live route options were UNKNOWN. A deterministic lead through a keep-out returned CLEAR while the same solid returned HIT. The three-case deterministic replay reproduced the defect on experimental sources. Establish fresh baseline and candidate evidence separately.
