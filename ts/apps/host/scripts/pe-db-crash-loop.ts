@@ -23,7 +23,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
@@ -184,6 +184,8 @@ export async function check(root: string, id: string, phase: Phase, floor: numbe
       Effect.succeed({ kind: "unknown" as const, dispatched: true, message: "unsettled" }),
     cancel: () => Effect.void,
   };
+  // The authority layer borrows the process-shared pe.db; whoever boots the host closes it
+  // (as `plugin.ts` does), or its handles outlive the check and pin the root on Windows.
   // effect-edge: island, phase 5
   const recovered = await Effect.runPromise(
     Effect.gen(function* () {
@@ -209,7 +211,7 @@ export async function check(root: string, id: string, phase: Phase, floor: numbe
       ),
       Effect.scoped,
     ),
-  );
+  ).finally(() => closeSharedPeDb(dbPath(root)));
 
   // Re-inspect SQLite after recovery.
   const db = openPeDb(dbPath(root));
