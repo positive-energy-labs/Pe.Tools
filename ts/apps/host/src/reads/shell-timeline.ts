@@ -14,7 +14,9 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import type { HostFactEntry } from "../host-facts.ts";
+import type { HostFactEntry, HostFacts } from "../host-facts.ts";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
@@ -112,11 +114,23 @@ type PeaSession = {
 
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
+// SyncDigestStore.DirectoryOf uses a private alphabet with '+' and '/' mapped to '_' and '-'.
+function snapshotPath(root: string, source: string, hash: string) {
+  const directory = createHash("sha256")
+    .update(source)
+    .digest("base64")
+    .replaceAll("+", "_")
+    .replaceAll("/", "-")
+    .replace(/=+$/, "");
+  return join(root, directory, hash + ".json.gz");
+}
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
   sessions: readonly PeaSession[] = [],
+  history?: { root: string; gap: HostFacts["historyGap"] },
 ): ShellTimeline {
   const scope = { document };
   const events: ShellTimelineEvent[] = [];
@@ -219,6 +233,11 @@ export function projectShellTimeline(
               native.Synchronizer && `Synchronizer ${native.Synchronizer}`,
               "Edit authors unknown",
               native.ContentId ? `Physical digest ${native.ContentId}` : "No digest",
+              native.Sha256 && `Snapshot SHA-256 ${native.Sha256}`,
+              history &&
+                native.Sha256 &&
+                native.Source &&
+                `Snapshot path ${snapshotPath(history.root, native.Source, native.Sha256)}`,
               native.Gaps?.length || native.ChangedElements === null
                 ? "Incomplete change observation"
                 : null,
@@ -266,5 +285,29 @@ export function projectShellTimeline(
   }
 
   // Owner replay order breaks equal timestamps, including distinct revisions of the same item.
-  return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
+  const gap = history?.gap;
+  const visible = events
+    .sort((left, right) => left.at - right.at)
+    .slice(-SHELL_TIMELINE_LIMIT + (gap ? 1 : 0));
+  if (gap) {
+    visible.push({
+      kind: "history-gap",
+      lane: "machine",
+      scope: { machine: true },
+      source: { owner: "machine", id: gap.id, revision: 1 },
+      at: gap.detected,
+      actor: null,
+      target: null,
+      label: "Machine history may be incomplete",
+      detail: [
+        gap.unacknowledged && `Unacknowledged expired occurrence ${gap.unacknowledged}`,
+        gap.discontinuity && "Discontinuity in expiry evidence of unknown extent",
+        "Affected documents unknown",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
+    visible.sort((left, right) => left.at - right.at);
+  }
+  return { events: visible };
 }

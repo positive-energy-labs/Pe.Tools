@@ -361,6 +361,29 @@ type AuthoredEvent =
       native?: never;
     });
 
+const expiryKey = { ns: "meta", key: "document-expiry" };
+const expiryState = z.strictObject({
+  last: z.uuid(),
+  gap: z
+    .strictObject({
+      id: z.uuid(),
+      detected: z.int(),
+      unacknowledged: z.uuid().nullable(),
+      discontinuity: z.boolean(),
+    })
+    .nullable(),
+});
+function expiryOf(db: PeDbConnection) {
+  const row = db
+    .select({ value: kv.value })
+    .from(kv)
+    .where(and(eq(kv.ns, expiryKey.ns), eq(kv.key, expiryKey.key)))
+    .get();
+  return row && expiryState.parse(JSON.parse(row.value));
+}
+
+export type Expiry = { last: string; previous: string | null };
+
 /** The occurrence id and the feed publication commit together. A crash between a scan and its
  * acknowledgement can repeat delivery even when the same host has already expired its feed row. */
 export function importOccurrences(
@@ -368,19 +391,19 @@ export function importOccurrences(
   occurrences: readonly z.output<typeof occurrenceSchema>[],
   retained: readonly string[],
   now: number,
+  expiry?: Expiry,
 ) {
   const ns = "document-occurrence";
   const landed = [];
+  const acknowledged = (id: string) =>
+    tx
+      .select()
+      .from(kv)
+      .where(and(eq(kv.ns, ns), eq(kv.key, id)))
+      .get();
   for (const raw of occurrences) {
     const native = occurrenceSchema.parse(raw);
-    if (
-      tx
-        .select()
-        .from(kv)
-        .where(and(eq(kv.ns, ns), eq(kv.key, native.Id)))
-        .get()
-    )
-      continue;
+    if (acknowledged(native.Id)) continue;
     const event: HostEvent = {
       kind: "document-lifecycle",
       action: native.Action,
@@ -398,6 +421,36 @@ export function importOccurrences(
       .values({ ns, key: native.Id, value: String(seq) })
       .run();
     landed.push({ seq, dep: Agent.feedDep.document(native.DocumentKey) });
+  }
+  // Check before pruning acknowledgements. Remember one warning even if the next expiry
+  // is fully accounted for, and invalidate every document's timeline on a new warning.
+  if (expiry) {
+    const old = expiryOf(tx);
+    if (old?.last !== expiry.last) {
+      const unknown = (old?.last ?? null) !== expiry.previous;
+      const missing = !acknowledged(expiry.last);
+      let gap = old?.gap ?? null;
+      if (unknown || missing) {
+        gap = {
+          id: expiry.last,
+          detected: now,
+          unacknowledged: missing ? expiry.last : (gap?.unacknowledged ?? null),
+          discontinuity: unknown || !!gap?.discontinuity,
+        };
+        const event = { kind: "reading", key: Agent.SHELL_TIMELINE_READ, dep: Agent.feedDep.shell };
+        const { seq } = tx
+          .insert(hostFact)
+          .values({ kind: "reading", payloadJson: JSON.stringify(event), createdMs: now })
+          .returning({ seq: hostFact.seq })
+          .get()!;
+        landed.push({ seq, dep: event.dep });
+      }
+      const value = JSON.stringify({ last: expiry.last, gap });
+      tx.insert(kv)
+        .values({ ...expiryKey, value })
+        .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
+        .run();
+    }
   }
   tx.delete(kv)
     .where(
@@ -473,12 +526,17 @@ export class HostFacts {
     void this.appendAll([event]).catch((error) => console.error("Host fact append failed", error));
   }
 
+  get historyGap() {
+    return expiryOf(this.handle.db)?.gap;
+  }
+
   importNative(
     occurrences: readonly z.output<typeof occurrenceSchema>[],
     retained: readonly string[],
+    expiry?: Expiry,
   ) {
     const landed = this.handle.transaction("host-fact.native", (tx) =>
-      importOccurrences(tx, occurrences, retained, this.now()),
+      importOccurrences(tx, occurrences, retained, this.now(), expiry),
     );
     this.onCommitted?.(landed);
     this.publish();

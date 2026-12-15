@@ -202,10 +202,36 @@ public static class SyncDigestStore {
             if (bytes.Length > 128 * 1024) throw new InvalidDataException("Oversize document occurrence.");
             StoredFile.WriteAtomic(Path.Combine(folder, $"{this._order:D19}-{entry.Id:D}.json"), bytes);
             try {
-                foreach (var file in Directory.EnumerateFiles(folder, "*.json")
-                             .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit))
-                    File.Delete(file);
+                var expired = Directory.EnumerateFiles(folder, "*.json")
+                    .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit).Reverse().ToArray();
+                if (expired.Length == 0) return;
+                // Multiple Revit processes can reach the same machine spool.
+                using var mutex = new System.Threading.Mutex(false, "Pe.Tools.OccurrenceExpiry");
+                try { mutex.WaitOne(); } catch (System.Threading.AbandonedMutexException) { }
+                try {
+                    foreach (var file in expired)
+                        if (File.Exists(file)) Expire(folder, file);
+                } finally { mutex.ReleaseMutex(); }
             } catch (Exception error) { Log.Warning(error, "Could not expire document occurrences"); }
+        }
+
+        // One machine-wide handoff, independent of the document that happens to trigger expiry.
+        // Publish before deleting. A skipped predecessor means the extent of loss is unknown.
+        private static void Expire(string folder, string file) {
+            var marker = Path.Combine(folder, "expired");
+            var id = Guid.ParseExact(Path.GetFileNameWithoutExtension(file).Substring(20), "D");
+            var previous = Guid.Empty;
+            if (File.Exists(marker)) {
+                using var stream = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.ASCII, false);
+                var pair = stream.Length == 73 ? reader.ReadToEnd().Split('|') : [];
+                // A damaged marker breaks continuity. A self-link cannot follow the previous expiry.
+                if (pair.Length != 2 || !Guid.TryParseExact(pair[0], "D", out previous)
+                    || !Guid.TryParseExact(pair[1], "D", out _)) previous = id;
+                else if (previous == id) { File.Delete(file); return; }
+            }
+            StoredFile.WriteAtomic(marker, Encoding.ASCII.GetBytes($"{id:D}|{previous:D}"), overwrite: true);
+            File.Delete(file);
         }
     }
 

@@ -43,6 +43,15 @@ const eventFields = {
 
 const shellTimelineEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({
+    ...eventFields,
+    kind: z.literal("history-gap"),
+    lane: z.literal("machine"),
+    scope: z.strictObject({ machine: z.literal(true) }),
+    source: eventFields.source.extend({ owner: z.literal("machine") }),
+    actor: z.null(),
+    target: z.null(),
+  }),
+  z.strictObject({
     kind: z.enum([
       "work-edit",
       "work-restore",

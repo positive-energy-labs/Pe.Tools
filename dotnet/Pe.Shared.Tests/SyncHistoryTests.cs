@@ -58,6 +58,26 @@ public sealed class SyncHistoryTests {
     }
 
     [Test]
+    public void Offline_overflow_retains_one_marker_across_writer_restart() {
+        var first = Occurrence.Start("document-saved", "a", "opening");
+        var second = Occurrence.Start("document-saved", "b", "opening");
+        using (var writer = new Writer(this._root)) {
+            writer.Publish(first);
+            writer.Publish(second);
+            for (var i = 0; i < EventLimit - 1; i++)
+                writer.Publish(Occurrence.Start("document-saved", "c", "opening"));
+        }
+        var folder = Path.Combine(this._root, "occurrences");
+        var marker = Path.Combine(folder, "expired");
+        Assert.That(File.ReadAllText(marker), Is.EqualTo($"{first.Id:D}|{Guid.Empty:D}"));
+        using (var writer = new Writer(this._root))
+            writer.Publish(Occurrence.Start("document-saved", "c", "opening"));
+        Assert.That(File.ReadAllText(marker), Is.EqualTo($"{second.Id:D}|{first.Id:D}"));
+        Assert.That(Directory.GetFiles(folder), Has.Length.EqualTo(EventLimit + 1));
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+    }
+
+    [Test]
     public async Task Desktop_host_accepts_actual_writer_files_including_nullable_fields_and_opening_fence() {
         var record = ChangeRecord.ForOpening(new DocumentChanges.Opening("opening", "a", 1));
         var digest = new ElementVersionDigest("a", "A", null, Guid.NewGuid(), 1, false,
@@ -66,7 +86,10 @@ public sealed class SyncHistoryTests {
             writer.Sync(Entry("failed"), record, new(), () => digest);
             writer.Sync(Entry("cancelled"), record, new(), () => digest);
             writer.Sync(Entry() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
+            writer.Sync(Entry(), record, new(2, TimeSpan.FromDays(1)), () => digest);
         }
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile("central", this._root, true));
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile("central", this._root, false));
         var start = new ProcessStartInfo("node") {
             WorkingDirectory = Path.Combine(PrivateFixtures.RepoRoot(), "ts", "apps", "host"),
             ArgumentList = { "--import", "tsx", "scripts/test-sync-occurrences.ts", Path.Combine(this._root, "occurrences") },

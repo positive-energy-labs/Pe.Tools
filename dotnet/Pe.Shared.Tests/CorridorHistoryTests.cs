@@ -45,6 +45,19 @@ public sealed class CorridorHistoryTests {
     }
 
     [Test]
+    public void Equal_gaps_keep_the_first_partition_in_capture_order() {
+        var question = Question();
+        var first = question.Parts.Single();
+        var rival = first with { Subjects = [first.Subjects[0]! with { UniqueId = "rival" }] };
+        foreach (var parts in new[] { new[] { first, rival }, new[] { rival, first } }) {
+            var id = Keep(this._root, question with { Parts = parts });
+            var hit = Read(this._root, id).Segments.First();
+            Assert.That(hit.Nearest, Is.EqualTo(parts[0].Subjects[0]));
+            Assert.That(hit.Verdict, Is.EqualTo("HIT"));
+        }
+    }
+
+    [Test]
     public void Only_the_bounded_window_of_complete_inputs_is_replayable() {
         var original = Question();
         var ids = Enumerable.Range(1, Limit + 1).Select(i => Keep(this._root, original with { WidthFt = i })).ToList();

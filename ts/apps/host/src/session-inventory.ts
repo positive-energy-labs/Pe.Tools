@@ -172,8 +172,10 @@ export function resolveSessionInRoster(
  * entry must not starve its neighbours. Only mark a batch seen after its SQLite commit. */
 function observeOccurrences(folder: string, facts: HostFacts) {
   let seen = new Set<string>();
+  let lastExpiry: string | undefined;
   const scan = Effect.tryPromise(async (signal) => {
-    const files = (await readdir(folder, { withFileTypes: true }))
+    const listing = await readdir(folder, { withFileTypes: true });
+    const files = listing
       .filter((f) => f.isFile() && /^\d{19}-[a-f0-9-]{36}\.json$/.test(f.name))
       .map((f) => f.name)
       .sort()
@@ -202,7 +204,30 @@ function observeOccurrences(folder: string, facts: HostFacts) {
       next.add(name);
     }
     if (signal.aborted) return;
-    if (batch.length || next.size !== seen.size) facts.importNative(batch, retained);
+    let expiry;
+    if (listing.some((f) => f.isFile() && f.name === "expired")) {
+      try {
+        const file = await open(join(folder, "expired"), "r");
+        try {
+          if ((await file.stat()).size !== 73) throw Error("Invalid expiry marker size");
+          const pair = (await file.readFile("utf8")).split("|");
+          const [last, previous] = z.tuple([z.uuid(), z.uuid()]).parse(pair);
+          if (last !== lastExpiry && !retained.includes(last))
+            expiry = {
+              last,
+              previous: previous === "00000000-0000-0000-0000-000000000000" ? null : previous,
+            };
+        } finally {
+          await file.close();
+        }
+      } catch (error) {
+        console.warn("Unreadable occurrence expiry marker", error);
+      }
+    }
+    if (signal.aborted) return;
+    if (batch.length || next.size !== seen.size || expiry)
+      facts.importNative(batch, retained, expiry);
+    if (expiry) lastExpiry = expiry.last;
     seen = next;
   });
   return scan.pipe(

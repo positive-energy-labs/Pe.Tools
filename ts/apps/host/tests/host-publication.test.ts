@@ -24,6 +24,7 @@ import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-me
 import { feedResponse } from "../src/feed.ts";
 import { HostFacts, importOccurrences, occurrenceSchema } from "../src/host-facts.ts";
 import { actionDrainer } from "../src/receipt-export.ts";
+import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { effectTest } from "./effect-test.ts";
 
 const gappedSync = () =>
@@ -117,6 +118,64 @@ test("sync delivery is atomic, idempotent after feed expiry and independent of c
     ).toHaveLength(0);
   } finally {
     store.close();
+  }
+});
+
+test("expiry acknowledgements survive restart without hiding later losses or inventing document events", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-expiry-"));
+  const path = join(root, "state", "pe.db");
+  let db = openPeDb(path);
+  let facts = new HostFacts(() => db, Date.now);
+  const events = (document: string) =>
+    projectShellTimeline(documentKeySchema.parse(document), [], facts.read(0).entries, [], {
+      root,
+      gap: facts.historyGap,
+    }).events;
+  try {
+    const a = gappedSync();
+    const b = gappedSync();
+    const c = gappedSync();
+    facts.importNative([a, b, c], [a.Id, b.Id, c.Id]);
+    facts.importNative([], [b.Id, c.Id], { last: a.Id, previous: null });
+    expect(events("elsewhere")).toEqual([]);
+    const skipped = { last: b.Id, previous: crypto.randomUUID() };
+    facts.importNative([], [c.Id], skipped);
+    const unknown = events("elsewhere");
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0]).toMatchObject({
+      kind: "history-gap",
+      scope: { machine: true },
+      lane: "machine",
+      actor: null,
+      target: null,
+      source: { owner: "machine" },
+    });
+    expect(unknown[0]?.detail).toContain("unknown extent");
+    expect(unknown[0]?.detail).not.toContain("Unacknowledged");
+    const cursor = facts.last;
+    await facts.close();
+    db.close();
+    db = openPeDb(path);
+    facts = new HostFacts(() => db, Date.now);
+    facts.importNative([], [c.Id], skipped);
+    expect(facts.last).toBe(cursor);
+    expect(events("elsewhere")).toEqual(unknown);
+    const lost = crypto.randomUUID();
+    facts.importNative([], [c.Id], { last: lost, previous: b.Id });
+    const warning = events("elsewhere");
+    expect(warning).toHaveLength(1);
+    expect(warning[0]?.detail).toContain(lost);
+    expect(warning[0]?.detail).toContain("unknown extent");
+    facts.importNative([], [], { last: c.Id, previous: lost });
+    expect(events("elsewhere")).toEqual(warning);
+    const later = crypto.randomUUID();
+    facts.importNative([], [], { last: later, previous: c.Id });
+    expect(events("elsewhere")[0]?.detail).toContain(later);
+    expect(events("local").filter((e) => e.kind === "history-gap")).toEqual(events("elsewhere"));
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

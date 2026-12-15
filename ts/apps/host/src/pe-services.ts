@@ -7,6 +7,7 @@ import {
   type FeedDep,
 } from "@pe/host-contracts/agent";
 import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
 import { threadPresenceSchema } from "@pe/host-contracts/pe-api";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
@@ -549,7 +550,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
     // T3 owns run history. Its plugin contract has no historical thread reader.
-    return projectShellTimeline(document, workHistory.flat(), entries, []);
+    return projectShellTimeline(document, workHistory.flat(), entries, [], {
+      gap: facts.historyGap,
+      root: hostState().directory(productPathNames.globalDirectoryName, "element-digests").path,
+    });
   };
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,

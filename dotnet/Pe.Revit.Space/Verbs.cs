@@ -212,6 +212,22 @@ public static class Verbs {
         Filter? filter = null
     ) => Sweep(world, new SweepPath(polyline.Select(p => p.AsVector()).ToArray(), widthFt, heightFt, clearanceFt), filter);
 
+    // Keep the first witness on ties. Live sweeps and retained inputs visit partitions in the same order.
+    internal struct SweepWitness {
+        private SurfaceHit? _best;
+
+        internal int? Consider(SurfaceHit? hit) {
+            if (hit is not { } surface || this._best is { } previous && surface.Gap >= previous.Gap) return null;
+            this._best = surface;
+            return surface.Prim;
+        }
+
+        internal readonly SweepSegment Segment(int i, Handle? handle) => new(
+            i, this._best?.Verdict ?? "UNKNOWN", this._best is { } witness ? Math.Round(witness.Gap, 6) : null,
+            handle, this._best?.Point.ToArray(),
+            handle is null ? "none-observed" : "observed", "containment-unsupported");
+    }
+
     private static SweepAnswer Sweep(World world, SweepPath path, Filter? filter) {
         filter ??= Filter.Default;
         world.Require(path.Scope, filter);
@@ -223,23 +239,19 @@ public static class Verbs {
         int candidates = 0, examined = 0, skipped = 0;
 
         for (var i = 0; i < path.Segments.Count; i++) {
-            SurfaceHit? best = null;
+            var best = new SweepWitness();
             Handle? bestHandle = null;
             foreach (var p in touched) {
                 candidates += p.Prims.Length;
                 var hit = path.Nearest(i, p.Bvh, pi => p.Wants(filter, p.Prims[pi]), out var ex);
                 examined += ex;
-                if (hit is not { } surface || best is { } previous && surface.Gap >= previous.Gap) continue;
-                best = surface;
-                var row = p.Prims[surface.Prim];
+                if (best.Consider(hit) is not { } prim) continue;
+                var row = p.Prims[prim];
                 bestHandle = p.HandleFor(row);
                 _ = cats.Add(row.Category);
             }
 
-            segments.Add(new SweepSegment(
-                i, best?.Verdict ?? "UNKNOWN", best is { } witness ? Math.Round(witness.Gap, 6) : null,
-                bestHandle, best?.Point.ToArray(),
-                bestHandle is null ? "none-observed" : "observed", "containment-unsupported"));
+            segments.Add(best.Segment(i, bestHandle));
         }
 
         sw.Stop();
