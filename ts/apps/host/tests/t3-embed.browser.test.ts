@@ -31,8 +31,11 @@ type Embed = Window & { heard: Said[]; say: (message: Said) => void };
 test("every framed Place embeds the T3 conversation, and the frame's requests land in Pe with no reload", async () => {
   // The built app names the one host it talks to; this host is the checkout's own.
   const owner = join(webRoot, "pe-web-build.json");
+  const service = existsSync(owner)
+    ? (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service
+    : null;
   expect(
-    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    service,
     `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webRoot})`,
   ).toBe(resolveDesktopHostConfig().serviceName);
   process.env.PE_TOOLS_WEB_DIST = webRoot;
@@ -106,8 +109,9 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         expect(navigation.errorText, path).toBeUndefined();
         // The frame is drawn, the door is beside it, and Pe answered the frame's hello with a theme.
         await expect.poll(embedded, { timeout: 30_000, message: path }).toMatchObject({
-          // The frame enters through the sign-in door, which lands it on `/_t3/?embed=pea`.
-          frame: "/pe/sign-in",
+          // The frame enters through the sign-in door (which lands it on `/_t3/?embed=pea`), bound to
+          // this checkout's host: the build's own owner (read above, and equal to the host's).
+          frame: `/pe/sign-in?peRuntimeService=${encodeURIComponent(service!)}`,
           door: "/_t3/",
           heard: [{ type: "pe:theme", mode: expect.stringMatching(/^(dark|light)$/) }],
         });
