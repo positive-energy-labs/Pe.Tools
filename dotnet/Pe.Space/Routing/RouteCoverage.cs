@@ -14,16 +14,19 @@ public sealed partial class CorridorRouter {
         try { evidence.RequireBasis(evidence.DocumentKey, revision); }
         catch (InvalidOperationException error) { return error.Message; }
         var gate = evidence.Resolved;
+        var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);
         var uncertain = evidence.Coverage.Count != 0 || evidence.Sources.Any(s => s.Availability != SceneSourceState.Loaded)
             || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != "native-mesh"
             || !gate.Kinds.Contains(PrimKind.Solid) || !gate.Kinds.Contains(PrimKind.Mesh)
+            || !categories.SetEquals(sources.SelectMany(s => s.Rows).Select(row => row.Category))
+            || !new HashSet<SourceKind>(gate.Sources).SetEquals(sources.Select(s => s.Kind))
             || gate.Scope != this.Corridor || gate.Reach is not { Count: 1 } || !this.FullReach(gate.Reach[0])
             ? "Incomplete or untrusted corridor coverage." : null;
         var missing = new HashSet<SubjectExclusion>();
         var placements = evidence.Sources.ToDictionary(s => s.Placement);
         foreach (var acquired in evidence.Acquisition) {
-            if (acquired.Outcome != AcquisitionOutcome.Acquired || acquired.Reason != AcquisitionReason.None
-                || !missing.Add(new(placements[acquired.Placement].DocumentKey!, acquired.Placement, acquired.SubjectUniqueId)))
+            if (!missing.Add(new(placements[acquired.Placement].DocumentKey!, acquired.Placement, acquired.SubjectUniqueId))
+                || acquired.Outcome != AcquisitionOutcome.Acquired || acquired.Reason != AcquisitionReason.None)
                 uncertain ??= "Missing, incomplete or ambiguous model geometry.";
         }
 
@@ -119,7 +122,7 @@ public sealed partial class CorridorRouter {
             } else {
                 budget -= vertices.Count;
                 if (budget < 0) return false;
-                points ??= vertices.ToDictionary(p => p, p => new ExactPoint(p));
+                points ??= ExactPoint.Scale(vertices);
                 var a = points[t.A];
                 var normal = (points[t.B] - a).Cross(points[t.C] - a);
                 side = 0;
@@ -137,15 +140,22 @@ public sealed partial class CorridorRouter {
     }
 
     // Oblique supporting planes need a reliable sign even for coplanar triangles.
-    // Every finite binary64 is an integer multiple of 2^-1074, including subnormals.
+    // Take out the common power of two. This leaves integer significands without
+    // rounding away small offsets, including when the shell is far from the origin.
     private readonly record struct ExactPoint(BigInteger X, BigInteger Y, BigInteger Z) {
-        public ExactPoint(Vec3 p) : this(Units(p.X), Units(p.Y), Units(p.Z)) { }
-        private static BigInteger Units(double value) {
-            var bits = BitConverter.DoubleToInt64Bits(value);
-            var exponent = (int)((bits >> 52) & 2047);
-            var fraction = bits & ((1L << 52) - 1);
-            var significand = exponent == 0 ? fraction : fraction | (1L << 52);
-            return new BigInteger(bits < 0 ? -significand : significand) << Math.Max(0, exponent - 1);
+        public static Dictionary<Vec3, ExactPoint> Scale(HashSet<Vec3> vertices) {
+            static int Exponent(double value) => (int)((BitConverter.DoubleToInt64Bits(value) >> 52) & 2047);
+            var scale = vertices.SelectMany(v => v.ToArray()).Where(x => x != 0).Min(x => Math.Max(1, Exponent(x)));
+            return vertices.ToDictionary(p => p, p => new ExactPoint(Units(p.X), Units(p.Y), Units(p.Z)));
+
+            BigInteger Units(double value) {
+                if (value == 0) return BigInteger.Zero;
+                var bits = BitConverter.DoubleToInt64Bits(value);
+                var exponent = Exponent(value);
+                var fraction = bits & ((1L << 52) - 1);
+                var significand = exponent == 0 ? fraction : fraction | (1L << 52);
+                return new BigInteger(bits < 0 ? -significand : significand) << (Math.Max(1, exponent) - scale);
+            }
         }
         public static ExactPoint operator -(ExactPoint a, ExactPoint b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
         public ExactPoint Cross(ExactPoint b) => new(this.Y * b.Z - this.Z * b.Y, this.Z * b.X - this.X * b.Z, this.X * b.Y - this.Y * b.X);

@@ -138,6 +138,13 @@ public sealed class SpaceRouteTests {
         Unknown(read.Solve(request with { KeepOuts = [Bounds(LeadBox)] }));
         Unknown(Capture(LeadBox).Solve(request));
         Unknown(Capture(new(0, 8, 5, 5, 12, 7)).Solve(request));
+        Unknown(Capture(new(0, 9, 5, 2, 11, 7), Packed).Solve(request));
+        // A flush connection cannot waive clearance where a later leg returns to the same subject.
+        double[][] returning = [Corridor.From.Point, [10,10,6], [10,15,6], [2,15,6],
+            [2,15,9], [24,15,9], [24,10,9], [24,10,6], Corridor.To.Point];
+        var conflict = Capture(new(0, 9, 5, 2, 16, 7)).Solve(request with { CheckPolyline = returning });
+        Unknown(conflict);
+        Assert.That(conflict.Advisory.Single().Obstacle, Is.EqualTo(subject));
     }
 
     [Test]
@@ -171,6 +178,7 @@ public sealed class SpaceRouteTests {
             e with { Sources = [Observation, Observation with { Placement = missing }] },
             e with { Revision = null },
             e with { Resolved = e.Resolved with { Representation = "proxy" } },
+            e with { Resolved = e.Resolved with { Categories = ["Subset"] } },
             e with { Resolved = e.Resolved with { Reach = [] } },
             e with { Resolved = e.Resolved with { Scope = new(0,0,0,5,5,5) } }
         }) Unknown((read with { Evidence = basis }).Solve(Corridor));
@@ -193,13 +201,85 @@ public sealed class SpaceRouteTests {
     }
 
     [Test]
+    public void ClosedObliqueConvexShellSteersAndIsCheckedAtTheEnd() {
+        // A skew tetrahedron has no axis-aligned faces. Reverse every face as on a mirror placement.
+        static Triangle3[] Tetra(Triangle3[] original) {
+            var i = original[0].Prim;
+            Vec3 a = new(12, 9, 5), b = new(16, 9.5, 5.5), c = new(13, 12, 5.25), d = new(13.5, 10, 8);
+            return [new(a,b,c,i), new(c,b,d,i), new(a,c,d,i), new(b,a,d,i)];
+        }
+        foreach (var mirror in new[] { false, true }) {
+            var read = Capture(Beam, original => Tetra(original)
+                .Select(t => mirror ? new Triangle3(t.A, t.C, t.B, t.Prim) : t).ToArray());
+            var route = read.Solve(Corridor).Certified.Single();
+            Assert.That(route.LengthFt, Is.GreaterThan(28));
+            Unknown(read.Solve(Corridor with { CheckPolyline = Straight }));
+        }
+    }
+
+    [Test]
+    public void PlacedSourceIdentityAndTransformBelongToTheFinalObservation() {
+        var host = Capture();
+        var placed = new Placement("doc", "instance-a");
+        var link = Observation with { Placement = placed, DocumentKey = "link-doc" };
+        var other = Capture(LeadBox);
+        var basis = host.Evidence with {
+            Sources = [Observation, link],
+            Acquisition = [..host.Evidence.Acquisition, ..other.Evidence.Acquisition.Select(a => a with { Placement = placed })],
+            Resolved = host.Evidence.Resolved with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
+        };
+        var source = other.Source with { Index = 1, Placement = placed, DocumentKey = "link-doc", Kind = SourceKind.RevitLink,
+            Rows = other.Source.Rows.Select(r => r with { Source = 1 }).ToArray() };
+        RouteSource<Triangle3>[] sources = [host.Source, source];
+        var router = new CorridorRouter(Corridor);
+        var hit = router.Solve(basis, sources, () => basis.Sources);
+        Unknown(hit);
+        Assert.That(hit.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("link-doc", placed, "body-7")));
+
+        var clearSource = source with { Rows = source.Rows[..2], Triangles = source.Triangles[..24] };
+        var clearBasis = basis with { Acquisition = basis.Acquisition.Take(4).ToArray() };
+        RouteSource<Triangle3>[] clearSources = [host.Source, clearSource];
+        Assert.That(router.Solve(clearBasis, clearSources, () => clearBasis.Sources).Certified, Has.Count.EqualTo(1));
+        var moved = link.ToHost.ToArray();
+        moved[12] = 1;
+        Unknown(router.Solve(clearBasis, clearSources, () => [Observation, link with { ToHost = moved }]));
+        Unknown(router.Solve(clearBasis, clearSources, () => [Observation, link with { Placement = new("doc", "instance-b") }]));
+    }
+
+    [Test]
+    public void RouteCannotCrossItselfOrLeaveItsAcquiredClearance() {
+        var read = Capture();
+        var crossing = new double[][] { Corridor.From.Point, [15,10,6], [15,15,6], [9,15,6],
+            [9,5,6], [24,5,6], [24,10,6], Corridor.To.Point };
+        var answer = read.Solve(Corridor with { CheckPolyline = crossing });
+        Unknown(answer);
+        Assert.That(answer.Advisory.Single().Reason, Does.Contain("itself"));
+        var narrow = Corridor with { Corridor = [0,9.4,.5,32,20,11.5], CheckPolyline = Straight };
+        Unknown(Capture(request: narrow).Solve(narrow));
+    }
+
+    private static Triangle3[] Packed(Triangle3[] faces) {
+        static Vector3 Pack(Vec3 v) => new((float)v.X, (float)v.Y, (float)v.Z);
+        return faces.Select(t => Triangle3.FromPacked(Pack(t.A), Pack(t.B), Pack(t.C), t.Prim)).ToArray();
+    }
+
+    [Test]
+    public void CompletePackedSlabsAndVerifiedEmptyCoverageCanCertify() {
+        var read = Capture();
+        var packed = read.Source with { Triangles = Packed(read.Source.Triangles) };
+        Assert.That((read with { Source = packed }).Solve(Corridor).Certified, Has.Count.EqualTo(1));
+        var empty = new Read(read.Evidence with { Acquisition = [], Resolved = read.Evidence.Resolved with { Categories = [] } },
+            read.Source with { Rows = [], Triangles = [] });
+        Assert.That(empty.Solve(Corridor).Certified, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public void PackedRoundingCannotCertifyAnApparentGapNear1300Feet() {
         var request = Corridor with { Corridor = [0,1290,.5,32,1310,11.5],
             From = Corridor.From with { Point = [2,1300,6] }, To = Corridor.To with { Point = [30,1300,6] },
             ClearanceFt = .16697, CheckPolyline = [[2,1300,6], [30,1300,6]] };
         var box = new Aabb(15,1300.666965,5,16,1302,7);
-        static Vector3 Pack(Vec3 v) => new((float)v.X, (float)v.Y, (float)v.Z);
-        var read = Capture(box, faces => faces.Select(t => Triangle3.FromPacked(Pack(t.A), Pack(t.B), Pack(t.C), 2)).ToArray(), request);
+        var read = Capture(box, Packed, request);
         Assert.That(box.MinY, Is.LessThan(1300.5 + request.ClearanceFt));
         Assert.That(read.Source.Rows[2].Box.MinY, Is.GreaterThan(1300.5 + request.ClearanceFt));
         Unknown(read.Solve(request));

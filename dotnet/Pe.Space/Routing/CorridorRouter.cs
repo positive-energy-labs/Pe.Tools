@@ -75,38 +75,37 @@ public sealed partial class CorridorRouter {
         var obstacles = this._keepOuts.Select((b, i) => new Obstacle(b, null, i, 0)).ToList();
         var uncertainty = this.ReadObstacles(evidence, sources, obstacles, cancellation);
         var options = new List<RouteOption>();
-        var verificationMs = 0d;
+        var verificationMs = clock.Elapsed.TotalMilliseconds;
         string? refusal = null;
         if (this._edited is { } edit) Inspect(edit);
         else {
             var search = new Search(this, obstacles, cancellation);
             foreach (var candidate in search.Candidates()) {
                 Inspect(candidate);
-                if (options.Count(o => o.Verdict == "CLEAR") >= this._limit) break;
+                if (options.Count(o => o.Reason == null) >= this._limit) break;
             }
             if (options.Count == 0) refusal = search.Refusal;
         }
 
-        var searchMs = clock.Elapsed.TotalMilliseconds - verificationMs;
+        var searchMs = this._edited == null ? clock.Elapsed.TotalMilliseconds - verificationMs : 0;
         var before = clock.Elapsed.TotalMilliseconds;
         cancellation.ThrowIfCancellationRequested();
         var current = observeNow();
-        if (current is null || !evidence.SameSources(evidence with { Sources = current })) {
+        if (current is null || !evidence.SameSources(evidence with { Sources = current }))
             uncertainty = "Source placement or revision changed during routing. Reacquire the corridor.";
-            for (var i = 0; i < options.Count; i++)
-                options[i] = options[i] with { Verdict = "UNKNOWN", Reason = uncertainty };
-        }
         verificationMs += clock.Elapsed.TotalMilliseconds - before;
-        var ordered = options.OrderBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length).ToList();
-        var certified = ordered.Where(o => o.Verdict == "CLEAR").Take(this._limit).ToList();
-        var advisory = ordered.Where(o => o.Verdict != "CLEAR").Take(this._limit - certified.Count).ToList();
+        // Prefer detours without known collisions even when the observation itself has gaps.
+        var ordered = options.OrderBy(o => o.Reason != null).ThenBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length)
+            .Take(this._limit).Select(o => o with { Reason = o.Reason ?? uncertainty }).ToList();
+        var certified = ordered.Where(o => o.Reason == null).ToList();
+        var advisory = ordered.Where(o => o.Reason != null).ToList();
         return new(evidence, certified, advisory, options.Count == 0 ? uncertainty ?? refusal : null,
             0, searchMs, verificationMs, clock.Elapsed.TotalMilliseconds);
 
         void Inspect(Vec3[] path) {
             cancellation.ThrowIfCancellationRequested();
             var start = clock.Elapsed.TotalMilliseconds;
-            var option = this.Verify(path, obstacles, uncertainty);
+            var option = this.Verify(path, obstacles);
             verificationMs += clock.Elapsed.TotalMilliseconds - start;
             options.Add(option);
         }

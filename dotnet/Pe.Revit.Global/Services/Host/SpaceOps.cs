@@ -61,7 +61,7 @@ internal static class SpaceOps {
     }
 
     [Op("revit.detail.space-route", OpSubject.Region, OpTouches.Geometry,
-        Does = "Find 1–5 orthogonal routes through ordered waypoints, or recheck an entire edited checkPolyline. Use host feet, six-number min/max corridor and keep-out boxes, and signed unit-axis port directions. Reserves straight leads and a bend box extending twice the larger outside size on every axis. Only certified paths cleared this observation. Other geometry, incomplete coverage or stale reads can leave advisory paths only. Recheck before use.",
+        Does = "Find 1–5 orthogonal routes through ordered waypoints or verify an edited checkPolyline. Use host feet, six-number min/max corridor and keep-out boxes, and signed unit-axis port directions. Reserves straight leads and a bend box extending twice the larger outside size on every axis. CLEAR requires complete current coverage and separation from conservative bounds of verified closed convex solids and all keep-outs. Advisory paths can collide. Recheck before use.",
         Title = "Route Through a Corridor", Finds = ["space", "route", "duct", "steer", "clearance", "keep-out"], Cost = OpCost.Expensive)]
     private static RouteAnswer Route(RouteRequest request, ProjectDocument document, CancellationToken cancellation) =>
         Routing.Route(document.Value, request, cancellation);
