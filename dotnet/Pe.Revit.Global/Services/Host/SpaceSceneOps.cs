@@ -110,13 +110,14 @@ internal static class SpaceSceneOps {
         }).OrderBy(f => f.LastWriteTimeUtc).ToList();
         var count = 1 + scenes.Count;
         bytes += scenes.Sum(f => f.Length);
-        // Evict oldest first. A victim a reader still holds keeps its space and slot; only a removed file frees them.
+        // Evict oldest first. A victim a reader holds without delete sharing keeps its space and slot. A reader that shares
+        // delete loses the name at once but keeps the bytes until it closes: that bounded overshoot is counted as freed.
         foreach (var file in scenes.TakeWhile(f => f.LastWriteTimeUtc < fresh)) {
             if (count <= MaxScenes && bytes <= MaxSceneBytes) break;
             var length = file.Length; // FileInfo.Delete invalidates the cached length.
             try { file.Delete(); }
             catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { continue; } // Open without delete sharing.
-            catch (UnauthorizedAccessException) { continue; } // Pending delete or read-only.
+            catch (UnauthorizedAccessException) when (!File.Exists(file.FullName)) { } // Pending delete. Read-only and access denied surface.
             if (File.Exists(file.FullName)) continue;
             count--;
             bytes -= length;
