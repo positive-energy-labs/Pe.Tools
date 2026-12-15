@@ -364,6 +364,8 @@ type AuthoredEvent =
 const expiryKey = { ns: "meta", key: "document-expiry" };
 const expiryState = z.strictObject({
   last: z.uuid(),
+  count: z.int().positive(),
+  pending: z.array(z.uuid()).max(64),
   gap: z
     .strictObject({
       id: z.uuid(),
@@ -382,7 +384,7 @@ function expiryOf(db: PeDbConnection) {
   return row && expiryState.parse(JSON.parse(row.value));
 }
 
-export type Expiry = { last: string; previous: string | null };
+export type Expiry = { count: number; ids: string[] };
 
 /** The occurrence id and the feed publication commit together. A crash between a scan and its
  * acknowledgement can repeat delivery even when the same host has already expired its feed row. */
@@ -422,21 +424,30 @@ export function importOccurrences(
       .run();
     landed.push({ seq, dep: Agent.feedDep.document(native.DocumentKey) });
   }
-  // Check before pruning acknowledgements. Remember one warning even if the next expiry
-  // is fully accounted for, and invalidate every document's timeline on a new warning.
+  // Check before pruning acknowledgements. Only newly expired and still unresolved IDs
+  // need checking. An earlier counter jump cannot be explained by later imports.
   if (expiry) {
     const old = expiryOf(tx);
-    if (old?.last !== expiry.last) {
-      const unknown = (old?.last ?? null) !== expiry.previous;
-      const missing = !acknowledged(expiry.last);
+    const { count, ids } = expiry;
+    const last = ids[0]!;
+    if (old?.last !== last || old.count !== count || old.pending.length) {
+      const delta = count - (old?.count ?? 0);
+      const reset = delta < 0 || (!!old && delta < ids.length && ids[delta] !== old.last);
+      const hole = ids.length < Math.min(count, 64);
+      const discontinuity = reset || hole || delta > ids.length || !!old?.gap?.discontinuity;
+      const pending = ids.filter(
+        (id, i) => (reset || i < delta || old?.pending.includes(id)) && !acknowledged(id),
+      );
+      const unacknowledged = pending[0] ?? null;
       let gap = old?.gap ?? null;
-      if (unknown || missing) {
-        gap = {
-          id: expiry.last,
-          detected: now,
-          unacknowledged: missing ? expiry.last : (gap?.unacknowledged ?? null),
-          discontinuity: unknown || !!gap?.discontinuity,
-        };
+      if (
+        discontinuity !== !!gap?.discontinuity ||
+        unacknowledged !== (gap?.unacknowledged ?? null)
+      ) {
+        gap =
+          discontinuity || unacknowledged
+            ? { id: last, detected: now, unacknowledged, discontinuity }
+            : null;
         const event = { kind: "reading", key: Agent.SHELL_TIMELINE_READ, dep: Agent.feedDep.shell };
         const { seq } = tx
           .insert(hostFact)
@@ -445,7 +456,7 @@ export function importOccurrences(
           .get()!;
         landed.push({ seq, dep: event.dep });
       }
-      const value = JSON.stringify({ last: expiry.last, gap });
+      const value = JSON.stringify({ last, count, pending, gap });
       tx.insert(kv)
         .values({ ...expiryKey, value })
         .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })

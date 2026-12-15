@@ -12,7 +12,7 @@ import {
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { open, readdir } from "node:fs/promises";
+import { open, readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { productPathNames } from "@pe/host-contracts/contracts";
 
@@ -168,6 +168,22 @@ export function resolveSessionInRoster(
   return Effect.succeed({ sessionId: result.sessionId, document: result.document });
 }
 
+// SyncDigestStore writes a 16-digit counter and 64 fixed-width UUIDs, newest first.
+const expirySlots = z.array(z.uuid()).length(64);
+export async function readExpiry(file: FileHandle, listed: readonly { name: string }[]) {
+  if ((await file.stat()).size !== 16 + 64 * 37) throw Error("Invalid expiry marker size");
+  const [header, ...slots] = (await file.readFile("utf8")).split("|");
+  const count = z.int().positive().parse(Number(header));
+  const ids = expirySlots
+    .parse(slots)
+    .map((id) => (id === "00000000-0000-0000-0000-000000000000" ? null : id))
+    .filter((id) => id !== null);
+  if (!ids.length || ids.length > count) throw Error("Invalid expiry window");
+  // The marker lands before deletion. Check even the excess files outside the import cap.
+  if (listed.some((f) => f.name.endsWith(`-${ids[0]}.json`))) return;
+  return { count, ids };
+}
+
 /** Revit publishes immutable files even while the host is down. A partial or inaccessible
  * entry must not starve its neighbours. Only mark a batch seen after its SQLite commit. */
 function observeOccurrences(folder: string, facts: HostFacts) {
@@ -209,14 +225,8 @@ function observeOccurrences(folder: string, facts: HostFacts) {
       try {
         const file = await open(join(folder, "expired"), "r");
         try {
-          if ((await file.stat()).size !== 73) throw Error("Invalid expiry marker size");
-          const pair = (await file.readFile("utf8")).split("|");
-          const [last, previous] = z.tuple([z.uuid(), z.uuid()]).parse(pair);
-          if (last !== lastExpiry && !retained.includes(last))
-            expiry = {
-              last,
-              previous: previous === "00000000-0000-0000-0000-000000000000" ? null : previous,
-            };
+          const marker = await readExpiry(file, listing);
+          if (marker && (marker.ids[0] !== lastExpiry || batch.length)) expiry = marker;
         } finally {
           await file.close();
         }
@@ -227,7 +237,7 @@ function observeOccurrences(folder: string, facts: HostFacts) {
     if (signal.aborted) return;
     if (batch.length || next.size !== seen.size || expiry)
       facts.importNative(batch, retained, expiry);
-    if (expiry) lastExpiry = expiry.last;
+    if (expiry) lastExpiry = expiry.ids[0];
     seen = next;
   });
   return scan.pipe(

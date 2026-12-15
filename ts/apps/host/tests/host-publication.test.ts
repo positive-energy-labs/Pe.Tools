@@ -121,6 +121,73 @@ test("sync delivery is atomic, idempotent after feed expiry and independent of c
   }
 });
 
+test("online expiry burst between reads of a fully imported spool raises no history warning", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-burst-"));
+  const db = openPeDb(join(root, "state", "pe.db"));
+  const facts = new HostFacts(() => db, Date.now);
+  try {
+    const z = gappedSync(),
+      a = gappedSync(),
+      b = gappedSync();
+    facts.importNative([z, a, b], [z.Id, a.Id, b.Id]);
+    facts.importNative([], [a.Id, b.Id], { count: 1, ids: [z.Id] });
+    facts.importNative([], [], { count: 3, ids: [b.Id, a.Id, z.Id] });
+    const document = documentKeySchema.parse("other");
+    const { events } = projectShellTimeline(document, [], facts.read(0).entries, [], {
+      root,
+      gap: facts.historyGap,
+    });
+    expect(events).toEqual([]);
+    expect(facts.last).toBe(3);
+    // Exactly one full ring still accounts for every expiry, even with no overlap.
+    const burst = Array.from({ length: 64 }, gappedSync);
+    const ids = burst.map((e) => e.Id);
+    facts.importNative(burst, ids);
+    facts.importNative([], [], { count: 67, ids });
+    expect(facts.historyGap).toBeNull();
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("known losses resolve only after all visible expiries are accounted for", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-lost-"));
+  const db = openPeDb(join(root, "state", "pe.db"));
+  const facts = new HostFacts(() => db, Date.now);
+  try {
+    const [a, b, c] = [gappedSync(), gappedSync(), gappedSync()];
+    facts.importNative([c], [c.Id]);
+    const window = { count: 3, ids: [c.Id, b.Id, a.Id] };
+    facts.importNative([], [], window);
+    expect(facts.historyGap).toMatchObject({ discontinuity: false, unacknowledged: b.Id });
+    facts.importNative([b], [], window);
+    expect(facts.historyGap).toMatchObject({ discontinuity: false, unacknowledged: a.Id });
+    const before = facts.last;
+    facts.importNative([a], [], window);
+    expect(facts.historyGap).toBeNull();
+    expect(facts.last).toBe(before + 2);
+    expect(facts.read(before).entries.at(-1)?.event).toMatchObject({
+      kind: "reading",
+      dep: feedDep.shell,
+    });
+    const lost = crypto.randomUUID();
+    facts.importNative([], [], { count: 4, ids: [lost, ...window.ids] });
+    const burst = Array.from({ length: 64 }, gappedSync);
+    const ids = burst.map((e) => e.Id);
+    facts.importNative(burst, ids);
+    facts.importNative([], [], { count: 67, ids: [...ids.slice(1), lost] });
+    expect(facts.historyGap?.unacknowledged).toBe(lost);
+    facts.importNative([], [], { count: 68, ids });
+    expect(facts.historyGap).toBeNull();
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("expiry acknowledgements survive restart without hiding later losses or inventing document events", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-expiry-"));
   const path = join(root, "state", "pe.db");
@@ -136,9 +203,12 @@ test("expiry acknowledgements survive restart without hiding later losses or inv
     const b = gappedSync();
     const c = gappedSync();
     facts.importNative([a, b, c], [a.Id, b.Id, c.Id]);
-    facts.importNative([], [b.Id, c.Id], { last: a.Id, previous: null });
+    facts.importNative([], [b.Id, c.Id], { count: 1, ids: [a.Id] });
     expect(events("elsewhere")).toEqual([]);
-    const skipped = { last: b.Id, previous: crypto.randomUUID() };
+    const burst = Array.from({ length: 63 }, gappedSync);
+    const ids = [b.Id, ...burst.map((e) => e.Id)];
+    facts.importNative(burst, [...ids, c.Id]);
+    const skipped = { count: 66, ids };
     facts.importNative([], [c.Id], skipped);
     const unknown = events("elsewhere");
     expect(unknown).toHaveLength(1);
@@ -161,15 +231,18 @@ test("expiry acknowledgements survive restart without hiding later losses or inv
     expect(facts.last).toBe(cursor);
     expect(events("elsewhere")).toEqual(unknown);
     const lost = crypto.randomUUID();
-    facts.importNative([], [c.Id], { last: lost, previous: b.Id });
+    let current = skipped;
+    const advance = (id: string) =>
+      (current = { count: current.count + 1, ids: [id, ...current.ids.slice(0, -1)] });
+    facts.importNative([], [c.Id], advance(lost));
     const warning = events("elsewhere");
     expect(warning).toHaveLength(1);
     expect(warning[0]?.detail).toContain(lost);
     expect(warning[0]?.detail).toContain("unknown extent");
-    facts.importNative([], [], { last: c.Id, previous: lost });
+    facts.importNative([], [], advance(c.Id));
     expect(events("elsewhere")).toEqual(warning);
     const later = crypto.randomUUID();
-    facts.importNative([], [], { last: later, previous: c.Id });
+    facts.importNative([], [], advance(later));
     expect(events("elsewhere")[0]?.detail).toContain(later);
     expect(events("local").filter((e) => e.kind === "history-gap")).toEqual(events("elsewhere"));
   } finally {

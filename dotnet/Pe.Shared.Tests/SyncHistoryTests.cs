@@ -58,7 +58,7 @@ public sealed class SyncHistoryTests {
     }
 
     [Test]
-    public void Offline_overflow_retains_one_marker_across_writer_restart() {
+    public async Task Offline_overflow_retains_one_marker_across_writer_restart() {
         var first = Occurrence.Start("document-saved", "a", "opening");
         var second = Occurrence.Start("document-saved", "b", "opening");
         using (var writer = new Writer(this._root)) {
@@ -69,32 +69,48 @@ public sealed class SyncHistoryTests {
         }
         var folder = Path.Combine(this._root, "occurrences");
         var marker = Path.Combine(folder, "expired");
-        Assert.That(File.ReadAllText(marker), Is.EqualTo($"{first.Id:D}|{Guid.Empty:D}"));
+        Assert.That(File.ReadAllText(marker), Does.StartWith($"0000000000000001|{first.Id:D}|{Guid.Empty:D}"));
         using (var writer = new Writer(this._root))
             writer.Publish(Occurrence.Start("document-saved", "c", "opening"));
-        Assert.That(File.ReadAllText(marker), Is.EqualTo($"{second.Id:D}|{first.Id:D}"));
+        Assert.That(File.ReadAllText(marker), Does.StartWith($"0000000000000002|{second.Id:D}|{first.Id:D}|{Guid.Empty:D}"));
+        Assert.That(new FileInfo(marker).Length, Is.EqualTo(16 + 37 * 64));
         Assert.That(Directory.GetFiles(folder), Has.Length.EqualTo(EventLimit + 1));
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+        await CheckHost("test-expiry-marker", folder, first.Id.ToString(), second.Id.ToString());
+        var burst = Enumerable.Range(0, 65).Select(_ => Occurrence.Start("document-saved", "d", "opening")).ToList();
+        var oldest = Directory.GetFiles(folder, "*.json").OrderBy(p => p, StringComparer.Ordinal).Take(65)
+            .Select(p => Path.GetFileNameWithoutExtension(p).Substring(20)).Reverse().Take(64);
+        using (var writer = new Writer(this._root))
+            foreach (var next in burst) writer.Publish(next);
+        Assert.That(File.ReadAllText(marker), Is.EqualTo("0000000000000067|" + string.Join("|", oldest)));
         Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
     }
 
     [Test]
     public async Task Desktop_host_accepts_actual_writer_files_including_nullable_fields_and_opening_fence() {
+        const string source = "central-5"; // SHA-256 in base64 includes both '/' and '+'.
+        Occurrence Sync(string status = "succeeded") => Entry(status) with { Source = source };
         var record = ChangeRecord.ForOpening(new DocumentChanges.Opening("opening", "a", 1));
         var digest = new ElementVersionDigest("a", "A", null, Guid.NewGuid(), 1, false,
-            [new(4, "pipe", Guid.NewGuid(), -2, null)], Source: "central", PhysicalOnly: true);
+            [new(4, "pipe", Guid.NewGuid(), -2, null)], Source: source, PhysicalOnly: true);
         using (var writer = new Writer(this._root)) {
-            writer.Sync(Entry("failed"), record, new(), () => digest);
-            writer.Sync(Entry("cancelled"), record, new(), () => digest);
-            writer.Sync(Entry() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
-            writer.Sync(Entry(), record, new(2, TimeSpan.FromDays(1)), () => digest);
+            writer.Sync(Sync("failed"), record, new(), () => digest);
+            writer.Sync(Sync("cancelled"), record, new(), () => digest);
+            writer.Sync(Sync() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
+            writer.Sync(Sync(), record, new(2, TimeSpan.FromDays(1)), () => digest);
         }
-        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile("central", this._root, true));
-        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile("central", this._root, false));
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile(source, this._root, true));
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile(source, this._root, false));
+        await CheckHost("test-sync-occurrences", Path.Combine(this._root, "occurrences"));
+    }
+
+    private static async Task CheckHost(string script, params string[] arguments) {
         var start = new ProcessStartInfo("node") {
             WorkingDirectory = Path.Combine(PrivateFixtures.RepoRoot(), "ts", "apps", "host"),
-            ArgumentList = { "--import", "tsx", "scripts/test-sync-occurrences.ts", Path.Combine(this._root, "occurrences") },
+            ArgumentList = { "--import", "tsx", $"scripts/{script}.ts" },
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
         };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var host = Process.Start(start)!;
         var errors = host.StandardError.ReadToEndAsync();
         await host.WaitForExitAsync();
