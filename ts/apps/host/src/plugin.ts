@@ -55,6 +55,79 @@ export type {
 } from "./local/plugin-types.ts";
 
 /**
+ * T3's own tools Pea does not get: projects, worktree reads, pull requests and CI, issues,
+ * devices, T3's browser, theme and feedback. Pea keeps every other T3 tool, delegation and
+ * conversations above all, and any T3 adds later. T3 hides and refuses these, leaves its guidance
+ * about them out of Pea's instructions, and stops at startup on a name it lacks (an upstream
+ * rename), so this list cannot silently stop dropping something.
+ */
+export const peaDroppedT3Tools = [
+  // Projects
+  "t3_project_list",
+  "t3_project_read",
+  "t3_project_create",
+  "t3_project_update",
+  "t3_project_delete",
+  "t3_project_clone",
+  "t3_thread_import",
+  // Worktrees
+  "t3_worktree_status",
+  "t3_worktree_list",
+  // Pull requests and CI
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "list_thread_pull_requests",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "write_pull_request_guides",
+  "read_pull_request_guide",
+  "pull_request_read",
+  "pull_request_list",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
+  "ci_logs",
+  "ci_rerun",
+  // Issues
+  "list_issues",
+  "read_issue",
+  "create_issue",
+  "comment_on_issue",
+  "set_issue_state",
+  "link_issue",
+  "unlink_issue",
+  "list_thread_issues",
+  // Devices
+  "device_list",
+  "device_open",
+  "device_screenshot",
+  "device_close",
+  // T3's browser; Pea browses with `pea browser`
+  "preview_status",
+  "preview_open",
+  "preview_dialog",
+  "preview_navigate",
+  "preview_resize",
+  "preview_set_appearance",
+  "preview_snapshot",
+  "preview_act",
+  "preview_evaluate",
+  "preview_wait_for",
+  "preview_recording_start",
+  "preview_recording_stop",
+  "t3_preview_list",
+  "t3_preview_close",
+  // Theme and feedback
+  "t3_theme_read",
+  "t3_theme_set",
+  "t3_feedback",
+] as const;
+
+/**
  * The single-server plugin contract, shared verbatim with the T3 server
  * (`apps/server/src/t3pe/PluginHost.ts` in t3code-pe); Pe imports nothing else of T3's. Pe claims
  * its paths and `/pe/bridge`, asks T3 who a browser request is (`authenticateRequest`) and who a
@@ -64,23 +137,6 @@ export type {
  * its sign-in door (`issueDesktopSession`), writes the service receipt on `onListening`, closes
  * `pe.db`, `cache.db`, bridge and MCP sessions on `onShutdown`, and may `requestShutdown`.
  */
-/**
- * T3's own tools Pea keeps. Threads, delegation, workflows, worktrees, pull requests, issues,
- * devices, preview, projects, environments, theme, feedback and attachments are T3's product, not
- * Pea's; the harness's own shell, files, web and subagents are untouched. `tool_search` and
- * `tool_call` only reach the tools listed here; harnesses that freeze their toolbox per turn
- * (Antigravity) need them to reach any of them.
- */
-export const peaT3Tools = [
-  "html_preview",
-  "html_render",
-  "send_to_user",
-  "request_secret",
-  "t3_background_wait",
-  "tool_search",
-  "tool_call",
-] as const;
-
 export interface T3PluginHost {
   registerHttpHandler: (handler: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
   registerWsUpgrade: (
@@ -90,8 +146,8 @@ export interface T3PluginHost {
   registerAgent: (agent: {
     readonly instructions: string;
     readonly claudeAutoCompactThreshold: number;
-    /** The only T3 MCP tools Pea gets. T3 refuses to start if it lacks one. */
-    readonly t3Tools: ReadonlyArray<string>;
+    /** T3 MCP tools Pea does not get. T3 refuses to start if it lacks one. */
+    readonly droppedT3Tools: ReadonlyArray<string>;
   }) => void;
   registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
   resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
@@ -360,7 +416,7 @@ export default async function registerPePlugin(
     host.registerAgent({
       instructions: peaAgentInstructions,
       claudeAutoCompactThreshold: 300_000,
-      t3Tools: peaT3Tools,
+      droppedT3Tools: peaDroppedT3Tools,
     });
     host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};

@@ -20,7 +20,7 @@ import { PAGE_LIBRARY_SOURCES } from "../src/page-library-sources.ts";
 import {
   claimsPeHttpPath,
   claimsPeWsPath,
-  peaT3Tools,
+  peaDroppedT3Tools,
   type T3PluginAuthResult,
 } from "../src/plugin.ts";
 import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
@@ -163,7 +163,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     {
       instructions: peaAgentInstructions,
       claudeAutoCompactThreshold: 300_000,
-      t3Tools: peaT3Tools,
+      droppedT3Tools: peaDroppedT3Tools,
     },
   ]);
   expect(harness.httpHandlers.length).toBeGreaterThan(0);
