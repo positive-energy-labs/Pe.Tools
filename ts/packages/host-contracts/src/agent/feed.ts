@@ -82,6 +82,19 @@ export const feedDep = {
   shell: feedDepSchema.parse("shell"),
 } as const;
 
+export const inventoryActions = [
+  "inventory-arrived",
+  "inventory-departed",
+  "inventory-moved",
+] as const;
+export const nativeDocumentActions = [
+  "document-opened",
+  "document-closed",
+  "document-saved",
+  "document-sync",
+] as const;
+export const documentActions = [...inventoryActions, ...nativeDocumentActions] as const;
+
 /** Every variant carries the `dep` it moves; the host stamps it on each fact it publishes (Seam 2). */
 export const feedEventSchema = z.discriminatedUnion("kind", [
   /** A Work reached `revision`. `key` is its address (`workKey`). */
@@ -105,7 +118,7 @@ export const feedEventSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("document"),
-    action: z.enum(["document-opened", "document-closed", "document-moved"]),
+    action: z.enum(documentActions),
     document: documentKeySchema,
     next: documentKeySchema.nullable(),
     dep: feedDepSchema,

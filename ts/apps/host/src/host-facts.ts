@@ -6,7 +6,7 @@ import {
   type PeDb,
   type PeDbConnection,
 } from "@pe/host-internal/sqlite";
-import { and, asc, desc, eq, gt, inArray, lte, max, min, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, max, min, notInArray, or, sql } from "drizzle-orm";
 
 import { z } from "zod";
 
@@ -153,6 +153,69 @@ export function receiptsForWork<
   );
 }
 
+/** Native spool metadata (SyncDigestStore.Occurrence). A retained hash is a reference, never proof
+ * that its bytes still exist. Long sequence bounds stay decimal strings across the JS boundary. */
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+export const occurrenceSchema = z
+  .strictObject({
+    Id: z.uuid(),
+    At: z.iso.datetime({ offset: true }),
+    Action: z.enum(Agent.nativeDocumentActions),
+    DocumentKey: Agent.documentKeySchema,
+    OpenId: z.string().nullable(),
+    Fence: z
+      .strictObject({
+        IncarnationId: z.string(),
+        OpenId: z.string(),
+        KeyEpoch: z.int().nonnegative(),
+      })
+      .nullable(),
+    Source: z.string().nullable(),
+    Status: z.enum(["succeeded", "failed", "cancelled"]).nullable(),
+    Outcome: z
+      .enum([
+        "succeeded",
+        "failed",
+        "cancelled",
+        "collect-failed",
+        "store-failed",
+        "skipped-zero-change",
+        "skipped-policy",
+      ])
+      .nullable(),
+    Synchronizer: z.string().nullable(),
+    ContentId: hash.nullable(),
+    Sha256: hash.nullable(),
+    Bytes: z
+      .int()
+      .positive()
+      .max(32 * 1024 * 1024)
+      .nullable(),
+    CollectMs: z.int().nonnegative().nullable(),
+    StoreMs: z.int().nonnegative().nullable(),
+    ChangedElements: z.int().nonnegative().nullable(),
+    IdsSample: z.array(z.string()).max(200).nullable(),
+    Gaps: z
+      .array(z.tuple([z.string(), z.string()]))
+      .max(8)
+      .nullable(),
+    RequestIds: z.array(z.string()).max(64).nullable(),
+    RequestId: z.string().nullable(),
+    Error: z.string().nullable(),
+  })
+  .refine((o) => {
+    const captured = o.Outcome === "succeeded";
+    if (o.Fence && o.OpenId !== o.Fence.OpenId) return false;
+    if ([o.ContentId, o.Sha256, o.Bytes].some((value) => (value !== null) !== captured))
+      return false;
+    if (o.Gaps?.length && o.ChangedElements !== null) return false;
+    if (o.Action !== "document-sync") return o.Status === null && o.Outcome === null;
+    if (!o.Status || !o.Outcome) return false;
+    return o.Status === "succeeded"
+      ? !["failed", "cancelled"].includes(o.Outcome)
+      : o.Status === o.Outcome;
+  });
+
 /**
  * One published host fact (`pe.db` `host_fact`, ADR 0067): the host's one sequenced, durable,
  * replayable record, so every surface sees the same history in the same order. `seq` is monotonic
@@ -162,13 +225,20 @@ export function receiptsForWork<
  */
 export const hostEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("receipt"), receipt: receiptSchema }),
-  z.strictObject({
-    kind: z.literal("document-lifecycle"),
-    action: z.enum(["document-opened", "document-closed", "document-moved"]),
-    document: Agent.documentKeySchema,
-    next: Agent.documentKeySchema.nullable(),
-    lifetime: z.string(),
-  }),
+  z
+    .strictObject({
+      kind: z.literal("document-lifecycle"),
+      action: z.enum(Agent.documentActions),
+      document: Agent.documentKeySchema,
+      next: Agent.documentKeySchema.nullable(),
+      lifetime: z.string(),
+      native: occurrenceSchema.optional(),
+    })
+    .refine((e) =>
+      e.native
+        ? e.native.Action === e.action && e.native.DocumentKey === e.document
+        : e.action.startsWith("inventory-"),
+    ),
   /** One committed Work revision: `key` is the Work's address (`workKey`). */
   z.strictObject({
     kind: z.literal("work"),
@@ -284,7 +354,62 @@ const lastSeq = (db: PeDbConnection) =>
     .limit(1)
     .get()?.last ?? 0;
 
-type AuthoredEvent = Extract<HostEvent, { kind: "document-lifecycle" | "reading" }>;
+type AuthoredEvent =
+  | Extract<HostEvent, { kind: "reading" }>
+  | (Extract<HostEvent, { kind: "document-lifecycle" }> & {
+      action: (typeof Agent.inventoryActions)[number];
+      native?: never;
+    });
+
+/** The occurrence id and the feed publication commit together. A crash between a scan and its
+ * acknowledgement can repeat delivery even when the same host has already expired its feed row. */
+export function importOccurrences(
+  tx: PeDbConnection,
+  occurrences: readonly z.output<typeof occurrenceSchema>[],
+  retained: readonly string[],
+  now: number,
+) {
+  const ns = "document-occurrence";
+  const landed = [];
+  for (const raw of occurrences) {
+    const native = occurrenceSchema.parse(raw);
+    if (
+      tx
+        .select()
+        .from(kv)
+        .where(and(eq(kv.ns, ns), eq(kv.key, native.Id)))
+        .get()
+    )
+      continue;
+    const event: HostEvent = {
+      kind: "document-lifecycle",
+      action: native.Action,
+      document: native.DocumentKey,
+      next: native.Action === "document-closed" ? null : native.DocumentKey,
+      lifetime: native.OpenId ?? native.Id,
+      native,
+    };
+    const { seq } = tx
+      .insert(hostFact)
+      .values({ kind: event.kind, payloadJson: JSON.stringify(event), createdMs: now })
+      .returning({ seq: hostFact.seq })
+      .get()!;
+    tx.insert(kv)
+      .values({ ns, key: native.Id, value: String(seq) })
+      .run();
+    landed.push({ seq, dep: Agent.feedDep.document(native.DocumentKey) });
+  }
+  tx.delete(kv)
+    .where(
+      and(
+        eq(kv.ns, ns),
+        notInArray(kv.key, [...retained]),
+        sql`cast(${kv.value} as integer) not in (select ${hostFact.seq} from ${hostFact})`,
+      ),
+    )
+    .run();
+  return landed;
+}
 
 /** Committed receipts, Work and host-owned events share one publication order. */
 export class HostFacts {
@@ -348,6 +473,17 @@ export class HostFacts {
     void this.appendAll([event]).catch((error) => console.error("Host fact append failed", error));
   }
 
+  importNative(
+    occurrences: readonly z.output<typeof occurrenceSchema>[],
+    retained: readonly string[],
+  ) {
+    const landed = this.handle.transaction("host-fact.native", (tx) =>
+      importOccurrences(tx, occurrences, retained, this.now()),
+    );
+    this.onCommitted?.(landed);
+    this.publish();
+  }
+
   /** A census lands together. Calls from synchronous subscriptions queue behind earlier writers. */
   appendAll(events: readonly AuthoredEvent[]): Promise<void> {
     if (!events.length) return Promise.resolve();
@@ -366,6 +502,8 @@ export class HostFacts {
             .get();
           if (inserted && event.kind === "reading") {
             landed.push({ dep: event.dep, seq: inserted.seq });
+          } else if (inserted && event.kind === "document-lifecycle") {
+            landed.push({ dep: Agent.feedDep.document(event.document), seq: inserted.seq });
           }
         }
         return landed;

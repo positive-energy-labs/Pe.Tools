@@ -13,13 +13,13 @@ internal static class ElementDigestOps {
     internal const int MaxReturnedIds = 2000;
     internal const int MaxCompressedBytes = 32 * 1024 * 1024;
     private const int MaxExpandedCharacters = 256 * 1024 * 1024;
-    private const int MaxRows = 1_000_000;
+    internal const int MaxRows = 1_000_000;
     // ponytail: require at least half the IDs on each side; sufficient to refuse unrelated project digests.
     private const double MinimumSharedFraction = 0.5;
 
     [Op("revit.detail.element-digest-diff", OpSubject.Document, OpTouches.Metadata,
         Title = "Compare Element Version Digests",
-        Does = "Compare two saved element version digests by UniqueId and VersionGuid. Refuses digests with unsaved changes and requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only.",
+        Does = "Compare saved physical sync captures or two all-element diagnostic digests by UniqueId, VersionGuid and bounds. Give an SDK Source (latest retained occurrence, earliest for base) or an absolute .json.gz path under the sync store or this project's Derived directory. Refuses missing captures, mixed scopes, unsaved changes and less than half shared UniqueIds on either side. Returns both Sources, view match, full counts and up to 2000 ids, changes first. An observed difference establishes neither geometry change nor ancestry. Read-only.",
         Finds = ["element-digest", "version-guid", "model-changes", "compare", "sync-history"],
         Cost = OpCost.Bounded,
         Example = "{ \"before\": { \"source\": \"example-source\", \"base\": true }, \"after\": { \"source\": \"example-source\" } }")]
@@ -81,11 +81,6 @@ internal static class ElementDigestOps {
     }
 
     internal static ElementVersionDigest ResolveAndRead(ElementDigestReference reference, string storeRoot, string? derivedRoot) {
-        if (!string.IsNullOrWhiteSpace(reference.Source) && string.IsNullOrWhiteSpace(reference.Path))
-            return SyncDigestStore.ReadSpoolFile(reference.Source!, storeRoot, earliest: reference.Base, path => {
-                var (admitted, root) = Admit(path, storeRoot, derivedRoot);
-                return Read(admitted, root);
-            });
         var (resolved, resolvedRoot) = Resolve(reference, storeRoot, derivedRoot);
         return Read(resolved, resolvedRoot);
     }
@@ -122,6 +117,8 @@ internal static class ElementDigestOps {
             throw new ArgumentException("The opened digest is outside the approved directory.");
         if (stream.Length > MaxCompressedBytes)
             throw new InvalidDataException("The compressed digest exceeds the 32 MiB size limit.");
+        var address = Path.GetFileName(path)[..^".json.gz".Length];
+        if (SyncDigestStore.IsSha256(address)) SyncDigestStore.Verify(stream, address);
         return ElementVersionDigests.ReadBounded(stream, MaxExpandedCharacters, MaxRows);
     }
 

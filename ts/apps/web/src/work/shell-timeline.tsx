@@ -100,7 +100,11 @@ const glyphs = {
   "run-incomplete": [CircleDashed, "Run incomplete"],
   "document-opened": [FilePlus, "Document opened"],
   "document-closed": [FileX, "Document closed"],
-  "document-moved": [ArrowRightLeft, "Document moved"],
+  "document-saved": [Check, "Document saved"],
+  "document-sync": [ArrowRightLeft, "Synchronize with central"],
+  "inventory-arrived": [ArrowDownLeft, "Document entered inventory"],
+  "inventory-departed": [ArrowUpRight, "Document left inventory"],
+  "inventory-moved": [ArrowRightLeft, "Document moved in inventory"],
 } satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
 type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
 const peaGlyphs = {

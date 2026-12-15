@@ -12,6 +12,9 @@ import {
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
+import { open, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { productPathNames } from "@pe/host-contracts/contracts";
 
 import { Effect, Stream } from "effect";
 
@@ -25,8 +28,7 @@ import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-c
 import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { DesktopHostConfig } from "./desktop-config.ts";
-import type { HostFacts } from "./host-facts.ts";
-import { InvalidRead } from "./http-problems.ts";
+import { occurrenceSchema, type HostFacts } from "./host-facts.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
@@ -148,20 +150,71 @@ export const documentRowSchema = z.object({
 export function resolveSessionInRoster(
   roster: FleetRoster,
   scope: HostSessionScope,
-): Effect.Effect<
-  { readonly sessionId: string; readonly document?: TargetDocumentRow },
-  InvalidRead
-> {
+): Effect.Effect<{ readonly sessionId: string; readonly document?: TargetDocumentRow }, Refused> {
   const result = resolveRoster(roster, scope);
-  if (result instanceof Refused)
+  if (result instanceof Refused) {
+    const problem =
+      result.problem === "document-closed"
+        ? "target.closed"
+        : result.problem === "ambiguous"
+          ? "target.ambiguous"
+          : result.problem;
     return Effect.fail(
-      new InvalidRead({
-        status: result.status,
-        message: result.message,
-        problem: scope.documentKey && result.status === 409 ? "target.closed" : result.problem,
-      }),
+      problem === result.problem
+        ? result
+        : new Refused({ status: result.status, message: result.message, problem }),
     );
+  }
   return Effect.succeed({ sessionId: result.sessionId, document: result.document });
+}
+
+/** Revit publishes immutable files even while the host is down. A partial or inaccessible
+ * entry must not starve its neighbours. Only mark a batch seen after its SQLite commit. */
+function observeOccurrences(folder: string, facts: HostFacts) {
+  let seen = new Set<string>();
+  const scan = Effect.tryPromise(async (signal) => {
+    const files = (await readdir(folder, { withFileTypes: true }))
+      .filter((f) => f.isFile() && /^\d{19}-[a-f0-9-]{36}\.json$/.test(f.name))
+      .map((f) => f.name)
+      .sort()
+      .slice(-1024);
+    const retained = files.map((name) => name.slice(20, -5));
+    const next = new Set<string>();
+    const batch = [];
+    for (const name of files) {
+      if (signal.aborted) return;
+      if (!seen.has(name)) {
+        try {
+          const file = await open(join(folder, name), "r");
+          try {
+            if ((await file.stat()).size > 128 * 1024) throw Error("Oversize native occurrence");
+            const record = occurrenceSchema.parse(JSON.parse(await file.readFile("utf8")));
+            if (record.Id !== name.slice(20, -5)) throw Error("Occurrence identity mismatch");
+            batch.push(record);
+          } finally {
+            await file.close();
+          }
+        } catch (error) {
+          console.warn("Unreadable document occurrence", name, error);
+          continue;
+        }
+      }
+      next.add(name);
+    }
+    if (signal.aborted) return;
+    if (batch.length || next.size !== seen.size) facts.importNative(batch, retained);
+    seen = next;
+  });
+  return scan.pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        if ((error.cause as NodeJS.ErrnoException)?.code !== "ENOENT")
+          console.warn("Document occurrence scan failed", error);
+      }),
+    ),
+    Effect.andThen(Effect.sleep("2 seconds")),
+    Effect.forever,
+  );
 }
 
 /** Fleet arrivals and document lineage advance the same shell inventory. */
@@ -173,14 +226,17 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
-  log?: HostFacts,
+  log: HostFacts,
 ) {
   const config = yield* DesktopHostConfig;
+  const folder = config
+    .stateTree()
+    .directory(productPathNames.globalDirectoryName, "element-digests", "occurrences");
+  yield* Effect.forkScoped(observeOccurrences(folder.path, log));
   let rollover = false;
   let observed = new Map<string, DocumentKey>();
   let knownSessions = new Set<string>();
   const recordDocuments = async ({ documents }: ShellRoster) => {
-    if (!log) return;
     const events: Parameters<HostFacts["appendAll"]>[0][number][] = [];
     const current = new Map(
       documents.flatMap(({ fence, key }) =>
@@ -192,7 +248,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
       if (prior === document) continue;
       events.push({
         kind: "document-lifecycle",
-        action: prior ? "document-moved" : "document-opened",
+        action: prior ? "inventory-moved" : "inventory-arrived",
         document: prior ?? document,
         next: document,
         lifetime,
@@ -202,7 +258,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
       if (!current.has(lifetime))
         events.push({
           kind: "document-lifecycle",
-          action: "document-closed",
+          action: "inventory-departed",
           document,
           next: null,
           lifetime,
