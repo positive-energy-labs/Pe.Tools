@@ -69,7 +69,7 @@ public static class SyncDigestStore {
                 if (document.TryGetOpenLifetime(out var key, out var fence) && key.Value == sync.DocumentKey && fence.OpenId == sync.OpenId)
                     sync = sync with { Fence = new DocumentOpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch) };
                 sync = sync with { Synchronizer = document.Application.Username };
-                var record = DocumentChanges.Of(document)?.Slot(ChangeRecord.Unwitnessed) ?? ChangeRecord.Unwitnessed();
+                var record = ChangeRecord.ForOpening(DocumentChanges.Of(document));
                 writer.Sync(sync, record, ReadPolicy(), () => document.CollectElementVersionDigest(physicalOnly: true));
             } catch (Exception error) {
                 Log.Warning(error, "Failed to inspect sync {Id}", sync.Id);
@@ -108,7 +108,7 @@ public static class SyncDigestStore {
             change.Opening.Slot(() => new ChangeRecord()).Note(change with { Lost = true }, null);
             return;
         }
-        var record = workshared ? change.Opening.Slot(ChangeRecord.Unwitnessed) : change.Opening.Find<ChangeRecord>();
+        var record = workshared ? ChangeRecord.ForOpening(change.Opening) : change.Opening.Find<ChangeRecord>();
         record?.Note(change, RevitReceiptTransport.CurrentRequestId);
     }
 
@@ -318,6 +318,9 @@ public static class SyncDigestStore {
         private readonly List<string> _requestIds = [];
         private readonly List<(long From, long To)> _gaps = [];
         private (long First, long Last)? _span;
+
+        internal static ChangeRecord ForOpening(DocumentChanges.Opening? opening) =>
+            opening?.Slot(Unwitnessed) ?? Unwitnessed();
 
         /// <summary>Before the first successful capture there is no witnessed lower bound, including after a pause.</summary>
         internal static ChangeRecord Unwitnessed() {
