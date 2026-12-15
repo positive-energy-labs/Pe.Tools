@@ -55,6 +55,7 @@ import { join } from "node:path";
 import { adaptiveWork } from "./adaptive-work.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute } from "./captures-route.ts";
+import { bridgeEvent, bridgeSession } from "./bridge-wire.ts";
 import { requireHostMount } from "./command-registry.ts";
 import type { DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
@@ -581,10 +582,12 @@ const bridgeWsRoute = HttpRouter.add(
       const { pull } = yield* socket.reader;
       const wsWriter = yield* socket.writer;
       const roster = yield* fleet.roster;
-      yield* wsWriter.write(JSON.stringify({ type: "bridge.snapshot", sessions: roster.sessions }));
+      yield* wsWriter.write(
+        JSON.stringify({ type: "bridge.snapshot", sessions: roster.sessions.map(bridgeSession) }),
+      );
       yield* Effect.forkScoped(
         Stream.runForEach(fleet.events, (event) =>
-          wsWriter.write(JSON.stringify({ type: "bridge.event", event })),
+          wsWriter.write(JSON.stringify({ type: "bridge.event", event: bridgeEvent(event) })),
         ).pipe(Effect.ignore),
       );
       yield* Effect.forever(
