@@ -1,39 +1,25 @@
+using Pe.Revit.Documents;
 using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Operation-owned geometry. Only change epochs outlive the caller.</summary>
+/// <summary>Operation-owned geometry. Only the opening's change order outlives the caller, and it lives in
+/// <see cref="DocumentChanges" />.</summary>
 public static class SpaceWorld {
-    private static readonly Dictionary<string, ChangeState> States = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly object Sync = new();
-
     /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
     public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
-        documents.Changed += (tracked, change) => {
-            lock (Sync) {
-                State(OpenKey(tracked.Resolve())).Epoch++;
-            }
-        };
+        DocumentChanges.Wire(documents);
         documents.Closed += key => {
-            lock (Sync) States.Remove(key.Value);
             GeometryLedger.Closed(key.Value);
             LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
-            // First save or SaveAs: the open document is the same, so its change state follows the new key.
-            lock (Sync)
-                if (States.TryGetValue(oldKey.Value, out var state) && States.Remove(oldKey.Value))
-                    States[tracked.Key.Value] = state;
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             LinkedGeometryStore.Evict(oldKey);
         };
     }
-
-    /// <summary>The one key for in-memory state of an open document: the key the tracker's Closed and KeyChanged
-    /// events carry (DocumentCacheKeyProofTests). A loaded link has one too, so its state leaves with its last host.</summary>
-    internal static string OpenKey(Document document) => PeDocumentIdentity.KeyOf(document).Value;
 
     /// <summary>Explicit whole-model geometry door for scripts and Pods. Cold Chadds costs 220 s and +9.4 GiB;
     /// native geometry remains until document close. Prefer scoped reads for smaller questions.</summary>
@@ -66,23 +52,14 @@ public static class SpaceWorld {
         return world;
     }
 
-    public static long Epoch(Document document) {
-        lock (Sync) return State(OpenKey(document)).Epoch;
-    }
+    /// <summary>This opening's place in its native change order (<see cref="DocumentChanges.Sequence" />). Unique to the
+    ///     opening, so evidence from a closed or earlier opening never matches it.</summary>
+    public static long Epoch(Document document) => DocumentChanges.Sequence(document);
 
     /// <summary>The host pack generation of this exact open now: SDK key, full fence and change epoch (ADR 0060). A key
     ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs.</summary>
     internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) =>
         LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, Epoch(document)) : null;
-    private sealed class ChangeState {
-        public long Epoch;
-    }
-
-    private static ChangeState State(string key) {
-        if (!States.TryGetValue(key, out var state)) States[key] = state = new ChangeState();
-        return state;
-    }
-
 }
 
 /// <summary>One operation's source documents, triangles and query indexes.</summary>

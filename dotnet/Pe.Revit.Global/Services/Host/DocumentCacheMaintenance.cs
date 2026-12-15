@@ -1,3 +1,4 @@
+using Pe.Revit.Documents;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
 using Pe.Shared.RevitData;
@@ -5,8 +6,8 @@ using Pe.Shared.RevitData;
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>
-///     Always-on cache upkeep driven by the SDK document tracker: DocShadow granular eviction and
-///     close eviction, FamilySnapshotStore warm-start and save-boundary persistence. Wired once by
+///     Always-on cache upkeep driven by the SDK document tracker: the global change filter, DocShadow granular
+///     eviction through the opening's change order, FamilySnapshotStore warm-start and save-boundary persistence. Wired once by
 ///     AppCore. Bridge-independent by design — this previously lived in the bridge notifier, so
 ///     caches were only maintained while the external bridge was connected.
 /// </summary>
@@ -25,17 +26,8 @@ public static class DocumentCacheMaintenance {
         // persistence lives exclusively on the Saved event (all three kinds).
         documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
 
-        documents.Closed += key => DocShadow.Evict(key.Value);
-        // KeyChanged is raised before Saved, so the save-boundary Persist above reads the moved shadow.
-        documents.KeyChanged += (tracked, oldKey) => DocShadow.Rekey(oldKey.Value, tracked.Key.Value);
-
-        // Granular eviction runs synchronously per event with the element ids — never throttled,
-        // never coalesced.
-        documents.Changed += (tracked, e) => DocShadow.HandleChange(tracked.Resolve(), new DocumentDelta(
-            e.GetAddedElementIds().Select(id => id.Value()).ToList(),
-            e.GetModifiedElementIds().Select(id => id.Value()).ToList(),
-            e.GetDeletedElementIds().Select(id => id.Value()).ToList(),
-            e.GetTransactionNames().ToList()
-        ));
+        // The shadow lives in its opening's slot: Save As keeps it, close drops it, and a reopen starts empty.
+        // Granular eviction runs synchronously per stamped change with the element ids: never throttled, never coalesced.
+        DocumentChanges.Observe(documents, (tracked, change) => DocShadow.HandleChange(tracked.Resolve(), change));
     }
 }

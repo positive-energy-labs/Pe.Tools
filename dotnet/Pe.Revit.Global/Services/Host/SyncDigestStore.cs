@@ -2,6 +2,7 @@ using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Documents;
 using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
@@ -25,7 +26,6 @@ namespace Pe.Revit.Global.Services.Host;
 /// </summary>
 public static class SyncDigestStore {
     internal const int SnapshotLimit = 64;
-    private static readonly ChangeCounter Changed = new();
     private static readonly ConcurrentDictionary<string, LastSnapshot> Latest = new(StringComparer.Ordinal);
     private static volatile SyncDigestPolicy _policy = new();
     private sealed record LastSnapshot(DateTime? WrittenUtc);
@@ -35,10 +35,11 @@ public static class SyncDigestStore {
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
     /// <summary>
-    ///     Counts on the SDK tracker, so sandbox churn its change filter drops is never counted. The digest itself
-    ///     hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>.
+    ///     Counts on the opening's change order, so sandbox churn the tracker's filter drops is never counted. The digest
+    ///     itself hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>; dispose the
+    ///     result at shutdown to take that raw handler off again.
     /// </summary>
-    public static void Wire(IDocumentTracker documents, ControlledApplication application) {
+    public static IDisposable Wire(IDocumentTracker documents, ControlledApplication application) {
         void Warm(TrackedDocument tracked) {
             var document = tracked.Resolve();
             if (!document.IsWorkshared) return;
@@ -50,39 +51,45 @@ public static class SyncDigestStore {
         }
         foreach (var tracked in documents.Open) Warm(tracked);
         documents.Opened += Warm;
-        documents.Changed += (tracked, change) => {
+        // The record lives on the opening: Save As keeps it and close drops it, with no key map to move.
+        DocumentChanges.Observe(documents, (tracked, change) => {
             if (tracked.Resolve().IsWorkshared)
-                Changed.Add(tracked.Key.Value, change.GetAddedElementIds().Concat(change.GetModifiedElementIds())
-                    .Concat(change.GetDeletedElementIds()).Select(id => id.Value()));
-        };
-        documents.Closed += key => Changed.Forget(key.Value);
-        documents.KeyChanged += (tracked, oldKey) => {
-            Changed.Rekey(oldKey.Value, tracked.Key.Value);
-            Warm(tracked);
-        };
-        application.DocumentSynchronizedWithCentral += (_, synchronized) => {
+                change.Opening.Slot(() => new ChangeRecord()).Note(change, RevitReceiptTransport.CurrentRequestId);
+        });
+        documents.KeyChanged += (tracked, _) => Warm(tracked);
+        void OnSynchronizedRaw(object? _, DocumentSynchronizedWithCentralEventArgs synchronized) {
             try {
-                if (Digests((int)synchronized.Status))
-                    OnSynchronized(synchronized.Document, PeDocumentIdentity.KeyOf(synchronized.Document).Value);
+                if (Digests((int)synchronized.Status)) OnSynchronized(synchronized.Document);
                 else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
             } catch (Exception error) {
                 Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
             }
-        };
+        }
+        application.DocumentSynchronizedWithCentral += OnSynchronizedRaw;
+        return new Unsubscribe(() => application.DocumentSynchronizedWithCentral -= OnSynchronizedRaw);
+    }
+
+    private sealed class Unsubscribe(Action remove) : IDisposable {
+        public void Dispose() => remove();
     }
 
     /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
     internal static bool Digests(int status) => status == (int)RevitAPIEventStatus.Succeeded;
 
-    private static void OnSynchronized(RevitDocument document, string key) {
+    private static void OnSynchronized(RevitDocument document) {
+        var key = PeDocumentIdentity.KeyOf(document).Value;
         var source = PeDocumentIdentity.SourceOf(document).Value;
         var policy = _policy;
-        var ids = Changed.Peek(key);
+        // Bound to the opening captured now: a late restore after close or rekey lands on that opening, never a key.
+        var record = DocumentChanges.Of(document)?.Slot(() => new ChangeRecord()) ?? ChangeRecord.Unwitnessed();
+        var pending = record.Peek();
+        var ids = pending.Ids;
         TimeSpan? sinceLast = Latest.TryGetValue(source, out var latest) && latest.WrittenUtc is { } written
             ? DateTime.UtcNow - written : null;
         var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
-            sinceLast?.TotalSeconds, Written: false);
-        if (!policy.ShouldWrite(ids.Count, sinceLast)) {
+            sinceLast?.TotalSeconds, Written: false, Gaps: pending.Gaps.Select(gap => new[] { gap.From, gap.To }).ToArray(),
+            RequestIds: pending.RequestIds.ToArray());
+        if (!policy.ShouldWrite(pending.PolicyCount, sinceLast)) {
             Enqueue(source, directory => {
                 _policy = ReadPolicy();
                 _ = Directory.CreateDirectory(directory);
@@ -91,7 +98,7 @@ public static class SyncDigestStore {
             return;
         }
 
-        var taken = Changed.Take(key);
+        var taken = record.Take();
         try {
             var clock = Stopwatch.StartNew();
             var digest = document.CollectElementVersionDigest();
@@ -102,17 +109,17 @@ public static class SyncDigestStore {
                 _policy = ReadPolicy();
                 var previous = LoadLatest(source, directory).WrittenUtc;
                 TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
-                if (!_policy.ShouldWrite(taken.Count, elapsed)) {
-                    Changed.Add(key, taken);
+                if (!_policy.ShouldWrite(taken.PolicyCount, elapsed)) {
+                    record.Restore(taken);
                     _ = Directory.CreateDirectory(directory);
                     Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
                     return;
                 }
                 _ = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
                 Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
-            }, restore: () => Changed.Add(key, taken));
+            }, restore: () => record.Restore(taken));
         } catch {
-            Changed.Add(key, taken); // a failed collect loses no count
+            record.Restore(taken); // a failed collect loses no count
             throw;
         }
     }
@@ -275,37 +282,104 @@ public static class SyncDigestStore {
         long? StoreMs = null,
         int? Rows = null,
         string? Sha256 = null,
-        int? NumberOfSaves = null
+        int? NumberOfSaves = null,
+        long[][]? Gaps = null,
+        string[]? RequestIds = null
     );
 
-    /// <summary>By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.</summary>
-    internal sealed class ChangeCounter {
-        private readonly Dictionary<string, HashSet<long>> _ids = new(StringComparer.Ordinal);
+    /// <summary>
+    ///     One opening's bounded private change record since its last stored digest: the distinct element ids its
+    ///     admitted changes reported and the product request ids witnessed on those API turns. Plain values only, so a
+    ///     writer thread can restore it. Past a cap it keeps what it has and marks the change sequences it could not
+    ///     witness as a gap, so an incomplete count is never read as a small one.
+    /// </summary>
+    internal sealed class ChangeRecord {
+        internal const int IdCap = 65_536; // ~0.5 MiB of ids per opening
+        internal const int RequestIdCap = 64;
+        internal const int GapCap = 8;
+        private readonly HashSet<long> _ids = [];
+        private readonly List<string> _requestIds = [];
+        private readonly List<(long From, long To)> _gaps = [];
+        private (long First, long Last)? _span;
 
-        public void Add(string key, IEnumerable<long> ids) {
+        /// <summary>A record for a document the SDK could not name: nothing was witnessed, so all of it is one gap.</summary>
+        internal static ChangeRecord Unwitnessed() {
+            var record = new ChangeRecord();
+            record.Lose(0, long.MaxValue);
+            return record;
+        }
+
+        public void Note(DocumentChanges.Change change, string? requestId) {
             lock (this._ids) {
-                if (!this._ids.TryGetValue(key, out var set)) this._ids[key] = set = [];
-                set.UnionWith(ids);
+                this.Span(change.Sequence, change.Sequence);
+                if (!this.Keep(change.Added.Concat(change.Modified).Concat(change.Deleted), requestId is null ? [] : [requestId]))
+                    this.Lose(change.Sequence, change.Sequence);
             }
         }
 
-        public IReadOnlyList<long> Peek(string key) {
-            lock (this._ids) return this._ids.TryGetValue(key, out var set) ? set.OrderBy(id => id).ToList() : [];
-        }
-
-        public IReadOnlyList<long> Take(string key) {
-            lock (this._ids) {
-                var ids = this.Peek(key);
-                _ = this._ids.Remove(key);
-                return ids;
-            }
-        }
-
-        public void Forget(string key) { lock (this._ids) _ = this._ids.Remove(key); }
-
-        public void Rekey(string oldKey, string newKey) {
+        public Pending Peek() {
             lock (this._ids)
-                if (this._ids.TryGetValue(oldKey, out var set) && this._ids.Remove(oldKey)) this._ids[newKey] = set;
+                return new Pending(this._ids.OrderBy(id => id).ToArray(), this._gaps.ToArray(), this._requestIds.ToArray(), this._span);
+        }
+
+        public Pending Take() {
+            lock (this._ids) {
+                var pending = this.Peek();
+                this._ids.Clear(); this._gaps.Clear(); this._requestIds.Clear(); this._span = null;
+                return pending;
+            }
+        }
+
+        /// <summary>Put a taken record back (a skipped or failed write). What no longer fits is lost over its whole span.</summary>
+        public void Restore(Pending taken) {
+            lock (this._ids) {
+                foreach (var gap in taken.Gaps) this.Lose(gap.From, gap.To);
+                if (taken.Span is not { } span) return;
+                this.Span(span.First, span.Last);
+                if (!this.Keep(taken.Ids, taken.RequestIds)) this.Lose(span.First, span.Last);
+            }
+        }
+
+        private void Span(long first, long last) =>
+            this._span = this._span is { } span ? (Math.Min(span.First, first), Math.Max(span.Last, last)) : (first, last);
+
+        /// <returns>False when a cap dropped any id or request id.</returns>
+        private bool Keep(IEnumerable<long> ids, IEnumerable<string> requestIds) {
+            var complete = true;
+            foreach (var id in ids)
+                if (this._ids.Count < IdCap || this._ids.Contains(id)) _ = this._ids.Add(id);
+                else { complete = false; break; }
+            foreach (var requestId in requestIds)
+                if (this._requestIds.Contains(requestId, StringComparer.Ordinal)) continue;
+                else if (this._requestIds.Count < RequestIdCap) this._requestIds.Add(requestId);
+                else complete = false;
+            return complete;
+        }
+
+        /// <summary>Sequences are process-wide, so an interval says which changes went unwitnessed, not how many.
+        ///     Overlapping or adjacent intervals merge; past the cap the two oldest merge into one wider gap.</summary>
+        private void Lose(long from, long to) {
+            this._gaps.Add((from, to));
+            this._gaps.Sort();
+            for (var i = this._gaps.Count - 1; i > 0; i--) {
+                if (this._gaps[i].From > this._gaps[i - 1].To + 1) continue;
+                this._gaps[i - 1] = (this._gaps[i - 1].From, Math.Max(this._gaps[i - 1].To, this._gaps[i].To));
+                this._gaps.RemoveAt(i);
+            }
+            while (this._gaps.Count > GapCap) {
+                this._gaps[0] = (this._gaps[0].From, Math.Max(this._gaps[0].To, this._gaps[1].To));
+                this._gaps.RemoveAt(1);
+            }
+        }
+
+        /// <param name="Ids">Distinct element ids, sorted.</param>
+        /// <param name="Gaps">Change sequence intervals whose ids or request ids were not all retained.</param>
+        /// <param name="RequestIds">Product request ids witnessed on the API turns of these changes.</param>
+        /// <param name="Span">The first and last change sequence noted; null when nothing was.</param>
+        internal sealed record Pending(IReadOnlyList<long> Ids, IReadOnlyList<(long From, long To)> Gaps,
+            IReadOnlyList<string> RequestIds, (long First, long Last)? Span) {
+            /// <summary>The count the write policy sees: a gap means "unknown, at least this many", so it always writes.</summary>
+            public int PolicyCount => this.Gaps.Count > 0 ? int.MaxValue : this.Ids.Count;
         }
     }
 }

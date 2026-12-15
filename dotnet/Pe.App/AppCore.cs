@@ -37,6 +37,8 @@ public sealed class AppCore : IPePayload {
     internal static RevitTaskQueue ApiQueue => _revitTaskQueue
         ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
     private IDisposable? _sdkOperations;
+    /// <summary>Raw ControlledApplication handlers: the SDK tracker tears its own down, these must be taken off here.</summary>
+    private readonly List<IDisposable> _rawSubscriptions = [];
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
@@ -63,6 +65,9 @@ public sealed class AppCore : IPePayload {
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
+        // One change order per opening: caches (DocShadow, the sync record) observe it and Space reads its sequence.
+        // Parameter Links keeps its own tracker subscription below; it reacts to changes, it caches nothing.
+        Pe.Revit.Documents.DocumentChanges.Wire(documents);
         DocumentCacheMaintenance.Wire(documents);
         Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
             EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
@@ -87,9 +92,9 @@ public sealed class AppCore : IPePayload {
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
-        Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
+        this._rawSubscriptions.Add(Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication));
         // An element version digest at each synchronize (the raw event carries the sync's status; see the store).
-        Pe.Revit.Global.Services.Host.SyncDigestStore.Wire(documents, context.Application.ControlledApplication);
+        this._rawSubscriptions.Add(Pe.Revit.Global.Services.Host.SyncDigestStore.Wire(documents, context.Application.ControlledApplication));
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(
@@ -167,6 +172,8 @@ public sealed class AppCore : IPePayload {
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         Autodesk.Windows.ComponentManager.ItemExecuted -= OnRibbonItemExecuted;
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
+        foreach (var subscription in this._rawSubscriptions) subscription.Dispose();
+        this._rawSubscriptions.Clear();
         DocumentTrackerAccessor.Current = null;
 
         RevitReceipts.Stop();

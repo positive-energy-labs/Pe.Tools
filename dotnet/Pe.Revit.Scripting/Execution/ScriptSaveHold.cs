@@ -13,10 +13,16 @@ namespace Pe.Revit.Scripting.Execution;
 ///     and records it there, so the run's result reports "held". Desktop only: the app registers it.
 /// </summary>
 public static class ScriptSaveHold {
-    public static void Register(ControlledApplication application) {
+    /// <summary>The app's subscriber; dispose the result at shutdown to take it off again.</summary>
+    public static IDisposable Register(ControlledApplication application) {
         application.DocumentSaving += OnSaving;
         application.DocumentSavingAs += OnSavingAs;
         application.DocumentSynchronizingWithCentral += OnSynchronizing;
+        return new Registration(() => {
+            application.DocumentSaving -= OnSaving;
+            application.DocumentSavingAs -= OnSavingAs;
+            application.DocumentSynchronizingWithCentral -= OnSynchronizing;
+        });
     }
 
     /// <summary>The same subscriber on a running Application, for a caller that must take it off again.</summary>
