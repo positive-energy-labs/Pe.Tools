@@ -87,7 +87,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
     rootPath: installed,
     sourceRoot: null,
     serviceName: "host",
-    processId: process.pid,
+    processId: process.ppid,
     executablePath: join(installed, productInstallLayout["VersionedApp:host"]),
   });
   expect(runtimeRoot()).toBe(installed);
