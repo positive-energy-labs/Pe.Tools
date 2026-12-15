@@ -68,8 +68,8 @@ public sealed partial class CorridorRouter {
                 var other = bodies[j];
                 // Consecutive fittings share a straight run, adjacent runs share a fitting.
                 if (other.End >= start || (bend && other.Start == other.End && other.End == start - 1)) continue;
-                if (other.Box.Overlaps(reach)) return Answer($"{part} conflicts with the route itself.", start,
-                    verdict: other.Box.Overlaps(body.Expand(this._clearance)) ? RouteVerdict.Blocked : RouteVerdict.Unknown);
+                if (other.Box.Overlaps(reach))
+                    return Answer($"{part} conflicts with the route itself.", start, verdict: RouteVerdict.Blocked);
             }
             foreach (var obstacle in obstacles) {
                 if (!reach.Overlaps(obstacle.Box.Expand(obstacle.Error))) continue;

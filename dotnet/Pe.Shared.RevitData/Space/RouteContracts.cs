@@ -25,8 +25,8 @@ public sealed record RouteRequest(
     double[][]? CheckPolyline = null
 );
 
-/// <summary>Blocked means a conflict with a reserved envelope. Unknown includes a gap
-/// smaller than the coordinate precision, missing coverage or a stale observation.</summary>
+/// <summary>BLOCKED: the reserved envelope meets a keep-out, the route itself, or an obstacle's bounding box; not proof of physical contact.
+/// UNKNOWN includes a gap smaller than the coordinate precision, missing coverage or a stale observation.</summary>
 public enum RouteVerdict {
     [EnumMember(Value = "UNKNOWN")] Unknown,
     [EnumMember(Value = "BLOCKED")] Blocked,

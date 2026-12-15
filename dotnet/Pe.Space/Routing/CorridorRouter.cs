@@ -94,10 +94,11 @@ public sealed partial class CorridorRouter {
         if (current is null || !evidence.SameSources(evidence with { Sources = current }))
             uncertainty = "Source placement or revision changed during routing. Reacquire the corridor.";
         verificationMs += clock.Elapsed.TotalMilliseconds - before;
-        // Prefer detours without known collisions even when the observation itself has gaps.
-        var ordered = options.OrderBy(o => o.Verdict != RouteVerdict.Clear).ThenBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length)
-            .Take(this._limit).Select(o => uncertainty != null && (o.Verdict == RouteVerdict.Clear || o.Obstacle != null)
-                ? o with { Verdict = RouteVerdict.Unknown, Reason = uncertainty } : o).ToList();
+        // Rank the final verdicts before limiting options so blocked paths cannot displace uncertain detours.
+        var ordered = options.Select(o => uncertainty != null && (o.Verdict == RouteVerdict.Clear || o.Obstacle != null)
+                ? o with { Verdict = RouteVerdict.Unknown, Reason = uncertainty } : o)
+            .OrderBy(o => o.Verdict != RouteVerdict.Clear).ThenBy(o => o.Verdict == RouteVerdict.Blocked)
+            .ThenBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length).Take(this._limit).ToList();
         var certified = ordered.Where(o => o.Verdict == RouteVerdict.Clear).ToList();
         var advisory = ordered.Where(o => o.Verdict != RouteVerdict.Clear).ToList();
         return new(evidence, certified, advisory, options.Count == 0 ? uncertainty ?? refusal : null,
