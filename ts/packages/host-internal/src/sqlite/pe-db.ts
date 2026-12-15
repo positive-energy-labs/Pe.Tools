@@ -59,7 +59,8 @@ export interface PeDb {
   /** SQLite status and diagnostic pragmas. Data queries use `db`. */
   readonly raw: OpenedSqliteDatabase["raw"];
   admission(): PeDbAdmission;
-  /** A resend older than this explicit operator acknowledgment is refused. */
+  /** Set by every discard or operator reset, never cleared. While set, first submissions run, a
+   *  resend with a surviving record replays, and one with none is refused as unknown. */
   discardedAt(): string | null;
   resetDiscardFence(): void;
   transaction<A>(label: string, fn: (tx: PeDbTransaction) => A): A;

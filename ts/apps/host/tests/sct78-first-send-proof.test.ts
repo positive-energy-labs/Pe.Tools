@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { boot, evidence, fenceOf, KEY, type H } from "./sct75-harness.ts";
 
 const exact = { kind: "document", key: KEY, fence: fenceOf("a"), session: "revit-a" } as const;
@@ -97,6 +98,19 @@ test("SCT-78 a first send refused in bind is proven unsent; a resend's refusal i
         evidence({ case: `sct78/actions/${code}/${c}`, ...out });
         return out;
       };
+      // The producer's own code, as the `/actions` wire carries it (the client's error keeps only
+      // the sentence for these untyped refusals).
+      const res = await fetch(`${h.base}/actions`, {
+        method: "POST",
+        headers: h.auth,
+        body: JSON.stringify({ id: randomUUID(), ...admission }),
+      });
+      const { error } = (await res.json()) as {
+        error?: { code?: string; details?: { notDispatched?: boolean } };
+      };
+      const wire = { status: res.status, code: error?.code, claims: error?.details?.notDispatched };
+      evidence({ case: `sct78/actions/${code}/wire`, ...wire });
+      expect.soft(wire, site).toEqual({ status: 409, code, claims: true });
       // First submission: the producer's proof reaches the client, which lets the slot go.
       const first = await send("first-send", randomUUID());
       expect(first.message, site).toContain("refused");
@@ -140,6 +154,22 @@ test("SCT-78 the real CLI lets a proven first send go, keeps a resend, and keeps
         onDisk: false,
         dispatched: 0,
       });
+      // The refused outcome the CLI prints is `cliDo`'s own, code and all (PeaCliCommands.ts).
+      const target =
+        "documentKey" in cli ? { target: { kind: "document", key: KEY, session: "revit-a" } } : {};
+      const directId = randomUUID();
+      const outcome = await cliDo({
+        hostBaseUrl: h.base,
+        actionId: directId,
+        timeoutMs: 5_000,
+        resolve: async () => ({ key: `op:${cli.key}`, input: admission.input, ...target }) as never,
+      });
+      const printed = {
+        code: outcome.kind === "refused" ? outcome.code : outcome.kind,
+        onDisk: doOutboxOnDisk(h).includes(directId),
+      };
+      evidence({ case: `sct78/cli/${code}/printed-outcome`, ...printed });
+      expect.soft(printed).toEqual({ code, onDisk: false });
       // Recovery under the same explicit id with a corrected request is a fresh first send.
       const again = await run("same-id-edited", id, { request: JSON.stringify(corrected) });
       expect(again.threw ?? "").not.toContain("unacknowledged immutable request");
@@ -147,8 +177,6 @@ test("SCT-78 the real CLI lets a proven first send go, keeps a resend, and keeps
 
       // A resend of a persisted record: its refusal proves nothing about the first send.
       const resendId = randomUUID();
-      const target =
-        "documentKey" in cli ? { target: { kind: "document", key: KEY, session: "revit-a" } } : {};
       claimDoOutbox(h.base, resendId, {
         actionId: resendId,
         firstSentAt: new Date().toISOString(),
@@ -179,11 +207,13 @@ test("SCT-78 a roster refusal renamed for the caller keeps its proof", async () 
       },
       body: JSON.stringify({ key: "bridge.sessions.summary" }),
     });
-    const text = await res.text();
+    const { error } = (await res.json()) as {
+      error?: { code?: string; details?: { notDispatched?: boolean } };
+    };
     const out = {
       status: res.status,
-      code: /"code":"([^"]+)"/.exec(text)?.[1],
-      claims: text.includes('"notDispatched":true'),
+      code: error?.code,
+      claims: error?.details?.notDispatched === true,
       dispatched: h.sent.length,
     };
     evidence({ case: "sct78/call/target.closed", ...out });

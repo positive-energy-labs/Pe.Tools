@@ -793,7 +793,9 @@ test("SCT-75 R4-2 once a discard is recorded, no rowless resend runs, whatever i
         keptId,
         iso(Date.now()),
       );
-      expect.soft([replay.code, replay.peerDispatches], replay.text).toEqual([null, 0]);
+      expect
+        .soft([replay.admitted, replay.code, replay.peerDispatches], replay.text)
+        .toEqual([true, null, 0]);
     }
     evidence({ case: "r42/marker-at-end", discardedAt: marker() });
 

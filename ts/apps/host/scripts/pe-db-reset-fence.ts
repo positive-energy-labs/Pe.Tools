@@ -11,5 +11,7 @@ if (!path || confirm !== "--accept-discard" || extra.length)
 if (!statSync(path).isFile()) throw Error("The replacement pe.db must exist before reset");
 const { discardedAt } = resetPeDbDiscardFenceOffline(path);
 console.log(
-  `Command admission reopened. Commands admitted before ${discardedAt} cannot be resent.`,
+  `Command admission reopened (discard recorded ${discardedAt}). New submissions run; a resend ` +
+    "whose record survived replays it; a resend with no surviving record is refused, because " +
+    "the host cannot tell whether it ran. Check such an action's result before submitting anew.",
 );

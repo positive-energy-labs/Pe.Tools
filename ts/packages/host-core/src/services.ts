@@ -69,9 +69,12 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   dispatched: Schema.optionalKey(Schema.Literals(["no", "yes", "unknown"])),
 }) {}
 
-/** The same refusal, certified by its producer: raised in `bind`, before anything is sent. */
-export const unsent = ({ problem, status, message }: Refused): Refused =>
-  new Refused({ problem, status, message, dispatched: "no" });
+/** Certifies a producer's own unmarked refusal, raised in `bind` before anything is sent; any
+ *  dispatch fact the refusal already carries is kept. */
+export const unsent = (refusal: Refused): Refused => {
+  const { problem, status, message, dispatched } = refusal;
+  return dispatched ? refusal : new Refused({ problem, status, message, dispatched: "no" });
+};
 
 /** Only a refusal that proves nothing was sent is never-sent. */
 export const neverSent = ({ dispatched }: Pick<Refused, "dispatched">): boolean =>
