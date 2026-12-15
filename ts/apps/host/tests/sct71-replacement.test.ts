@@ -20,17 +20,13 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
-  hostCoreLayer,
-  Refused,
   RequestIdentity,
-  resolveRoster,
   RevitFleet,
   RevitTransport,
   TransportLost,
   WorkRead,
   WorkWrite,
   writer,
-  type FleetRoster,
   type RevitRoster,
   type RevitSessionRef,
 } from "@pe/host-core";
@@ -39,7 +35,6 @@ import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { roomsWork } from "@pe/rooms-contract/product";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
-import { MaxOpsBeforeYield } from "effect/Scheduler";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -47,7 +42,6 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -60,7 +54,8 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
 
-type Tag = "a" | "b1" | "b2" | "c";
+const TAGS = ["a", "b1", "b2", "c"] as const;
+type Tag = (typeof TAGS)[number];
 /** One JSON line per step; `SCT71_EVIDENCE` names a file that also keeps passing cases' lines. */
 const evidence = (line: object) => {
   const text = JSON.stringify(line);
@@ -123,10 +118,8 @@ async function boot(initial: Tag[]) {
   const rosters = await settle(Queue.unbounded<RevitRoster>());
   // One feed per incarnation. The transport serves a session id's events from its current one.
   const feeds = new Map<Tag, Queue.Queue<string | null>>();
-  const feedOf = (t: Tag) => {
-    if (!feeds.has(t)) feeds.set(t, Effect.runSync(Queue.unbounded<string | null>()));
-    return feeds.get(t)!;
-  };
+  for (const t of TAGS) feeds.set(t, await settle(Queue.unbounded<string | null>()));
+  const feedOf = (t: Tag) => feeds.get(t)!;
   const current = new Map<string, Tag>();
   // An incarnation whose stream teardown waits on a gate (a slow SSE close), so the fleet stays
   // inside `stopSession` for it until the test releases the gate.
@@ -331,10 +324,10 @@ async function boot(initial: Tag[]) {
       await settle(Queue.offer(feedOf(t), snapshot(t, holds, seq)));
     },
     /** Make `t`'s stream teardown wait; resolves once the fleet is stopping `t`. */
-    hold: (t: Tag) => {
+    hold: async (t: Tag) => {
       const hold = {
-        entered: Effect.runSync(Deferred.make<void>()),
-        gate: Effect.runSync(Deferred.make<void>()),
+        entered: await settle(Deferred.make<void>()),
+        gate: await settle(Deferred.make<void>()),
       };
       holds.set(t, hold);
       return {
@@ -490,7 +483,7 @@ async function replacement(c: string, from: Tag, to: Tag) {
     );
 
     // The swap: the fleet has removed `from` and not yet registered `to`.
-    const swap = h.hold(from);
+    const swap = await h.hold(from);
     await h.offer(["a", to]);
     await swap.entered();
     const mid = await h.roster();
