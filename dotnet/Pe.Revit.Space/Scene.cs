@@ -68,9 +68,9 @@ public static class Scene {
         }
         var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, Union);
         var plannedReach = Reach(plannedMembers, request.ContextPaddingFt, out var plannedDetached);
-        if (request.Bounds is { } explicitPlan) plannedReach = [Corners(explicitPlan)];
-        var plans = world.Partitions.Select(p => context == SceneContextRepresentation.None
-            ? ReachPlan.Empty(p) : p.Plan(plannedReach, Corners(plannedBound))).ToList();
+        if (context == SceneContextRepresentation.None) plannedReach = [];
+        else if (request.Bounds is { } explicitPlan) plannedReach = [Corners(explicitPlan)];
+        var plans = world.PlanReach(plannedReach, plannedBound, obstacles: false);
         var hostPlan = plans[0];
         var hostIds = hostPlan.Keep.Concat(ids.Select(id => id.ToElementId()).Where(id => document.GetElement(id) is not null)).Distinct().ToArray();
         plans[0] = hostPlan with { Keep = hostIds, Counted = hostPlan.Counted + hostIds.Length - hostPlan.Keep.Count };
@@ -85,7 +85,6 @@ public static class Scene {
         var runs = new List<(Partition Source, Element Element, Aabb Bounds, SceneRun Run)>();
         var focusCount = 0;
         var unavailable = new List<SceneUnavailableElement>();
-        var focusBounds = Aabb.Empty;
         var extracted = 0;
         var extractedTriangles = 0;
         var broad = 0;
@@ -146,17 +145,15 @@ public static class Scene {
                 }
                 var bounds = world.Partitions[0].SceneBounds(element);
                 var run = bounds is not null ? ReadRun(element, world.Partitions[0].Transform) : null;
-                if (run is not null && bounds is { } runBounds) {
+                if (run is not null) {
                     var representedBounds = Oriented.Bounds(run);
                     runs.Add((world.Partitions[0], element, representedBounds, run));
-                    focusBounds = Union(focusBounds, representedBounds);
                     continue;
                 }
                 if (bounds is { } frameBounds && (overview || request.ContextRepresentation != SceneContextRepresentation.Meshes)) {
                     var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, world.Partitions[0].Transform);
                     if (frame is not null) {
                         frames.Add((element, frameBounds, frame));
-                        focusBounds = Union(focusBounds, frameBounds);
                         if (overview) unavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name,
                             "Overview uses bounding box; native family geometry is not acquired."));
                         continue;
@@ -178,26 +175,13 @@ public static class Scene {
                 if (focusCount + captured.Triangles.Length > request.MaxTriangles)
                     throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow elementIds or raise the budget.");
                 focusCount += captured.Triangles.Length;
-                foreach (var row in captured.Rows) {
-                    focus.Add((world.Partitions[0], row, captured.Triangles));
-                    focusBounds = Union(focusBounds, row.Box);
-                }
+                foreach (var row in captured.Rows) focus.Add((world.Partitions[0], row, captured.Triangles));
             }
             if (ids.Count > 0 && focus.Count + runs.Count + frames.Count == 0 && crop is null)
                 throw new ArgumentException("None of the requested elementIds produced a visible host representation.");
-            List<XYZ[]> reach = [];
-            // Every point within reach of a focus element lies inside the focus bounds grown by reach (main's crop),
-            // so each reach outline is clamped to it in each source's frame: a diagonal run's oriented box poked past it.
-            XYZ[] bound = [];
-            if (context != SceneContextRepresentation.None) {
-                bound = Corners(request.Bounds ?? focusBounds.Expand(request.ContextPaddingFt));
-                reach = request.Bounds is { } explicitBounds ? [Corners(explicitBounds)]
-                    : plannedReach;
-                // The crop is the host extent of the reach boxes, never the focus bounds grown: a diagonal run's
-                // reach box reaches past them, and what reach admits must not be clipped away unseen.
-                if (crop is null && reach.Count > 0) crop = reach.SelectMany(corners => corners)
-                    .Aggregate(Aabb.Empty, (box, p) => box.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z)));
-            }
+            // Only the display crop uses packed vertex precision. The question keeps its exact reach.
+            if (crop is null && plannedReach.Count > 0) crop = plannedReach.SelectMany(corners => corners)
+                .Aggregate(Aabb.Empty, (box, p) => box.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z)));
             phases["focus"] = clock.Elapsed.TotalMilliseconds - phases.GetValueOrDefault("levels");
             var focusGeometryCalls = budget.GeometryCalls;
             var index = new SceneFocusIndex(focus.Select(row => row.Row.Box).Concat(runs.Select(row => row.Bounds)).Concat(frames.Select(row => row.Bounds)).ToArray());
@@ -278,7 +262,7 @@ public static class Scene {
                             return;
                         }
                     }
-                    bounds = run is not null ? Oriented.Bounds(run) : Oriented.Bounds(box!);
+                    bounds = run is not null ? Oriented.Bounds(run) : box!.Bounds();
                     var row = new PrimRow(partition.Source, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
                         PrimKind.Element, bounds, 0, HeightRole: HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance));
                     elements.Add(new SceneElement(partition.HandleFor(row), triangles * 3, 0, bounds, isFocus,
@@ -363,7 +347,6 @@ public static class Scene {
                 throw new ArgumentException("No representation fits this scope and triangle budget.");
             }
             world.QuestionScope = crop;
-            world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
             world.Representation = context.ToString();
             world.AcquisitionRequested = !overview;
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
@@ -384,7 +367,9 @@ public static class Scene {
                     budget.GeometryCalls - focusGeometryCalls, phases),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
+            var openedPack = world.Partitions.Any(p => p.Store?.IsOpen == true);
             foreach (var partition in world.Partitions) partition.CloseScene();
+            if (openedPack) LinkedGeometryStore.Prune();
             oriented.Meshes.Entries.Clear();
         }
     }

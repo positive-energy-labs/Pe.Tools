@@ -33,6 +33,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     private const int RecordHeaderBytes = 32 + 4 + 32; // Key, payload length, checksum.
     private const long MaxEntryBytes = 32L * 1024 * 1024;
     private const long MaxStoreBytes = 1024L * 1024 * 1024;
+    internal const int MaxPacks = 128;
     // Walden ARCH has 571,120 elements. ponytail: about 200 B of index per key (1M keys is about 200 MB while a pack is open);
     // byte-array keys would halve it if a pack ever holds that many.
     internal const int MaxIndexEntries = 1 << 20;
@@ -45,13 +46,25 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     and refilled at the same path is a new generation, and a link reload mints a new fence. <see cref="Evict" /> removes a
     ///     document's pairs when it closes. A store with no <see cref="Lifetime" /> runs it every open.</summary>
     internal static readonly Dictionary<(OpenLifetime Lifetime, string Generation), Witness> Witnessed = new();
-    /// <summary>The host pack directories each open document wrote, by SDK key: deleted by <see cref="Evict" /> when it closes.</summary>
-    private static readonly Dictionary<DocumentKey, HashSet<string>> HostPacks = new();
+    /// <summary>Only host packs actually opened need close-time cleanup. Older generations also leave on rotation.</summary>
+    private static readonly Dictionary<string, DocumentKey> HostPacks = new(StringComparer.OrdinalIgnoreCase);
+    private DocumentKey? _hostKey;
     /// <summary>One pack generation and link lifetime in this process: the end offset a passed sample covered, and the payload
     ///     offsets this lifetime appended (its own fresh captures, servable without a sample). Clearing it is a new process.</summary>
     internal sealed class Witness {
-        public long End;
-        public readonly HashSet<long> Own = [];
+        private long _end;
+        private readonly HashSet<long> _own = [];
+        internal bool Covers(long offset) => offset < this._end || this._own.Contains(offset);
+        internal void Passed(long end) {
+            this._end = end;
+            this._own.Clear();
+        }
+        internal void Appended(long start, long end, bool first) {
+            // A contiguous suffix of our own extends a trusted prefix. Never bridge another link's
+            // intervening writes. Dropping excess offsets only forces a fresh sample on next open.
+            if (first || start == this._end) this._end = end;
+            else if (this._own.Count < 4096) this._own.Add(start + RecordHeaderBytes);
+        }
     }
     /// <summary>Packs whose rejection could not be written to disk. This process never opens them again.</summary>
     private static readonly HashSet<string> Poisoned = new(StringComparer.OrdinalIgnoreCase);
@@ -138,23 +151,24 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     /// <summary>The host pack of one generation and saved version, recorded under its document so its close deletes it.</summary>
     internal static LinkedGeometryStore Host(HostPackGeneration generation, string version) {
         var identity = $"{Schema}|{Representation}|{generation.Text}|{version}";
-        var directory = Directory("host", identity);
-        if (!HostPacks.TryGetValue(generation.Lifetime.Key, out var packs)) HostPacks[generation.Lifetime.Key] = packs = new(StringComparer.OrdinalIgnoreCase);
-        packs.Add(directory);
-        return new LinkedGeometryStore(directory, identity);
+        return new LinkedGeometryStore(Directory("host", identity), identity) { _hostKey = generation.Lifetime.Key };
     }
 
     /// <summary>A document closed or was re-keyed: nothing of that open is served again, so its witnesses leave this process
     ///     and its host packs leave the disk. A loaded link's final close arrives here under the link's own key.</summary>
     internal static void Evict(DocumentKey key) {
         foreach (var pair in Witnessed.Keys.Where(pair => pair.Lifetime.Key == key).ToList()) Witnessed.Remove(pair);
-        if (!HostPacks.TryGetValue(key, out var packs)) return;
-        HostPacks.Remove(key);
-        foreach (var pack in packs) {
-            // A pack an operation still holds refuses the delete and is left to Prune's age budget.
-            try { if (System.IO.Directory.Exists(pack)) System.IO.Directory.Delete(pack, true); }
-            catch (Exception ex) { Log.Debug(ex, "Closed host geometry pack kept at {Path}", pack); }
-        }
+        foreach (var pack in HostPacks.Where(p => p.Value == key).Select(p => p.Key).ToArray()) ForgetHost(pack);
+    }
+
+    private static void ForgetHost(string path) {
+        HostPacks.Remove(path);
+        // A held pack refuses the delete and is left to Prune's age and size budgets.
+        try {
+            File.Delete(path);
+            System.IO.Directory.Delete(Path.GetDirectoryName(path)!);
+        } catch (DirectoryNotFoundException) { }
+        catch (Exception ex) { Log.Debug(ex, "Closed host geometry pack kept at {Path}", path); }
     }
 
     /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
@@ -184,7 +198,9 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         if (this._session is not null && witness is null) throw new InvalidOperationException("A link geometry pack opens only with a tripwire witness");
         this._operation = true;
         try {
-            if (Poisoned.Contains(this.PackPath)) throw new InvalidDataException("Geometry pack was rejected earlier in this process");
+            // Never evict a rejection. If durable rejection repeatedly fails, disable reuse for this process.
+            if (Poisoned.Count >= MaxPacks || Poisoned.Contains(this.PackPath))
+                throw new InvalidDataException("Geometry cache disabled after a failed rejection");
             this._hash = SHA256.Create();
             if (Open_.TryGetValue(this.PackPath, out var shared) && shared.Stream is not null) {
                 // Another store of this process holds it: its index is current, because every append goes through it.
@@ -196,6 +212,10 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             // ponytail: one owning process per pack. Two Revits reading the same link at the same moment means the second gets no
             // reuse; per-reader copies or a lock service would lift that, if it is ever measured to matter.
             this._pack = Open_[this.PackPath] = new Pack(this.PackPath, new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096));
+            if (this._hostKey is { } hostKey) {
+                if (HostPacks.Count >= MaxPacks && !HostPacks.ContainsKey(this.PackPath)) ForgetHost(HostPacks.Keys.First());
+                HostPacks[this.PackPath] = hostKey;
+            }
         } catch (Exception ex) when (ex is not (SceneLimitException or OperationCanceledException)) {
             // Another process holding the pack is not an anomaly: this operation reads fresh and writes nothing.
             this._unavailable = true;
@@ -210,7 +230,9 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             else if (this._stream.Length < 8 || reader.ReadInt32() != PackMagic || reader.ReadInt32() != Schema)
                 throw new InvalidDataException("Invalid geometry pack header");
             this._stream.Position = 8;
-            if (reader.ReadString() != identity) throw new InvalidDataException("Geometry pack identity mismatch");
+            var expected = Encoding.UTF8.GetBytes(identity);
+            if (ReadLength(reader) != expected.Length || !reader.ReadBytes(expected.Length).SequenceEqual(expected))
+                throw new InvalidDataException("Geometry pack identity mismatch");
             var nonce = reader.ReadBytes(16);
             if (nonce.Length != 16) throw new InvalidDataException("Invalid geometry pack header");
             this._pack!.Generation = Key(nonce);
@@ -260,7 +282,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 finally { this.Stats.TripwireMilliseconds = clock.Elapsed.TotalMilliseconds; }
                 // A pass trusts the pack up to the end it sampled, for this link lifetime. An empty or all-dead sample passes
                 // nothing, so the records it did not check are captured fresh, never served.
-                if (passed && this._stream is not null) this.Seen().End = this._stream.Length;
+                if (passed && this._stream is not null) this.Seen().Passed(this._stream.Length);
             }
         } catch (SceneLimitException ex) when (ex.Reason == "element-acquisition-limit") {
             // A witness may be outside the crop. Leave this open uncached and let the requested element spend its own budget.
@@ -279,7 +301,11 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         this._seenGeneration = generation;
         if (this.Lifetime is null) return this._seen = new Witness();
         var key = (this.Lifetime, generation);
-        if (!Witnessed.TryGetValue(key, out var seen)) Witnessed[key] = seen = new Witness();
+        if (!Witnessed.TryGetValue(key, out var seen)) {
+            // A forgotten generation loses permission to serve. A still-open operation keeps its own witness.
+            if (Witnessed.Count >= MaxPacks) Witnessed.Remove(Witnessed.Keys.First());
+            Witnessed[key] = seen = new Witness();
+        }
         return this._seen = seen;
     }
 
@@ -297,7 +323,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     <c>clamp(ceil(0.25%), 4, 16)</c> random records of the whole unchecked pack that this reader could be served (its open
     ///     worksets, live in this link) against a fresh capture. A dead record is churn; any other difference is an anomaly and
     ///     throws, so <see cref="Open" /> discards the pack before any record is served. The comparison is byte-exact over the
-    ///     encoded payload (rows, acquisition outcome and reason, float32 vertices).
+    ///     encoded payload (rows, acquisition outcome and reason, float32 vertices), after normalizing placement and session-local ids.
     /// </summary>
     /// <returns>Whether the sample held a live record.</returns>
     private bool Tripwire(Func<string, Geometry?> witness, Func<string, bool>? live) {
@@ -322,7 +348,13 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             this.Stats.Sampled++;
             if (worksets != this.Worksets || witness(text) is not { } fresh) { this.Stats.Dead++; continue; }
             passed = true;
-            if (!Encode(text, worksets, fresh with { Acquisition = fresh.Acquisition with { Placement = stored.Acquisition.Placement } }).SequenceEqual(payload)) {
+            // Decode checked every stored row's UniqueId against the subject. Keep that stable id in
+            // the comparison, but a different numeric id in this open is not a geometry change.
+            if (fresh.Acquisition.SubjectUniqueId != stored.Acquisition.SubjectUniqueId || fresh.Rows.Length != stored.Rows.Length
+                || !Encode(text, worksets, fresh with {
+                    Acquisition = fresh.Acquisition with { Placement = stored.Acquisition.Placement },
+                    Rows = fresh.Rows.Select((row, i) => row with { ElementId = stored.Rows[i].ElementId }).ToArray()
+                }).SequenceEqual(payload)) {
                 this.Stats.Mismatched++;
                 throw new InvalidDataException($"Geometry pack tripwire mismatch for {text}");
             }
@@ -333,9 +365,9 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     /// <summary>The verb read of one element. A link record keys on the element's own version and is refused (captured, served,
     ///     never stored) when the element carries no version or this session's version.</summary>
     internal Geometry Read(Element element, bool curves, Func<Geometry> capture) {
-        if (this._session is null) return this.Read($"{element.UniqueId}/{(curves ? "curves" : "mesh")}", capture);
+        if (this._session is null) return this.Read($"{element.UniqueId}/{(curves ? "curves" : "mesh")}", capture, element);
         if (this.Address(element, curves) is not { } text) { this.Stats.Volatile++; return Place(capture(), this.Frame); }
-        return this.Read(text, capture);
+        return this.Read(text, capture, element);
     }
 
     /// <summary>A link element's record address, or null when it is volatile: no version, this session's version, or a modified document.
@@ -356,7 +388,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
 
     /// <summary>Whether a record at <paramref name="offset" /> may be served: no tripwire for this store (a host), below the
     ///     witnessed end, or appended by this lifetime in this process.</summary>
-    private bool Servable(long offset) => !this._checked || offset < this.Seen().End || this.Seen().Own.Contains(offset);
+    private bool Servable(long offset) => !this._checked || this.Seen().Covers(offset);
 
     internal static string Address(string uniqueId, Guid version, bool curves) => $"{uniqueId}|{version:D}|{(curves ? "curves" : "mesh")}";
 
@@ -377,7 +409,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             (float)(frame[1] + v.X * frame[4] + v.Y * frame[7] + v.Z * frame[10]), (float)(frame[2] + v.X * frame[5] + v.Y * frame[8] + v.Z * frame[11]));
     }
 
-    internal Geometry Read(string text, Func<Geometry> capture) {
+    internal Geometry Read(string text, Func<Geometry> capture, Element? element = null) {
         // Standalone callers get a one-read operation; partition builds explicitly share one open stream.
         var ownsOperation = !this._operation;
         if (ownsOperation) this.Open();
@@ -389,6 +421,14 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                     var (_, worksets, hit, _) = this.Load(name);
                     // A record captured under other open worksets is refused; this capture replaces it at the same address.
                     if (worksets == this.Worksets) {
+                        if (element is not null) {
+                            if (hit.Acquisition.SubjectUniqueId != element.UniqueId)
+                                throw new InvalidDataException("Geometry record addresses another element");
+                            // ElementId is session-local. Rebind decoded rows without rewriting the immutable record.
+                            var id = element.Id.Value();
+                            for (var i = 0; i < hit.Rows.Length; i++)
+                                if (hit.Rows[i].ElementId != id) hit.Rows[i] = hit.Rows[i] with { ElementId = id };
+                        }
                         this.Stats.Hits++;
                         return Place(hit, this.Frame);
                     }
@@ -431,8 +471,8 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 throw;
             }
             // Only a flushed record is indexed or authorized as this lifetime's own: a rolled-back offset is reused by the next append.
+            if (this._checked) this.Seen().Appended(append, this._stream.Length, this._index.Count == 0);
             this._index[name] = (append + RecordHeaderBytes, bytes.Length);
-            this.Seen().Own.Add(append + RecordHeaderBytes);
             this.Stats.Appended++;
         } catch (Exception ex) {
             this.Close();
@@ -487,7 +527,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             // ponytail: the poison set is this process's only; another process may still serve a record its own tripwire sample
             // missed. A machine-wide rejection list would close that, if a refused header write is ever seen.
             Log.Debug(ex, "Geometry pack rejection write failed at {Path}", this.PackPath);
-            lock (Poisoned) Poisoned.Add(this.PackPath);
+            if (Poisoned.Count < MaxPacks) Poisoned.Add(this.PackPath);
             this.Close();
             return;
         }
@@ -532,7 +572,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     internal static void Prune() => Prune(Root);
 
     /// <summary>Per top-level folder (<c>host</c>, <c>link</c>, or a retired schema's pack folder): 30 days unused, or least recently
-    ///     used past 1 GiB. Every open touches its pack on close, so a hit-only or full link pack stays recent while it is used.</summary>
+    ///     used past 1 GiB or 128 files. Every open touches its pack on close, so a hit-only or full link pack stays recent while it is used.</summary>
     internal static void Prune(string root) {
         try {
             if (!System.IO.Directory.Exists(root)) return;
@@ -546,8 +586,13 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         try {
             var files = group.EnumerateFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
             long kept = 0;
+            var count = 0;
             foreach (var file in files) {
-                if (file.LastWriteTimeUtc >= DateTime.UtcNow.AddDays(-30) && kept + file.Length <= MaxStoreBytes) { kept += file.Length; continue; }
+                if (count < MaxPacks && file.LastWriteTimeUtc >= DateTime.UtcNow.AddDays(-30) && file.Length <= MaxStoreBytes - kept) {
+                    count++;
+                    kept += file.Length;
+                    continue;
+                }
                 // Deletes only a pack nobody holds: the open shares delete only, so it fails while any operation reads or appends
                 // it and no operation can open it meanwhile. The timestamp is re-read under that handle, so a pack touched since
                 // enumeration is kept.

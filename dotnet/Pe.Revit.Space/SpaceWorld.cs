@@ -66,7 +66,7 @@ public static class SpaceWorld {
 public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
-    internal IReadOnlyList<IReadOnlyList<double>>? Reach { get; set; }
+    private IReadOnlyList<IReadOnlyList<double>>? Reach { get; set; }
     internal string Representation { get; set; } = "native-mesh";
     internal bool AcquisitionRequested { get; set; }
     internal Aabb? QuestionScope { get; set; }
@@ -130,10 +130,9 @@ public sealed class World {
     internal void BuildWithin(Document host, IReadOnlyList<XYZ[]> reach) {
         this.InitializeSources(host);
         this.AcquisitionRequested = true;
-        this.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
         var scope = this.Scope!.Value;
         // Plan every source and CAD ribbon reach before geometry acquisition.
-        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
+        var plans = this.PlanReach(reach, scope, obstacles: true);
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) {
@@ -141,6 +140,15 @@ public sealed class World {
             partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
         }
         this.BuiltUtc = DateTime.UtcNow;
+    }
+
+    /// <summary>Plan every placement against the same host-frame corners. Record the actual reach,
+    /// before a display crop or a CAD ribbon pass can change what the operation emits.</summary>
+    internal List<ReachPlan> PlanReach(IReadOnlyList<XYZ[]> reach, Aabb bound, bool obstacles) {
+        this.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
+        if (reach.Count == 0) return this._partitions.Select(ReachPlan.Empty).ToList();
+        var corners = bound.Corners();
+        return this._partitions.Select(p => p.Plan(reach, corners, obstacles)).ToList();
     }
 
     /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
