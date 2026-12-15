@@ -120,9 +120,10 @@ test("SCT-75 R5 runOp in a real browser says refused only when nothing ran", asy
       return out;
     };
 
-    // Observation, not pinned: the Commands row's verb is an Internal leaf, so the host refuses it
-    // on `/actions` before anything is sent, with no dispatch fact (the R2 class). Nothing ran.
+    // The Commands row's verb is an Internal leaf: the host refuses it in `bind`, before anything is
+    // sent, and says so (SCT-78). The person is told refused, and the slot is let go.
     const command = await pick("command-row-internal-leaf", "Wall", COMMAND);
+    expect(command).toMatchObject({ told: { kind: "refused" }, pendingSlotsAdded: 0 });
     expect(command.dispatched).toBe(0);
 
     // Revit refused it before running: the person is told refused, and the slot is let go.

@@ -20,6 +20,7 @@ import {
   type RevitFleet,
   type RevitRead,
   type Writer,
+  unsent,
 } from "@pe/host-core";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import {
@@ -194,7 +195,7 @@ export function gatewayExecutor(
         Effect.gen(function* () {
           const internalRefusal = commandLeafRefusal(key, undefined);
           if (internalRefusal)
-            return yield* productRefusal(internalRefusal, "capability.not-actionable");
+            return yield* unsent(productRefusal(internalRefusal, "capability.not-actionable"));
           if (
             Object.values(commands).some(
               (cmd) =>
@@ -256,7 +257,9 @@ export function gatewayExecutor(
           } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
             return yield* productRefusal("Target does not match operation needs");
           }
-          yield* productTry("input.invalid", () => validateInput(input, metadata));
+          yield* productTry("input.invalid", () => validateInput(input, metadata)).pipe(
+            Effect.mapError(unsent),
+          );
 
           const consumes: Consumed[] = [];
           const footprint: Footprint = [];
@@ -319,7 +322,7 @@ export function gatewayExecutor(
               if (script) {
                 yield* productTry("input.invalid", () =>
                   validateInput({ ...input, sourceBundle: script!.sourceBundle }, metadata),
-                );
+                ).pipe(Effect.mapError(unsent));
               }
             } else {
               footprint.push(

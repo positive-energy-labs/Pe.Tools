@@ -34,6 +34,7 @@ import {
   type RequestIdentity,
   type StepDispatched,
   type StepRunner,
+  unsent,
 } from "@pe/host-core";
 
 export type ProductDocumentMark = (
@@ -85,7 +86,10 @@ export const readProductWork = Effect.fn("Product.readWork")(function* <A>(
 ) {
   const live = yield* (yield* WorkRead).get(handle.key);
   if (live.revision !== handle.revision)
-    return yield* productRefusal(`Work changed to r${live.revision}.`, "action.stale_revision");
+    // Only `bind` reads product Work (SCT-78): host state, read before anything is sent.
+    return yield* unsent(
+      productRefusal(`Work changed to r${live.revision}.`, "action.stale_revision"),
+    );
   return yield* productDecode(
     schema,
     live.revision === 0 ? (live.doc ?? {}) : live.doc,

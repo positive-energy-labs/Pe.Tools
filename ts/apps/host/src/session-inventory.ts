@@ -162,7 +162,13 @@ export function resolveSessionInRoster(
     return Effect.fail(
       problem === result.problem
         ? result
-        : new Refused({ status: result.status, message: result.message, problem }),
+        : // The roster's own fact rides through the rename: a roster check sends nothing.
+          new Refused({
+            status: result.status,
+            message: result.message,
+            problem,
+            ...(result.dispatched && { dispatched: result.dispatched }),
+          }),
     );
   }
   return Effect.succeed({ sessionId: result.sessionId, document: result.document });
