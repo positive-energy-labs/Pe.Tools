@@ -619,6 +619,9 @@ const makeHomeRead = (options: HomeReadOptions) =>
         const document = typeof selected === "string" ? selected : selected.key;
         const fence = named?.fence;
         yield* record(feedDep.document(document));
+        // Without a named session the answer also rests on every session's document list (SCT-64):
+        // B appearing mid-read must move it, so the door retries into the fresh refusal.
+        if (fleet && !named?.session) yield* record(feedDep.inventory);
         // The shared resolver owns selection by what the caller named (SCT-47, SCT-49): a key alone
         // refuses on a duplicate or while another session's inventory is unknown; a named session
         // and fence pick that opening. A key no session holds has no project home, but a named
