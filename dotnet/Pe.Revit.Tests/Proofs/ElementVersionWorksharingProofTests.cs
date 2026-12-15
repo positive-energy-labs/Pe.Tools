@@ -129,39 +129,8 @@ public sealed class ElementVersionWorksharingProofTests {
                 RevitFamilyFixtureHarness.CloseDocument(b);
                 Directory.Delete(directory, true);
             } else {
-                CloseActiveFixture(uiApplication, b, directory);
+                RevitFamilyFixtureHarness.CloseActiveFixture(uiApplication, b, directory);
             }
-        }
-    }
-
-    private static void CloseActiveFixture(UIApplication uiApplication, Document document, string directory) {
-        // ReloadLatest can activate the local. Revit runs its own Close after the test callback returns.
-        var application = uiApplication.Application;
-        var close = RevitCommandId.LookupPostableCommandId(PostableCommand.Close);
-        Assert.That(uiApplication.CanPostCommand(close), Is.True);
-        Assert.That(document.IsModified, Is.False, "The active fixture must close without a save prompt.");
-        int? closingId = null;
-        void Closing(object? sender, DocumentClosingEventArgs args) {
-            if (args.Document.Equals(document))
-                closingId = args.DocumentId;
-        }
-        void Closed(object? sender, DocumentClosedEventArgs args) {
-            if (args.DocumentId != closingId)
-                return;
-            Unsubscribe();
-            Directory.Delete(directory, true);
-        }
-        void Unsubscribe() {
-            application.DocumentClosing -= Closing;
-            application.DocumentClosed -= Closed;
-        }
-        application.DocumentClosing += Closing;
-        application.DocumentClosed += Closed;
-        try {
-            uiApplication.PostCommand(close);
-        } catch {
-            Unsubscribe();
-            throw;
         }
     }
 

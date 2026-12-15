@@ -306,6 +306,40 @@ internal static class RevitFamilyFixtureHarness {
     }
 
     /// <summary>
+    ///     Revit refuses <c>Document.Close</c> on the active document. Posts Revit's own Close, which runs after the test callback
+    ///     returns, and deletes <paramref name="directory" /> once that document has closed.
+    /// </summary>
+    public static void CloseActiveFixture(UIApplication uiApplication, Document document, string directory) {
+        var application = uiApplication.Application;
+        var close = RevitCommandId.LookupPostableCommandId(PostableCommand.Close);
+        Assert.That(uiApplication.CanPostCommand(close), Is.True);
+        Assert.That(document.IsModified, Is.False, "The active fixture must close without a save prompt.");
+        int? closingId = null;
+        void Closing(object? sender, Autodesk.Revit.DB.Events.DocumentClosingEventArgs args) {
+            if (args.Document.Equals(document))
+                closingId = args.DocumentId;
+        }
+        void Closed(object? sender, Autodesk.Revit.DB.Events.DocumentClosedEventArgs args) {
+            if (args.DocumentId != closingId)
+                return;
+            Unsubscribe();
+            Directory.Delete(directory, true);
+        }
+        void Unsubscribe() {
+            application.DocumentClosing -= Closing;
+            application.DocumentClosed -= Closed;
+        }
+        application.DocumentClosing += Closing;
+        application.DocumentClosed += Closed;
+        try {
+            uiApplication.PostCommand(close);
+        } catch {
+            Unsubscribe();
+            throw;
+        }
+    }
+
+    /// <summary>
     ///     A test's documents stay the test's: closes, unsaved, every document open now that was not open in <paramref name="before" />, then
     ///     fails naming them. A document left open changes what the next test in the session reads (Mission 5 hold: the Alternator
     ///     title-block refusal vanished after the identity probes ran first).
