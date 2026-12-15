@@ -67,7 +67,7 @@ function hostVersion(config: Pick<DesktopHostConfigValue, "lane" | "rootPath">):
 const RUNTIME_IDENTITY = `pe-host-ts/${process.version}`;
 
 function resolvePeaWorld(config: Pick<DesktopHostConfigValue, "stateTree">) {
-  // The agent's working directory, not a home: the id follows the one place Pea works in.
+  // Pea's machine-state folder, not a home and not where a conversation starts (that is T3's).
   const root = resolve(config.stateTree().agent);
   return {
     id: `pea:${Buffer.from(root).toString("base64url")}`,

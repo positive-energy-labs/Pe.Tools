@@ -1,24 +1,21 @@
 import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath, ROUTE_DIRECTORY } from "@pe/host-contracts/agent";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import { toldHome } from "@pe/host-contracts/node/product-paths";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
-import { userRoot } from "@pe/host-internal/target-homes";
 import { peaAgentInstructions } from "@pe/mcps";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mjs";
-import { prepareAgentDirectory } from "./agent-directory.ts";
 import {
   bindT3ProviderInstances,
   refreshApertureOnStart,
@@ -357,19 +354,9 @@ export default async function registerPePlugin(
     }
     verifyT3PluginHost(host, config);
     linkedCatalog();
-    prepareAgentDirectory();
-    // T3 loads the plugin before opening its first workspace. Mine follows Pe's
-    // user override and Windows Known Folder resolution, including redirected Documents.
-    delete process.env.PE_TOOLS_MINE_HOME;
-    try {
-      const mine = userRoot();
-      // A first install may have no Pe.Tools folder yet. Never recreate a missing custom home.
-      if (config.lane === "installed" && !toldHome("user") && !existsSync(mine)) mkdirSync(mine);
-      process.env.PE_TOOLS_MINE_HOME = mine;
-    } catch (error) {
-      console.warn("pe-plugin: Mine is unavailable for the first workspace", error);
-    }
     // Process-wide, before the first provider session. Document and selection stay in pe_find.
+    // Each conversation starts in its own T3 No project folder under T3's base directory, which
+    // T3 refuses to offer inside a Git checkout; Pe names no working folder.
     host.registerAgent({
       instructions: peaAgentInstructions,
       claudeAutoCompactThreshold: 300_000,

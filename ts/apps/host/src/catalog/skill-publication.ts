@@ -18,7 +18,7 @@ type SkillDirectoryCapture = (
 ) => Promise<{ members: SkillFile[]; diagnostics: { severity: string; message: string }[] }>;
 type SkillPublicationOptions = {
   productHomePath: string;
-  /** The agent's working directory: the projections land under it, never in a home. */
+  /** Pea's machine-state folder: the projections land under it, never in a home. */
   agent: StateDirectory;
   captureDirectory: SkillDirectoryCapture;
 };
@@ -44,7 +44,7 @@ export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
 }
 
 /**
- * `<home>/Skills` is the one personal source. The harness roots under the agent's working directory
+ * `<home>/Skills` is the one personal source. The harness roots under Pea's machine-state folder
  * are projections of it: written, never read back as a source, and nothing here writes into a home.
  */
 export async function publishPeaSkills(
