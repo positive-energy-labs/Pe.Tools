@@ -643,7 +643,6 @@ test("SCT-65 h2: a bare-key preview under incomplete discovery is not a plan a l
 const gapProbe = (maxOps: number | undefined, iterations: number) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const key = documentKeySchema.parse("sct65-gap");
       const mem = createInMemoryTestLayer({ serviceName: "sct65-gap" });
       const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(mem.layer)));
       const fleet = Context.get(ctx, RevitFleet);
@@ -672,7 +671,15 @@ const gapProbe = (maxOps: number | undefined, iterations: number) =>
       }
       yield* until((r) => r.complete && r.documents.length === 1);
 
-      const live = { reads: 0, inGap: 0, bound: [] as unknown[] };
+      // Positive control: in steady state the bare key binds A's opening.
+      const steady = resolveRoster(yield* fleet.roster, { documentKey: KEY }, "command");
+      const steadyBindsA = !(steady instanceof Refused) && steady.sessionId === "revit-a";
+      const live = {
+        reads: 0,
+        inGap: 0,
+        bound: [] as unknown[],
+        problems: {} as Record<string, number>,
+      };
       const published: unknown[] = [];
       yield* fleet.events.pipe(
         Stream.runForEach((e) =>
@@ -690,8 +697,10 @@ const gapProbe = (maxOps: number | undefined, iterations: number) =>
           live.reads++;
           if (phase === "window" && !r.sessions.some((s) => s.sessionId === "revit-b")) {
             live.inGap++;
-            const got = resolveRoster(r, { documentKey: key }, "command");
-            if (!(got instanceof Refused)) live.bound.push(shape(r));
+            const got = resolveRoster(r, { documentKey: KEY }, "command");
+            if (got instanceof Refused)
+              live.problems[got.problem] = (live.problems[got.problem] ?? 0) + 1;
+            else live.bound.push(shape(r));
           }
           yield* Effect.yieldNow;
         }),
@@ -713,7 +722,9 @@ const gapProbe = (maxOps: number | undefined, iterations: number) =>
         maxOpsBeforeYield: maxOps ?? "default",
         iterations,
         observerReads: live.reads,
+        steadyBindsA,
         observerReadsWithBAbsent: live.inGap,
+        gapRefusals: live.problems,
         bareKeyBoundInGap: live.bound.length,
         firstBound: live.bound[0] ?? null,
         publishedCompleteRostersWithoutB: published.length,
@@ -724,15 +735,24 @@ const gapProbe = (maxOps: number | undefined, iterations: number) =>
   ).pipe(maxOps === undefined ? (e) => e : Effect.provideService(MaxOpsBeforeYield, maxOps));
 
 test("SCT-65 gap: a bare key never binds while a newly readable B is being registered", async () => {
+  // Forced preemption at every small budget sweeps the preemption point across the transition.
+  let exercised = 0;
+  for (let n = 1; n <= 64; n++) {
+    const r = await settle(gapProbe(n, 25));
+    const at = JSON.stringify(r);
+    expect(r.steadyBindsA, at).toBe(true);
+    expect(r.bareKeyBoundInGap, at).toBe(0);
+    // Every read inside the window refuses for the right reason: discovery is not yet known.
+    expect(
+      Object.keys(r.gapRefusals).filter((p) => p !== "document-inventory-incomplete"),
+      at,
+    ).toEqual([]);
+    exercised += r.observerReadsWithBAbsent;
+  }
+  expect(exercised).toBeGreaterThan(0);
   // Production scheduler budget: the gap's own roster must never be published either.
   const base = await settle(gapProbe(undefined, 500));
+  expect(base.steadyBindsA).toBe(true);
   expect(base.bareKeyBoundInGap).toBe(0);
   expect(base.publishedCompleteRostersWithoutB).toBe(0);
-  // Forced preemption at every small budget. Budget 23 is skipped: setup (A's first snapshot,
-  // before any discovery change) never settles there, with or without the fix; cause not determined.
-  for (let n = 1; n <= 64; n++) {
-    if (n === 23) continue;
-    const r = await settle(gapProbe(n, 25));
-    expect(r.bareKeyBoundInGap, JSON.stringify(r)).toBe(0);
-  }
 }, 600_000);

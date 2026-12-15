@@ -609,6 +609,13 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           const existing = eventPubSubs.get(sessionId);
           if (existing) return existing;
           const created = yield* PubSub.sliding<EventSignal>(64);
+          // Creation can yield: a racing caller may have registered one meanwhile. Keep the first,
+          // or a subscriber is stranded on an orphaned PubSub (SCT-65 budget-23 hang).
+          const raced = eventPubSubs.get(sessionId);
+          if (raced) {
+            yield* PubSub.shutdown(created);
+            return raced;
+          }
           eventPubSubs.set(sessionId, created);
           return created;
         });
