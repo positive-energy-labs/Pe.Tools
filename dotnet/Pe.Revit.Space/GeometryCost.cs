@@ -43,8 +43,9 @@ internal static class GeometryLedger {
     // Observed, an opening's epoch holds between edits and advances with each, so a standalone read after an edit
     // (idle link tripwire, OriginalCurves on an older world) is charged to the live epoch. Unobserved, every read
     // mints a new value: keep the operation's, or a re-touch counts twice and Snapshot drops earlier ids (SCT-26).
-    // ponytail: an unobserved standalone touch joins the last operation's epoch. Counts only; its entry points
-    // (Partition.PrewitnessOnIdle, Verbs.OriginalCurves) would take their own epoch to close that.
+    // The standalone touches (Partition.PrewitnessOnIdle, Verbs.OriginalCurves) run only in the payload, where AppCore
+    // wires observation before Space, so they read the live epoch. Only a test inside SuspendForTest touches unobserved
+    // outside an operation, and joins the last operation's epoch (SCT-45).
     internal static void Touch(Element element) {
         var document = element.Document;
         var key = PeDocumentIdentity.KeyOf(document).Value;
