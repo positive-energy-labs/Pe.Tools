@@ -147,7 +147,7 @@ async function runWriter(root: string, id: string, phase: Phase) {
   await Effect.runPromise(program);
 }
 
-async function check(root: string, id: string, phase: Phase, floor: number) {
+export async function check(root: string, id: string, phase: Phase, floor: number) {
   const config = resolveDesktopHostConfig();
   const assert = (holds: unknown, reason: string) => {
     if (!holds) throw Error(`${id} (${phase}): ${reason}`);
@@ -327,30 +327,34 @@ function crashOnce(root: string, id: string, phase: Phase): Promise<void> {
   });
 }
 
-const [arg, rootArg, id, phase] = process.argv.slice(2);
-if (!rootArg) throw Error("Usage: pe-db-crash-loop.ts <kills> <new scratch directory>");
-const root = resolve(rootArg);
-process.env.PE_LANE = "dev";
-process.env.PE_TOOLS_PRODUCT_HOME = join(root, "host-home");
-if (arg === "--writer") {
-  await runWriter(root, id!, phase as Phase);
-} else {
-  const kills = Number(arg);
-  if (!Number.isSafeInteger(kills) || kills < phases.length) throw Error("Use at least five kills");
-  mkdirSync(root, { recursive: true });
-  // First boot is not itself a crash target. Every writer sees the same discard identity.
-  openPeDb(dbPath(root)).close();
-  let floor = 0;
-  let commits = 0;
-  for (let i = 0; i < kills; i++) {
-    const attemptId = `attempt-${i}`;
-    const targetPhase = phases[i % phases.length]!;
-    await crashOnce(root, attemptId, targetPhase);
-    const verdict = await check(root, attemptId, targetPhase, floor);
-    floor = verdict.last;
-    commits += verdict.commits;
+// Tests import check() without running the CLI.
+if (import.meta.main) {
+  const [arg, rootArg, id, phase] = process.argv.slice(2);
+  if (!rootArg) throw Error("Usage: pe-db-crash-loop.ts <kills> <new scratch directory>");
+  const root = resolve(rootArg);
+  process.env.PE_LANE = "dev";
+  process.env.PE_TOOLS_PRODUCT_HOME = join(root, "host-home");
+  if (arg === "--writer") {
+    await runWriter(root, id!, phase as Phase);
+  } else {
+    const kills = Number(arg);
+    if (!Number.isSafeInteger(kills) || kills < phases.length)
+      throw Error("Use at least five kills");
+    mkdirSync(root, { recursive: true });
+    // First boot is not itself a crash target. Every writer sees the same discard identity.
+    openPeDb(dbPath(root)).close();
+    let floor = 0;
+    let commits = 0;
+    for (let i = 0; i < kills; i++) {
+      const attemptId = `attempt-${i}`;
+      const targetPhase = phases[i % phases.length]!;
+      await crashOnce(root, attemptId, targetPhase);
+      const verdict = await check(root, attemptId, targetPhase, floor);
+      floor = verdict.last;
+      commits += verdict.commits;
+    }
+    console.log(
+      `PASS: hard_kills=${kills} commits_checked=${commits} false_answers=0 scratch=${root}`,
+    );
   }
-  console.log(
-    `PASS: hard_kills=${kills} commits_checked=${commits} false_answers=0 scratch=${root}`,
-  );
 }
