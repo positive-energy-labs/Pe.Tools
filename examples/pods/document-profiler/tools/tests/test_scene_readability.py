@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import math
 from pathlib import Path
@@ -32,10 +34,16 @@ def run(start, end):
     return e
 
 
-def psc1(elements, triangles=0, limit=None):
-    completeness = {"complete": limit is None, "deferredCandidates": 3 if limit else 0, "acquisitionLimitedElements": 1 if limit else 0, "limitReason": limit}
-    meta = json.dumps({"format": "space-scene-v6", "phase": "test", "triangles": triangles, "elements": elements,
-                       "completeness": completeness, "sources": [{"state": "loaded"}, {"state": "unloaded"}]}).encode()
+def psc1(elements, triangles=0, limit=None, unread=0, gaps=(), complete=None, drop=()):
+    """Completeness follows Scene.cs: complete only with no limit and no gap but approximate."""
+    gaps = [{"reason": "source-unread", "count": 1}] * unread + [{"reason": "deferred", "count": 3}] * bool(limit) + \
+           [{"reason": r, "count": n} for r, n in gaps]
+    if complete is None:
+        complete = limit is None and all(g["reason"] == "approximate" for g in gaps)
+    completeness = {"complete": complete, "deferredCandidates": 3 if limit else 0, "acquisitionLimitedElements": 1 if limit else 0, "limitReason": limit}
+    meta = {"format": "space-scene-v6", "phase": "test", "triangles": triangles, "elements": elements, "evidence": {"coverage": gaps},
+            "completeness": completeness, "sources": [{"state": "loaded"}] + [{"state": "unloaded"}] * unread}
+    meta = json.dumps({k: v for k, v in meta.items() if k not in drop}).encode()
     pad = (-(8 + len(meta))) % 4
     return struct.pack("<II", sr.MAGIC, len(meta)) + meta + b"\0" * pad + b"\0" * (36 * triangles)
 
@@ -50,7 +58,7 @@ class SceneReadabilityTests(unittest.TestCase):
     def test_rotated_wing_as_square_boxes_and_centre_lines_are_flagged(self):
         elements = [box("Walls", i, 0) for i in range(3)] + [box("Walls", 9, 0, dx=4, dy=1)] + \
                    [box("Duct Center Line", 0, i) for i in range(2)] + [run([0, 0, 0], [10, 10, 0]), run([0, 0, 0], [10, 0, 0])]
-        report = self.score(elements)
+        report = self.score(elements, unread=1)
         self.assertEqual((report["context"], report["contextBoxes"], report["envelopeBoxes"], report["equalXYBoxes"]), (6, 6, 6, 5))
         self.assertEqual(report["contextByCategory"], {"Duct Center Line": {"oriented-box": 2}, "Walls": {"oriented-box": 4}})
         self.assertEqual(report["noise"]["Duct Center Line"]["count"], 2)
@@ -79,12 +87,50 @@ class SceneReadabilityTests(unittest.TestCase):
     def test_clean_scene_raises_no_flag(self):
         report = self.score([box("Walls", i, 0, dx=4, dy=1) for i in range(5)] + [run([0, 0, 0], [0, 10, 0])])
         self.assertEqual(report["equalXYShare"], 0)
-        self.assertTrue(report["verdict"].startswith("no readability flag"))
+        self.assertEqual((report["coverage"], report["verdict"]), ("complete", "no readability flag raised (not proof it reads)"))
+        self.assertEqual(self.score([box("Walls", 0, 0, dx=4)], gaps=[("approximate", 7)])["coverage"], "complete")
+
+    def test_partial_scene_never_reads_clean(self):
+        clean = [box("Walls", i, 0, dx=4, dy=1) for i in range(5)]
+        for kw, coverage in (({"unread": 4}, "partial: 4 source-unread"),
+                             ({"gaps": [("failed-geometry", 2), ("partial-geometry", 1)]}, "partial: 2 failed-geometry; 1 partial-geometry"),
+                             ({"gaps": [("deferred", 5)]}, "partial: 5 deferred geometry reads"),
+                             ({"complete": False}, "partial: scene says incomplete with no gap or limit named")):
+            report = self.score(clean, **kw)
+            self.assertEqual(report["coverage"], coverage)
+            self.assertIn("on partial evidence", report["verdict"])
+        # Visual flags stay in the verdict; the gap is disclosed beside them, not mixed in.
+        suspect = self.score([box("Walls", i, 0) for i in range(5)], unread=1)
+        self.assertTrue(suspect["verdict"].startswith("suspect: 100% of envelope boxes"))
+        self.assertEqual(suspect["coverage"], "partial: 1 source-unread")
 
     def test_acquisition_limit_is_reported(self):
         report = self.score([box("Walls", 0, 0, dx=4)], triangles=2, limit="acquisition-budget")
         self.assertEqual(report["completeness"]["limitReason"], "acquisition-budget")
-        self.assertIn("context cut by acquisition-budget", report["verdict"])
+        self.assertEqual(report["coverage"], "partial: 3 deferred geometry reads; context cut by acquisition-budget: 1 elements limited, 3 candidates deferred")
+        self.assertIn("on partial evidence", report["verdict"])
+
+    def test_malformed_metadata_takes_the_structured_error_path(self):
+        def damaged(edit):
+            e = box("Walls", 0, 0) if edit[0] == "box" else run([0, 0, 0], [1, 0, 0])
+            target = e["orientedBox"] if edit[0] == "box" else e["run"]
+            if edit[2] is None:
+                del target[edit[1]]
+            else:
+                target[edit[1]] = edit[2]
+            return psc1([e])
+        cases = [damaged(("box", k, v)) for k in ("axisX", "axisY", "axisZ", "halfSize") for v in (None, [0, 1])] + \
+                [damaged(("run", k, v)) for k in ("start", "end") for v in (None, [0, 0])] + \
+                [psc1([], drop=(k,)) for k in ("completeness", "sources", "evidence")]
+        with tempfile.TemporaryDirectory() as folder:
+            for i, data in enumerate(cases):
+                path = Path(folder) / f"{i}.bin"
+                path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    sr.load(path)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(sr.main([str(path)]), 1)
+            self.assertIn('"error"', out.getvalue())
 
     def test_rejects_unreadable_scenes(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -39,12 +39,22 @@ def load(path):
     payload = len(data) - (8 + length + (-(8 + length)) % 4)
     if payload != 36 * meta["triangles"]:
         raise ValueError(f"{path}: {payload} payload bytes for {meta['triangles']} triangles")
+    completeness, sources, gaps = meta.get("completeness"), meta.get("sources"), (meta.get("evidence") or {}).get("coverage")
+    if not isinstance(completeness, dict) or not {"complete", "limitReason", "deferredCandidates", "acquisitionLimitedElements"} <= completeness.keys() \
+            or not isinstance(sources, list) or not all(isinstance(s, dict) and "state" in s for s in sources) \
+            or not isinstance(gaps, list) or not all(isinstance(g, dict) and {"reason", "count"} <= g.keys() for g in gaps):
+        raise ValueError(f"{path}: completeness, sources or evidence.coverage metadata is missing or unreadable")
     for e in meta["elements"]:
-        rep, box = e["representation"], e.get("orientedBox")
-        if rep not in REPRESENTATIONS or (rep == "run") != bool(e.get("run")) or (rep == "oriented-box") != bool(box) \
-                or (box and (box["frame"] not in FRAMES or len(box["halfSize"]) != 3)):
+        rep, box, run = e["representation"], e.get("orientedBox"), e.get("run")
+        if rep not in REPRESENTATIONS or (rep == "run") != bool(run) or (rep == "oriented-box") != bool(box) \
+                or (box and (box.get("frame") not in FRAMES or not all(vec3(box.get(k)) for k in ("axisX", "axisY", "axisZ", "halfSize")))) \
+                or (run and not (vec3(run.get("start")) and vec3(run.get("end")))):
             raise ValueError(f"{path}: element {e['handle'].get('elementId')} has unreadable {rep!r} metadata")
     return meta
+
+
+def vec3(v):
+    return isinstance(v, list) and len(v) == 3 and all(isinstance(c, (int, float)) for c in v)
 
 
 def dims(e):
@@ -110,9 +120,21 @@ def score(meta):
         issues.append(f"{100 * noise_share:.0f}% of context is centre lines, insulation or CAD")
     if off_axis > 0.1 and envelopes:
         issues.append(f"{100 * off_axis:.0f}% of runs are off the 0/90 frame while context boxes are envelopes")
+    # Coverage is what the scene could not see; visual flags are how what it saw reads. Neither stands in for the other.
+    # Approximate stands are drawn and do not make a scene partial (Scene.cs SceneCompleteness).
+    gaps = collections.Counter()
+    for g in meta["evidence"]["coverage"]:
+        if g["reason"] != "approximate":
+            gaps[g["reason"]] += g["count"]
+    # evidence "deferred" counts elements whose geometry read was put off; completeness deferredCandidates counts skipped candidates.
+    partial = [f"{n} {reason}" + (" geometry reads" if reason == "deferred" else "") for reason, n in sorted(gaps.items())]
     if completeness["limitReason"]:
-        issues.append(f"context cut by {completeness['limitReason']}: {completeness['acquisitionLimitedElements']} elements limited, {completeness['deferredCandidates']} candidates deferred")
-    verdict = ("suspect: " + "; ".join(issues)) if issues else "no readability flag raised (not proof it reads)"
+        partial.append(f"context cut by {completeness['limitReason']}: {completeness['acquisitionLimitedElements']} elements limited, {completeness['deferredCandidates']} candidates deferred")
+    if not completeness["complete"] and not partial:
+        partial.append("scene says incomplete with no gap or limit named")
+    coverage = ("partial: " + "; ".join(partial)) if partial else "complete"
+    clean = "no readability flag raised on partial evidence (see coverage; not proof it reads)" if partial else "no readability flag raised (not proof it reads)"
+    verdict = ("suspect: " + "; ".join(issues)) if issues else clean
 
     return {
         "format": meta.get("format"), "phase": meta.get("phase"),
@@ -129,7 +151,7 @@ def score(meta):
         "runBearingMod90": [{"fromDegrees": b, "count": bins[b], "planLengthFt": round(lengths[b], 1)} for b in sorted(bins)],
         "offAxisRunShare": round(off_axis, 4),
         "completeness": completeness, "unreadSources": sum(s["state"] != "loaded" for s in meta["sources"]),
-        "verdict": verdict,
+        "coverageGaps": dict(sorted(gaps.items())), "coverage": coverage, "verdict": verdict,
     }
 
 
