@@ -60,6 +60,12 @@ internal static class SpaceOps {
             (request.Filter ?? new FilterRequest()).ToFilter());
     }
 
+    [Op("revit.detail.space-route", OpSubject.Region, OpTouches.Geometry,
+        Does = "Find 1–5 orthogonal routes through ordered waypoints, or recheck an entire edited checkPolyline. Use host feet, six-number min/max corridor and keep-out boxes, and signed unit-axis port directions. Reserves straight leads and a bend box extending twice the larger outside size on every axis. Only certified paths cleared this observation. Other geometry, incomplete coverage or stale reads can leave advisory paths only. Recheck before use.",
+        Title = "Route Through a Corridor", Finds = ["space", "route", "duct", "steer", "clearance", "keep-out"], Cost = OpCost.Expensive)]
+    private static RouteAnswer Route(RouteRequest request, ProjectDocument document, CancellationToken cancellation) =>
+        Routing.Route(document.Value, request, cancellation);
+
     private static Aabb Box(double[]? values, string name) {
         if (values is not { Length: 6 }) throw new ArgumentException("Expected six ordered host-internal-feet bounds.", name);
         foreach (var value in values) Finite(value, name);
