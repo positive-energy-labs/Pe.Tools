@@ -1,4 +1,6 @@
 using Pe.Shared.RevitData;
+using static Pe.Space.HorizontalSlice;
+
 namespace Pe.Revit.Space;
 
 /// <summary>
@@ -19,27 +21,11 @@ public sealed record OriginalCurvesAnswer(
 ///     prepared for a scope covering every related question, to share capture across them.
 /// </summary>
 public static class Verbs {
-    // ponytail: an unclipped slice reads its whole band; Revit keeps elements within 20 miles (105,600 ft) of the origin.
-    private const double Far = 1e6;
-
     /// <summary>The scope of a probe from height z anywhere over this plan box: its xy, maxDistanceFt down and up.</summary>
     public static Aabb ProbeScope(Aabb plan, double z, double maxDistanceFt = 200.0) =>
-        new(plan.MinX, plan.MinY, z - maxDistanceFt, plan.MaxX, plan.MaxY, z + maxDistanceFt);
-
-    private static Aabb Slab(double z0, double z1, Aabb? xyClip) => xyClip is { } c
-        ? new Aabb(c.MinX, c.MinY, Math.Min(z0, z1), c.MaxX, c.MaxY, Math.Max(z0, z1))
-        : new Aabb(-Far, -Far, Math.Min(z0, z1), Far, Far, Math.Max(z0, z1));
-
-    /// <summary>Every point within clearance of a segment's profile box lies inside that box grown by it.</summary>
-    private static List<XYZ[]> SweepReach(IReadOnlyList<XYZ> polyline, double widthFt, double heightFt, double clearanceFt) =>
-        Enumerable.Range(0, Math.Max(0, polyline.Count - 1))
-            .Select(i => Obb.FromSegment(polyline[i], polyline[i + 1], widthFt, heightFt).Corners(clearanceFt)).ToList();
+        VerticalProbe.ProbeScope(plan, z, maxDistanceFt);
 
     internal static bool Curves(Filter? filter) => filter?.Kinds?.Contains(PrimKind.Curve2D) == true;
-
-    private static Aabb Bounds(IEnumerable<XYZ[]> boxes) => boxes.SelectMany(corners => corners)
-        .Aggregate(Aabb.Empty, (box, p) => new Aabb(Math.Min(box.MinX, p.X), Math.Min(box.MinY, p.Y), Math.Min(box.MinZ, p.Z),
-            Math.Max(box.MaxX, p.X), Math.Max(box.MaxY, p.Y), Math.Max(box.MaxZ, p.Z)));
 
     /// <summary>
     ///     Rereads selected host or linked CAD imports. XY rejects curves outside the box; z0..z1
@@ -122,21 +108,16 @@ public static class Verbs {
         Aabb clip
     ) {
         var band = Ingest.Band(levels, points);
-        double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
-        double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
+        var bounds = Aabb.Empty;
         foreach (var point in points) {
             Include(point);
             Include(new XYZ(point.X, point.Y, band.TopZ));
         }
-        return minX <= clip.MaxX && maxX >= clip.MinX
-            && minY <= clip.MaxY && maxY >= clip.MinY
-            && minZ <= z1 && maxZ >= z0;
+        return bounds.Overlaps(Slab(z0, z1, clip));
 
         void Include(XYZ point) {
             var host = transform.IsIdentity ? point : transform.OfPoint(point);
-            minX = Math.Min(minX, host.X); maxX = Math.Max(maxX, host.X);
-            minY = Math.Min(minY, host.Y); maxY = Math.Max(maxY, host.Y);
-            minZ = Math.Min(minZ, host.Z); maxZ = Math.Max(maxZ, host.Z);
+            bounds = bounds.Include(host.AsVector());
         }
     }
 
@@ -175,7 +156,6 @@ public static class Verbs {
         filter ??= Filter.Default;
         world.Require(box, filter);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-
 
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var buckets = new Dictionary<(SourceKind, string, PrimKind, string?), (int Elements, int Triangles)>();
@@ -216,10 +196,11 @@ public static class Verbs {
             Math.Round(sw.Elapsed.TotalMilliseconds, 3));
     }
 
-    /// <summary>Observe triangle surfaces near the profile. No containment-capable clearance predicate is available.</summary>
+    /// <summary>Observe triangle surfaces near the profile. No surface witness means UNKNOWN, even inside a closed solid.</summary>
     public static SweepAnswer Sweep(Document document, IReadOnlyList<XYZ> polyline, double widthFt, double heightFt, double clearanceFt, Filter? filter = null) {
-        var reach = SweepReach(polyline, widthFt, heightFt, clearanceFt);
-        return Sweep(SpaceWorld.Prepare(document, Bounds(reach), reach, Curves(filter)), polyline, widthFt, heightFt, clearanceFt, filter);
+        var path = new SweepPath(polyline.Select(p => p.AsVector()).ToArray(), widthFt, heightFt, clearanceFt);
+        var reach = path.Reach.Select(corners => corners.Select(p => p.AsXyz()).ToArray()).ToList();
+        return Sweep(SpaceWorld.Prepare(document, path.Scope, reach, Curves(filter)), path, filter);
     }
 
     public static SweepAnswer Sweep(
@@ -229,51 +210,35 @@ public static class Verbs {
         double heightFt,
         double clearanceFt,
         Filter? filter = null
-    ) {
-        filter ??= Filter.Default;
-        world.Require(Bounds(SweepReach(polyline, widthFt, heightFt, clearanceFt)), filter);
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+    ) => Sweep(world, new SweepPath(polyline.Select(p => p.AsVector()).ToArray(), widthFt, heightFt, clearanceFt), filter);
 
+    private static SweepAnswer Sweep(World world, SweepPath path, Filter? filter) {
+        filter ??= Filter.Default;
+        world.Require(path.Scope, filter);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
 
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var segments = new List<SweepSegment>();
         int candidates = 0, examined = 0, skipped = 0;
 
-        for (var i = 0; i + 1 < polyline.Count; i++) {
-            // The box is the unpadded profile. Clearance is the cap on the search and the NEAR
-            // threshold, not padding on the solid: a gap is always measured to the profile itself.
-            var box = Obb.FromSegment(polyline[i], polyline[i + 1], widthFt, heightFt);
-            var bestGap = double.MaxValue;
+        for (var i = 0; i < path.Segments.Count; i++) {
+            SurfaceHit? best = null;
             Handle? bestHandle = null;
-            XYZ? bestAt = null;
-
             foreach (var p in touched) {
                 candidates += p.Prims.Length;
-                var prims = p.Prims;
-                var hit = p.Bvh.ClosestToBox(
-                    box, clearanceFt, pi => p.Wants(filter, prims[pi]), out var gap, out var at, out var ex);
+                var hit = path.Nearest(i, p.Bvh, pi => p.Wants(filter, p.Prims[pi]), out var ex);
                 examined += ex;
-                if (hit < 0) continue;
-
-                var row = prims[p.Bvh.Triangle(hit).Prim];
-                if (gap >= bestGap) continue;
-                bestGap = gap;
+                if (hit is not { } surface || best is { } previous && surface.Gap >= previous.Gap) continue;
+                best = surface;
+                var row = p.Prims[surface.Prim];
                 bestHandle = p.HandleFor(row);
-                bestAt = at;
                 _ = cats.Add(row.Category);
             }
 
-            var verdict = bestHandle is null ? "UNKNOWN"
-                : bestGap < 0 ? "HIT"
-                : bestGap < clearanceFt ? "NEAR"
-                : "UNKNOWN";
             segments.Add(new SweepSegment(
-                i,
-                verdict,
-                bestHandle is null ? null : Math.Round(bestGap, 6),
-                bestHandle,
-                bestAt is null ? null : [bestAt.X, bestAt.Y, bestAt.Z],
+                i, best?.Verdict ?? "UNKNOWN", best is { } witness ? Math.Round(witness.Gap, 6) : null,
+                bestHandle, best?.Point.ToArray(),
                 bestHandle is null ? "none-observed" : "observed", "containment-unsupported"));
         }
 
@@ -314,7 +279,6 @@ public static class Verbs {
         world.Require(Slab(z0, z1, xyClip), filter);
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
-
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var elements = new List<SliceElement>();
@@ -327,24 +291,7 @@ public static class Verbs {
             for (var i = 0; i < prims.Length; i++) {
                 candidates++;
                 var row = prims[i];
-                if (!p.Wants(filter, row) || row.Box.MaxZ < z0 || row.Box.MinZ > z1
-                    || (xyClip is { } clip && !OverlapsXy(row.Box, clip))) {
-                    skipped++;
-                    continue;
-                }
-
-                List<double[]>? mine = null;
-                for (var k = starts[i]; k < starts[i + 1]; k++) {
-                    var t = tris[k];
-                    var lo = Math.Min(t.A.Z, Math.Min(t.B.Z, t.C.Z));
-                    var hi = Math.Max(t.A.Z, Math.Max(t.B.Z, t.C.Z));
-                    if (hi < z0 || lo > z1) continue;
-                    var ring = ClipToSlab(t, z0, z1);
-                    if (ring is null) continue;
-                    (mine ??= []).Add(ring);
-                }
-
-                if (mine is null) {
+                if (!p.Wants(filter, row) || Pieces(tris, starts[i], starts[i + 1], row.Box, z0, z1, xyClip) is not { } mine) {
                     skipped++;
                     continue;
                 }
@@ -363,63 +310,6 @@ public static class Verbs {
             elements,
             pieces,
             Math.Round(sw.Elapsed.TotalMilliseconds, 3));
-    }
-
-    private static bool OverlapsXy(Aabb box, Aabb clip) =>
-        box.MinX <= clip.MaxX && box.MaxX >= clip.MinX && box.MinY <= clip.MaxY && box.MaxY >= clip.MinY;
-
-    /// <summary>Clips one triangle to z0..z1 and drops z. Null when nothing survives or the piece has
-    /// no area, which is the same 2e-8 gate the slice export used.</summary>
-    private static double[]? ClipToSlab(Tri t, double z0, double z1) {
-        Span<Vector3> buf = stackalloc Vector3[8];
-        buf[0] = t.A;
-        buf[1] = t.B;
-        buf[2] = t.C;
-        var n = ClipPlane(buf, 3, (float)z0, true);
-        if (n < 3) return null;
-        n = ClipPlane(buf, n, (float)z1, false);
-        if (n < 3) return null;
-
-        var first = buf[0];
-        var hasLength = false;
-        for (var i = 1; i < n; i++)
-            if (buf[i].X != first.X || buf[i].Y != first.Y) { hasLength = true; break; }
-        if (!hasLength) return null;
-
-        var ring = new double[n * 2];
-        for (var i = 0; i < n; i++) {
-            ring[i * 2] = buf[i].X;
-            ring[(i * 2) + 1] = buf[i].Y;
-        }
-
-        return ring;
-    }
-
-    /// <summary>Sutherland-Hodgman against one horizontal plane, in place. Returns the new count;
-    /// a triangle cut by two planes never exceeds five points, and the buffer holds eight.</summary>
-    private static int ClipPlane(Span<Vector3> poly, int count, float z, bool keepAbove) {
-        Span<Vector3> outp = stackalloc Vector3[8];
-        var n = 0;
-        for (var i = 0; i < count; i++) {
-            var cur = poly[i];
-            var prev = poly[(i + count - 1) % count];
-            var cIn = keepAbove ? cur.Z >= z : cur.Z <= z;
-            var pIn = keepAbove ? prev.Z >= z : prev.Z <= z;
-            if (cIn) {
-                if (!pIn) outp[n++] = Lerp(prev, cur, z);
-                outp[n++] = cur;
-            } else if (pIn) {
-                outp[n++] = Lerp(prev, cur, z);
-            }
-        }
-
-        for (var i = 0; i < n; i++) poly[i] = outp[i];
-        return n;
-    }
-
-    private static Vector3 Lerp(Vector3 a, Vector3 b, float z) {
-        var t = (z - a.Z) / (b.Z - a.Z);
-        return new Vector3(a.X + ((b.X - a.X) * t), a.Y + ((b.Y - a.Y) * t), z);
     }
 
     /// <summary>
@@ -443,7 +333,6 @@ public static class Verbs {
         world.Require(Column(at, maxDistanceFt), filter);
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
-
         var touched = world.Partitions.Where(p => filter.Wants(p.Kind)).ToList();
         var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var candidates = 0;
@@ -456,23 +345,14 @@ public static class Verbs {
             var prims = p.Prims;
             bool Wants(int pi) => p.Wants(filter, prims[pi]);
 
-            bool Floor(Tri t) => Wants(t.Prim) && (purpose == ProbePurpose.Obstructions
-                || HeightRoles.Floor(prims[t.Prim].HeightRole, t, levelZs));
-            bool Overhead(Tri t) => Wants(t.Prim) && (purpose == ProbePurpose.Obstructions
-                || HeightRoles.Overhead(prims[t.Prim].HeightRole));
+            var (below, above) = p.Bvh.Probe(at.AsVector(), maxDistanceFt, Wants, purpose, pi => prims[pi].HeightRole, levelZs);
+            if (below is { } floor && (down is null || floor.DistanceFt < down.DistanceFt)) down = Report(floor);
+            if (above is { } ceiling && (up is null || ceiling.DistanceFt < up.DistanceFt)) up = Report(ceiling);
 
-            if (p.Bvh.FirstHitAlongRay(at, new XYZ(0, 0, -1), maxDistanceFt, Floor, out var dd, out var ti)
-                && (down is null || dd < down.DistanceFt)) {
-                var row = prims[p.Bvh.Triangle(ti).Prim];
-                down = new ProbeHit(p.HandleFor(row), Math.Round(dd, 6), Math.Round(at.Z - dd, 6));
+            ProbeHit Report(RayHit hit) {
+                var row = prims[hit.Prim];
                 _ = cats.Add(row.Category);
-            }
-
-            if (p.Bvh.FirstHitAlongRay(at, new XYZ(0, 0, 1), maxDistanceFt, Overhead, out var du, out var ui)
-                && (up is null || du < up.DistanceFt)) {
-                var row = prims[p.Bvh.Triangle(ui).Prim];
-                up = new ProbeHit(p.HandleFor(row), Math.Round(du, 6), Math.Round(at.Z + du, 6));
-                _ = cats.Add(row.Category);
+                return new ProbeHit(p.HandleFor(row), Math.Round(hit.DistanceFt, 6), Math.Round(hit.Z, 6));
             }
         }
 
