@@ -1,4 +1,6 @@
+using Pe.Revit.Documents;
 using Pe.Revit.Global.Services.Host;
+using System.Diagnostics;
 using Pe.Shared.RevitData;
 using Newtonsoft.Json;
 using static Pe.Revit.Global.Services.Host.SyncDigestStore;
@@ -39,6 +41,42 @@ public sealed class SyncHistoryTests {
 
     private static Occurrence Entry(string status = "succeeded") =>
         new(Guid.NewGuid(), DateTimeOffset.UtcNow, "document-sync", "a", "opening", "central", status);
+
+    [Test]
+    public void Newly_observed_opening_keeps_its_initial_gap_even_after_a_witnessed_edit() {
+        var opening = new DocumentChanges.Opening("opening", "a", 1);
+        var record = ChangeRecord.ForOpening(opening);
+        record.Note(new(opening, "a", 2, [42], [], [], []), null);
+        var pending = ChangeRecord.ForOpening(opening).Take();
+        Assert.That(pending.Ids, Is.EqualTo(new long[] { 42 }));
+        Assert.That(pending.Gaps, Is.EqualTo(new[] { (0L, long.MaxValue) }));
+        Assert.That(pending.PolicyCount, Is.EqualTo(int.MaxValue));
+        Assert.That(ChangeRecord.ForOpening(opening).Peek().Gaps, Is.Empty);
+        var resumed = new DocumentChanges.Opening("opening", "a", 3);
+        Assert.That(ChangeRecord.ForOpening(resumed).Peek().Gaps, Is.Not.Empty);
+        Assert.That(ChangeRecord.ForOpening(null).Peek().Gaps, Is.Not.Empty);
+    }
+
+    [Test]
+    public async Task Desktop_host_accepts_actual_writer_files_including_nullable_fields_and_opening_fence() {
+        var record = ChangeRecord.ForOpening(new DocumentChanges.Opening("opening", "a", 1));
+        var digest = new ElementVersionDigest("a", "A", null, Guid.NewGuid(), 1, false,
+            [new(4, "pipe", Guid.NewGuid(), -2, null)], Source: "central", PhysicalOnly: true);
+        using (var writer = new Writer(this._root)) {
+            writer.Sync(Entry("failed"), record, new(), () => digest);
+            writer.Sync(Entry("cancelled"), record, new(), () => digest);
+            writer.Sync(Entry() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
+        }
+        var start = new ProcessStartInfo("node") {
+            WorkingDirectory = Path.Combine(PrivateFixtures.RepoRoot(), "ts", "apps", "host"),
+            ArgumentList = { "--import", "tsx", "scripts/test-sync-occurrences.ts", Path.Combine(this._root, "occurrences") },
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
+        };
+        using var host = Process.Start(start)!;
+        var errors = host.StandardError.ReadToEndAsync();
+        await host.WaitForExitAsync();
+        Assert.That(host.ExitCode, Is.Zero, await errors);
+    }
 
     [Test]
     public void Failed_storage_restores_only_the_capturing_opening_and_preserves_intervening_changes() {

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { feedDep } from "@pe/host-contracts/agent";
+import { documentKeySchema, feedDep } from "@pe/host-contracts/agent";
 import {
   ActionJournal,
   AuthorityDb,
@@ -26,33 +26,74 @@ import { HostFacts, importOccurrences, occurrenceSchema } from "../src/host-fact
 import { actionDrainer } from "../src/receipt-export.ts";
 import { effectTest } from "./effect-test.ts";
 
+const gappedSync = () =>
+  occurrenceSchema.parse({
+    Id: crypto.randomUUID(),
+    At: new Date().toISOString(),
+    DocumentKey: "local",
+    OpenId: "opening",
+    Fence: null,
+    Action: "document-sync",
+    Status: "succeeded",
+    Outcome: "succeeded",
+    Source: "central",
+    ContentId: "0".repeat(64),
+    Sha256: "a".repeat(64),
+    Bytes: 234,
+    CollectMs: 2,
+    StoreMs: 5,
+    Gaps: [["0", "9223372036854775807"]],
+    ChangedElements: null,
+    IdsSample: ["4"],
+    RequestId: null,
+    RequestIds: [crypto.randomUUID()],
+    Error: null,
+    Synchronizer: "local-user",
+  });
+
+test("a sync with observation gaps rejects even a zero change count", () => {
+  const valid = gappedSync();
+  expect(occurrenceSchema.safeParse({ ...valid, ChangedElements: 0 }).success).toBe(false);
+});
+
+test("a lifecycle row claiming a native opening without its native record is dropped on read", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-lifecycle-"));
+  const db = openPeDb(join(root, "state", "pe.db"));
+  const facts = new HostFacts(() => db, Date.now);
+  try {
+    const document = documentKeySchema.parse("local");
+    const arrival = {
+      kind: "document-lifecycle",
+      action: "inventory-arrived",
+      document,
+      next: document,
+      lifetime: "opening",
+    } as const;
+    await facts.appendAll([arrival]);
+    db.transaction("test.missing-native", (tx) =>
+      tx
+        .insert(peDbSchema.hostFact)
+        .values({
+          kind: arrival.kind,
+          payloadJson: JSON.stringify({ ...arrival, action: "document-opened" }),
+          createdMs: Date.now(),
+        })
+        .run(),
+    );
+    expect(facts.last).toBe(2);
+    expect(facts.read(0).entries.map(({ event }) => event)).toEqual([arrival]);
+  } finally {
+    await facts.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("sync delivery is atomic, idempotent after feed expiry and independent of content identity", () => {
   const store = openSqliteDatabase({ path: ":memory:" });
   try {
     applyEmbeddedMigrations(store.raw, PE_DB_MIGRATIONS);
-    const first = occurrenceSchema.parse({
-      Id: crypto.randomUUID(),
-      At: new Date().toISOString(),
-      DocumentKey: "local",
-      OpenId: "opening",
-      Fence: null,
-      Action: "document-sync",
-      Status: "succeeded",
-      Outcome: "succeeded",
-      Source: "central",
-      ContentId: "0".repeat(64),
-      Sha256: "a".repeat(64),
-      Bytes: 234,
-      CollectMs: 2,
-      StoreMs: 5,
-      Gaps: [["0", "9223372036854775807"]],
-      ChangedElements: null,
-      IdsSample: ["4"],
-      RequestId: null,
-      RequestIds: [crypto.randomUUID()],
-      Error: null,
-      Synchronizer: "local-user",
-    });
+    const first = gappedSync();
     const second = { ...first, Id: crypto.randomUUID() };
     const deliver = (events: (typeof first)[]) =>
       store.db.transaction((tx) =>
