@@ -1,77 +1,97 @@
 using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Pe.Revit.Documents;
 using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
-using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Thin immutable local spool writer for element version digests at synchronize (ADR 0067, Contract 2).
-///     Per machine, one folder per SDK Source holds immutable hash-named <c>&lt;sha256&gt;.json.gz</c> spool files
-///     written via <see cref="StoredFile.WriteAtomic" /> off the Revit thread (surviving host downtime) plus a
-///     best-effort <c>journal.jsonl</c>. Each source keeps a bounded window of snapshots.
-///     Zero SQLite, zero file locks, zero mutable delta chains inside Revit.
-/// </summary>
+/// <summary>One ordered, bounded spool per payload. Only immutable observations cross into the host (ADR 0067).</summary>
 public static class SyncDigestStore {
     internal const int SnapshotLimit = 64;
-    private static readonly ConcurrentDictionary<string, LastSnapshot> Latest = new(StringComparer.Ordinal);
-    private static volatile SyncDigestPolicy _policy = new();
-    private sealed record LastSnapshot(DateTime? WrittenUtc);
-    private static readonly object WriterGate = new();
-    private static Task _writer = Task.CompletedTask;
-
+    internal const int EventLimit = 1024;
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
-    /// <summary>
-    ///     Counts on the opening's change order, so sandbox churn the tracker's filter drops is never counted. The digest
-    ///     itself hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>; dispose the
-    ///     result at shutdown to take that raw handler off again.
-    /// </summary>
     public static IDisposable Wire(IDocumentTracker documents, ControlledApplication application, DocumentChanges.Subscription changes) {
         if (!changes.IsActiveFor(documents)) throw new InvalidOperationException("Expected the active document tracker.");
+        var writer = new Writer(Root);
+        var closing = new Dictionary<int, Occurrence>();
         var attached = true;
-        void Warm(TrackedDocument tracked) {
-            if (!attached || !changes.IsActiveFor(documents)) return;
-            var document = tracked.Resolve();
-            if (!document.IsWorkshared) return;
-            var source = PeDocumentIdentity.SourceOf(document).Value;
-            Enqueue(source, directory => {
-                _policy = ReadPolicy();
-                LoadLatest(source, directory);
-            });
-        }
-        void Rekey(TrackedDocument tracked, DocumentKey previous) => Warm(tracked);
-        void OnSynchronizedRaw(object? _, DocumentSynchronizedWithCentralEventArgs synchronized) {
-            if (!attached || !changes.IsActiveFor(documents)) return;
+        bool Active() => attached && changes.IsActiveFor(documents);
+        // SDK Opened also fires on startup replay and first sight of a background document.
+        // Only a successful native open establishes an open occurrence.
+        void Opened(object? _, DocumentOpenedEventArgs args) {
+            if (!Active() || args.Status != RevitAPIEventStatus.Succeeded) return;
             try {
-                if (Digests((int)synchronized.Status)) OnSynchronized(synchronized.Document);
-                else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
+                var tracked = documents.Track(args.Document);
+                writer.Publish(Occurrence.Start("document-opened", tracked.Key.Value, tracked.OpenId));
+            } catch (Exception error) { Log.Warning(error, "Could not identify the opened document"); }
+        }
+        void Saved(TrackedDocument tracked, DocumentSaveKind kind) {
+            if (Active() && kind != DocumentSaveKind.Synchronized)
+                writer.Publish(Occurrence.Start("document-saved", tracked.Key.Value, tracked.OpenId));
+        }
+        // Tracker removal also includes unloaded links. Pair Revit's pre-close identity with
+        // the successful post event, which carries only the transient document id.
+        void Closing(object? _, DocumentClosingEventArgs args) {
+            closing.Remove(args.DocumentId);
+            if (!Active()) return;
+            try {
+                var tracked = documents.Track(args.Document);
+                closing[args.DocumentId] = Occurrence.Start("document-closed", tracked.Key.Value, tracked.OpenId);
+            } catch (Exception error) { Log.Warning(error, "Could not identify the closing document"); }
+        }
+        void Closed(object? _, DocumentClosedEventArgs args) {
+            if (!closing.TryGetValue(args.DocumentId, out var entry)) return;
+            closing.Remove(args.DocumentId);
+            if (Active() && args.Status == RevitAPIEventStatus.Succeeded)
+                writer.Publish(entry with { At = DateTimeOffset.UtcNow });
+        }
+        void Finished(TrackedDocument tracked, RevitAPIEventStatus status) {
+            if (!Active()) return;
+            var sync = Occurrence.Start("document-sync", tracked.Key.Value, tracked.OpenId) with {
+                Status = status switch {
+                    RevitAPIEventStatus.Succeeded => "succeeded",
+                    RevitAPIEventStatus.Cancelled => "cancelled",
+                    _ => "failed"
+                }
+            };
+            try {
+                var document = tracked.Resolve();
+                sync = sync with { Source = PeDocumentIdentity.SourceOf(document).Value };
+                if (document.TryGetOpenLifetime(out var key, out var fence) && key.Value == sync.DocumentKey && fence.OpenId == sync.OpenId)
+                    sync = sync with { Fence = new DocumentOpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch) };
+                sync = sync with { Synchronizer = document.Application.Username };
+                var record = DocumentChanges.Of(document)?.Slot(ChangeRecord.Unwitnessed) ?? ChangeRecord.Unwitnessed();
+                writer.Sync(sync, record, ReadPolicy(), () => document.CollectElementVersionDigest(physicalOnly: true));
             } catch (Exception error) {
-                Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
+                Log.Warning(error, "Failed to inspect sync {Id}", sync.Id);
+                writer.Publish(sync.Failed(error));
             }
         }
+
         var observation = changes.Observe(NoteChange, () => {
             attached = false;
-            documents.Opened -= Warm;
-            documents.KeyChanged -= Rekey;
-            application.DocumentSynchronizedWithCentral -= OnSynchronizedRaw;
+            application.DocumentOpened -= Opened;
+            documents.Saved -= Saved;
+            application.DocumentClosing -= Closing;
+            application.DocumentClosed -= Closed;
+            documents.SynchronizationFinished -= Finished;
+            writer.Dispose();
         });
         try {
-            application.DocumentSynchronizedWithCentral += OnSynchronizedRaw;
-            documents.KeyChanged += Rekey;
-            documents.Opened += Warm; // The SDK replays every current document once here.
+            application.DocumentOpened += Opened;
+            documents.Saved += Saved;
+            application.DocumentClosing += Closing;
+            application.DocumentClosed += Closed;
+            documents.SynchronizationFinished += Finished;
             return observation;
         } catch {
             observation.Dispose();
@@ -85,120 +105,144 @@ public static class SyncDigestStore {
         catch (Exception error) {
             // The dying wrapper may have been workshared. Preserve uncertainty even on its first edit.
             Log.Warning(error, "Cannot establish worksharing for change {Sequence}", change.Sequence);
-            workshared = true;
-            change = change with { Lost = true };
+            change.Opening.Slot(() => new ChangeRecord()).Note(change with { Lost = true }, null);
+            return;
         }
-        var record = workshared ? change.Opening.Slot(() => new ChangeRecord()) : change.Opening.Find<ChangeRecord>();
+        var record = workshared ? change.Opening.Slot(ChangeRecord.Unwitnessed) : change.Opening.Find<ChangeRecord>();
         record?.Note(change, RevitReceiptTransport.CurrentRequestId);
     }
 
-    /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
-    internal static bool Digests(int status) => status == (int)RevitAPIEventStatus.Succeeded;
+    internal sealed record Occurrence(Guid Id, DateTimeOffset At, string Action, string DocumentKey, string? OpenId,
+        string? Source = null, string? Status = null, string? Outcome = null, string? Synchronizer = null,
+        string? ContentId = null, string? Sha256 = null, long? Bytes = null, long? CollectMs = null, long? StoreMs = null,
+        int? ChangedElements = null, string[]? IdsSample = null, string[][]? Gaps = null, string[]? RequestIds = null,
+        string? Error = null, string? RequestId = null, DocumentOpenFence? Fence = null) {
+        internal static Occurrence Start(string action, string key, string? openId) =>
+            new(Guid.NewGuid(), DateTimeOffset.UtcNow, action, key, openId, RequestId: RevitReceiptTransport.CurrentRequestId);
 
-    private static void OnSynchronized(RevitDocument document) {
-        var key = PeDocumentIdentity.KeyOf(document).Value;
-        var source = PeDocumentIdentity.SourceOf(document).Value;
-        var policy = _policy;
-        // Bound to the opening captured now: a late restore after close or rekey lands on that opening, never a key.
-        var record = DocumentChanges.Of(document)?.Slot(() => new ChangeRecord()) ?? ChangeRecord.Unwitnessed();
-        var pending = record.Peek();
-        var ids = pending.Ids;
-        TimeSpan? sinceLast = Latest.TryGetValue(source, out var latest) && latest.WrittenUtc is { } written
-            ? DateTime.UtcNow - written : null;
-        var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
-            sinceLast?.TotalSeconds, Written: false, Gaps: pending.Gaps.Select(gap => new[] { gap.From, gap.To }).ToArray(),
-            RequestIds: pending.RequestIds.ToArray());
-        if (!policy.ShouldWrite(pending.PolicyCount, sinceLast)) {
-            Enqueue(source, directory => {
-                _policy = ReadPolicy();
-                _ = Directory.CreateDirectory(directory);
-                Append(directory, entry);
-            });
-            return;
-        }
-
-        var taken = record.Take();
-        try {
-            var clock = Stopwatch.StartNew();
-            var digest = document.CollectElementVersionDigest();
-            entry = entry with { Written = true, CollectMs = clock.ElapsedMilliseconds, Rows = digest.Rows.Count };
-            Enqueue(source, directory => {
-                // A synchronize can beat the warming task or a previous spool write. Recheck
-                // the policy in writer order, using only the captured digest off the Revit thread.
-                _policy = ReadPolicy();
-                var previous = LoadLatest(source, directory).WrittenUtc;
-                TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
-                if (!_policy.ShouldWrite(taken.PolicyCount, elapsed)) {
-                    record.Restore(taken);
-                    _ = Directory.CreateDirectory(directory);
-                    Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
-                    return;
-                }
-                _ = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
-                Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
-            }, restore: () => record.Restore(taken));
-        } catch {
-            record.Restore(taken); // a failed collect loses no count
-            throw;
-        }
+        internal Occurrence Failed(Exception error) => this with {
+            Outcome = this.Status == "succeeded" ? "collect-failed" : this.Status, Error = error.GetType().Name
+        };
     }
 
-    // One ordered background writer per process. No Revit object crosses into these tasks.
-    private static void Enqueue(string source, Action<string> write, Action? restore = null) {
-        lock (WriterGate) _writer = _writer.ContinueWith(_prev => {
-            try {
-                write(DirectoryOf(source));
-            } catch (Exception error) {
-                restore?.Invoke();
-                Log.Warning(error, "Sync digest spool write failed for {Source}", source);
+    // Revit serializes producers on the API thread. Backpressure blocks before a fifth pending item.
+    // Only detached rows and an opening's plain change record enter the worker, never a document or collector.
+    internal sealed class Writer(string root) : IDisposable {
+        private readonly System.Threading.SemaphoreSlim _slots = new(4, 4);
+        private Task _tail = Task.CompletedTask;
+        private long _order;
+
+        public void Dispose() {
+            this._tail.GetAwaiter().GetResult();
+            this._slots.Dispose();
+        }
+
+        private Task Queue(Action action) {
+            this._slots.Wait();
+            return this._tail = this._tail.ContinueWith(_ => {
+                try { action(); }
+                catch (Exception error) { Log.Warning(error, "Could not persist document occurrence"); }
+                finally { this._slots.Release(); }
+            }, TaskScheduler.Default);
+        }
+
+        internal void Publish(Occurrence entry) => this.Queue(() => this.Commit(entry));
+
+        internal void Sync(Occurrence entry, ChangeRecord record, SyncDigestPolicy policy, Func<ElementVersionDigest> collect) {
+            // Never publish a later clean interval while an earlier write can still restore its IDs.
+            record.Settlement.GetAwaiter().GetResult();
+            var pending = record.Peek();
+            entry = entry with {
+                ChangedElements = pending.Gaps.Count == 0 ? pending.Ids.Count : null,
+                IdsSample = pending.Ids.Take(200).Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray(),
+                Gaps = pending.Gaps.Select(g => new[] { g.From.ToString(), g.To.ToString() }).ToArray(),
+                RequestIds = pending.RequestIds.ToArray()
+            };
+            if (entry.Status != "succeeded") {
+                this.Publish(entry with { Outcome = entry.Status });
+                return;
             }
-        }, TaskScheduler.Default);
-    }
+            var since = record.LastSource == entry.Source ? entry.At - record.LastCapture : null;
+            if (!policy.ShouldWrite(pending.PolicyCount, since)) {
+                this.Publish(entry with { Outcome = pending.Ids.Count == 0 ? "skipped-zero-change" : "skipped-policy" });
+                return;
+            }
 
-    private static LastSnapshot LoadLatest(string source, string directory) =>
-        Latest.GetOrAdd(source, _ => {
-            var path = TryResolveSpoolFile(directory, earliest: false);
-            if (path is not null) Retain(directory, path);
-            return new LastSnapshot(path is null ? null : File.GetLastWriteTimeUtc(path));
-        });
-
-    /// <summary>
-    ///     Writes one immutable hash-named spool file (<c>&lt;sha256&gt;.json.gz</c>) via create-only
-    ///     <see cref="StoredFile.WriteAtomic" />. Identical content deduplicates idempotently with zero locking.
-    /// </summary>
-    internal static string Store(string directory, ElementVersionDigest digest, JournalEntry entry) {
-        var clock = Stopwatch.StartNew();
-        _ = Directory.CreateDirectory(directory);
-        var bytes = Bytes(stream => ElementVersionDigests.Write(stream, digest));
-        var hash = Sha(bytes);
-        var spoolPath = Path.Combine(directory, $"{hash}.json.gz");
-        var deduped = File.Exists(spoolPath);
-        if (!deduped) {
-            try { StoredFile.WriteAtomic(spoolPath, bytes, overwrite: false); }
-            catch (IOException) when (File.Exists(spoolPath)) { deduped = true; /* idempotent content-addressed dedup */ }
+            var clock = Stopwatch.StartNew();
+            var taken = record.Take();
+            try {
+                var digest = collect();
+                if (digest.HasUnsavedChanges || !digest.PhysicalOnly || digest.Source != entry.Source
+                    || digest.DocumentKey != entry.DocumentKey || digest.Rows.Count > ElementDigestOps.MaxRows)
+                    throw new InvalidDataException("Unusable physical sync capture.");
+                entry = entry with { CollectMs = clock.ElapsedMilliseconds };
+                record.Settlement = this.Queue(() => {
+                    try {
+                        var stored = Store(DirectoryOf(entry.Source!, root), digest, entry);
+                        this.Commit(stored);
+                        record.LastCapture = entry.At;
+                        record.LastSource = entry.Source;
+                    } catch (Exception error) {
+                        record.Restore(taken);
+                        Log.Warning(error, "Failed to retain sync {Id}", entry.Id);
+                        this.Commit(entry with { Outcome = "store-failed", Error = error.GetType().Name });
+                    }
+                });
+            } catch (Exception error) {
+                record.Restore(taken);
+                Log.Warning(error, "Failed to collect sync {Id}", entry.Id);
+                this.Publish(entry.Failed(error) with { CollectMs = clock.ElapsedMilliseconds });
+            }
         }
-        if (deduped) Touch(spoolPath);
-        Append(directory, entry with {
-            StoreMs = clock.ElapsedMilliseconds,
-            Rows = digest.Rows.Count,
-            Sha256 = hash,
-            NumberOfSaves = digest.NumberOfSaves
-        });
-        Retain(directory, spoolPath);
-        return spoolPath;
+
+        private void Commit(Occurrence entry) {
+            var folder = Path.Combine(root, "occurrences");
+            this._order = Math.Max(this._order + 1, DateTime.UtcNow.Ticks);
+            var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(entry));
+            if (bytes.Length > 128 * 1024) throw new InvalidDataException("Oversize document occurrence.");
+            StoredFile.WriteAtomic(Path.Combine(folder, $"{this._order:D19}-{entry.Id:D}.json"), bytes);
+            try {
+                foreach (var file in Directory.EnumerateFiles(folder, "*.json")
+                             .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit))
+                    File.Delete(file);
+            } catch (Exception error) { Log.Warning(error, "Could not expire document occurrences"); }
+        }
     }
 
-    private static void Touch(string path) {
-        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
-        catch (IOException error) { Log.Warning(error, "Could not refresh sync digest mtime at {Path}", path); }
-        catch (UnauthorizedAccessException error) { Log.Warning(error, "Could not refresh sync digest mtime at {Path}", path); }
+    internal static Occurrence Store(string directory, ElementVersionDigest digest, Occurrence entry) {
+        var clock = Stopwatch.StartNew();
+        var content = ElementVersionDigests.ContentId(digest);
+        var bytes = Bytes(stream => ElementVersionDigests.Write(stream, digest));
+        if (bytes.Length > ElementDigestOps.MaxCompressedBytes) throw new InvalidDataException("Oversize digest.");
+        var hash = Sha(bytes);
+        var path = Path.Combine(directory, $"{hash}.json.gz");
+        try { StoredFile.WriteAtomic(path, bytes); }
+        catch (IOException) when (File.Exists(path)) {
+            using (var existing = File.OpenRead(path)) Verify(existing, hash);
+            // Modification time is only an eviction hint. Never refresh a corrupt winner.
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+        }
+        Retain(directory, path);
+        return entry with { Outcome = "succeeded", ContentId = content, Sha256 = hash, Bytes = bytes.Length,
+            StoreMs = clock.ElapsedMilliseconds };
+    }
+
+    internal static void Verify(Stream stream, string expected) {
+        using var sha = SHA256.Create();
+        if (stream.Length > ElementDigestOps.MaxCompressedBytes
+            || BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant() != expected)
+            throw new InvalidDataException("Sync digest bytes do not match their address.");
+        stream.Position = 0;
     }
 
     private static void Retain(string directory, string latest) {
         try {
+            long bytes = new FileInfo(latest).Length;
+            var kept = 1;
             foreach (var expired in SnapshotFiles(directory).Where(path => path != latest)
                          .OrderByDescending(File.GetLastWriteTimeUtc)
-                         .ThenBy(path => path, StringComparer.Ordinal).Skip(SnapshotLimit - 1)) {
+                         .ThenBy(path => path, StringComparer.Ordinal)) {
+                if (++kept <= SnapshotLimit && (bytes += new FileInfo(expired).Length) <= 256 * 1024 * 1024) continue;
                 try { File.Delete(expired); }
                 catch (IOException error) { Log.Warning(error, "Sync digest snapshot still in use at {Path}", expired); }
                 catch (UnauthorizedAccessException error) { Log.Warning(error, "Cannot remove sync digest snapshot at {Path}", expired); }
@@ -212,51 +256,27 @@ public static class SyncDigestStore {
         Directory.EnumerateFiles(directory, "*.json.gz")
             .Where(path => IsSha256(Path.GetFileName(path)[..^".json.gz".Length]));
 
-    /// <summary>Resolve the earliest (<paramref name="earliest" /> = true) or latest immutable spool file for a Source.</summary>
-    internal static string ResolveSpoolFile(string source, string storeRoot, bool earliest) =>
-        TryResolveSpoolFile(DirectoryOf(source, storeRoot), earliest)
-        ?? throw new FileNotFoundException($"No element version digest spool file found for source '{source}'.");
-
-    /// <summary>
-    ///     Resolves and reads the earliest or latest spool file for a Source, retrying once if concurrent
-    ///     <see cref="Retain" /> deletes the resolved snapshot before it is opened.
-    /// </summary>
-    internal static T ReadSpoolFile<T>(string source, string storeRoot, bool earliest, Func<string, T> read) {
-        var path = ResolveSpoolFile(source, storeRoot, earliest);
-        try {
-            return read(path);
-        } catch (FileNotFoundException) {
-            return read(ResolveSpoolFile(source, storeRoot, earliest));
+    // Never fall back to a previous success when the requested occurrence lacks verified bytes.
+    internal static string ResolveSpoolFile(string source, string storeRoot, bool earliest) {
+        var folder = Path.Combine(storeRoot, "occurrences");
+        var files = Directory.EnumerateFiles(folder, "*.json").OrderBy(f => f, StringComparer.Ordinal);
+        foreach (var path in earliest ? files.AsEnumerable() : files.Reverse()) {
+            using var file = File.OpenRead(path);
+            if (file.Length > 128 * 1024) throw new InvalidDataException("Oversize document occurrence.");
+            using var reader = new StreamReader(file);
+            var entry = JsonConvert.DeserializeObject<Occurrence>(reader.ReadToEnd())
+                ?? throw new InvalidDataException("Unreadable document occurrence.");
+            if (!path.EndsWith($"-{entry.Id:D}.json", StringComparison.Ordinal))
+                throw new InvalidDataException("Mismatched document occurrence.");
+            if (entry.Action != "document-sync" || entry.Source != source) continue;
+            if (!IsSha256(entry.Sha256) || entry.Outcome != "succeeded")
+                throw new InvalidDataException($"Sync {entry.Id} has no digest ({entry.Outcome}).");
+            return Path.Combine(DirectoryOf(source, storeRoot), $"{entry.Sha256}.json.gz");
         }
+        throw new FileNotFoundException($"No retained sync occurrence for source '{source}'.");
     }
 
-    internal static string? TryResolveSpoolFile(string directory, bool earliest) {
-        if (!Directory.Exists(directory)) return null;
-        var journalPath = Path.Combine(directory, "journal.jsonl");
-        if (File.Exists(journalPath)) {
-            string? last = null;
-            foreach (var line in File.ReadLines(journalPath)) {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                try {
-                    var obj = JObject.Parse(line);
-                    if (obj.Value<bool?>("Written") != true) continue;
-                    var sha = obj.Value<string>("Sha256");
-                    if (!IsSha256(sha)) continue;
-                    var candidate = Path.Combine(directory, $"{sha}.json.gz");
-                    if (!File.Exists(candidate)) continue;
-                    if (earliest) return candidate;
-                    last = candidate;
-                } catch { /* ignore damaged journal line */ }
-            }
-            if (last is not null) return last;
-        }
-        var files = SnapshotFiles(directory).OrderBy(File.GetLastWriteTimeUtc)
-            .ThenBy(path => path, StringComparer.Ordinal)
-            .ToArray();
-        return files.Length == 0 ? null : earliest ? files[0] : files[^1];
-    }
-
-    private static bool IsSha256(string? value) =>
+    internal static bool IsSha256(string? value) =>
         value is { Length: 64 } && value.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
 
     private static byte[] Bytes(Action<Stream> write) {
@@ -281,31 +301,6 @@ public static class SyncDigestStore {
             text => JsonConvert.DeserializeObject<SyncDigestPolicy>(text) ?? throw new InvalidDataException("Empty sync digest policy"))
         ?? new SyncDigestPolicy();
 
-    // The journal never fails a landed spool write.
-    private static void Append(string directory, JournalEntry entry) {
-        try { File.AppendAllText(Path.Combine(directory, "journal.jsonl"), JsonConvert.SerializeObject(entry) + "\n"); }
-        catch (Exception error) { Log.Warning(error, "Sync digest journal line lost at {Directory}", directory); }
-    }
-
-    /// <summary>One synchronize. <c>IdsSample</c> is the first 200 counted ids, for proving what DocumentChanged reported.</summary>
-    internal sealed record JournalEntry(
-        DateTimeOffset At,
-        string DocumentKey,
-        string Source,
-        SyncDigestPolicy Policy,
-        int ChangedElements,
-        long[] IdsSample,
-        double? SinceLastSeconds,
-        bool Written,
-        long? CollectMs = null,
-        long? StoreMs = null,
-        int? Rows = null,
-        string? Sha256 = null,
-        int? NumberOfSaves = null,
-        long[][]? Gaps = null,
-        string[]? RequestIds = null
-    );
-
     /// <summary>
     ///     One opening's bounded private change record since its last stored digest: the distinct element ids its
     ///     admitted changes reported and the product request ids witnessed on those API turns. Plain values only, so a
@@ -316,12 +311,15 @@ public static class SyncDigestStore {
         internal const int IdCap = 65_536; // ~0.5 MiB of ids per opening
         internal const int RequestIdCap = 64;
         internal const int GapCap = 8;
+        internal Task Settlement { get; set; } = Task.CompletedTask;
+        internal DateTimeOffset? LastCapture { get; set; }
+        internal string? LastSource { get; set; }
         private readonly HashSet<long> _ids = [];
         private readonly List<string> _requestIds = [];
         private readonly List<(long From, long To)> _gaps = [];
         private (long First, long Last)? _span;
 
-        /// <summary>A record for a document the SDK could not name: nothing was witnessed, so all of it is one gap.</summary>
+        /// <summary>Before the first successful capture there is no witnessed lower bound, including after a pause.</summary>
         internal static ChangeRecord Unwitnessed() {
             var record = new ChangeRecord();
             record.Lose(0, long.MaxValue);

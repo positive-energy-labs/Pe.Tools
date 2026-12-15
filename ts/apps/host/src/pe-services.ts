@@ -538,7 +538,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     for (const { event } of entries) {
       if (
         event.kind === "document-lifecycle" &&
-        event.action === "document-moved" &&
+        event.action === "inventory-moved" &&
         event.next &&
         keys.has(event.document)
       ) {
@@ -548,6 +548,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const workHistory = await Promise.all(
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
+    // T3 owns run history. Its plugin contract has no historical thread reader.
     return projectShellTimeline(document, workHistory.flat(), entries, []);
   };
   const stopFeedSources = publishFeedSources(facts, {
@@ -620,8 +621,12 @@ export const peRoutesLayer = (
       const machine = Context.get(machineContext, MachineOwner);
       const releaseRegister = register.start();
       yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
-      yield* bindShellInventory(fleet, shell, inventoryInput, (moves, commit) =>
-        routes.workspace.applyDocumentLineage(moves, commit),
+      yield* bindShellInventory(
+        fleet,
+        shell,
+        inventoryInput,
+        (moves, commit) => routes.workspace.applyDocumentLineage(moves, commit),
+        facts,
       );
       const stopShellMachine = machine.observe(() => {});
       yield* Effect.addFinalizer(() => Effect.sync(stopShellMachine));

@@ -28,7 +28,10 @@ import {
   documentFreshnessVersion,
 } from "@pe/host-core";
 import { ReadReuse } from "@pe/host-core/reads";
-import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
+import {
+  HOST_RPC_DOCUMENT_FENCE_HEADER,
+  resolveSessionInRoster,
+} from "../src/session-inventory.ts";
 import { DatabaseSync } from "node:sqlite";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Scope, Exit } from "effect";
@@ -423,7 +426,7 @@ async function boot(
     {
       config,
       coreLayer,
-      readRuntime: {},
+      readRuntime: options.readRuntime,
       capabilities: { ...toDesktopCapabilities(config), revit: true },
       lifecycle: { handle },
       webRoot: null,
@@ -540,6 +543,12 @@ async function boot(
     },
     natives,
     openings,
+    closeDocument: async (s: string) => {
+      const old = openings.get(s)!.openId;
+      seq.set(s, seq.get(s)! + 1);
+      streams.get(s)!.write(frame(s, "DocumentClosed", [old], true));
+      await until(async () => !(await roster()).documents.some((d) => d.sessionId === s));
+    },
     dispatched,
     gates,
     afterGates,
@@ -607,6 +616,74 @@ async function boot(
 }
 
 const pinned = { scheduleId: 77, maxRows: 10 };
+test("SCT-48 bridge summary distinguishes discovery, ambiguity and closure and recovers", async () => {
+  const h = await boot(["revit-a", "revit-b"], 1, undefined, false, "revit-b");
+  try {
+    const summary = (session?: string) =>
+      h.post("/call", h.docHeaders(session), { key: "bridge.sessions.summary", request: {} });
+    const refusal = async (code: string) => {
+      const res = await summary();
+      expect.soft(res.status, res.text).toBe(409);
+      const failure = await settle(
+        Effect.flip(resolveSessionInRoster(await h.roster(), { documentKey: DOC })),
+      );
+      expect.soft(failure.problem).toBe(code);
+      expect.soft(JSON.parse(res.text).error.code, res.text).toBe(code);
+    };
+    const recovered = async (session?: string) =>
+      expect(h.json(await summary(session)).activeDocument.key).toBe(DOC);
+    await h.discoverPending();
+    await refusal("document-inventory-incomplete");
+    await recovered("revit-a");
+    h.releaseSnapshot(false);
+    await h.until(
+      async () => (await h.roster()).complete && (await h.roster()).documents.length === 2,
+    );
+    await refusal("target.ambiguous");
+    await h.closeDocument("revit-b");
+    await recovered();
+    await h.closeDocument("revit-a");
+    await refusal("target.closed");
+    await h.reopen({ openId: "reopened" });
+    await recovered();
+  } finally {
+    await h.close();
+  }
+}, 15000);
+
+test("SCT-07 desktop history distinguishes an initial roster from a native opening", async () => {
+  const h = await boot();
+  try {
+    const timeline = async () =>
+      h.json(
+        await h.post("/pe/reads/value", {}, { read: "shell.timeline", args: { document: DOC } }),
+      ).value.events;
+    const db = new DatabaseSync(h.dbPath, { readOnly: true });
+    try {
+      await expect
+        .poll(
+          () =>
+            db
+              .prepare("SELECT count(*) AS n FROM host_fact WHERE kind = 'document-lifecycle'")
+              .get()?.n,
+        )
+        .toBe(1);
+    } finally {
+      db.close();
+    }
+    await expect.poll(timeline).toMatchObject([{ kind: "inventory-arrived" }]);
+    await h.reopen({ openId: "second-opening" });
+    await expect
+      .poll(timeline)
+      .toMatchObject([
+        { kind: "inventory-arrived" },
+        { kind: "inventory-arrived" },
+        { kind: "inventory-departed" },
+      ]);
+  } finally {
+    await h.close();
+  }
+});
 const SWEEP = "revit.detail.space-sweep";
 const STATUS = "revit.detail.space-status";
 const SCHEDULES = "revit.detail.schedules";

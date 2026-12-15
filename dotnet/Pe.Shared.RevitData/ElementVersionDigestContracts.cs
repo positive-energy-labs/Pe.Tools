@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Pe.Shared.RevitData.Serialization;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Pe.Shared.RevitData;
@@ -21,7 +22,8 @@ public sealed record ElementVersionRow(
 );
 
 /// <summary>
-///     Every non-type element of one document at one version. Document identity is the first three fields of
+///     Non-type elements of one document at one version, scoped to modeled instances for sync captures.
+///     Document identity is the first three fields of
 ///     <see cref="RevitDocumentSummary" />. <c>Element.VersionGuid</c> is a valid identity only at a save boundary
 ///     (it does not tick per transaction), so <c>HasUnsavedChanges</c> says when the rows may be older than the model.
 /// </summary>
@@ -34,10 +36,11 @@ public sealed record ElementVersionDigest(
     bool HasUnsavedChanges,
     IReadOnlyList<ElementVersionRow> Rows,
     int SchemaVersion = ElementVersionDigests.SchemaVersion,
-    string? Source = null
+    string? Source = null,
+    bool PhysicalOnly = false
 );
 
-/// <summary>An element present in both digests whose version guid differs.</summary>
+/// <summary>An element present in both digests whose version or observed bounds differ.</summary>
 /// <param name="BoxChanged">A box appeared, vanished, or one coordinate moved more than the tolerance.</param>
 public sealed record ElementVersionChange(ElementVersionRow Before, ElementVersionRow After, bool BoxChanged);
 
@@ -50,19 +53,43 @@ public sealed record ElementVersionDiff(
 );
 
 /// <summary>
-///     When a synchronize writes a digest (kaitpw, 2026-11-27). A sync with no changed element never writes.
-///     Otherwise it writes when the changed elements since the last stored digest reach <c>MinChangedElements</c>, or
-///     when <c>MinInterval</c> has passed since that digest. The defaults write on every sync that changed anything.
+///     The default captures every successful sync. Zero observed local IDs does not exclude remote changes.
+///     A configured threshold and interval can leave an explicit gap between captures.
 /// </summary>
 public sealed record SyncDigestPolicy(int MinChangedElements = 1, TimeSpan MinInterval = default) {
     /// <param name="sinceLast">Time since the last stored digest; null when none is stored, which always writes.</param>
     public bool ShouldWrite(int changedElements, TimeSpan? sinceLast) =>
-        changedElements > 0 && (sinceLast is not { } elapsed || changedElements >= this.MinChangedElements || elapsed >= this.MinInterval);
+        sinceLast is not { } elapsed || changedElements >= this.MinChangedElements || elapsed >= this.MinInterval;
 }
 
 public static class ElementVersionDigests {
     public const int SchemaVersion = 1;
     public const double DefaultBoxToleranceFeet = 0.01;
+
+    /// <summary>Identity of the observed physical rows, independent of local addressing and gzip encoding.
+    /// A version stamp or bounding box is evidence of a difference, never a geometry or ancestry proof.</summary>
+    public static string ContentId(ElementVersionDigest digest) {
+        if (!digest.PhysicalOnly || digest.HasUnsavedChanges)
+            throw new InvalidDataException("Only saved physical digests have a sync content identity.");
+        using var hash = SHA256.Create();
+        using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true)) {
+            writer.Write("physical-v1");
+            string? previous = null;
+            foreach (var row in digest.Rows.OrderBy(r => r.UniqueId, StringComparer.Ordinal)) {
+                if (string.IsNullOrEmpty(row.UniqueId) || row.UniqueId == previous || row.VersionGuid == Guid.Empty)
+                    throw new InvalidDataException("A physical row lacks a unique saved identity.");
+                writer.Write(previous = row.UniqueId);
+                writer.Write(row.VersionGuid.ToByteArray());
+                writer.Write(row.Box is not null);
+                if (row.Box is not { } b) continue;
+                writer.Write(b.MinX); writer.Write(b.MinY); writer.Write(b.MinZ);
+                writer.Write(b.MaxX); writer.Write(b.MaxY); writer.Write(b.MaxZ);
+            }
+        }
+        stream.FlushFinalBlock();
+        return BitConverter.ToString(hash.Hash!).Replace("-", "").ToLowerInvariant();
+    }
 
     /// <summary>
     ///     Joins two digests of the same model. The join key is <c>UniqueId</c>: it is the half of the handle that
@@ -75,6 +102,8 @@ public static class ElementVersionDigests {
         double boxToleranceFeet = DefaultBoxToleranceFeet
     ) {
         if (boxToleranceFeet < 0) throw new ArgumentOutOfRangeException(nameof(boxToleranceFeet));
+        if (before.PhysicalOnly != after.PhysicalOnly)
+            throw new InvalidDataException("Choose two physical sync captures or two all-element diagnostic captures.");
 
         var remaining = before.Rows.ToDictionary(row => row.UniqueId, StringComparer.Ordinal);
         var created = new List<ElementVersionRow>();
@@ -87,8 +116,9 @@ public static class ElementVersionDigests {
             }
 
             _ = remaining.Remove(row.UniqueId);
-            if (old.VersionGuid == row.VersionGuid) unchanged++;
-            else changed.Add(new ElementVersionChange(old, row, BoxChanged(old.Box, row.Box, boxToleranceFeet)));
+            var moved = BoxChanged(old.Box, row.Box, boxToleranceFeet);
+            if (old.VersionGuid == row.VersionGuid && (before.PhysicalOnly ? old.Box == row.Box : !moved)) unchanged++;
+            else changed.Add(new ElementVersionChange(old, row, moved));
         }
 
         return new ElementVersionDiff(created, remaining.Values.ToList(), changed, unchanged, boxToleranceFeet);

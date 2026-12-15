@@ -148,6 +148,15 @@ export function projectShellTimeline(
     });
   }
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
+  // A native step's id is the SDK request id. Receipts can settle after the occurrence.
+  const requests = new Map<string, string>();
+  for (const { event } of entries) {
+    if (event.kind !== "receipt" || event.receipt.body.kind !== "action") continue;
+    const action = event.receipt.body.value;
+    if (!receiptMatchesDocument(action, document, receiptHold(action))) continue;
+    for (const step of action.steps)
+      if (step.kind === "native" && step.transport === "sdk") requests.set(step.id, action.id);
+  }
   for (const entry of entries) {
     const { event } = entry;
     if (event.kind === "receipt" && event.receipt.body.kind === "document-read") {
@@ -192,20 +201,45 @@ export function projectShellTimeline(
         target: { kind: "run", id: action.id },
       });
     } else if (event.kind === "document-lifecycle" && event.document === document) {
+      const native = event.native;
+      const receipts = new Set(
+        [native?.RequestId, ...(native?.RequestIds ?? [])].flatMap((id) =>
+          id && requests.has(id) ? [requests.get(id)!] : [],
+        ),
+      );
       events.push({
         kind: event.action,
         lane: "machine",
         scope,
-        source: { owner: "machine", id: event.lifetime, revision: entry.seq },
-        at: Date.parse(entry.at),
+        source: { owner: "machine", id: native?.Id ?? event.lifetime, revision: entry.seq },
+        at: Date.parse(native?.At ?? entry.at),
         actor: null,
-        detail: null,
-        label:
-          event.action === "document-opened"
-            ? "Document entered inventory"
-            : event.action === "document-closed"
-              ? "Document left inventory"
-              : "Document moved",
+        detail: native?.Outcome
+          ? [
+              native.Synchronizer && `Synchronizer ${native.Synchronizer}`,
+              "Edit authors unknown",
+              native.ContentId ? `Physical digest ${native.ContentId}` : "No digest",
+              native.Gaps?.length || native.ChangedElements === null
+                ? "Incomplete change observation"
+                : null,
+              native.Error,
+              receipts.size && `Witnessed receipts ${[...receipts].join(", ")}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : null,
+        label: {
+          "inventory-arrived": "Document entered inventory",
+          "inventory-departed": "Document left inventory",
+          "inventory-moved": "Document moved in inventory",
+          "document-opened": "Document opened",
+          "document-closed": "Document closed",
+          "document-saved": "Document saved",
+          "document-sync":
+            native?.Status === native?.Outcome
+              ? `Sync ${native?.Status}`
+              : `Sync ${native?.Status} · ${native?.Outcome}`,
+        }[event.action],
         target: event.next ? { kind: "document", document: event.next } : null,
       });
     }

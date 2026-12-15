@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callerRunRefSchema, shellTimelineActorSchema } from "./caller.ts";
 import { documentKeySchema } from "./document-key.ts";
+import { documentActions } from "./feed.ts";
 import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
 
@@ -53,9 +54,7 @@ const shellTimelineEventSchema = z.discriminatedUnion("kind", [
       "run-cancelled",
       "run-unknown",
       "run-incomplete",
-      "document-opened",
-      "document-closed",
-      "document-moved",
+      ...documentActions,
     ]),
     lane: z.enum(["work", "machine"]),
     ...eventFields,

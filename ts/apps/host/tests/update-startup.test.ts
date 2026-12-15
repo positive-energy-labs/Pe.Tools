@@ -15,6 +15,8 @@ import { DesktopHostConfig, type DesktopHostConfigValue } from "../src/desktop-c
 import { makeDesktopBlobStore } from "../src/local/blob-store.ts";
 import { openShellState } from "../src/places.ts";
 import { bindShellInventory } from "../src/session-inventory.ts";
+import { HostFacts } from "../src/host-facts.ts";
+import { openPeDb } from "@pe/host-internal/sqlite";
 import { recordRevitConnection } from "../src/update-startup.ts";
 import { readUpdateTimings, updateDurations } from "../src/update-timings.ts";
 import { settle } from "./effect-test.ts";
@@ -155,10 +157,24 @@ test("installed update timings measure a roster session when its SDK ID arrives"
       );
       yield* Effect.gen(function* () {
         const fleet = yield* RevitFleet;
+        const db = openPeDb(join(rootPath, "pe.db"));
+        const facts = new HostFacts(() => db, Date.now);
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            await facts.close();
+            db.close();
+          }),
+        );
         const inventory: Parameters<typeof bindShellInventory>[2] = {};
-        yield* bindShellInventory(fleet, openShellState(tree), inventory, async (_, commit) => {
-          commit();
-        });
+        yield* bindShellInventory(
+          fleet,
+          openShellState(tree),
+          inventory,
+          async (_, commit) => {
+            commit();
+          },
+          facts,
+        );
         yield* Effect.promise(async () => {
           await expect
             .poll(() => inventory.committed)

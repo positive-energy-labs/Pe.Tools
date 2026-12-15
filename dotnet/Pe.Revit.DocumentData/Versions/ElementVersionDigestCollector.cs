@@ -8,10 +8,14 @@ public static class ElementVersionDigestCollector {
     ///     The guids are a valid identity only at a save boundary, so the digest records whether the document had
     ///     unsaved changes instead of refusing: a detached or just-upgraded copy is modified the moment it opens.
     /// </summary>
-    public static ElementVersionDigest CollectElementVersionDigest(this Document document) {
+    public static ElementVersionDigest CollectElementVersionDigest(this Document document, bool physicalOnly = false) {
         var version = Document.GetDocumentVersion(document);
-        var rows = new FilteredElementCollector(document)
+        using var collector = new FilteredElementCollector(document);
+        var rows = collector
             .WhereElementIsNotElementType()
+            // Sync compares modeled instances. Explicit diagnostic captures still include levels and views.
+            .Where(e => !physicalOnly || (!e.ViewSpecific && e.Category?.CategoryType == CategoryType.Model
+                && e is not (SpatialElement or MEPSystem or Level or View or Grid or CurveElement or ReferencePlane)))
             .Select(element => new ElementVersionRow(
                 element.Id.Value(),
                 element.UniqueId,
@@ -21,7 +25,7 @@ public static class ElementVersionDigestCollector {
                     ? new ElementVersionBox(box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z)
                     : null
             ))
-            .OrderBy(row => row.ElementId) // the order ElementVersionDigests.Apply rebuilds
+            .OrderBy(row => row.ElementId)
             .ToList();
 
         return new ElementVersionDigest(
@@ -32,7 +36,7 @@ public static class ElementVersionDigestCollector {
             version.NumberOfSaves,
             document.IsModified,
             rows,
-            Source: PeDocumentIdentity.SourceOf(document).Value
+            Source: PeDocumentIdentity.SourceOf(document).Value, PhysicalOnly: physicalOnly
         );
     }
 }

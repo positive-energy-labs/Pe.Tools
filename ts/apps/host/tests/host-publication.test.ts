@@ -11,14 +11,73 @@ import {
   type Command,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import {
+  applyEmbeddedMigrations,
+  openSqliteDatabase,
+  PE_DB_MIGRATIONS,
+  openPeDb,
+  peDbSchema,
+} from "@pe/host-internal/sqlite";
 import { Context, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { feedResponse } from "../src/feed.ts";
-import { HostFacts } from "../src/host-facts.ts";
+import { HostFacts, importOccurrences, occurrenceSchema } from "../src/host-facts.ts";
 import { actionDrainer } from "../src/receipt-export.ts";
 import { effectTest } from "./effect-test.ts";
+
+test("sync delivery is atomic, idempotent after feed expiry and independent of content identity", () => {
+  const store = openSqliteDatabase({ path: ":memory:" });
+  try {
+    applyEmbeddedMigrations(store.raw, PE_DB_MIGRATIONS);
+    const first = occurrenceSchema.parse({
+      Id: crypto.randomUUID(),
+      At: new Date().toISOString(),
+      DocumentKey: "local",
+      OpenId: "opening",
+      Fence: null,
+      Action: "document-sync",
+      Status: "succeeded",
+      Outcome: "succeeded",
+      Source: "central",
+      ContentId: "0".repeat(64),
+      Sha256: "a".repeat(64),
+      Bytes: 234,
+      CollectMs: 2,
+      StoreMs: 5,
+      Gaps: [["0", "9223372036854775807"]],
+      ChangedElements: null,
+      IdsSample: ["4"],
+      RequestId: null,
+      RequestIds: [crypto.randomUUID()],
+      Error: null,
+      Synchronizer: "local-user",
+    });
+    const second = { ...first, Id: crypto.randomUUID() };
+    const deliver = (events: (typeof first)[]) =>
+      store.db.transaction((tx) =>
+        importOccurrences(tx, events, [first.Id, second.Id], Date.now()),
+      );
+    const facts = () => store.db.select().from(peDbSchema.hostFact).all();
+    expect(() => deliver([first, { ...second, Outcome: "failed" }])).toThrow();
+    expect(facts()).toHaveLength(0);
+    expect(deliver([first, first, second])).toHaveLength(2);
+    expect(facts()).toHaveLength(2);
+    store.db.delete(peDbSchema.hostFact).run();
+    expect(deliver([second, first])).toHaveLength(0);
+    expect(facts()).toHaveLength(0);
+    store.db.transaction((tx) => importOccurrences(tx, [], [], Date.now()));
+    expect(
+      store.db
+        .select()
+        .from(peDbSchema.kv)
+        .all()
+        .filter((row) => row.ns === "document-occurrence"),
+    ).toHaveLength(0);
+  } finally {
+    store.close();
+  }
+});
 
 test("the tail delivers startup commits in order, protects export, bounds replay and closes streams after final flush", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-facts-"));
