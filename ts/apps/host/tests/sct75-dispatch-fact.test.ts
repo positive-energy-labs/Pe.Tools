@@ -70,16 +70,16 @@ const ref = (t: string, pid: number): RevitSessionRef => ({
   buildStamp: "sct75",
   selector: { lane: "dev", serviceName: `sct75-${t}`, sourceRoot: null, installedRoot: null },
 });
-const snapshot = (t: string) =>
+const snapshot = (t: string, openId = fenceOf(t).openId, seq = 1) =>
   JSON.stringify({
     event: "snapshot",
     incarnationId: fenceOf(t).incarnationId,
-    seq: 1,
+    seq,
     documents: [
       {
-        openId: fenceOf(t).openId,
+        openId,
         key: KEY,
-        fence: fenceOf(t),
+        fence: { ...fenceOf(t), openId },
         title: "Model.rvt",
         path: `C:/models/${t}/Model.rvt`,
         isActive: true,
@@ -92,7 +92,8 @@ const snapshot = (t: string) =>
 
 type Wire = { requestId: string; key: string; target: unknown };
 /** What the peer answers one `POST /op/run`: an HTTP status and a bridge op frame. */
-type Reply = (sent: Wire) => { status: number; frame: object };
+type Answer = { status: number; frame: object };
+type Reply = (sent: Wire) => Answer | Promise<Answer>;
 
 async function boot() {
   const root = mkdtempSync(join(tmpdir(), "pe-sct75-"));
@@ -129,12 +130,12 @@ async function boot() {
       roster: Stream.fromQueue(rosters),
       events: (sessionId) => Stream.fromQueue(feeds.get(sessionId)!),
       exchange: (session, request) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           const { key, requestId, target } = JSON.parse(request.body ?? "{}");
           if (request.method !== "POST" || request.path !== "/op/run")
             return { status: 404, body: encoder.encode("{}") };
           sent.push({ session, key, requestId, target });
-          const { status, frame } = reply({ requestId, key, target });
+          const { status, frame } = await reply({ requestId, key, target });
           return { status, body: encoder.encode(JSON.stringify(frame)) };
         }),
     }),
@@ -227,6 +228,13 @@ async function boot() {
     answer: (next: Reply) => {
       reply = next;
     },
+    /** A's document closes and reopens under a new opening; resolves once the fleet sees it. */
+    reopen: async (openId: string, seq: number) => {
+      await settle(Queue.offer(feeds.get("revit-a")!, snapshot("a", openId, seq)));
+      await expect
+        .poll(async () => (await roster()).documents.find((d) => d.sessionId === "revit-a"))
+        .toMatchObject({ act: { fence: { openId } } });
+    },
     close: async () => {
       retireContext(token);
       server.closeAllConnections();
@@ -307,8 +315,11 @@ async function act(h: H, c: string, select: Selector, key = READ, input: object 
 }
 
 const frame =
-  (verdict: string, extra: object = {}): Reply =>
-  (w) => ({ status: 200, frame: { requestId: w.requestId, key: w.key, verdict, ...extra } });
+  (verdict: string, extra: object = {}) =>
+  (w: Wire): Answer => ({
+    status: 200,
+    frame: { requestId: w.requestId, key: w.key, verdict, ...extra },
+  });
 
 /** Ran in Revit (or may have): never claims it was not sent. Soft, so one run records every case. */
 const attempted = (out: { notDispatched: boolean; dispatched: number }) => {
@@ -799,6 +810,40 @@ test("SCT-75 a refusal that names no dispatch fact claims nothing", async () => 
     });
     expect(closed.dispatched).toBe(0);
     expect(closed.notDispatched, JSON.stringify(closed)).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("SCT-75 a read retried after its own dispatch never claims the retry's refusal", async () => {
+  const h = await boot();
+  try {
+    const at = (openId: string): Selector => ({
+      session: "revit-a",
+      fence: { ...fenceOf("a"), openId },
+    });
+    // The reuse-backed reads: `/call` serves the space sweep, `/pe/do` the schedule grid.
+    const doors = [
+      { door: call, key: "revit.detail.space-sweep", input: {} },
+      { door: act, key: "schedule.grid.snapshot", input: { scheduleName: "Door Schedule" } },
+    ];
+    // First attempt, refused before any send: still claims never-sent on both doors.
+    for (const { door, key, input } of doors)
+      unsent(await door(h, "reuse-first-attempt-stale", at("gone"), key, input), 0);
+    // Revit runs the read, and the document reopens before the answer lands. The reuse loop
+    // retries; the retry's roster refusal is pre-send for itself, but this request already ran.
+    let opening = fenceOf("a").openId;
+    for (const [i, { door, key, input }] of doors.entries()) {
+      const next = `reopened-${i}`;
+      h.answer(async (w) => {
+        await h.reopen(next, i + 2);
+        return frame("ok", { result: { documentTitle: "Model", entries: [] } })(w);
+      });
+      const out = await door(h, "reuse-retry-after-dispatch", at(opening), key, input);
+      expect(out.code).toBe("stale-fence");
+      attempted(out);
+      opening = next;
+    }
   } finally {
     await h.close();
   }

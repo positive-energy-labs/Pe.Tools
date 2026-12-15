@@ -10,7 +10,7 @@ import { PublicationCurrent } from "../cache/heavy-read-cache.ts";
 import { FleetIntake } from "../fleet/revit-fleet.ts";
 import { dispatchRead, ReadTrace, resolveRoster } from "../fleet/revit-read.ts";
 import { type RevitSessionRef } from "../ports.ts";
-import { RevitFleet, Refused } from "../services.ts";
+import { neverSent, RevitFleet, Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { ReadDoorMaxRetries } from "./door.ts";
 
@@ -138,6 +138,12 @@ const makeReuse = Effect.gen(function* () {
       bridgeSessionId: spec.target.session,
     };
     const trace = crypto.randomUUID();
+    let sent = false; // After any dispatch, no later pre-send refusal proves this read never ran.
+    const send = (...args: Parameters<typeof dispatchRead>) =>
+      dispatchRead(...args).pipe(
+        Effect.tap(() => Effect.sync(() => (sent = true))),
+        Effect.tapError((e) => Effect.sync(() => (sent ||= !neverSent(e)))),
+      );
     const report = (outcome: string, reason: string) =>
       Effect.gen(function* () {
         const fields = { trace, key, outcome, reason, entries: answers.size, bytes };
@@ -155,7 +161,7 @@ const makeReuse = Effect.gen(function* () {
       };
       const digest = sha256Hex(canonicalRouteInput([key, target, request]));
       const probe = Effect.gen(function* () {
-        const [duration, result] = yield* dispatchRead(
+        const [duration, result] = yield* send(
           fleet,
           exact,
           "revit.detail.space-status",
@@ -213,7 +219,7 @@ const makeReuse = Effect.gen(function* () {
               // while a proven change across the render itself still rejects that grid.
               if (before && schedule && (yield* probe)?.basis !== before) native = undefined;
               if (!current()) return;
-              const answer = yield* dispatchRead(fleet, exact, key, request, null, { caller });
+              const answer = yield* send(fleet, exact, key, request, null, { caller });
               if (!current()) return;
               value = yield* spec.decode(answer.body, answer.version, target, resolved.session);
               if (native && schedule) {
@@ -267,6 +273,11 @@ const makeReuse = Effect.gen(function* () {
       });
     });
     return yield* evaluate.pipe(
+      Effect.catchIf(
+        (e) => sent && neverSent(e),
+        ({ problem, status, message }) =>
+          Effect.fail(new Refused({ problem, status, message, dispatched: "unknown" })),
+      ),
       Effect.provideService(ReadTrace, trace),
       Effect.tapError((error) => report("refused", error.problem)),
     );
