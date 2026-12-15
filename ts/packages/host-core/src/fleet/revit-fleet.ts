@@ -20,6 +20,7 @@ import {
   Option,
   PubSub,
   Queue,
+  type Semaphore,
   type Scope,
   Stream,
 } from "effect";
@@ -39,6 +40,7 @@ import {
   type FleetEvent,
   type FleetRoster,
 } from "../services.ts";
+import { readTrace } from "./revit-read.ts";
 import {
   acceptsReportedOpening,
   classifyWireReply,
@@ -87,9 +89,10 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
 export class FleetIntake extends Context.Service<
   FleetIntake,
   {
+    readonly complete: boolean;
     readonly observedSince: number;
     readonly changedAt: (key: DocumentKey) => number | null;
-    readonly basis: (doc: FleetDocument) => object | undefined;
+    readonly basis: (doc: FleetDocument) => Semaphore.Semaphore | undefined;
     readonly accept: (
       roster: FleetRoster,
       explicit?: readonly FleetDocument[],
@@ -119,6 +122,9 @@ interface SettledAttempt {
   readonly sessionId: string | null;
   readonly dispatched: Dispatched;
 }
+
+const isPrivateProbe = (attempt: Attempt) =>
+  readTrace in attempt && attempt.key === "revit.detail.space-status";
 
 interface SlotJob {
   readonly attempt: Attempt;
@@ -173,7 +179,7 @@ const unknownDispatched = (dispatched: boolean, message: string): Dispatched => 
  *   while independent Revit sessions run concurrently.
  * - `cancel(requestId)` bypasses the serial queue and immediately sends `POST /op/:id/cancel`
  *   without waiting on `POST /op/run`.
- * - Terminal wire outcomes persist raw wire bytes into `BlobStore` (`durable: true`) before returning.
+ * - All terminal outcomes except private currency probes persist durable raw evidence before returning.
  */
 export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | BlobStore> =
   Layer.effect(
@@ -382,6 +388,19 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           }
 
           const isPost = method === "POST";
+          if (isPost) {
+            const { requestId, intentSha, key, sessionId } = attempt;
+            yield* Effect.logInfo(
+              "fleet.dispatch " +
+                JSON.stringify({
+                  requestId,
+                  intentSha,
+                  key,
+                  sessionId,
+                  trace: readTrace in attempt ? attempt[readTrace] : undefined,
+                }),
+            );
+          }
           const exchangeResult = yield* Effect.result(
             transport.exchange(
               attempt.sessionId,
@@ -482,6 +501,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             continue;
           }
 
+          // Only the private currency check has no receipt consumer. Public status calls,
+          // rendered answers, recovery and all journal attempts still require durable wire evidence.
+          if (isPrivateProbe(attempt)) return { ...classified, evidence: null };
           return yield* persistClassifiedWire(body, classified);
         }
       }, Effect.scoped);
@@ -531,12 +553,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   );
               job.active.state = "settled";
               activeAttempts.delete(job.active.requestId);
-              rememberSettled(
-                job.attempt.requestId,
-                job.attempt.intentSha,
-                job.attempt.sessionId,
-                settled,
-              );
+              if (!isPrivateProbe(job.attempt))
+                rememberSettled(
+                  job.attempt.requestId,
+                  job.attempt.intentSha,
+                  job.attempt.sessionId,
+                  settled,
+                );
               if (
                 settled.outcome.kind === "succeeded" &&
                 (job.attempt.key === "project.home.get" || job.attempt.key === "project.home.set")
@@ -669,10 +692,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
 
                   const gap =
-                    entry.cursor &&
-                    (entry.cursor.incarnationId !== frame.incarnationId ||
-                      frame.seq < entry.cursor.seq ||
-                      frame.seq > entry.cursor.seq + 1);
+                    entry.streamLost ||
+                    (frame.event === "DocumentChanged" && !changedDocs.length) ||
+                    (entry.cursor &&
+                      (entry.cursor.incarnationId !== frame.incarnationId ||
+                        frame.seq < entry.cursor.seq ||
+                        frame.seq > entry.cursor.seq + 1));
                   entry.cursor = { incarnationId: frame.incarnationId, seq: frame.seq };
                   entry.streamLost = false;
 
@@ -684,7 +709,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                         JSON.stringify({
                           sessionId,
                           appliedAtMs,
-                          event: frame.event,
+                          event: frame.event ?? "message",
                           seq: frame.seq,
                           incarnationId: frame.incarnationId,
                           documents: (gap ? [...entry.documents.values()] : changedDocs).map(
@@ -747,11 +772,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
-        if (transportComplete && !next.complete) {
-          transportComplete = false;
+        if (transportComplete !== next.complete) {
+          transportComplete = next.complete;
           yield* publishRoster(undefined, true);
         }
-        transportComplete = next.complete;
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
 
         for (const [sessionId, entry] of [...sessions.entries()]) {

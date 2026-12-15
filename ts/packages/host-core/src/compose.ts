@@ -15,10 +15,10 @@ import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
-import { Clock, Context, Effect, Layer, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Stream, Semaphore } from "effect";
 import { heavyReadCacheLayer } from "./cache/index.ts";
+import { ReadReuse, readReuseLayer } from "./reads/reuse.ts";
 import { FleetIntake } from "./fleet/revit-fleet.ts";
-export { FleetIntake };
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
   checkpointHistoryLayer,
@@ -69,6 +69,7 @@ import {
   type WorkWrite,
 } from "./services.ts";
 
+export { FleetIntake };
 export { resolveRoster, dispatchRead } from "./fleet/revit-read.ts";
 
 /** Every bottom port a shell (desktop, Cloudflare Worker/DO, or Gate 3 in-memory test) provides. */
@@ -87,6 +88,7 @@ export class HostFactStart extends Context.Service<HostFactStart, number>()("pe/
 
 /** Every core domain service composed by `hostCoreLayer`. */
 export type CoreServices =
+  | ReadReuse
   | FleetIntake
   | HostFactStart
   | RevitFleet
@@ -141,7 +143,7 @@ const factFeedLayer = Layer.effect(
     };
 
     // Tokens survive metadata-only updates and nothing else. Object identity cannot cross boots.
-    const tokens = new WeakMap<FleetDocument, object>();
+    const tokens = new WeakMap<FleetDocument, Semaphore.Semaphore>();
     const marks = new Map<DocumentKey, number>();
     let observedSince = time.currentTimeMillisUnsafe();
     let opens = new Map<string, FleetDocument>();
@@ -176,7 +178,7 @@ const factFeedLayer = Layer.effect(
         ) {
           if (before) moved.add(before.act.key);
           moved.add(now.act.key);
-          tokens.set(now, {});
+          tokens.set(now, Semaphore.makeUnsafe(1));
         } else {
           tokens.set(now, tokens.get(before)!);
           if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
@@ -210,11 +212,17 @@ const factFeedLayer = Layer.effect(
       { startImmediately: true },
     );
     return FleetIntake.of({
+      get complete() {
+        return lastComplete === true;
+      },
       get observedSince() {
         return observedSince;
       },
       changedAt: (key) => marks.get(key) ?? null,
-      basis: (doc) => tokens.get(doc),
+      basis: (doc) => {
+        const current = opens.get(slot(doc));
+        return current && tokens.get(current) === tokens.get(doc) ? tokens.get(doc) : undefined;
+      },
       accept,
     });
   }),
@@ -252,8 +260,11 @@ export function hostCoreLayer(
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
   ).pipe(Layer.provideMerge(workRoutesLayer));
   const intake = factFeedLayer.pipe(Layer.provideMerge(clock));
+  const observedFleet = fleet.pipe(Layer.provideMerge(intake));
   const journal = journalLayer().pipe(
-    Layer.provideMerge(Layer.mergeAll(fleet.pipe(Layer.provideMerge(intake)), cacheAndHistory)),
+    Layer.provideMerge(
+      Layer.mergeAll(readReuseLayer.pipe(Layer.provideMerge(observedFleet)), cacheAndHistory),
+    ),
   );
   const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
     Layer.provideMerge(journal),

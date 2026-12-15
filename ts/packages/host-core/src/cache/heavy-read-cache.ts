@@ -1,5 +1,5 @@
 import { and, desc, eq, like, sql, isNotNull, type SQL } from "drizzle-orm";
-import { Clock, Effect, Layer, Option } from "effect";
+import { Clock, Context, Effect, Layer, Option } from "effect";
 import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
@@ -11,6 +11,11 @@ import {
   type Observation,
 } from "../services.ts";
 import { cacheBlob, cacheReading } from "./schema.ts";
+
+/** The publisher rechecks the admitted opening inside the SQLite transaction, after async blob I/O. */
+export const PublicationCurrent = Context.Reference<() => boolean>("pe/PublicationCurrent", {
+  defaultValue: () => () => true,
+});
 
 /** Canonical heavy-read cache kinds unified onto `HeavyReadCache`. */
 export const HEAVY_READ_KINDS = {
@@ -196,8 +201,10 @@ export const makeHeavyReadCache: Effect.Effect<
       sizeBytes: blob.sizeBytes,
       storedMs: nowMs,
     });
-    yield* cacheDb
+    const current = yield* PublicationCurrent;
+    const saved = yield* cacheDb
       .tx("heavy-cache.put", (tx) => {
+        if (!current()) return false;
         tx.insert(cacheBlob)
           .values({
             sha256: blob.sha256,
@@ -229,6 +236,7 @@ export const makeHeavyReadCache: Effect.Effect<
           .onConflictDoUpdate({ target: cacheReading.id, set: { ...row, seq: sql`excluded.seq` } })
           .returning({ id: cacheReading.id })
           .all();
+        return true;
       })
       .pipe(
         Effect.mapError(
@@ -240,6 +248,12 @@ export const makeHeavyReadCache: Effect.Effect<
             }),
         ),
       );
+    if (!saved)
+      return yield* new Refused({
+        problem: "read.refresh-needed",
+        message: "Revit changed before publication.",
+        status: 409,
+      });
     return { value, blob, reused: false };
   });
 

@@ -1,3 +1,4 @@
+export { ReadReuse } from "./reuse.ts";
 export { FactClock, makeFactClock, type FactClockService } from "./fact-clock.ts";
 export {
   collectFeedDeps,

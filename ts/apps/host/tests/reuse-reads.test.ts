@@ -18,7 +18,16 @@ import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-import { FactClock, RevitFleet, documentFreshnessVersion } from "@pe/host-core";
+import {
+  BlobStore,
+  sha256Hex,
+  FactClock,
+  RevitFleet,
+  documentFreshnessVersion,
+} from "@pe/host-core";
+import { ReadReuse } from "@pe/host-core/reads";
+import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
+import { DatabaseSync } from "node:sqlite";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Scope, Exit } from "effect";
 import { HttpRouter } from "effect/http";
@@ -52,6 +61,11 @@ interface Link {
 /** What Revit holds for one opening: its edit order, link placements, swept members, schedule rows. */
 interface Native {
   revision: number;
+  oneShot?: boolean;
+  unwired?: boolean;
+  padding?: number;
+  unknownSources?: boolean;
+  partial?: boolean;
   links: Link[];
   members: number;
   rows: string[];
@@ -78,20 +92,27 @@ const evidence = (key: DocumentKey, n: Native) => {
   }));
   return {
     documentKey: key,
-    revision: n.revision,
+    revision: n.unwired || n.oneShot ? ++n.revision : n.revision,
     observedAt: "2026-12-15T00:00:00Z",
     frame: "host-internal-ft",
     resolved: { acquisitionRequested: true, representation: "native-mesh" },
-    sources: [
-      {
-        placement: host,
-        documentKey: key,
-        revision: { kind: "observed", epoch: n.revision, version: null, reason: null },
-        toHost: IDENTITY,
-        availability: "loaded",
-      },
-      ...links,
-    ],
+    sources: n.unknownSources
+      ? []
+      : [
+          {
+            placement: host,
+            documentKey: key,
+            revision: {
+              kind: "observed",
+              epoch: n.unwired ? ++n.revision : n.revision,
+              version: null,
+              reason: null,
+            },
+            toHost: IDENTITY,
+            availability: "loaded",
+          },
+          ...links,
+        ],
     acquisition: [],
     coverage: links
       .filter((link) => link.availability === "unloaded")
@@ -106,7 +127,11 @@ const evidence = (key: DocumentKey, n: Native) => {
 
 /** One deterministic answer per native state: a forced fresh read of an unchanged model equals it. */
 const sweepAnswer = (key: DocumentKey, n: Native) => ({
-  evidence: evidence(key, n),
+  evidence: {
+    ...evidence(key, n),
+    ...(n.partial ? { coverage: [{ reason: "partial-geometry" }] } : {}),
+  },
+  ...(n.padding ? { detail: "x".repeat(n.padding) } : {}),
   searched: { elements: n.members + n.links.filter((l) => l.loaded).length },
   segments: [
     {
@@ -247,6 +272,8 @@ async function boot(
   };
   const dispatched: string[] = [];
   const failing = new Set<string>();
+  const cancelled = new Set<string>();
+  const wires: Array<{ key: string; body: string }> = [];
   const gates = new Map<string, Deferred.Deferred<void>>();
   /** Held after Revit computed its answer: the model may change before the host receives it. */
   const afterGates = new Map<string, Deferred.Deferred<void>>();
@@ -292,15 +319,17 @@ async function boot(
           afterGates.delete(key);
           await settle(Deferred.await(after));
         }
-        res.end(
-          JSON.stringify({
-            requestId: body.requestId,
-            key,
-            ...(failing.has(key)
+        const wire = JSON.stringify({
+          requestId: body.requestId,
+          key,
+          ...(cancelled.has(key)
+            ? { verdict: "cancelled" }
+            : failing.has(key)
               ? { verdict: "failed", code: "probe", detail: "probe failure" }
               : { verdict: "ok", result, ranOn: body.target }),
-          }),
-        );
+        });
+        wires.push({ key, body: wire });
+        res.end(wire);
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
@@ -418,6 +447,25 @@ async function boot(
 
   return {
     failing,
+    cancelled,
+    wires,
+    usage: Context.get(context, ReadReuse).usage,
+    reopen: async (change: Partial<Opening>) => {
+      const row = openings.get(s0)!;
+      const old = row.openId;
+      Object.assign(row, change);
+      seq.set(s0, seq.get(s0)! + 1);
+      streams.get(s0)!.write(frame(s0, "DocumentOpened", old !== row.openId ? [old] : undefined));
+      await until(async () =>
+        (await roster()).documents.some(
+          (d) =>
+            d.sessionId === s0 &&
+            d.act.key === row.key &&
+            d.act.fence.openId === row.openId &&
+            d.act.fence.keyEpoch === row.keyEpoch,
+        ),
+      );
+    },
     stateDir,
     root,
     emit: (event: string, advance = 1, s = s0, removed?: string[]) => {
@@ -430,6 +478,8 @@ async function boot(
     dispatched,
     gates,
     afterGates,
+    dbPath,
+    docHeaders,
     post: (path: string, headers: Record<string, string>, body: unknown) =>
       http(`http://127.0.0.1:${port}${path}`, { ...humanHeaders, ...headers }, body),
     count: (key: string) => dispatched.filter((k) => k === key).length,
@@ -492,7 +542,23 @@ async function boot(
 }
 
 const pinned = { scheduleId: 77, maxRows: 10 };
+const SWEEP = "revit.detail.space-sweep";
+const STATUS = "revit.detail.space-status";
 const SCHEDULES = "revit.detail.schedules";
+const link = () => ({ uid: "link-1", x: 0, epoch: 500, version: "v1", loaded: true });
+type Harness = Awaited<ReturnType<typeof boot>>;
+const viaDo = (h: Harness, res: Http) => {
+  const receipt = h.json(res);
+  expect(receipt.kind, res.text).toBe("executed");
+  return receipt.result.data;
+};
+async function change(h: Harness) {
+  const row = h.openings.get("revit-a")!;
+  row.changeRevision++;
+  h.emit("DocumentChanged");
+  await h.until(async () => (await h.roster()).documents[0]?.changeRevision === row.changeRevision);
+}
+
 describe("Desktop Revit change intake over HTTP", () => {
   test("P1 same-revision DocumentChanged moves read and apply marks even under overflow", async () => {
     const h = await boot();
@@ -502,6 +568,21 @@ describe("Desktop Revit change intake over HTTP", () => {
       const first = h.json(await h.schedule(pinned));
       expect(first.snapshot.rows).toHaveLength(3);
       const since = await settle(clock.last);
+      const countFacts = () => {
+        const db = new DatabaseSync(h.dbPath, { readOnly: true });
+        try {
+          return Number(
+            db
+              .prepare(
+                "select count(*) as n from host_fact where kind='reading' and json_extract(payload_json,'$.dep')=?",
+              )
+              .get(feedDep.document(DOC))?.n,
+          );
+        } finally {
+          db.close();
+        }
+      };
+      const before = countFacts();
       h.natives.get("revit-a")!.rows = ["D1"];
       for (let i = 0; i < 10; i++) h.emit("DocumentChanged");
       h.openings.get("revit-a")!.title = "drained";
@@ -511,6 +592,7 @@ describe("Desktop Revit change intake over HTTP", () => {
       expect(second.snapshot.rows).toHaveLength(1);
       expect(h.count(SCHEDULES)).toBe(2);
       expect.soft(await settle(clock.moved(since, [feedDep.document(DOC)]))).toBe(true);
+      expect(countFacts() - before).toBe(10);
       expect(() => assertFresh(marks, DOC, first.capturedAt)).toThrow(/no longer verified/);
     } finally {
       await h.close();
@@ -578,6 +660,393 @@ describe("Desktop Revit change intake over HTTP", () => {
       expect(next.count(SCHEDULES)).toBe(1);
     } finally {
       await next.close();
+    }
+  });
+});
+describe("SCT-04 exact target and history isolation on direct readings", () => {
+  test("a key two sessions hold refuses without a session, and reads the named one with it", async () => {
+    const h = await boot(["revit-a", "revit-b"]);
+    try {
+      h.natives.get("revit-b")!.rows = ["B1"];
+      const ambiguous = await h.schedule({ scheduleId: 77, maxRows: 10 });
+      expect(ambiguous.status, ambiguous.text).toBe(409);
+      expect(ambiguous.text).toContain("ambiguous");
+      expect((await h.sweep()).status).toBe(409);
+      const b = h.json(await h.schedule({ scheduleId: 77, maxRows: 10 }, "revit-b"));
+      expect(b.target.session).toBe("revit-b");
+      expect(b.snapshot.rows.map((r: { values: string[] }) => r.values[0])).toEqual(["B1"]);
+      // Same key and question on the other session is its own basis, never the cached one.
+      const a = h.json(await h.schedule({ scheduleId: 77, maxRows: 10 }, "revit-a"));
+      expect(a.snapshot.rows).toHaveLength(3);
+      expect(h.count(SCHEDULES)).toBe(2);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a fence names one opening: an old one refuses, and a fence alone never picks between sessions", async () => {
+    const h = await boot(["revit-a", "revit-b"]);
+    try {
+      const old = (await h.roster()).documents.find((d) => d.sessionId === "revit-a")!.act.fence;
+      await h.reopen({ openId: "open-revit-a-2" });
+      const fenced = { [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(old)) };
+      const stale = await h.schedule({ scheduleId: 77, maxRows: 10 }, "revit-a", fenced);
+      expect(stale.status, stale.text).toBe(409);
+      expect(stale.text).toContain("stale-fence");
+      const b = (await h.roster()).documents.find((d) => d.sessionId === "revit-b")!.act;
+      const fenceOnly = await h.post(
+        "/pe/do",
+        {},
+        {
+          key: "op:schedule.grid.snapshot",
+          target: { kind: "document", key: DOC, fence: b.fence },
+          input: { scheduleId: 77, maxRows: 10 },
+        },
+      );
+      expect(fenceOnly.text).toContain("ambiguous");
+      expect(h.count(SCHEDULES)).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a saved reading still answers at a history point after the document was saved as another", async () => {
+    const h = await boot();
+    try {
+      const saved = h.json(await h.schedule({ scheduleId: 77, maxRows: 10 }));
+      await h.reopen({ key: documentKeySchema.parse("doc-sct-reuse-saved-as"), keyEpoch: 2 });
+      const atPoint = { "x-pe-history-point": "point-1" };
+      const byId = h.json(
+        await h.schedule({ id: saved.id }, undefined, atPoint, "schedule.grid.saved"),
+      );
+      expect(byId).toEqual(saved);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a history point keeps direct schedule and family readings read-only, saved readings still answer", async () => {
+    const h = await boot();
+    try {
+      const saved = h.json(await h.schedule({ scheduleId: 77, maxRows: 10 }));
+      const atPoint = { "x-pe-history-point": "point-1" };
+      const live = await h.schedule({ scheduleId: 77, maxRows: 10 }, undefined, atPoint);
+      expect(live.status, live.text).toBe(409);
+      expect(live.text).toContain("history.read-only");
+      const family = await h.family({ evaluate: false }, atPoint);
+      expect(family.status, family.text).toBe(409);
+      expect(family.text).toContain("history.read-only");
+      const byId = h.json(
+        await h.schedule({ id: saved.id }, undefined, atPoint, "schedule.grid.saved"),
+      );
+      expect(byId.id).toBe(saved.id);
+      expect(h.count(SCHEDULES)).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("SCT-05 row truncation apart from page truncation", () => {
+  test("at the row limit nothing is truncated; above it rows are, and the page never is", async () => {
+    const h = await boot();
+    try {
+      const at = h.json(await h.schedule({ scheduleId: 77, maxRows: 3 }));
+      expect(at.snapshot.rows).toHaveLength(3);
+      expect(at.snapshot.truncated).toBe(false);
+      expect(at.snapshot.pageTruncated).toBe(false);
+      const above = h.json(await h.schedule({ scheduleId: 77, maxRows: 2 }));
+      expect(above.snapshot.rows).toHaveLength(2);
+      expect(above.snapshot.truncated).toBe(true);
+      expect(above.snapshot.pageTruncated).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("Shared native currency check", () => {
+  test("SCT-37 both doors hit only after live validation, and see a native edit before any notification", async () => {
+    const h = await boot();
+    try {
+      const n = h.natives.get("revit-a")!;
+      const grid = h.json(await h.schedule(pinned));
+      const sweep = h.json(await h.sweep());
+      expect(grid.target).toMatchObject({
+        session: "revit-a",
+        key: DOC,
+        fence: { openId: "open-revit-a-1" },
+      });
+      expect(grid.version).toBe("doc:inc-revit-a:open-revit-a-1:1:1");
+      expect(viaDo(h, await h.scheduleDo(pinned))).toEqual(grid);
+      expect(viaDo(h, await h.sweepDo())).toEqual(sweep);
+      expect(h.count(SCHEDULES)).toBe(1);
+      expect(h.count(SWEEP)).toBe(1);
+      expect(h.count(STATUS)).toBe(6);
+      const before = await h.roster();
+      n.rows = ["changed"];
+      n.members = 5;
+      n.revision++;
+      const updated = h.json(await h.schedule(pinned));
+      const changed = h.json(await h.sweep());
+      expect(updated.snapshot.rows[0].values).toEqual(["changed"]);
+      expect(changed.segments[0].witnesses).toBe(5);
+      expect(await h.roster()).toEqual(before);
+      expect(h.count(SCHEDULES)).toBe(2);
+      expect(h.count(SWEEP)).toBe(2);
+      await change(h);
+      const forced = h.json(await h.schedule(pinned));
+      expect({ ...forced.snapshot, takenAt: null }).toEqual({ ...updated.snapshot, takenAt: null });
+      expect(h.json(await h.sweep())).toEqual(changed);
+      expect(h.count(SCHEDULES)).toBe(3);
+      expect(h.count(SWEEP)).toBe(3);
+      for (const wire of h.wires) {
+        const persisted = await settle(Context.get(h.context, BlobStore).get(sha256Hex(wire.body)));
+        expect(persisted._tag, wire.key).toBe(wire.key === STATUS ? "None" : "Some");
+      }
+    } finally {
+      await h.close();
+    }
+  });
+  test("P2 missing status, one-shot native samples, and incomplete coverage never retry the fresh answer", async () => {
+    const h = await boot();
+    try {
+      const n = h.natives.get("revit-a")!;
+      h.failing.add(STATUS);
+      for (const mode of ["failed", "unwired", "one-shot", "unknown"]) {
+        n.oneShot = mode === "one-shot";
+        n.unwired = mode === "unwired";
+        n.unknownSources = mode === "unknown";
+        if (mode !== "failed") h.failing.clear();
+        for (let i = 0; i < 2; i++) {
+          const before = h.count(SWEEP);
+          h.json(await h.sweep());
+          h.json(await h.schedule(pinned));
+          expect(h.count(SWEEP)).toBe(before + 1);
+          expect(h.count(SCHEDULES)).toBe(before + 1);
+          expect(h.usage().entries).toBe(0);
+        }
+      }
+      n.unknownSources = false;
+      n.partial = true;
+      h.json(await h.sweep());
+      expect(h.usage().entries).toBe(0);
+      h.cancelled.add(STATUS);
+      expect((await h.sweep()).status).toBe(499);
+      h.cancelled.clear();
+      h.cancelled.add(SCHEDULES);
+      expect((await h.schedule(pinned)).status).toBe(499);
+    } finally {
+      await h.close();
+    }
+  });
+  test("P4 full, capped, full hit restores latest with no duplicate history ID", async () => {
+    const h = await boot();
+    try {
+      const full = h.json(await h.schedule(pinned));
+      const capped = h.json(await h.schedule({ ...pinned, maxRows: 2 }));
+      expect(h.json(await h.schedule(pinned))).toEqual(full);
+      const work = { workspaceId: full.workspaceId };
+      expect(h.json(await h.schedule(work, undefined, {}, "schedule.grid.work"))).toEqual(full);
+      const history = h.json(await h.schedule(work, undefined, {}, "schedule.grid.history"));
+      expect(history.map((r: { id: string }) => r.id)).toEqual([full.id, capped.id]);
+      expect(h.count(SCHEDULES)).toBe(2);
+    } finally {
+      await h.close();
+    }
+  });
+  test("P5 session B disconnect cannot evict session A at the same document key", async () => {
+    const h = await boot(["revit-a", "revit-b"]);
+    try {
+      const read = () => h.schedule(pinned, "revit-a");
+      const first = h.json(await read());
+      h.drop("revit-b");
+      await h.until(async () => !(await h.roster()).complete);
+      await h.until(async () => (await h.roster()).complete);
+      expect(h.json(await read())).toEqual(first);
+      expect(h.count(SCHEDULES)).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("Disposable pressure, retained evidence and in-flight changes", () => {
+  test("P3 repeated edits and question pressure bound keys and payloads without touching saved readings or probe blobs", async () => {
+    const h = await boot();
+    try {
+      const n = h.natives.get("revit-a")!;
+      const ids: string[] = [];
+      let workspaceId = "";
+      for (let i = 0; i < 5; i++) {
+        n.members++;
+        n.revision++;
+        const saved = h.json(await h.schedule(pinned));
+        ids.push(saved.id);
+        workspaceId = saved.workspaceId;
+        h.json(await h.sweep());
+        expect(h.usage().entries).toBe(2);
+        await change(h);
+      }
+      for (let i = 0; i < 40; i++) {
+        h.sweepRequest.widthFt = i + 1;
+        h.json(await h.sweep());
+        expect(h.usage().entries).toBeLessThanOrEqual(32);
+        expect(h.usage().bytes).toBeLessThanOrEqual(4 * 1024 * 1024);
+      }
+      expect(h.usage().entries).toBe(32);
+      const count = h.count(SWEEP);
+      h.sweepRequest.widthFt = 1;
+      h.json(await h.sweep());
+      expect(h.count(SWEEP)).toBe(count + 1);
+      n.padding = 2200000;
+      for (const width of [105, 106]) {
+        h.sweepRequest.widthFt = width;
+        h.json(await h.sweep());
+      }
+      expect(h.usage().entries).toBe(1);
+      expect(h.usage().bytes).toBe(128 + Buffer.byteLength(JSON.stringify(sweepAnswer(DOC, n))));
+      n.padding = 4200000;
+      h.sweepRequest.widthFt = 107;
+      const before = h.count(SWEEP);
+      for (let i = 0; i < 2; i++) expect(h.json(await h.sweep()).detail).toHaveLength(n.padding);
+      expect(h.count(SWEEP)).toBe(before + 2);
+      expect(h.usage().entries).toBe(1);
+      const history = h.json(
+        await h.schedule({ workspaceId }, undefined, {}, "schedule.grid.history"),
+      );
+      expect(history.map((row: { id: string }) => row.id)).toEqual(ids.reverse());
+      for (const id of ids)
+        expect(h.json(await h.schedule({ id }, undefined, {}, "schedule.grid.saved")).id).toBe(id);
+      const db = new DatabaseSync(join(h.stateDir, "cache.db"), { readOnly: true });
+      try {
+        expect(db.prepare("select kind,count(*) as n from reading group by kind").all()).toEqual([
+          { kind: "hrc:schedule", n: 5 },
+        ]);
+        expect(db.prepare("select kind,count(*) as n from blob group by kind").all()).toEqual([
+          { kind: "hrc:schedule", n: 5 },
+        ]);
+      } finally {
+        db.close();
+      }
+      // Explicit public status remains an ordinary, evidenced native read.
+      h.json(await h.post("/call", h.docHeaders(), { key: STATUS, request: {} }));
+      const last = h.wires.at(-1)!;
+      expect(last.key).toBe(STATUS);
+      expect((await settle(Context.get(h.context, BlobStore).get(sha256Hex(last.body))))._tag).toBe(
+        "Some",
+      );
+    } finally {
+      await h.close();
+    }
+  }, 60000);
+  test("a new placement, a still-loaded edit, movement and reload invalidate Sweep while all linked grids and active views stay fresh", async () => {
+    const h = await boot();
+    try {
+      const n = h.natives.get("revit-a")!;
+      n.members = 0;
+      expect(h.json(await h.sweep()).segments[0].verdict).toBe("UNKNOWN");
+      n.links.push(link());
+      for (const move of [{}, { epoch: 501 }, { x: 4 }, { version: "v2" }, { uid: "other" }]) {
+        Object.assign(n.links[0]!, move);
+        const before = h.count(SWEEP);
+        const changed = h.json(await h.sweep());
+        expect(changed.segments[0].verdict).toBe("HIT");
+        expect(h.json(await h.sweep())).toEqual(changed);
+        expect(h.count(SWEEP)).toBe(before + 1);
+        h.json(await h.schedule(pinned));
+        h.json(await h.schedule(pinned));
+      }
+      n.links[0]!.loaded = false;
+      h.json(await h.schedule(pinned));
+      h.json(await h.schedule(pinned));
+      n.links = [];
+      h.json(await h.schedule({}));
+      h.json(await h.schedule({}));
+      expect(h.count(SCHEDULES)).toBe(14);
+      const named = { scheduleName: "Doors", maxRows: 10 };
+      expect(h.json(await h.schedule(named))).toEqual(h.json(await h.schedule(named)));
+      expect(h.count(SCHEDULES)).toBe(15);
+    } finally {
+      await h.close();
+    }
+  });
+  test("host changes during a hit and fresh Sweep, and native changes during grid rendering, cannot publish the prior answer", async () => {
+    const h = await boot();
+    try {
+      const n = h.natives.get("revit-a")!;
+      const first = h.json(await h.schedule(pinned));
+      const hold = async (key: string, start: () => Promise<Http>, edit: () => Promise<void>) => {
+        const gate = Deferred.makeUnsafe<void>();
+        h.afterGates.set(key, gate);
+        const pending = start();
+        try {
+          await h.until(async () => !h.afterGates.has(key));
+          await edit();
+        } finally {
+          await settle(Deferred.succeed(gate, undefined));
+        }
+        return h.json(await pending);
+      };
+      const fromHit = await hold(
+        STATUS,
+        () => h.schedule(pinned),
+        async () => {
+          n.rows = ["edited"];
+          await change(h);
+        },
+      );
+      expect(fromHit.snapshot.rows[0].values).toEqual(["edited"]);
+      const swept = await hold(
+        SWEEP,
+        () => h.sweep(),
+        async () => {
+          n.members = 7;
+          await change(h);
+        },
+      );
+      expect(swept.segments[0].witnesses).toBe(7);
+      expect(h.count(SWEEP)).toBe(2);
+      const fresh = await hold(
+        SCHEDULES,
+        () => h.schedule(pinned),
+        async () => {
+          n.rows = ["after"];
+          n.revision++;
+        },
+      );
+      expect(fresh.snapshot.rows[0].values).toEqual(["after"]);
+      const work = { workspaceId: first.workspaceId };
+      expect(h.json(await h.schedule(work, undefined, {}, "schedule.grid.work"))).toEqual(fresh);
+      const history = h.json(await h.schedule(work, undefined, {}, "schedule.grid.history"));
+      expect(history.map((r: { id: string }) => r.id)).toEqual([fresh.id, fromHit.id, first.id]);
+      expect(h.count(SCHEDULES)).toBe(4);
+    } finally {
+      await h.close();
+    }
+  });
+  test("rekey, reopen and a target lost in flight never reuse or redirect the old question", async () => {
+    const h = await boot();
+    try {
+      h.json(await h.sweep());
+      await h.reopen({ keyEpoch: 2 });
+      h.json(await h.sweep());
+      await h.reopen({ openId: "new-open" });
+      h.json(await h.sweep());
+      expect(h.count(SWEEP)).toBe(3);
+      const gate = Deferred.makeUnsafe<void>();
+      h.afterGates.set(STATUS, gate);
+      const pending = h.sweep();
+      try {
+        await h.until(async () => !h.afterGates.has(STATUS));
+        await h.reopen({ key: documentKeySchema.parse("other-doc"), keyEpoch: 3 });
+      } finally {
+        await settle(Deferred.succeed(gate, undefined));
+      }
+      expect((await pending).status).toBe(409);
+      expect(h.count(SWEEP)).toBe(3);
+    } finally {
+      await h.close();
     }
   });
 });

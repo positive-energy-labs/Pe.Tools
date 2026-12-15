@@ -9,7 +9,7 @@ import {
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { RequestIdentity, type RevitSessionRef } from "../ports.ts";
 import {
   FeedDeps,
@@ -110,6 +110,12 @@ function scopeOf(target: ExecutionTarget): HostSessionScope {
   }
 }
 
+// This symbol is private to the core. A JSON request cannot select transient evidence.
+export const readTrace = Symbol("disposable read");
+export const ReadTrace = Context.Reference<string | undefined>("pe/ReadTrace", {
+  defaultValue: () => undefined,
+});
+
 /** Command leaves supply their own cancellation id. Public reads carry the caller into the intent. */
 export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   fleet: RevitFleet["Service"],
@@ -137,8 +143,12 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
       ...(via !== null && { via }),
     }),
   );
+  const requestId = (!native ? origin.requestId : undefined) ?? crypto.randomUUID();
+  const trace = yield* ReadTrace;
+  yield* Effect.annotateCurrentSpan({ requestId, intentSha, key, sessionId, trace });
   const dispatched = yield* fleet.dispatch({
-    requestId: (!native ? origin.requestId : undefined) ?? crypto.randomUUID(),
+    ...(trace && { [readTrace]: trace }),
+    requestId,
     intentSha,
     sessionId,
     key,

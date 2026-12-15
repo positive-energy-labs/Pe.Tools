@@ -7,6 +7,7 @@ import {
   blobUploadSchema,
   documentKeySchema,
   nativePrincipals,
+  callPolicies,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -48,11 +49,12 @@ import {
   defineCommand,
   documentFreshnessVersion,
   resolveOpenDocument,
+  resolveRoster,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
-import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { ReadReuse, FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -382,6 +384,19 @@ const nativeRead = (
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
     const target = nativeTarget(needs, named, roster);
+    if (callPolicies[key]?.reuse === "spatial" && target.kind === "document") {
+      const reuse = yield* ReadReuse;
+      const { caller } = yield* RequestIdentity;
+      const result = yield* reuse.read({
+        key: "revit.detail.space-sweep",
+        caller: caller.kind,
+        target,
+        request: request ?? {},
+        pinned: true,
+        decode: (body) => Effect.succeed(body),
+      });
+      return { value: result.value, target: { kind: "document" as const, ...result.target } };
+    }
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
@@ -921,22 +936,38 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         error instanceof Refused ? error : refuse("family.read", 409, said(error)),
       ),
     );
+  const reuse = yield* ReadReuse;
   const readScheduleDirect = (
     key: string,
     input: unknown,
     target?: DocumentActTarget & { readonly session?: string },
   ) =>
-    readSchedule({ key, input, target }, cache, fleet).pipe(
+    readSchedule({ key, input, target }, cache, fleet, reuse).pipe(
       Effect.mapError((e) => (e instanceof Refused ? e : refuse("schedule.read", 409, said(e)))),
     );
-  const docTargetFromHeaders = (headers: HttpServerRequest.HttpServerRequest["headers"]) =>
-    Effect.map(fleet.roster, (roster) => {
-      const named = readExecutionTarget(headers, "native-key");
-      const doc =
-        named?.kind === "document"
-          ? roster.documents.find((d) => d.act.key === named.key)
-          : undefined;
-      return doc ? { ...doc.act, session: doc.sessionId } : undefined;
+  // ID-addressed inspection survives close and Save As. Only live reads resolve an opening.
+  const savedReads = new Set([
+    "schedule.grid.saved",
+    "schedule.grid.history",
+    "schedule.grid.work",
+    "family.saved",
+  ]);
+  const docTargetFromHeaders = (req: HttpServerRequest.HttpServerRequest, key: string) =>
+    Effect.gen(function* () {
+      if (savedReads.has(key)) return undefined;
+      const named = yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"));
+      if (named?.kind !== "document") return undefined;
+      const found = resolveRoster(
+        yield* fleet.roster,
+        {
+          documentKey: named.key,
+          documentFence: "fence" in named ? named.fence : undefined,
+          bridgeSessionId: named.session,
+        },
+        "native",
+      );
+      if (found instanceof Refused) return yield* found;
+      return { ...found.document!.act, session: found.sessionId };
     });
 
   const familyDoor = requireHostMount("*", "/family/readings", "Reading");
@@ -949,12 +980,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           const body = yield* req.json;
           if (!isRecord(body) || typeof body.key !== "string")
             return yield* invalid("family.read", "A Family read key is required");
+          if (req.headers[HISTORY_POINT_HEADER] && !savedReads.has(body.key))
+            return historyReadOnly();
           return Response.jsonUnsafe(
             yield* readFamilyDirect(
               body.key,
               body.input,
               body.scope,
-              yield* docTargetFromHeaders(req.headers),
+              yield* docTargetFromHeaders(req, body.key),
             ),
           );
         }
@@ -981,8 +1014,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const body = yield* req.json;
         if (!isRecord(body) || typeof body.key !== "string")
           return yield* invalid("schedule.read", "Schedule read key required");
+        if (req.headers[HISTORY_POINT_HEADER] && !savedReads.has(body.key))
+          return historyReadOnly();
         return Response.jsonUnsafe(
-          yield* readScheduleDirect(body.key, body.input, yield* docTargetFromHeaders(req.headers)),
+          yield* readScheduleDirect(
+            body.key,
+            body.input,
+            yield* docTargetFromHeaders(req, body.key),
+          ),
         );
       }),
     ),

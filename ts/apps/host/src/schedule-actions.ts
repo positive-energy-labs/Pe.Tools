@@ -1,5 +1,6 @@
 import {
   scheduleReadingSchema,
+  type ScheduleReading,
   scheduleGridSnapshotSchema,
   scheduleCatalogSchema,
 } from "./reads/schedule-data.ts";
@@ -8,9 +9,11 @@ import { canonicalRouteInput, scheduleReads, type DocumentKey } from "@pe/host-c
 import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
 import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
 import { productDecode, productIO, productRefusal } from "@pe/host-internal/product-command";
-import { Effect } from "effect";
+import type { ReadReuse } from "@pe/host-core/reads";
+import { Clock, Effect } from "effect";
 import {
   type DocumentSelection,
+  processOfSession,
   fleetCurrentDocumentEffect,
   fleetLifetimeEffect,
   readFleet,
@@ -26,6 +29,7 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   raw: { key: string; input?: unknown; target?: DocumentSelection },
   cache: HeavyReadCache["Service"],
   fleet: RevitFleet["Service"],
+  reuse?: ReadReuse["Service"],
 ) {
   if (!Object.hasOwn(scheduleReads, raw.key)) return yield* productRefusal("Unknown schedule read");
   const key = raw.key as keyof typeof scheduleReads;
@@ -44,10 +48,10 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   }
   if (!raw.target)
     return yield* productRefusal("A document key is required for a live Schedule reading");
-  const { process, act, session } = yield* fleetLifetimeEffect(fleet, raw.target, "project");
-  const target = { ...act, session: session.sessionId };
-  const document = act.key;
   if (key === "schedule.grid.catalog") {
+    const { process, act, session } = yield* fleetLifetimeEffect(fleet, raw.target, "project");
+    const target = { ...act, session: session.sessionId };
+    const document = act.key;
     yield* productDecode(scheduleReads[key].input, raw.input ?? {});
     const catalog = yield* readFleet<RevitCatalogSchedules.Res.Response>(
       fleet,
@@ -88,32 +92,46 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  const response = yield* readFleet<RevitDetailSchedules.Res.Response>(
-    fleet,
-    target,
-    "revit.detail.schedules",
-    { query },
-  );
-  if (response.entries.length !== 1)
-    return yield* productRefusal("Read requires exactly one resolved schedule");
-  const entry = response.entries[0]!;
-  if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
-    return yield* productRefusal("Schedule read returned another subject");
-  const capturedAt = new Date().toISOString();
-  const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {
-    ...entry,
-    documentTitle: response.documentTitle,
-    takenAt: capturedAt,
-    truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,
+  if (!reuse) return yield* productRefusal("Schedule snapshot requires live read services");
+  const result = yield* reuse.read<ScheduleReading>({
+    key: "revit.detail.schedules",
+    caller: "schedule.grid.snapshot",
+    request: { query },
+    pinned: query.kind !== "CurrentActiveView",
+    target: typeof raw.target === "string" ? { key: raw.target } : raw.target,
+    schedule: {
+      id: (reading) => reading.id,
+      load: store.findSchedule,
+      publish: store.saveSchedule,
+    },
+    decode: (body, version, target, session) =>
+      Effect.gen(function* () {
+        const response = body as RevitDetailSchedules.Res.Response;
+        const process = processOfSession(session);
+        const document = target.key;
+        if (response.entries.length !== 1)
+          return yield* productRefusal("Read requires exactly one resolved schedule");
+        const entry = response.entries[0]!;
+        if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
+          return yield* productRefusal("Schedule read returned another subject");
+        const capturedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+        const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {
+          ...entry,
+          documentTitle: response.documentTitle,
+          takenAt: capturedAt,
+          truncated:
+            response.issues?.some((issue) => issue.code === "ScheduleRowsTruncated") ?? false,
+          pageTruncated: response.page?.isTruncated ?? false,
+        });
+        if (!snapshot.scheduleUniqueId)
+          return yield* productRefusal("Schedule unique identity is missing");
+        const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
+        const value = { target, version, process, document, workspaceId, snapshot, capturedAt };
+        return yield* productDecode(scheduleReadingSchema, {
+          ...value,
+          id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),
+        });
+      }),
   });
-  if (!snapshot.scheduleUniqueId)
-    return yield* productRefusal("Schedule unique identity is missing");
-  const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  yield* fleetCurrentDocumentEffect(fleet, target, "project", process);
-  const value = { target, process, document, workspaceId, snapshot, capturedAt };
-  const reading = yield* productDecode(scheduleReadingSchema, {
-    ...value,
-    id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),
-  });
-  return yield* productIO("schedule.read", () => store.saveSchedule(reading));
+  return result.value;
 });

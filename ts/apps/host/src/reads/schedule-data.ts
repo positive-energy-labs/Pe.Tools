@@ -1,5 +1,6 @@
 import {
   documentKeySchema,
+  openFenceSchema,
   nativeProcessSchema,
   measuredDisplayUnitSchema,
 } from "@pe/host-contracts/agent";
@@ -90,12 +91,18 @@ export const scheduleGridSnapshotSchema = z.object({
   columns: z.array(scheduleColumnSchema),
   rows: z.array(scheduleRowSchema),
   truncated: z.boolean().default(false),
+  pageTruncated: z.boolean().default(false),
   takenAt: z.string().nullish(),
 });
 
 export const scheduleReadingSchema = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   capturedAt: z.string(),
+  // Existing ID-addressed readings in cache.db predate these stamps. Never invent one on load.
+  target: z
+    .object({ key: documentKeySchema, fence: openFenceSchema, session: z.string().min(1) })
+    .optional(),
+  version: z.string().min(1).optional(),
   process: nativeProcessSchema,
   document: documentKeySchema,
   workspaceId: z.string().min(1),
