@@ -1,3 +1,4 @@
+using Autodesk.Revit.DB.Events;
 using Pe.Revit.Documents;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
@@ -12,22 +13,43 @@ namespace Pe.Revit.Global.Services.Host;
 ///     caches were only maintained while the external bridge was connected.
 /// </summary>
 public static class DocumentCacheMaintenance {
-    public static void Wire(IDocumentTracker documents) {
-        // Sandbox churn is private to its operation. Outside that scope even an empty delta matters:
-        // TransactionGroupRolledBack can restore geometry without any ids (Space READING-REVIT U6).
-        // Space epochs and the bridge must see that event; each data cache owns its narrower eviction.
-        documents.ChangeFilter = e =>
-            !DocumentSandbox.RollbackScopeActive
-            && !DocumentSandbox.IsSandboxTransaction(e.GetTransactionNames());
+    public static IDisposable Wire(IDocumentTracker documents, DocumentChanges.Subscription changes) {
+        if (!changes.IsActiveFor(documents)) throw new InvalidOperationException("Expected the active document tracker.");
+        // Sandbox churn is private. A group rollback outside it can restore geometry with no ids.
+        Func<DocumentChangedEventArgs, bool> filter = e =>
+            !DocumentSandbox.RollbackScopeActive && !DocumentSandbox.IsSandboxTransaction(e.GetTransactionNames());
+        var previous = documents.ChangeFilter;
+        var attached = true;
+        void Warm(TrackedDocument tracked) {
+            if (attached && changes.IsActiveFor(documents)) FamilySnapshotStore.WarmStart(tracked.Resolve());
+        }
+        void Persist(TrackedDocument tracked, DocumentSaveKind kind) {
+            // Only at a successful save boundary is Element.VersionGuid a valid identity.
+            if (attached && changes.IsActiveFor(documents)) FamilySnapshotStore.Persist(tracked.Resolve());
+        }
 
-        documents.Opened += tracked => FamilySnapshotStore.WarmStart(tracked.Resolve());
+        var observation = changes.Observe(HandleChange, () => {
+            attached = false;
+            documents.Opened -= Warm;
+            documents.Saved -= Persist;
+            if (ReferenceEquals(documents.ChangeFilter, filter)) documents.ChangeFilter = previous;
+        });
+        try {
+            documents.ChangeFilter = filter;
+            documents.Saved += Persist;
+            documents.Opened += Warm; // Replays the current roster and can throw during registration.
+            return observation;
+        } catch {
+            observation.Dispose();
+            throw;
+        }
+    }
 
-        // Save boundaries are the only points where Element.VersionGuid is a valid identity, so
-        // persistence lives exclusively on the Saved event (all three kinds).
-        documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
-
-        // The shadow lives in its opening's slot: Save As keeps it, close drops it, and a reopen starts empty.
-        // Granular eviction runs synchronously per stamped change with the element ids: never throttled, never coalesced.
-        DocumentChanges.Observe(documents, (tracked, change) => DocShadow.HandleChange(tracked.Resolve(), change));
+    internal static void HandleChange(TrackedDocument tracked, DocumentChanges.Change change) {
+        try { DocShadow.HandleChange(tracked.Resolve(), change); }
+        catch {
+            change.Opening.Find<DocShadow>()?.Clear("change observer failed");
+            throw;
+        }
     }
 }

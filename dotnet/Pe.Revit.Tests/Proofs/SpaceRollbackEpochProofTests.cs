@@ -1,4 +1,5 @@
-using Pe.Revit.Global.Services.Host;
+using Autodesk.Revit.DB.Events;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
@@ -10,16 +11,15 @@ namespace Pe.Revit.Tests;
 public sealed class SpaceRollbackEpochProofTests {
     [Test]
     public void ProductionTrackerAdvancesEpochAfterEmptyGroupRollback(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        DocumentCacheMaintenance.Wire(tracker);
-        SpaceWorld.Wire(tracker);
+        var tracker = DocumentTrackerAccessor.Current!;
         var changedIds = -1;
-        tracker.Changed += (_, change) => changedIds = change.GetAddedElementIds().Count
+        void Count(TrackedDocument tracked, DocumentChangedEventArgs change) => changedIds = change.GetAddedElementIds().Count
             + change.GetModifiedElementIds().Count + change.GetDeletedElementIds().Count;
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var directory = Path.Combine(Path.GetTempPath(), "pe-rollback-epoch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try {
+            tracker.Changed += Count;
             DirectShape subject;
             using (var transaction = new Transaction(document, "Create rollback witness")) {
                 transaction.Start();
@@ -59,6 +59,7 @@ public sealed class SpaceRollbackEpochProofTests {
                 return output.ToArray();
             }
         } finally {
+            tracker.Changed -= Count;
             document.Close(false);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }

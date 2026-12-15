@@ -9,7 +9,6 @@ public static class SpaceWorld {
     /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
     public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
-        DocumentChanges.Wire(documents);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
             LinkedGeometryStore.Evict(key);

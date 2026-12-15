@@ -18,7 +18,6 @@ public sealed class SpaceOpeningChangeOrderProofTests {
     ///     tell the openings apart. Under a per-key counter both openings read epoch 0 and the old evidence passed.</summary>
     [Test]
     public void SpaceReopenNeverMatchesAnEarlierOpeningsBasis(UIApplication uiApplication) {
-        using var tracker = Wired(uiApplication);
         WithSavedShape(uiApplication, (path, _) => {
             var at = new XYZ(0.5, 0.5, 5);
             var first = uiApplication.Application.OpenDocumentFile(path);
@@ -44,7 +43,6 @@ public sealed class SpaceOpeningChangeOrderProofTests {
 
     [Test]
     public void SpaceDeleteThenEarlierEvidenceIsRejected(UIApplication uiApplication) {
-        using var tracker = Wired(uiApplication);
         WithSavedShape(uiApplication, (path, shapeId) => {
             var document = uiApplication.Application.OpenDocumentFile(path);
             try {
@@ -66,16 +64,15 @@ public sealed class SpaceOpeningChangeOrderProofTests {
         });
     }
 
-    /// <summary>A Save As onto a key that still holds another document's shadow: the moved shadow must survive and the
-    ///     earlier document's must not be served. A key map with a TryAdd move did both wrong.</summary>
+    /// <summary>Save As reuses a closed document's key. AppCore sees the close, so this exercises key reuse,
+    ///     not a late close while another opening holds the key.</summary>
     [Test]
-    public void DocShadowSaveAsOntoAnOccupiedKeyKeepsItsOwnState(UIApplication uiApplication) {
+    public void DocShadowSaveAsOntoAPreviouslyUsedKeyKeepsItsOwnState(UIApplication uiApplication) {
         var prior = Environment.GetEnvironmentVariable(StoreSwitch);
         Environment.SetEnvironmentVariable(StoreSwitch, "1");
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "pe-rekey-collision-" + Guid.NewGuid().ToString("N"))).FullName;
         var path = Path.Combine(directory, "shared.rvt");
         try {
-            // An earlier document leaves state under the destination key while no change order is wired to see it close.
             var earlier = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             string earlierKey;
             try {
@@ -84,7 +81,6 @@ public sealed class SpaceOpeningChangeOrderProofTests {
                 DocShadow.For(earlier).Store(Record(7));
             } finally { earlier.Close(false); }
 
-            using var tracker = Wired(uiApplication);
             var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             try {
                 DocShadow.For(document).Store(Record(1));
@@ -104,7 +100,6 @@ public sealed class SpaceOpeningChangeOrderProofTests {
     /// <summary>Two different documents never share a basis value or a shadow, whatever their keys spell.</summary>
     [Test]
     public void SpaceTwoOpeningsNeverShareABasisOrAShadow(UIApplication uiApplication) {
-        using var tracker = Wired(uiApplication);
         var a = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var b = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -117,14 +112,6 @@ public sealed class SpaceOpeningChangeOrderProofTests {
             a.Close(false);
             b.Close(false);
         }
-    }
-
-    /// <summary>The production composition: the global filter and DocShadow (DocumentCacheMaintenance), then Space.</summary>
-    private static DocumentTracker Wired(UIApplication uiApplication) {
-        var tracker = new DocumentTracker(uiApplication);
-        DocumentCacheMaintenance.Wire(tracker);
-        SpaceWorld.Wire(tracker);
-        return tracker;
     }
 
     /// <summary>Saves a closed project with one 1 ft box at the origin, then hands its path and the box's id over.</summary>
