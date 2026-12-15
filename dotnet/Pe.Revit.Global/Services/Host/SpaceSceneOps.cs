@@ -20,15 +20,17 @@ internal static class SpaceSceneOps {
         var root = ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-scenes");
         Directory.CreateDirectory(root);
         var vertexTemp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".vertices");
-        try {
-            SceneMetadata metadata;
-            using (var vertices = File.Create(vertexTemp)) metadata = Scene.Write(document.Value, request, vertices, cancellationToken);
-            using var input = File.OpenRead(vertexTemp);
-            return Publish(metadata, input, root);
-        } finally {
-            if (File.Exists(vertexTemp)) File.Delete(vertexTemp);
-        }
+        using var vertices = new FileStream(vertexTemp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+            81920, FileOptions.DeleteOnClose);
+        var metadata = Scene.Write(document.Value, request, vertices, cancellationToken);
+        vertices.Position = 0;
+        return Publish(metadata, vertices, root);
     }
+
+    // A receipt has no release message. Reserve a minute for its consumer to fetch the file. If the
+    // directory fills with fresh receipts, refuse a new id rather than hand out a dangling reference.
+    internal const int MaxScenes = 128;
+    internal const long MaxSceneBytes = 1024L * 1024 * 1024;
 
     internal static SceneArtifact Publish(SceneMetadata metadata, Stream vertices, string root) {
         Directory.CreateDirectory(root);
@@ -38,23 +40,77 @@ internal static class SpaceSceneOps {
                 ContractResolver = new CamelCasePropertyNamesContractResolver(),
                 Converters = [new StringEnumConverter()]
             }));
-            using (var output = File.Create(temp)) {
-                using var writer = new BinaryWriter(output, Encoding.UTF8, true);
+            // Keep the staging file exclusive until the directory lock is held. Cleanup can never
+            // mistake an in-flight capture, serialization or hash pass for an abandoned write.
+            using var output = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            using (var writer = new BinaryWriter(output, Encoding.UTF8, true)) {
                 writer.Write(0x31435350); // PSC1, little endian.
                 writer.Write(json.Length);
                 writer.Write(json);
                 while (output.Position % 4 != 0) writer.Write((byte)0);
                 vertices.CopyTo(output);
             }
-            string id;
-            using (var input = File.OpenRead(temp))
-            using (var sha = SHA256.Create()) id = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
+            var length = output.Length;
+            output.Position = 0;
+            var id = Hash(output);
             var path = Path.Combine(root, id + ".bin");
-            if (!File.Exists(path)) File.Move(temp, path);
-            var reference = new SceneArtifactReference(id, $"/pe/space/scenes/{id}/artifact", new FileInfo(path).Length);
-            return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
+            var reference = new SceneArtifactReference(id, $"/pe/space/scenes/{id}/artifact", length);
+            var artifact = new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
+            using var lease = LockDirectory(root);
+            output.Dispose();
+            Reserve(root, id, length, temp);
+            if (File.Exists(path)) {
+                bool verified;
+                using (var existing = File.OpenRead(path)) verified = existing.Length == length && Hash(existing) == id;
+                if (verified) File.Delete(temp);
+                else File.Replace(temp, path, null);
+            } else File.Move(temp, path);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            return artifact;
         } finally {
-            if (File.Exists(temp)) File.Delete(temp);
+            File.Delete(temp);
+        }
+    }
+
+    private static string Hash(Stream stream) {
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    // Process death releases this handle. Keeping the empty lock file gives every publisher of this
+    // directory (including other Revit years and processes) the same exclusion point.
+    private static FileStream LockDirectory(string root) {
+        var clock = Stopwatch.StartNew();
+        var path = Path.Combine(root, ".publish.lock");
+        while (true) {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33 && clock.Elapsed < TimeSpan.FromSeconds(30)) {
+                System.Threading.Thread.Sleep(10);
+            }
+        }
+    }
+
+    private static void Reserve(string root, string id, long bytes, string temp) {
+        var directory = new DirectoryInfo(root);
+        foreach (var file in directory.EnumerateFiles()) {
+            if (file.Extension is not (".tmp" or ".vertices") || file.Name == Path.GetFileName(temp)
+                || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out _)) continue;
+            try {
+                using var orphan = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None, 1, FileOptions.DeleteOnClose);
+            } catch (IOException) { } // In use or already removed.
+            catch (UnauthorizedAccessException) { } // Pending delete (live vertices).
+        }
+        var fresh = DateTime.UtcNow.AddMinutes(-1);
+        var count = 1;
+        if (bytes > MaxSceneBytes) throw new IOException("Scene exceeds the disk cache budget.");
+        foreach (var file in directory.EnumerateFiles("*.bin").OrderByDescending(f => f.LastWriteTimeUtc)) {
+            if (file.Name.Equals(id + ".bin", StringComparison.OrdinalIgnoreCase)) continue;
+            if (count < MaxScenes && file.Length <= MaxSceneBytes - bytes) {
+                count++;
+                bytes += file.Length;
+            } else if (file.LastWriteTimeUtc >= fresh) {
+                throw new IOException("Recent scene exports fill the disk cache. Retry in one minute.");
+            } else file.Delete();
         }
     }
 }

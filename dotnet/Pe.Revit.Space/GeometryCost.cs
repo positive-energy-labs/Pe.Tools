@@ -3,7 +3,15 @@ namespace Pe.Revit.Space;
 
 internal sealed record TessellatedElement(string DocumentKey, long Epoch, long ElementId);
 internal static class GeometryLedger {
-    private static readonly Dictionary<string, HashSet<TessellatedElement>> Retained = new();
+    // The native sequence never returns to an earlier epoch. Count old tessellations without
+    // retaining a copy of the model's ids for every edit in a long-running document.
+    private sealed class Counts {
+        internal long Epoch;
+        internal int Previous;
+        internal HashSet<long> Current = [];
+        internal int Total => this.Previous + this.Current.Count;
+    }
+    private static readonly Dictionary<string, Counts> Retained = new();
     private static readonly object Sync = new();
     /// <summary>beta.227: every document key closes when its native document dies, a link's on unload, reload or its last
     ///     host closing, so the closing key's own ids are all that go (SpaceGeometryLedgerLinksProofTests).</summary>
@@ -15,31 +23,43 @@ internal static class GeometryLedger {
         lock (Sync) {
             if (!Retained.TryGetValue(oldKey, out var ids)) return;
             Retained.Remove(oldKey);
-            if (!Retained.TryGetValue(newKey, out var into)) Retained[newKey] = into = [];
-            into.UnionWith(ids.Select(id => id with { DocumentKey = newKey }));
+            if (Retained.TryGetValue(newKey, out var into)) {
+                if (ids.Epoch == into.Epoch) {
+                    ids.Current.UnionWith(into.Current);
+                    ids.Previous += into.Previous;
+                } else ids.Previous += into.Total;
+            }
+            Retained[newKey] = ids;
         }
     }
     internal static void Touch(Element element) {
         var key = PeDocumentIdentity.KeyOf(element.Document).Value;
-        var entry = new TessellatedElement(key, SpaceWorld.Epoch(element.Document), element.Id.Value());
+        var epoch = SpaceWorld.Epoch(element.Document);
+        var id = element.Id.Value();
         lock (Sync) {
-            if (!Retained.TryGetValue(key, out var ids)) Retained[key] = ids = [];
-            ids.Add(entry);
+            if (!Retained.TryGetValue(key, out var ids) || ids.Epoch != epoch)
+                Retained[key] = ids = new Counts { Epoch = epoch, Previous = ids?.Total ?? 0 };
+            ids.Current.Add(id);
         }
     }
+    // Current ids only, for inspection of native lifetime and link unload.
     internal static HashSet<TessellatedElement> Snapshot(IEnumerable<string> documents) {
-        lock (Sync) return documents.Distinct().SelectMany(key => Retained.TryGetValue(key, out var ids) ? ids : []).ToHashSet();
+        lock (Sync) return documents.Distinct().SelectMany(key => Retained.TryGetValue(key, out var ids)
+            ? ids.Current.Select(id => new TessellatedElement(key, ids.Epoch, id)) : []).ToHashSet();
+    }
+    private static int Total(IReadOnlyList<ReachPlan> plans) {
+        lock (Sync) return plans.Select(p => p.Source.DocumentKey).Distinct().Sum(key => Retained.TryGetValue(key, out var ids) ? ids.Total : 0);
     }
     // Unknown/modified/nested families and curved runs retain full estimated cost: proving their
     // fallback needs geometry. A class filter alone does not justify a discount.
     internal sealed class Read(IReadOnlyList<ReachPlan> plans, bool overview = false) {
-        private readonly HashSet<TessellatedElement> _before = Snapshot(plans.Select(p => p.Source.DocumentKey));
+        private readonly int _before = Total(plans);
         internal GeometryCost Report() {
-            var after = Snapshot(plans.Select(p => p.Source.DocumentKey));
+            var after = Total(plans);
             var sources = plans.Select(p => new GeometrySourceCost(p.Source.Doc.Title, p.Source.LinkInstanceId,
                 p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count) { Reuse = p.Source.Reuse }).ToArray();
             return new GeometryCost(sources.Sum(p => p.Count), sources.Sum(p => p.Cost), sources,
-                after.Except(this._before).Count(), after.Count);
+                Math.Max(0, after - this._before), after);
         }
     }
 }

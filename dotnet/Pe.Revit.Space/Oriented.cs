@@ -121,8 +121,12 @@ internal sealed class Oriented(SceneBudget budget) {
         } catch { return null; } // No inferred frame: unsupported runs use their native mesh.
     }
 
-    internal static Aabb Bounds(SceneOrientedBox box) => box.Bounds();
-    internal static Aabb Bounds(SceneRun run) => run.Bounds();
+    internal static Aabb Bounds(SceneRun run) {
+        var bounds = run.Bounds();
+        if (!Finite(bounds.MinX, bounds.MinY, bounds.MinZ, bounds.MaxX, bounds.MaxY, bounds.MaxZ))
+            throw new ArgumentException("A scene run requires a nonzero length and a transverse cross-section axis.", nameof(run));
+        return bounds;
+    }
 
     private static double[] V(XYZ v) => [v.X, v.Y, v.Z];
     private static XYZ P(IReadOnlyList<double> v) => new(v[0], v[1], v[2]);
