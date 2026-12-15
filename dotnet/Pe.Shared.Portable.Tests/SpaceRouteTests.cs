@@ -254,6 +254,30 @@ public sealed class SpaceRouteTests {
     }
 
     [Test]
+    public void UncertainDetourRanksAheadOfShorterBlockedRouteBeforeTruncation() {
+        // The direct path hits the keep-out. Detours have only a precision-limited gap on the lead.
+        var read = Capture(new(2.03,10.667,5.5,2.2,11.5,6.5), Packed);
+        var request = Corridor with { KeepOuts = [[15,9,5,16,11,7]] };
+        Blocked(read.Solve(request with { CheckPolyline = Straight }));
+        var options = read.Solve(request with { MaxOptions = 5 }).Advisory;
+        Assert.That(options.Any(o => o.Verdict == RouteVerdict.Unknown && o.LengthFt > 28), Is.True);
+        Assert.That(options.First().Verdict, Is.EqualTo(RouteVerdict.Unknown));
+        Assert.That(read.Solve(request).Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Unknown));
+        // A stale model obstruction also becomes UNKNOWN before the one-option cut.
+        var stale = Capture(new(2.03,10.5,5.5,2.2,11.5,6.5)).Solve(request, () => []);
+        Assert.That(stale.Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Unknown));
+    }
+
+    [Test]
+    public void OverlappingReservedBendEnvelopesAreBlockedEvenAtThePrecisionLimit() {
+        const double next = 7 + 4 + .167 + 5e-9;
+        var answer = Capture().Solve(Corridor with { CheckPolyline =
+            [Corridor.From.Point, [7,10,6], [7,14,6], [next,14,6], [next,10,6], Corridor.To.Point] });
+        Assert.That(answer.Advisory.Single().Reason, Does.Contain("itself"));
+        Blocked(answer);
+    }
+
+    [Test]
     public void RouteCannotCrossItselfOrLeaveItsAcquiredClearance() {
         var read = Capture();
         var crossing = new double[][] { Corridor.From.Point, [15,10,6], [15,15,6], [9,15,6],
