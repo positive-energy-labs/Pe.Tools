@@ -116,7 +116,10 @@ const wireFleet = (
       });
       return RevitFleet.of({
         roster: Effect.gen(function* () {
-          return { sessions: [], documents: yield* Ref.get(documents), complete: true };
+          const docs = yield* Ref.get(documents);
+          // Every document's session is connected, as the real Fleet reports it.
+          const ids = [...new Set(docs.map((d) => d.sessionId))];
+          return { sessions: ids.map(session), documents: docs, complete: true };
         }),
         events: Stream.empty,
         dispatch: (attempt) =>
@@ -356,7 +359,7 @@ export const testCommand = (
             message: "A Revit step needs a session or document target",
             status: 422,
           });
-        const docs = yield* (yield* RevitRead).documents;
+        const docs = (yield* (yield* RevitRead).roster).documents;
         const match = docs.find((d) => d.act.key === target.key);
         if (!match)
           return yield* new Refused({

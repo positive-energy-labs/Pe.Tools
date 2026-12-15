@@ -198,11 +198,9 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
   Effect.gen(function* () {
     const fleet = yield* RevitFleet;
 
-    const documents = Effect.gen(function* () {
-      const deps = yield* FeedDeps;
-      yield* deps.record(feedDep.inventory);
-      const roster = yield* fleet.roster;
-      return roster.documents;
+    const roster = Effect.gen(function* () {
+      yield* (yield* FeedDeps).record(feedDep.inventory);
+      return yield* fleet.roster;
     });
 
     const native = Effect.fn("RevitRead.native")(function* <K extends CatalogReadKey>(
@@ -238,6 +236,6 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       return { body: body as NativeReadOutput<K>, version: args.version ?? version };
     });
 
-    return RevitRead.of({ native, documents });
+    return RevitRead.of({ native, roster });
   }),
 );

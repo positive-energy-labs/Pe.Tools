@@ -885,7 +885,7 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
         run: () =>
           Effect.gen(function* () {
             const work = yield* (yield* WorkRead).get(familiesWork);
-            const documents = yield* (yield* RevitRead).documents;
+            const documents = (yield* (yield* RevitRead).roster).documents;
             return { revision: work.revision, documents: documents.length };
           }),
       });
@@ -980,7 +980,7 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
         directory: yield* gated("probe.directory", list("Settings")),
         inventory: yield* gated("probe.inventory", () =>
           Effect.gen(function* () {
-            return yield* (yield* RevitRead).documents;
+            return (yield* (yield* RevitRead).roster).documents;
           }),
         ),
         document: yield* gated("probe.document", () =>

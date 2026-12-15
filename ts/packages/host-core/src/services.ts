@@ -145,7 +145,7 @@ export class RevitRead extends Context.Service<
       key: K,
       args: RevitReadArgs<K>,
     ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
-    readonly documents: Effect.Effect<ReadonlyArray<FleetDocument>, never, FeedDeps>;
+    readonly roster: Effect.Effect<FleetRoster, never, FeedDeps>;
   }
 >()("pe/RevitRead") {}
 

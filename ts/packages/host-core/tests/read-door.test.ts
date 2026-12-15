@@ -98,10 +98,10 @@ function makeTestReadHost(options: {
           }
           return { body: { echoed: key }, version: "v1" } as never;
         }),
-      documents: Effect.gen(function* () {
+      roster: Effect.gen(function* () {
         const deps = yield* FeedDeps;
         yield* deps.record(feedDep.inventory);
-        return [];
+        return { sessions: [], documents: [], complete: true };
       }),
     }),
   );
@@ -462,7 +462,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           Effect.gen(function* () {
             const n = yield* Ref.updateAndGet(liveCount, (c) => c + 1);
             const revit = yield* RevitRead;
-            yield* revit.documents;
+            yield* revit.roster;
             return { target, generation: n };
           }),
       });
@@ -947,7 +947,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           run: () =>
             Effect.gen(function* () {
               const revit = yield* RevitRead;
-              const docs = yield* revit.documents;
+              const docs = (yield* revit.roster).documents;
               return {
                 count: docs.length,
                 titles: docs.map((d) => d.title),

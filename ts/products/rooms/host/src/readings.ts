@@ -58,7 +58,7 @@ export const readings = {
     product.readings.adoption.handle,
     Effect.fn("Takeoffs.adoption")(function* ({ target, views }) {
       const revit = yield* RevitRead;
-      const document = (yield* revit.documents).find((d) => d.act.key === target);
+      const document = (yield* revit.roster).documents.find((d) => d.act.key === target);
       if (!document)
         return yield* new Refused({
           problem: "stale-fence",

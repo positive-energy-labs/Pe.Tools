@@ -540,8 +540,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         (e) => e.type === "roster" && e.roster.documents.length === 1,
       );
 
-      // RevitRead.documents records feedDep.inventory.
-      const docs = yield* read.documents.pipe(Effect.provide(readEnv));
+      // RevitRead.roster records feedDep.inventory.
+      const docs = (yield* read.roster.pipe(Effect.provide(readEnv))).documents;
       expect(docs).toHaveLength(1);
       expect(yield* Ref.get(recordedDeps)).toEqual([feedDep.inventory]);
 

@@ -82,7 +82,7 @@ export const nativeOutputLayer = (pictures: PictureCaptures) =>
     Effect.gen(function* () {
       const raw = yield* RevitRead;
       return RevitRead.of({
-        documents: raw.documents,
+        roster: raw.roster,
         native: (key, args) =>
           Effect.gen(function* () {
             const answer = yield* raw.native(key, args);
