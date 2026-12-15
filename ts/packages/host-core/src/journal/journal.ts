@@ -468,7 +468,8 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
     : { kind: "refused" as const, refused: reusedRefusal(id) };
 }
 
-/** How far a client clock may run ahead of the host's, for every resend check (SCT-75 R4). */
+/** How far a client clock may run ahead of the host's before a rowless resend is refused as
+ *  future-sent (SCT-75 R4). A discard refuses every rowless resend, whatever its stamp. */
 const RESEND_SKEW_MS = 5 * 60_000;
 
 /** Refuses a rowless resend stamped ahead of the host clock (`journal.future-send`), and every one once a discard is recorded (`journal.discarded`, P-076): no client clock proves it came after. */
