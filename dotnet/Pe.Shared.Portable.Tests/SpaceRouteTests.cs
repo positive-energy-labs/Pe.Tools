@@ -21,6 +21,10 @@ public sealed class SpaceRouteTests {
     private sealed record Read(SpatialEvidence Evidence, RouteSource<Triangle3> Source) {
         public RouteAnswer Solve(RouteRequest request, Func<IReadOnlyList<SourceObservation>>? now = null) =>
             new CorridorRouter(request).Solve(this.Evidence, [this.Source], now ?? (() => this.Evidence.Sources));
+
+        public Read WithoutBodies() => new(
+            this.Evidence with { Acquisition = [], Resolved = this.Evidence.Resolved with { Categories = [] } },
+            this.Source with { Rows = [], Triangles = [] });
     }
 
     private static Read Capture(Aabb? obstacle = null, Func<Triangle3[], Triangle3[]>? change = null,
@@ -75,6 +79,32 @@ public sealed class SpaceRouteTests {
         Assert.That(forbidden.Advisory.Single().KeepOutIndex, Is.Zero);
         Assert.That(solid.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("doc", Host, "body-7")));
         TestContext.WriteLine($"empty {empty.Verdict} {empty.LengthFt} ft, keep-out {forbidden.Advisory.Single()}, solid {solid.Advisory.Single()}");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ShortStraightSearchMatchesEditWithoutRoomForBendExits(bool firstFootKeepOut) {
+        var request = Corridor with {
+            Corridor = [1.75, 0, .5, 4.25, 20, 11.5],
+            To = Corridor.To with { Point = [4, 10, 6] },
+            KeepOuts = firstFootKeepOut ? [Bounds(LeadBox)] : null
+        };
+        var read = Capture(request: request).WithoutBodies();
+        double[][] straight = [request.From.Point, request.To.Point];
+        var edit = read.Solve(request with { CheckPolyline = straight });
+        var search = read.Solve(request);
+        var expected = firstFootKeepOut ? edit.Advisory.Single() : edit.Certified.Single();
+        Assert.That(expected.Verdict, Is.EqualTo(firstFootKeepOut ? RouteVerdict.Blocked : RouteVerdict.Clear));
+        Assert.That(search.Refusal, Is.Null, $"CheckPolyline returned {expected.Verdict} for the same two-foot run.");
+        if (firstFootKeepOut) {
+            Blocked(edit);
+            Blocked(search);
+            Assert.That(expected.KeepOutIndex, Is.Zero);
+        }
+        var actual = firstFootKeepOut ? search.Advisory.Single() : search.Certified.Single();
+        Assert.That(actual.Polyline, Is.EqualTo(straight));
+        Assert.That(expected.Polyline, Is.EqualTo(straight));
+        Assert.That(actual with { Polyline = expected.Polyline }, Is.EqualTo(expected));
     }
 
     [Test]
@@ -355,9 +385,7 @@ public sealed class SpaceRouteTests {
         var read = Capture();
         var packed = read.Source with { Triangles = Packed(read.Source.Triangles) };
         Assert.That((read with { Source = packed }).Solve(Corridor).Certified, Has.Count.EqualTo(1));
-        var empty = new Read(read.Evidence with { Acquisition = [], Resolved = read.Evidence.Resolved with { Categories = [] } },
-            read.Source with { Rows = [], Triangles = [] });
-        Assert.That(empty.Solve(Corridor).Certified, Has.Count.EqualTo(1));
+        Assert.That(read.WithoutBodies().Solve(Corridor).Certified, Has.Count.EqualTo(1));
     }
 
     [Test]

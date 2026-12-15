@@ -12,12 +12,6 @@ public sealed partial class CorridorRouter {
         public IEnumerable<Vec3[]> Candidates() {
             var a = route._from;
             var b = route._to;
-            var exits = new[] { a.Exit(route.Setback), b.Exit(route.Setback) };
-            var stops = new[] { exits[0] }.Concat(route._waypoints).Append(exits[1]).ToArray();
-            if (stops.Any(point => !route.Corridor.Contains(point))) {
-                this.Refusal = "A lead exit or steering point is outside the corridor.";
-                yield break;
-            }
             var seen = new List<Vec3[]>();
             // A straight run needs no fitting room. Leave its contact and coverage decisions
             // to the same verifier as edited paths, even when a search plane is blocked.
@@ -25,6 +19,13 @@ public sealed partial class CorridorRouter {
                 Vec3[] straight = [a.Point, b.Point];
                 seen.Add(straight);
                 yield return straight;
+            }
+
+            var exits = new[] { a.Exit(route.Setback), b.Exit(route.Setback) };
+            var stops = new[] { exits[0] }.Concat(route._waypoints).Append(exits[1]).ToArray();
+            if (stops.Any(point => !route.Corridor.Contains(point))) {
+                this.Refusal = "A lead exit or steering point is outside the corridor.";
+                yield break;
             }
 
             var d = exits[1] - exits[0];
