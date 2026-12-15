@@ -43,6 +43,7 @@ import {
   RevitFleet,
   RunRegistry,
   type HomeEdit,
+  type SettingsDocument,
   type HomeWrite,
   type SettingTier,
 } from "../services.ts";
@@ -612,15 +613,35 @@ const makeHomeRead = (options: HomeReadOptions) =>
         return yield* content.list(under).pipe(Effect.mapError(fromContent(under)));
       });
 
-    const projectHome = (document: DocumentKey) =>
+    const projectHome = (selected: SettingsDocument) =>
       Effect.gen(function* () {
+        const named = typeof selected === "string" ? undefined : selected;
+        const document = typeof selected === "string" ? selected : selected.key;
+        const fence = named?.fence;
         yield* record(feedDep.document(document));
-        // The shared resolver owns key-only selection: a duplicate key, or another session whose
-        // inventory is still unknown, refuses (SCT-47). A key no session holds has no project home.
-        const found = fleet
-          ? resolveRoster(yield* fleet.roster, { documentKey: document })
+        // The shared resolver owns selection by what the caller named (SCT-47, SCT-49): a key alone
+        // refuses on a duplicate or while another session's inventory is unknown; a named session
+        // and fence pick that opening. A key no session holds has no project home, but a named
+        // opening that is gone refuses rather than silently dropping the project tier.
+        const roster = fleet ? yield* fleet.roster : undefined;
+        const found = roster
+          ? resolveRoster(roster, {
+              documentKey: document,
+              bridgeSessionId: named?.session,
+              documentFence: fence,
+            })
           : undefined;
-        if (found instanceof Refused && found.problem !== "document-closed") return yield* found;
+        if (found instanceof Refused && found.problem === "document-inventory-incomplete")
+          return yield* new Refused({
+            problem: found.problem,
+            status: found.status,
+            message: `Document lists across Revit sessions ${roster!.sessions.map((s) => s.sessionId).join(", ")} are incomplete, so this document's project settings cannot be chosen yet. Retry after they arrive.`,
+          });
+        if (
+          found instanceof Refused &&
+          (found.problem !== "document-closed" || named?.session || fence)
+        )
+          return yield* found;
         const pointer = fleet
           ? Option.fromNullishOr(
               found instanceof Refused ? undefined : found?.document?.projectHome,
@@ -632,7 +653,7 @@ const makeHomeRead = (options: HomeReadOptions) =>
         return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
       });
 
-    const tiers = (owner: string, document: DocumentKey | null) =>
+    const tiers = (owner: string, document: SettingsDocument | null) =>
       Effect.gen(function* () {
         if (!settingOwner.test(owner))
           return yield* refused("home.invalid-owner", 422, `${owner} is not a settings owner.`);

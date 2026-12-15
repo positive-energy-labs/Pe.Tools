@@ -224,7 +224,9 @@ export function ductActionBody(
             walk: fans.writeIntent.edit?.value?.walk,
           };
           const pointer = ctx.openDoc.projectHome;
-          const settings = toSettingTierReads(yield* (yield* HomeRead).tiers("ducts", ctx.act.key));
+          // The caller's own selection, not the bind's pick: a key-only target still refuses while
+          // another session's inventory is unknown, and a named opening reads its own home.
+          const settings = toSettingTierReads(yield* (yield* HomeRead).tiers("ducts", ctx.named));
           const firm = firmLayer(
             resolveFirm(yield* deps.files.firm("ducts"), ductsFirmSchema, {}),
             settings,
