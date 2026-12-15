@@ -51,6 +51,11 @@
 
 ## Owed
 
+The Space, Change & Time campaign recorded these Windows test investigations as owed. Reopen on recurrence. Existing verification requirements still apply.
+
+- `SCT-61` — Windows Browser acceptance A4 failed its process census under load at `c12066a9b` and passed in isolation and the later loaded run. On recurrence, capture relevant process identities and start times, the census command exit code and redacted stderr before cleanup.
+- `SCT-62` — Windows Browser acceptance A5 found an extra browser in its initial inventory under load at `c12066a9b` and passed in isolation and the later loaded run. On recurrence, capture the extra browser or target ID and its profile ownership before teardown. Keep the inventory and lock assertions.
+
 - 2026-12-01: Review the host's implicit local-browser human identity rule separately. The proxy refuses host destinations and the host refuses HTTP requests marked as browser-proxied before it can mint a cookie. [Navigation mint](../../../ts/apps/host/src/request-identity.ts#L371).
 - 2026-12-01: Use activity in the owned window to drive handoff expiry when a reliable signal is available.
 - 2026-12-01: The local host fixture proves that a paired browser can send a chat turn but that turn cannot use Pea's browser. Sign-out refuses the paired person and a held profile lease, then removes the idle fixture profile. [Host fixture](../../../ts/apps/host/tests/t3-engine.test.ts).
