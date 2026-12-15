@@ -6,6 +6,7 @@ using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using static Pe.Revit.Tests.ElementVersionProofTests;
 
 namespace Pe.Revit.Tests;
@@ -17,6 +18,7 @@ public sealed class SyncHistoryProofTests {
         var app = uiApplication.Application;
         var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("witnessed-sync");
         Document? seed = null, a = null, b = null;
+        Exception? failure = null;
         try {
             seed = RevitFamilyFixtureHarness.CreateProjectDocument(app);
             seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
@@ -93,11 +95,12 @@ public sealed class SyncHistoryProofTests {
                 var opening = DocumentChanges.Of(doc)!;
                 var known = Occurrences().Select(e => e.Id).ToHashSet();
                 var clock = Stopwatch.StartNew();
+                var wasActive = doc.Equals(uiApplication.ActiveUIDocument?.Document);
                 doc.SynchronizeWithCentral(transact, sync);
                 var nativeMs = clock.ElapsedMilliseconds;
                 opening.Find<SyncDigestStore.ChangeRecord>()?.Settlement.GetAwaiter().GetResult();
                 var occurrence = Occurrences().Single(e => !known.Contains(e.Id));
-                Console.WriteLine($"Sync {occurrence.Id} native={nativeMs}ms settled={clock.ElapsedMilliseconds}ms {JsonConvert.SerializeObject(occurrence)}");
+                Console.WriteLine($"Sync {occurrence.Id} active={wasActive}->{doc.Equals(uiApplication.ActiveUIDocument?.Document)} native={nativeMs}ms settled={clock.ElapsedMilliseconds}ms {JsonConvert.SerializeObject(occurrence)}");
                 Assert.That(occurrence.Outcome, Is.EqualTo("succeeded"));
                 Assert.That(occurrence.DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(doc).Value));
                 Assert.That(occurrence.Bytes, Is.EqualTo(new FileInfo(Snapshot(occurrence)).Length));
@@ -106,11 +109,38 @@ public sealed class SyncHistoryProofTests {
                 IEnumerable<SyncDigestStore.Occurrence> Occurrences() =>
                     Files().Where(e => e.OpenId == opening.OpenId && e.Action == "document-sync");
             }
+        } catch (Exception e) {
+            failure = e;
+            throw;
         } finally {
-            RevitFamilyFixtureHarness.CloseDocument(a);
-            RevitFamilyFixtureHarness.CloseDocument(b);
-            RevitFamilyFixtureHarness.CloseDocument(seed);
-            Directory.Delete(folder, true);
+            // A cleanup failure never hides the body's: both travel together, and a cleanup failure alone still fails the test.
+            var cleanup = Release(uiApplication, folder, a, b, seed);
+            if (cleanup != null) {
+                if (failure is null)
+                    ExceptionDispatchInfo.Capture(cleanup).Throw();
+                throw new AggregateException("the test failed and its cleanup also failed", failure, cleanup);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Closes this test's documents and deletes its private folder. Revit refuses <c>Document.Close</c> on the active document, and an
+    ///     incoming sync can leave the reopened local active, so that one closes through Revit's own Close and the folder goes once it has.
+    /// </summary>
+    private static Exception? Release(UIApplication uiApplication, string folder, params Document?[] documents) {
+        var errors = new List<Exception>();
+        var active = uiApplication.ActiveUIDocument?.Document;
+        var held = documents.FirstOrDefault(d => d is { IsValidObject: true } && d.Equals(active));
+        foreach (var document in documents.Where(d => d != held))
+            Try(() => RevitFamilyFixtureHarness.CloseDocument(document));
+        Try(() => {
+            if (held is null) Directory.Delete(folder, true);
+            else RevitFamilyFixtureHarness.CloseActiveFixture(uiApplication, held, folder);
+        });
+        return errors.Count switch { 0 => null, 1 => errors[0], _ => new AggregateException(errors) };
+
+        void Try(Action step) {
+            try { step(); } catch (Exception e) { errors.Add(e); }
         }
     }
 
