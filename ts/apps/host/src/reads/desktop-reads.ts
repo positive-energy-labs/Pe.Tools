@@ -9,6 +9,7 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { LocalOpError, localOpHttpStatus } from "@pe/host-internal/local-error";
+import { bridgeEvent } from "../bridge-wire.ts";
 import { receiptsForWork } from "../host-facts.ts";
 import { composeMember, listPods, listRuns, readMember } from "../settings.ts";
 import { readPromise } from "./read-promise.ts";
@@ -258,7 +259,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
           status: 502,
           message: "Fleet event stream closed",
         });
-      return { ...event.value, atMs: yield* Clock.currentTimeMillis };
+      return { ...bridgeEvent(event.value), atMs: yield* Clock.currentTimeMillis };
     }
   }
 });
