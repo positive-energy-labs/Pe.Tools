@@ -133,6 +133,28 @@ public sealed class SpaceOperationEpochProofTests {
         }
     }
 
+    /// <summary>SCT-45: the two touches outside an operation, Verbs.OriginalCurves on an older world (host and link documents)
+    ///     and the idle link prewitness (a link's Opened, AppCore.cs only), run in the payload, where AppCore wires change
+    ///     observation before Space. Unpaused, each document either can touch has an opening, so Touch reads the live epoch.</summary>
+    [Test]
+    public void EveryDocumentAStandaloneTouchReachesIsObserved(UIApplication uiApplication) {
+        var directory = Path.Combine(Path.GetTempPath(), "pe-touch-entry-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        Document? host = null;
+        try {
+            var sourcePath = SpaceGeometryLedgerLinksProofTests.CreateSource(uiApplication, directory);
+            host = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+            Assert.That(DocumentChanges.Of(host), Is.Not.Null, "A new host is observed before any read.");
+            var link = SpaceGeometryLedgerLinksProofTests.Link(host, sourcePath);
+            Assert.That(DocumentChanges.Of(link.GetLinkDocument()!), Is.Not.Null, "A newly loaded link is observed before any read.");
+            ((RevitLinkType)host.GetElement(link.GetTypeId())).Reload();
+            Assert.That(DocumentChanges.Of(link.GetLinkDocument()!), Is.Not.Null, "A reloaded link, which queues the prewitness, is observed.");
+        } finally {
+            host?.Close(false);
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static long[] Cubes(Document document, int count) {
         using var transaction = new Transaction(document, "Operation epoch proof geometry");
         transaction.Start();
