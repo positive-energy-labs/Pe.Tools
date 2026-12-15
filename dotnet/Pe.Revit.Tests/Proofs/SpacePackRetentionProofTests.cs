@@ -78,6 +78,11 @@ public sealed class SpacePackRetentionProofTests {
             Assert.That(store.Read("own-4100", () => Geometry("own-4100")).Acquisition.SubjectUniqueId, Is.EqualTo("own-4100"));
         Assert.That(new FileInfo(store.PackPath).Length, Is.EqualTo(size), "Rereads past the cap appended again.");
         Assert.That(store.Stats.Hits, Is.EqualTo(hits), "An unwitnessed record was served.");
+        store.Dispose();
+        // The next open of this link lifetime samples its own records past the cap, so reuse recovers.
+        store.Open(Witness, text => text.StartsWith("own-", StringComparison.Ordinal));
+        store.Read("own-4100", () => throw new InvalidOperationException("A sampled record past the cap is not served."));
+        Assert.That((store.Stats.Sampled > 0, store.Stats.Discarded), Is.EqualTo((true, false)));
     }
 
     private static LinkedGeometryStore.Geometry? Witness(string text) => Geometry(text);

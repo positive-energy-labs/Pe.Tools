@@ -64,12 +64,13 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             this._own.Clear();
         }
         /// <summary>Whether an append at <paramref name="start" /> is servable before the next sample. Past the 4,096 own offsets
-        ///     it is not, and <see cref="Append" /> skips it: a reread would capture it fresh and append it again.</summary>
+        ///     it is not: <see cref="Append" /> still writes a new name, which the next open's sample can cover, but never a name
+        ///     already in the pack, which a reread would otherwise append again on every read.</summary>
         internal bool Admits(long start, bool first) => first || start == this._end || this._own.Count < 4096;
         internal void Appended(long start, long end, bool first) {
             // A contiguous suffix of our own extends a trusted prefix. Never bridge another link's intervening writes.
             if (first || start == this._end) this._end = end;
-            else this._own.Add(start + RecordHeaderBytes);
+            else if (this._own.Count < 4096) this._own.Add(start + RecordHeaderBytes);
         }
     }
     /// <summary>Packs whose rejection could not be written to disk. This process never opens them again.</summary>
@@ -466,7 +467,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 this.Stats.Full = true;
                 return;
             }
-            if (this._checked && !this.Seen().Admits(append, this._index.Count == 0)) return;
+            if (this._checked && this._index.ContainsKey(name) && !this.Seen().Admits(append, this._index.Count == 0)) return;
             if (this._stream.Position != append) this._stream.Position = append;
             try {
                 using (var writer = new BinaryWriter(this._stream, Encoding.UTF8, true)) {
