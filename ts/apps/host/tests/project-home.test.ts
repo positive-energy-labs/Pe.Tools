@@ -167,12 +167,17 @@ test("Nested project Work, ribbon and Pod writes follow the open model and undo 
     const fence = { incarnationId: session, openId: session, keyEpoch: 1 };
     const target = { kind: "document", key, fence, session } as const;
     const point = async (pointer: string) => {
+      const n = ++seq;
       await settle(
         mem.controls.revit.pushEvent(
           session,
+          // The desktop transport folds the SDK's SSE event name into the frame, and a fresh
+          // stream opens with a named snapshot: fleet intake refuses anything else once two
+          // sessions could hold the same key.
           JSON.stringify({
+            ...(n === 1 ? { event: "snapshot" } : {}),
             incarnationId: session,
-            seq: ++seq,
+            seq: n,
             documents: [
               {
                 openId: session,
@@ -180,7 +185,7 @@ test("Nested project Work, ribbon and Pod writes follow the open model and undo 
                 fence,
                 title: "Model",
                 isActive: true,
-                changeRevision: seq,
+                changeRevision: n,
                 projectHome: pointer,
               },
             ],
