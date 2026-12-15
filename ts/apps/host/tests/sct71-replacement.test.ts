@@ -398,6 +398,7 @@ async function act(
       ? (row as { problem?: string }).problem
       : (post.headers.get("x-pe-refusal") ?? body?.problem ?? body?.code),
     session: row?.target.kind === "document" ? row.target.session : undefined,
+    error: row && "error" in row ? row.error : body?.error?.message,
     dispatched: h.sent.slice(from).map((d) => ({ session: d.session, key: d.key })),
     effects: {
       ledgerRowsAdded: (await h.ledger()).length - rows0,
@@ -525,6 +526,10 @@ async function replacement(c: string, from: Tag, to: Tag) {
     expect(mid.complete, "mid-swap roster claims completeness").toBe(false);
     refusedQuiet(preview, "document-inventory-incomplete");
     refusedQuiet(drawn, "document-inventory-incomplete");
+    // SCT-73: the refusal names an incomplete document list, never a process read failure.
+    expect(preview.error).toBe(
+      "The host's list of open Revit documents is not complete yet, so another session may hold this document. Retry after the list completes or specify a session.",
+    );
     succeededOnA(exact, PREVIEW_NATIVE);
     refusedQuiet(dup, "target.ambiguous");
     succeededOnA(recPreview, PREVIEW_NATIVE);

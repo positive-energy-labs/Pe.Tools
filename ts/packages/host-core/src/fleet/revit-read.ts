@@ -69,11 +69,11 @@ export function resolveRoster(
         "document-inventory-incomplete",
         `Document lists across Revit sessions ${sessions.map((s) => s.sessionId).join(", ")} are incomplete. Retry after they arrive or specify a session.`,
       );
-    // SCT-65: a sole visible session is the sole holder only when discovery read every process.
+    // SCT-65/SCT-71: a sole visible session is the sole holder only once the fleet's document list is complete.
     if (!bridgeSessionId && !sdk && roster.discoveryIncomplete)
       return refused(
         "document-inventory-incomplete",
-        "Revit discovery cannot read every Revit process yet, so another session may hold this document. Retry after discovery completes or specify a session.",
+        "The host's list of open Revit documents is not complete yet, so another session may hold this document. Retry after the list completes or specify a session.",
       );
     const candidates = roster.documents.filter(
       (doc) => doc.act.key === documentKey && sessions.some((s) => s.sessionId === doc.sessionId),
