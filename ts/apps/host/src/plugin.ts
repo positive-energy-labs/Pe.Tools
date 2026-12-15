@@ -67,6 +67,23 @@ export type {
  * its sign-in door (`issueDesktopSession`), writes the service receipt on `onListening`, closes
  * `pe.db`, `cache.db`, bridge and MCP sessions on `onShutdown`, and may `requestShutdown`.
  */
+/**
+ * T3's own tools Pea keeps. Threads, delegation, workflows, worktrees, pull requests, issues,
+ * devices, preview, projects, environments, theme, feedback and attachments are T3's product, not
+ * Pea's; the harness's own shell, files, web and subagents are untouched. `tool_search` and
+ * `tool_call` only reach the tools listed here; harnesses that freeze their toolbox per turn
+ * (Antigravity) need them to reach any of them.
+ */
+export const peaT3Tools = [
+  "html_preview",
+  "html_render",
+  "send_to_user",
+  "request_secret",
+  "t3_background_wait",
+  "tool_search",
+  "tool_call",
+] as const;
+
 export interface T3PluginHost {
   registerHttpHandler: (handler: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
   registerWsUpgrade: (
@@ -76,6 +93,8 @@ export interface T3PluginHost {
   registerAgent: (agent: {
     readonly instructions: string;
     readonly claudeAutoCompactThreshold: number;
+    /** The only T3 MCP tools Pea gets. T3 refuses to start if it lacks one. */
+    readonly t3Tools: ReadonlyArray<string>;
   }) => void;
   registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
   resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
@@ -351,7 +370,11 @@ export default async function registerPePlugin(
       console.warn("pe-plugin: Mine is unavailable for the first workspace", error);
     }
     // Process-wide, before the first provider session. Document and selection stay in pe_find.
-    host.registerAgent({ instructions: peaAgentInstructions, claudeAutoCompactThreshold: 300_000 });
+    host.registerAgent({
+      instructions: peaAgentInstructions,
+      claudeAutoCompactThreshold: 300_000,
+      t3Tools: peaT3Tools,
+    });
     host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};
     // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.

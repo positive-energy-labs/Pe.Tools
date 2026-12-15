@@ -17,7 +17,12 @@ import { expect, test } from "vite-plus/test";
 import WebSocket from "ws";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { PAGE_LIBRARY_SOURCES } from "../src/page-library-sources.ts";
-import { claimsPeHttpPath, claimsPeWsPath, type T3PluginAuthResult } from "../src/plugin.ts";
+import {
+  claimsPeHttpPath,
+  claimsPeWsPath,
+  peaT3Tools,
+  type T3PluginAuthResult,
+} from "../src/plugin.ts";
 import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
 
 const hostOwnership = resolveDesktopHostConfig();
@@ -155,7 +160,11 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
   // `pea` rides beside `t3-code` in every provider session T3 opens, at Pe's one MCP path.
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
   expect(harness.agents).toEqual([
-    { instructions: peaAgentInstructions, claudeAutoCompactThreshold: 300_000 },
+    {
+      instructions: peaAgentInstructions,
+      claudeAutoCompactThreshold: 300_000,
+      t3Tools: peaT3Tools,
+    },
   ]);
   expect(harness.httpHandlers.length).toBeGreaterThan(0);
   expect(harness.wsHandlers.length).toBeGreaterThan(0);
