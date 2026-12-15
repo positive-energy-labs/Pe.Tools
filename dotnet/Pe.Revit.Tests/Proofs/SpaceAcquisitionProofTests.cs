@@ -78,6 +78,8 @@ public sealed class SpaceAcquisitionProofTests {
             var second = Scene.Write(doc, new SceneRequest([ids[0]], FocusOnly: true,
                 ContextRepresentation: SceneContextRepresentation.Meshes), focus);
             VerifyRetention(scene, payload, second, focus.ToArray(), Path.Combine(files.Root, "retention"));
+            VerifyLockedEviction(scene, payload, Path.Combine(files.Root, "eviction"));
+            VerifyReadOnlyVictim(scene, payload, Path.Combine(files.Root, "read-only"));
             using (var edit = new Transaction(doc, "Advance the tessellation epoch")) {
                 edit.Start();
                 ElementTransformUtils.MoveElement(doc, ids[0].ToElementId(), XYZ.BasisZ);
@@ -168,6 +170,69 @@ public sealed class SpaceAcquisitionProofTests {
         Assert.That(Hash(File.ReadAllBytes(file)), Is.EqualTo(first.Id));
         Assert.That(Hash(File.ReadAllBytes(Path.Combine(root, second.Id + ".bin"))), Is.EqualTo(second.Id));
         Assert.That(Directory.GetFiles(root, "*.tmp"), Is.Empty);
+    }
+
+    // A reader that opens an expired scene without delete sharing (Python open(path, "rb")) must not abort an
+    // unrelated publish. The held victim keeps its slot; a removable one is evicted; fresh files survive.
+    internal static void VerifyLockedEviction(SceneMetadata scene, byte[] payload, string root, Func<string, IDisposable>? hold = null) {
+        hold ??= path => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Directory.CreateDirectory(root);
+        string Write(int i, double ageDays) {
+            var path = Path.Combine(root, $"{i:x64}.bin");
+            File.WriteAllBytes(path, [(byte)i, 1, 2]);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-ageDays));
+            return path;
+        }
+        SceneArtifact Publish(byte salt) {
+            var bytes = payload.ToArray();
+            bytes[0] ^= salt;
+            using var input = new MemoryStream(bytes, false);
+            return SpaceSceneOps.Publish(scene, input, root);
+        }
+        string[] Scenes() => Directory.GetFiles(root, "*.bin").Select(Path.GetFileName).OrderBy(n => n).ToArray()!;
+        var locked = Write(1, 3);
+        var removable = Write(2, 2);
+        var fresh = Enumerable.Range(3, SpaceSceneOps.MaxScenes - 2).Select(i => Write(i, 0)).ToArray();
+        var unrelated = Path.Combine(root, "diagnostic.bin");
+        File.WriteAllBytes(unrelated, [7]);
+        File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-9));
+        using (hold(locked)) {
+            var published = Publish(1);
+            var names = Scenes();
+            Assert.Multiple(() => {
+                Assert.That(File.Exists(locked), Is.True, "a held victim is skipped, not deleted");
+                Assert.That(File.Exists(removable), Is.False, "the removable expired victim makes room");
+                Assert.That(fresh.All(File.Exists), Is.True, "fresh files survive");
+                Assert.That(File.Exists(unrelated), Is.True, "unrelated names are never evicted");
+                Assert.That(Hash(File.ReadAllBytes(Path.Combine(root, published.Id + ".bin"))), Is.EqualTo(published.Id));
+                Assert.That(names.Count(n => n != "diagnostic.bin"), Is.EqualTo(SpaceSceneOps.MaxScenes), "the held victim still counts");
+            });
+            var refused = Assert.Throws<IOException>(() => Publish(2), "only held and fresh victims remain");
+            Assert.That(refused!.Message, Does.Contain("fill the disk cache"));
+            Assert.That(Scenes(), Is.EqualTo(names), "the refusal left every scene in place: nothing evictable remained");
+            Assert.That(Directory.GetFiles(root, "*.tmp"), Is.Empty);
+        }
+        Assert.That(Publish(2).Id, Is.Not.Empty, "the released victim is evicted on the next publish");
+        Assert.That(File.Exists(locked), Is.False);
+    }
+
+    // A victim that cannot be deleted for any reason other than a pending delete surfaces its own error, not a retry hint.
+    internal static void VerifyReadOnlyVictim(SceneMetadata scene, byte[] payload, string root) {
+        Directory.CreateDirectory(root);
+        var stuck = Path.Combine(root, $"{1:x64}.bin");
+        File.WriteAllBytes(stuck, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(stuck, DateTime.UtcNow.AddDays(-3));
+        File.SetAttributes(stuck, FileAttributes.ReadOnly);
+        for (var i = 2; i <= SpaceSceneOps.MaxScenes; i++) File.WriteAllBytes(Path.Combine(root, $"{i:x64}.bin"), [(byte)i]);
+        var before = Directory.GetFiles(root, "*.bin").OrderBy(n => n).ToArray();
+        try {
+            var bytes = payload.ToArray();
+            bytes[0] ^= 3;
+            using var input = new MemoryStream(bytes, false);
+            Assert.Throws<UnauthorizedAccessException>(() => SpaceSceneOps.Publish(scene, input, root), "the access error surfaces");
+            Assert.That(Directory.GetFiles(root, "*.bin").OrderBy(n => n).ToArray(), Is.EqualTo(before), "no scene removed or published");
+            Assert.That(Directory.GetFiles(root, "*.tmp"), Is.Empty);
+        } finally { File.SetAttributes(stuck, FileAttributes.Normal); }
     }
 
     private static void VerifyLiveIdentity(Element element, string root) {

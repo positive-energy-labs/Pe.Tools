@@ -101,19 +101,28 @@ internal static class SpaceSceneOps {
             catch (UnauthorizedAccessException) { } // Pending delete (live vertices).
         }
         var fresh = DateTime.UtcNow.AddMinutes(-1);
-        var count = 1;
         if (bytes > MaxSceneBytes) throw new IOException("Scene exceeds the disk cache budget.");
-        foreach (var file in directory.EnumerateFiles("*.bin").OrderByDescending(f => f.LastWriteTimeUtc)) {
-            // The host route owns only lowercase SHA-256 names. Never evict unrelated binary files.
+        // The host route owns only lowercase SHA-256 names. Never evict unrelated binary files.
+        var scenes = directory.EnumerateFiles("*.bin").Where(file => {
             var name = Path.GetFileNameWithoutExtension(file.Name);
-            if (file.Extension != ".bin" || name.Length != 64 || name == id
-                || !name.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
-            if (count < MaxScenes && file.Length <= MaxSceneBytes - bytes) {
-                count++;
-                bytes += file.Length;
-            } else if (file.LastWriteTimeUtc >= fresh) {
-                throw new IOException("Recent scene exports fill the disk cache. Retry in one minute.");
-            } else file.Delete();
+            return file.Extension == ".bin" && name.Length == 64 && name != id
+                && name.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        }).OrderBy(f => f.LastWriteTimeUtc).ToList();
+        var count = 1 + scenes.Count;
+        bytes += scenes.Sum(f => f.Length);
+        // Evict oldest first. A victim a reader holds without delete sharing keeps its space and slot. A reader that shares
+        // delete loses the name at once but keeps the bytes until it closes: that bounded overshoot is counted as freed.
+        foreach (var file in scenes.TakeWhile(f => f.LastWriteTimeUtc < fresh)) {
+            if (count <= MaxScenes && bytes <= MaxSceneBytes) break;
+            var length = file.Length; // FileInfo.Delete invalidates the cached length.
+            try { file.Delete(); }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { continue; } // Open without delete sharing.
+            catch (UnauthorizedAccessException) when (!File.Exists(file.FullName)) { } // Pending delete. Read-only and access denied surface.
+            if (File.Exists(file.FullName)) continue;
+            count--;
+            bytes -= length;
         }
+        if (count > MaxScenes || bytes > MaxSceneBytes)
+            throw new IOException("Recent or in-use scene exports fill the disk cache. Retry in one minute.");
     }
 }
