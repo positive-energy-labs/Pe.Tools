@@ -105,7 +105,7 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
         }
     }
 
-    private static string CreateSource(UIApplication uiApplication, string directory) {
+    internal static string CreateSource(UIApplication uiApplication, string directory) {
         var sourcePath = Path.Combine(directory, "source.rvt");
         var source = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
@@ -125,7 +125,7 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
         return sourcePath;
     }
 
-    private static RevitLinkInstance Link(Document document, string sourcePath) {
+    internal static RevitLinkInstance Link(Document document, string sourcePath) {
         using var tx = new Transaction(document, "Place ledger witness link");
         tx.Start();
         using var options = new RevitLinkOptions(false);
