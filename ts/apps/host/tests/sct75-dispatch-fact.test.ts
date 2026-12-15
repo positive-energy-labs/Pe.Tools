@@ -6,244 +6,39 @@
  * Each case asserts the HTTP status, whether the body/header claims never-sent, and whether the
  * transport saw a dispatch, so a claim of never-sent is checked against the wire itself.
  */
-import { NodeHttpServer } from "@effect/platform-node";
+
 import {
   ADMISSION_RESEND_HEADER,
   canonicalRouteInput,
-  documentKeySchema,
   type ActionAdmission,
-  type DocumentKey,
 } from "@pe/host-contracts/agent";
-import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
+
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
-import {
-  Refused,
-  RevitFleet,
-  RevitTransport,
-  type RevitRoster,
-  type RevitSessionRef,
-} from "@pe/host-core";
-import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { Refused } from "@pe/host-core";
+
+import { PeaCliCommands } from "@pe/mcps";
 import { submitAction } from "@pe/product-catalog/client/actions";
-import { readOutbox } from "@pe/runtime/context";
-import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
-import { HttpRouter } from "effect/http";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { claimDoOutbox, readOutbox, writeOutbox } from "@pe/runtime/context";
+import { Effect } from "effect";
+
+import { readdirSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { createServer, request as forward, type IncomingHttpHeaders } from "node:http";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { dispatchRead, ReadTrace } from "../../../packages/host-core/src/fleet/revit-read.ts";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { makePeAppLayer } from "../src/app.ts";
-import { desktopHostLayer } from "../src/compose.ts";
-import {
-  desktopPeDbPath,
-  resolveDesktopHostConfig,
-  toDesktopCapabilities,
-} from "../src/desktop-config.ts";
+
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 import { settle } from "./effect-test.ts";
 
-const evidence = (line: object) => {
-  const text = JSON.stringify(line);
-  console.log("sct75.control", text);
-  if (process.env.SCT75_EVIDENCE) appendFileSync(process.env.SCT75_EVIDENCE, text + "\n");
-};
-const KEY: DocumentKey = documentKeySchema.parse("sct75-model");
-const READ = "revit.detail.element-digest-diff";
-const encoder = new TextEncoder();
-const fenceOf = (t: string) => ({ incarnationId: `inc-${t}`, openId: `open-${t}`, keyEpoch: 1 });
-const ref = (t: string, pid: number): RevitSessionRef => ({
-  sessionId: `revit-${t}`,
-  process: { id: pid, startUtcUnixMs: 1_700_000_000_000 + pid, instanceId: t },
-  year: 2026,
-  sdkSessionId: `sdk-${t}`,
-  buildStamp: "sct75",
-  selector: { lane: "dev", serviceName: `sct75-${t}`, sourceRoot: null, installedRoot: null },
-});
-const snapshot = (t: string) =>
-  JSON.stringify({
-    event: "snapshot",
-    incarnationId: fenceOf(t).incarnationId,
-    seq: 1,
-    documents: [
-      {
-        openId: fenceOf(t).openId,
-        key: KEY,
-        fence: fenceOf(t),
-        title: "Model.rvt",
-        path: `C:/models/${t}/Model.rvt`,
-        isActive: true,
-        isFamilyDocument: false,
-        changeRevision: 1,
-        projectHome: null,
-      },
-    ],
-  });
-
-type Wire = { requestId: string; key: string; target: unknown };
-/** What the peer answers one `POST /op/run`: an HTTP status and a bridge op frame. */
-type Reply = (sent: Wire) => { status: number; frame: object };
-
-async function boot() {
-  const root = mkdtempSync(join(tmpdir(), "pe-sct75-"));
-  const stateDir = join(root, "state");
-  const userHome = join(root, "user-home");
-  const firmHome = join(root, "shared-drive", "Software", "Pe.Tools");
-  for (const dir of [stateDir, userHome, firmHome]) mkdirSync(dir, { recursive: true });
-  // The action client's Node outbox lives under the runtime root, owned by the terminal context.
-  const ENV = [
-    "PE_TOOLS_PRODUCT_HOME",
-    "PE_TOOLS_SHARED_ROOT",
-    "PE_HOST_RUNTIME_ROOT",
-    HOST_CONTEXT_VARIABLE,
-  ] as const;
-  const previous = ENV.map((name) => process.env[name]);
-  process.env.PE_TOOLS_PRODUCT_HOME = userHome;
-  process.env.PE_TOOLS_SHARED_ROOT = firmHome;
-  process.env.PE_HOST_RUNTIME_ROOT = stateDir;
-
-  const sent: Array<Wire & { session: string }> = [];
-  let reply: Reply = (w) => ({ status: 200, frame: { ...w, verdict: "ok", result: null } });
-  const rosters = await settle(Queue.unbounded<RevitRoster>());
-  const feeds = new Map<string, Queue.Queue<string>>();
-  for (const t of ["a", "c"]) feeds.set(`revit-${t}`, await settle(Queue.unbounded<string>()));
-  // A holds the document; C is connected but never reports its documents, so the fleet's
-  // document list stays incomplete and a bare key cannot be admitted.
-  await settle(
-    Queue.offer(rosters, { sessions: [ref("a", 7501), ref("c", 7503)], complete: true }),
-  );
-  await settle(Queue.offer(feeds.get("revit-a")!, snapshot("a")));
-  const transport = Layer.succeed(
-    RevitTransport,
-    RevitTransport.of({
-      roster: Stream.fromQueue(rosters),
-      events: (sessionId) => Stream.fromQueue(feeds.get(sessionId)!),
-      exchange: (session, request) =>
-        Effect.sync(() => {
-          const { key, requestId, target } = JSON.parse(request.body ?? "{}");
-          if (request.method !== "POST" || request.path !== "/op/run")
-            return { status: 404, body: encoder.encode("{}") };
-          sent.push({ session, key, requestId, target });
-          const { status, frame } = reply({ requestId, key, target });
-          return { status, body: encoder.encode(JSON.stringify(frame)) };
-        }),
-    }),
-  );
-
-  const config = {
-    ...resolveDesktopHostConfig(),
-    rootPath: stateDir,
-    stateTree: () => stateTree(stateDir),
-  };
-  const dbPath = desktopPeDbPath(config);
-  const scope = Scope.makeUnsafe();
-  const server = createServer();
-  let port = 0;
-  const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-  const readRuntime: DesktopReadRuntime = {};
-  const coreLayer = desktopHostLayer(config, {
-    readRuntime,
-    ports: {
-      authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
-      revitTransportLayer: transport,
-      principalVerifier: { port: () => port },
-    },
-  });
-  const { routes, services } = makePeAppLayer(
-    {
-      config,
-      coreLayer,
-      readRuntime,
-      capabilities: { ...toDesktopCapabilities(config), revit: true },
-      lifecycle: { handle },
-      webRoot: null,
-    },
-    () => port,
-  );
-  const ctx = await settle(
-    Layer.build(
-      services.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
-      ),
-    ).pipe(Scope.provide(scope)),
-  );
-  const serviceLayer = Layer.succeedContext(ctx);
-  const http = await settle(
-    HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
-  );
-  server.on(
-    "request",
-    await settle(NodeHttpServer.makeHandler(http, { scope }).pipe(Effect.provide(serviceLayer))),
-  );
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  port = (server.address() as { port: number }).port;
-  Deferred.doneUnsafe(
-    handle,
-    Effect.succeed({
-      serviceFile: {
-        pid: process.pid,
-        port,
-        serviceName: config.serviceName,
-        shutdownToken: "sct75",
-        startedAtUtc: new Date().toISOString(),
-        version: "0.0.0-test",
-        contractVersion: 1,
-        lane: config.lane,
-        executablePath: process.execPath,
-      },
-      release: async () => {},
-    } as unknown as ServiceHostHandle),
-  );
-
-  const fleet = Context.get(ctx, RevitFleet);
-  const roster = () => settle(fleet.roster);
-  await expect
-    .poll(async () => (await roster()).documents.some((d) => d.sessionId === "revit-a"))
-    .toBe(true);
-  const token = mintContext({ kind: "human", via: "cli" });
-  process.env[HOST_CONTEXT_VARIABLE] = reveal(token);
-  const auth = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(token) };
-  return {
-    ctx,
-    dbPath,
-    fleet,
-    sent,
-    roster,
-    auth,
-    base: `http://127.0.0.1:${port}`,
-    answer: (next: Reply) => {
-      reply = next;
-    },
-    close: async () => {
-      retireContext(token);
-      server.closeAllConnections();
-      await new Promise<void>((done) => server.close(() => done()));
-      await settle(Scope.close(scope, Effect.exit(Effect.void) as never));
-      ENV.forEach((name, i) => {
-        if (previous[i] === undefined) delete process.env[name];
-        else process.env[name] = previous[i];
-      });
-      closeSharedPeDb(dbPath);
-      try {
-        rmSync(root, { recursive: true, force: true });
-      } catch {}
-    },
-  };
-}
-type H = Awaited<ReturnType<typeof boot>>;
+import { boot, evidence, fenceOf, frame, KEY, READ, type H, type Reply } from "./sct75-harness.ts";
 
 type Selector = { session?: string; fence?: object };
 const exactA: Selector = { session: "revit-a", fence: fenceOf("a") };
@@ -305,10 +100,6 @@ async function act(h: H, c: string, select: Selector, key = READ, input: object 
   evidence({ case: c, ...out, body });
   return out;
 }
-
-const frame =
-  (verdict: string, extra: object = {}): Reply =>
-  (w) => ({ status: 200, frame: { requestId: w.requestId, key: w.key, verdict, ...extra } });
 
 /** Ran in Revit (or may have): never claims it was not sent. Soft, so one run records every case. */
 const attempted = (out: { notDispatched: boolean; dispatched: number }) => {
@@ -576,6 +367,13 @@ test("SCT-75 a lost acknowledgment keeps the pending id: an ambiguous resend ref
 
     // ── A resend whose current attempt is refused before dispatch still proves nothing about the
     // earlier send: here both were refused, but the client cannot know, so the id stays. ──
+    // The discard is set long past (beyond the journal's resend clock-skew allowance), so this
+    // resend's own stale target decides it rather than the discard (SCT-75 R4).
+    const db = new DatabaseSync(h.dbPath);
+    db.prepare("UPDATE kv SET value = ? WHERE ns = 'meta' AND key = 'discarded_at'").run(
+      new Date(Date.now() - 10 * 60_000).toISOString(),
+    );
+    db.close();
     const staleId = randomUUID();
     const stale = {
       ...scriptAdmission(staleId),
@@ -799,6 +597,299 @@ test("SCT-75 a refusal that names no dispatch fact claims nothing", async () => 
     });
     expect(closed.dispatched).toBe(0);
     expect(closed.notDispatched, JSON.stringify(closed)).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("SCT-75 a read retried after its own dispatch never claims the retry's refusal", async () => {
+  const h = await boot();
+  try {
+    const at = (openId: string): Selector => ({
+      session: "revit-a",
+      fence: { ...fenceOf("a"), openId },
+    });
+    // The reuse-backed reads: `/call` serves the space sweep, `/pe/do` the schedule grid.
+    const doors = [
+      { door: call, key: "revit.detail.space-sweep", input: {} },
+      { door: act, key: "schedule.grid.snapshot", input: { scheduleName: "Door Schedule" } },
+    ];
+    // First attempt, refused before any send: still claims never-sent on both doors.
+    for (const { door, key, input } of doors)
+      unsent(await door(h, "reuse-first-attempt-stale", at("gone"), key, input), 0);
+    // Revit runs the read, and the document reopens before the answer lands. The reuse loop
+    // retries; the retry's roster refusal is pre-send for itself, but this request already ran.
+    let opening = fenceOf("a").openId;
+    for (const [i, { door, key, input }] of doors.entries()) {
+      const next = `reopened-${i}`;
+      h.answer(async (w) => {
+        await h.reopen(next, i + 2);
+        return frame("ok", { result: { documentTitle: "Model", entries: [] } })(w);
+      });
+      const out = await door(h, "reuse-retry-after-dispatch", at(opening), key, input);
+      expect(out.code).toBe("stale-fence");
+      attempted(out);
+      opening = next;
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+/** The CLI's do-outbox records actually on disk under the host's runtime root, by action id. */
+const doOutboxOnDisk = (h: H): string[] =>
+  readdirSync(h.stateDir, { recursive: true, encoding: "utf8" })
+    .filter((f) => /(^|[\\/])do-outbox[\\/][^\\/]+\.json$/.test(f))
+    .map(
+      (f) =>
+        (JSON.parse(readFileSync(join(h.stateDir, f), "utf8")) as { actionId: string }).actionId,
+    );
+
+/** The real `pea host call` entry (cliDo underneath), as a person runs it. */
+const peaHostCall = (h: H, values: Record<string, unknown>) =>
+  new PeaCliCommands({ hostBaseUrl: h.base, timeoutMs: 5_000 })
+    .hostCommand()
+    .subCommands.call.run({
+      values: { host: h.base, ...values },
+      explicit: {},
+      positionals: [],
+      commandPath: ["host", "call"],
+    } as never)
+    .then(
+      () => undefined,
+      (error: Error) => error,
+    );
+
+test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice", async () => {
+  const h = await boot();
+  const SKEW = 5 * 60_000; // The journal's accepted client-clock skew.
+  try {
+    h.answer(scriptRan);
+    // What a journal restore leaves (as in the lost-ack case): rows gone, `discarded_at` set.
+    const discard = (at = new Date()) => {
+      const db = new DatabaseSync(h.dbPath);
+      try {
+        db.prepare("DELETE FROM command").run();
+        db.prepare("DELETE FROM op_attempt").run();
+        db.prepare(
+          "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
+        ).run(at.toISOString());
+        return at.getTime();
+      } finally {
+        db.close();
+      }
+    };
+    const doBody = (id: string) => ({
+      id,
+      key: "op:scripting.execute",
+      target: { kind: "document", key: KEY, session: "revit-a" },
+      input: { scriptContent: 'WriteLine("sct75");', permissionMode: "WriteTransaction" },
+    });
+    /** One resend on a door, with a controlled first-send time: wire body, header, peer dispatches. */
+    const resend = async (door: "/actions" | "/pe/do", c: string, id: string, sentAt: number) => {
+      const from = h.sent.length;
+      const res = await fetch(`${h.base}${door}`, {
+        method: "POST",
+        headers: { ...h.auth, [ADMISSION_RESEND_HEADER]: new Date(sentAt).toISOString() },
+        body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
+      });
+      const text = await res.text();
+      await new Promise((done) => setTimeout(done, 300));
+      const out = {
+        door,
+        status: res.status,
+        code: /"(journal\.[a-z-]+)"/.exec(text)?.[1] ?? null,
+        admitted: res.status === 202 || /"state":"(running|succeeded)"/.test(text),
+        header: res.headers.get("x-pe-not-dispatched") === "1",
+        bodyFlag: text.includes('"notDispatched":true'),
+        peerDispatches: h.sent.length - from,
+      };
+      evidence({
+        case: c,
+        sentAt: new Date(sentAt).toISOString(),
+        ...out,
+        body: text.slice(0, 400),
+      });
+      return out;
+    };
+    const firstSend = async (door: "/actions" | "/pe/do", id: string) => {
+      const from = h.sent.length;
+      const res = await fetch(`${h.base}${door}`, {
+        method: "POST",
+        headers: h.auth,
+        body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
+      });
+      await res.text();
+      await expect.poll(() => h.sent.length - from).toBe(1);
+      return Date.now();
+    };
+    const refusedOnce = (out: Awaited<ReturnType<typeof resend>>) => {
+      expect.soft(out.code, JSON.stringify(out)).toBe("journal.discarded");
+      expect.soft(out.peerDispatches, JSON.stringify(out)).toBe(0);
+      expect.soft(out.header || out.bodyFlag, JSON.stringify(out)).toBe(false);
+    };
+
+    for (const door of ["/actions", "/pe/do"] as const) {
+      // Ran once, ack lost, journal discarded, then the same id resent with the first-send time a
+      // client whose clock ran 2 min / 4 min 59 s ahead stamped. Before the fix: admitted again.
+      for (const skew of [120_000, 299_000]) {
+        const id = randomUUID();
+        const firstAt = await firstSend(door, id);
+        discard();
+        refusedOnce(await resend(door, `r4${door}/skew-${skew}`, id, firstAt + skew));
+      }
+      // Boundary: exactly discardedAt + allowance is still ambiguous.
+      const eqId = randomUUID();
+      await firstSend(door, eqId);
+      const discardedAt = discard();
+      refusedOnce(await resend(door, `r4${door}/at-discard+allowance`, eqId, discardedAt + SKEW));
+      // A first send stamped strictly after discardedAt + allowance, its ack lost before the host
+      // saw it: admitted once.
+      await new Promise((done) => setTimeout(done, 5));
+      const laterId = randomUUID();
+      const later = await resend(
+        door,
+        `r4${door}/after-discard+allowance`,
+        laterId,
+        discardedAt + SKEW + 1,
+      );
+      expect.soft(later.admitted, JSON.stringify(later)).toBe(true);
+      expect.soft(later.peerDispatches, JSON.stringify(later)).toBe(1);
+      // Future limit, with the discard a minute back so only the future check decides.
+      discard(new Date(Date.now() - 60_000));
+      const inside = await resend(
+        door,
+        `r4${door}/host+allowance-1s`,
+        randomUUID(),
+        Date.now() + SKEW - 1_000,
+      );
+      expect
+        .soft([inside.admitted, inside.peerDispatches], JSON.stringify(inside))
+        .toEqual([true, 1]);
+      const beyond = await resend(
+        door,
+        `r4${door}/host+allowance+1s`,
+        randomUUID(),
+        Date.now() + SKEW + 1_000,
+      );
+      expect
+        .soft([beyond.code, beyond.peerDispatches], JSON.stringify(beyond))
+        .toEqual(["journal.future-send", 0]);
+      // A row that survives still replays, never re-runs.
+      const keptId = randomUUID();
+      const keptAt = await firstSend(door, keptId);
+      const replay = await resend(door, `r4${door}/surviving-row-replay`, keptId, keptAt);
+      expect.soft([replay.code, replay.peerDispatches], JSON.stringify(replay)).toEqual([null, 0]);
+    }
+
+    // The real clients keep the pending id on that refusal.
+    // `submitAction` (/actions): its outbox record carries the skewed first-send time.
+    const webId = randomUUID();
+    const webFirst = await firstSend("/actions", webId);
+    discard();
+    const slot = `pe-action:${h.base}:${webId}:${canonicalRouteInput(null)}`;
+    writeOutbox(slot, {
+      id: webId,
+      admission: scriptAdmission(webId),
+      sentAt: new Date(webFirst + 120_000).toISOString(),
+    });
+    const from = h.sent.length;
+    const webErr = await submitAction(scriptAdmission(webId), h.base, 5_000).then(
+      () => undefined,
+      (e: Error & { notDispatched?: boolean }) => e,
+    );
+    const webOut = {
+      threw: webErr?.message ?? null,
+      errorNotDispatched: webErr?.notDispatched === true,
+      pending: readOutbox(slot)?.id ?? null,
+      peerDispatches: h.sent.length - from,
+    };
+    evidence({ case: "r4/submitAction/skew-120000", ...webOut });
+    expect
+      .soft(webOut, JSON.stringify(webOut))
+      .toMatchObject({ errorNotDispatched: false, pending: webId, peerDispatches: 0 });
+
+    // `pea host call` (/pe/do): its do-outbox record on disk carries the skewed first-send time.
+    const cliId = randomUUID();
+    const cliFirst = await firstSend("/pe/do", cliId);
+    discard();
+    claimDoOutbox(h.base, cliId, {
+      actionId: cliId,
+      firstSentAt: new Date(cliFirst + 120_000).toISOString(),
+      request: doBody(cliId) as never,
+    });
+    const cliFrom = h.sent.length;
+    const cliErr = await peaHostCall(h, {
+      key: "scripting.execute",
+      actionId: cliId,
+      documentKey: KEY,
+      bridgeSessionId: "revit-a",
+    });
+    const cliOut = {
+      threw: cliErr?.message ?? null,
+      onDisk: doOutboxOnDisk(h).includes(cliId),
+      peerDispatches: h.sent.length - cliFrom,
+    };
+    evidence({ case: "r4/pea-host-call/skew-120000", ...cliOut });
+    expect.soft(cliOut, JSON.stringify(cliOut)).toMatchObject({ onDisk: true, peerDispatches: 0 });
+  } finally {
+    await h.close();
+  }
+});
+
+test("SCT-75 R5 the real CLI drops its on-disk record only for a proven unsent first send", async () => {
+  const h = await boot();
+  try {
+    /** One `pea host call` of the native read under an explicit action id: what is left on disk. */
+    const run = async (c: string, id: string, reply: Reply, session = "revit-a") => {
+      h.answer(reply);
+      const from = h.sent.length;
+      const error = await peaHostCall(h, {
+        key: READ,
+        request: JSON.stringify(request),
+        actionId: id,
+        documentKey: KEY,
+        bridgeSessionId: session,
+      });
+      const out = {
+        threw: error?.message ?? null,
+        onDisk: doOutboxOnDisk(h).includes(id),
+        dispatched: h.sent.length - from,
+      };
+      evidence({ case: `r5-cli/${c}`, ...out });
+      return out;
+    };
+    // Proven unsent on a first send: the record goes.
+    const refused = await run(
+      "first-send-refused-before-dispatch",
+      randomUUID(),
+      frame("refused", { code: "op.refused-before-dispatch" }),
+    );
+    expect(refused).toMatchObject({ onDisk: false, dispatched: 1 });
+    const noSession = await run("first-send-no-such-session", randomUUID(), frame("ok"), "revit-z");
+    expect(noSession).toMatchObject({ onDisk: false, dispatched: 0 });
+    // Ran, or may have: the record stays.
+    const failedId = randomUUID();
+    const failed = await run(
+      "read-ran-and-failed",
+      failedId,
+      frame("failed", { detail: "Sync s1 has no digest (skipped-zero-change)." }),
+    );
+    expect(failed).toMatchObject({ onDisk: true, dispatched: 1 });
+    const unknownId = randomUUID();
+    const unknown = await run(
+      "read-outcome-unknown",
+      unknownId,
+      frame("refused", { code: BridgeWireCodes.AttemptOutcomeUnknown }),
+    );
+    expect(unknown).toMatchObject({ onDisk: true, dispatched: 1 });
+    // A resend whose own attempt is refused before dispatch proves nothing about the first send.
+    const resent = await run(
+      "resend-refused-before-dispatch",
+      failedId,
+      frame("refused", { code: "op.refused-before-dispatch" }),
+    );
+    expect(resent).toMatchObject({ onDisk: true, dispatched: 1 });
   } finally {
     await h.close();
   }
