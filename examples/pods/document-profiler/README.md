@@ -35,7 +35,7 @@ Score any scene artifact with no Revit connection (stdlib, deterministic):
 python -I tools/scene_readability.py "$env:LOCALAPPDATA/Positive Energy/Pe.Tools/cache/space-scenes/<hash>.bin"
 ```
 
-It reports square-in-plan context boxes, box sizes, context by category, noise categories and run bearings, and ends with a one-line verdict. A clean verdict is not proof that the scene reads. Method and history: [docs/features/spatial/READING-REVIT.md](../../../docs/features/spatial/READING-REVIT.md).
+It reports square-in-plan context boxes, box sizes, context by category, noise categories and run bearings. `verdict` judges only how the captured geometry reads; a clean verdict is not proof that the scene reads. `coverage` says what the scene could not see: `complete`, or `partial:` with unread sources, deferred geometry reads and any acquisition-budget cut (`coverageGaps` and `unreadSources` hold the counts). Read both. Method and history: [docs/features/spatial/READING-REVIT.md](../../../docs/features/spatial/READING-REVIT.md).
 
 ## Read existing journals
 
