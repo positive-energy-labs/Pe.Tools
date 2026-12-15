@@ -44,8 +44,9 @@ internal static class GeometryLedger {
     // (idle link tripwire, OriginalCurves on an older world) is charged to the live epoch. Unobserved, every read
     // mints a new value: keep the operation's, or a re-touch counts twice and Snapshot drops earlier ids (SCT-26).
     // The standalone touches (Partition.PrewitnessOnIdle, Verbs.OriginalCurves) run only in the payload, where AppCore
-    // wires observation before Space, so they read the live epoch. Only a test inside SuspendForTest touches unobserved
-    // outside an operation, and joins the last operation's epoch (SCT-45).
+    // wires observation before Space, so they read the live epoch. Two cases touch unobserved outside an operation and
+    // join the last operation's epoch: a test inside SuspendForTest, and a dev script that loads its own Pe.Revit and
+    // Pe.Revit.Space copy (observation never wired there). Counts only; the script's stay in its private ledger (SCT-45).
     internal static void Touch(Element element) {
         var document = element.Document;
         var key = PeDocumentIdentity.KeyOf(document).Value;
