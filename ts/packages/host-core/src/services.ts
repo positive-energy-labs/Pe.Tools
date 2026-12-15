@@ -89,6 +89,9 @@ export interface FleetRoster {
   readonly lineage?: ReadonlyArray<DocumentLineageEvent>;
   /** False while some Revit process is unreadable: absence is then not evidence of death. */
   readonly complete: boolean;
+  /** Set (with `complete: false`) while discovery itself cannot read every Revit process, so a
+   *  session may be missing from `sessions`. A known session's lost stream alone leaves it unset. */
+  readonly discoveryIncomplete?: true;
 }
 export type FleetEvent =
   | { readonly type: "roster"; readonly roster: FleetRoster }

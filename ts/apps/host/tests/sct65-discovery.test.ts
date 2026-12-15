@@ -399,6 +399,7 @@ async function act(
       sessions: r.sessions.map((s) => s.sessionId),
       holders: r.documents.map((d) => d.sessionId),
       complete: r.complete,
+      discoveryIncomplete: r.discoveryIncomplete ?? false,
     },
     ...out,
   });
@@ -436,6 +437,7 @@ async function run(discovery: { sessions: S[]; complete: boolean }, body: (h: H)
 test("SCT-65 a: incomplete discovery with one visible A refuses a bare key for preview and draw", async () => {
   await run({ sessions: ["a"], complete: false }, async (h) => {
     expect((await h.roster()).complete).toBe(false);
+    expect((await h.roster()).discoveryIncomplete).toBe(true);
     const draw = await h.stage();
     const preview = await act(h, "a", "bare-preview", "rooms.draw.preview", draw, keyOnly);
     const drawn = await act(h, "a", "bare-draw", "rooms.draw", draw, keyOnly);
@@ -467,7 +469,10 @@ test("SCT-65 b: a known-complete sole session whose stream was lost still binds 
       sessions: r.sessions.map((s) => s.sessionId),
       holders: r.documents.map((d) => d.sessionId),
       complete: r.complete,
+      discoveryIncomplete: r.discoveryIncomplete ?? false,
     });
+    // A lost stream on a known sole session is not unknown discovery.
+    expect(r.discoveryIncomplete).toBeUndefined();
     const draw = await h.stage();
     const preview = await act(h, "b", "bare-preview", "rooms.draw.preview", draw, keyOnly);
     succeededOnA(preview, PREVIEW_NATIVE);

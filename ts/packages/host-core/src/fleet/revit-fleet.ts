@@ -238,6 +238,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           documents,
           ...(lineage.length ? { lineage } : {}),
           complete,
+          ...(!transportComplete && { discoveryIncomplete: true as const }),
         };
       };
 
