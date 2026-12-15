@@ -14,10 +14,17 @@ import {
   type ActionAdmission,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  hostProcessIdentity,
+} from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
+import {
+  type ServiceHostHandle,
+  serviceCredentials,
+} from "@pe/host-contracts/node/service-credentials";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import {
   Refused,
@@ -27,11 +34,12 @@ import {
   type RevitSessionRef,
 } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
+import { PeaCliCommands } from "@pe/mcps";
 import { submitAction } from "@pe/product-catalog/client/actions";
-import { readOutbox } from "@pe/runtime/context";
+import { claimDoOutbox, readOutbox, writeOutbox } from "@pe/runtime/context";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { createServer, request as forward, type IncomingHttpHeaders } from "node:http";
@@ -141,8 +149,9 @@ async function boot() {
     }),
   );
 
+  const owner = resolveDesktopHostConfig();
   const config = {
-    ...resolveDesktopHostConfig(),
+    ...owner,
     rootPath: stateDir,
     stateTree: () => stateTree(stateDir),
   };
@@ -191,23 +200,20 @@ async function boot() {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   port = (server.address() as { port: number }).port;
-  Deferred.doneUnsafe(
-    handle,
-    Effect.succeed({
-      serviceFile: {
-        pid: process.pid,
-        port,
-        serviceName: config.serviceName,
-        shutdownToken: "sct75",
-        startedAtUtc: new Date().toISOString(),
-        version: "0.0.0-test",
-        contractVersion: 1,
-        lane: config.lane,
-        executablePath: process.execPath,
-      },
-      release: async () => {},
-    } as unknown as ServiceHostHandle),
-  );
+  // A real service receipt, as a running host leaves one: the CLI trusts only this address.
+  const claimed = await serviceCredentials.claimServiceHost(productRoot(owner), {
+    name: config.serviceName,
+    port,
+    version: "0.0.0-test",
+    lane: config.lane,
+    sourceRoot: config.sourceRoot ?? undefined,
+    executablePath: process.execPath,
+    shutdown: hostProcessIdentity.shutdownPath,
+    health: hostProcessIdentity.healthPath,
+    policy: { evicts: [] },
+  });
+  if (!claimed.claimed) throw new Error("the test host could not claim its service receipt");
+  Deferred.doneUnsafe(handle, Effect.succeed(claimed.handle));
 
   const fleet = Context.get(ctx, RevitFleet);
   const roster = () => settle(fleet.roster);
@@ -220,6 +226,7 @@ async function boot() {
   return {
     ctx,
     dbPath,
+    stateDir,
     fleet,
     sent,
     roster,
@@ -240,6 +247,7 @@ async function boot() {
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
       await settle(Scope.close(scope, Effect.exit(Effect.void) as never));
+      await claimed.handle.release();
       ENV.forEach((name, i) => {
         if (previous[i] === undefined) delete process.env[name];
         else process.env[name] = previous[i];
@@ -587,6 +595,13 @@ test("SCT-75 a lost acknowledgment keeps the pending id: an ambiguous resend ref
 
     // ── A resend whose current attempt is refused before dispatch still proves nothing about the
     // earlier send: here both were refused, but the client cannot know, so the id stays. ──
+    // The discard is set long past (beyond the journal's resend clock-skew allowance), so this
+    // resend's own stale target decides it rather than the discard (SCT-75 R4).
+    const db = new DatabaseSync(h.dbPath);
+    db.prepare("UPDATE kv SET value = ? WHERE ns = 'meta' AND key = 'discarded_at'").run(
+      new Date(Date.now() - 10 * 60_000).toISOString(),
+    );
+    db.close();
     const staleId = randomUUID();
     const stale = {
       ...scriptAdmission(staleId),
@@ -844,6 +859,207 @@ test("SCT-75 a read retried after its own dispatch never claims the retry's refu
       attempted(out);
       opening = next;
     }
+  } finally {
+    await h.close();
+  }
+});
+
+/** The CLI's do-outbox records actually on disk under the host's runtime root, by action id. */
+const doOutboxOnDisk = (h: H): string[] =>
+  readdirSync(h.stateDir, { recursive: true, encoding: "utf8" })
+    .filter((f) => /(^|[\\/])do-outbox[\\/][^\\/]+\.json$/.test(f))
+    .map(
+      (f) =>
+        (JSON.parse(readFileSync(join(h.stateDir, f), "utf8")) as { actionId: string }).actionId,
+    );
+
+/** The real `pea host call` entry (cliDo underneath), as a person runs it. */
+const peaHostCall = (h: H, values: Record<string, unknown>) =>
+  new PeaCliCommands({ hostBaseUrl: h.base, timeoutMs: 5_000 })
+    .hostCommand()
+    .subCommands.call.run({
+      values: { host: h.base, ...values },
+      explicit: {},
+      positionals: [],
+      commandPath: ["host", "call"],
+    } as never)
+    .then(
+      () => undefined,
+      (error: Error) => error,
+    );
+
+test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice", async () => {
+  const h = await boot();
+  const SKEW = 5 * 60_000; // The journal's accepted client-clock skew.
+  try {
+    h.answer(scriptRan);
+    // What a journal restore leaves (as in the lost-ack case): rows gone, `discarded_at` set.
+    const discard = (at = new Date()) => {
+      const db = new DatabaseSync(h.dbPath);
+      try {
+        db.prepare("DELETE FROM command").run();
+        db.prepare("DELETE FROM op_attempt").run();
+        db.prepare(
+          "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
+        ).run(at.toISOString());
+        return at.getTime();
+      } finally {
+        db.close();
+      }
+    };
+    const doBody = (id: string) => ({
+      id,
+      key: "op:scripting.execute",
+      target: { kind: "document", key: KEY, session: "revit-a" },
+      input: { scriptContent: 'WriteLine("sct75");', permissionMode: "WriteTransaction" },
+    });
+    /** One resend on a door, with a controlled first-send time: wire body, header, peer dispatches. */
+    const resend = async (door: "/actions" | "/pe/do", c: string, id: string, sentAt: number) => {
+      const from = h.sent.length;
+      const res = await fetch(`${h.base}${door}`, {
+        method: "POST",
+        headers: { ...h.auth, [ADMISSION_RESEND_HEADER]: new Date(sentAt).toISOString() },
+        body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
+      });
+      const text = await res.text();
+      await new Promise((done) => setTimeout(done, 300));
+      const out = {
+        door,
+        status: res.status,
+        code: /"(journal\.[a-z-]+)"/.exec(text)?.[1] ?? null,
+        admitted: res.status === 202 || /"state":"(running|succeeded)"/.test(text),
+        header: res.headers.get("x-pe-not-dispatched") === "1",
+        bodyFlag: text.includes('"notDispatched":true'),
+        peerDispatches: h.sent.length - from,
+      };
+      evidence({
+        case: c,
+        sentAt: new Date(sentAt).toISOString(),
+        ...out,
+        body: text.slice(0, 400),
+      });
+      return out;
+    };
+    const firstSend = async (door: "/actions" | "/pe/do", id: string) => {
+      const from = h.sent.length;
+      const res = await fetch(`${h.base}${door}`, {
+        method: "POST",
+        headers: h.auth,
+        body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
+      });
+      await res.text();
+      await expect.poll(() => h.sent.length - from).toBe(1);
+      return Date.now();
+    };
+    const refusedOnce = (out: Awaited<ReturnType<typeof resend>>) => {
+      expect.soft(out.code, JSON.stringify(out)).toBe("journal.discarded");
+      expect.soft(out.peerDispatches, JSON.stringify(out)).toBe(0);
+      expect.soft(out.header || out.bodyFlag, JSON.stringify(out)).toBe(false);
+    };
+
+    for (const door of ["/actions", "/pe/do"] as const) {
+      // Ran once, ack lost, journal discarded, then the same id resent with the first-send time a
+      // client whose clock ran 2 min / 4 min 59 s ahead stamped. Before the fix: admitted again.
+      for (const skew of [120_000, 299_000]) {
+        const id = randomUUID();
+        const firstAt = await firstSend(door, id);
+        discard();
+        refusedOnce(await resend(door, `r4${door}/skew-${skew}`, id, firstAt + skew));
+      }
+      // Boundary: exactly discardedAt + allowance is still ambiguous.
+      const eqId = randomUUID();
+      await firstSend(door, eqId);
+      const discardedAt = discard();
+      refusedOnce(await resend(door, `r4${door}/at-discard+allowance`, eqId, discardedAt + SKEW));
+      // A first send stamped strictly after discardedAt + allowance, its ack lost before the host
+      // saw it: admitted once.
+      await new Promise((done) => setTimeout(done, 5));
+      const laterId = randomUUID();
+      const later = await resend(
+        door,
+        `r4${door}/after-discard+allowance`,
+        laterId,
+        discardedAt + SKEW + 1,
+      );
+      expect.soft(later.admitted, JSON.stringify(later)).toBe(true);
+      expect.soft(later.peerDispatches, JSON.stringify(later)).toBe(1);
+      // Future limit, with the discard a minute back so only the future check decides.
+      discard(new Date(Date.now() - 60_000));
+      const inside = await resend(
+        door,
+        `r4${door}/host+allowance-1s`,
+        randomUUID(),
+        Date.now() + SKEW - 1_000,
+      );
+      expect
+        .soft([inside.admitted, inside.peerDispatches], JSON.stringify(inside))
+        .toEqual([true, 1]);
+      const beyond = await resend(
+        door,
+        `r4${door}/host+allowance+1s`,
+        randomUUID(),
+        Date.now() + SKEW + 1_000,
+      );
+      expect
+        .soft([beyond.code, beyond.peerDispatches], JSON.stringify(beyond))
+        .toEqual(["journal.future-send", 0]);
+      // A row that survives still replays, never re-runs.
+      const keptId = randomUUID();
+      const keptAt = await firstSend(door, keptId);
+      const replay = await resend(door, `r4${door}/surviving-row-replay`, keptId, keptAt);
+      expect.soft([replay.code, replay.peerDispatches], JSON.stringify(replay)).toEqual([null, 0]);
+    }
+
+    // The real clients keep the pending id on that refusal.
+    // `submitAction` (/actions): its outbox record carries the skewed first-send time.
+    const webId = randomUUID();
+    const webFirst = await firstSend("/actions", webId);
+    discard();
+    const slot = `pe-action:${h.base}:${webId}:${canonicalRouteInput(null)}`;
+    writeOutbox(slot, {
+      id: webId,
+      admission: scriptAdmission(webId),
+      sentAt: new Date(webFirst + 120_000).toISOString(),
+    });
+    const from = h.sent.length;
+    const webErr = await submitAction(scriptAdmission(webId), h.base, 5_000).then(
+      () => undefined,
+      (e: Error & { notDispatched?: boolean }) => e,
+    );
+    const webOut = {
+      threw: webErr?.message ?? null,
+      errorNotDispatched: webErr?.notDispatched === true,
+      pending: readOutbox(slot)?.id ?? null,
+      peerDispatches: h.sent.length - from,
+    };
+    evidence({ case: "r4/submitAction/skew-120000", ...webOut });
+    expect
+      .soft(webOut, JSON.stringify(webOut))
+      .toMatchObject({ errorNotDispatched: false, pending: webId, peerDispatches: 0 });
+
+    // `pea host call` (/pe/do): its do-outbox record on disk carries the skewed first-send time.
+    const cliId = randomUUID();
+    const cliFirst = await firstSend("/pe/do", cliId);
+    discard();
+    claimDoOutbox(h.base, cliId, {
+      actionId: cliId,
+      firstSentAt: new Date(cliFirst + 120_000).toISOString(),
+      request: doBody(cliId) as never,
+    });
+    const cliFrom = h.sent.length;
+    const cliErr = await peaHostCall(h, {
+      key: "scripting.execute",
+      actionId: cliId,
+      documentKey: KEY,
+      bridgeSessionId: "revit-a",
+    });
+    const cliOut = {
+      threw: cliErr?.message ?? null,
+      onDisk: doOutboxOnDisk(h).includes(cliId),
+      peerDispatches: h.sent.length - cliFrom,
+    };
+    evidence({ case: "r4/pea-host-call/skew-120000", ...cliOut });
+    expect.soft(cliOut, JSON.stringify(cliOut)).toMatchObject({ onDisk: true, peerDispatches: 0 });
   } finally {
     await h.close();
   }
