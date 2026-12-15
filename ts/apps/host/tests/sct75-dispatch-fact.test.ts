@@ -367,12 +367,11 @@ test("SCT-75 a lost acknowledgment keeps the pending id: an ambiguous resend ref
 
     // ── A resend whose current attempt is refused before dispatch still proves nothing about the
     // earlier send: here both were refused, but the client cannot know, so the id stays. ──
-    // The discard is set long past (beyond the journal's resend clock-skew allowance), so this
-    // resend's own stale target decides it rather than the discard (SCT-75 R4).
+    // Once a discard is recorded every rowless resend is refused for it (SCT-75 R4-2), so this
+    // phase runs as a database that was never discarded (a fresh one carries no marker), where
+    // the resend's own stale target decides. Production never clears a marker.
     const db = new DatabaseSync(h.dbPath);
-    db.prepare("UPDATE kv SET value = ? WHERE ns = 'meta' AND key = 'discarded_at'").run(
-      new Date(Date.now() - 10 * 60_000).toISOString(),
-    );
+    db.prepare("DELETE FROM kv WHERE ns = 'meta' AND key = 'discarded_at'").run();
     db.close();
     const staleId = randomUUID();
     const stale = {
@@ -660,21 +659,34 @@ const peaHostCall = (h: H, values: Record<string, unknown>) =>
       (error: Error) => error,
     );
 
-test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice", async () => {
+test("SCT-75 R4-2 once a discard is recorded, no rowless resend runs, whatever its clock says", async () => {
   const h = await boot();
-  const SKEW = 5 * 60_000; // The journal's accepted client-clock skew.
+  const SKEW = 5 * 60_000; // The journal's client-clock allowance, now only for the future check.
+  const iso = (ms: number) => new Date(ms).toISOString();
   try {
     h.answer(scriptRan);
-    // What a journal restore leaves (as in the lost-ack case): rows gone, `discarded_at` set.
-    const discard = (at = new Date()) => {
+    const marker = () => {
+      const db = new DatabaseSync(h.dbPath);
+      try {
+        const row = db
+          .prepare("SELECT value FROM kv WHERE ns = 'meta' AND key = 'discarded_at'")
+          .get() as { value: string } | undefined;
+        return row?.value ?? null;
+      } finally {
+        db.close();
+      }
+    };
+    /** A journal restore: rows gone; `at` records a discard, else the marker is left as it was. */
+    const restore = (at?: Date) => {
       const db = new DatabaseSync(h.dbPath);
       try {
         db.prepare("DELETE FROM command").run();
         db.prepare("DELETE FROM op_attempt").run();
-        db.prepare(
-          "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
-        ).run(at.toISOString());
-        return at.getTime();
+        if (at)
+          db.prepare(
+            "INSERT OR REPLACE INTO kv (ns, key, value) VALUES ('meta', 'discarded_at', ?)",
+          ).run(at.toISOString());
+        return at?.getTime() ?? Date.now();
       } finally {
         db.close();
       }
@@ -685,114 +697,114 @@ test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice
       target: { kind: "document", key: KEY, session: "revit-a" },
       input: { scriptContent: 'WriteLine("sct75");', permissionMode: "WriteTransaction" },
     });
-    /** One resend on a door, with a controlled first-send time: wire body, header, peer dispatches. */
-    const resend = async (door: "/actions" | "/pe/do", c: string, id: string, sentAt: number) => {
+    /** One submission on a door; `sentAt` marks it a resend. Wire answer and peer dispatches. */
+    const post = async (door: "/actions" | "/pe/do", c: string, id: string, sentAt?: string) => {
       const from = h.sent.length;
       const res = await fetch(`${h.base}${door}`, {
         method: "POST",
-        headers: { ...h.auth, [ADMISSION_RESEND_HEADER]: new Date(sentAt).toISOString() },
+        headers: { ...h.auth, ...(sentAt !== undefined && { [ADMISSION_RESEND_HEADER]: sentAt }) },
         body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
       });
       const text = await res.text();
-      await new Promise((done) => setTimeout(done, 300));
+      const admitted = res.status === 202 || /"state":"(running|succeeded)"/.test(text);
+      // A first send that is admitted dispatches; a resend may replay, so it gets a fixed wait.
+      if (admitted && sentAt === undefined) await expect.poll(() => h.sent.length - from).toBe(1);
+      else await new Promise((done) => setTimeout(done, 300));
       const out = {
         door,
         status: res.status,
         code: /"(journal\.[a-z-]+)"/.exec(text)?.[1] ?? null,
-        admitted: res.status === 202 || /"state":"(running|succeeded)"/.test(text),
-        header: res.headers.get("x-pe-not-dispatched") === "1",
-        bodyFlag: text.includes('"notDispatched":true'),
+        admitted,
+        claims:
+          res.headers.get("x-pe-not-dispatched") === "1" || text.includes('"notDispatched":true'),
         peerDispatches: h.sent.length - from,
       };
       evidence({
-        case: c,
-        sentAt: new Date(sentAt).toISOString(),
+        case: `r42${door}/${c}`,
+        ...(sentAt !== undefined && { sentAt }),
         ...out,
         body: text.slice(0, 400),
       });
-      return out;
+      return { ...out, text };
     };
-    const firstSend = async (door: "/actions" | "/pe/do", id: string) => {
-      const from = h.sent.length;
-      const res = await fetch(`${h.base}${door}`, {
-        method: "POST",
-        headers: h.auth,
-        body: JSON.stringify(door === "/actions" ? scriptAdmission(id) : doBody(id)),
-      });
-      await res.text();
-      await expect.poll(() => h.sent.length - from).toBe(1);
-      return Date.now();
-    };
-    const refusedOnce = (out: Awaited<ReturnType<typeof resend>>) => {
-      expect.soft(out.code, JSON.stringify(out)).toBe("journal.discarded");
-      expect.soft(out.peerDispatches, JSON.stringify(out)).toBe(0);
-      expect.soft(out.header || out.bodyFlag, JSON.stringify(out)).toBe(false);
-    };
+    const ranOnce = (out: Awaited<ReturnType<typeof post>>) =>
+      expect.soft([out.admitted, out.peerDispatches], out.text).toEqual([true, 1]);
+    const refused = (out: Awaited<ReturnType<typeof post>>, code: string) =>
+      expect.soft([out.code, out.peerDispatches, out.claims], out.text).toEqual([code, 0, false]);
 
+    // A database that was never discarded carries no marker; first sends run, and the future check
+    // alone decides a rowless resend (it may never have reached the host).
+    evidence({ case: "r42/fresh-db-marker", discardedAt: marker() });
+    expect(marker()).toBeNull();
     for (const door of ["/actions", "/pe/do"] as const) {
-      // Ran once, ack lost, journal discarded, then the same id resent with the first-send time a
-      // client whose clock ran 2 min / 4 min 59 s ahead stamped. Before the fix: admitted again.
-      for (const skew of [120_000, 299_000]) {
-        const id = randomUUID();
-        const firstAt = await firstSend(door, id);
-        discard();
-        refusedOnce(await resend(door, `r4${door}/skew-${skew}`, id, firstAt + skew));
-      }
-      // Boundary: exactly discardedAt + allowance is still ambiguous.
-      const eqId = randomUUID();
-      await firstSend(door, eqId);
-      const discardedAt = discard();
-      refusedOnce(await resend(door, `r4${door}/at-discard+allowance`, eqId, discardedAt + SKEW));
-      // A first send stamped strictly after discardedAt + allowance, its ack lost before the host
-      // saw it: admitted once.
-      await new Promise((done) => setTimeout(done, 5));
-      const laterId = randomUUID();
-      const later = await resend(
-        door,
-        `r4${door}/after-discard+allowance`,
-        laterId,
-        discardedAt + SKEW + 1,
+      ranOnce(await post(door, "fresh-db/first-send", randomUUID()));
+      ranOnce(
+        await post(
+          door,
+          "fresh-db/resend-inside-future",
+          randomUUID(),
+          iso(Date.now() + SKEW - 1_000),
+        ),
       );
-      expect.soft(later.admitted, JSON.stringify(later)).toBe(true);
-      expect.soft(later.peerDispatches, JSON.stringify(later)).toBe(1);
-      // Future limit, with the discard a minute back so only the future check decides.
-      discard(new Date(Date.now() - 60_000));
-      const inside = await resend(
+      const beyond = await post(
         door,
-        `r4${door}/host+allowance-1s`,
+        "fresh-db/resend-beyond-future",
         randomUUID(),
-        Date.now() + SKEW - 1_000,
+        iso(Date.now() + SKEW + 1_000),
       );
-      expect
-        .soft([inside.admitted, inside.peerDispatches], JSON.stringify(inside))
-        .toEqual([true, 1]);
-      const beyond = await resend(
-        door,
-        `r4${door}/host+allowance+1s`,
-        randomUUID(),
-        Date.now() + SKEW + 1_000,
-      );
-      expect
-        .soft([beyond.code, beyond.peerDispatches], JSON.stringify(beyond))
-        .toEqual(["journal.future-send", 0]);
-      // A row that survives still replays, never re-runs.
-      const keptId = randomUUID();
-      const keptAt = await firstSend(door, keptId);
-      const replay = await resend(door, `r4${door}/surviving-row-replay`, keptId, keptAt);
-      expect.soft([replay.code, replay.peerDispatches], JSON.stringify(replay)).toEqual([null, 0]);
+      refused(beyond, "journal.future-send");
+      expect.soft(beyond.text).not.toContain("Nothing was run");
+      expect.soft(beyond.text).toContain("neither waiting nor changing its ID");
     }
 
-    // The real clients keep the pending id on that refusal.
-    // `submitAction` (/actions): its outbox record carries the skewed first-send time.
+    for (const door of ["/actions", "/pe/do"] as const) {
+      // Ran once, ack lost, rows discarded; the resend carries a first-send time its fast clock
+      // stamped beyond the allowance, retried once the host clock caught up (sct-75 r4-limit).
+      const skewedId = randomUUID();
+      ranOnce(await post(door, "skewed/first-send", skewedId));
+      const discardedAt = restore(new Date());
+      await new Promise((done) => setTimeout(done, 5));
+      refused(
+        await post(door, "skewed/delayed-resend", skewedId, iso(discardedAt + SKEW + 1)),
+        "journal.discarded",
+      );
+      // Honest clock, genuinely later: the discard was ten minutes back, the first send ran after
+      // it, then a restore lost its row and kept that old marker. Its true first-send time is past
+      // discardedAt + allowance, and it still cannot prove it never ran.
+      restore(new Date(Date.now() - 10 * 60_000));
+      const laterId = randomUUID();
+      const laterAt = Date.now();
+      ranOnce(await post(door, "later/first-send-after-discard", laterId));
+      restore();
+      refused(await post(door, "later/honest-resend", laterId, iso(laterAt)), "journal.discarded");
+      // A resend whose first-send time is no time at all.
+      const badId = randomUUID();
+      ranOnce(await post(door, "malformed/first-send", badId));
+      restore();
+      refused(await post(door, "malformed/resend", badId, "not-a-time"), "journal.discarded");
+      // A first submission (no resend mark) still runs once with the marker set.
+      ranOnce(await post(door, "after-discard/fresh-first-send", randomUUID()));
+      // A row that survives still replays, never re-runs.
+      const keptId = randomUUID();
+      ranOnce(await post(door, "after-discard/kept-first-send", keptId));
+      const replay = await post(
+        door,
+        "after-discard/surviving-row-replay",
+        keptId,
+        iso(Date.now()),
+      );
+      expect.soft([replay.code, replay.peerDispatches], replay.text).toEqual([null, 0]);
+    }
+    evidence({ case: "r42/marker-at-end", discardedAt: marker() });
+
+    // The real clients keep the pending id on that refusal (honest clock, genuinely later).
+    restore(new Date(Date.now() - 10 * 60_000));
     const webId = randomUUID();
-    const webFirst = await firstSend("/actions", webId);
-    discard();
+    const webAt = Date.now();
+    ranOnce(await post("/actions", "submitAction/first-send", webId));
+    restore();
     const slot = `pe-action:${h.base}:${webId}:${canonicalRouteInput(null)}`;
-    writeOutbox(slot, {
-      id: webId,
-      admission: scriptAdmission(webId),
-      sentAt: new Date(webFirst + 120_000).toISOString(),
-    });
+    writeOutbox(slot, { id: webId, admission: scriptAdmission(webId), sentAt: iso(webAt) });
     const from = h.sent.length;
     const webErr = await submitAction(scriptAdmission(webId), h.base, 5_000).then(
       () => undefined,
@@ -804,18 +816,18 @@ test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice
       pending: readOutbox(slot)?.id ?? null,
       peerDispatches: h.sent.length - from,
     };
-    evidence({ case: "r4/submitAction/skew-120000", ...webOut });
+    evidence({ case: "r42/submitAction/honest-later-resend", ...webOut });
     expect
       .soft(webOut, JSON.stringify(webOut))
       .toMatchObject({ errorNotDispatched: false, pending: webId, peerDispatches: 0 });
 
-    // `pea host call` (/pe/do): its do-outbox record on disk carries the skewed first-send time.
     const cliId = randomUUID();
-    const cliFirst = await firstSend("/pe/do", cliId);
-    discard();
+    const cliAt = Date.now();
+    ranOnce(await post("/pe/do", "pea-host-call/first-send", cliId));
+    restore();
     claimDoOutbox(h.base, cliId, {
       actionId: cliId,
-      firstSentAt: new Date(cliFirst + 120_000).toISOString(),
+      firstSentAt: iso(cliAt),
       request: doBody(cliId) as never,
     });
     const cliFrom = h.sent.length;
@@ -830,7 +842,7 @@ test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice
       onDisk: doOutboxOnDisk(h).includes(cliId),
       peerDispatches: h.sent.length - cliFrom,
     };
-    evidence({ case: "r4/pea-host-call/skew-120000", ...cliOut });
+    evidence({ case: "r42/pea-host-call/honest-later-resend", ...cliOut });
     expect.soft(cliOut, JSON.stringify(cliOut)).toMatchObject({ onDisk: true, peerDispatches: 0 });
   } finally {
     await h.close();
