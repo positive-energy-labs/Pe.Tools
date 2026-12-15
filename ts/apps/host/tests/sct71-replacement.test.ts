@@ -504,6 +504,8 @@ async function replacement(c: string, from: Tag, to: Tag) {
     draw = await h.stage();
     const preview = await act(h, c, "mid-swap-bare-preview", "rooms.draw.preview", draw, keyOnly);
     const drawn = await act(h, c, "mid-swap-bare-draw", "rooms.draw", draw, keyOnly);
+    // Exact selection is untouched by the swap: naming A's opening still reaches A.
+    const exact = await act(h, c, "mid-swap-exact-preview", "rooms.draw.preview", draw, exactA);
     await swap.release();
 
     // `to` registers and reports the same key: ambiguous, never A by default.
@@ -530,6 +532,7 @@ async function replacement(c: string, from: Tag, to: Tag) {
     expect(mid.complete, "mid-swap roster claims completeness").toBe(false);
     refusedQuiet(preview, "document-inventory-incomplete");
     refusedQuiet(drawn, "document-inventory-incomplete");
+    succeededOnA(exact, PREVIEW_NATIVE);
     refusedQuiet(dup, "target.ambiguous");
     succeededOnA(recPreview, PREVIEW_NATIVE);
     succeededOnA(recDraw, "rooms.draw");
