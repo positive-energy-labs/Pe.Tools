@@ -1419,3 +1419,81 @@ describe("SCT-04 first snapshot", () => {
       );
     }
 });
+
+describe("SCT-42 key-only /act while B is unknown", () => {
+  for (const duplicate of [false, true])
+    test(
+      "warm A, B withheld then " + (duplicate ? "duplicate" : "empty"),
+      async () => {
+        const h = await boot(["revit-a", "revit-b"], 1, undefined, false, "revit-b");
+        try {
+          h.natives.get("revit-b")!.rows = ["B"];
+          h.natives.get("revit-b")!.members = 99;
+          const act = (op: string, input: unknown, session?: string) =>
+            h.post(
+              "/pe/do",
+              {},
+              {
+                key: "op:" + op,
+                target: { kind: "document", key: DOC, ...(session ? { session } : {}) },
+                input,
+              },
+            );
+          const both = (session?: string) =>
+            Promise.all([
+              act(SWEEP, h.sweepRequest, session),
+              act("schedule.grid.snapshot", pinned, session),
+            ]);
+          const readA = async (session?: string) => {
+            const [sweep, grid] = await both(session);
+            expect(viaDo(h, sweep).segments[0].witnesses).toBe(1);
+            expect(viaDo(h, grid).snapshot.rows[0].values).toEqual(["D1"]);
+          };
+          // /act answers HTTP 200 with a refused receipt; the resolver's 409 becomes its code.
+          const control = async (stage: string, expected: [string, RegExp] | null) => {
+            const mark = h.dispatched.length;
+            const [sweep, grid] = await both();
+            const dispatches = h.dispatched.slice(mark);
+            console.info(
+              "act.control " +
+                JSON.stringify({
+                  duplicate,
+                  stage,
+                  complete: (await h.roster()).complete,
+                  sweep: sweep.status,
+                  grid: grid.status,
+                  dispatches,
+                  sweepText: sweep.text.slice(0, 240),
+                }),
+            );
+            if (!expected) return readA();
+            for (const response of [sweep, grid])
+              expect.soft(h.json(response)).toMatchObject({
+                kind: "refused",
+                code: expected[0],
+                reason: expect.stringMatching(expected[1]),
+              });
+            expect.soft(dispatches).toEqual([]);
+          };
+          // Sole session: key-only /act resolves A, unchanged.
+          await control("sole", null);
+          await h.discoverPending();
+          await control("withheld", [
+            "document-inventory-incomplete",
+            /revit-b.*Retry.*specify a session/,
+          ]);
+          await readA("revit-a");
+          h.releaseSnapshot(!duplicate);
+          await h.until(async () => {
+            const roster = await h.roster();
+            return roster.complete && roster.documents.length === (duplicate ? 2 : 1);
+          });
+          await control("snapshot", duplicate ? ["target.ambiguous", /More than one open/] : null);
+          await readA("revit-a");
+        } finally {
+          await h.close();
+        }
+      },
+      30000,
+    );
+});
