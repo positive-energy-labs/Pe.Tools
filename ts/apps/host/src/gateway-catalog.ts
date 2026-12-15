@@ -31,8 +31,9 @@ const generatedByKey = new Map<string, GeneratedOperation>(
   hostOpCatalog.map((operation) => [operation.key, operation]),
 );
 
+/** Catalog and caller gates refuse before any dispatch. */
 const refuse = (problem: string, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ problem, status, message, dispatched: "no" });
 
 const boundOperationsSchema = Schema.Struct({
   hostContractVersion: Schema.Number,

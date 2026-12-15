@@ -34,8 +34,13 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
   return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
 }
 
-const refused = (problem: string, message: string, status = 409) =>
-  new Refused({ problem, message, status });
+/** Roster refusals come before any dispatch; `dispatchRead` names the fact of each attempt. */
+const refused = (
+  problem: string,
+  message: string,
+  status = 409,
+  dispatched: Refused["dispatched"] = "no",
+) => new Refused({ problem, message, status, dispatched });
 
 /** Intersect selectors on a single snapshot. Only internal reads may opt into the sole session. */
 export function resolveRoster(
@@ -169,7 +174,7 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   });
   const result = dispatched.outcome;
   if (dispatched.probeUnavailable && result.kind === "refused")
-    return yield* refused("native.probe-unavailable", result.message);
+    return yield* refused("native.probe-unavailable", result.message, 409, "no");
   if (result.kind !== "succeeded") {
     const message =
       result.kind === "cancelled"
@@ -185,12 +190,21 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
           : result.kind === "refused"
             ? 409
             : 503;
-    return yield* refused(`${native ? "native" : "step"}.${result.kind}`, message, status);
+    // The outcome is the dispatch fact: only `refused` and a pre-dispatch cancel prove it never ran.
+    const sent =
+      result.kind === "refused" || (result.kind === "cancelled" && result.notDispatched)
+        ? "no"
+        : result.kind === "unknown"
+          ? "unknown"
+          : "yes";
+    return yield* refused(`${native ? "native" : "step"}.${result.kind}`, message, status, sent);
   }
   if (target && scope.documentFence && !acceptsReportedOpening(target, dispatched))
     return yield* refused(
       "stale-fence",
       "The native read did not confirm the requested document opening.",
+      409,
+      "yes",
     );
   return { body: result.result, version };
 });

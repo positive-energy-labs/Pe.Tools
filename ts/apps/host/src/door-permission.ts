@@ -65,7 +65,14 @@ const admitDoorPermission = (
   Effect.gen(function* () {
     const door = `${method} ${pathname}`;
     const refuse = (problem: string, status: number, message: string) =>
-      Effect.fail(new Refused({ problem, status, message: `Refused at ${door}: ${message}` }));
+      Effect.fail(
+        new Refused({
+          problem,
+          status,
+          message: `Refused at ${door}: ${message}`,
+          dispatched: "no",
+        }),
+      );
 
     if (permission === "read" || permission === "mcp") return;
     const { caller } = identity;

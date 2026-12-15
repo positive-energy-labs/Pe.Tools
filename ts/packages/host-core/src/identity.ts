@@ -27,8 +27,9 @@ export type HumanVia = z.infer<typeof humanViaSchema>;
 
 export type { RequestIdentityValue, Writer };
 
+/** Identity and writer gates refuse before any dispatch. */
 const refused = (problem: string, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ problem, status, message, dispatched: "no" });
 
 /** Exactly `{ thread, turn }`: `Caller` run refs are strict, so a verifier's extra keys never ride along. */
 const runRef = (ref: AgentRunRef): AgentRunRef =>
