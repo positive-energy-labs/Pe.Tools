@@ -5,7 +5,6 @@ import { createCaptureViewTool } from "../shared/capture-view.ts";
 import { diagram } from "../shared/diagram.ts";
 import { revitDocsFetch, revitDocsSearch } from "../shared/revit-docs.ts";
 import { peDo, peFeedback, peFind, pePageAppend, peRead } from "./capability-tools.ts";
-import { browserTools } from "./browser-tools.ts";
 export { peDo, peFind, peRead } from "./capability-tools.ts";
 export { PeaCliCommands } from "./PeaCliCommands.ts";
 
@@ -53,7 +52,6 @@ const readDocument = createReadDocumentTool(
 // Keyed by each tool's own id, spelled out so the keys are known at compile time (a test holds
 // each key to its tool's id): `peaToolLabels` must then name every one.
 export const peaProductTools = {
-  ...browserTools,
   pe_find: peFind,
   pe_read: peRead,
   pe_do: peDo,
@@ -70,12 +68,6 @@ export const peaProductTools = {
 /** What a person reads for each of Pe's tools in a chat. A tool registered above without a
  *  label here does not compile. */
 export const peaToolLabels: Readonly<Record<keyof typeof peaProductTools, string>> = {
-  browser_open: "Open browser or PE Tools pane",
-  browser_snapshot: "Read the browser page",
-  browser_act: "Use the browser",
-  browser_takeover: "Hand the browser to you",
-  browser_resume: "Take the browser back",
-  browser_close: "Close the browser",
   pe_find: "Find a capability",
   pe_read: "Read",
   pe_do: "Do",
