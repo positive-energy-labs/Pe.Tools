@@ -14,11 +14,15 @@ public sealed class SpaceScriptReferenceProofTests {
             var tri = new Tri { Prim = 42 };
             WriteLine(string.Concat(tri));
             """;
-        // No model is needed. ReadOnly would require a document for its rollback group.
-        var request = new ExecuteRevitScriptRequest(script, PermissionMode: ScriptPermissionMode.NoTransaction);
-        var result = RevitScriptExecutionService.CreateDefault(() => ui).Execute(null, request, "tri-" + Guid.NewGuid().ToString("N"));
-        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded),
-            string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == ScriptDiagnosticSeverity.Error).Select(d => d.Message)));
-        Assert.That(result.Output, Does.Contain("Pe.Revit.Space.Tri"));
+        // The script reads no model, but every mode needs a target: ReadOnly for its rollback group and the
+        // others by permission validation. A blank project is the smallest target.
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        try {
+            var request = new ExecuteRevitScriptRequest(script);
+            var result = RevitScriptExecutionService.CreateDefault(() => ui).Execute(document, request, "tri-" + Guid.NewGuid().ToString("N"));
+            Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded),
+                string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == ScriptDiagnosticSeverity.Error).Select(d => d.Message)));
+            Assert.That(result.Output, Does.Contain("Pe.Revit.Space.Tri"));
+        } finally { _ = document.Close(false); }
     }
 }
