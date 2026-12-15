@@ -49,21 +49,27 @@ Start from `826eff15d` on `crusade/space-change-time-20261215`. Treat `crusade/s
 Estimates are uncalibrated hours and absolute net production-line change, with direction. Reprice after measuring obligations and the first wave. Prefer subtraction when it earns its cost. Share contracts before parallel writers. Verify disjoint files against the frozen tip. The matching proof IDs and observed paths live in the run's `ROWS.md`.
 
 Wave: 0 sct/obligations
-Wave-Status: 0 ACTIVE
+Wave-Status: 0 CLOSED
 Estimate: sct/obligations 1.5h 120L 0
 
 - **sct/obligations** · Freeze matched questions and map each relied-on, emerging and experimental capability to its owner, disposition and witness. Verify baseline, guards, catalog and importers. Capture real Sweep, Slice and Probe answers and the viewer's scene membership, payload and gaps. Preserve whole-model scripts, the document-profiler Pod, Room and Takeoff consumers and original CAD curves. Pin Placement behavior before deletion. T0/J1/J2 — mismatched scope or a missing consumer invalidates the comparison. Observe `dotnet/Pe.Revit.Tests`, `tools/space-proof`, `examples/pods/document-profiler` and `ts/products/ducts/contract`.
 
 Wave: 1 sct/geometry sct/observations
+Wave-Status: 1 ACTIVE
 Estimate: sct/geometry 3h 450L 0
 Estimate: sct/observations 2h 350L +
+
+Wave 0 closed by its wave report. Wave 1 geometry and observations are merged; wave 1 stays active for the observations follow-up review.
 
 - **sct/geometry** · Extract double-precision spatial indexing, transforms and query math into a Revit-free library. Keep capture native. Preserve public Sweep's UNKNOWN when it lacks a surface witness. Prove closed-solid containment separately for routing. T1/J2 — test open shells, sparse reach, vertical probes, exact slices, mirrored winding, loaded links and raw room boundaries. Observe proposed `dotnet/Pe.Space`, `dotnet/Pe.Revit.Space/{Bvh,Types,Verbs,TriangleBox,SceneFocusIndex}.cs`, `dotnet/Pe.Shared.RevitData/Space`, Partition and Takeoff. Own solution and portable test references. Freeze shared geometry and evidence signatures on the common base before forking. Leave SpaceWorld to observations.
 - **sct/observations** · Compare SDK keys exactly. Order each admitted edit once per opening in `dotnet/Pe.Revit`. Preserve the SDK filter, empty rollback, idle checks, save, rekey, close and link lifetimes. Invalidate synchronously. Copy bounded values off-thread for private history with gap intervals and witnessed receipt IDs. Cap IDs, queue and retained bytes. Own `AppCore.cs`, `DocumentCacheMaintenance.cs`, `SpaceWorld.cs`, `DocShadow.cs` and change handling in `SyncDigestStore.cs`. Preserve FamilySnapshotStore validation, Parameter Links updater, raw effect monitoring, script save holds and sync status. Check subscription teardown and rekey collisions. T2/J3 — rollback, delete, late completion or reopen must defeat stale reuse.
 
 Wave: 2 sct/acquisition sct/reuse
-Estimate: sct/acquisition 3h 750L +
-Estimate: sct/reuse 2h 300L +
+Wave-Status: 2 ACTIVE
+Estimate: sct/acquisition 1.5h 950L +
+Estimate: sct/reuse 1.5h 500L +
+
+Wave 2 estimates are provisionally calibrated from the first two implementation receipts (geometry and observations ran shorter than estimated and over on lines), with added time for native and host proof. Original uncalibrated figures, kept for comparison: acquisition 3h 750L +, reuse 2h 300L +.
 
 - **sct/acquisition** · Build on the shared partition reader. Keep the distinct focus, overview, reach and import rules for scene and query planning. Use bounded warm metadata, operation-owned meshes and immutable disk records. Preserve live IDs, links, levels affecting CAD, worksets, options, cropped multi-solid DirectShapes and transforms. Keep exact inputs separate from display projection. T1/T3/J1 — compare matched geometry and native calls. Verify existing bytes on deduplication. Exercise concurrent same-content publication, interruption, corruption and bounded eviction. Own `dotnet/Pe.Revit.Space` including SpaceWorld, `LinkedGeometryStore`, `Scene.cs` and `SpaceSceneOps.cs`. Preserve the scene path, integrity checks and consumers.
 - **sct/reuse** · Use one decision for actual Space Sweep and schedule grid snapshots through direct and capability requests. Reuse Fleet, FactClock, read dependencies and heavy cache. Invalidate broadly first, including event loss or overflow with unchanged roster entries. Resolve the exact session, refuse ambiguity and preserve read-only history on direct requests. Verify basis on hits and after asynchronous work. Validate natively or reacquire if continuity is uncertain. Keep dated schedule reads, live cell validation and multi-family apply intact. T2/J3 — compare forced fresh values, bindings and coverage after edits, new members, link reload, disconnect, races, active-view changes and reopen. Check row limits independently of page limits. Own `SpaceOps.cs`, `ts/packages/host-core/src/{reads,cache,fleet}` and host `call-route.ts`, `capability-act.ts`, `schedule-actions.ts`, `heavy-read-stores.ts`, `document-marks.ts` and schedule readers. Freeze shared evidence DTOs before splitting. Keep one owner for catalog generation per tip.
