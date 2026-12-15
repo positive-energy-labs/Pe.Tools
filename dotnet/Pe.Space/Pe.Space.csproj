@@ -1,0 +1,12 @@
+<Project Sdk="Pe.Revit.Sdk">
+    <PropertyGroup>
+        <PeProjectKind>Shared</PeProjectKind>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Pe.Shared.RevitData/Pe.Shared.RevitData.csproj" />
+        <Using Include="Pe.Shared.RevitData.Space" />
+    </ItemGroup>
+</Project>

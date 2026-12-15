@@ -1,5 +1,5 @@
 using System.Numerics;
-using System.Reflection;
+using Pe.Space;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 
@@ -83,9 +83,5 @@ public sealed class SpaceViewTests {
         });
     }
 
-    private static IReadOnlyList<BvhNode> Walk(Tri[] triangles, int depth) {
-        var type = typeof(SpaceView).Assembly.GetType("Pe.Revit.Space.Bvh", true)!;
-        var tree = type.GetMethod("Build", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [triangles]);
-        return (IReadOnlyList<BvhNode>)type.GetMethod("Walk")!.Invoke(tree, [depth])!;
-    }
+    private static IReadOnlyList<BvhNode> Walk(Tri[] triangles, int depth) => Bvh<Tri>.Build(triangles).Walk(depth);
 }
