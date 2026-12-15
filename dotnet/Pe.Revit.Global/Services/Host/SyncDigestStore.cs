@@ -8,6 +8,7 @@ using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -206,7 +207,8 @@ public static class SyncDigestStore {
                     .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit).Reverse().ToArray();
                 if (expired.Length == 0) return;
                 // Multiple Revit processes can reach the same machine spool.
-                using var mutex = new System.Threading.Mutex(false, "Pe.Tools.OccurrenceExpiry");
+                var home = Sha(Encoding.UTF8.GetBytes(Path.GetFullPath(folder).ToUpperInvariant()));
+                using var mutex = new System.Threading.Mutex(false, @"Local\Pe.Tools.OccurrenceExpiry." + home[..16]);
                 try {
                     if (!mutex.WaitOne(TimeSpan.FromSeconds(1)))
                         throw new TimeoutException("Expiry lock busy. Occurrences retained for the next trim.");
@@ -221,7 +223,7 @@ public static class SyncDigestStore {
         // One machine-wide handoff, independent of the document that happens to trigger expiry.
         // Publish before deleting. Newest first, padded with empty GUIDs. A single host poll
         // can account for up to 64 expiries even if several Revit processes wrote between polls.
-        private const int ExpiryWindow = 64;
+        private const int ExpiryWindow = 65; // 64 new expiries plus the host's previous anchor.
         private static void Expire(string folder, string file) {
             var marker = Path.Combine(folder, "expired");
             var id = Guid.ParseExact(Path.GetFileNameWithoutExtension(file).Substring(20), "D");
@@ -231,8 +233,12 @@ public static class SyncDigestStore {
                 using var stream = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 using var reader = new StreamReader(stream, Encoding.ASCII, false);
                 var fields = stream.Length == 16 + 37 * ExpiryWindow ? reader.ReadToEnd().Split('|') : [];
-                if (fields.Length != ExpiryWindow + 1 || !long.TryParse(fields[0], out count) || count < 1
-                    || !fields.Skip(1).Select((s, i) => Guid.TryParseExact(s, "D", out recent[i])).All(valid => valid)) {
+                if (fields.Length != ExpiryWindow + 1 || fields[0].Length != 16
+                    || !long.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out count)
+                    || count is < 1 or >= 9_007_199_254_740_991 // Next count must be a safe JS integer.
+                    || !fields.Skip(1).Select((s, i) => Guid.TryParseExact(s, "D", out recent[i])).All(valid => valid)
+                    || recent[0] == Guid.Empty || recent.Count(g => g != Guid.Empty) > count
+                    || recent.SkipWhile(g => g != Guid.Empty).Any(g => g != Guid.Empty)) {
                     // A damaged marker cannot certify continuity. Leave an explicit hole in the window.
                     count = ExpiryWindow;
                     recent = new Guid[ExpiryWindow];

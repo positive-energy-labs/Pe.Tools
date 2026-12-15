@@ -300,7 +300,10 @@ export function projectShellTimeline(
       target: null,
       label: "Machine history may be incomplete",
       detail: [
-        gap.unacknowledged && `Unacknowledged expired occurrence ${gap.unacknowledged}`,
+        gap.unresolved[0] &&
+          `Expired occurrence ${gap.unresolved[0]} has no retained import confirmation`,
+        gap.unresolved.length > 1 && `${gap.unresolved.length - 1} more unconfirmed`,
+        gap.olderUnresolved && "Older expired occurrences may also lack import confirmation",
         gap.discontinuity && "Discontinuity in expiry evidence of unknown extent",
         "Affected documents unknown",
       ]

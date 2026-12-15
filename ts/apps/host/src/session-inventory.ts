@@ -28,7 +28,7 @@ import { resolveRoster, Refused, RevitFleet, type FleetRoster } from "@pe/host-c
 import { type TargetDocumentRow } from "@pe/host-internal/target-homes";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { DesktopHostConfig } from "./desktop-config.ts";
-import { occurrenceSchema, type HostFacts } from "./host-facts.ts";
+import { occurrenceSchema, type Expiry, type HostFacts } from "./host-facts.ts";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { observeRevitRoster, recordRevitConnection } from "./update-startup.ts";
@@ -168,17 +168,22 @@ export function resolveSessionInRoster(
   return Effect.succeed({ sessionId: result.sessionId, document: result.document });
 }
 
-// SyncDigestStore writes a 16-digit counter and 64 fixed-width UUIDs, newest first.
-const expirySlots = z.array(z.uuid()).length(64);
+const emptyId = "00000000-0000-0000-0000-000000000000";
+const expirySlots = z.array(z.uuid()).length(65);
 export async function readExpiry(file: FileHandle, listed: readonly { name: string }[]) {
-  if ((await file.stat()).size !== 16 + 64 * 37) throw Error("Invalid expiry marker size");
+  if ((await file.stat()).size !== 16 + 65 * 37) return "corrupt" as const;
   const [header, ...slots] = (await file.readFile("utf8")).split("|");
-  const count = z.int().positive().parse(Number(header));
-  const ids = expirySlots
-    .parse(slots)
-    .map((id) => (id === "00000000-0000-0000-0000-000000000000" ? null : id))
-    .filter((id) => id !== null);
-  if (!ids.length || ids.length > count) throw Error("Invalid expiry window");
+  const count = Number(header);
+  const ids = slots.slice(0, slots.findLastIndex((id) => id !== emptyId) + 1);
+  if (
+    !/^\d{16}$/.test(header) ||
+    !Number.isSafeInteger(count) ||
+    !expirySlots.safeParse(slots).success ||
+    !ids.length ||
+    ids.length > count ||
+    ids.includes(emptyId)
+  )
+    return "corrupt" as const;
   // The marker lands before deletion. Check even the excess files outside the import cap.
   if (listed.some((f) => f.name.endsWith(`-${ids[0]}.json`))) return;
   return { count, ids };
@@ -186,22 +191,32 @@ export async function readExpiry(file: FileHandle, listed: readonly { name: stri
 
 /** Revit publishes immutable files even while the host is down. A partial or inaccessible
  * entry must not starve its neighbours. Only mark a batch seen after its SQLite commit. */
-function observeOccurrences(folder: string, facts: HostFacts) {
+export function occurrenceScan(folder: string, facts: HostFacts) {
   let seen = new Set<string>();
+  let after = "";
   let lastExpiry: string | undefined;
-  const scan = Effect.tryPromise(async (signal) => {
+  return Effect.tryPromise(async (signal) => {
     const listing = await readdir(folder, { withFileTypes: true });
     const files = listing
       .filter((f) => f.isFile() && /^\d{19}-[a-f0-9-]{36}\.json$/.test(f.name))
       .map((f) => f.name)
-      .sort()
-      .slice(-1024);
+      .sort();
     const retained = files.map((name) => name.slice(20, -5));
     const next = new Set<string>();
     const batch = [];
-    for (const name of files) {
+    // Resume after the last attempt, including failures, so a bad page cannot starve the next.
+    const start = Math.max(
+      0,
+      files.findIndex((name) => name > after),
+    );
+    let budget = 1024;
+    let failures = 0;
+    for (let i = 0; i < files.length; i++) {
+      const name = files[(start + i) % files.length]!;
       if (signal.aborted) return;
       if (!seen.has(name)) {
+        if (!budget--) break;
+        after = name;
         try {
           const file = await open(join(folder, name), "r");
           try {
@@ -213,20 +228,20 @@ function observeOccurrences(folder: string, facts: HostFacts) {
             await file.close();
           }
         } catch (error) {
-          console.warn("Unreadable document occurrence", name, error);
+          if (!failures++) console.warn("Unreadable document occurrence", name, error);
           continue;
         }
       }
-      next.add(name);
+      if (next.size < 1024) next.add(name);
     }
     if (signal.aborted) return;
-    let expiry;
-    if (listing.some((f) => f.isFile() && f.name === "expired")) {
+    let expiry: Expiry | undefined;
+    if (listing.some((f) => f.name === "expired")) {
+      expiry = "unsettled";
       try {
         const file = await open(join(folder, "expired"), "r");
         try {
-          const marker = await readExpiry(file, listing);
-          if (marker && (marker.ids[0] !== lastExpiry || batch.length)) expiry = marker;
+          expiry = (await readExpiry(file, listing)) ?? "unsettled";
         } finally {
           await file.close();
         }
@@ -235,12 +250,18 @@ function observeOccurrences(folder: string, facts: HostFacts) {
       }
     }
     if (signal.aborted) return;
-    if (batch.length || next.size !== seen.size || expiry)
+    const stamp =
+      typeof expiry === "object" ? `${expiry.count}:${expiry.ids[0]}:${expiry.ids.length}` : expiry;
+    const key = `${stamp}:${files.length > 1024}`;
+    if (batch.length || next.size !== seen.size || key !== lastExpiry)
       facts.importNative(batch, retained, expiry);
-    if (expiry) lastExpiry = expiry.ids[0];
+    lastExpiry = key;
     seen = next;
   });
-  return scan.pipe(
+}
+
+function observeOccurrences(folder: string, facts: HostFacts) {
+  return occurrenceScan(folder, facts).pipe(
     Effect.catch((error) =>
       Effect.sync(() => {
         if ((error.cause as NodeJS.ErrnoException)?.code !== "ENOENT")
