@@ -222,9 +222,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         );
         const documents: FleetDocument[] = [];
         const lineage: DocumentLineageEvent[] = [];
-        let anyStreamLost = false;
+        let complete = transportComplete;
         for (const entry of sortedSessions) {
-          if (entry.streamLost) anyStreamLost = true;
+          // Discovery identifies the process. Only an inventory frame proves its document set,
+          // including the case where the session has no open documents.
+          if (!entry.cursor || entry.streamLost) complete = false;
           const sortedDocs = [...entry.documents.values()].sort((a, b) =>
             a.act.fence.openId.localeCompare(b.act.fence.openId),
           );
@@ -235,7 +237,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           sessions: sortedSessions.map((entry) => entry.ref),
           documents,
           ...(lineage.length ? { lineage } : {}),
-          complete: transportComplete && !anyStreamLost,
+          complete,
         };
       };
 
@@ -610,6 +612,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           Effect.suspend(() => {
             const sessionId = entry.ref.sessionId;
             let cursorMismatch = false;
+            // A current cursor can stay silent indefinitely. When a different session could
+            // hold the same key, ask the SDK for a full snapshot on reconnect.
+            if (entry.streamLost && sessions.size > 1) entry.cursor = null;
             return transport.events(sessionId, sdkEventsPath(entry.cursor)).pipe(
               Stream.runForEach(
                 Effect.fn("RevitFleet.handleSseFrame")(function* (jsonText: string) {
@@ -617,6 +622,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   if (!frame || frame.seq < 0) {
                     cursorMismatch = true;
                     return yield* Effect.fail("malformed-sse-frame" as const);
+                  }
+                  if (!entry.cursor && sessions.size > 1 && frame.event !== "snapshot") {
+                    cursorMismatch = true;
+                    return yield* Effect.fail("expected-initial-snapshot" as const);
                   }
                   const invalidFence = frame.documents.some(
                     (row) =>
@@ -812,6 +821,14 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           }
         }
 
+        // A formerly sole session may already be waiting on a silent resumed cursor.
+        // Replace that watcher by session id so discovery can obtain a full inventory.
+        if (sessions.size > 1) {
+          for (const [sessionId, entry] of sessions) {
+            if (entry.streamLost && entry.cursor)
+              yield* FiberMap.run(watchers, sessionId, watchSession(entry));
+          }
+        }
         yield* Deferred.succeed(rosterReady, undefined);
         yield* wakeSessionWaiters((sid) => sessions.has(sid));
         if (sessionWaiters.size > 0) {
@@ -826,7 +843,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       yield* transport.roster.pipe(Stream.runForEach(applyRoster), Effect.forkScoped);
 
-      // Ensure the initial roster subscription and snapshot have settled before callers interact.
+      // Discovery is subscribed. Each document inventory may still be awaiting its first frame.
       yield* Deferred.await(rosterReady);
 
       yield* Effect.addFinalizer(() =>

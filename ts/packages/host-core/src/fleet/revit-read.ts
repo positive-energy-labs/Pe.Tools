@@ -64,6 +64,11 @@ export function resolveRoster(
   if (documentKey !== undefined) {
     if (!documentKeySchema.safeParse(documentKey).success)
       return refused("invalid-document-key", "Invalid document key", 400);
+    if (!bridgeSessionId && !sdk && sessions.length > 1 && !roster.complete)
+      return refused(
+        "document-inventory-incomplete",
+        `Document lists across Revit sessions ${sessions.map((s) => s.sessionId).join(", ")} are incomplete. Retry after they arrive or specify a session.`,
+      );
     const candidates = roster.documents.filter(
       (doc) => doc.act.key === documentKey && sessions.some((s) => s.sessionId === doc.sessionId),
     );

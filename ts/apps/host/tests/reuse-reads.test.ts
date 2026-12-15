@@ -223,6 +223,7 @@ async function boot(
   eventBuffer = 1,
   root = makeIsolatedTempDir(join(tmpdir(), "pe-sct-reuse-")),
   holdStorage = false,
+  pendingSession?: string,
 ) {
   const stateDir = join(root, "state");
   mkdirSync(stateDir, { recursive: true });
@@ -244,9 +245,11 @@ async function boot(
       { session: s, openId: `open-${s}-1`, keyEpoch: 1, key: DOC, changeRevision: 1 },
     ]),
   );
+  let visible = sessions.filter((s) => s !== pendingSession);
+  let withholding = pendingSession;
   const streams = new Map<string, ServerResponse>();
   const seq = new Map<string, number>(sessions.map((s) => [s, 0]));
-  const frame = (s: string, event: string, removedOpenIds?: string[]) => {
+  const frame = (s: string, event: string, removedOpenIds?: string[], empty = false) => {
     const o = openings.get(s)!;
     const fence = { incarnationId: `inc-${s}`, openId: o.openId, keyEpoch: o.keyEpoch };
     return (
@@ -257,18 +260,22 @@ async function boot(
         ...(removedOpenIds ? { removedOpenIds } : {}),
         incarnationId: `inc-${s}`,
         seq: seq.get(s)!,
-        documents: [
-          {
-            openId: o.openId,
-            key: o.key,
-            fence,
-            title: o.title ?? "Hospital.rvt",
-            path: "/m/Hospital.rvt",
-            isActive: true,
-            isFamilyDocument: false,
-            changeRevision: o.changeRevision,
-          },
-        ],
+        documents: empty
+          ? []
+          : [
+              {
+                openId: o.openId,
+                key: o.key,
+                fence,
+                title: o.title ?? "Hospital.rvt",
+                path: "/m/Hospital.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+                // Isolate read dispatches from the desktop's background project.home.get.
+                ...(pendingSession ? { projectHome: null } : {}),
+                changeRevision: o.changeRevision,
+              },
+            ],
       }) +
       "\n\n"
     );
@@ -294,7 +301,7 @@ async function boot(
             url.searchParams.get("incarnation") === "inc-" + sessionId &&
             url.searchParams.get("afterSeq") === String(seq.get(sessionId));
           connections.push({ url, silent });
-          if (silent) res.flushHeaders();
+          if (silent || withholding === sessionId) res.flushHeaders();
           else res.write(frame(sessionId, "snapshot"));
           return;
         }
@@ -384,11 +391,12 @@ async function boot(
       cacheDb: { path: join(stateDir, "cache.db") },
       blobs: { rootDir: join(stateDir, "blobs") },
       revitTransport: {
-        discover: Effect.succeed({
-          sessions: endpoints.map((e) => e.session),
+        ...(pendingSession ? { pollInterval: "25 millis" } : {}),
+        discover: Effect.sync(() => ({
+          sessions: endpoints.map((e) => e.session).filter((e) => visible.includes(e.sessionId)),
           complete: true,
           unreadable: new Set<string>(),
-        }),
+        })),
       },
       principalVerifier: { port: () => port },
     },
@@ -457,7 +465,7 @@ async function boot(
     }
   };
   const roster = () => settle(fleet.roster);
-  await until(async () => (await roster()).documents.length === sessions.length);
+  await until(async () => (await roster()).documents.length === visible.length);
 
   const humanHeaders = {
     "content-type": "application/json",
@@ -486,6 +494,17 @@ async function boot(
   const s0 = sessions[0]!;
 
   return {
+    discoverPending: async () => {
+      visible = [...sessions];
+      await until(
+        async () =>
+          streams.has(pendingSession!) && (await roster()).sessions.length === sessions.length,
+      );
+    },
+    releaseSnapshot: (empty: boolean) => {
+      withholding = undefined;
+      streams.get(pendingSession!)!.write(frame(pendingSession!, "snapshot", undefined, empty));
+    },
     failing,
     refused,
     storage,
@@ -911,7 +930,7 @@ describe("Shared native currency check", () => {
       h.drop("revit-b");
       await h.until(async () => !(await h.roster()).complete);
       await h.until(async () => h.connections.length === 3);
-      h.emit("snapshot", 0, "revit-b");
+      expect(h.connections[2]!.url.searchParams.has("afterSeq")).toBe(false);
       await h.until(async () => (await h.roster()).complete);
       expect(h.json(await read())).toEqual(first);
       expect(h.count(SCHEDULES)).toBe(1);
@@ -1277,8 +1296,10 @@ describe("Bounded review", () => {
       n.rows = ["silent edit"];
       const fresh = h.json(await h.schedule(pinned));
       expect(fresh.snapshot.rows[0].values).toEqual(["silent edit"]);
+      expect(h.usage().entries).toBe(0);
       h.json(await h.schedule(pinned));
       expect(h.count(SCHEDULES)).toBe(3);
+      expect(h.usage().entries).toBe(0);
       expect.soft(() => assertFresh(marks, DOC, fresh.capturedAt)).toThrow();
       h.emit("ViewActivated");
       await h.until(async () => (await h.roster()).complete);
@@ -1298,4 +1319,103 @@ describe("Bounded review", () => {
       await h.close();
     }
   });
+});
+
+describe("SCT-04 first snapshot", () => {
+  test("discovery after a silent sole-session reconnect requests a real inventory", async () => {
+    const h = await boot(["revit-a", "revit-b"], 1, undefined, false, "revit-b");
+    try {
+      h.json(await h.schedule(pinned));
+      h.drop();
+      await h.until(async () => h.connections.length === 2);
+      expect(h.connections[1]!.silent).toBe(true);
+      expect((await h.roster()).complete).toBe(false);
+      await h.discoverPending();
+      const before = h.dispatched.length;
+      expect((await h.schedule(pinned)).status).toBe(409);
+      expect(h.dispatched.length).toBe(before);
+      h.releaseSnapshot(true);
+      await h.until(async () => (await h.roster()).complete);
+      expect(
+        h.connections.slice(2).filter((c) => !c.url.searchParams.has("afterSeq")),
+      ).toHaveLength(2);
+      expect(h.json(await h.schedule(pinned)).target.session).toBe("revit-a");
+      expect(h.count(SCHEDULES)).toBe(2);
+    } finally {
+      await h.close();
+    }
+  }, 15000);
+
+  for (const warm of [false, true])
+    for (const duplicate of [false, true]) {
+      test(
+        (warm ? "warm" : "cold") +
+          " A, B initially unknown then " +
+          (duplicate ? "duplicate" : "empty"),
+        async () => {
+          const h = await boot(["revit-a", "revit-b"], 1, undefined, false, "revit-b");
+          try {
+            h.natives.get("revit-b")!.rows = ["B"];
+            h.natives.get("revit-b")!.members = 99;
+            const readA = async (session?: string) => {
+              expect(h.json(await h.schedule(pinned, session)).snapshot.rows[0].values).toEqual([
+                "D1",
+              ]);
+              expect(h.json(await h.sweep(session)).segments[0].witnesses).toBe(1);
+            };
+            const refuse = async (stage: string) => {
+              const mark = h.dispatched.length;
+              const grid = await h.schedule(pinned);
+              const sweep = await h.sweep();
+              const dispatches = h.dispatched.slice(mark);
+              const complete = (await h.roster()).complete;
+              console.info(
+                "discovery.control " +
+                  JSON.stringify({
+                    warm,
+                    duplicate,
+                    stage,
+                    complete,
+                    grid: grid.status,
+                    sweep: sweep.status,
+                    dispatches,
+                  }),
+              );
+              for (const response of [grid, sweep]) {
+                expect.soft(response.status, response.text).toBe(409);
+                if (stage === "duplicate") expect.soft(response.text).toContain("ambiguous");
+                else expect.soft(response.text).toMatch(/revit-b.*Retry.*specify a session/);
+              }
+              expect.soft(dispatches).toEqual([]);
+              expect.soft(complete).toBe(stage === "duplicate");
+            };
+            if (warm) await readA();
+            await h.discoverPending();
+            await refuse("withheld");
+            await readA("revit-a");
+            h.drop("revit-b");
+            await h.until(async () => h.connections.length === 3);
+            await refuse("reconnected without snapshot");
+            if (warm && duplicate) {
+              // A named delta cannot stand in for the missing full inventory.
+              h.emit("ViewActivated", 1, "revit-b");
+              await h.until(async () => h.connections.length === 4);
+              await refuse("delta before snapshot");
+            }
+            await readA("revit-a");
+            h.releaseSnapshot(!duplicate);
+            await h.until(async () => {
+              const roster = await h.roster();
+              return roster.complete && roster.documents.length === (duplicate ? 2 : 1);
+            });
+            if (duplicate) await refuse("duplicate");
+            else await readA();
+            await readA("revit-a");
+          } finally {
+            await h.close();
+          }
+        },
+        30000,
+      );
+    }
 });
