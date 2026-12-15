@@ -232,6 +232,14 @@ test("SCT-70: /pe/bridge carries only declared fields, in fleet order", async ()
     expect(typeof atMs).toBe("number");
     expect(world.type).toBe("roster");
     const worldLeaked = undeclared({ type: "bridge.event", event: world });
+    // A client that subscribes while A is live: its `bridge.snapshot` carries A's session row.
+    const late = new WebSocket(`ws://127.0.0.1:${host.port}/pe/bridge`);
+    const [first] = (await once(late, "message")) as [Buffer];
+    late.close();
+    const lateSnapshot = JSON.parse(String(first)) as Frame;
+    expect(lateSnapshot.type).toBe("bridge.snapshot");
+    expect(lateSnapshot.sessions).toHaveLength(1);
+    expect(undeclared(lateSnapshot), "late bridge.snapshot session rows").toEqual([]);
     await settle(Queue.offer(host.rosters, { sessions: [], complete: true }));
     await expect.poll(() => messages.map(kind)).toContain("session-ended");
     ws.close();
