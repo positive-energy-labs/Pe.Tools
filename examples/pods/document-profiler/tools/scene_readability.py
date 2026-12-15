@@ -11,8 +11,14 @@ import struct
 import sys
 
 MAGIC = 0x31435350  # "PSC1" little-endian
-FORMAT = "space-scene-v3"
-# Square-in-plan boxes are the signature of rotated objects drawn as world AABBs (the 45 degree wing).
+# C# owns this contract (Scene.cs, SceneContracts.cs); scene-format-consumers.guard.test.ts keeps these in step.
+FORMAT = "space-scene-v6"
+REPRESENTATIONS = ("mesh", "oriented-box", "run")
+FRAMES = ("bounds", "symbol", "triangles", "link")
+# Frames that do not follow the element: world bounds, or a link's source bounds through the link transform.
+# A square footprint in one of these is the signature of a rotated object drawn as an envelope (the 45 degree wing).
+# symbol and triangles frames follow the element, so a square footprint there is a square thing.
+ENVELOPE_FRAMES = ("bounds", "link")
 EQUAL_XY_FT = 0.01
 NOISE = (("center line", "MEP centre-line helper, not geometry"), ("centerline", "MEP centre-line helper, not geometry"),
          ("insulation", "insulation: a shell over a host"), ("lining", "lining: a shell inside a host"),
@@ -30,12 +36,28 @@ def load(path):
     meta = json.loads(data[8:8 + length])
     if meta.get("format") != FORMAT:
         raise ValueError(f"{path}: format {meta.get('format')!r}, scorer reads {FORMAT!r}")
+    payload = len(data) - (8 + length + (-(8 + length)) % 4)
+    if payload != 36 * meta["triangles"]:
+        raise ValueError(f"{path}: {payload} payload bytes for {meta['triangles']} triangles")
+    for e in meta["elements"]:
+        rep, box = e["representation"], e.get("orientedBox")
+        if rep not in REPRESENTATIONS or (rep == "run") != bool(e.get("run")) or (rep == "oriented-box") != bool(box) \
+                or (box and (box["frame"] not in FRAMES or len(box["halfSize"]) != 3)):
+            raise ValueError(f"{path}: element {e['handle'].get('elementId')} has unreadable {rep!r} metadata")
     return meta
 
 
-def extents(e):
-    b = e["bounds"]
-    return b["maxX"] - b["minX"], b["maxY"] - b["minY"], b["maxZ"] - b["minZ"]
+def dims(e):
+    """Full box dimensions in the box's own frame: plan footprint first (the two most horizontal axes), then height."""
+    b = e["orientedBox"]
+    axes = sorted(range(3), key=lambda i: abs((b["axisX"], b["axisY"], b["axisZ"])[i][2]))
+    return tuple(2 * b["halfSize"][i] for i in axes)
+
+
+def rotated(e):
+    b = e["orientedBox"]
+    # ponytail: 1e-4 absorbs float32-scale axis noise (seen at 1.5e-5); a real tilt under 0.006 degrees reads as unrotated.
+    return any(1e-4 < abs(c) < 1 - 1e-4 for axis in (b["axisX"], b["axisY"], b["axisZ"]) for c in axis)
 
 
 def percentiles(values):
@@ -53,8 +75,9 @@ def noise_reason(category):
 def score(meta):
     elements = meta["elements"]
     context = [e for e in elements if not e["focus"]]
-    boxes = [e for e in context if e["representation"] == "box"]
-    square = [e for e in boxes if abs(extents(e)[0] - extents(e)[1]) <= EQUAL_XY_FT]
+    boxes = [e for e in context if e["representation"] == "oriented-box"]
+    envelopes = [e for e in boxes if e["orientedBox"]["frame"] in ENVELOPE_FRAMES]
+    square = [e for e in envelopes if abs(dims(e)[0] - dims(e)[1]) <= EQUAL_XY_FT]
 
     by_category = collections.defaultdict(collections.Counter)
     for e in context:
@@ -76,30 +99,36 @@ def score(meta):
     bearing_total = sum(bins.values())
     off_axis = sum(n for b, n in bins.items() if b not in (0, 85)) / bearing_total if bearing_total else 0.0
 
-    square_share = len(square) / len(boxes) if boxes else 0.0
+    square_share = len(square) / len(envelopes) if envelopes else 0.0
+    completeness = meta["completeness"]
     noise_count = sum(v["count"] for v in noise.values())
     noise_share = noise_count / len(context) if context else 0.0
     issues = []
     if square_share > 0.2:
-        issues.append(f"{100 * square_share:.0f}% of context boxes are square in plan (rotated objects as world boxes, or truly square things: see equalXYByCategory)")
+        issues.append(f"{100 * square_share:.0f}% of envelope boxes are square in plan (rotated objects as envelopes, or truly square things: see equalXYByCategory)")
     if noise_share > 0.1:
         issues.append(f"{100 * noise_share:.0f}% of context is centre lines, insulation or CAD")
-    if off_axis > 0.1 and boxes:
-        issues.append(f"{100 * off_axis:.0f}% of runs are off the 0/90 frame while context is boxes")
+    if off_axis > 0.1 and envelopes:
+        issues.append(f"{100 * off_axis:.0f}% of runs are off the 0/90 frame while context boxes are envelopes")
+    if completeness["limitReason"]:
+        issues.append(f"context cut by {completeness['limitReason']}: {completeness['acquisitionLimitedElements']} elements limited, {completeness['deferredCandidates']} candidates deferred")
     verdict = ("suspect: " + "; ".join(issues)) if issues else "no readability flag raised (not proof it reads)"
 
     return {
         "format": meta.get("format"), "phase": meta.get("phase"),
         "elements": len(elements), "focus": len(elements) - len(context), "context": len(context),
-        "contextBoxes": len(boxes), "equalXYBoxes": len(square), "equalXYShare": round(square_share, 4),
+        "contextBoxes": len(boxes), "boxesByFrame": dict(sorted(collections.Counter(e["orientedBox"]["frame"] for e in boxes).items())),
+        "rotatedBoxes": sum(map(rotated, boxes)), "envelopeBoxes": len(envelopes),
+        "equalXYBoxes": len(square), "equalXYShare": round(square_share, 4),
         "equalXYByCategory": dict(collections.Counter(e["handle"]["category"] for e in square).most_common(10)),
-        "boxMaxExtentFt": percentiles([max(extents(e)) for e in boxes]),
-        "boxVolumeFt3": percentiles([math.prod(extents(e)) for e in boxes]),
+        "boxMaxExtentFt": percentiles([max(dims(e)) for e in boxes]),
+        "boxVolumeFt3": percentiles([math.prod(dims(e)) for e in boxes]),
         "contextByCategory": {c: dict(sorted(r.items())) for c, r in sorted(by_category.items())},
         "contextByRepresentation": dict(sorted(collections.Counter(e["representation"] for e in context).items())),
         "noise": dict(sorted(noise.items())), "noiseShare": round(noise_share, 4),
         "runBearingMod90": [{"fromDegrees": b, "count": bins[b], "planLengthFt": round(lengths[b], 1)} for b in sorted(bins)],
         "offAxisRunShare": round(off_axis, 4),
+        "completeness": completeness, "unreadSources": sum(s["state"] != "loaded" for s in meta["sources"]),
         "verdict": verdict,
     }
 
