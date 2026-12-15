@@ -132,7 +132,10 @@ const makeFakeRevitTransport = (
       sdkSessionId: "second-sdk",
       process: { ...sessionRef.process, id: process.pid + 1, instanceId: "second-instance" },
     });
+  // The desktop transport folds the SDK's SSE event name into the frame, and a fresh stream
+  // opens with a named snapshot: fleet intake refuses anything else once two sessions exist.
   const snapshot = JSON.stringify({
+    event: "snapshot",
     incarnationId: DOC_FENCE.incarnationId,
     seq: 0,
     documents: [
