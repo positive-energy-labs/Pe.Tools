@@ -341,6 +341,13 @@ A built web app names the one host it talks to (`dist/client/pe-web-build.json`)
 refuses any other name. A plain `@pe/web` build names the installed host; `PE_WEB_CHECKOUT_HOST=1` names the
 checkout's. The launcher requires a web build made for this checkout.
 
+Without `--base-dir`, T3's own data (threads, sign-ins, each conversation's scratch folder) lives
+outside every checkout, keyed by the checkout's path: `%LOCALAPPDATA%/pe-tools-dev/t3/<checkout>-<hash>`
+on Windows, `${XDG_STATE_HOME:-~/.local/state}/pe-tools-dev/t3/<checkout>-<hash>` on Linux
+(`devT3Home` in `service-identity.ts`). T3 makes no scratch folder inside a Git repository, so it
+cannot live in the checkout. The rest of the dev state stays in `.artifacts/pe-tools`. Each folder's
+`checkout` file names its owner, and `python tools/clean.py` deletes every folder whose checkout is gone.
+
 On Windows x64, the launcher verifies the archive pinned in `product.payloads.json` on first use and
 caches the extracted runtime under `%LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/t3-runtime/<sha256>`.
 `python tools/acceptance.py setup <run> --web` prepares that runtime and builds the checkout's Pe

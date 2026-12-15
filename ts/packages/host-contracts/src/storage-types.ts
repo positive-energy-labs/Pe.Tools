@@ -18,7 +18,6 @@ export type StateRoot = {
   readonly pages: StatePath;
   readonly runs: StatePath;
   readonly podlessRuns: StatePath;
-  readonly t3: StatePath;
   readonly agent: StatePath;
   readonly peaWork: StatePath;
   readonly homesConfig: StatePath;

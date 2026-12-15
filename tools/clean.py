@@ -14,6 +14,8 @@ it has uncommitted or untracked files, detached commits nothing else points to, 
 state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
 or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed.
+A removal also deletes the dev lane's T3 data (`dev_t3_root`) of every checkout that no longer exists,
+so a worktree deleted here or any other way leaves none behind.
 Prints one JSON line per path; exit 1 if any refused, otherwise 2 if an emptied folder is still held.
 """
 
@@ -26,6 +28,36 @@ QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # Sibling checkouts this tool may remove whole: this repo's scratch copies, and the SDK repo's worktrees,
 # which agents make beside this checkout and otherwise could only remove with git worktree remove.
 SIBLING_REPOS = ('Pe.Revit.Sdk',)
+
+
+def dev_t3_root():
+    """Where the dev lane keeps T3's data, a folder per checkout (service-identity.ts `devT3Home`)."""
+    if os.name == 'nt':
+        machine = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    else:
+        machine = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state')
+    return machine / 'pe-tools-dev' / 't3'
+
+
+DEV_T3 = dev_t3_root()
+
+
+def drop_orphan_dev_t3():
+    """Delete each dev T3 folder whose `checkout` file names a checkout that is gone.
+    One a running server still holds stays, and the next removal takes it."""
+    dropped = []
+    for folder in (DEV_T3.iterdir() if DEV_T3.is_dir() else ()):
+        try:
+            owner = (folder / 'checkout').read_text(encoding='utf-8').strip()
+        except OSError:
+            continue
+        if owner and not Path(owner).exists():
+            try:
+                purge(folder)
+                dropped.append(str(folder))
+            except OSError:
+                pass
+    return dropped
 
 
 def git(*args, at=None):
@@ -217,7 +249,9 @@ def clean(raw, allowed, force=False, serial=False):
         if owner and Path(owner).exists() and not tree.exists():
             for step in (['unlock', str(tree)], ['prune']):  # prune skips locked entries
                 subprocess.run(['git', '--git-dir', owner, 'worktree', *step], capture_output=True, creationflags=QUIET)
-    return dict(path=str(path), removed=not path.exists(), worktree=registered, deleting=deleting)
+    gone = not path.exists()
+    return dict(path=str(path), removed=gone, worktree=registered, deleting=deleting,
+                devT3=drop_orphan_dev_t3() if gone else [])
 
 
 def purge_refusal(trash, allowed):

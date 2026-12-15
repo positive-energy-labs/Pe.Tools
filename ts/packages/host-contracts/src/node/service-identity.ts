@@ -1,6 +1,7 @@
 import type { HomeRoot, StateDirectory, StateRoot } from "../storage-types.ts";
 // Product service identity owns the product root and lane-to-name mapping.
 // The SDK owns the worktree hash shared with its C# client.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -126,7 +127,6 @@ export function stateTree(root: string): StateRoot & {
     ),
     /** The write door's `blobRoot`: prior bytes rest in `sha256\<hash>` under it. */
     blobs: state(productPathNames.blobsDirectoryName),
-    t3: state("PeaServer"),
     agent: state("Agent"),
     /** Derived files of a source in no project home, `<key>.<sha256>` (the derived store's fallback). */
     derived: state(productPathNames.derivedDirectoryName),
@@ -158,6 +158,26 @@ export function stateDirectory(
     path: mintStatePath(productPath(folder).join(folder, ...segments)),
     machine: "machine" in root ? root.machine : root,
   };
+}
+
+/**
+ * The dev lane's T3 data for one checkout: machine-local and outside every checkout, since T3
+ * makes no scratch folder inside a Git repository, and keyed by the checkout's path so worktrees
+ * stay apart. Its `checkout` file names the owner; tools/clean.py (`dev_t3_root`, the twin of this
+ * root) deletes the folder once that checkout is gone. The installed lane keeps `state\PeaServer`.
+ */
+export function devT3Home(checkout: string): string {
+  const { basename, join, resolve } = filesystemPath;
+  const machine =
+    process.platform === "win32"
+      ? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))
+      : process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  const owner = resolve(checkout);
+  const key = createHash("sha256")
+    .update(process.platform === "win32" ? owner.toLowerCase() : owner)
+    .digest("hex")
+    .slice(0, 12);
+  return insideTestRoot(join(machine, "pe-tools-dev", "t3", `${basename(owner)}-${key}`));
 }
 
 /** OS-user product state namespace, independent of product-home overrides; test isolation still applies. */

@@ -26,6 +26,9 @@ class CleanTests(unittest.TestCase):
     def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix='clean-test-')).resolve()
         self.addCleanup(lambda: (wait_gone(self.base), clean.purge(self.base)))
+        # Never sweep this machine's real dev T3 data from a test.
+        dev_t3, clean.DEV_T3 = clean.DEV_T3, self.base / 'dev-t3'
+        self.addCleanup(setattr, clean, 'DEV_T3', dev_t3)
 
     def repo(self):
         """A tiny repo with one worktree, standing in for the checkout the tool belongs to."""
@@ -57,6 +60,21 @@ class CleanTests(unittest.TestCase):
         self.assertEqual(clean.clean(tempfile.gettempdir(), allowed)['refused'], 'an allowed root itself')
         self.assertEqual(clean.clean(str(clean.CHECKOUT), allowed)['refused'], 'a checkout itself')
         self.assertEqual(clean.clean(str(Path.home() / 'Documents'), allowed)['refused'], 'outside every allowed root')
+
+    def test_removing_a_worktree_deletes_its_dev_t3_data_and_keeps_live_ones(self):
+        repo, tree = self.repo()
+        allowed = self.as_checkout(repo)
+        mine, live, stray = (clean.DEV_T3 / name for name in ('tree-1', 'repo-2', 'stray-3'))
+        for folder, owner in ((mine, tree), (live, repo), (stray, self.base / 'gone')):
+            (folder / 'pe-dev' / 'userdata').mkdir(parents=True)
+            (folder / 'checkout').write_text(str(owner), encoding='utf-8')
+        result = clean.clean(str(tree), allowed)
+        self.assertTrue(result['removed'])
+        self.assertEqual(sorted(result['devT3']), sorted([str(mine), str(stray)]))
+        self.assertFalse(mine.exists())
+        self.assertFalse(stray.exists())
+        self.assertTrue((live / 'pe-dev' / 'userdata').exists())
+        self.assertTrue(wait_gone(self.base))
 
     def test_unsaved_work_is_refused_until_forced(self):
         repo, tree = self.repo()

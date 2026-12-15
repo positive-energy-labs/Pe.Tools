@@ -8,7 +8,7 @@ import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -38,7 +38,8 @@ const usage = `Usage: node apps/host/scripts/run-t3-pe.ts [--t3-dir <path>] [--p
   --t3-dir <path>    Use a built p3 checkout for co-development. Default: the Windows x64 runtime
                      pinned by product.payloads.json. Other platforms use a local plugin host.
   --port <n>         The SDK chooses the checkout port unless one is specified.
-  --base-dir <dir>   T3 stores threads and auth under this directory. Defaults to checkout state.
+  --base-dir <dir>   T3 stores threads and auth under this directory. Defaults to this checkout's
+                     folder under %LOCALAPPDATA%\\pe-tools-dev\\t3 (Linux: ~/.local/state/pe-tools-dev/t3).
   --frontend         Start the checkout Vite frontend once the plugin holds the service claim.
   --no-web           Start only the backend. PE_NO_WEB=1 also selects this mode.
   --take-over-host   Gracefully replace the host serving this checkout.
@@ -160,9 +161,18 @@ async function probePort(port: number) {
 let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
 if (!listen || listen === installedPort) listen = await probePort(0);
 
-const baseDir = values["base-dir"]
-  ? resolve(values["base-dir"])
-  : join(config.stateTree().t3, config.serviceName);
+const { devT3Home, runtimeOwnerRejection } = await jiti.import<
+  typeof import("@pe/host-contracts/node/service-identity")
+>("@pe/host-contracts/node/service-identity");
+// T3's own data sits outside the checkout (T3 makes no scratch folder inside a Git repository);
+// the rest of the dev state stays in the checkout's `.artifacts/pe-tools`.
+const checkout = resolve(hostDir, "../../..");
+const devT3 = devT3Home(checkout);
+if (!values["base-dir"]) {
+  mkdirSync(devT3, { recursive: true });
+  writeFileSync(join(devT3, "checkout"), checkout);
+}
+const baseDir = values["base-dir"] ? resolve(values["base-dir"]) : join(devT3, config.serviceName);
 const args = [
   ...(source ? ["--import", import.meta.resolve("tsx")] : []),
   inputs.server.path,
@@ -202,9 +212,6 @@ console.log(
   ].join("\n"),
 );
 
-const { runtimeOwnerRejection } = await jiti.import<
-  typeof import("@pe/host-contracts/node/service-identity")
->("@pe/host-contracts/node/service-identity");
 const { reveal } = await jiti.import<typeof import("@pe/host-contracts/credential-read")>(
   "@pe/host-contracts/credential-read",
 );
