@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
   const root = mkdtempSync(join(tmpdir(), "pe-cache-crash-"));
   try {
     await withStore(root, (store) => store.saveSchedule(reading(0)));
+    const started = performance.now();
     const child = spawn(
       process.execPath,
       [
@@ -27,10 +28,20 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
       { stdio: "inherit", timeout: 25000 },
     );
     const [code, signal] = await once(child, "exit");
+    // Names the stop: still loading, stalled before the marker, or the wrong exit.
+    const exit = {
+      code,
+      signal,
+      elapsedMs: Math.round(performance.now() - started),
+      loaded: existsSync(join(root, "loaded")),
+      beforeCommit: existsSync(join(root, "before-commit")),
+    };
+    expect(exit, JSON.stringify(exit)).toMatchObject({
+      loaded: true,
+      beforeCommit: true,
+      ...(process.platform === "win32" ? { code: 1 } : { signal: "SIGKILL" }),
+    });
     expect(readFileSync(join(root, "before-commit"), "utf8")).toBe("999");
-    expect(process.platform === "win32" ? code : signal).toBe(
-      process.platform === "win32" ? 1 : "SIGKILL",
-    );
     await withStore(root, async (store) => {
       await expect(store.schedule(reading(999).id)).rejects.toThrow("re-read");
       expect(await store.scheduleWork("sheet")).toEqual(reading(0));

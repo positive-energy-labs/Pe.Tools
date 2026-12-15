@@ -58,5 +58,7 @@ export function withStore<A>(
 }
 
 if (process.argv[2] === "--interrupt-cache") {
+  // Static imports have settled here, so a missing `loaded` marker means the child died loading.
+  writeFileSync(join(process.argv[3]!, "loaded"), "");
   await withStore(process.argv[3]!, (store) => store.saveSchedule(reading(999)), true);
 }
