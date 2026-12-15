@@ -12,7 +12,8 @@ public sealed class ScriptProjectGenerator(
         "Newtonsoft.Json",
         "Pe.Shared.HostContracts",
         "Pe.Shared.Product",
-        "Pe.Shared.RevitData"
+        "Pe.Shared.RevitData",
+        "Pe.Space" // Roslyn checks Tri's ITriangle interface during overload resolution.
     ];
     private const string RevitApiAssemblyName = "RevitAPI";
     private const string RevitApiUiAssemblyName = "RevitAPIUI";
