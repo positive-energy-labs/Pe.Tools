@@ -180,10 +180,19 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
       },
     );
     let log = "";
-    for (const stream of [host.stdout, host.stderr])
+    const streams = { started: performance.now(), ended: 0, marks: new Map<string, number>() };
+    let commitCategory = "none";
+    for (const stream of [host.stdout, host.stderr]) {
       stream?.on("data", (chunk) => {
         log = (log + chunk).slice(-6000);
+        for (const marker of [claimMarker, commitMarker])
+          if (!streams.marks.has(marker) && log.includes(marker)) {
+            streams.marks.set(marker, Math.round(performance.now() - streams.started));
+            if (marker === commitMarker) commitCategory = sqliteCategory(log.split(marker).at(-1));
+          }
       });
+      stream?.once("end", () => streams.ended++);
+    }
     const receipt = await wait(
       async () => {
         if (host!.exitCode !== null) throw Error(log);
@@ -210,7 +219,34 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
         "SELECT json_extract(payload_json, '$.body.code') AS code FROM host_fact WHERE kind = 'receipt' AND json_extract(payload_json, '$.body.kind') = 'diagnostic'",
       )
       .all();
-    expect(rows).toContainEqual({ code: "process.uncaught" });
+    // SCT-39: the first read's codes are fixed before any evidence read; the assertion stays primary.
+    const firstCodes = rows.slice(0, 8).map((row) => row.code);
+    try {
+      expect(rows).toContainEqual({ code: "process.uncaught" });
+    } catch (failure) {
+      throw withEvidence(failure, () => {
+        const seen = (marker: string) =>
+          streams.marks.get(marker) ?? (streams.ended === 2 ? "absent" : "unknown");
+        const second = observeFatalReceipt(desktopPeDbPath(cfg));
+        return {
+          checkpoint: "fatal-receipt",
+          fatalFileWitness: true,
+          firstCodes,
+          second,
+          secondSeesMissedReceipt:
+            second.observation === "ok"
+              ? second.processUncaught > 0 && !firstCodes.includes("process.uncaught")
+              : "unknown",
+          hostPid: receipt.pid ?? "unknown",
+          hostStart: receipt.processStartUtc ?? "unknown",
+          launcherPid: host?.pid ?? "unknown",
+          streamCoverage: streams.ended === 2 ? "complete" : "unknown",
+          claimAcquiredMs: seen(claimMarker),
+          commitWarningMs: seen(commitMarker),
+          commitWarningCategory: commitCategory,
+        };
+      });
+    }
   } finally {
     if (host?.connected) host.disconnect();
     if (host) await exited(host, 20_000).catch(() => stopOwned(host!));
@@ -220,3 +256,43 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
     await new Promise<void>((done) => foreign.close(() => done()));
   }
 }, 150_000);
+
+const claimMarker = "pe-host service claim acquired";
+const commitMarker = "Could not commit fatal diagnostic";
+const categories =
+  /(?<busy>busy|locked)|(?<io>full|disk|ioerr)|(?<open>readonly|unable to open|cantopen)|(?<schema>no such table|malformed|corrupt)/i;
+const sqliteCategory = (text = "") =>
+  Object.entries(categories.exec(text)?.groups ?? {}).find(([, hit]) => hit)?.[0] ?? "other";
+// One bounded, independently opened read-only look at the same fixture: capped counts, no rows.
+const observeFatalReceipt = (path: string) => {
+  try {
+    using db = new DatabaseSync(path, { readOnly: true, timeout: 1_000 });
+    const count = (kind: string, key: string, value: string) =>
+      Number(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM (SELECT 1 FROM host_fact WHERE kind = 'receipt' AND json_extract(payload_json, '$.body.kind') = ? AND json_extract(payload_json, ?) = ? LIMIT 100)",
+          )
+          .get(kind, `$.body.${key}`, value)?.n,
+      );
+    return {
+      observation: "ok" as const,
+      appBoot: count("usage", "event", "app_boot"),
+      readingFailed: count("diagnostic", "code", "reading.failed"),
+      processUncaught: count("diagnostic", "code", "process.uncaught"),
+    };
+  } catch (error) {
+    return { observation: "failed" as const, category: sqliteCategory(String(error)) };
+  }
+};
+// Evidence decorates the primary failure; a collection error never replaces it.
+const withEvidence = (failure: unknown, collect: () => object) => {
+  let record: string;
+  try {
+    record = JSON.stringify(collect());
+  } catch {
+    record = '{"checkpoint":"fatal-receipt","evidence":"collection-failed"}';
+  }
+  if (failure instanceof Error) failure.message += `\nSCT-39 evidence ${record}`;
+  return failure;
+};
