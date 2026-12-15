@@ -56,9 +56,10 @@ public static class SpaceWorld {
     public static long Epoch(Document document) => DocumentChanges.Sequence(document);
 
     /// <summary>The host pack generation of this exact open now: SDK key, full fence and change epoch (ADR 0060). A key
-    ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs.</summary>
-    internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) =>
-        LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, Epoch(document)) : null;
+    ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs. An operation passes the
+    ///     <paramref name="epoch" /> it already took.</summary>
+    internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document, long? epoch = null) =>
+        LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, epoch ?? Epoch(document)) : null;
 }
 
 /// <summary>One operation's source documents, triangles and query indexes.</summary>
@@ -89,7 +90,7 @@ public sealed class World {
     internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
-        this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
+        this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host, this.CurrentEpoch)));
         var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var source = 1;
         foreach (var link in links) {
@@ -107,8 +108,13 @@ public sealed class World {
         }
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
+        // One value per document for this operation: without observation every Sequence call mints a new one (SCT-24).
+        // Each linked document still takes its own epoch; a second operation takes new ones.
+        var epochs = new Dictionary<string, long>(StringComparer.Ordinal) { [this._partitions[0].DocumentKey] = this.CurrentEpoch };
+        foreach (var p in this._partitions.Where(p => !epochs.ContainsKey(p.DocumentKey))) epochs[p.DocumentKey] = SpaceWorld.Epoch(p.Doc);
+        foreach (var pair in epochs) GeometryLedger.Observe(pair.Key, pair.Value);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
-            new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
+            new SourceRevision(RevisionKind.Observed, epochs[p.DocumentKey], Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
                 new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
