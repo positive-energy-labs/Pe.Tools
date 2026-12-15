@@ -7,6 +7,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { AuthorityDb } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { userRoot } from "@pe/host-internal/target-homes";
+import { peaAgentInstructions } from "@pe/mcps";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
@@ -72,6 +73,10 @@ export interface T3PluginHost {
     handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   ) => void;
   authenticateRequest: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  registerAgent: (agent: {
+    readonly instructions: string;
+    readonly claudeAutoCompactThreshold: number;
+  }) => void;
   registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
   resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
   onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
@@ -89,6 +94,7 @@ const requiredHostMethods = [
   "registerHttpHandler",
   "registerWsUpgrade",
   "authenticateRequest",
+  "registerAgent",
   "registerMcpServer",
   "resolveMcpSession",
   "onRunLifecycle",
@@ -344,7 +350,8 @@ export default async function registerPePlugin(
     } catch (error) {
       console.warn("pe-plugin: Mine is unavailable for the first workspace", error);
     }
-    // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
+    // Process-wide, before the first provider session. Document and selection stay in pe_find.
+    host.registerAgent({ instructions: peaAgentInstructions, claudeAutoCompactThreshold: 300_000 });
     host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
     const readRuntime: DesktopReadRuntime = {};
     // Build the single `@pe/host-core` + desktop ports graph ONCE in pluginScope.

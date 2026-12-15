@@ -50,6 +50,7 @@ await register({
   issueDesktopSession: async () => undefined,
   onRunLifecycle() {},
   hasLiveRun: () => false,
+  registerAgent() {},
   registerMcpServer() {},
   providerInstances: { read: unavailable, apply: unavailable },
   onListening: (cb) => listening.push(cb),

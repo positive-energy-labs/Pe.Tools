@@ -74,8 +74,8 @@ export interface PeaMcpSession {
 
 /** Pea's tools over one MCP session. */
 export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpServer> {
-  // A T3 session gets the kernel in its provider's system prompt (t3-provider-homes.ts); a second
-  // copy here doubled it in Claude's context. External clients still read it from MCP.
+  // The plugin registers the kernel with P3. Repeating it here doubles Claude's context cost
+  // for these instructions. External clients still read it from MCP.
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
     session.t3 ? {} : { instructions: peaAgentInstructions },

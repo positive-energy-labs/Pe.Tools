@@ -6,6 +6,7 @@ export function testPluginHost(overrides: Partial<T3PluginHost> = {}): T3PluginH
     registerWsUpgrade: () => {},
     authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
     registerMcpServer: () => {},
+    registerAgent: () => {},
     resolveMcpSession: async () => undefined,
     onRunLifecycle: () => {},
     hasLiveRun: () => false,

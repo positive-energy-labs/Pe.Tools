@@ -46,6 +46,7 @@ export function createMockPluginServer(
   const shutdownCbs: Array<() => void | Promise<void>> = [];
   const authSeen: string[] = [];
   const mcpServers: Array<{ name: string; path: string }> = [];
+  const agents: Array<Parameters<T3PluginHost["registerAgent"]>[0]> = [];
   /** T3's per-thread bearers and what each names now; tests move turns by editing this. */
   const mcpSessions = new Map<string, T3McpSession>();
   const lifecycle: Array<(event: T3RunLifecycleEvent) => void> = [];
@@ -61,6 +62,7 @@ export function createMockPluginServer(
       return getAuth(req);
     },
     registerMcpServer: (spec) => void mcpServers.push({ ...spec }),
+    registerAgent: (agent) => void agents.push(agent),
     resolveMcpSession: async (bearer) => mcpSessions.get(bearer),
     onRunLifecycle: (cb) => void lifecycle.push(cb),
     hasLiveRun: () => false,
@@ -121,6 +123,7 @@ export function createMockPluginServer(
     shutdownCbs,
     authSeen,
     mcpServers,
+    agents,
     mcpSessions,
     desktop,
     emitRun(event: T3RunLifecycleEvent) {

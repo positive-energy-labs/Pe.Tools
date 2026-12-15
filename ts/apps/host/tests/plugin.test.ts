@@ -3,6 +3,7 @@ import { serviceCredentials } from "@pe/host-contracts/node/service-credentials"
 
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
+import { peaAgentInstructions } from "@pe/mcps";
 import { peRoutes } from "@pe/product-catalog/catalog";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -153,6 +154,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
   // `pea` rides beside `t3-code` in every provider session T3 opens, at Pe's one MCP path.
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
+  expect(harness.agents).toEqual([
+    { instructions: peaAgentInstructions, claudeAutoCompactThreshold: 300_000 },
+  ]);
   expect(harness.httpHandlers.length).toBeGreaterThan(0);
   expect(harness.wsHandlers.length).toBeGreaterThan(0);
   expect(harness.listeningCbs.length).toBeGreaterThan(0);
