@@ -238,6 +238,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           documents,
           ...(lineage.length ? { lineage } : {}),
           complete,
+          ...(!transportComplete && { discoveryIncomplete: true as const }),
         };
       };
 
@@ -793,8 +794,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
-        if (transportComplete !== next.complete) {
-          transportComplete = next.complete;
+        // Unknown discovery is published at once. Known-complete waits until newly discovered
+        // sessions are registered, so recovering discovery never claims completeness without them
+        // (SCT-65). A swap while discovery stays complete is not covered here.
+        if (transportComplete && !next.complete) {
+          transportComplete = false;
           yield* publishRoster(undefined, true);
         }
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
@@ -819,6 +823,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           if (!sessions.has(sessionId)) {
             yield* startSession(ref);
           }
+        }
+        if (!transportComplete && next.complete) {
+          transportComplete = true;
+          yield* publishRoster(undefined, true);
         }
 
         // A formerly sole session may already be waiting on a silent resumed cursor.
