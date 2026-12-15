@@ -4,7 +4,7 @@ using Pe.Space;
 namespace Pe.Shared.Portable.Tests;
 
 public sealed class SpaceGeometryTests {
-    private static Triangle3[] Box(Vec3 min, Vec3 max, int prim = 0) {
+    internal static Triangle3[] Box(Vec3 min, Vec3 max, int prim = 0) {
         Vec3[] corners = [
             min, new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
             new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), max, new(min.X, max.Y, max.Z)
@@ -116,6 +116,14 @@ public sealed class SpaceGeometryTests {
     }
 
     private static Vec3 At(Vec3 a, Vec3 b, double z) => a + ((b - a) * ((z - a.Z) / (b.Z - a.Z)));
+
+    [Test]
+    public void VerticalWallKeepsBothCutsOnBothEdges() {
+        var wall = new Triangle3(new(1024, 1024, 0), new(1034, 1029, 0), new(1028, 1026, 10));
+        Assert.That(HorizontalSlice.ClipToSlab(wall, 2, 8), Is.EqualTo(new double[] {
+            1027.2, 1025.6, 1024.8, 1024.4, 1032.8, 1028.4, 1029.2, 1026.6
+        }));
+    }
 
     // Double vertical walls are clipped, not classified: off-axis traces may come back as rounding
     // slivers, so check where the points fall rather than the ring's dimension (SCT-16).

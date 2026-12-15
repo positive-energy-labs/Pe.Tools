@@ -1,0 +1,113 @@
+namespace Pe.Space;
+
+public sealed partial class CorridorRouter {
+    private RouteOption Verify(Vec3[] input, List<Obstacle> obstacles) {
+        var path = Simplify(input);
+        var length = 0d;
+        for (var i = 1; i < path.Count; i++) length += (path[i] - path[i - 1]).Length;
+        RouteOption Answer(string? reason, int? index = null, Obstacle? obstacle = null,
+            RouteVerdict verdict = RouteVerdict.Unknown) =>
+            new(path.Select(p => p.ToArray()).ToArray(), length, verdict, reason, index, obstacle?.Subject, obstacle?.KeepOut);
+
+        if (path.Count < 2 || path.Count > 256 || path[0] != this._from.Point || path[^1] != this._to.Point)
+            return Answer("Path must connect both exact ports in at most 256 vertices.");
+        var stop = 0;
+        for (var i = 1; i < path.Count; i++) {
+            var d = path[i] - path[i - 1];
+            if (Axis(d) < 0 || d.Length <= 1e-8 || (i > 1 && d.Dot(path[i - 1] - path[i - 2]) != 0))
+                return Answer("Expected nonzero orthogonal runs without reversal.", i - 1);
+            var first = i == 1;
+            var last = i == path.Count - 1;
+            if ((first && d.Dot(this._from.Direction) <= 0) || (last && d.Dot(this._to.Direction) >= 0)
+                || d.Length < (first ? this._from.Lead : this.Setback) + (last ? this._to.Lead : this.Setback))
+                return Answer("Insufficient straight lead, wrong port direction or overlapping bend setbacks.", i - 1);
+
+            var span = Aabb.Empty.Include(path[i - 1]).Include(path[i]);
+            var previous = 0d;
+            while (stop < this._waypoints.Length && span.Contains(this._waypoints[stop])) {
+                var along = (this._waypoints[stop] - path[i - 1]).Dot(d);
+                if (along < previous) break;
+                previous = along;
+                stop++;
+            }
+        }
+        if (stop != this._waypoints.Length) return Answer($"Missed ordered waypoint {stop}.");
+
+        foreach (var port in new[] { this._from, this._to })
+            if (port.Connection is { } subject && !obstacles.Any(o => o.Subject == subject && Contact(port, o.Box)))
+                return Answer("Connection must name the exact placed subject at its outward face.");
+
+        var bodies = new List<(Aabb Box, int Start, int End)>();
+        var runAxis = Axis(this._from.Direction);
+        var widthAxis = runAxis == 2 ? -1 : 1 - runAxis;
+        for (var i = 0; i + 1 < path.Count; i++) {
+            // A quarter turn exchanges the two axes in its plane. The normal stays fixed.
+            // A vertical start has no known roll, so carry a square through every turn.
+            var next = Axis(path[i + 1] - path[i]);
+            if (widthAxis == next) widthAxis = runAxis;
+            runAxis = next;
+            double Half(int axis) => axis == runAxis ? 0 :
+                (widthAxis < 0 ? this.Size : axis == widthAxis ? this._width : this._height) / 2;
+            var half = new Vec3(Half(0), Half(1), Half(2));
+            var a = path[i];
+            var b = path[i + 1];
+            var box = Aabb.Empty.Include(a - half).Include(a + half).Include(b - half).Include(b + half);
+            bodies.Add((box, i, i + 1));
+            if (i > 0) bodies.Add((Aabb.Empty.Include(path[i]).Expand(this.Elbow), i, i));
+        }
+
+        // These are continuous world-axis prisms, not samples. Reserve the full bend box,
+        // including the outer quadrant missed by two straight sweeps meeting at the vertex.
+        for (var i = 0; i < bodies.Count; i++) {
+            var (body, start, end) = bodies[i];
+            var bend = start == end;
+            var part = bend ? "Bend" : "Segment";
+            var reach = body.Expand(this._clearance + 1e-8);
+            if (!this.Corridor.Contains(reach)) return Answer($"{part} clearance leaves the corridor.", start);
+            for (var j = 0; j < i; j++) {
+                var other = bodies[j];
+                // Consecutive fittings share a straight run, adjacent runs share a fitting.
+                if (other.End >= start || (bend && other.Start == other.End && other.End == start - 1)) continue;
+                if (other.Box.Overlaps(reach)) return Answer($"{part} conflicts with the route itself.", start,
+                    verdict: other.Box.Overlaps(body.Expand(this._clearance)) ? RouteVerdict.Blocked : RouteVerdict.Unknown);
+            }
+            foreach (var obstacle in obstacles) {
+                if (!reach.Overlaps(obstacle.Box.Expand(obstacle.Error))) continue;
+                // Contact is only at the named flush end plane. The direction test above
+                // proves this entire straight run moves away from that plane. Even the same
+                // subject is checked again on every bend and all other runs.
+                if (!bend && obstacle.Subject is { } id &&
+                    ((start == 0 && id == this._from.Connection) || (end == path.Count - 1 && id == this._to.Connection)))
+                    continue;
+                var reason = obstacle.KeepOut is null ? "model envelope" : "keep-out";
+                if (!body.Expand(this._clearance).Overlaps(obstacle.Box.Expand(-obstacle.Error)))
+                    return Answer($"{part} separation from a {reason} is within coordinate precision.", start, obstacle);
+                return Answer($"{part} or its clearance intersects a {reason}.", start, obstacle, RouteVerdict.Blocked);
+            }
+        }
+        return Answer(null, verdict: RouteVerdict.Clear);
+    }
+
+    private static bool Contact(Port port, Aabb b) {
+        var p = port.Point;
+        var n = port.Direction;
+        if (!b.Contains(p)) return false;
+        return n.X != 0 ? p.X == (n.X > 0 ? b.MaxX : b.MinX)
+            : n.Y != 0 ? p.Y == (n.Y > 0 ? b.MaxY : b.MinY)
+            : p.Z == (n.Z > 0 ? b.MaxZ : b.MinZ);
+    }
+
+    private static List<Vec3> Simplify(IEnumerable<Vec3> points) {
+        var result = new List<Vec3>();
+        foreach (var p in points) {
+            if (result.Count >= 2) {
+                var before = result[^1] - result[^2];
+                var after = p - result[^1];
+                if (Axis(before) >= 0 && Axis(before) == Axis(after) && before.Dot(after) > 0)
+                    result.RemoveAt(result.Count - 1);
+            }
+            result.Add(p);
+        }
+        return result;
+    }
+}

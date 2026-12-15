@@ -21,7 +21,8 @@ public static class HorizontalSlice {
         return pieces;
     }
 
-    /// <summary>Clip to the horizontal band and drop Z. Retain vertical walls as projected lines.
+    /// <summary>Clip to the horizontal band and drop Z, retaining the cut vertices.
+    /// A vertical wall may project to a line or a floating-point sliver at either precision.
     /// Only empty or single-point projections disappear.</summary>
     public static double[]? ClipToSlab(Triangle3 t, double z0, double z1) {
         if (z1 < z0) (z0, z1) = (z1, z0);
