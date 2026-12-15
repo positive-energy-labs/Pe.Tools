@@ -15,6 +15,7 @@ import {
   hostCoreLayer,
   ReadDoor,
   RequestIdentity,
+  RunRegistry,
   RevitFleet,
   RevitRead,
   RevitTransport,
@@ -37,6 +38,7 @@ import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
+import { actCapability, type CapabilityActPorts } from "../src/capability-act.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { settingsGatewayLocal } from "../src/tiered-settings.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -568,6 +570,50 @@ test("SCT-49 a Ducts plan and apply naming A's exact opening read A's settings w
   });
   expect(keyOnly.refused, JSON.stringify(keyOnly)).toBe("document-inventory-incomplete");
   expect(keyOnly.sent).toEqual([]);
+  // The same key-only plan through capabilities.act, the door Pea and Pages use. That door turns a
+  // key into an exact opening before the journal sees it, so it must refuse here itself. The only
+  // glue is the registry's lookup of `sheet.plan`; the journal and the Ducts body are the real ones.
+  const ports = {
+    run: <A, E>(work: Effect.Effect<A, E>) =>
+      settle(work.pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(h.ctx))) as Promise<A>,
+    fleet: h.fleet,
+    journal,
+    runs: Context.get(h.ctx, RunRegistry),
+    workspace,
+    owners: {
+      executeCommand: (
+        admission: { key: string; id: string; target: object; input: unknown },
+        identity: { requestId: string },
+      ) =>
+        journal.execute(ductsRulings("sheet.plan", "plan")(deps), admission.input as never, by, {
+          id: admission.id,
+          target: admission.target as never,
+        }),
+    },
+  } as unknown as CapabilityActPorts;
+  const viaAct = async (stage: string) => {
+    const from = h.dispatched.length;
+    const outcome = await actCapability(
+      {
+        key: "op:sheet.plan",
+        target: { kind: "document", key: KEY },
+        input: {
+          work: { key: ducts, revision: (await workspace.view(ducts, "duct-systems"))!.revision },
+        },
+      },
+      { requestId: `sct49-${stage}`, caller: { kind: "human", via: "local" }, readOnly: false },
+      ports,
+    );
+    const sent = h.dispatched.slice(from).map(({ session, key }) => ({ session, key }));
+    log(stage, { complete: (await h.roster()).complete, outcome, sent });
+    return { outcome, sent };
+  };
+  const actKeyOnly = await viaAct("act-withheld-key-only");
+  expect(actKeyOnly.outcome).toMatchObject({
+    kind: "refused",
+    code: "document-inventory-incomplete",
+  });
+  expect(actKeyOnly.sent).toEqual([]);
   const stale = await act(
     "ducts-withheld-stale-fence",
     "sheet.plan",

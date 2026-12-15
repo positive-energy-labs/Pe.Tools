@@ -45,6 +45,7 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
   RequestIdentity,
+  resolveRoster,
   RunRegistry,
   sha256Hex,
   writer,
@@ -481,16 +482,24 @@ export async function actCapability(
           ...(target.session && { session: target.session }),
         };
       } else {
-        const matches = (await run(fleet.roster)).documents.filter(
-          (d) => d.act.key === target.key && (!target.session || d.sessionId === target.session),
+        // The shared resolver owns key-only selection, including the refusal while another
+        // session's document inventory is still unknown (SCT-42).
+        const found = resolveRoster(
+          await run(fleet.roster),
+          { documentKey: target.key, bridgeSessionId: target.session },
+          "native",
         );
-        if (matches.length !== 1)
+        if (found instanceof Refused)
           throw refuse(
-            matches.length > 1 ? "target.ambiguous" : "target.closed",
-            409,
-            `Document key '${target.key}' is ${matches.length > 1 ? "ambiguous" : "closed"}.`,
+            found.problem === "document-closed"
+              ? "target.closed"
+              : found.problem === "ambiguous"
+                ? "target.ambiguous"
+                : found.problem,
+            found.status,
+            found.message,
           );
-        const doc = matches[0]!;
+        const doc = found.document!;
         if (
           (intent.needs === "project-document" && doc.isFamilyDocument === true) ||
           (intent.needs === "family-document" && doc.isFamilyDocument === false)
