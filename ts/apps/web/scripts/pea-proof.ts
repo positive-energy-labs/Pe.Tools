@@ -1,4 +1,4 @@
-// Drive the real built Pe desk and P3. No model calls, settings writes or Revit required.
+// Drive the real built Pe desk and P3 with a fresh test home. No model calls, settings writes or Revit required.
 // node ts/apps/web/scripts/pea-proof.ts http://127.0.0.1:<checkout port>
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
@@ -17,11 +17,16 @@ try {
   const search = pane.getByRole("button", { name: "Search conversations" });
   await search.waitFor();
   assert.equal(await page.getByText("Full T3", { exact: false }).count(), 0);
-  const deskColor = await page.locator("body").evaluate((el) => getComputedStyle(el).color);
-  assert.equal(
-    await pane.locator("[data-pea-part=head]").evaluate((el) => getComputedStyle(el).color),
-    deskColor,
-  );
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await pane.locator(`html[data-pea="${colorScheme}"]`).waitFor();
+    const palette = (el: HTMLElement | SVGElement) => {
+      const style = getComputedStyle(el);
+      return [style.color, style.backgroundColor, style.fontFamily];
+    };
+    const desk = await page.locator("body").evaluate(palette);
+    assert.deepEqual(await pane.locator("[data-chat-header]").evaluate(palette), desk);
+  }
   await pane.getByRole("button", { name: "Toggle main sidebar" }).click();
   await pane.getByRole("navigation", { name: "Conversation history" }).waitFor();
   await page.keyboard.press("Escape");
