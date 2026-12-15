@@ -1,3 +1,4 @@
+import { neverSent, type Refused } from "@pe/host-core";
 import type { Refusal } from "@pe/host-internal/refused";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -26,7 +27,8 @@ export type DoorFailure = {
 export const REFUSAL_HEADER = "x-pe-refusal";
 export const refusalHeaders = (code: string) => ({ [REFUSAL_HEADER]: code });
 
-type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
+type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status"> &
+  Pick<Refused, "dispatched">;
 
 /** Each door has a published JSON envelope. Its refusal code and status always travel together. */
 export function refusalJson(
@@ -41,8 +43,14 @@ export function refusalJson(
     case "permission":
       return [{ error: message, refusal: { code, detail: message } }, init] as const;
     case "call":
+      // `notDispatched` proves Revit never ran it, so a failure after dispatch never carries it.
       return [
-        { error: message, message, refusal: { code, reason: message }, notDispatched: true },
+        {
+          error: message,
+          message,
+          refusal: { code, reason: message },
+          ...(neverSent(failure) && { notDispatched: true }),
+        },
         init,
       ] as const;
     case "work":

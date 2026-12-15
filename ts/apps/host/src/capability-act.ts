@@ -43,6 +43,7 @@ import type { PlaceOpenIdentity } from "./shell-state.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
+  neverSent,
   Refused,
   RequestIdentity,
   resolveRoster,
@@ -607,7 +608,10 @@ export async function actCapability(
     );
     return executionOutcome(key, await settle(admitted));
   } catch (error) {
-    if (error instanceof Refused) return refuseUnsent(error.problem, error.message);
+    if (error instanceof Refused)
+      return neverSent(error)
+        ? refuseUnsent(error.problem, error.message)
+        : actRefusal(error.problem, error.message);
     const refusal =
       error instanceof Error && (error as { notDispatched?: unknown }).notDispatched === true
         ? refusalSchema.safeParse((error as { refusal?: unknown }).refusal).data
