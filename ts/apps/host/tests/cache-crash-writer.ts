@@ -21,7 +21,7 @@ export function reading(n: number) {
 
 export function withStore<A>(
   root: string,
-  run: (store: ReturnType<typeof makeScheduleHeavyStore>) => Promise<A>,
+  run: (store: ReturnType<typeof makeScheduleHeavyStore>) => Promise<A> | Effect.Effect<A, unknown>,
   interrupt = false,
 ) {
   const db = desktopCacheDbLayer(join(root, "cache.db"));
@@ -46,7 +46,10 @@ export function withStore<A>(
   // effect-edge: island, phase 5
   return Effect.runPromise(
     makeHeavyReadCache.pipe(
-      Effect.flatMap((cache) => Effect.promise(() => run(makeScheduleHeavyStore(cache)))),
+      Effect.flatMap((cache) => {
+        const result = run(makeScheduleHeavyStore(cache));
+        return result instanceof Promise ? Effect.promise(() => result) : result;
+      }),
       Effect.provide(
         Layer.merge(interrupt ? writer : db, desktopBlobStoreLayer(join(root, "blobs"))),
       ),

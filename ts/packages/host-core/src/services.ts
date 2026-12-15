@@ -109,6 +109,8 @@ export type ReportedOpening =
   | { readonly ranOn: null; readonly ranOnMalformed?: true };
 
 export type Dispatched = ReportedOpening & {
+  /** Matched, pre-admission unknown-key refusal on the private evidence probe only. */
+  readonly probeUnavailable?: true;
   readonly outcome: AttemptOutcome;
   /** Verified native evidence, already in `BlobStore`. */
   readonly evidence: BlobRef | null;

@@ -14,7 +14,7 @@ import {
   type FamilyCapture,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { sha256Hex, type HeavyReadCache } from "@pe/host-core";
+import { sha256Hex, type HeavyReadCache, type Refused } from "@pe/host-core";
 import { cacheKey, HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
 import { Effect, Option } from "effect";
 
@@ -209,7 +209,8 @@ export function makeFamiliesHeavyStore(
 }
 
 export interface ScheduleHeavyStore {
-  readonly saveSchedule: (reading: ScheduleReading) => Promise<ScheduleReading>;
+  readonly saveSchedule: (reading: ScheduleReading) => Effect.Effect<ScheduleReading, Refused>;
+  readonly findSchedule: (id: string) => Effect.Effect<ScheduleReading | undefined>;
   readonly schedule: (id: string) => Promise<ScheduleReading>;
   readonly scheduleHistory: (workspaceId: string) => Promise<ScheduleHistoryRow[]>;
   readonly scheduleWork: (workspaceId: string) => Promise<ScheduleReading | null>;
@@ -217,18 +218,20 @@ export interface ScheduleHeavyStore {
 
 /** Schedules heavy-read store backed 100% by `HeavyReadCache` (`HEAVY_READ_KINDS.schedule`). */
 export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): ScheduleHeavyStore {
+  const findSchedule = (id: string) =>
+    cache
+      .byId(HEAVY_READ_KINDS.schedule, id, scheduleReadingCodec)
+      .pipe(Effect.map((hit) => Option.getOrUndefined(hit)?.value));
   const schedule = async (id: string): Promise<ScheduleReading> => {
     scheduleReadingSchema.shape.id.parse(id);
     // effect-edge: island, phase 5
-    const found = await Effect.runPromise(
-      cache.byId(HEAVY_READ_KINDS.schedule, id, scheduleReadingCodec),
-    );
-    if (Option.isNone(found)) {
+    const found = await Effect.runPromise(findSchedule(id));
+    if (!found) {
       throw Error(
         `Schedule reading ${id.slice(0, 12)} lacks the per-target evidence a push needs; re-read the schedule.`,
       );
     }
-    return found.value.value;
+    return found;
   };
 
   const scheduleHistory = async (workspaceId: string): Promise<ScheduleHistoryRow[]> => {
@@ -240,19 +243,16 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
   };
 
   return {
-    saveSchedule: async (raw) => {
-      const reading = scheduleReadingSchema.parse(raw);
-      // effect-edge: island, phase 5
-      await Effect.runPromise(
-        cache.put(
+    findSchedule,
+    saveSchedule: (reading) =>
+      cache
+        .put(
           cacheKey(HEAVY_READ_KINDS.schedule, reading.workspaceId, reading.id),
           scheduleReadingCodec,
           reading,
           reading,
-        ),
-      );
-      return reading;
-    },
+        )
+        .pipe(Effect.as(reading)),
     schedule,
     scheduleHistory,
     scheduleWork: async (workspaceId) => {

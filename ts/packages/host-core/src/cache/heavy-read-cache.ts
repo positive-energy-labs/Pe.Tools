@@ -1,6 +1,6 @@
 import { and, desc, eq, like, sql, isNotNull, type SQL } from "drizzle-orm";
-import { Clock, Effect, Layer, Option } from "effect";
-import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
+import { Clock, Context, Effect, Layer, Option, type Scope } from "effect";
+import { BlobError, BlobStore, CacheDb, type BlobRef, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   HeavyReadCache,
@@ -11,6 +11,14 @@ import {
   type Observation,
 } from "../services.ts";
 import { cacheBlob, cacheReading } from "./schema.ts";
+
+/** The publisher rechecks the admitted opening inside the SQLite transaction, after async blob I/O. */
+export const PublicationCurrent = Context.Reference<(() => boolean) | undefined>(
+  "pe/PublicationCurrent",
+  {
+    defaultValue: () => undefined,
+  },
+);
 
 /** Canonical heavy-read cache kinds unified onto `HeavyReadCache`. */
 export const HEAVY_READ_KINDS = {
@@ -161,7 +169,7 @@ export const makeHeavyReadCache: Effect.Effect<
     codec: CacheCodec<A>,
     value: A,
     observation?: Observation,
-  ): Effect.fn.Return<Cached<A>, Refused> {
+  ): Effect.fn.Return<Cached<A>, Refused, Scope.Scope> {
     if (observation && !isSha256(observation.id))
       return yield* new Refused({
         problem: "cache.id",
@@ -177,7 +185,12 @@ export const makeHeavyReadCache: Effect.Effect<
           status: 500,
         }),
     });
-    const blob = yield* blobs.put(bytes, false).pipe(
+    const current = yield* PublicationCurrent;
+    const prepared: Effect.Effect<{ blob: BlobRef; publish?: () => void }, BlobError, Scope.Scope> =
+      current
+        ? blobs.stageCache(bytes)
+        : blobs.put(bytes, false).pipe(Effect.map((blob) => ({ blob })));
+    const { blob, publish } = yield* prepared.pipe(
       Effect.mapError(
         () =>
           new Refused({
@@ -196,8 +209,9 @@ export const makeHeavyReadCache: Effect.Effect<
       sizeBytes: blob.sizeBytes,
       storedMs: nowMs,
     });
-    yield* cacheDb
+    const saved = yield* cacheDb
       .tx("heavy-cache.put", (tx) => {
+        if (current && !current()) return false;
         tx.insert(cacheBlob)
           .values({
             sha256: blob.sha256,
@@ -229,8 +243,15 @@ export const makeHeavyReadCache: Effect.Effect<
           .onConflictDoUpdate({ target: cacheReading.id, set: { ...row, seq: sql`excluded.seq` } })
           .returning({ id: cacheReading.id })
           .all();
+        // Final rename and both inserts run in the same synchronous turn. A failed
+        // rename rolls back SQLite, and stale candidates never acquire a shared path.
+        publish?.();
+        return true;
       })
       .pipe(
+        Effect.catchDefect((error) =>
+          error instanceof BlobError ? Effect.fail(error) : Effect.die(error),
+        ),
         Effect.mapError(
           () =>
             new Refused({
@@ -240,8 +261,14 @@ export const makeHeavyReadCache: Effect.Effect<
             }),
         ),
       );
+    if (!saved)
+      return yield* new Refused({
+        problem: "read.refresh-needed",
+        message: "Revit changed before publication.",
+        status: 409,
+      });
     return { value, blob, reused: false };
-  });
+  }, Effect.scoped);
 
   const invalidateScope = Effect.fn("HeavyReadCache.invalidateScope")(function* (
     scope: string,

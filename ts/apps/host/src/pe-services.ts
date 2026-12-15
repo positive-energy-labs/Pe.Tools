@@ -55,7 +55,6 @@ import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
-import { HostDocumentMarks } from "./document-marks.ts";
 import { publishFeedSources } from "./feed.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
@@ -171,7 +170,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   );
   /** A fact whose key is the canonical dep it moves. */
   const canonical = (dep: FeedDep) => facts.append({ kind: "reading", key: dep, dep });
-  const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
@@ -554,7 +552,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   };
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,
-    marks,
   });
   const stopShellFeed = shell.subscribe((transfer) => {
     const domains = new Set(transfer.frames.map((frame) => frame.domain));

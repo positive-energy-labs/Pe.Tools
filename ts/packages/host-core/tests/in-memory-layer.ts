@@ -370,6 +370,17 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     const blobMap = new Map<Sha256, Uint8Array>();
     latestBlobMap = blobMap;
     return BlobStore.of({
+      stageCache: (bytes) =>
+        Effect.sync(() => {
+          const snapshot = new Uint8Array(bytes);
+          const sha256 = sha256Hex(snapshot);
+          return {
+            blob: { sha256, sizeBytes: snapshot.byteLength },
+            publish: () => {
+              blobMap.set(sha256, snapshot);
+            },
+          };
+        }),
       put: (bytes) =>
         Effect.sync((): BlobRef => {
           const snapshot = new Uint8Array(bytes);

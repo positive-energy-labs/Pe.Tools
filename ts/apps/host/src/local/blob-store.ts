@@ -33,6 +33,26 @@ export function makeDesktopBlobStore(rootDir: string) {
     return { sha256: result.sha256 as Sha256, sizeBytes: result.sizeBytes };
   });
 
+  const stageCache: BlobStore["Service"]["stageCache"] = (bytes) =>
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => cas.stageCacheBytes(bytes),
+        catch: (error) => toBlobError("put", null, error),
+      }),
+      (staged) => Effect.promise(staged.discard),
+    ).pipe(
+      Effect.map((staged) => ({
+        blob: { sha256: staged.sha256 as Sha256, sizeBytes: staged.sizeBytes },
+        publish: () => {
+          try {
+            staged.publish();
+          } catch (error) {
+            throw toBlobError("put", staged.sha256, error);
+          }
+        },
+      })),
+    );
+
   const get = Effect.fn("DesktopBlobStore.get")(function* (
     sha256: Sha256,
   ): Effect.fn.Return<Option.Option<Uint8Array>, BlobError> {
@@ -88,7 +108,7 @@ export function makeDesktopBlobStore(rootDir: string) {
     );
 
   return {
-    ...BlobStore.of({ put, get, stat, stream }),
+    ...BlobStore.of({ put, stageCache, get, stat, stream }),
     pathOf: cas.pathOf,
     getBytes: cas.getBytes,
   };

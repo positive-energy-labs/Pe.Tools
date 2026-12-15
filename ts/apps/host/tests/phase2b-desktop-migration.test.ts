@@ -1001,7 +1001,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
 
       const cmds = sheetExecutors(fleetSvc, {
         workspace,
-        marks: { observedSince: 0, changedAt: () => null, subscribe: () => () => {} },
+        marks: { observedSince: 0, changedAt: () => null },
       });
 
       // 1. Cross-document binding: Doc A WorkHandle targeting Doc B MUST refuse `work.target`!

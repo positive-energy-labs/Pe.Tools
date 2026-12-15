@@ -83,11 +83,9 @@ internal sealed class RevitDataRequestService {
     private static TakeoffAdoptResult AdoptTakeoffRegionsCore(TakeoffAdoptRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         RunTakeoff(activeDocument.Value, (document) => TakeoffAtlas.AdoptZones(document, request), "Pe Adopt Takeoff Regions");
 
-    [Op("takeoffs.partition", OpSubject.Region, OpTouches.Geometry, Internal = true, Writes = ["regionRecord", "runTraces"], Does = "Partition one Zoning Region on the resident Space soup and materialize Room Regions in one transaction.", Title = "Partition Takeoff Zone", Finds = ["takeoffs", "partition", "zones", "rooms", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("takeoffs.partition", OpSubject.Region, OpTouches.Geometry, Internal = true, Writes = ["regionRecord", "runTraces"], Does = "Read Space geometry for one Zoning Region, partition it and materialize Room Regions in one transaction.", Title = "Partition Takeoff Zone", Finds = ["takeoffs", "partition", "zones", "rooms", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static TakeoffPartitionResult PartitionTakeoffCore(TakeoffPartitionRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        // ADR 0011: TakeoffAtlas.Partition calls Pe.Revit.Partition.Verbs.Partition and hands the
-        // PartitionAnswer to ZoneMaterializer. The call cannot live in this file: Pe.Revit.Space
-        // references Pe.Revit.Global, so Global referencing Partition is a project cycle.
+        // TakeoffAtlas prepares one scoped Space world for partitioning and label placement.
         RunTakeoff(activeDocument.Value, (document) => TakeoffAtlas.Partition(document, request), "Pe Partition Takeoff Zone");
 
     [Op("takeoffs.rhvac-links.preflight", OpSubject.Elements, OpTouches.Metadata, Internal = true,

@@ -56,7 +56,7 @@ export function fleetRosterRow(
 }
 
 /** Project a `RevitSessionRef` onto the contract `NativeProcess` identity. */
-function processOfSession(session: RevitSessionRef): NativeProcess {
+export function processOfSession(session: RevitSessionRef): NativeProcess {
   return {
     pid: session.process.id,
     processStartUtc: new Date(session.process.startUtcUnixMs).toISOString(),

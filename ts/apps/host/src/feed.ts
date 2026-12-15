@@ -16,7 +16,7 @@ import { Clock, Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
 import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
-import type { DocumentMarks } from "./document-marks.ts";
+
 import { HostFacts } from "./host-facts.ts";
 
 type FeedEvent = z.infer<typeof feedEventSchema>;
@@ -26,7 +26,7 @@ const REPLAY_MAX = 2_000;
 const HEARTBEAT_MS = 15_000;
 /** A reader that stops draining loses its stream, never a fact: it reconnects after its last `seq`. */
 const BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
-/** Revit reports one edit as a burst of change events; a reading goes out of date once per burst. */
+/** A capture can fire a burst of change events; a reading goes out of date once per burst. */
 const READING_QUIET_MS = 50;
 /**
  * How often an open `HostFacts` reads `host_fact` past what it delivered. `@pe/host-core`'s journal
@@ -109,13 +109,12 @@ export function notifyCaptureChanged(event: CaptureChanged): void {
 
 /**
  * Publish what the host's other owners change: each Work commit's own `host_fact` row, and a
- * reading invalidation for every Revit document change and every stored reading that moved.
+ * reading invalidation for every stored reading that moved.
  */
 export function publishFeedSources(
   facts: HostFacts,
   sources: {
     readonly workspace: Pick<RouteWorkspace, "subscribe" | "changed">;
-    readonly marks: Pick<DocumentMarks, "subscribe">;
   },
 ): () => void {
   const quiet = quietReadings(facts);
@@ -146,7 +145,6 @@ export function publishFeedSources(
           .changed(key, event.revision)
           .catch((error) => console.error("Work announcement failed", error));
     }),
-    sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
     () => {
       captureListeners.delete(onCapture);
     },

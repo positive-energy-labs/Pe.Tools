@@ -7,6 +7,7 @@ export interface CallPolicy {
   saved?: boolean;
   capture?: boolean;
   snapshot?: boolean;
+  reuse?: "spatial";
   cancel?: boolean;
   shell?: boolean;
   reading?: "roster" | "walk" | "tables";
@@ -17,5 +18,6 @@ export const callPolicies: Readonly<Record<string, CallPolicy>> = {
   "scripting.execute": { script: true },
   "revit.context.view-image": { capture: true },
   "revit.context.view-image.focus": { capture: true },
+  "revit.detail.space-sweep": { reuse: "spatial" },
   "host.shell.open": { shell: true },
 };

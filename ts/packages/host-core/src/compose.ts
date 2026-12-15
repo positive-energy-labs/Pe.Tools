@@ -8,15 +8,17 @@
  * Background work each build starts, and who owns it:
  * - `PrincipalVerifier.runs` → `RunRegistry.apply` (Stop cancels the run's actions): the journal
  *   slice, inside `journalLayer`, together with boot `ActionJournal.reconcile()`. Not repeated here.
- * - `RevitFleet.events` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
+ * - `RevitFleet intake` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
  *   source knows the read door exists; the composition root is where they meet.
  */
-import type { FeedDep } from "@pe/host-contracts/agent";
+import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
-import { Clock, Context, Effect, Layer, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Stream, Semaphore } from "effect";
 import { heavyReadCacheLayer } from "./cache/index.ts";
+import { ReadReuse, readReuseLayer } from "./reads/reuse.ts";
+import { FleetIntake } from "./fleet/revit-fleet.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
   checkpointHistoryLayer,
@@ -55,7 +57,7 @@ import {
   type ActionJournal,
   type CheckpointHistory,
   type FleetDocument,
-  type FleetEvent,
+  type FleetRoster,
   type HeavyReadCache,
   type HomeRead,
   type HomesService,
@@ -67,6 +69,7 @@ import {
   type WorkWrite,
 } from "./services.ts";
 
+export { FleetIntake };
 export { resolveRoster, dispatchRead } from "./fleet/revit-read.ts";
 
 /** Every bottom port a shell (desktop, Cloudflare Worker/DO, or Gate 3 in-memory test) provides. */
@@ -85,6 +88,8 @@ export class HostFactStart extends Context.Service<HostFactStart, number>()("pe/
 
 /** Every core domain service composed by `hostCoreLayer`. */
 export type CoreServices =
+  | ReadReuse
+  | FleetIntake
   | HostFactStart
   | RevitFleet
   | RevitRead
@@ -111,98 +116,115 @@ export interface HostCoreOptions {
   readonly factClockMaxDeps?: number;
 }
 
-const slot = (document: FleetDocument) => `${document.sessionId}\0${document.act.key}`;
-/** Which opening a roster row is. A new revision of the same opening arrives as `document-changed`. */
-const openStamp = ({ act: { fence } }: FleetDocument) =>
-  [fence.incarnationId, fence.openId, fence.keyEpoch].join("\0");
+const slot = (document: FleetDocument) => `${document.sessionId}\0${document.act.fence.openId}`;
+const openStamp = ({ act, changeRevision }: FleetDocument) =>
+  JSON.stringify([act.key, act.fence, changeRevision]);
 
 /**
  * Moves `FactClock` from Revit and content changes, so a read whose deps move mid-evaluation
- * retries (and a later caller never joins a flight that started before the change). One fiber per
- * source, subscribed before the build returns, ended by the layer's `Scope`.
+ * retries (and a later caller never joins a flight that started before the change). Fleet intake advances both clocks before fan-out.
  */
-const factFeedLayer = Layer.effectDiscard(
+const factFeedLayer = Layer.effect(
+  FleetIntake,
   Effect.gen(function* () {
     const clock = yield* FactClock;
     const db = yield* AuthorityDb;
-    const fleet = yield* RevitFleet;
+    const time = yield* Clock.Clock;
     const content = yield* ContentStore;
-    const commit = (deps: Iterable<FeedDep>) =>
-      Effect.gen(function* () {
-        const list = [...deps];
-        if (!list.length) return;
-        const nowMs = yield* Clock.currentTimeMillis;
-        // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
-        // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
-        const committed = yield* db
-          .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
-          .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
-        for (const entry of committed) {
-          yield* clock.commit(entry.dep, entry.seq);
-        }
-      });
+    const commit = (deps: Iterable<FeedDep>) => {
+      const list = [...deps];
+      if (!list.length) return Effect.void;
+      const nowMs = time.currentTimeMillisUnsafe();
+      // The local drift fence moves before any I/O. External cursors use persisted host_fact.seq.
+      for (const dep of list) clock.commitSync(dep);
+      return db
+        .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
+        .pipe(Effect.ignore);
+    };
 
-    // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
-    // ending is always followed by a roster without it, so the roster diff covers it.
+    // Tokens survive metadata-only updates and nothing else. Object identity cannot cross boots.
+    const tokens = new WeakMap<FleetDocument, Semaphore.Semaphore>();
+    const marks = new Map<DocumentKey, number>();
+    let observedSince = time.currentTimeMillisUnsafe();
     let opens = new Map<string, FleetDocument>();
     let sessions = new Set<string>();
     let lastComplete: boolean | undefined;
     let rosterInitialized = false;
     const rowSignature = (doc: FleetDocument) =>
       [openStamp(doc), doc.isActive, doc.title, doc.projectHome ?? ""].join("\0");
-    const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
-      if (event.type === "document-changed") {
-        const moved = new Set<FeedDep>([feedDep.inventory]);
-        spelled(() => feedDep.document(event.document.act.key)).forEach((dep) => moved.add(dep));
-        return [...moved];
-      }
-      if (event.type === "session-ended") {
-        if (!sessions.has(event.sessionId)) return [];
-        sessions.delete(event.sessionId);
-        return [feedDep.inventory];
-      }
-      const nextSessions = new Set(event.roster.sessions.map((s) => s.sessionId));
-      const next = new Map(event.roster.documents.map((row) => [slot(row), row]));
+    const accept = (
+      roster: FleetRoster,
+      explicit: readonly FleetDocument[] = [],
+      broken?: string | true,
+    ) => {
+      const nextSessions = new Set(roster.sessions.map((s) => s.sessionId));
+      const next = new Map(roster.documents.map((row) => [slot(row), row]));
       if (!rosterInitialized && nextSessions.size === 0 && next.size === 0) {
         rosterInitialized = true;
-        lastComplete = event.roster.complete;
-        return [];
+        lastComplete = roster.complete;
+        return Effect.void;
       }
-      const moved = new Set<FeedDep>();
-      const touch = (document: FleetDocument) =>
-        spelled(() => feedDep.document(document.act.key)).forEach((dep) => moved.add(dep));
+      const moved = new Set<DocumentKey>();
       let metadataChanged = false;
-      for (const [key, before] of opens) {
-        const now = next.get(key);
-        if (!now || openStamp(now) !== openStamp(before)) touch(before);
-        else if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
-      }
+      for (const [key, before] of opens) if (!next.has(key)) moved.add(before.act.key);
       for (const [key, now] of next) {
         const before = opens.get(key);
-        if (!before || openStamp(now) !== openStamp(before)) touch(now);
+        if (
+          !before ||
+          openStamp(now) !== openStamp(before) ||
+          explicit.includes(now) ||
+          broken === true ||
+          broken === now.sessionId
+        ) {
+          if (before) moved.add(before.act.key);
+          moved.add(now.act.key);
+          tokens.set(now, Semaphore.makeUnsafe(1));
+        } else {
+          tokens.set(now, tokens.get(before)!);
+          if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
+        }
       }
       const sessionsChanged =
         !rosterInitialized ||
-        lastComplete !== event.roster.complete ||
+        lastComplete !== roster.complete ||
         nextSessions.size !== sessions.size ||
         [...nextSessions].some((id) => !sessions.has(id));
       rosterInitialized = true;
-      lastComplete = event.roster.complete;
+      lastComplete = roster.complete;
       opens = next;
       sessions = nextSessions;
-      if (moved.size === 0 && !sessionsChanged && !metadataChanged) return [];
-      moved.add(feedDep.inventory);
-      return [...moved];
+      if (moved.size === 0 && !sessionsChanged && !metadataChanged) return Effect.void;
+      const deps = new Set<FeedDep>([feedDep.inventory]);
+      const now = time.currentTimeMillisUnsafe();
+      for (const key of moved) {
+        if (marks.size >= 4096) {
+          marks.clear();
+          observedSince = now;
+        }
+        marks.set(key, now);
+        spelled(() => feedDep.document(key)).forEach((dep) => deps.add(dep));
+      }
+      return commit(deps);
     };
 
-    yield* Effect.forkScoped(
-      Stream.runForEach(fleet.events, (event) => commit(fleetDeps(event))),
-      { startImmediately: true },
-    );
     yield* Effect.forkScoped(
       Stream.runForEach(content.changes, (address) => commit(contentDeps(address))),
       { startImmediately: true },
     );
+    return FleetIntake.of({
+      get complete() {
+        return lastComplete === true;
+      },
+      get observedSince() {
+        return observedSince;
+      },
+      changedAt: (key) => marks.get(key) ?? null,
+      basis: (doc) => {
+        const current = opens.get(slot(doc));
+        return current && tokens.get(current) === tokens.get(doc) ? tokens.get(doc) : undefined;
+      },
+      accept,
+    });
   }),
 );
 
@@ -237,8 +259,12 @@ export function hostCoreLayer(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
   ).pipe(Layer.provideMerge(workRoutesLayer));
+  const intake = factFeedLayer.pipe(Layer.provideMerge(clock));
+  const observedFleet = fleet.pipe(Layer.provideMerge(intake));
   const journal = journalLayer().pipe(
-    Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
+    Layer.provideMerge(
+      Layer.mergeAll(readReuseLayer.pipe(Layer.provideMerge(observedFleet)), cacheAndHistory),
+    ),
   );
   const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
     Layer.provideMerge(journal),
@@ -271,5 +297,5 @@ export function hostCoreLayer(
         .pipe(Effect.orDie);
     }),
   );
-  return Layer.fresh(factFeedLayer.pipe(Layer.provideMerge(door), Layer.provideMerge(start)));
+  return Layer.fresh(door.pipe(Layer.provideMerge(start)));
 }

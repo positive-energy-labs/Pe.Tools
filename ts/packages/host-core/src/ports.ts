@@ -1,5 +1,13 @@
 /** The whole bottom of `@pe/host-core` (ADR 0072): every port a shell must provide. Imports `effect` and `drizzle-orm` types only. */
-import { type Brand, Context, type Effect, type Option, Schema, type Stream } from "effect";
+import {
+  type Brand,
+  Context,
+  type Effect,
+  type Option,
+  type Scope,
+  Schema,
+  type Stream,
+} from "effect";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
 import type { Caller, NativeReceipt, Observed, Touched } from "@pe/host-contracts/agent";
@@ -79,6 +87,15 @@ export class BlobStore extends Context.Service<
   {
     /** Idempotent; `put(b).sha256 === sha256Hex(b)`. Durable before it returns when `durable`. */
     readonly put: (bytes: Uint8Array, durable?: boolean) => Effect.Effect<BlobRef, BlobError>;
+    /** A guarded cache publication may discard only its own temporary bytes when its scope closes. */
+    readonly stageCache: (bytes: Uint8Array) => Effect.Effect<
+      {
+        readonly blob: BlobRef;
+        readonly publish: () => void;
+      },
+      BlobError,
+      Scope.Scope
+    >;
     /** Verified on read: a hash mismatch is `corrupt`, never returned bytes. Missing is `None`. */
     readonly get: (sha256: Sha256) => Effect.Effect<Option.Option<Uint8Array>, BlobError>;
     readonly stat: (sha256: Sha256) => Effect.Effect<Option.Option<BlobRef>, BlobError>;

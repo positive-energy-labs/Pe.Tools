@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openCacheDbSync, reading as rows } from "@pe/host-internal/sqlite";
 import { createCasStore } from "@pe/host-internal/cas";
+import { Effect } from "effect";
 import { desc } from "drizzle-orm";
 import { expect, test } from "vite-plus/test";
 import { reading, withStore } from "./cache-crash-writer.ts";
@@ -40,8 +41,9 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
     await Promise.all(
       [0, 1].map((offset) =>
         withStore(root, (store) =>
-          Promise.all(
+          Effect.all(
             Array.from({ length: 28 }, (_, n) => store.saveSchedule(reading(n * 2 + offset + 1))),
+            { concurrency: "unbounded" },
           ),
         ),
       ),
