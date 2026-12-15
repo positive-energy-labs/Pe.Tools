@@ -928,8 +928,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
     });
   }
 
+  interface FamiliesSeen {
+    readonly roster: FleetRoster;
+    readonly refusal: unknown;
+    readonly before: unknown;
+    readonly after: unknown;
+    readonly exchanged: readonly string[];
+  }
   // The duplicate refuses at the roster: no catalog read reaches Revit and no Work is written.
-  async function familiesRefusalAt(revit: "duplicate" | "withheld") {
+  async function familiesRefusalAt(
+    revit: "duplicate" | "withheld",
+    check: (seen: FamiliesSeen) => void,
+  ) {
     const booted = await bootCutoverHost({ revit });
     const cliToken = mintContext({ kind: "human", via: "cli" });
     const cliHeaders = {
@@ -955,21 +965,31 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         inspect.close();
       }
     };
-    try {
+    // The checks run before teardown, teardown always runs, and neither failure hides the other.
+    const checked = await (async () => {
       const roster = await settle(Context.get(booted.serviceContext, RevitFleet).roster);
       const before = { work: await familiesWork(), stored: storedWork() };
       const result = await stageFamilies(booted.baseUrl, cliHeaders, ["Supply Diffuser"]);
-      return {
+      check({
         roster,
         refusal: await result.json(),
         before,
         after: { work: await familiesWork(), stored: storedWork() },
         exchanged: [...booted.exchanged],
-      };
-    } finally {
-      retireContext(cliToken);
-      await booted.close();
-    }
+      });
+    })().then(
+      () => undefined,
+      (error: unknown) => ({ error }),
+    );
+    retireContext(cliToken);
+    const closed = await booted.close().then(
+      () => undefined,
+      (error: unknown) => ({ error }),
+    );
+    const failures = [checked, closed].flatMap((outcome) => (outcome ? [outcome.error] : []));
+    if (failures.length > 1)
+      throw new AggregateError(failures, "Families checks failed, then teardown failed");
+    if (failures.length) throw failures[0];
   }
   const catalogReads = [
     "revit.catalog.loaded-families",
@@ -979,40 +999,42 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
   ];
 
   test("Families refuses a named scope when two sessions have the Work document open", async () => {
-    const seen = await familiesRefusalAt("duplicate");
-    // Both inventories arrived before the request, so the duplicate itself is what refuses.
-    expect({
-      complete: seen.roster.complete,
-      documents: seen.roster.documents.map((doc) => `${doc.sessionId}:${doc.act.key}`).sort(),
-    }).toEqual({
-      complete: true,
-      documents: [
-        `${SESSION_ID}:${FAM_KEY}`,
-        `${SESSION_ID}:${DOC_KEY}`,
-        `second-session:${FAM_KEY}`,
-        `second-session:${DOC_KEY}`,
-      ],
+    await familiesRefusalAt("duplicate", (seen) => {
+      // Both inventories arrived before the request, so the duplicate itself is what refuses.
+      expect({
+        complete: seen.roster.complete,
+        documents: seen.roster.documents.map((doc) => `${doc.sessionId}:${doc.act.key}`).sort(),
+      }).toEqual({
+        complete: true,
+        documents: [
+          `${SESSION_ID}:${FAM_KEY}`,
+          `${SESSION_ID}:${DOC_KEY}`,
+          `second-session:${FAM_KEY}`,
+          `second-session:${DOC_KEY}`,
+        ],
+      });
+      expect(seen.refusal).toMatchObject({
+        ok: false,
+        code: "document-unavailable",
+        agentHint: expect.stringContaining("open in 2 Revit sessions"),
+      });
+      expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
+      expect(seen.after).toEqual(seen.before);
     });
-    expect(seen.refusal).toMatchObject({
-      ok: false,
-      code: "document-unavailable",
-      agentHint: expect.stringContaining("open in 2 Revit sessions"),
-    });
-    expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
-    expect(seen.after).toEqual(seen.before);
   });
 
   test("Families refuses a named scope as incomplete while a session's inventory is withheld", async () => {
-    const seen = await familiesRefusalAt("withheld");
-    expect(seen.roster.complete).toBe(false);
-    expect(seen.roster.documents.map((doc) => doc.sessionId)).not.toContain("second-session");
-    expect(seen.refusal).toMatchObject({
-      ok: false,
-      code: "document-unavailable",
-      agentHint: expect.stringContaining("are incomplete"),
+    await familiesRefusalAt("withheld", (seen) => {
+      expect(seen.roster.complete).toBe(false);
+      expect(seen.roster.documents.map((doc) => doc.sessionId)).not.toContain("second-session");
+      expect(seen.refusal).toMatchObject({
+        ok: false,
+        code: "document-unavailable",
+        agentHint: expect.stringContaining("are incomplete"),
+      });
+      expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
+      expect(seen.after).toEqual(seen.before);
     });
-    expect(seen.exchanged.filter((key) => catalogReads.includes(key))).toEqual([]);
-    expect(seen.after).toEqual(seen.before);
   });
 
   test("Drive 4 (P-067, P-072): Catalog Work routes (parameter-links, data-tables), Family Foundry Work publish, and pointers.*", async () => {
