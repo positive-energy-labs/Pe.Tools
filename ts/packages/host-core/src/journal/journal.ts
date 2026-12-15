@@ -566,6 +566,7 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
       if (!claim) continue;
       const consumed = claim.kind === "receipt" && holder.state !== "running";
       return new Refused({
+        dispatched: "no",
         problem: consumed ? "action.receipt-consumed" : "action.claimed",
         message: consumed
           ? `An earlier action (${holder.id}) already used this plan. Generate a fresh plan before trying again.`
@@ -1624,6 +1625,7 @@ export const makeJournal = () =>
         // Two-guard held acts (ADR 0038 / ADR 0052): refused before any row, run or Revit call.
         if (bound.held)
           return yield* new Refused({
+            dispatched: "no",
             problem: "action.held",
             message: `${bound.held.kind} is held for the person: ${bound.held.message}`,
             status: 409,

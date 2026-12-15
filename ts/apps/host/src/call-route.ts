@@ -131,8 +131,13 @@ import { settingsGatewayLocal } from "./tiered-settings.ts";
 
 const HISTORY_POINT_HEADER = "x-pe-history-point";
 
-const refuse = (problem: string, status: number, message: string) =>
-  new Refused({ problem, status, message });
+/** This door's own refusals come before any dispatch. A wrapped failure says "unknown". */
+const refuse = (
+  problem: string,
+  status: number,
+  message: string,
+  dispatched: Refused["dispatched"] = "no",
+) => new Refused({ problem, status, message, dispatched });
 
 const historyReadOnly = () =>
   Response.jsonUnsafe(
@@ -922,7 +927,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
             .parse(JSON.parse(raw));
           return Response.jsonUnsafe(await familiesStore.latestFamilies(work));
         },
-        catch: (error) => refuse("families.read", 409, said(error)),
+        catch: (error) => refuse("families.read", 409, said(error), "unknown"),
       }),
     ),
   );
@@ -940,7 +945,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   ) =>
     readFamily({ key, input, scope, target }, familyReader).pipe(
       Effect.mapError((error) =>
-        error instanceof Refused ? error : refuse("family.read", 409, said(error)),
+        error instanceof Refused ? error : refuse("family.read", 409, said(error), "unknown"),
       ),
     );
   const reuse = yield* ReadReuse;
@@ -950,7 +955,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     target?: DocumentActTarget & { readonly session?: string },
   ) =>
     readSchedule({ key, input, target }, cache, fleet, reuse).pipe(
-      Effect.mapError((e) => (e instanceof Refused ? e : refuse("schedule.read", 409, said(e)))),
+      Effect.mapError((e) =>
+        e instanceof Refused ? e : refuse("schedule.read", 409, said(e), "unknown"),
+      ),
     );
   // ID-addressed inspection survives close and Save As. Only live reads resolve an opening.
   const savedReads = new Set([
@@ -1005,7 +1012,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
             const scope = workKeySchema.parse(JSON.parse(query.get("scope") ?? "{}"));
             return familiesStore.familyReadings(scope);
           },
-          catch: (error) => refuse("family.read", 409, said(error)),
+          catch: (error) => refuse("family.read", 409, said(error), "unknown"),
         });
         return Response.jsonUnsafe(value);
       }),

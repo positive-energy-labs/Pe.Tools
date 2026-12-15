@@ -64,14 +64,14 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   problem: Schema.String, // dotted code, e.g. "run.stopped", "read.refresh-needed", "home.conflict"
   message: Schema.String,
   status: Schema.Number,
-  /** Whether Revit got the call. Absent means refused before any dispatch; every failure raised
-   *  after a dispatch names its outcome here, so doors never claim never-sent for it (SCT-75). */
+  /** Whether Revit got the call. Only "no" lets a door claim never-sent: a refusal that does not
+   *  know (absent) claims nothing, so a failure after dispatch can never pass as unsent (SCT-75). */
   dispatched: Schema.optionalKey(Schema.Literals(["no", "yes", "unknown"])),
 }) {}
 
-/** Only a refusal raised before dispatch, or one Revit proved it never ran, is never-sent. */
+/** Only a refusal that proves nothing was sent is never-sent. */
 export const neverSent = ({ dispatched }: Pick<Refused, "dispatched">): boolean =>
-  dispatched === undefined || dispatched === "no";
+  dispatched === "no";
 
 /* ── 1. w2-revit-fleet ────────────────────────────────────────────────────────────────────── */
 export interface FleetDocument {

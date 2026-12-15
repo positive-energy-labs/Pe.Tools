@@ -66,8 +66,9 @@ import type { CallRouteOwners } from "./call-route.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";
 import { resolveSessionInRoster } from "./session-inventory.ts";
 
+/** Capability admission refuses before any dispatch. */
 const refuse = (problem: string, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ problem, status, message, dispatched: "no" });
 const PAGE_DENIED_PREFIXES = ["aps.auth.", "pointers.", "settings.tiers.", "pod.member."];
 
 /** Single Page operation denylist shared across `/pages/:slug/call`, `/call`, and Host Do. */
@@ -241,11 +242,6 @@ type CapabilityActOptions = {
   readonly onResolvedTarget?: (target: ExecutionTarget) => void;
   readonly onNotDispatched?: () => void;
 };
-const AMBIGUOUS_REFUSALS = new Set(
-  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused context.foreign-caller capability.failed".split(
-    " ",
-  ),
-);
 
 export type CapabilityActPorts = {
   readonly run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -294,8 +290,9 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
+  // Only a refusal that proves nothing was sent comes here; an unproven one is a plain `actRefusal`.
   const refuseUnsent = (code: string, reason: string, actionId?: string) => {
-    if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
+    options?.onNotDispatched?.();
     return actRefusal(code, reason, actionId);
   };
   if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);

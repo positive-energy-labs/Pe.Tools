@@ -16,8 +16,9 @@ import { sha256Hex } from "./sha256.ts";
 type WriteSeal = z.infer<typeof writeSealSchema>;
 
 export const { isConfirmationToken, valueHashOf } = C;
+/** Bind and preview refusals come before the command dispatches anything. */
 const refuse = (problem: string, message: string, status = 409) =>
-  new Refused({ problem, status, message });
+  new Refused({ problem, status, message, dispatched: "no" });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
 type BindR = RevitRead | S.WorkRead | S.HomeRead | S.FeedDeps | RequestIdentity;
 type MintFn = (cell: S.RetirementCellSpec) => S.ConfirmationToken;

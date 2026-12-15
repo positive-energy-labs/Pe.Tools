@@ -280,15 +280,15 @@ async function call(h: H, c: string, select: Selector, key = READ, input: object
 }
 
 /** The same read through `POST /pe/do` (capabilities.act): the CLI/MCP outbox reads its header. */
-async function act(h: H, c: string, select: Selector) {
+async function act(h: H, c: string, select: Selector, key = READ, input: object = request) {
   const from = h.sent.length;
   const res = await fetch(`${h.base}/pe/do`, {
     method: "POST",
     headers: h.auth,
     body: JSON.stringify({
-      key: `op:${READ}`,
+      key: `op:${key}`,
       target: { kind: "document", key: KEY, ...select },
-      input: request,
+      input,
     }),
   });
   const body = (await res.json()) as Record<string, unknown>;
@@ -770,6 +770,35 @@ test("SCT-75 a consented ReadOnly script on /call claims never-sent only when it
       ),
       1,
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("SCT-75 a refusal that names no dispatch fact claims nothing", async () => {
+  const h = await boot();
+  try {
+    // Revit answers the schedule read; the product then refuses its answer. Nothing marked this
+    // refusal, and it came after a dispatch: it must not pass as never-sent.
+    h.answer(frame("ok", { result: { documentTitle: "Model", entries: [] } }));
+    const decoded = await act(
+      h,
+      "schedule-decode-after-dispatch",
+      exactA,
+      "schedule.grid.snapshot",
+      {
+        scheduleName: "Door Schedule",
+      },
+    );
+    expect(decoded.code).toBe("domain.refused");
+    attempted(decoded);
+    // A marked pre-dispatch refusal on the same door still claims it.
+    const closed = await act(h, "target-closed-before-dispatch", {
+      session: "revit-a",
+      fence: { ...fenceOf("a"), openId: "reopened" },
+    });
+    expect(closed.dispatched).toBe(0);
+    expect(closed.notDispatched, JSON.stringify(closed)).toBe(true);
   } finally {
     await h.close();
   }

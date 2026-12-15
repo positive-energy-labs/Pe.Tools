@@ -34,12 +34,13 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
   return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
 }
 
+/** Roster refusals come before any dispatch; `dispatchRead` names the fact of each attempt. */
 const refused = (
   problem: string,
   message: string,
   status = 409,
-  dispatched?: Refused["dispatched"],
-) => new Refused({ problem, message, status, ...(dispatched && { dispatched }) });
+  dispatched: Refused["dispatched"] = "no",
+) => new Refused({ problem, message, status, dispatched });
 
 /** Intersect selectors on a single snapshot. Only internal reads may opt into the sole session. */
 export function resolveRoster(
