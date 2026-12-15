@@ -82,7 +82,7 @@ public sealed partial class CorridorRouter {
             var search = new Search(this, obstacles, cancellation);
             foreach (var candidate in search.Candidates()) {
                 Inspect(candidate);
-                if (options.Count(o => o.Reason == null) >= this._limit) break;
+                if (options.Count(o => o.Verdict == RouteVerdict.Clear) >= this._limit) break;
             }
             if (options.Count == 0) refusal = search.Refusal;
         }
@@ -95,10 +95,11 @@ public sealed partial class CorridorRouter {
             uncertainty = "Source placement or revision changed during routing. Reacquire the corridor.";
         verificationMs += clock.Elapsed.TotalMilliseconds - before;
         // Prefer detours without known collisions even when the observation itself has gaps.
-        var ordered = options.OrderBy(o => o.Reason != null).ThenBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length)
-            .Take(this._limit).Select(o => o with { Reason = o.Reason ?? uncertainty }).ToList();
-        var certified = ordered.Where(o => o.Reason == null).ToList();
-        var advisory = ordered.Where(o => o.Reason != null).ToList();
+        var ordered = options.OrderBy(o => o.Verdict != RouteVerdict.Clear).ThenBy(o => o.LengthFt).ThenBy(o => o.Polyline.Length)
+            .Take(this._limit).Select(o => uncertainty != null && (o.Verdict == RouteVerdict.Clear || o.Obstacle != null)
+                ? o with { Verdict = RouteVerdict.Unknown, Reason = uncertainty } : o).ToList();
+        var certified = ordered.Where(o => o.Verdict == RouteVerdict.Clear).ToList();
+        var advisory = ordered.Where(o => o.Verdict != RouteVerdict.Clear).ToList();
         return new(evidence, certified, advisory, options.Count == 0 ? uncertainty ?? refusal : null,
             0, searchMs, verificationMs, clock.Elapsed.TotalMilliseconds);
 

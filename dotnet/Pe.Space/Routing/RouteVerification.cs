@@ -5,8 +5,9 @@ public sealed partial class CorridorRouter {
         var path = Simplify(input);
         var length = 0d;
         for (var i = 1; i < path.Count; i++) length += (path[i] - path[i - 1]).Length;
-        RouteOption Answer(string? reason, int? index = null, Obstacle? obstacle = null) =>
-            new(path.Select(p => p.ToArray()).ToArray(), length, reason, index, obstacle?.Subject, obstacle?.KeepOut);
+        RouteOption Answer(string? reason, int? index = null, Obstacle? obstacle = null,
+            RouteVerdict verdict = RouteVerdict.Unknown) =>
+            new(path.Select(p => p.ToArray()).ToArray(), length, verdict, reason, index, obstacle?.Subject, obstacle?.KeepOut);
 
         if (path.Count < 2 || path.Count > 256 || path[0] != this._from.Point || path[^1] != this._to.Point)
             return Answer("Path must connect both exact ports in at most 256 vertices.");
@@ -36,10 +37,22 @@ public sealed partial class CorridorRouter {
             if (port.Connection is { } subject && !obstacles.Any(o => o.Subject == subject && Contact(port, o.Box)))
                 return Answer("Connection must name the exact placed subject at its outward face.");
 
-        var sweep = new SweepPath(path, this._width, this._height, this._clearance);
         var bodies = new List<(Aabb Box, int Start, int End)>();
-        for (var i = 0; i < sweep.Segments.Count; i++) {
-            bodies.Add((sweep.Segments[i].WorldBounds(), i, i + 1));
+        var runAxis = Axis(this._from.Direction);
+        var widthAxis = runAxis == 2 ? -1 : 1 - runAxis;
+        for (var i = 0; i + 1 < path.Count; i++) {
+            // A quarter turn exchanges the two axes in its plane. The normal stays fixed.
+            // A vertical start has no known roll, so carry a square through every turn.
+            var next = Axis(path[i + 1] - path[i]);
+            if (widthAxis == next) widthAxis = runAxis;
+            runAxis = next;
+            double Half(int axis) => axis == runAxis ? 0 :
+                (widthAxis < 0 ? this.Size : axis == widthAxis ? this._width : this._height) / 2;
+            var half = new Vec3(Half(0), Half(1), Half(2));
+            var a = path[i];
+            var b = path[i + 1];
+            var box = Aabb.Empty.Include(a - half).Include(a + half).Include(b - half).Include(b + half);
+            bodies.Add((box, i, i + 1));
             if (i > 0) bodies.Add((Aabb.Empty.Include(path[i]).Expand(this.Elbow), i, i));
         }
 
@@ -55,7 +68,8 @@ public sealed partial class CorridorRouter {
                 var other = bodies[j];
                 // Consecutive fittings share a straight run, adjacent runs share a fitting.
                 if (other.End >= start || (bend && other.Start == other.End && other.End == start - 1)) continue;
-                if (other.Box.Overlaps(reach)) return Answer($"{part} conflicts with the route itself.", start);
+                if (other.Box.Overlaps(reach)) return Answer($"{part} conflicts with the route itself.", start,
+                    verdict: other.Box.Overlaps(body.Expand(this._clearance)) ? RouteVerdict.Blocked : RouteVerdict.Unknown);
             }
             foreach (var obstacle in obstacles) {
                 if (!reach.Overlaps(obstacle.Box.Expand(obstacle.Error))) continue;
@@ -66,10 +80,12 @@ public sealed partial class CorridorRouter {
                     ((start == 0 && id == this._from.Connection) || (end == path.Count - 1 && id == this._to.Connection)))
                     continue;
                 var reason = obstacle.KeepOut is null ? "model envelope" : "keep-out";
-                return Answer($"{part} or its clearance intersects a {reason}.", start, obstacle);
+                if (!body.Expand(this._clearance).Overlaps(obstacle.Box.Expand(-obstacle.Error)))
+                    return Answer($"{part} separation from a {reason} is within coordinate precision.", start, obstacle);
+                return Answer($"{part} or its clearance intersects a {reason}.", start, obstacle, RouteVerdict.Blocked);
             }
         }
-        return Answer(null);
+        return Answer(null, verdict: RouteVerdict.Clear);
     }
 
     private static bool Contact(Port port, Aabb b) {

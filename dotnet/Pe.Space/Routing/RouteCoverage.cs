@@ -39,6 +39,8 @@ public sealed partial class CorridorRouter {
                 || !gate.Sources.Contains(source.Kind) || !RigidFrame(observed))
                 return "Source does not match the acquisition.";
             placements.Remove(source.Placement);
+            var m = observed.ToHost;
+            var translation = new Vec3(m[12], m[13], m[14]).Length;
             var offset = 0;
             for (var i = 0; i < source.Rows.Length; i++) {
                 cancellation.ThrowIfCancellationRequested();
@@ -59,7 +61,13 @@ public sealed partial class CorridorRouter {
                 }
                 var values = new[] { bounds.MinX, bounds.MinY, bounds.MinZ, bounds.MaxX, bounds.MaxY, bounds.MaxZ };
                 if (!values.All(Valid) || bounds != row.Box) return "Invalid model bounds.";
-                var error = Math.Max(1, values.Max(Math.Abs)) * (packed ? 1.0 / (1 << 23) : 1e-14);
+                var magnitude = values.Max(Math.Abs);
+                // Linked vertices are packed in local feet, then transformed and packed again.
+                // Rotation preserves length, so ||local|| <= ||host|| + ||translation||.
+                // Bound both roundings, allowing for the rigid-frame tolerance.
+                if (packed && source.Kind != SourceKind.Host)
+                    magnitude = (2 * Math.Sqrt(3) * magnitude + translation) * 1.00001;
+                var error = Math.Max(1, magnitude) * (packed ? 1.0 / (1 << 23) : 1e-14);
                 obstacles.Add(new(bounds, subject, null, error));
                 if (uncertain != null) continue;
                 if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null

@@ -51,21 +51,27 @@ public sealed class SpaceRouteTests {
 
     private static void Unknown(RouteAnswer answer) {
         Assert.That(answer.Certified, Is.Empty);
-        Assert.That(answer.Advisory.All(o => o.Verdict == "UNKNOWN" && !string.IsNullOrEmpty(o.Reason)), Is.True);
+        Assert.That(answer.Advisory.All(o => o.Verdict == RouteVerdict.Unknown && !string.IsNullOrEmpty(o.Reason)), Is.True);
         Assert.That(answer.Advisory.Count > 0 || !string.IsNullOrEmpty(answer.Refusal), Is.True);
+    }
+
+    private static void Blocked(RouteAnswer answer) {
+        Assert.That(answer.Certified, Is.Empty);
+        Assert.That(answer.Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Blocked));
+        Assert.That(answer.Advisory.Single().Reason, Is.Not.Null.And.Not.Empty);
     }
 
     [Test]
     public void FirstFootControlsUseExactlyOneOption() {
         var read = Capture();
         var empty = read.Solve(Corridor).Certified.Single();
-        Assert.That(empty.Verdict, Is.EqualTo("CLEAR"));
+        Assert.That(empty.Verdict, Is.EqualTo(RouteVerdict.Clear));
         Assert.That(empty.LengthFt, Is.EqualTo(28));
         Assert.That(empty.Polyline, Is.EqualTo(Straight));
         var forbidden = read.Solve(Corridor with { KeepOuts = [Bounds(LeadBox)] });
         var solid = Capture(LeadBox).Solve(Corridor);
-        Unknown(forbidden);
-        Unknown(solid);
+        Blocked(forbidden);
+        Blocked(solid);
         Assert.That(forbidden.Advisory.Single().KeepOutIndex, Is.Zero);
         Assert.That(solid.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("doc", Host, "body-7")));
         TestContext.WriteLine($"empty {empty.Verdict} {empty.LengthFt} ft, keep-out {forbidden.Advisory.Single()}, solid {solid.Advisory.Single()}");
@@ -94,7 +100,7 @@ public sealed class SpaceRouteTests {
         var route = answer.Certified.Single();
         var crossings = route.Polyline.Zip(route.Polyline.Skip(1)).Where(p => p.First[0] <= 15.5 && p.Second[0] >= 15.5);
         Assert.That(crossings.Single().First[2] + .5 + request.ClearanceFt, Is.LessThan(Beam.MinZ));
-        Unknown(read.Solve(request with { CheckPolyline = Straight }));
+        Blocked(read.Solve(request with { CheckPolyline = Straight }));
     }
 
     [Test]
@@ -107,11 +113,11 @@ public sealed class SpaceRouteTests {
         Unknown(read.Solve(edit with { To = edit.To with { Direction = [1, 0, 0] } }));
         Unknown(read.Solve(edit with { CheckPolyline = [edit.From.Point, [12,10,6], [7,10,6], edit.To.Point] }));
         Unknown(read.Solve(edit with { CheckPolyline = [[3,10,6], edit.To.Point] }));
-        Unknown(read.Solve(edit with { KeepOuts = [[13,14.6,6,13.01,14.61,6.01]] }));
-        Unknown(read.Solve(edit with { KeepOuts = [[13,14.49,6,13.01,14.51,6.01]] }));
+        Blocked(read.Solve(edit with { KeepOuts = [[13,14.6,6,13.01,14.61,6.01]] }));
+        Blocked(read.Solve(edit with { KeepOuts = [[13,14.49,6,13.01,14.51,6.01]] }));
         var corner = new Aabb(7.9, 8.9, 6, 8, 9, 6.1);
         foreach (var answer in new[] { read.Solve(edit with { KeepOuts = [Bounds(corner)] }), Capture(corner).Solve(edit) }) {
-            Unknown(answer);
+            Blocked(answer);
             Assert.That(answer.Advisory.Single().Reason, Does.StartWith("Bend"));
         }
     }
@@ -133,9 +139,9 @@ public sealed class SpaceRouteTests {
         var read = Capture(new(0, 9, 5, 2, 11, 7));
         var request = Corridor with { From = Corridor.From with { Connection = subject } };
         Assert.That(read.Solve(request).Certified, Has.Count.EqualTo(1));
-        Unknown(read.Solve(Corridor));
+        Blocked(read.Solve(Corridor));
         Unknown(read.Solve(request with { From = request.From with { Connection = subject with { Placement = new("doc", "other") } } }));
-        Unknown(read.Solve(request with { KeepOuts = [Bounds(LeadBox)] }));
+        Blocked(read.Solve(request with { KeepOuts = [Bounds(LeadBox)] }));
         Unknown(Capture(LeadBox).Solve(request));
         Unknown(Capture(new(0, 8, 5, 5, 12, 7)).Solve(request));
         Unknown(Capture(new(0, 9, 5, 2, 11, 7), Packed).Solve(request));
@@ -143,7 +149,7 @@ public sealed class SpaceRouteTests {
         double[][] returning = [Corridor.From.Point, [10,10,6], [10,15,6], [2,15,6],
             [2,15,9], [24,15,9], [24,10,9], [24,10,6], Corridor.To.Point];
         var conflict = Capture(new(0, 9, 5, 2, 16, 7)).Solve(request with { CheckPolyline = returning });
-        Unknown(conflict);
+        Blocked(conflict);
         Assert.That(conflict.Advisory.Single().Obstacle, Is.EqualTo(subject));
     }
 
@@ -160,7 +166,8 @@ public sealed class SpaceRouteTests {
         var translated = Observation.ToHost.ToArray();
         translated[12] = 1;
         Unknown(read.Solve(edit, () => [Observation with { ToHost = translated }]));
-        Unknown(Capture(LeadBox).Solve(edit));
+        Blocked(Capture(LeadBox).Solve(edit));
+        Unknown(Capture(LeadBox).Solve(edit, () => [next]));
     }
 
     [Test]
@@ -197,7 +204,7 @@ public sealed class SpaceRouteTests {
         // Fold a corner through the opposite side, keeping every directed edge paired.
         static Vec3 Fold(Vec3 v) => v == new Vec3(14,5,7) ? new(11,3,2) : v;
         Unknown(Capture(b, faces => faces.Select(t => new Triangle3(Fold(t.A), Fold(t.B), Fold(t.C), 2)).ToArray()).Solve(Corridor));
-        Unknown(Capture(new(-5,-5,-1,45,25,13)).Solve(Corridor));
+        Blocked(Capture(new(-5,-5,-1,45,25,13)).Solve(Corridor));
     }
 
     [Test]
@@ -213,7 +220,7 @@ public sealed class SpaceRouteTests {
                 .Select(t => mirror ? new Triangle3(t.A, t.C, t.B, t.Prim) : t).ToArray());
             var route = read.Solve(Corridor).Certified.Single();
             Assert.That(route.LengthFt, Is.GreaterThan(28));
-            Unknown(read.Solve(Corridor with { CheckPolyline = Straight }));
+            Blocked(read.Solve(Corridor with { CheckPolyline = Straight }));
         }
     }
 
@@ -233,7 +240,7 @@ public sealed class SpaceRouteTests {
         RouteSource<Triangle3>[] sources = [host.Source, source];
         var router = new CorridorRouter(Corridor);
         var hit = router.Solve(basis, sources, () => basis.Sources);
-        Unknown(hit);
+        Blocked(hit);
         Assert.That(hit.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("link-doc", placed, "body-7")));
 
         var clearSource = source with { Rows = source.Rows[..2], Triangles = source.Triangles[..24] };
@@ -252,10 +259,66 @@ public sealed class SpaceRouteTests {
         var crossing = new double[][] { Corridor.From.Point, [15,10,6], [15,15,6], [9,15,6],
             [9,5,6], [24,5,6], [24,10,6], Corridor.To.Point };
         var answer = read.Solve(Corridor with { CheckPolyline = crossing });
-        Unknown(answer);
+        Blocked(answer);
         Assert.That(answer.Advisory.Single().Reason, Does.Contain("itself"));
         var narrow = Corridor with { Corridor = [0,9.4,.5,32,20,11.5], CheckPolyline = Straight };
         Unknown(Capture(request: narrow).Solve(narrow));
+    }
+
+    [Test]
+    public void RiserAfterAYRunKeepsItsWidthAlongX() {
+        var request = new RouteRequest([0,0,.5,32,20,11.5], new([10,2,5],[0,1,0],1), new([10,8,11.3],[0,0,-1],1),
+            2, .5, .1, .25, 1, CheckPolyline: [[10,2,5],[10,8,5],[10,8,11.3]]);
+        var read = Capture(new(10.6,7.9,9.5,11,8.1,10.5));
+        Blocked(read.Solve(request));
+        Assert.That(Capture(new(9.9,8.6,9.5,10.1,9,10.5)).Solve(request).Certified, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void TurnFromRiserIntoXRotatesWidthFromXToZ() {
+        var request = new RouteRequest([0,0,.5,32,20,20], new([10,2,5],[0,1,0],1), new([25,8,12],[-1,0,0],1),
+            2, .5, .1, .25, 1, CheckPolyline: [[10,2,5],[10,8,5],[10,8,12],[25,8,12]]);
+        var read = Capture(request: request);
+        // Keep the floor and leave the upper story open.
+        read = new(read.Evidence with { Acquisition = [read.Evidence.Acquisition[0]] },
+            read.Source with { Rows = read.Source.Rows[..1], Triangles = read.Source.Triangles[..12] });
+        Blocked(read.Solve(request with { KeepOuts = [[20,7.9,12.7,21,8.1,12.9]] }));
+        Assert.That(read.Solve(request with { KeepOuts = [[20,8.7,11.9,21,8.9,12.1]] }).Certified, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void VerticalStartReservesBothPossibleWidthAxes() {
+        var request = new RouteRequest([0,0,.5,32,20,11.5], new([10,8,2],[0,0,1],1), new([10,8,11.3],[0,0,-1],1),
+            2, .5, .1, .25, 1, CheckPolyline: [[10,8,2],[10,8,11.3]]);
+        Blocked(Capture(new(10.6,7.9,9.5,11,8.1,10.5)).Solve(request));
+        Blocked(Capture(new(9.9,8.6,9.5,10.1,9,10.5)).Solve(request));
+        Assert.That(Capture().Solve(request).Certified, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void LinkLocalFloatRoundingCannotHidePenetrationAfterPlacement() {
+        const double offset = 100_000;
+        Vector3 Placed(Vec3 host) => new((float)host.X, (float)((float)(host.Y + offset) - offset), (float)host.Z);
+        var box = new Aabb(15,10.5045,5.5,16,11.5,6.5);
+        var other = Capture(box, faces => faces.Select(t =>
+            Triangle3.FromPacked(Placed(t.A), Placed(t.B), Placed(t.C), t.Prim)).ToArray());
+        var host = Capture();
+        var placed = new Placement("doc", "instance-a");
+        var link = Observation with { Placement = placed, DocumentKey = "link-doc",
+            ToHost = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-offset,0,1] };
+        var basis = host.Evidence with {
+            Sources = [Observation, link],
+            Acquisition = [..host.Evidence.Acquisition, new(placed, "body-7", AcquisitionOutcome.Acquired, AcquisitionReason.None)],
+            Resolved = host.Evidence.Resolved with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
+        };
+        var source = new RouteSource<Triangle3>(1, SourceKind.RevitLink, placed, "link-doc",
+            [other.Source.Rows[2] with { Source = 1 }], other.Source.Triangles[24..].Select(t => t with { Prim = 0 }).ToArray());
+        var request = Corridor with { WidthFt = 1.014, ClearanceFt = 0, CheckPolyline = Straight };
+        Assert.That(box.MinY, Is.LessThan(10 + request.WidthFt / 2));
+        Assert.That(source.Rows.Single().Box.MinY, Is.GreaterThan(10 + request.WidthFt / 2));
+        var answer = new CorridorRouter(request).Solve(basis, [host.Source, source], () => basis.Sources);
+        Unknown(answer);
+        Assert.That(answer.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("link-doc", placed, "body-7")));
     }
 
     private static Triangle3[] Packed(Triangle3[] faces) {
