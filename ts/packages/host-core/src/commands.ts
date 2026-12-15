@@ -4,7 +4,8 @@ import { z } from "zod";
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
-import { sameCaller, writePreviewSchema } from "@pe/host-contracts/agent";
+import { sameCaller, sameOpenFence, writePreviewSchema } from "@pe/host-contracts/agent";
+import { resolveRoster } from "./fleet/revit-read.ts";
 import * as C from "./journal/confirmation.ts";
 import { canonicalJson, sameJson } from "./journal/json.ts";
 import type { RequestIdentity } from "./ports.ts";
@@ -173,20 +174,30 @@ export const workWriteEnvelope = (
 
 export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "document" }>) =>
   Effect.gen(function* () {
-    const docs = (yield* (yield* RevitRead).documents).filter(
-      (d) =>
-        d.act.key === sel.key &&
-        (!("fence" in sel) || sameJson(d.act.fence, sel.fence)) &&
-        (!sel.session || d.sessionId === sel.session),
-    );
-    if (docs.length !== 1)
+    const roster = yield* (yield* RevitRead).roster;
+    const fence = "fence" in sel ? sel.fence : undefined;
+    // The shared resolver owns selection (SCT-56): a bare key waits for every session's inventory.
+    // A fence names one opening by itself, so it scopes to the session that reports it.
+    const holder = fence
+      ? roster.documents.find((d) => d.act.key === sel.key && sameOpenFence(d.act.fence, fence))
+      : undefined;
+    const found = resolveRoster(roster, {
+      documentKey: sel.key,
+      bridgeSessionId: sel.session ?? holder?.sessionId,
+      documentFence: fence,
+    });
+    if (found instanceof Refused && found.problem === "ambiguous")
       return yield* refuse(
-        docs.length ? "target.ambiguous" : "target.document-closed",
-        docs.length
-          ? `${sel.key} is open in several Revit sessions; name one`
-          : `${sel.key} is not open in this exact lifetime`,
+        "target.ambiguous",
+        `${sel.key} is open in several Revit sessions; name one`,
       );
-    const openDoc = docs[0]!;
+    if (found instanceof Refused && found.problem !== "document-inventory-incomplete")
+      return yield* refuse(
+        "target.document-closed",
+        `${sel.key} is not open in this exact lifetime`,
+      );
+    if (found instanceof Refused) return yield* found;
+    const openDoc = found.document!;
     return {
       openDoc,
       act: "fence" in sel ? { key: sel.key, fence: sel.fence } : openDoc.act,

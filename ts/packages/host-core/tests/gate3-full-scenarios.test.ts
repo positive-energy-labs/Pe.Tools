@@ -421,7 +421,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             input: z.object({ homeId: z.string() }),
             run: ({ homeId }) =>
               Effect.gen(function* () {
-                const docs = yield* (yield* RevitRead).documents;
+                const docs = (yield* (yield* RevitRead).roster).documents;
                 const work = yield* (yield* WorkRead).get(FAMILIES_WORK);
                 const settings = yield* (yield* HomeRead).file({
                   tier: "user",
@@ -1457,7 +1457,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             run: () =>
               Effect.gen(function* () {
                 const w = yield* (yield* WorkRead).get(FAMILIES_WORK);
-                const docs = yield* (yield* RevitRead).documents;
+                const docs = (yield* (yield* RevitRead).roster).documents;
                 return { revision: w.revision, doc: w.doc, docs: docs.length };
               }),
           });
@@ -2085,7 +2085,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             run: ({ target, homeId }) =>
               Effect.gen(function* () {
                 const evalNumber = yield* Ref.updateAndGet(counter, (n) => n + 1);
-                const docs = yield* (yield* RevitRead).documents;
+                const docs = (yield* (yield* RevitRead).roster).documents;
                 const work = yield* (yield* WorkRead).get(ROOMS_WORK);
                 const file = yield* (yield* HomeRead).file({
                   tier: "user",

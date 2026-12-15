@@ -94,7 +94,7 @@ export const emits = {
     const input = yield* productDecode(nativeRequestSchema("takeoffs.snapshot"), request ?? {});
     return Effect.gen(function* () {
       const native = yield* RevitRead;
-      const document = (yield* native.documents).find(
+      const document = (yield* native.roster).documents.find(
         (row) => row.sessionId === target.session && row.act.key === target.key,
       );
       if (!document?.address)
