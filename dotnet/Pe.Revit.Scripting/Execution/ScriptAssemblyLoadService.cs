@@ -21,6 +21,9 @@ namespace Pe.Revit.Scripting.Execution;
 ///         <item>Everything else uses the host copy only when it is the same build (MVID) as
 ///         the disk candidate; a rebuilt dll is byte-loaded fresh each run, so the file is
 ///         never locked and "rebuild -&gt; rerun script" just works.</item>
+///         <item>A file of the host's own bundle that the host has not loaded yet binds through
+///         that bundle's owning context when the script first asks (SCT-77), never as a
+///         collectible copy the host's libraries could later be handed.</item>
 ///         <item>The compiled script itself loads into a per-run AssemblyLoadContext so these
 ///         rules are consulted before the default context can silently answer with a stale
 ///         host copy (see ResolverSubscription.ScriptLoadContext).</item>
@@ -51,7 +54,8 @@ public sealed class ScriptAssemblyLoadService {
             ),
             new ResolverSubscription(
                 runtimeResolutionState.AssemblyMap,
-                runtimeResolutionState.ProbeDirectories
+                runtimeResolutionState.ProbeDirectories,
+                runtimeAssemblyPath
             )
         );
     }
@@ -303,6 +307,12 @@ public sealed class ScriptAssemblyLoadService {
         // build can beat a copy the host already loaded (the default context resolves already-
         // loaded names silently, without ever raising a Resolving event).
         private readonly ScriptLoadContext _scriptLoadContext;
+        // SCT-77 ownership anchor: the host bundle is the folder of the loaded, host-pinned
+        // scripting runtime (runtimeAssemblyPath: production passes the loaded
+        // Pe.Revit.Scripting, which ships flat beside Pe.Space in payload\Pe.App\), and its owner
+        // is that assembly's own context. A merely loaded neighbour proves nothing: an external
+        // rebuild's folder can hold unrelated loaded dlls, and promoting it would end hot reload.
+        private readonly (AssemblyLoadContext Owner, string Directory)? _bundle;
 #endif
         private readonly IReadOnlyList<string> _probeDirectories;
         private readonly Dictionary<string, Assembly> _scopeLoadedAssemblies = new(StringComparer.OrdinalIgnoreCase);
@@ -310,12 +320,14 @@ public sealed class ScriptAssemblyLoadService {
 
         public ResolverSubscription(
             IReadOnlyDictionary<string, string> assemblyMap,
-            IReadOnlyList<string> probeDirectories
+            IReadOnlyList<string> probeDirectories,
+            string runtimeAssemblyPath
         ) {
             this._assemblyMap = assemblyMap;
             this._probeDirectories = probeDirectories;
 #if NET5_0_OR_GREATER
             this._scriptLoadContext = new ScriptLoadContext(this);
+            this._bundle = FindBundle(runtimeAssemblyPath);
 #else
             this._appDomainHandler = this.OnAssemblyResolve;
             AppDomain.CurrentDomain.AssemblyResolve += this._appDomainHandler;
@@ -392,6 +404,17 @@ public sealed class ScriptAssemblyLoadService {
             if (string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath))
                 return null;
 
+#if NET5_0_OR_GREATER
+            // SCT-77: a file of the host's bundle has ONE owning context. A collectible copy here
+            // either splits type identity or is refused ("A non-collectible assembly may not
+            // reference a collectible assembly") once the host's own libraries bind the same name.
+            // net48 has no load contexts and keeps its byte-load below unchanged. Only a FIRST bind
+            // (no copy loaded at all) is decided here; a stale loaded copy keeps the hot-reload path.
+            if (alreadyLoaded == null && this._bundle is { } bundle && IsInDirectory(assemblyPath, bundle.Directory)
+                && LoadThroughBundleOwner(bundle.Owner, assemblyName, assemblyPath) is { } owned)
+                return owned;
+#endif
+
             try {
                 // Byte-load so the dll file is never locked and each run rereads the freshly built
                 // dll; the collectible per-run context becomes unloadable after execution.
@@ -408,6 +431,72 @@ public sealed class ScriptAssemblyLoadService {
                 return null;
             }
         }
+
+#if NET5_0_OR_GREATER
+        // The bundle exists only when the runtime assembly is loaded from exactly that path into one
+        // non-collectible context; otherwise nothing is owned and every bind keeps the byte-load.
+        private static (AssemblyLoadContext, string)? FindBundle(string runtimeAssemblyPath) {
+            var owners = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(assembly => !assembly.IsDynamic && PathsMatch(assembly.Location, runtimeAssemblyPath))
+                .Select(AssemblyLoadContext.GetLoadContext)
+                .Where(context => context is { IsCollectible: false })
+                .Distinct()
+                .ToList();
+            return owners.Count == 1
+                ? (owners[0]!, Path.GetDirectoryName(Path.GetFullPath(runtimeAssemblyPath))!)
+                : null;
+        }
+
+        // Full-path folder equality, never a prefix: a sibling "bundle-x" or a subfolder is not the bundle.
+        private static bool IsInDirectory(string candidatePath, string directory) =>
+            string.Equals(Path.GetDirectoryName(Path.GetFullPath(candidatePath)), directory,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+        // The owner resolves the name through its own Load (not this resolver: no recursion), as
+        // the host itself will later. Its answer must BE the candidate the script compiled
+        // against; any other copy fails closed. An owner that cannot resolve the name at all
+        // returns null to the existing byte-load.
+        private static Assembly? LoadThroughBundleOwner(AssemblyLoadContext owner, AssemblyName assemblyName, string candidatePath) {
+            Assembly loaded;
+            try {
+                loaded = owner.LoadFromAssemblyName(assemblyName);
+            } catch (FileNotFoundException ex) when (owner == AssemblyLoadContext.Default && NamesOnly(ex, assemblyName)) {
+                // Session lane: PayloadHost.LoadDev LoadFrom's the payload into Default, whose by-name
+                // load raises AssemblyResolve with no requesting assembly, so the runtime's LoadFrom
+                // handler cannot answer. That handler binds the host's own later request as
+                // <requester folder>\<name>.dll, which is exactly this in-bundle candidate.
+                loaded = Assembly.LoadFrom(candidatePath);
+            } catch (FileNotFoundException ex) when (NamesOnly(ex, assemblyName)) {
+                return null;
+            }
+            var candidateMvid = TryReadDiskMvid(candidatePath);
+            if (PathsMatch(loaded.Location, candidatePath) && candidateMvid == loaded.ManifestModule.ModuleVersionId)
+                return loaded;
+            throw new FileLoadException(
+                $"Script dependency '{assemblyName.Name}': the host bundle context '{owner.Name}' resolved "
+                + $"'{loaded.Location}' (MVID {loaded.ManifestModule.ModuleVersionId}), not the candidate '{candidatePath}' "
+                + $"(MVID {candidateMvid}) the script compiled against. Refusing to bind a different copy.",
+                assemblyName.FullName);
+        }
+
+        // "The owner cannot find it" is a chain of FileNotFoundExceptions that name ONLY the requested
+        // assembly (.NET 8 wraps a Resolving/AssemblyResolve handler's fault as the inner exception
+        // of an outer one naming the request). Any other name is a handler or transitive failure:
+        // it propagates instead of being read as "not found" and falling back.
+        private static bool NamesOnly(Exception? exception, AssemblyName requested) {
+            for (; exception != null; exception = exception.InnerException) {
+                if (exception is not FileNotFoundException { FileName: { } fileName })
+                    return false;
+                try {
+                    if (!string.Equals(new AssemblyName(fileName).Name, requested.Name, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                } catch (Exception) {
+                    return false; // unparsable FileName: no match
+                }
+            }
+            return true;
+        }
+#endif
 
         private string? FindProbeAssemblyPath(string simpleName) {
             foreach (var directory in this._probeDirectories) {
