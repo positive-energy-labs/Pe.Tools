@@ -21,6 +21,9 @@ namespace Pe.Revit.Scripting.Execution;
 ///         <item>Everything else uses the host copy only when it is the same build (MVID) as
 ///         the disk candidate; a rebuilt dll is byte-loaded fresh each run, so the file is
 ///         never locked and "rebuild -&gt; rerun script" just works.</item>
+///         <item>A file of the host's own bundle that the host has not loaded yet binds through
+///         that bundle's owning context when the script first asks (SCT-77), never as a
+///         collectible copy the host's libraries could later be handed.</item>
 ///         <item>The compiled script itself loads into a per-run AssemblyLoadContext so these
 ///         rules are consulted before the default context can silently answer with a stale
 ///         host copy (see ResolverSubscription.ScriptLoadContext).</item>
@@ -392,6 +395,16 @@ public sealed class ScriptAssemblyLoadService {
             if (string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath))
                 return null;
 
+#if NET5_0_OR_GREATER
+            // SCT-77: a file of the host's bundle has ONE owning context. A collectible copy here
+            // either splits type identity or is refused ("A non-collectible assembly may not
+            // reference a collectible assembly") once the host's own libraries bind the same name.
+            // net48 has no load contexts and keeps its byte-load below unchanged.
+            if (FindBundleOwner(assemblyPath) is { } owner
+                && LoadThroughBundleOwner(owner, assemblyName, assemblyPath) is { } owned)
+                return owned;
+#endif
+
             try {
                 // Byte-load so the dll file is never locked and each run rereads the freshly built
                 // dll; the collectible per-run context becomes unloadable after execution.
@@ -408,6 +421,46 @@ public sealed class ScriptAssemblyLoadService {
                 return null;
             }
         }
+
+#if NET5_0_OR_GREATER
+        // The owner is the one non-collectible context holding a loaded file from EXACTLY the
+        // candidate's directory (its real Location, full-path equality, never a prefix, so a
+        // sibling "bundle-x" or a subfolder is not the bundle). Candidates elsewhere (rebuilt dev
+        // dlls, user references) get no owner and keep the per-run byte-load (hot reload).
+        private static AssemblyLoadContext? FindBundleOwner(string candidatePath) {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var bundleDirectory = Path.GetDirectoryName(Path.GetFullPath(candidatePath));
+            var owners = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(assembly => !assembly.IsDynamic && !string.IsNullOrWhiteSpace(assembly.Location)
+                    && string.Equals(Path.GetDirectoryName(Path.GetFullPath(assembly.Location)), bundleDirectory, comparison))
+                .Select(AssemblyLoadContext.GetLoadContext)
+                .Where(context => context is { IsCollectible: false })
+                .Distinct()
+                .ToList();
+            return owners.Count == 1 ? owners[0] : null; // none, or ambiguous: no provable owner
+        }
+
+        // The owner resolves the name through its own Load (not this resolver: no recursion), as
+        // the host itself will later. Its answer must BE the candidate the script compiled
+        // against; any other copy fails closed. An owner that cannot resolve the name at all
+        // returns null to the existing byte-load.
+        private static Assembly? LoadThroughBundleOwner(AssemblyLoadContext owner, AssemblyName assemblyName, string candidatePath) {
+            Assembly loaded;
+            try {
+                loaded = owner.LoadFromAssemblyName(assemblyName);
+            } catch (FileNotFoundException) {
+                return null;
+            }
+            var candidateMvid = TryReadDiskMvid(candidatePath);
+            if (PathsMatch(loaded.Location, candidatePath) && candidateMvid == loaded.ManifestModule.ModuleVersionId)
+                return loaded;
+            throw new FileLoadException(
+                $"Script dependency '{assemblyName.Name}': the host bundle context '{owner.Name}' resolved "
+                + $"'{loaded.Location}' (MVID {loaded.ManifestModule.ModuleVersionId}), not the candidate '{candidatePath}' "
+                + $"(MVID {candidateMvid}) the script compiled against. Refusing to bind a different copy.",
+                assemblyName.FullName);
+        }
+#endif
 
         private string? FindProbeAssemblyPath(string simpleName) {
             foreach (var directory in this._probeDirectories) {
