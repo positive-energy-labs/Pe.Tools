@@ -1064,3 +1064,61 @@ test("SCT-75 R4 a same-id resend after a journal discard is never admitted twice
     await h.close();
   }
 });
+
+test("SCT-75 R5 the real CLI drops its on-disk record only for a proven unsent first send", async () => {
+  const h = await boot();
+  try {
+    /** One `pea host call` of the native read under an explicit action id: what is left on disk. */
+    const run = async (c: string, id: string, reply: Reply, session = "revit-a") => {
+      h.answer(reply);
+      const from = h.sent.length;
+      const error = await peaHostCall(h, {
+        key: READ,
+        request: JSON.stringify(request),
+        actionId: id,
+        documentKey: KEY,
+        bridgeSessionId: session,
+      });
+      const out = {
+        threw: error?.message ?? null,
+        onDisk: doOutboxOnDisk(h).includes(id),
+        dispatched: h.sent.length - from,
+      };
+      evidence({ case: `r5-cli/${c}`, ...out });
+      return out;
+    };
+    // Proven unsent on a first send: the record goes.
+    const refused = await run(
+      "first-send-refused-before-dispatch",
+      randomUUID(),
+      frame("refused", { code: "op.refused-before-dispatch" }),
+    );
+    expect(refused).toMatchObject({ onDisk: false, dispatched: 1 });
+    const noSession = await run("first-send-no-such-session", randomUUID(), frame("ok"), "revit-z");
+    expect(noSession).toMatchObject({ onDisk: false, dispatched: 0 });
+    // Ran, or may have: the record stays.
+    const failedId = randomUUID();
+    const failed = await run(
+      "read-ran-and-failed",
+      failedId,
+      frame("failed", { detail: "Sync s1 has no digest (skipped-zero-change)." }),
+    );
+    expect(failed).toMatchObject({ onDisk: true, dispatched: 1 });
+    const unknownId = randomUUID();
+    const unknown = await run(
+      "read-outcome-unknown",
+      unknownId,
+      frame("refused", { code: BridgeWireCodes.AttemptOutcomeUnknown }),
+    );
+    expect(unknown).toMatchObject({ onDisk: true, dispatched: 1 });
+    // A resend whose own attempt is refused before dispatch proves nothing about the first send.
+    const resent = await run(
+      "resend-refused-before-dispatch",
+      failedId,
+      frame("refused", { code: "op.refused-before-dispatch" }),
+    );
+    expect(resent).toMatchObject({ onDisk: true, dispatched: 1 });
+  } finally {
+    await h.close();
+  }
+});
