@@ -105,6 +105,17 @@ public sealed class SpaceGeometryTests {
     }
 
     [Test]
+    public void TranslatedDoubleWallProjectsToAnExactInterval() {
+        var wall = new Triangle3(new(1024, 1024, 0), new(1034, 1029, 0), new(1028, 1026, 10));
+        var ring = HorizontalSlice.ClipToSlab(wall, 2, 8)!;
+        var points = Enumerable.Range(0, ring.Length / 2).Select(i => new Vec3(ring[2 * i], ring[2 * i + 1], 0)).ToArray();
+        var start = points.MinBy(p => p.X);
+        var end = points.MaxBy(p => p.X);
+        Assert.That(points.Select(p => (end - start).Cross(p - start).Z), Is.All.EqualTo(0));
+        Assert.That((start.X, end.X), Is.EqualTo((1024.8, 1032.8)));
+    }
+
+    [Test]
     public void ReflectionsPreserveOutwardWindingAndTwoReflectionsRestoreTheMesh() {
         var frame = new Frame3(new(-60, 0, 0), new(-1, 0, 0), new(0, 1, 0), Vec3.UnitZ);
         var faces = Box(default, new(2, 2, 1), 7);

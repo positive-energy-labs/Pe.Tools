@@ -41,6 +41,22 @@ public static class HorizontalSlice {
             if (buf[i].X != first.X || buf[i].Y != first.Y) { hasLength = true; break; }
         if (!hasLength) return null;
 
+        // A genuinely vertical face projects to an interval. Independently rounded
+        // intersections can give its interior points a nonzero convex hull far from
+        // the origin. Represent that interval by its endpoints on the double path.
+        // Captured slices retain their original ring order and ordinates.
+        if (!t.Packed && (t.B - t.A).Cross(t.C - t.A).Z == 0) {
+            var lo = first;
+            var hi = first;
+            for (var i = 1; i < n; i++) {
+                var p = buf[i];
+                if (p.X < lo.X || p.X == lo.X && p.Y < lo.Y) lo = p;
+                if (p.X > hi.X || p.X == hi.X && p.Y > hi.Y) hi = p;
+            }
+            for (var i = 0; i < n; i++)
+                if ((hi - lo).Cross(buf[i] - lo).Z != 0) return [lo.X, lo.Y, hi.X, hi.Y, lo.X, lo.Y];
+        }
+
         var ring = new double[n * 2];
         for (var i = 0; i < n; i++) {
             ring[i * 2] = buf[i].X;
