@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import type { ShellRuns } from "@pe/host-contracts/agent";
@@ -9,21 +9,14 @@ import { useScheme } from "@pe/ui/ground";
 import { readShellCut, subscribeShellCut, useEnvironmentAccess } from "#/host/environment-state";
 import { currentRegister } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
-import { browserAddress, openSeparateWindow, useAddressVisit } from "#/route/url";
+import { browserAddress, useAddressVisit } from "#/route/url";
 import { useFace } from "./desk";
 import { useShellLine } from "./line-scope";
 import { useShellNavigation } from "./navigation";
 
 /**
- * The conversation is T3's, served by the same server under `/_t3/` (ADR 0067, Contract 4). The
- * frame enters through Pe's sign-in door, which lands on `/_t3/?embed=pea`: on this machine's own
- * loopback it first hands the frame T3's owner session, so the local person never pairs.
- */
-const T3_FULL = "/_t3/";
-
-/**
- * Everything the embedded conversation may ask of Pe. T3 draws and owns all of its own UI: Pe
- * styles nothing inside the frame and puts nothing into its composer (owner ruling 2026-12-08).
+ * Everything the embedded conversation may ask of Pe. P3 consumes the desk's design tokens,
+ * but owns rendering, editing, and sending messages inside the same-origin frame.
  * A message that is none of these, or comes from anything but this frame, is ignored.
  */
 const fromEmbed = z.discriminatedUnion("type", [
@@ -62,14 +55,13 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
   return { environmentId: null, threadId: raw };
 }
 
-/** Pea's pane: T3's conversation in a same-origin frame, and the door to T3's own window. */
+/** Pea's pane: T3's conversation in a same-origin frame. */
 export function T3Embed() {
   const { remote } = useEnvironmentAccess();
   const frame = useRef<HTMLIFrameElement>(null);
   /** T3 announces itself once its listener is up; nothing is posted before that. */
   const ready = useRef(false);
-  const environmentIdRef = useRef<string | null>(null);
-  const environmentIdRequest = useRef<Promise<string | null> | null>(null);
+  const [environment, setEnvironment] = useState<string | null | undefined>(undefined);
   const go = useDestination();
   const visit = useAddressVisit();
   const line = useShellLine();
@@ -88,33 +80,35 @@ export function T3Embed() {
   const post = (message: ToEmbed) => {
     if (ready.current) frame.current?.contentWindow?.postMessage(message, browserAddress().origin);
   };
-  const resolveEnvironmentId = async (): Promise<string | null> => {
-    if (environmentIdRef.current) return environmentIdRef.current;
-    if (!environmentIdRequest.current) {
-      environmentIdRequest.current = fetch(T3_ENVIRONMENT_DESCRIPTOR)
-        .then((res) => (res.ok ? (res.json() as Promise<{ environmentId?: unknown }>) : null))
-        .then((data) =>
-          typeof data?.environmentId === "string" && data.environmentId.length > 0
-            ? (environmentIdRef.current = data.environmentId)
-            : null,
-        )
-        .catch(() => null)
-        .finally(() => {
-          environmentIdRequest.current = null;
-        });
-    }
-    return environmentIdRequest.current;
-  };
+  // The Pe desk can already serve pages while T3 is migrating its database. Its startup
+  // 503 refuses framing, so wait for that response to clear before opening the sign-in door.
+  // A host without T3 still gets its normal absent/pairing page.
+  useEffect(() => {
+    if (!remote) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let retry: number | undefined;
+    const discover = async () => {
+      const response = await fetch(T3_ENVIRONMENT_DESCRIPTOR, { signal }).catch(() => null);
+      if (signal.aborted) return;
+      if (response?.status === 503) {
+        retry = window.setTimeout(discover, 1000);
+        return;
+      }
+      const data = response?.ok ? await response.json().catch(() => null) : null;
+      if (!signal.aborted)
+        setEnvironment(typeof data?.environmentId === "string" ? data.environmentId : null);
+    };
+    void discover();
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+    };
+  }, [remote]);
   const sendThread = useEffectEvent((rawThread: string) => {
     const { environmentId, threadId } = parseThreadAddress(rawThread);
-    const knownEnvironmentId = environmentId ?? environmentIdRef.current;
-    if (knownEnvironmentId) {
-      post({ type: "pe:select-thread", environmentId: knownEnvironmentId, threadId });
-      return;
-    }
-    void resolveEnvironmentId().then((resolved) => {
-      if (resolved) post({ type: "pe:select-thread", environmentId: resolved, threadId });
-    });
+    const target = environmentId ?? environment;
+    if (target) post({ type: "pe:select-thread", environmentId: target, threadId });
   });
   const follow = useEffectEvent(() => {
     const { thread: on, open: before } = following.current;
@@ -166,24 +160,18 @@ export function T3Embed() {
         </Empty>
       </div>
     );
+  if (environment === undefined)
+    return (
+      <div role="status" className="grid flex-1 place-content-center">
+        Starting Pea…
+      </div>
+    );
   return (
     <div data-t3-embed="" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-end px-1 border-b border-line">
-        <a
-          data-control="quiet"
-          href={T3_FULL}
-          aria-label="Open T3 in its own window"
-          onClick={(e) => {
-            e.preventDefault();
-            void openSeparateWindow(new URL(T3_FULL, browserAddress().origin).href);
-          }}
-        >
-          Full T3 ↗
-        </a>
-      </div>
       <iframe
         ref={frame}
         src={runtimeFrameUrl(PE_SIGN_IN_PATH)}
+        name="pe-conversation"
         title="Pea"
         className="min-h-0 w-full flex-1 border-0"
         allow="clipboard-read; clipboard-write"
