@@ -194,6 +194,8 @@ const storage = (error: DbError) =>
     problem: "journal.storage",
     message: `pe.db ${error.label} failed (${error.code})`,
     status: 503,
+    // These refusals cannot say whether an earlier send with this id ran (SCT-75).
+    dispatched: "unknown",
   });
 const notFound = (id: string) =>
   new Refused({ problem: "action.not-found", message: `No action ${id} you can see`, status: 404 });
@@ -438,6 +440,7 @@ const reusedRefusal = (id: string) =>
     problem: "action.id-reused",
     message: `Action id ${id} already names a different command`,
     status: 409,
+    dispatched: "unknown",
   });
 const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
   visible(caller, owner)
@@ -445,6 +448,7 @@ const foreignCallerRefusal = (id: string, caller: Caller, owner: Caller) =>
         problem: "context.foreign-caller",
         message: "Original command belongs to another caller",
         status: 403,
+        dispatched: "unknown",
       })
     : reusedRefusal(id);
 
@@ -478,6 +482,7 @@ function checkResendTimestamp(
       problem: "journal.future-send",
       message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
       status: 409,
+      dispatched: "unknown",
     });
   }
   if (discardedAt !== null) {
@@ -487,6 +492,7 @@ function checkResendTimestamp(
         problem: "journal.discarded",
         message: `The host cannot verify whether action '${id}' already ran. Check its result before submitting a new action.`,
         status: 409,
+        dispatched: "unknown",
       });
     }
   }
@@ -1593,6 +1599,7 @@ export const makeJournal = () =>
             problem: "journal.discarded",
             message: fence.reason,
             status: 409,
+            dispatched: "unknown",
           });
         const resendRefusal = checkResendTimestamp(
           id,
@@ -1898,6 +1905,7 @@ export const makeJournal = () =>
                 problem: "journal.discarded",
                 message: fence.reason,
                 status: 409,
+                dispatched: "unknown",
               });
             const bad = checkResendTimestamp(
               id,

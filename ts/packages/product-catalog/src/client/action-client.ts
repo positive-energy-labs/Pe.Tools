@@ -324,6 +324,8 @@ export async function submitAction(
       }
       if (!response.ok) {
         const refusal = await refusedAdmission(admission.id, response);
+        // A refusal proves only its own attempt unsent: after an earlier send, the id stays pending.
+        if (resent) refusal.notDispatched = false;
         if (response.status < 500 && refusal.notDispatched) forget(slot, admission.id);
         throw refusal;
       }
