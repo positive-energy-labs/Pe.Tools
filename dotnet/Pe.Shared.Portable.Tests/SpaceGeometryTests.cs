@@ -104,16 +104,88 @@ public sealed class SpaceGeometryTests {
         Assert.That(HorizontalSlice.Pieces(faces, 0, faces.Length, bounds, 0.25, 0.75, new(3, 3, 0, 4, 4, 0)), Is.Null);
     }
 
-    [Test]
-    public void TranslatedDoubleWallProjectsToAnExactInterval() {
-        var wall = new Triangle3(new(1024, 1024, 0), new(1034, 1029, 0), new(1028, 1026, 10));
-        var ring = HorizontalSlice.ClipToSlab(wall, 2, 8)!;
-        var points = Enumerable.Range(0, ring.Length / 2).Select(i => new Vec3(ring[2 * i], ring[2 * i + 1], 0)).ToArray();
-        var start = points.MinBy(p => p.X);
-        var end = points.MaxBy(p => p.X);
-        Assert.That(points.Select(p => (end - start).Cross(p - start).Z), Is.All.EqualTo(0));
-        Assert.That((start.X, end.X), Is.EqualTo((1024.8, 1032.8)));
+    private static Vec3[] Points(double[] ring) =>
+        Enumerable.Range(0, ring.Length / 2).Select(i => new Vec3(ring[2 * i], ring[(2 * i) + 1], 0)).ToArray();
+
+    // Shoelace about the first point keeps tiny areas exact enough at large offsets.
+    private static double Area(double[] ring) {
+        var p = Points(ring);
+        var sum = 0.0;
+        for (var i = 1; i + 1 < p.Length; i++) sum += (p[i] - p[0]).Cross(p[i + 1] - p[0]).Z;
+        return sum / 2;
     }
+
+    private static Vec3 At(Vec3 a, Vec3 b, double z) => a + ((b - a) * ((z - a.Z) / (b.Z - a.Z)));
+
+    // Double vertical walls are clipped, not classified: off-axis traces may come back as rounding
+    // slivers, so check where the points fall rather than the ring's dimension (SCT-16).
+    [TestCase(1024, 1024, 0, 1034, 1029, 0, 1028, 1026, 10)]
+    [TestCase(100000, 100000, 0, 100008.66025403784, 100005, 0, 100003.46410161514, 100002, 10)]
+    [TestCase(0, 0, 0, 8.660254037837149, 5, 0, 3.4641016151435906, 2, 10)]
+    [TestCase(0.10938084187898767, 0.10938084187932873, 0, -6.961686969986431, -6.961686969986204, 0,
+        -2.719046282867339, -2.719046282866884, 10)]
+    public void DoubleVerticalWallTraceStaysOnItsCutsWithinTheInputExtent(
+        double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz) =>
+        AssertWallTrace(new(new(ax, ay, az), new(bx, by, bz), new(cx, cy, cz)));
+
+    [Test]
+    public void RotatedAndMirroredDoubleWallsKeepTheirTrace() {
+        var local = new Triangle3(new(0, 0, 0), new(10, 0, 0), new(4, 0, 10));
+        foreach (var degrees in new[] { 15.0, 30, 45, 225 })
+        foreach (var mirror in new[] { 1.0, -1 }) {
+            var r = degrees * Math.PI / 180;
+            var frame = new Frame3(new(1024, -2048, 0), new(Math.Cos(r) * mirror, Math.Sin(r) * mirror, 0),
+                new(-Math.Sin(r), Math.Cos(r), 0), Vec3.UnitZ);
+            AssertWallTrace(frame.Place(local));
+        }
+    }
+
+    // Two corners at z = 0 and an apex above them: the band [2, 8] keeps the trace between the z = 2 cuts.
+    private static void AssertWallTrace(Triangle3 wall) {
+        var ring = HorizontalSlice.ClipToSlab(wall, 8, 2);
+        Assert.That(ring, Is.Not.Null);
+        var points = Points(ring!);
+        var corners = new[] { wall.A, wall.B, wall.C }.OrderBy(c => c.Z).ToArray();
+        Assert.That(points, Has.Length.InRange(3, 5));
+        Assert.That(points.All(p => p.X >= corners.Min(c => c.X) && p.X <= corners.Max(c => c.X)
+            && p.Y >= corners.Min(c => c.Y) && p.Y <= corners.Max(c => c.Y)), Is.True);
+        var origin = corners[0] with { Z = 0 };
+        var dir = (corners[1] - corners[0]).Normalized();
+        double Along(Vec3 p) => ((p with { Z = 0 }) - origin).Dot(dir);
+        double Across(Vec3 p) => dir.Cross((p with { Z = 0 }) - origin).Z;
+        var cuts = new[] { Along(At(corners[0], corners[2], 2)), Along(At(corners[1], corners[2], 2)) };
+        var tolerance = 1e-9 * Math.Max(1, corners.Max(c => Math.Max(Math.Abs(c.X), Math.Abs(c.Y))));
+        Assert.That(points.Min(Along), Is.EqualTo(cuts.Min()).Within(tolerance));
+        Assert.That(points.Max(Along), Is.EqualTo(cuts.Max()).Within(tolerance));
+        Assert.That(points.Select(Across), Is.All.EqualTo(0).Within(tolerance));
+    }
+
+    // Slopes that a vertical-wall tolerance flattened (SCT-16 review) keep every clipped vertex and their area.
+    [TestCase(1, 1, 0, 1 + 4.440892098500626E-16, 1, 1.1102230246251565E-16, 1, 1 + 4.440892098500626E-16, 0, -1, 1, 3, 9.860761315262648E-32)]
+    [TestCase(65536, 65536, 0, 65546, 65546, 10, 65541, 65541 + 2.9103830456733704E-11, 5, 0, 10, 3, 5 * 2.9103830456733704E-11)]
+    [TestCase(8192, 8192, 0, 8202, 8202, 0, 8196, 8196 + 9.5367431640625E-07, 10, 2, 8, 4, 3 * 9.5367431640625E-07)]
+    [TestCase(1024, 1024, 0, 1034, 1024, 0, 1028, 1034, 10, 2, 8, 4, 0.6 * 50)]
+    public void GenuineSlopesKeepTheirArea(double ax, double ay, double az, double bx, double by, double bz,
+        double cx, double cy, double cz, double z0, double z1, int vertices, double area) {
+        var ring = HorizontalSlice.ClipToSlab(new(new(ax, ay, az), new(bx, by, bz), new(cx, cy, cz)), z0, z1)!;
+        Assert.That(ring, Has.Length.EqualTo(2 * vertices));
+        Assert.That(Math.Abs(Area(ring)), Is.EqualTo(area).Within(0.01).Percent);
+    }
+
+    // Captured slices keep float32 cut arithmetic; values pinned from the pre-SCT-16 clipper.
+    [Test]
+    public void PackedRotatedWallRetainsTheCapturedRingValues() {
+        var c = (float)Math.Cos(Math.PI / 6);
+        var s = (float)Math.Sin(Math.PI / 6);
+        var wall = Triangle3.FromPacked(new(1024, 1024, 0), new(1024 + (10 * c), 1024 + (10 * s), 0),
+            new(1024 + (4 * c), 1024 + (4 * s), 10), 0);
+        Assert.That(HorizontalSlice.ClipToSlab(wall, 2, 8), Is.EqualTo(PackedRotatedWallRing));
+    }
+
+    private static readonly double[] PackedRotatedWallRing = [
+        1026.771240234375, 1025.5999755859375, 1024.69287109375, 1024.4000244140625,
+        1031.62109375, 1028.4000244140625, 1028.50341796875, 1026.5999755859375
+    ];
 
     [Test]
     public void ReflectionsPreserveOutwardWindingAndTwoReflectionsRestoreTheMesh() {
