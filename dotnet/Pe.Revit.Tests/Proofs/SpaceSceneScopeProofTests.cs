@@ -60,7 +60,7 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(linked.All(e => !e.Focus), Is.True);
             // ADR 0035 rule 2: a linked handle carries the REAL RevitLinkInstance.UniqueId read back from the document.
             Assert.That(linked.All(e => e.Handle.LinkInstanceUniqueId is { Length: > 0 } unique
-                && unique == doc.GetElement(new ElementId(e.Handle.LinkInstanceId!.Value)).UniqueId), Is.True,
+                && unique == doc.GetElement(e.Handle.LinkInstanceId!.Value.ToElementId()).UniqueId), Is.True,
                 "Every linked handle's LinkInstanceUniqueId is the link instance's own non-empty UniqueId.");
             Assert.That(scene.Elements.Single(e => e.Focus).Handle.ElementId, Is.EqualTo(focus.Id.Value()));
             Assert.That(scene.Sources.Single(s => s.LinkInstanceId == link.Id.Value()).SourceToHost[13], Is.EqualTo(-98).Within(1e-8));

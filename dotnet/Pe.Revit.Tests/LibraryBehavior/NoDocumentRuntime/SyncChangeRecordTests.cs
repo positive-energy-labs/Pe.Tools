@@ -55,7 +55,7 @@ public sealed class SyncChangeRecordTests {
         Assert.Multiple(() => {
             Assert.That(pending.RequestIds, Has.Count.EqualTo(Record.RequestIdCap));
             Assert.That(pending.Gaps, Has.Count.EqualTo(Record.GapCap), "Disjoint losses past the cap merge, oldest first.");
-            Assert.That(pending.Gaps[^1], Is.EqualTo(((Record.RequestIdCap + 19L) * 2, (Record.RequestIdCap + 19L) * 2)));
+            Assert.That(pending.Gaps.Last(), Is.EqualTo(((Record.RequestIdCap + 19L) * 2, (Record.RequestIdCap + 19L) * 2)));
             Assert.That(pending.Gaps[0].From, Is.EqualTo(Record.RequestIdCap * 2L));
         });
     }

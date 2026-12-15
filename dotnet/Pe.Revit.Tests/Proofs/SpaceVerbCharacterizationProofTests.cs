@@ -20,7 +20,7 @@ public sealed class SpaceVerbCharacterizationProofTests {
                 upper = Box(doc, new XYZ(0, 0, 4), new XYZ(2, 2, 5)).Id.Value();
                 shell = OpenShell(doc).Id.Value();
                 hollow = Box(doc, new XYZ(20, 0, 0), new XYZ(40, 20, 20)).Id.Value();
-                mirror = ElementTransformUtils.MirrorElements(doc, [new ElementId(lower)],
+                mirror = ElementTransformUtils.MirrorElements(doc, [lower.ToElementId()],
                     Plane.CreateByNormalAndOrigin(XYZ.BasisX, new XYZ(-30, 0, 0)), true).Single().Value();
                 _ = transaction.Commit();
             }
@@ -60,7 +60,7 @@ public sealed class SpaceVerbCharacterizationProofTests {
             AssertSegment(enclosed.Segments.Single(), "UNKNOWN", null, null);
             Assert.That(enclosed.Evidence.Coverage, Is.Empty);
             Assert.That(enclosed.Evidence.Acquisition.Select(a => (a.SubjectUniqueId, a.Outcome)),
-                Is.EqualTo(new[] { (doc.GetElement(new ElementId(hollow)).UniqueId, AcquisitionOutcome.Acquired) }));
+                Is.EqualTo(new[] { (doc.GetElement(hollow.ToElementId()).UniqueId, AcquisitionOutcome.Acquired) }));
 
             // Empty region: nothing within reach, and the host is the only, loaded, source.
             AssertSegment(empty.Segments.Single(), "UNKNOWN", null, null);
