@@ -2,7 +2,7 @@
 
 Direct CDP for library callers and shell agents. Commands and sessions use the same public implementation. Known commands use type-only upstream `devtools-protocol` mappings; `sendRaw` forwards methods absent from those types. No Playwright or Python runtime is used.
 
-`pea browser guide` (or standalone `pe-browser guide`) prints the operator guide without starting a browser or host. Connected `help SESSION Domain.method` shows protocol detail. In chat, Pea uses the six browser tools described in the bundled `use-browser` skill.
+`pea browser guide` (or standalone `pe-browser guide`) prints the operator guide without starting a browser or host. Connected `help SESSION Domain.method` shows protocol detail. In chat, Pea runs `pea browser` from its shell, as the bundled `use-browser` skill describes.
 
 The Windows Pea executable embeds the browser CLI and its keeper/attachment workers. [Pea main](../../apps/pea/src/main.ts) dispatches `@pe/browser/worker` before the ordinary CLI; another SEA embedder must provide that dispatch too. Ordinary Node uses the emitted sibling `worker-entry` file. Packaged workers refuse non-Windows SEA execution; that lifecycle is not certified. See the [port assessment](../../../docs/features/browser/PORT-REVIEW.md) for upstream tradeoffs and proof limits.
 

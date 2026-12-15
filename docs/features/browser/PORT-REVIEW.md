@@ -10,7 +10,7 @@ Upstream bundles its agent guide as a package resource. CLI help leads to `guide
 
 The useful method in [upstream's AGENTS.md](https://github.com/captivus/chrome-agent/blob/ab3f3be6ef4c3be85546bf84aa8282b98456b97b/AGENTS.md) is continuous observation around bounded actions: inspect structured state, act on the real control, then read the outcome independently. It chooses DOM/Accessibility for content, screenshots for appearance, and persistent events for failures and transitions. That is more valuable than a fixed list of CDP commands. Its synthetic-input examples and harness-specific monitoring instructions need adaptation to Pea's trusted-input tests and Windows shell.
 
-Pea now publishes the same [`use-browser` guide](../../../ts/packages/browser/src/guide.ts) to both harness skill roots and the normal `pe_find`/`pe_read` capability path. `pea browser guide` exposes it without a host or browser. Connected `help SESSION Domain.method` provides the second level. One source owns the prose; there is no parallel browser MCP catalog to keep synchronized.
+Pea now publishes the same [`use-browser` guide](../../../ts/packages/browser/src/guide.ts) through the normal `pe_find`/`pe_read` capability path. `pea browser guide` exposes it without a host or browser. Connected `help SESSION Domain.method` provides the second level. One source owns the prose; there is no parallel browser MCP catalog to keep synchronized.
 
 ## Which deviations earn their cost
 
