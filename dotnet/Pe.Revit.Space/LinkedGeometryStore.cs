@@ -47,21 +47,28 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     document's pairs when it closes. A store with no <see cref="Lifetime" /> runs it every open.</summary>
     internal static readonly Dictionary<(OpenLifetime Lifetime, string Generation), Witness> Witnessed = new();
     /// <summary>Only host packs actually opened need close-time cleanup. Older generations also leave on rotation.</summary>
-    private static readonly Dictionary<string, DocumentKey> HostPacks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (DocumentKey Key, long Used)> HostPacks = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Use clock for <see cref="Witnessed" /> and <see cref="HostPacks" />: each evicts its least recently used entry at
+    ///     <see cref="MaxPacks" />. A Dictionary's enumeration reuses freed slots, so its first key is not its oldest.</summary>
+    private static long _uses;
     private DocumentKey? _hostKey;
     /// <summary>One pack generation and link lifetime in this process: the end offset a passed sample covered, and the payload
     ///     offsets this lifetime appended (its own fresh captures, servable without a sample). Clearing it is a new process.</summary>
     internal sealed class Witness {
         private long _end;
         private readonly HashSet<long> _own = [];
+        internal long Used;
         internal bool Covers(long offset) => offset < this._end || this._own.Contains(offset);
         internal void Passed(long end) {
             this._end = end;
             this._own.Clear();
         }
+        /// <summary>Whether an append at <paramref name="start" /> is servable before the next sample. Past the 4,096 own offsets
+        ///     it is not: <see cref="Append" /> still writes a new name, which the next open's sample can cover, but never a name
+        ///     already in the pack, which a reread would otherwise append again on every read.</summary>
+        internal bool Admits(long start, bool first) => first || start == this._end || this._own.Count < 4096;
         internal void Appended(long start, long end, bool first) {
-            // A contiguous suffix of our own extends a trusted prefix. Never bridge another link's
-            // intervening writes. Dropping excess offsets only forces a fresh sample on next open.
+            // A contiguous suffix of our own extends a trusted prefix. Never bridge another link's intervening writes.
             if (first || start == this._end) this._end = end;
             else if (this._own.Count < 4096) this._own.Add(start + RecordHeaderBytes);
         }
@@ -158,7 +165,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     and its host packs leave the disk. A loaded link's final close arrives here under the link's own key.</summary>
     internal static void Evict(DocumentKey key) {
         foreach (var pair in Witnessed.Keys.Where(pair => pair.Lifetime.Key == key).ToList()) Witnessed.Remove(pair);
-        foreach (var pack in HostPacks.Where(p => p.Value == key).Select(p => p.Key).ToArray()) ForgetHost(pack);
+        foreach (var pack in HostPacks.Where(p => p.Value.Key == key).Select(p => p.Key).ToArray()) ForgetHost(pack);
     }
 
     private static void ForgetHost(string path) {
@@ -213,8 +220,8 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             // reuse; per-reader copies or a lock service would lift that, if it is ever measured to matter.
             this._pack = Open_[this.PackPath] = new Pack(this.PackPath, new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096));
             if (this._hostKey is { } hostKey) {
-                if (HostPacks.Count >= MaxPacks && !HostPacks.ContainsKey(this.PackPath)) ForgetHost(HostPacks.Keys.First());
-                HostPacks[this.PackPath] = hostKey;
+                if (HostPacks.Count >= MaxPacks && !HostPacks.ContainsKey(this.PackPath)) ForgetHost(HostPacks.OrderBy(p => p.Value.Used).First().Key);
+                HostPacks[this.PackPath] = (hostKey, ++_uses);
             }
         } catch (Exception ex) when (ex is not (SceneLimitException or OperationCanceledException)) {
             // Another process holding the pack is not an anomaly: this operation reads fresh and writes nothing.
@@ -303,9 +310,10 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         var key = (this.Lifetime, generation);
         if (!Witnessed.TryGetValue(key, out var seen)) {
             // A forgotten generation loses permission to serve. A still-open operation keeps its own witness.
-            if (Witnessed.Count >= MaxPacks) Witnessed.Remove(Witnessed.Keys.First());
+            if (Witnessed.Count >= MaxPacks) Witnessed.Remove(Witnessed.OrderBy(p => p.Value.Used).First().Key);
             Witnessed[key] = seen = new Witness();
         }
+        seen.Used = ++_uses;
         return this._seen = seen;
     }
 
@@ -459,6 +467,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                 this.Stats.Full = true;
                 return;
             }
+            if (this._checked && this._index.ContainsKey(name) && !this.Seen().Admits(append, this._index.Count == 0)) return;
             if (this._stream.Position != append) this._stream.Position = append;
             try {
                 using (var writer = new BinaryWriter(this._stream, Encoding.UTF8, true)) {
