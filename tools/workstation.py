@@ -2,7 +2,7 @@
 import argparse
 import base64
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import ntpath
 import os
@@ -48,7 +48,7 @@ class SdkSource:
     detail: str
     feed: str = ""
     login: str = ""
-    token: str = ""
+    token: str = field(default="", repr=False)
     error: str = ""
 
 
