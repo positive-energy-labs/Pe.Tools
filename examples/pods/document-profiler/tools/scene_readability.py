@@ -126,7 +126,8 @@ def score(meta):
     for g in meta["evidence"]["coverage"]:
         if g["reason"] != "approximate":
             gaps[g["reason"]] += g["count"]
-    partial = [f"{n} {reason}" for reason, n in sorted(gaps.items())]
+    # evidence "deferred" counts elements whose geometry read was put off; completeness deferredCandidates counts skipped candidates.
+    partial = [f"{n} {reason}" + (" geometry reads" if reason == "deferred" else "") for reason, n in sorted(gaps.items())]
     if completeness["limitReason"]:
         partial.append(f"context cut by {completeness['limitReason']}: {completeness['acquisitionLimitedElements']} elements limited, {completeness['deferredCandidates']} candidates deferred")
     if not completeness["complete"] and not partial:

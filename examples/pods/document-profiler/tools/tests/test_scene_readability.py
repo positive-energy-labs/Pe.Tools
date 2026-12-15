@@ -94,7 +94,7 @@ class SceneReadabilityTests(unittest.TestCase):
         clean = [box("Walls", i, 0, dx=4, dy=1) for i in range(5)]
         for kw, coverage in (({"unread": 4}, "partial: 4 source-unread"),
                              ({"gaps": [("failed-geometry", 2), ("partial-geometry", 1)]}, "partial: 2 failed-geometry; 1 partial-geometry"),
-                             ({"gaps": [("deferred", 5)]}, "partial: 5 deferred"),
+                             ({"gaps": [("deferred", 5)]}, "partial: 5 deferred geometry reads"),
                              ({"complete": False}, "partial: scene says incomplete with no gap or limit named")):
             report = self.score(clean, **kw)
             self.assertEqual(report["coverage"], coverage)
@@ -107,7 +107,7 @@ class SceneReadabilityTests(unittest.TestCase):
     def test_acquisition_limit_is_reported(self):
         report = self.score([box("Walls", 0, 0, dx=4)], triangles=2, limit="acquisition-budget")
         self.assertEqual(report["completeness"]["limitReason"], "acquisition-budget")
-        self.assertEqual(report["coverage"], "partial: 3 deferred; context cut by acquisition-budget: 1 elements limited, 3 candidates deferred")
+        self.assertEqual(report["coverage"], "partial: 3 deferred geometry reads; context cut by acquisition-budget: 1 elements limited, 3 candidates deferred")
         self.assertIn("on partial evidence", report["verdict"])
 
     def test_malformed_metadata_takes_the_structured_error_path(self):
