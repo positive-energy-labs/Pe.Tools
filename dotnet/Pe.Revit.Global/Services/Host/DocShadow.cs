@@ -1,27 +1,24 @@
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.ProjectBrowser;
+using Pe.Revit.Documents;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Serilog;
-using System.Collections.Concurrent;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>
-///     Per-document cache of collected Revit data, evicted with element granularity from the
-///     SDK document tracker's Changed event (DocumentCacheMaintenance). Replaces the
-///     TTL/blanket-invalidation RevitDataCollectionContext.
+///     Per-opening cache of collected Revit data, evicted with element granularity by the opening's change order
+///     (<see cref="DocumentChanges" />, composed in DocumentCacheMaintenance). Replaces the TTL/blanket-invalidation
+///     RevitDataCollectionContext.
 ///     <para>
-///         Keyed by the SDK tracker's document key (<see cref="KeyOf" />), NOT the Document reference:
-///         Revit hands back a fresh managed <c>Document</c> wrapper on every <c>ActiveUIDocument.Document</c>
-///         access (verified live — two reads in one request are not reference-equal), so a
-///         ConditionalWeakTable keyed on the wrapper mints a new empty shadow per request and the cache
-///         never survives a request boundary. The store, <see cref="Evict" /> and <see cref="Rekey" /> must
-///         speak the one key the tracker's Closed and KeyChanged events carry (DocumentCacheKeyProofTests).
+///         Held in the SDK opening's slot, NOT keyed by the Document reference or by a key string: Revit hands back a
+///         fresh managed <c>Document</c> wrapper on every <c>ActiveUIDocument.Document</c> access, and a key map needs a
+///         manual move on Save As that a destination collision could drop. The opening follows first save and Save As,
+///         and a reopen is a new opening, so a closed document's shadow is never read again (DocumentCacheKeyProofTests).
 ///     </para>
 ///     <para>
 ///         Eviction policy: stale beats slow, never the reverse. Family snapshots evict on Family or
@@ -32,36 +29,21 @@ namespace Pe.Revit.Global.Services.Host;
 internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotCache {
     private const int MaxProjectBrowserEntries = 16;
     private const int OversizedDeltaThreshold = 512;
-    private static readonly ConcurrentDictionary<string, DocShadow> Shadows = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly object _sync = new();
     private readonly Dictionary<long, FamilySnapshotRecord> _familySnapshots = new();
     private readonly Dictionary<ProjectBrowserShadowKey, ProjectBrowserShadowEntry> _projectBrowserIndexes = new();
     private ParameterEvidencePrimitiveSet? _parameterEvidencePrimitives;
 
+    /// <summary>API thread only. A document the SDK cannot name gets a throwaway shadow: nothing it holds is reused.</summary>
     public static DocShadow For(RevitDocument document) =>
-        Shadows.GetOrAdd(KeyOf(document), _ => new DocShadow());
+        DocumentChanges.Of(document)?.Slot(() => new DocShadow()) ?? new DocShadow();
 
-    private static string KeyOf(RevitDocument document) => PeDocumentIdentity.KeyOf(document).Value;
-
-    /// <summary>Routes a DocumentChanged delta to the changed document's shadow, if one exists.</summary>
-    public static void HandleChange(RevitDocument document, DocumentDelta delta) {
-        if (Shadows.TryGetValue(KeyOf(document), out var shadow))
-            shadow.Apply(delta, id => ClassifyElement(document, id));
-    }
-
-    /// <summary>Drops a closed document's shadow so a later reopen cannot reuse stale in-memory truth.
-    /// Key-based because the tracker's Closed event fires after the Document wrapper is dead.</summary>
-    public static void Evict(string documentKey) {
-        if (Shadows.TryRemove(documentKey, out _))
-            Log.Debug("DocShadow evicted on close: Document={DocumentKey}", documentKey);
-    }
-
-    /// <summary>First save or SaveAs: the open document is the same, so its shadow follows the new key.</summary>
-    public static void Rekey(string oldKey, string newKey) {
-        if (Shadows.TryRemove(oldKey, out var shadow))
-            _ = Shadows.TryAdd(newKey, shadow);
-    }
+    /// <summary>Routes one stamped change to its opening's shadow, if one exists.</summary>
+    public static void HandleChange(RevitDocument document, DocumentChanges.Change change) =>
+        change.Opening.Find<DocShadow>()?.Apply(
+            new DocumentDelta(change.Added, change.Modified, change.Deleted, change.TransactionNames),
+            id => ClassifyElement(document, id));
 
     // ==================== IFamilySnapshotCache ====================
 

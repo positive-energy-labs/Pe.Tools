@@ -17,23 +17,37 @@ public sealed class DocumentCacheKeyProofTests {
         var prior = Environment.GetEnvironmentVariable(StoreSwitch);
         Environment.SetEnvironmentVariable(StoreSwitch, "1");
         try {
-            Run(uiApplication, DocumentCacheMaintenance.Wire, (document, reopened) => {
+            var (seeded, afterSaveAs, _, afterReopen) = Run(uiApplication, DocumentCacheMaintenance.Wire, (document, reopened) => {
                 if (reopened) return DocShadow.For(document).TryGet(1, out _) ? 1 : 0;
                 DocShadow.For(document).Store(new FamilySnapshotRecord(1, "unique-1", "Family 1", "Mechanical Equipment",
                     VersionGuid: null, TypeNames: [], Parameters: [], Issues: [], IsPartial: false));
                 return 1;
-            }, "DocShadow family snapshot");
+            });
+            Assert.Multiple(() => {
+                Assert.That(afterSaveAs, Is.GreaterThanOrEqualTo(seeded), "DocShadow: SaveAs changed the document key and the open document lost its state.");
+                Assert.That(afterReopen, Is.Zero, "DocShadow: the closed document's state is still present and the reopen reuses it.");
+            });
         } finally {
             Environment.SetEnvironmentVariable(StoreSwitch, prior);
         }
     }
 
+    /// <summary>The Space basis is the opening's change sequence: Save As keeps it, and a reopen under the same key never
+    ///     shows a value the closed opening showed (it used to restart at zero, matching the first opening's evidence).</summary>
     [Test]
-    public void SpaceChangeStateFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) =>
-        Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document), "Space change epoch");
+    public void SpaceChangeStateFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) {
+        var (seeded, afterSaveAs, reseeded, afterReopen) =
+            Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document));
+        Assert.Multiple(() => {
+            Assert.That(afterSaveAs, Is.EqualTo(seeded), "Space: SaveAs changed the opening's place in its change order.");
+            Assert.That(reseeded, Is.GreaterThan(afterSaveAs), "Space: an edit did not advance the change order.");
+            Assert.That(afterReopen, Is.GreaterThan(reseeded), "Space: the reopen shows a basis value an earlier opening showed.");
+        });
+    }
 
     /// <summary><paramref name="read" /> seeds the store on its first call (reopened: false) and reads it after.</summary>
-    private static void Run(UIApplication uiApplication, Action<IDocumentTracker> wire, Func<Document, bool, long> read, string what) {
+    private static (long Seeded, long AfterSaveAs, long Reseeded, long AfterReopen) Run(UIApplication uiApplication,
+        Action<IDocumentTracker> wire, Func<Document, bool, long> read) {
         using var tracker = new DocumentTracker(uiApplication);
         wire(tracker);
         var directory = Path.Combine(Path.GetTempPath(), "pe-cache-key-" + Guid.NewGuid().ToString("N"));
@@ -46,16 +60,11 @@ public sealed class DocumentCacheKeyProofTests {
             document.SaveAs(path);
             var afterSaveAs = read(document, true);
             // Seed again under the saved key, so the close has something to leave behind.
-            Assert.That(Seed(), Is.GreaterThan(0));
+            var reseeded = Seed();
+            Assert.That(reseeded, Is.GreaterThan(0));
             Assert.That(document.Close(false), Is.True);
             document = uiApplication.Application.OpenDocumentFile(path);
-            var afterReopen = read(document, true);
-            Assert.Multiple(() => {
-                Assert.That(afterSaveAs, Is.GreaterThanOrEqualTo(seeded),
-                    $"{what}: SaveAs changed the document key and the open document lost its state.");
-                Assert.That(afterReopen, Is.Zero,
-                    $"{what}: the closed document's state is still present and the reopen reuses it.");
-            });
+            return (seeded, afterSaveAs, reseeded, read(document, true));
         } finally {
             document?.Close(false);
             Directory.Delete(directory, true);
