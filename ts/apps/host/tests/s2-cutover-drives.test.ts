@@ -65,7 +65,7 @@ import {
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
-import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
@@ -376,6 +376,9 @@ async function bootCutoverHost(options: {
       server.closeAllConnections();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
       await settle(Scope.close(scope, Effect.exit(Effect.void) as never));
+      // The authority layer borrows the process-shared pe.db; whoever boots the host closes it
+      // (as `plugin.ts` does). Its open handles otherwise pin the directory on Windows.
+      closeSharedPeDb(dbPath);
       rmSync(isolatedStateDir, { recursive: true, force: true });
     },
   };
