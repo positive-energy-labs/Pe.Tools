@@ -196,6 +196,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const activeAttempts = new Map<string, ActiveAttempt>();
       const settledAttempts = new Map<string, SettledAttempt>();
       let transportComplete = true;
+      /** True while `applyRoster` stops or starts sessions to match the transport (SCT-71). */
+      let reconciling = false;
 
       const wakeSessionWaiters = (predicate: (sessionId: string) => boolean) =>
         Effect.gen(function* () {
@@ -222,7 +224,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         );
         const documents: FleetDocument[] = [];
         const lineage: DocumentLineageEvent[] = [];
-        let complete = transportComplete;
+        let complete = transportComplete && !reconciling;
         for (const entry of sortedSessions) {
           // Discovery identifies the process. Only an inventory frame proves its document set,
           // including the case where the session has no open documents.
@@ -238,7 +240,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           documents,
           ...(lineage.length ? { lineage } : {}),
           complete,
-          ...(!transportComplete && { discoveryIncomplete: true as const }),
+          ...((!transportComplete || reconciling) && { discoveryIncomplete: true as const }),
         };
       };
 
@@ -796,12 +798,21 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
         // Unknown discovery is published at once. Known-complete waits until newly discovered
         // sessions are registered, so recovering discovery never claims completeness without them
-        // (SCT-65). A swap while discovery stays complete is not covered here.
+        // (SCT-65). A swap while discovery stays complete is held by `reconciling` below.
         if (transportComplete && !next.complete) {
           transportComplete = false;
           yield* publishRoster(undefined, true);
         }
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
+        // The transport's snapshot owns membership; session id plus incarnation is identity. Until
+        // every removal and replacement below has landed, no roster is complete: a stopped
+        // holder's replacement may not be registered yet (SCT-71).
+        reconciling =
+          [...found.keys()].some((id) => !sessions.has(id)) ||
+          [...sessions].some(([id, entry]) => {
+            const updated = found.get(id);
+            return updated ? !sameIncarnation(entry.ref, updated) : next.complete;
+          });
 
         for (const [sessionId, entry] of [...sessions.entries()]) {
           const updated = found.get(sessionId);
@@ -824,6 +835,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             yield* startSession(ref);
           }
         }
+        reconciling = false;
         if (!transportComplete && next.complete) {
           transportComplete = true;
           yield* publishRoster(undefined, true);
