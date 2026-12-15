@@ -35,15 +35,17 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     private readonly Dictionary<ProjectBrowserShadowKey, ProjectBrowserShadowEntry> _projectBrowserIndexes = new();
     private ParameterEvidencePrimitiveSet? _parameterEvidencePrimitives;
 
-    /// <summary>API thread only. A document the SDK cannot name gets a throwaway shadow: nothing it holds is reused.</summary>
+    /// <summary>API thread only. Without observation or SDK identity, each read gets a throwaway shadow.</summary>
     public static DocShadow For(RevitDocument document) =>
         DocumentChanges.Of(document)?.Slot(() => new DocShadow()) ?? new DocShadow();
 
     /// <summary>Routes one stamped change to its opening's shadow, if one exists.</summary>
-    public static void HandleChange(RevitDocument document, DocumentChanges.Change change) =>
-        change.Opening.Find<DocShadow>()?.Apply(
-            new DocumentDelta(change.Added, change.Modified, change.Deleted, change.TransactionNames),
+    public static void HandleChange(RevitDocument document, DocumentChanges.Change change) {
+        if (change.Opening.Find<DocShadow>() is not { } shadow) return;
+        if (change.Lost) shadow.Clear("unwitnessed change");
+        else shadow.Apply(new DocumentDelta(change.Added, change.Modified, change.Deleted, change.TransactionNames),
             id => ClassifyElement(document, id));
+    }
 
     // ==================== IFamilySnapshotCache ====================
 

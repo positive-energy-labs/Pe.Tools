@@ -63,4 +63,36 @@ public sealed class SyncChangeRecordTests {
     [Test]
     public void An_unwitnessed_record_is_one_open_gap() =>
         Assert.That(Record.Unwitnessed().Peek().PolicyCount, Is.EqualTo(int.MaxValue));
+
+    [Test]
+    public void A_wide_restored_span_swallows_the_gaps_inside_it() {
+        var record = new Record();
+        record.Restore(new Record.Pending([], [(3L, 4L), (7L, 9L), (30L, 31L)], [], null));
+        record.Restore(new Record.Pending([], [(1L, 20L)], [], null));
+        Assert.Multiple(() => {
+            Assert.That(record.Peek().Gaps, Is.EqualTo(new[] { (1L, 20L), (30L, 31L) }));
+            Assert.That(record.Peek().PolicyCount, Is.EqualTo(int.MaxValue));
+        });
+    }
+
+    [Test]
+    public void An_open_gap_absorbs_restored_and_later_losses_without_overflow() {
+        var unwitnessed = Record.Unwitnessed();
+        unwitnessed.Restore(new Record.Pending([], [(7L, 9L)], [], null));
+        unwitnessed.Restore(new Record.Pending([], [(long.MaxValue, long.MaxValue)], [], null));
+        var gapped = new Record();
+        gapped.Restore(new Record.Pending([], [(3L, 4L), (7L, 9L)], [], null));
+        gapped.Restore(Record.Unwitnessed().Peek());
+        var later = new Record();
+        later.Restore(new Record.Pending([], [(3L, 4L)], [], null));
+        later.Restore(Record.Unwitnessed().Peek());
+        later.Restore(new Record.Pending([], [(3L, 4L)], [], null));
+
+        Assert.Multiple(() => {
+            foreach (var record in new[] { unwitnessed, gapped, later }) {
+                Assert.That(record.Peek().Gaps, Is.EqualTo(new[] { (0L, long.MaxValue) }));
+                Assert.That(record.Peek().PolicyCount, Is.EqualTo(int.MaxValue));
+            }
+        });
+    }
 }

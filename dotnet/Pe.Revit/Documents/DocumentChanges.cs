@@ -1,5 +1,6 @@
 using Pe.Revit.Loader.Documents;
-using System.Runtime.CompilerServices;
+using Autodesk.Revit.DB.Events;
+using Serilog;
 
 namespace Pe.Revit.Documents;
 
@@ -21,79 +22,178 @@ namespace Pe.Revit.Documents;
 /// </summary>
 public static class DocumentChanges {
     private static readonly object Sync = new();
-    private static readonly Dictionary<string, Opening> Openings = new(StringComparer.Ordinal);
-    private static readonly ConditionalWeakTable<IDocumentTracker, List<Action<TrackedDocument, Change>>> Feeds = new();
+    private static Subscription? _active;
     private static long _next;
 
-    /// <summary>Feed this tracker's admitted changes into the order. Idempotent per tracker.</summary>
-    public static void Wire(IDocumentTracker documents) => _ = FeedOf(documents);
+    /// <summary>AppCore owns the only change source from startup through shutdown.</summary>
+    public static Subscription Wire(IDocumentTracker documents) => new(documents);
 
-    /// <summary>Run <paramref name="observer" /> synchronously for every change this tracker admits, after it is stamped.</summary>
-    public static void Observe(IDocumentTracker documents, Action<TrackedDocument, Change> observer) {
-        var feed = FeedOf(documents);
-        lock (feed) feed.Add(observer);
-    }
-
-    /// <summary>API thread only. The current sequence of <paramref name="document" />'s opening. A document the SDK
-    ///     cannot name gets a value no other read will ever see, so nothing can reuse against it.</summary>
+    /// <summary>API thread only. Without observation or SDK identity, no two reads share a basis.</summary>
     public static long Sequence(Document document) {
-        var opening = Of(document);
-        if (opening is null) return Interlocked.Increment(ref _next);
-        lock (Sync) return opening.Sequence;
+        lock (Sync) return Of(document)?.Sequence ?? Interlocked.Increment(ref _next);
     }
 
-    /// <summary>API thread only. This opening's record, minted on first sight; null when the SDK cannot name it.</summary>
     public static Opening? Of(Document document) {
-        // Space reads this per tessellated element: a known opening costs one SDK lookup, as KeyOf did before.
-        if (!PeDocumentIdentity.TryGetOpenId(document, out var openId)) return null;
-        lock (Sync)
-            if (Openings.TryGetValue(openId, out var known)) return known;
-        return PeDocumentIdentity.TryGetKey(document, out var key) ? Mint(openId, key.Value) : null;
-    }
-
-    private static Opening Mint(string openId, string key) {
         lock (Sync) {
-            if (!Openings.TryGetValue(openId, out var opening))
-                Openings[openId] = opening = new Opening(openId, key, Interlocked.Increment(ref _next));
-            return opening;
+            if (_active is null || !PeDocumentIdentity.TryGetOpenId(document, out var id)) return null;
+            return _active?.Lookup(id);
         }
     }
 
-    private static List<Action<TrackedDocument, Change>> FeedOf(IDocumentTracker documents) {
-        List<Action<TrackedDocument, Change>> feed;
-        lock (Sync) {
-            if (Feeds.TryGetValue(documents, out var existing)) return existing;
-            Feeds.Add(documents, feed = []);
-        }
-        documents.Changed += (tracked, e) => {
-            // Stamp first: an observer that throws below must not leave the old sequence current.
-            var opening = Mint(tracked.OpenId, tracked.Key.Value);
-            long sequence;
-            lock (Sync) sequence = opening.Sequence = Interlocked.Increment(ref _next);
-            var change = new Change(opening, tracked.Key.Value, sequence,
-                e.GetAddedElementIds().Select(id => id.Value()).ToArray(),
-                e.GetModifiedElementIds().Select(id => id.Value()).ToArray(),
-                e.GetDeletedElementIds().Select(id => id.Value()).ToArray(),
-                e.GetTransactionNames().ToArray());
-            Action<TrackedDocument, Change>[] observers;
-            lock (feed) observers = feed.ToArray();
-            List<Exception>? failures = null;
-            foreach (var observer in observers) {
-                try { observer(tracked, change); } catch (Exception error) { (failures ??= []).Add(error); }
+    // Tests borrow the API turn from the running payload. Keep its handlers in place, but discard
+    // every opening before the first unobserved edit. Only the original, still-live owner can resume.
+    internal static IDisposable SuspendForTest() {
+        return Subscription.PauseActive();
+    }
+
+    public sealed class Subscription : IDisposable {
+        private readonly IDocumentTracker _documents;
+        private readonly Dictionary<string, Opening> _openings = new(StringComparer.Ordinal);
+        private readonly List<Registration> _observers = [];
+        private bool _disposed;
+
+        internal Subscription(IDocumentTracker documents) {
+            lock (Sync) {
+                if (_active is not null) throw new InvalidOperationException("Document changes already wired.");
+                this._documents = documents;
+                try {
+                    documents.Changed += this.OnChanged;
+                    documents.Closed += this.OnClosed;
+                    documents.KeyChanged += this.OnKeyChanged;
+                    _active = this;
+                } catch {
+                    this.Dispose();
+                    throw;
+                }
             }
-            if (failures is not null) throw new AggregateException("A document change observer failed.", failures);
-        };
-        documents.Closed += key => {
+        }
+
+        public bool IsActiveFor(IDocumentTracker documents) {
+            lock (Sync) return ReferenceEquals(_active, this) && ReferenceEquals(documents, this._documents);
+        }
+
+        /// <summary>Each registration owns its callback and any companion event handlers until either is disposed.</summary>
+        public IDisposable Observe(Action<TrackedDocument, Change> observer, Action? detach = null) {
+            lock (Sync) {
+                if (this._disposed) throw new ObjectDisposedException(nameof(Subscription));
+                var registration = new Registration(this, observer, detach);
+                this._observers.Add(registration);
+                return registration;
+            }
+        }
+
+        private sealed class Registration(Subscription owner, Action<TrackedDocument, Change> observer, Action? detach) : IDisposable {
+            public void Deliver(TrackedDocument tracked, Change change) {
+                lock (Sync)
+                    if (_active != owner || !owner._observers.Contains(this)) return;
+                observer(tracked, change);
+            }
+
+            public void Dispose() {
+                lock (Sync)
+                    if (owner._observers.Remove(this)) detach?.Invoke();
+            }
+        }
+
+        public void Dispose() {
+            lock (Sync) {
+                if (this._disposed) return;
+                this._disposed = true;
+                if (_active == this) _active = null;
+                this._openings.Clear();
+                this._documents.Changed -= this.OnChanged;
+                this._documents.Closed -= this.OnClosed;
+                this._documents.KeyChanged -= this.OnKeyChanged;
+                foreach (var observer in this._observers.ToArray()) {
+                    try { observer.Dispose(); }
+                    catch (Exception error) { Log.Warning(error, "Failed to detach document observer"); }
+                }
+            }
+        }
+
+        internal static IDisposable PauseActive() {
+            lock (Sync) {
+                var current = _active ?? throw new InvalidOperationException("No running payload.");
+                current._openings.Clear();
+                _active = null;
+                return new Resume(current);
+            }
+        }
+
+        private sealed class Resume(Subscription paused) : IDisposable {
+            private bool _done;
+            public void Dispose() {
+                lock (Sync) {
+                    if (this._done || paused._disposed) return;
+                    if (_active is not null) throw new InvalidOperationException("Dispose the test subscription before resuming.");
+                    _active = paused;
+                    this._done = true;
+                }
+            }
+        }
+
+        internal Opening? Lookup(string id) {
+            if (_active != this) return null;
+            // Space calls this per element. The SDK can already name a link or background family
+            // before our payload tracker admits it, so never scan the payload roster here.
+            if (this._openings.TryGetValue(id, out var known)) return known;
+            if (!PeDocumentIdentity.TryGetKey(id, out var key)) return null;
+            this.Evict(null);
+            return this._openings[id] = new Opening(id, key, Interlocked.Increment(ref _next));
+        }
+
+        // A payload close can precede the bridge census. Sweep again on the next mint or edit.
+        // A delayed close at a reused key must never drop the new opening's pending sync record.
+        private void Evict(string? closedKey) {
+            var authority = PeDocumentIdentity.KeysAvailable;
+            foreach (var pair in this._openings.Where(p => authority
+                ? !PeDocumentIdentity.TryGetKey(p.Key, out _)
+                : p.Value.Key == closedKey).ToArray())
+                this._openings.Remove(pair.Key);
+        }
+
+        private void OnClosed(DocumentKey key) {
             lock (Sync)
-                foreach (var openId in Openings.Where(pair => pair.Value.Key == key.Value).Select(pair => pair.Key).ToList())
-                    _ = Openings.Remove(openId);
-        };
-        documents.KeyChanged += (tracked, _) => {
-            // Same opening, new address: its sequence and slots stay; only close eviction needs the new key.
+                if (_active == this) this.Evict(key.Value);
+        }
+
+        private void OnKeyChanged(TrackedDocument tracked, DocumentKey previous) {
             lock (Sync)
-                if (Openings.TryGetValue(tracked.OpenId, out var opening)) opening.Key = tracked.Key.Value;
-        };
-        return feed;
+                if (_active == this && this._openings.TryGetValue(tracked.OpenId, out var opening))
+                    opening.Key = tracked.Key.Value;
+        }
+
+        private void OnChanged(TrackedDocument tracked, DocumentChangedEventArgs e) {
+            Opening opening;
+            long sequence;
+            Registration[] observers;
+            lock (Sync) {
+                if (_active != this) return;
+                this.Evict(null);
+                sequence = Interlocked.Increment(ref _next);
+                if (!this._openings.TryGetValue(tracked.OpenId, out opening!))
+                    this._openings[tracked.OpenId] = opening = new Opening(tracked.OpenId, tracked.Key.Value, sequence);
+                opening.Sequence = sequence;
+                observers = this._observers.ToArray();
+            }
+
+            Change change;
+            try {
+                change = new Change(opening, tracked.Key.Value, sequence,
+                    e.GetAddedElementIds().Select(id => id.Value()).ToArray(),
+                    e.GetModifiedElementIds().Select(id => id.Value()).ToArray(),
+                    e.GetDeletedElementIds().Select(id => id.Value()).ToArray(),
+                    e.GetTransactionNames().ToArray());
+            } catch (Exception error) {
+                Log.Warning(error, "Could not copy document change {Sequence}", sequence);
+                change = new Change(opening, tracked.Key.Value, sequence, [], [], [], [], Lost: true);
+            }
+            // The SDK invokes Changed as one multicast delegate. Never interrupt later subscribers.
+            foreach (var observer in observers) {
+                try { observer.Deliver(tracked, change); }
+                catch (Exception error) { Log.Warning(error, "Observer failed for document change {Sequence}", sequence); }
+            }
+        }
     }
 
     /// <summary>One open lifetime of one document. Holds its sequence and its product-owned per-opening state.</summary>
@@ -128,5 +228,5 @@ public static class DocumentChanges {
     /// <summary>One admitted change, copied to plain values on the API turn.</summary>
     public sealed record Change(Opening Opening, string DocumentKey, long Sequence,
         IReadOnlyList<long> Added, IReadOnlyList<long> Modified, IReadOnlyList<long> Deleted,
-        IReadOnlyList<string> TransactionNames);
+        IReadOnlyList<string> TransactionNames, bool Lost = false);
 }

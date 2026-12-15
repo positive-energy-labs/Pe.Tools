@@ -39,8 +39,11 @@ public static class SyncDigestStore {
     ///     itself hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>; dispose the
     ///     result at shutdown to take that raw handler off again.
     /// </summary>
-    public static IDisposable Wire(IDocumentTracker documents, ControlledApplication application) {
+    public static IDisposable Wire(IDocumentTracker documents, ControlledApplication application, DocumentChanges.Subscription changes) {
+        if (!changes.IsActiveFor(documents)) throw new InvalidOperationException("Expected the active document tracker.");
+        var attached = true;
         void Warm(TrackedDocument tracked) {
+            if (!attached || !changes.IsActiveFor(documents)) return;
             var document = tracked.Resolve();
             if (!document.IsWorkshared) return;
             var source = PeDocumentIdentity.SourceOf(document).Value;
@@ -49,15 +52,9 @@ public static class SyncDigestStore {
                 LoadLatest(source, directory);
             });
         }
-        foreach (var tracked in documents.Open) Warm(tracked);
-        documents.Opened += Warm;
-        // The record lives on the opening: Save As keeps it and close drops it, with no key map to move.
-        DocumentChanges.Observe(documents, (tracked, change) => {
-            if (tracked.Resolve().IsWorkshared)
-                change.Opening.Slot(() => new ChangeRecord()).Note(change, RevitReceiptTransport.CurrentRequestId);
-        });
-        documents.KeyChanged += (tracked, _) => Warm(tracked);
+        void Rekey(TrackedDocument tracked, DocumentKey previous) => Warm(tracked);
         void OnSynchronizedRaw(object? _, DocumentSynchronizedWithCentralEventArgs synchronized) {
+            if (!attached || !changes.IsActiveFor(documents)) return;
             try {
                 if (Digests((int)synchronized.Status)) OnSynchronized(synchronized.Document);
                 else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
@@ -65,12 +62,34 @@ public static class SyncDigestStore {
                 Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
             }
         }
-        application.DocumentSynchronizedWithCentral += OnSynchronizedRaw;
-        return new Unsubscribe(() => application.DocumentSynchronizedWithCentral -= OnSynchronizedRaw);
+        var observation = changes.Observe(NoteChange, () => {
+            attached = false;
+            documents.Opened -= Warm;
+            documents.KeyChanged -= Rekey;
+            application.DocumentSynchronizedWithCentral -= OnSynchronizedRaw;
+        });
+        try {
+            application.DocumentSynchronizedWithCentral += OnSynchronizedRaw;
+            documents.KeyChanged += Rekey;
+            documents.Opened += Warm; // The SDK replays every current document once here.
+            return observation;
+        } catch {
+            observation.Dispose();
+            throw;
+        }
     }
 
-    private sealed class Unsubscribe(Action remove) : IDisposable {
-        public void Dispose() => remove();
+    internal static void NoteChange(TrackedDocument tracked, DocumentChanges.Change change) {
+        bool workshared;
+        try { workshared = tracked.Resolve().IsWorkshared; }
+        catch (Exception error) {
+            // The dying wrapper may have been workshared. Preserve uncertainty even on its first edit.
+            Log.Warning(error, "Cannot establish worksharing for change {Sequence}", change.Sequence);
+            workshared = true;
+            change = change with { Lost = true };
+        }
+        var record = workshared ? change.Opening.Slot(() => new ChangeRecord()) : change.Opening.Find<ChangeRecord>();
+        record?.Note(change, RevitReceiptTransport.CurrentRequestId);
     }
 
     /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
@@ -312,7 +331,7 @@ public static class SyncDigestStore {
         public void Note(DocumentChanges.Change change, string? requestId) {
             lock (this._ids) {
                 this.Span(change.Sequence, change.Sequence);
-                if (!this.Keep(change.Added.Concat(change.Modified).Concat(change.Deleted), requestId is null ? [] : [requestId]))
+                if (change.Lost || !this.Keep(change.Added.Concat(change.Modified).Concat(change.Deleted), requestId is null ? [] : [requestId]))
                     this.Lose(change.Sequence, change.Sequence);
             }
         }
@@ -361,9 +380,14 @@ public static class SyncDigestStore {
         private void Lose(long from, long to) {
             this._gaps.Add((from, to));
             this._gaps.Sort();
-            for (var i = this._gaps.Count - 1; i > 0; i--) {
-                if (this._gaps[i].From > this._gaps[i - 1].To + 1) continue;
-                this._gaps[i - 1] = (this._gaps[i - 1].From, Math.Max(this._gaps[i - 1].To, this._gaps[i].To));
+            for (var i = 1; i < this._gaps.Count;) {
+                var previous = this._gaps[i - 1];
+                if (previous.To != long.MaxValue && this._gaps[i].From > previous.To + 1) {
+                    i++;
+                    continue;
+                }
+                // Compare the widened gap against every remaining interval it might swallow.
+                this._gaps[i - 1] = (previous.From, Math.Max(previous.To, this._gaps[i].To));
                 this._gaps.RemoveAt(i);
             }
             while (this._gaps.Count > GapCap) {

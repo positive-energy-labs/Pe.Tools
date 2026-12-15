@@ -37,8 +37,7 @@ public sealed class AppCore : IPePayload {
     internal static RevitTaskQueue ApiQueue => _revitTaskQueue
         ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
     private IDisposable? _sdkOperations;
-    /// <summary>Raw ControlledApplication handlers: the SDK tracker tears its own down, these must be taken off here.</summary>
-    private readonly List<IDisposable> _rawSubscriptions = [];
+    private readonly List<IDisposable> _subscriptions = [];
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
@@ -62,13 +61,13 @@ public sealed class AppCore : IPePayload {
 
         // The SDK document tracker is the app's single document-event surface: identity, MRU,
         // and caches subscribe here instead of raw Revit events.
-        // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
-        DocumentTrackerAccessor.Current = documents;
         // One change order per opening: caches (DocShadow, the sync record) observe it and Space reads its sequence.
         // Parameter Links keeps its own tracker subscription below; it reacts to changes, it caches nothing.
-        Pe.Revit.Documents.DocumentChanges.Wire(documents);
-        DocumentCacheMaintenance.Wire(documents);
+        var changes = Pe.Revit.Documents.DocumentChanges.Wire(documents);
+        this._subscriptions.Add(changes);
+        DocumentTrackerAccessor.Current = documents;
+        this._subscriptions.Add(DocumentCacheMaintenance.Wire(documents, changes));
         Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
             EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
             once = (_, _) => {
@@ -92,9 +91,9 @@ public sealed class AppCore : IPePayload {
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
-        this._rawSubscriptions.Add(Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication));
+        this._subscriptions.Add(Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication));
         // An element version digest at each synchronize (the raw event carries the sync's status; see the store).
-        this._rawSubscriptions.Add(Pe.Revit.Global.Services.Host.SyncDigestStore.Wire(documents, context.Application.ControlledApplication));
+        this._subscriptions.Add(SyncDigestStore.Wire(documents, app.ControlledApplication, changes));
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(
@@ -163,6 +162,14 @@ public sealed class AppCore : IPePayload {
     }
 
     public void Shutdown() {
+        // PayloadLifecycle also calls Shutdown on partial startup. Release the change source even
+        // if unrelated UI teardown fails, and continue through independent raw handlers.
+        foreach (var subscription in this._subscriptions) {
+            try { subscription.Dispose(); }
+            catch (Exception error) { Log.Warning(error, "Failed to release document subscription"); }
+        }
+        this._subscriptions.Clear();
+        DocumentTrackerAccessor.Current = null;
 #if REVIT2025_OR_GREATER
         this._cancelShortcutSeed?.Invoke();
         this._cancelShortcutSeed = null;
@@ -172,9 +179,6 @@ public sealed class AppCore : IPePayload {
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         Autodesk.Windows.ComponentManager.ItemExecuted -= OnRibbonItemExecuted;
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
-        foreach (var subscription in this._rawSubscriptions) subscription.Dispose();
-        this._rawSubscriptions.Clear();
-        DocumentTrackerAccessor.Current = null;
 
         RevitReceipts.Stop();
         this._devHostStartup?.Fail("Revit shut down before the local dev host finished starting.");

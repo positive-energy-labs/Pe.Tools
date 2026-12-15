@@ -1,5 +1,4 @@
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Families;
 using System.IO;
@@ -17,7 +16,7 @@ public sealed class DocumentCacheKeyProofTests {
         var prior = Environment.GetEnvironmentVariable(StoreSwitch);
         Environment.SetEnvironmentVariable(StoreSwitch, "1");
         try {
-            var (seeded, afterSaveAs, _, afterReopen) = Run(uiApplication, DocumentCacheMaintenance.Wire, (document, reopened) => {
+            var (seeded, afterSaveAs, _, afterReopen) = Run(uiApplication, (document, reopened) => {
                 if (reopened) return DocShadow.For(document).TryGet(1, out _) ? 1 : 0;
                 DocShadow.For(document).Store(new FamilySnapshotRecord(1, "unique-1", "Family 1", "Mechanical Equipment",
                     VersionGuid: null, TypeNames: [], Parameters: [], Issues: [], IsPartial: false));
@@ -37,7 +36,7 @@ public sealed class DocumentCacheKeyProofTests {
     [Test]
     public void SpaceChangeStateFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) {
         var (seeded, afterSaveAs, reseeded, afterReopen) =
-            Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document));
+            Run(uiApplication, (document, _) => SpaceWorld.Epoch(document));
         Assert.Multiple(() => {
             Assert.That(afterSaveAs, Is.EqualTo(seeded), "Space: SaveAs changed the opening's place in its change order.");
             Assert.That(reseeded, Is.GreaterThan(afterSaveAs), "Space: an edit did not advance the change order.");
@@ -47,9 +46,7 @@ public sealed class DocumentCacheKeyProofTests {
 
     /// <summary><paramref name="read" /> seeds the store on its first call (reopened: false) and reads it after.</summary>
     private static (long Seeded, long AfterSaveAs, long Reseeded, long AfterReopen) Run(UIApplication uiApplication,
-        Action<IDocumentTracker> wire, Func<Document, bool, long> read) {
-        using var tracker = new DocumentTracker(uiApplication);
-        wire(tracker);
+        Func<Document, bool, long> read) {
         var directory = Path.Combine(Path.GetTempPath(), "pe-cache-key-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "host.rvt");
