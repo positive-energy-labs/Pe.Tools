@@ -115,6 +115,9 @@ public sealed class SpaceAcquisitionProofTests {
         File.WriteAllBytes(temp, [1, 2]);
         File.WriteAllBytes(vertices, [3]);
         using var active = File.Create(Path.Combine(root, $"{Guid.NewGuid():N}.vertices"));
+        var unrelated = Path.Combine(root, "diagnostic.bin");
+        File.WriteAllBytes(unrelated, [4, 5]);
+        File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
         for (var i = 0; i < 140; i++) {
             var path = Path.Combine(root, $"{i:x64}.bin");
             File.WriteAllBytes(path, [1]);
@@ -127,7 +130,8 @@ public sealed class SpaceAcquisitionProofTests {
             Assert.That(File.Exists(temp), Is.False, "abandoned scene");
             Assert.That(File.Exists(vertices), Is.False, "abandoned vertices");
             Assert.That(File.Exists(active.Name), Is.True, "a concurrent capture is still using its file");
-            Assert.That(Directory.GetFiles(root, "*.bin").Length, Is.EqualTo(SpaceSceneOps.MaxScenes));
+            Assert.That(File.ReadAllBytes(unrelated), Is.EqualTo(new byte[] { 4, 5 }));
+            Assert.That(Directory.GetFiles(root, "*.bin").Length, Is.EqualTo(SpaceSceneOps.MaxScenes + 1));
             for (var i = 0; i < 12; i++) {
                 var dir = Path.Combine(root, $"race-{i}");
                 using var start = new Barrier(8);
@@ -179,9 +183,12 @@ public sealed class SpaceAcquisitionProofTests {
         using var store = new LinkedGeometryStore(dir);
         store.Read(subject + "/mesh", () => capture);
         var before = File.ReadAllBytes(store.PackPath);
-        var served = store.Read(element, false, () => throw new InvalidOperationException("Expected a disk hit"));
-        Assert.That(served.Rows.Single().ElementId, Is.EqualTo(element.Id.Value()));
-        Assert.That(served.Rows.Single().UniqueId, Is.EqualTo(subject));
+        using (store.Open(_ => capture with { Rows = rows.ToArray() })) {
+            var served = store.Read(element, false, () => throw new InvalidOperationException("Expected a witnessed disk hit"));
+            Assert.That((store.Stats.Sampled, store.Stats.Hits, store.Stats.Discarded), Is.EqualTo((1, 1, false)));
+            Assert.That(served.Rows.Single().ElementId, Is.EqualTo(element.Id.Value()));
+            Assert.That(served.Rows.Single().UniqueId, Is.EqualTo(subject));
+        }
         Assert.That(File.ReadAllBytes(store.PackPath), Is.EqualTo(before));
 
         var lifetime = LinkedGeometryStore.OpenLifetime.Of(element.Document);

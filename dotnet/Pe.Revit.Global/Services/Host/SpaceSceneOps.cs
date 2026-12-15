@@ -104,7 +104,10 @@ internal static class SpaceSceneOps {
         var count = 1;
         if (bytes > MaxSceneBytes) throw new IOException("Scene exceeds the disk cache budget.");
         foreach (var file in directory.EnumerateFiles("*.bin").OrderByDescending(f => f.LastWriteTimeUtc)) {
-            if (file.Name.Equals(id + ".bin", StringComparison.OrdinalIgnoreCase)) continue;
+            // The host route owns only lowercase SHA-256 names. Never evict unrelated binary files.
+            var name = Path.GetFileNameWithoutExtension(file.Name);
+            if (file.Extension != ".bin" || name.Length != 64 || name == id
+                || !name.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) continue;
             if (count < MaxScenes && file.Length <= MaxSceneBytes - bytes) {
                 count++;
                 bytes += file.Length;

@@ -323,7 +323,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
     ///     <c>clamp(ceil(0.25%), 4, 16)</c> random records of the whole unchecked pack that this reader could be served (its open
     ///     worksets, live in this link) against a fresh capture. A dead record is churn; any other difference is an anomaly and
     ///     throws, so <see cref="Open" /> discards the pack before any record is served. The comparison is byte-exact over the
-    ///     encoded payload (rows, acquisition outcome and reason, float32 vertices).
+    ///     encoded payload (rows, acquisition outcome and reason, float32 vertices), after normalizing placement and session-local ids.
     /// </summary>
     /// <returns>Whether the sample held a live record.</returns>
     private bool Tripwire(Func<string, Geometry?> witness, Func<string, bool>? live) {
@@ -348,7 +348,13 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             this.Stats.Sampled++;
             if (worksets != this.Worksets || witness(text) is not { } fresh) { this.Stats.Dead++; continue; }
             passed = true;
-            if (!Encode(text, worksets, fresh with { Acquisition = fresh.Acquisition with { Placement = stored.Acquisition.Placement } }).SequenceEqual(payload)) {
+            // Decode checked every stored row's UniqueId against the subject. Keep that stable id in
+            // the comparison, but a different numeric id in this open is not a geometry change.
+            if (fresh.Acquisition.SubjectUniqueId != stored.Acquisition.SubjectUniqueId || fresh.Rows.Length != stored.Rows.Length
+                || !Encode(text, worksets, fresh with {
+                    Acquisition = fresh.Acquisition with { Placement = stored.Acquisition.Placement },
+                    Rows = fresh.Rows.Select((row, i) => row with { ElementId = stored.Rows[i].ElementId }).ToArray()
+                }).SequenceEqual(payload)) {
                 this.Stats.Mismatched++;
                 throw new InvalidDataException($"Geometry pack tripwire mismatch for {text}");
             }
