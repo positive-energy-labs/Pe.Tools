@@ -250,7 +250,7 @@ const exactA: Selector = { session: "revit-a", fence: fenceOf("a") };
 const request = { before: { path: "before.json.gz" }, after: { path: "after.json.gz" } };
 
 /** One `POST /call` of the native read: status, the never-sent claim, and what reached the wire. */
-async function call(h: H, c: string, select: Selector) {
+async function call(h: H, c: string, select: Selector, key = READ, input: object = request) {
   const from = h.sent.length;
   const res = await fetch(`${h.base}/call`, {
     method: "POST",
@@ -262,7 +262,7 @@ async function call(h: H, c: string, select: Selector) {
         [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(select.fence)),
       }),
     },
-    body: JSON.stringify({ key: READ, request }),
+    body: JSON.stringify({ key, request: input }),
   });
   // The door's refusal body, as every client reads it: `normalizePeError`'s `error.details`.
   const body = (await res.json()) as {
@@ -296,7 +296,10 @@ async function act(h: H, c: string, select: Selector) {
     door: "/pe/do",
     status: res.status,
     code: body.code,
-    notDispatched: res.headers.get("x-pe-not-dispatched") === "1",
+    // The CLI/MCP outbox reads the header or the body (`scripting.ts` parseDoResponse): both count.
+    header: res.headers.get("x-pe-not-dispatched") === "1",
+    bodyFlag: body.notDispatched === true,
+    notDispatched: res.headers.get("x-pe-not-dispatched") === "1" || body.notDispatched === true,
     dispatched: h.sent.length - from,
   };
   evidence({ case: c, ...out, body });
@@ -735,6 +738,38 @@ test("SCT-75 /actions claims never-sent only for refusals that prove it", async 
       db.close();
     }
     expect(writes()).toBe(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("SCT-75 a consented ReadOnly script on /call claims never-sent only when its receipt proves it", async () => {
+  const h = await boot();
+  try {
+    const script = { source: "Console.WriteLine(42);", permissionMode: "ReadOnly" };
+    const run = async (c: string, answer: Reply) => {
+      h.answer(answer);
+      const out = await call(h, c, exactA, "scripting.execute", script);
+      expect([out.status, out.code], JSON.stringify(out)).toEqual([409, "script.failed"]);
+      return out;
+    };
+    // Ran in Revit (or may have): the script failed, was cancelled, or nobody knows.
+    attempted(await run("script-failed-after-dispatch", frame("failed", { detail: "CS1002" })));
+    attempted(await run("script-cancelled-after-dispatch", frame("cancelled")));
+    attempted(
+      await run(
+        "script-unknown",
+        frame("refused", { code: BridgeWireCodes.AttemptOutcomeUnknown }),
+      ),
+    );
+    // Never ran: Revit refused it before dispatch, and the receipt says so.
+    unsent(
+      await run(
+        "script-refused-before-dispatch",
+        frame("refused", { code: "op.refused-before-dispatch" }),
+      ),
+      1,
+    );
   } finally {
     await h.close();
   }

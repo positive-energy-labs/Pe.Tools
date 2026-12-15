@@ -458,11 +458,18 @@ const readOnlyScript = (
       .execute(cmd, body, by, { id: identity.requestId, target, wait: true })
       .pipe(Effect.provide(FeedDepsNoopLayer));
     if (settled.state !== "succeeded")
-      return yield* refuse(
-        "script.failed",
-        409,
-        `Script action '${settled.id}' ended ${settled.state}${"error" in settled && settled.error ? `: ${settled.error}` : ""}.`,
-      );
+      return yield* new Refused({
+        problem: "script.failed",
+        status: 409,
+        message: `Script action '${settled.id}' ended ${settled.state}${"error" in settled && settled.error ? `: ${settled.error}` : ""}.`,
+        // The receipt knows whether the script reached Revit: only its own notDispatched proves not.
+        dispatched:
+          "notDispatched" in settled && settled.notDispatched
+            ? "no"
+            : settled.state === "failed" || settled.state === "cancelled"
+              ? "yes"
+              : "unknown",
+      });
     return { value: "result" in settled ? settled.result : null, target };
   });
 
