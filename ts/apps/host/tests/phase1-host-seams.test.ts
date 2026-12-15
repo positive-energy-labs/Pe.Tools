@@ -17,7 +17,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { z } from "zod";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
@@ -38,6 +38,7 @@ import { SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
+import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 
 const makeReader = (name: string, tag: string): DeclaredHomeReader => ({
   name,
@@ -282,129 +283,130 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     const scope = Scope.makeUnsafe();
     const server = createServer();
     const ctxToken = mintContext({ kind: "human", via: "cli" });
-    try {
-      let port = 0;
-      const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-      const readRuntime: DesktopReadRuntime = {};
-      const coreLayer = desktopHostLayer(hostOwnership, {
-        readRuntime,
-        ports: {
-          authorityDb: { path: join(isolatedStateDir, "pe.db") },
-          cacheDb: { path: join(isolatedStateDir, "cache.db") },
-          blobs: { rootDir: join(isolatedStateDir, "blobs") },
-          revitTransportLayer: transportLayer,
-          principalVerifier: {
-            port: () => port,
-            authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
-          },
-        },
-      });
-      const { routes, services } = makePeAppLayer(
-        {
-          config: hostOwnership,
-          coreLayer,
-          readRuntime,
-          capabilities: toDesktopCapabilities(hostOwnership),
-          lifecycle: { handle },
-          webRoot: null,
-        },
-        () => port,
-      );
-      const fullServices = services.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
-      );
-      const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
-      const fleet = Context.get(serviceContext, RevitFleet);
-      const journal = Context.get(serviceContext, ActionJournal);
-      const deadline = Date.now() + 5_000;
-      while (Date.now() < deadline) {
-        const r = await settle(fleet.roster);
-        if (r.documents.length === 1) break;
-        await new Promise((res) => setTimeout(res, 15));
-      }
-      const serviceLayer = Layer.succeedContext(serviceContext);
-      const httpEffect = await settle(
-        HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(
-          Scope.provide(scope),
-        ),
-      );
-      const handler = await settle(
-        NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
-      );
-      server.on("request", handler);
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected TCP address");
-      port = address.port;
-
-      const baseHeaders = () => ({
-        "content-type": "application/json",
-        [HOST_CONTEXT_HEADER]: reveal(ctxToken),
-        [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
-        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(docKey),
-        [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(docFence)),
-      });
-
-      const okRes = await fetch(`http://127.0.0.1:${port}/call`, {
-        method: "POST",
-        headers: baseHeaders(),
-        body: JSON.stringify({
-          key: "scripting.execute",
-          request: { source: "Console.WriteLine(42);", permissionMode: "ReadOnly" },
-        }),
-      });
-      const okText = await okRes.text();
-      expect(okRes.status, okText).toBe(200);
-      expect(JSON.parse(okText)).toEqual({ status: "Succeeded", output: "count=42" });
-      expect(sent[0]?.key).toBe("scripting.execute");
-      expect(sent[0]?.body).toEqual({
-        source: "Console.WriteLine(42);",
-        permissionMode: "ReadOnly",
-      });
-
-      const readAll = () =>
-        settle(
-          journal.read({ document: docKey }).pipe(
-            Effect.provideService(RequestIdentity, {
-              requestId: "read-1",
-              caller: { kind: "human", via: "cli" },
-              readOnly: true,
-            }),
-          ),
-        );
-      const afterOk = await readAll();
-      expect(afterOk).toHaveLength(1);
-      expect(afterOk[0]).toMatchObject({
-        key: "scripting.execute",
-        state: "succeeded",
-        target: { kind: "document", key: docKey, session: "revit-ro-session" },
-      });
-
-      failNext = true;
-      const failRes = await fetch(`http://127.0.0.1:${port}/call`, {
-        method: "POST",
-        headers: baseHeaders(),
-        body: JSON.stringify({
-          key: "scripting.execute",
-          request: { source: "bad syntax", permissionMode: "ReadOnly" },
-        }),
-      });
-      const failText = await failRes.text();
-      expect(failRes.status, failText).toBe(409);
-      const failBody = JSON.parse(failText) as {
-        error?: { code?: string; message?: string };
-      };
-      expect(failBody.error?.code, failText).toBe("script.failed");
-      const afterFail = await readAll();
-      const failedReceipt = afterFail.find((r) => r.state === "failed");
-      expect(failedReceipt).toBeDefined();
-      expect(failBody.error?.message).toContain(failedReceipt!.id);
-    } finally {
+    // Teardown runs after the checks, always, and vitest reports its failure beside theirs.
+    onTestFinished(async () => {
       retireContext(ctxToken);
       server.close();
       await settle(Scope.close(scope, Exit.void));
+      // The authority layer borrows the process-shared pe.db; whoever boots the host closes it
+      // (as `plugin.ts` does). Its open handles otherwise pin the directory on Windows.
+      closeSharedPeDb(join(isolatedStateDir, "pe.db"));
       rmSync(isolatedStateDir, { recursive: true, force: true });
+    });
+    let port = 0;
+    const handle = Deferred.makeUnsafe<ServiceHostHandle>();
+    const readRuntime: DesktopReadRuntime = {};
+    const coreLayer = desktopHostLayer(hostOwnership, {
+      readRuntime,
+      ports: {
+        authorityDb: { path: join(isolatedStateDir, "pe.db") },
+        cacheDb: { path: join(isolatedStateDir, "cache.db") },
+        blobs: { rootDir: join(isolatedStateDir, "blobs") },
+        revitTransportLayer: transportLayer,
+        principalVerifier: {
+          port: () => port,
+          authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
+        },
+      },
+    });
+    const { routes, services } = makePeAppLayer(
+      {
+        config: hostOwnership,
+        coreLayer,
+        readRuntime,
+        capabilities: toDesktopCapabilities(hostOwnership),
+        lifecycle: { handle },
+        webRoot: null,
+      },
+      () => port,
+    );
+    const fullServices = services.pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+    );
+    const serviceContext = await settle(Layer.build(fullServices).pipe(Scope.provide(scope)));
+    const fleet = Context.get(serviceContext, RevitFleet);
+    const journal = Context.get(serviceContext, ActionJournal);
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const r = await settle(fleet.roster);
+      if (r.documents.length === 1) break;
+      await new Promise((res) => setTimeout(res, 15));
     }
+    const serviceLayer = Layer.succeedContext(serviceContext);
+    const httpEffect = await settle(
+      HttpRouter.toHttpEffect(routes.pipe(Layer.provide(serviceLayer))).pipe(Scope.provide(scope)),
+    );
+    const handler = await settle(
+      NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
+    );
+    server.on("request", handler);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    port = address.port;
+
+    const baseHeaders = () => ({
+      "content-type": "application/json",
+      [HOST_CONTEXT_HEADER]: reveal(ctxToken),
+      [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+      [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(docKey),
+      [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(docFence)),
+    });
+
+    const okRes = await fetch(`http://127.0.0.1:${port}/call`, {
+      method: "POST",
+      headers: baseHeaders(),
+      body: JSON.stringify({
+        key: "scripting.execute",
+        request: { source: "Console.WriteLine(42);", permissionMode: "ReadOnly" },
+      }),
+    });
+    const okText = await okRes.text();
+    expect(okRes.status, okText).toBe(200);
+    expect(JSON.parse(okText)).toEqual({ status: "Succeeded", output: "count=42" });
+    expect(sent[0]?.key).toBe("scripting.execute");
+    expect(sent[0]?.body).toEqual({
+      source: "Console.WriteLine(42);",
+      permissionMode: "ReadOnly",
+    });
+
+    const readAll = () =>
+      settle(
+        journal.read({ document: docKey }).pipe(
+          Effect.provideService(RequestIdentity, {
+            requestId: "read-1",
+            caller: { kind: "human", via: "cli" },
+            readOnly: true,
+          }),
+        ),
+      );
+    const afterOk = await readAll();
+    expect(afterOk).toHaveLength(1);
+    expect(afterOk[0]).toMatchObject({
+      key: "scripting.execute",
+      state: "succeeded",
+      target: { kind: "document", key: docKey, session: "revit-ro-session" },
+    });
+
+    failNext = true;
+    const failRes = await fetch(`http://127.0.0.1:${port}/call`, {
+      method: "POST",
+      headers: baseHeaders(),
+      body: JSON.stringify({
+        key: "scripting.execute",
+        request: { source: "bad syntax", permissionMode: "ReadOnly" },
+      }),
+    });
+    const failText = await failRes.text();
+    expect(failRes.status, failText).toBe(409);
+    const failBody = JSON.parse(failText) as {
+      error?: { code?: string; message?: string };
+    };
+    expect(failBody.error?.code, failText).toBe("script.failed");
+    const afterFail = await readAll();
+    const failedReceipt = afterFail.find((r) => r.state === "failed");
+    expect(failedReceipt).toBeDefined();
+    expect(failBody.error?.message).toContain(failedReceipt!.id);
   });
 });
