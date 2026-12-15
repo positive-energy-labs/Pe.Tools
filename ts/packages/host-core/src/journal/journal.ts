@@ -471,7 +471,7 @@ function replayOf(db: CoreDb, id: string, intentSha: Sha256, caller: Caller) {
 /** How far a client clock may run ahead of the host's, for every resend check (SCT-75 R4). */
 const RESEND_SKEW_MS = 5 * 60_000;
 
-/** Validates resend first-send timestamps against clock skew (`journal.future-send`) and discard epoch (`journal.discarded`, P-076). */
+/** Refuses a rowless resend stamped ahead of the host clock (`journal.future-send`), and every one once a discard is recorded (`journal.discarded`, P-076): no client clock proves it came after. */
 function checkResendTimestamp(
   id: string,
   options: { readonly resent?: boolean; readonly sentAt?: string } | undefined,
@@ -483,23 +483,18 @@ function checkResendTimestamp(
   if (!Number.isNaN(parsedSent) && parsedSent > at + RESEND_SKEW_MS) {
     return new Refused({
       problem: "journal.future-send",
-      message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
+      message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. The host cannot tell whether it already ran; neither waiting nor changing its ID shows that. Check its result before submitting a new action.`,
       status: 409,
       dispatched: "unknown",
     });
   }
-  if (discardedAt !== null) {
-    const parsedDiscard = Date.parse(discardedAt);
-    if (Number.isNaN(parsedSent) || !(parsedSent > parsedDiscard + RESEND_SKEW_MS)) {
-      return new Refused({
-        problem: "journal.discarded",
-        message: `The host cannot verify whether action '${id}' already ran, and resending it cannot prove that. Check its result before submitting a new action.`,
-        status: 409,
-        dispatched: "unknown",
-      });
-    }
-  }
-  return null;
+  if (discardedAt === null) return null;
+  return new Refused({
+    problem: "journal.discarded",
+    message: `The host cannot verify whether action '${id}' already ran, and resending it cannot prove that. Check its result before submitting a new action.`,
+    status: 409,
+    dispatched: "unknown",
+  });
 }
 
 /** Writes the admitted command row and its first receipt fact. */
