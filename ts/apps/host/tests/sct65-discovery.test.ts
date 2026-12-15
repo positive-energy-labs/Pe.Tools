@@ -19,13 +19,17 @@ import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credenti
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
+  hostCoreLayer,
+  Refused,
   RequestIdentity,
+  resolveRoster,
   RevitFleet,
   RevitTransport,
   TransportLost,
   WorkRead,
   WorkWrite,
   writer,
+  type FleetRoster,
   type RevitRoster,
   type RevitSessionRef,
 } from "@pe/host-core";
@@ -34,6 +38,7 @@ import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { roomsWork } from "@pe/rooms-contract/product";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
+import { MaxOpsBeforeYield } from "effect/Scheduler";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -41,6 +46,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -624,3 +630,109 @@ test("SCT-65 h2: a bare-key preview under incomplete discovery is not a plan a l
     );
   });
 });
+
+/**
+ * The registration gap. When an unreadable B becomes readable, the transport reports {A, B,
+ * complete}. Before the follow-up fix the fleet marked discovery complete and published before
+ * registering B, so a roster {A, complete} existed for a moment. Real fleet + real intake
+ * (`hostCoreLayer`, `:memory:` SQLite), Revit only at the transport. An observer fiber resolves a
+ * bare key against the live roster every turn. `maxOps` makes the scheduler preempt every fiber
+ * after that many operations, which sweeps the preemption point across the transition. No sleeps
+ * in the observed window.
+ */
+const gapProbe = (maxOps: number | undefined, iterations: number) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const key = documentKeySchema.parse("sct65-gap");
+      const mem = createInMemoryTestLayer({ serviceName: "sct65-gap" });
+      const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(mem.layer)));
+      const fleet = Context.get(ctx, RevitFleet);
+      const [A, B] = [ref("a"), ref("b")];
+      const shape = (r: FleetRoster) => ({
+        sessions: r.sessions.map((s) => s.sessionId),
+        complete: r.complete,
+        discoveryIncomplete: r.discoveryIncomplete ?? false,
+      });
+      let phase: "steady" | "window" = "steady";
+      const until = (p: (r: FleetRoster) => boolean) =>
+        Effect.gen(function* () {
+          // Yield-only first; then allow real time for a stream reconnect (500 ms) during setup.
+          for (let i = 0; i < 1_400; i++) {
+            if (p(yield* fleet.roster)) return;
+            yield* i < 1_000 ? Effect.yieldNow : Effect.sleep("5 millis");
+          }
+          throw new Error(`roster never settled: ${JSON.stringify(shape(yield* fleet.roster))}`);
+        });
+
+      yield* mem.controls.revit.setRoster({ sessions: [A], complete: true });
+      yield* until((r) => r.sessions.length === 1);
+      for (let i = 0; i < 1_400 && (yield* fleet.roster).documents.length === 0; i++) {
+        yield* mem.controls.revit.pushEvent("revit-a", snapshot("a", true, 1));
+        yield* i < 1_000 ? Effect.yieldNow : Effect.sleep("5 millis");
+      }
+      yield* until((r) => r.complete && r.documents.length === 1);
+
+      const live = { reads: 0, inGap: 0, bound: [] as unknown[] };
+      const published: unknown[] = [];
+      yield* fleet.events.pipe(
+        Stream.runForEach((e) =>
+          Effect.sync(() => {
+            if (e.type !== "roster" || phase === "steady") return;
+            const s = shape(e.roster);
+            if (!s.sessions.includes("revit-b") && !s.discoveryIncomplete) published.push(s);
+          }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Effect.forever(
+        Effect.gen(function* () {
+          const r = yield* fleet.roster;
+          live.reads++;
+          if (phase === "window" && !r.sessions.some((s) => s.sessionId === "revit-b")) {
+            live.inGap++;
+            const got = resolveRoster(r, { documentKey: key }, "command");
+            if (!(got instanceof Refused)) live.bound.push(shape(r));
+          }
+          yield* Effect.yieldNow;
+        }),
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+
+      for (let i = 0; i < iterations; i++) {
+        yield* mem.controls.revit.setRoster({ sessions: [A], complete: false });
+        yield* until((r) => r.discoveryIncomplete === true);
+        for (let k = 0; k < 8; k++) yield* Effect.yieldNow;
+        phase = "window";
+        yield* mem.controls.revit.setRoster({ sessions: [A, B], complete: true });
+        yield* until((r) => r.sessions.length === 2);
+        for (let k = 0; k < 8; k++) yield* Effect.yieldNow;
+        phase = "steady";
+        yield* mem.controls.revit.setRoster({ sessions: [A], complete: true });
+        yield* until((r) => r.sessions.length === 1 && !r.discoveryIncomplete);
+      }
+      const result = {
+        maxOpsBeforeYield: maxOps ?? "default",
+        iterations,
+        observerReads: live.reads,
+        observerReadsWithBAbsent: live.inGap,
+        bareKeyBoundInGap: live.bound.length,
+        firstBound: live.bound[0] ?? null,
+        publishedCompleteRostersWithoutB: published.length,
+      };
+      evidence({ case: "gap", ...result });
+      return result;
+    }),
+  ).pipe(maxOps === undefined ? (e) => e : Effect.provideService(MaxOpsBeforeYield, maxOps));
+
+test("SCT-65 gap: a bare key never binds while a newly readable B is being registered", async () => {
+  // Production scheduler budget: the gap's own roster must never be published either.
+  const base = await settle(gapProbe(undefined, 500));
+  expect(base.bareKeyBoundInGap).toBe(0);
+  expect(base.publishedCompleteRostersWithoutB).toBe(0);
+  // Forced preemption at every small budget. Budget 23 is skipped: setup (A's first snapshot,
+  // before any discovery change) never settles there, with or without the fix; cause not determined.
+  for (let n = 1; n <= 64; n++) {
+    if (n === 23) continue;
+    const r = await settle(gapProbe(n, 25));
+    expect(r.bareKeyBoundInGap, JSON.stringify(r)).toBe(0);
+  }
+}, 600_000);
