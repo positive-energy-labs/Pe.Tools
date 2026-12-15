@@ -18,6 +18,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import { resolveRoster } from "../fleet/revit-read.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import {
   AuthorityDb,
@@ -614,13 +615,16 @@ const makeHomeRead = (options: HomeReadOptions) =>
     const projectHome = (document: DocumentKey) =>
       Effect.gen(function* () {
         yield* record(feedDep.document(document));
-        const matches = fleet
-          ? (yield* fleet.roster).documents.filter((doc) => doc.act.key === document)
-          : [];
-        if (matches.length > 1)
-          return yield* refused("ambiguous", 409, "More than one open document holds this key.");
+        // The shared resolver owns key-only selection: a duplicate key, or another session whose
+        // inventory is still unknown, refuses (SCT-47). A key no session holds has no project home.
+        const found = fleet
+          ? resolveRoster(yield* fleet.roster, { documentKey: document })
+          : undefined;
+        if (found instanceof Refused && found.problem !== "document-closed") return yield* found;
         const pointer = fleet
-          ? Option.fromNullishOr(matches[0]?.projectHome)
+          ? Option.fromNullishOr(
+              found instanceof Refused ? undefined : found?.document?.projectHome,
+            )
           : options.projectPointer
             ? yield* options.projectPointer(document)
             : Option.none<string>();

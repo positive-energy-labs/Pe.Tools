@@ -15,7 +15,7 @@ import {
 } from "@pe/host-contracts/agent";
 
 import { randomUUID } from "node:crypto";
-import { RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
+import { Refused, RequestIdentity, RevitFleet, RevitRead, resolveRoster } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
 
@@ -59,20 +59,20 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
     if (!target)
       throw new CatalogError("document-unavailable", "this Families Work names no document");
     // Count and fence the same opening, even if a session changes during admission.
+    // The shared resolver owns key-only selection, including the refusal while another
+    // session's document inventory is still unknown (SCT-46).
     const roster = await run(Effect.flatMap(RevitFleet, (fleet) => fleet.roster));
-    const open = roster.documents.filter(
-      (doc) =>
-        doc.act.key === target &&
-        roster.sessions.some((session) => session.sessionId && session.sessionId === doc.sessionId),
-    );
-    if (open.length !== 1)
+    const found = resolveRoster(roster, { documentKey: target }, "native");
+    if (found instanceof Refused)
       throw new CatalogError(
         "document-unavailable",
-        open.length
-          ? `${target} is open in ${open.length} Revit sessions`
-          : `${target} is not open`,
+        found.problem === "ambiguous"
+          ? `${target} is open in ${roster.documents.filter((doc) => doc.act.key === target).length} Revit sessions`
+          : found.problem === "document-closed"
+            ? `${target} is not open`
+            : `${target}: ${found.message}`,
       );
-    const doc = open[0]!;
+    const doc = found.document!;
     const { body } = await run(
       Effect.flatMap(RevitRead, (revit) =>
         revit.native("revit.catalog.loaded-families", {
