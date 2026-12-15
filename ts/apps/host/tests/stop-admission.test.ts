@@ -158,13 +158,27 @@ effectTest(
     }),
 );
 
-test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's write gate is held", async () => {
+test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's write gate is held", async ({
+  onTestFailed,
+}) => {
+  // SCT-80: phase names, counts and booleans only. The runner reads this when it fails the test
+  // (a timeout included, when the body never resumes); it decorates the failure, never replaces it.
+  const [body, td]: string[][] = [[], []];
+  const ev = { found: false, polls: 0, runs: 0, cancels: 0, held: 0, body, td };
+  onTestFailed(({ task }) => {
+    const failure = task.result?.errors?.[0];
+    if (failure) failure.message += `\nSCT-80 evidence ${JSON.stringify(ev)}`;
+  });
   await settle(
     Effect.scoped(
       Effect.gen(function* () {
         const root = mkdtempSync(join(tmpdir(), "pe-stop-lock-"));
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => rmSync(root, { recursive: true, force: true })),
+          Effect.sync(() => {
+            td.push("rm");
+            rmSync(root, { recursive: true, force: true });
+            td.push("rm-ok");
+          }),
         );
         const config = resolveDesktopHostConfig();
         const dbFile = join(root, "pe.db");
@@ -215,6 +229,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
             const raw = Buffer.concat(chunks).toString("utf8");
             if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
               const parsed = JSON.parse(raw) as { requestId: string; key: string };
+              ev.runs++;
               settleSync(Deferred.succeed(entered, parsed.requestId));
               void settle(Deferred.await(released)).then(() => {
                 if (!res.writableEnded) {
@@ -234,6 +249,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
             if (req.method === "POST" && cancelMatch) {
               const id = decodeURIComponent(cancelMatch[1]!);
               cancels.push(id);
+              ev.cancels++;
               settleSync(Deferred.succeed(released, undefined));
               res.writeHead(200, { "content-type": "application/json" });
               res.end(JSON.stringify({ requestId: id, verdict: "cancelled" }));
@@ -247,6 +263,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         yield* Effect.promise(() => new Promise<void>((r) => server.listen(0, "127.0.0.1", r)));
         yield* Effect.addFinalizer(() =>
           Effect.promise(async () => {
+            td.push("server");
             for (const s of sseStreams) s.end();
             server.closeAllConnections();
             await new Promise<void>((r) => server.close(() => r()));
@@ -276,7 +293,7 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
               tx: (label, fn) =>
                 Effect.gen(function* () {
                   if (gate) {
-                    held++;
+                    ev.held = ++held;
                     yield* Effect.promise(() => gate!);
                   }
                   return yield* inner.tx(label, fn);
@@ -302,7 +319,9 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         const ports = Layer.merge(basePorts, gatedAuthorityLayer);
         const coreLayer = hostCoreLayer().pipe(Layer.provideMerge(ports));
         const scope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        yield* Effect.addFinalizer(() =>
+          Effect.suspend(() => (td.push("scope"), Scope.close(scope, Exit.void))),
+        );
         const ctx = yield* Layer.buildWithScope(coreLayer, scope);
         const runs = Context.get(ctx, RunRegistry);
         const journal = Context.get(ctx, ActionJournal);
@@ -311,7 +330,11 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         // Wait until RevitFleet has attached the loopback bridge session.
         for (let i = 0; i < 100; i++) {
           const roster = yield* fleet.roster;
-          if (roster.sessions.some((s) => s.sessionId === endpoint.sessionId)) break;
+          ev.polls = i + 1;
+          if (roster.sessions.some((s) => s.sessionId === endpoint.sessionId)) {
+            ev.found = true;
+            break;
+          }
           yield* Effect.promise(() => new Promise((r) => setTimeout(r, 20)));
         }
 
@@ -345,7 +368,9 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
             wait: false,
           })
           .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
+        body.push("admitted");
         const stepId = yield* Deferred.await(entered);
+        body.push("entered");
 
         // Hold AuthorityDb's write gate: a second admission waits on the gate.
         gate = new Promise<void>((resolve) => {
@@ -362,11 +387,13 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         );
         for (let i = 0; i < 50 && held === 0; i++) yield* settleTurn;
         expect(held).toBeGreaterThan(0);
+        body.push("gate-held");
 
         // Stop must send POST /op/:id/cancel over the wire IMMEDIATELY while AuthorityDb's write gate is still held.
         const stopFiber = yield* Effect.forkChild(
           runs.apply({ type: "stop-requested", thread: "t-stop", turn: "turn-1" }),
         );
+        body.push("stop-forked");
         for (let i = 0; i < 100 && cancels.length === 0; i++) {
           yield* Effect.promise(() => new Promise((r) => setTimeout(r, 15)));
         }
@@ -374,12 +401,17 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         const parked = held;
         yield* settleTurn;
         expect(held).toBe(parked);
+        body.push("cancel-seen");
 
         openGate();
         gate = null;
+        body.push("gate-opened");
         yield* Fiber.await(stopFiber);
+        body.push("stop-settled");
         yield* Fiber.await(queuedFiber);
+        body.push("queued-settled");
         const settled = yield* journal.wait("stop-1");
+        body.push("journal-waited");
         expect(settled.state).not.toBe("running");
         expect(settled.cancellationRequested).toBe(true);
       }),
