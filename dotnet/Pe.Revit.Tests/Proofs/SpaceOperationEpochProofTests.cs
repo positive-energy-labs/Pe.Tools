@@ -46,12 +46,16 @@ public sealed class SpaceOperationEpochProofTests {
             var snapshot = GeometryLedger.Snapshot([key]);
             Assert.That(snapshot.Select(e => e.ElementId), Is.SupersetOf(ids), "Every element this read tessellated stays current.");
             Assert.That(snapshot.Select(e => e.Epoch).Distinct(), Is.EqualTo(new[] { world.CurrentEpoch }));
-            var retained = world.GeometryCost!.CumulativeTessellatedCount;
+            var first = world.GeometryCost!;
+            Assert.That(first.NewlyTessellatedCount, Is.GreaterThanOrEqualTo(ids.Length));
             // The ingest touches an element this operation already read: same epoch, counted once.
             Ingest.Element(doc.GetElement(ids[0].ToElementId()), 0, 0, [], Transform.Identity, [], new GeometryRead(), false);
-            Assert.That(world.GeometryCost!.CumulativeTessellatedCount, Is.EqualTo(retained), "A re-touched element counted twice.");
-            // A later unobserved operation is never reused: its tessellations count again.
-            Assert.That(SpaceWorld.Prepare(doc).GeometryCost!.NewlyTessellatedCount, Is.EqualTo(world.GeometryCost!.NewlyTessellatedCount));
+            Assert.That(world.GeometryCost!.CumulativeTessellatedCount, Is.EqualTo(first.CumulativeTessellatedCount), "A re-touched element counted twice.");
+            // A later unobserved operation is never reused: its tessellations count again. GeometryCost is live, so compare
+            // against the first report as it was saved.
+            var second = SpaceWorld.Prepare(doc).GeometryCost!;
+            Assert.That(second.NewlyTessellatedCount, Is.EqualTo(first.NewlyTessellatedCount));
+            Assert.That(second.CumulativeTessellatedCount, Is.EqualTo(first.CumulativeTessellatedCount + first.NewlyTessellatedCount));
         } finally {
             GeometryLedger.Closed(key);
             doc.Close(false);
@@ -69,21 +73,63 @@ public sealed class SpaceOperationEpochProofTests {
             Assert.That(DocumentChanges.Of(doc), Is.Not.Null, "Control: the leaked subscription is in charge during the pause.");
             Assert.Throws<InvalidOperationException>(pause.Dispose, "The leak still fails its test.");
             Assert.That(leaked.IsActiveFor(hand), Is.False, "The leaked subscription must not stay in charge.");
+            Assert.Throws<ObjectDisposedException>(() => leaked.Observe((_, _) => { }), "The leaked subscription must be disposed.");
+            // Observed again: one opening, and a sequence that holds until an edit. Unobserved, both would mint per call.
+            var opening = DocumentChanges.Of(doc);
+            Assert.That(opening, Is.Not.Null.And.SameAs(DocumentChanges.Of(doc)));
             var resumed = DocumentChanges.Sequence(doc);
+            Assert.That(DocumentChanges.Sequence(doc), Is.EqualTo(resumed));
             var id = Cubes(doc, 1)[0];
+            Assert.That(DocumentChanges.Of(doc), Is.SameAs(opening));
             Assert.That(DocumentChanges.Sequence(doc), Is.GreaterThan(resumed), "A real edit must advance the original listener.");
-            DocShadow.For(doc).Store(Family(id));
+            var shadow = DocShadow.For(doc);
+            Assert.That(DocShadow.For(doc), Is.SameAs(shadow));
+            shadow.Store(Family(id));
+            Assert.That(shadow.TryGet(id, out _), Is.True);
             using (var transaction = new Transaction(doc, "Delete after a leaked resume")) {
                 transaction.Start();
                 doc.Delete(id.ToElementId());
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
-            Assert.That(DocShadow.For(doc).TryGet(id, out _), Is.False, "A real edit must reach the original shadow observer.");
+            Assert.That(shadow.TryGet(id, out _), Is.False, "A real edit must reach the original shadow observer.");
         } finally {
             // Restores the session on base too, so a red run cannot poison later tests.
             leaked.Dispose();
             try { pause.Dispose(); } catch (InvalidOperationException) { }
             doc.Close(false);
+        }
+    }
+
+    /// <summary>Observed, a standalone reread after an edit is charged to the live epoch, not the older world's.</summary>
+    [Test]
+    public void AnObservedCurveRereadAfterAnEditChargesTheLiveEpoch(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dxf");
+        try {
+            File.WriteAllText(path, "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n10\n21\n0\n31\n0\n0\nENDSEC\n0\nEOF\n");
+            ElementId imported;
+            using (var transaction = new Transaction(doc, "Import a CAD line")) {
+                transaction.Start();
+                var view = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().First(v => !v.IsTemplate);
+                using var options = new DWGImportOptions { ThisViewOnly = false, Unit = ImportUnit.Foot, Placement = ImportPlacement.Origin };
+                Assert.That(doc.Import(path, options, view, out imported), Is.True);
+                transaction.Commit();
+            }
+            Assert.That(DocumentChanges.Of(doc), Is.Not.Null, "AppCore observes this document.");
+            var clip = new Aabb(-1, -1, -1, 11, 1, 10);
+            var world = SpaceWorld.Prepare(doc, clip, curves: true);
+            Cubes(doc, 1);
+            var live = SpaceWorld.Epoch(doc);
+            Assert.That(live, Is.GreaterThan(world.CurrentEpoch), "Control: the edit advanced the opening.");
+            var answer = Verbs.OriginalCurves(world, -1, 10, clip, new Filter(Kinds: [PrimKind.Curve2D]));
+            Assert.That(answer.Searched.Candidates, Is.GreaterThan(0), "Control: the reread read the import's curves.");
+            Assert.That(GeometryLedger.Snapshot([key]), Is.EquivalentTo(new[] { new TessellatedElement(key, live, imported.Value()) }),
+                "The reread is charged to the live epoch, and the older world's ids leave the current set.");
+        } finally {
+            GeometryLedger.Closed(key);
+            doc.Close(false);
+            File.Delete(path);
         }
     }
 
