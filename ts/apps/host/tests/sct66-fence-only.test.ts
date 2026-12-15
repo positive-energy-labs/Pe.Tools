@@ -7,15 +7,7 @@
  * Session A is warm; B is discovered and its first snapshot is withheld (`roster.complete` false).
  */
 import { useHomesConfig } from "@pe/host-contracts/node/product-paths";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindWork, documentKeySchema } from "@pe/host-contracts/agent";
@@ -52,7 +44,6 @@ const ductSnapshot = () => ({
   ),
 });
 const KEY = documentKeySchema.parse("key-only-model");
-const FAMILIES = "revit.catalog.loaded-families";
 const log = (stage: string, value: unknown) =>
   console.log("sct66.control", JSON.stringify({ stage, ...(value as object) }));
 
@@ -74,21 +65,10 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
   onTestFinished(() => void useHomesConfig(previous));
   const config = resolveDesktopHostConfig();
 
-  // Revit at the wire: record every dispatch; answer the family catalog with one loaded family.
+  // Revit at the wire: record every dispatch; answer the keys a test installs.
   const dispatched: Array<{ session: string; key: string; body: Record<string, unknown> }> = [];
   /** Per-key wire answers a test installs (the Ducts plan/apply ops); everything else passes through. */
   const answers = new Map<string, unknown>();
-  const catalog = {
-    summary: { truncated: false },
-    families: [
-      {
-        familyName: "Supply Diffuser",
-        categoryName: "Air Terminals",
-        placementType: "OneLevelBased",
-        types: [{ typeName: "24x24" }],
-      },
-    ],
-  };
   const mem = createInMemoryTestLayer();
   const core = hostCoreLayer({ reads: [designLayers] }).pipe(
     Layer.updateService(RevitTransport, (wire) =>
@@ -99,7 +79,7 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
             return wire.exchange(sessionId, request);
           const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
           dispatched.push({ session: sessionId, key: body.key, body });
-          const result = body.key === FAMILIES ? catalog : answers.get(body.key);
+          const result = answers.get(body.key);
           if (result === undefined) return wire.exchange(sessionId, request);
           const reply = { requestId: body.requestId, key: body.key, verdict: "ok", result };
           return Effect.succeed({
@@ -124,13 +104,7 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
     mkdirSync(join(parent, "Pe.Tools", "Settings"), { recursive: true });
     const root = join(parent, "Pe.Tools");
     const settings = join(root, "Settings", "ducts.json");
-    return {
-      pointer,
-      root,
-      settings,
-      id: sha256Hex("settings-home\0" + join(realpathSync.native(parent), "Pe.Tools")),
-      toolbar: join(root, "Settings", "toolbar.json"),
-    };
+    return { pointer, root, settings };
   };
   const homes = { a: project("dirA/proj"), b: project("dirB/proj") };
   writeFileSync(homes.a.settings, JSON.stringify({ source: "A" }));
@@ -198,13 +172,10 @@ async function boot(onTestFinished: (fn: () => void | Promise<void>) => void) {
 
   return {
     ctx,
-    fleet,
     roster,
     homes,
     dispatched,
     answers,
-    base,
-    families: () => dispatched.filter((d) => d.key === FAMILIES).map((d) => d.session),
     fence,
     soleA: async () => {
       await discover("revit-a", 101);
@@ -375,6 +346,15 @@ test("SCT-66 a Ducts plan and apply naming A by fence alone read A's settings wh
   // calling it closed; either way nothing dispatches.
   expect(stale.refused, JSON.stringify(stale)).toBe("document-inventory-incomplete");
   expect(stale.sent).toEqual([]);
+  // Once B reports (without the document) the same stale fence reaches the fence check itself.
+  await h.releaseB(false);
+  const staleKnown = await act(
+    "stale-fence-plan-b-known",
+    "sheet.plan",
+    fenceOnly({ ...h.fence("revit-a"), openId: "reopened" }),
+  );
+  expect(staleKnown.refused, JSON.stringify(staleKnown)).toBe("target.document-closed");
+  expect(staleKnown.sent).toEqual([]);
 
   // Nothing landed in B or either home: B got no dispatch and both home trees are byte-identical.
   expect(h.dispatched.filter((d) => d.session === "revit-b")).toEqual([]);
