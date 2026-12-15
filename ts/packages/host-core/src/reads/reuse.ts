@@ -41,6 +41,29 @@ const evidenceSchema = z.object({
       .min(1),
   }),
 });
+// A partially readable status may still prove that the host changed or acquired a link.
+// Losing eligibility must not erase that observation after a previously link-free render.
+const observedHost = z.object({
+  evidence: z.object({
+    documentKey: z.string(),
+    revision: z.int().positive().optional().catch(undefined),
+    sources: z.array(z.unknown()).catch([]),
+  }),
+});
+const linkPlacement = z.object({
+  placement: z.object({ hostDocumentKey: z.string(), linkUniqueId: z.string().min(1) }),
+});
+function observe(raw: unknown, key: DocumentKey, schedule: boolean) {
+  const host = observedHost.safeParse(raw).data?.evidence;
+  if (!host || host.documentKey !== key) return;
+  return {
+    epoch: host.revision,
+    linked:
+      schedule &&
+      host.sources.some((s) => linkPlacement.safeParse(s).data?.placement.hostDocumentKey === key),
+    basis: nativeBasis(raw, key, schedule),
+  };
+}
 function nativeBasis(raw: unknown, key: DocumentKey, schedule: boolean) {
   const e = evidenceSchema.safeParse(raw).data?.evidence;
   if (!e || e.documentKey !== key || (schedule && e.sources.length !== 1)) return;
@@ -143,8 +166,8 @@ const makeReuse = Effect.gen(function* () {
         yield* Effect.logInfo(
           "read.probe " + JSON.stringify({ trace, key, ms: Duration.toMillis(duration) }),
         );
-        if (result._tag === "Success")
-          return nativeBasis(result.success.body, target.key, !!schedule);
+        if (result._tag === "Success") return observe(result.success.body, target.key, !!schedule);
+        if (result.failure.problem === "native.probe-unavailable") return undefined;
         if (result.failure.problem !== "native.failed" || result.failure.status === 499)
           return yield* result.failure;
         return undefined;
@@ -177,7 +200,7 @@ const makeReuse = Effect.gen(function* () {
             }
             // Always validate AFTER async by-id lookup. The SDK can still be holding back an edit.
             const sample = eligible ? yield* probe : undefined;
-            const before = intake.complete ? sample : undefined;
+            const before = intake.complete ? sample?.basis : undefined;
             if (!current()) return;
             const hit = before && cached?.native === before && candidate !== undefined;
             let value: A;
@@ -188,14 +211,20 @@ const makeReuse = Effect.gen(function* () {
               // Without a wired observer, whole status operations can each mint a coherent but
               // unique epoch. Qualify repeatability before rendering so this costs one fresh grid,
               // while a proven change across the render itself still rejects that grid.
-              if (before && schedule && (yield* probe) !== before) native = undefined;
+              if (before && schedule && (yield* probe)?.basis !== before) native = undefined;
               if (!current()) return;
               const answer = yield* dispatchRead(fleet, exact, key, request, null, { caller });
               if (!current()) return;
               value = yield* spec.decode(answer.body, answer.version, target, resolved.session);
               if (native && schedule) {
-                native = yield* probe;
-                if (native && native !== before) return;
+                const after = yield* probe;
+                native = after?.basis;
+                if (
+                  after?.linked ||
+                  (after?.epoch && after.epoch !== sample?.epoch) ||
+                  (native && native !== before)
+                )
+                  return;
               } else if (
                 !schedule &&
                 before &&

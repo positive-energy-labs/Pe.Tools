@@ -20,6 +20,8 @@ import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import {
   BlobStore,
+  CacheDb,
+  hostCoreLayer,
   sha256Hex,
   FactClock,
   RevitFleet,
@@ -32,14 +34,14 @@ import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Scope, Exit } from "effect";
 import { HttpRouter } from "effect/http";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, request as nodeHttpRequest, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
-import { desktopHostLayer } from "../src/compose.ts";
+import { desktopHostLayer, localPortsLayer, type DesktopHostOptions } from "../src/compose.ts";
 import {
   desktopPeDbPath,
   resolveDesktopHostConfig,
@@ -220,6 +222,7 @@ async function boot(
   sessions: readonly string[] = ["revit-a"],
   eventBuffer = 1,
   root = makeIsolatedTempDir(join(tmpdir(), "pe-sct-reuse-")),
+  holdStorage = false,
 ) {
   const stateDir = join(root, "state");
   mkdirSync(stateDir, { recursive: true });
@@ -273,6 +276,9 @@ async function boot(
   const dispatched: string[] = [];
   const failing = new Set<string>();
   const cancelled = new Set<string>();
+  const refused = new Map<string, string>();
+  const connections: Array<{ url: URL; silent: boolean }> = [];
+  const storage = { waiting: false, hold: false, release: Deferred.makeUnsafe<void>() };
   const wires: Array<{ key: string; body: string }> = [];
   const gates = new Map<string, Deferred.Deferred<void>>();
   /** Held after Revit computed its answer: the model may change before the host receives it. */
@@ -283,7 +289,13 @@ async function boot(
         if (req.method === "GET") {
           res.writeHead(200, { "content-type": "text/event-stream" });
           streams.set(sessionId, res);
-          res.write(frame(sessionId, "snapshot"));
+          const url = new URL(req.url!, "http://localhost");
+          const silent =
+            url.searchParams.get("incarnation") === "inc-" + sessionId &&
+            url.searchParams.get("afterSeq") === String(seq.get(sessionId));
+          connections.push({ url, silent });
+          if (silent) res.flushHeaders();
+          else res.write(frame(sessionId, "snapshot"));
           return;
         }
         let payload = "";
@@ -322,11 +334,21 @@ async function boot(
         const wire = JSON.stringify({
           requestId: body.requestId,
           key,
-          ...(cancelled.has(key)
-            ? { verdict: "cancelled" }
-            : failing.has(key)
-              ? { verdict: "failed", code: "probe", detail: "probe failure" }
-              : { verdict: "ok", result, ranOn: body.target }),
+          ...(refused.has(key)
+            ? {
+                verdict: "refused",
+                code: refused.get(key),
+                durable: false,
+                detail:
+                  refused.get(key) === "op.unknown-key"
+                    ? "no operation '" + key + "' is bound in this session"
+                    : "session expectation mismatch",
+              }
+            : cancelled.has(key)
+              ? { verdict: "cancelled" }
+              : failing.has(key)
+                ? { verdict: "failed", code: "probe", detail: "probe failure" }
+                : { verdict: "ok", result, ranOn: body.target }),
         });
         wires.push({ key, body: wire });
         res.end(wire);
@@ -354,7 +376,7 @@ async function boot(
   const server = createServer();
   let port = 0;
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
-  const coreLayer = desktopHostLayer(config, {
+  const options: DesktopHostOptions = {
     readRuntime: {},
     ...(eventBuffer ? { core: { fleet: { eventBuffer } } } : {}),
     ports: {
@@ -370,7 +392,25 @@ async function boot(
       },
       principalVerifier: { port: () => port },
     },
-  });
+  };
+  // Pause just before the real cache.db transaction. Both the HTTP route and disk ports stay live.
+  const coreLayer = holdStorage
+    ? hostCoreLayer(options.core).pipe(
+        Layer.updateService(CacheDb, (db) =>
+          CacheDb.of({
+            read: db.read,
+            tx: (label, f) =>
+              Effect.suspend(() => {
+                if (label !== "heavy-cache.put" || !storage.hold) return db.tx(label, f);
+                storage.hold = false;
+                storage.waiting = true;
+                return Effect.andThen(Deferred.await(storage.release), db.tx(label, f));
+              }),
+          }),
+        ),
+        Layer.provideMerge(localPortsLayer(config, options.ports)),
+      )
+    : desktopHostLayer(config, options);
   const { routes, services } = makePeAppLayer(
     {
       config,
@@ -447,6 +487,9 @@ async function boot(
 
   return {
     failing,
+    refused,
+    storage,
+    connections,
     cancelled,
     wires,
     usage: Context.get(context, ReadReuse).usage,
@@ -472,7 +515,10 @@ async function boot(
       seq.set(s, seq.get(s)! + advance);
       streams.get(s)!.write(frame(s, event, removed));
     },
-    drop: (s = s0) => streams.get(s)!.end(),
+    drop: (s = s0, gap = 0) => {
+      seq.set(s, seq.get(s)! + gap);
+      streams.get(s)!.end();
+    },
     natives,
     openings,
     dispatched,
@@ -625,6 +671,8 @@ describe("Desktop Revit change intake over HTTP", () => {
       expect(() =>
         assertFresh(marks, DOC, new Date(marks.changedAt(DOC)!).toISOString()),
       ).toThrow();
+      await h.until(async () => h.connections.length === 2);
+      h.emit("snapshot", 0);
       await h.until(async () => (await h.roster()).complete);
       h.json(await h.schedule(pinned));
       expect(h.count(SCHEDULES)).toBe(2);
@@ -862,6 +910,8 @@ describe("Shared native currency check", () => {
       const first = h.json(await read());
       h.drop("revit-b");
       await h.until(async () => !(await h.roster()).complete);
+      await h.until(async () => h.connections.length === 3);
+      h.emit("snapshot", 0, "revit-b");
       await h.until(async () => (await h.roster()).complete);
       expect(h.json(await read())).toEqual(first);
       expect(h.count(SCHEDULES)).toBe(1);
@@ -1045,6 +1095,205 @@ describe("Disposable pressure, retained evidence and in-flight changes", () => {
       }
       expect((await pending).status).toBe(409);
       expect(h.count(SWEEP)).toBe(3);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("Bounded review", () => {
+  test("R1 a link appearing between render and publication rejects the old rows before delayed SSE", async () => {
+    for (const mode of ["loaded", "unloaded", "unknown"]) {
+      const h = await boot();
+      try {
+        const n = h.natives.get("revit-a")!;
+        const previous = h.json(await h.schedule(pinned));
+        const work = { workspaceId: previous.workspaceId };
+        n.revision++;
+        n.rows = ["never publish"];
+        const gate = Deferred.makeUnsafe<void>();
+        h.afterGates.set(SCHEDULES, gate);
+        const pending = h.schedule(pinned);
+        try {
+          await h.until(async () => !h.afterGates.has(SCHEDULES));
+          if (mode === "unknown") n.unknownSources = true;
+          else n.links.push({ ...link(), loaded: mode === "loaded" });
+          if (mode !== "unloaded") n.revision++;
+          n.rows = ["new link"];
+        } finally {
+          await settle(Deferred.succeed(gate, undefined));
+        }
+        const response = h.json(await pending);
+        expect.soft(response.snapshot.rows[0].values).toEqual(["new link"]);
+        expect.soft(h.count(SCHEDULES)).toBe(3);
+        expect(h.usage().entries).toBe(0);
+        const latest = h.json(await h.schedule(work, undefined, {}, "schedule.grid.work"));
+        expect(latest).toEqual(response);
+        expect.soft(latest.snapshot.rows[0].values).toEqual(["new link"]);
+        const history = h.json(await h.schedule(work, undefined, {}, "schedule.grid.history"));
+        expect(history.map((row: { id: string }) => row.id)).toEqual([response.id, previous.id]);
+        for (const reading of [response, previous]) {
+          const saved = h.json(
+            await h.schedule({ id: reading.id }, undefined, {}, "schedule.grid.saved"),
+          );
+          expect(saved).toEqual(reading);
+          expect.soft(saved.snapshot.rows[0].values).not.toEqual(["never publish"]);
+        }
+        await change(h);
+        expect(h.json(await h.schedule(pinned)).snapshot.rows).toEqual(response.snapshot.rows);
+      } finally {
+        await h.close();
+      }
+    }
+  });
+
+  test("R2 only an unbound optional status operation degrades to fresh reads", async () => {
+    const h = await boot();
+    try {
+      h.refused.set(STATUS, "op.stale-expectation");
+      for (const response of [await h.sweep(), await h.schedule(pinned)]) {
+        expect(response.status, response.text).toBe(409);
+        expect(response.text).toContain("session expectation mismatch");
+      }
+      expect(h.count(SWEEP) + h.count(SCHEDULES)).toBe(0);
+      h.refused.set(STATUS, "op.unknown-key");
+      for (let i = 1; i <= 2; i++) {
+        for (const response of [await h.sweep(), await h.schedule(pinned)])
+          expect.soft(response.status, response.text).toBe(200);
+        expect.soft(h.count(SWEEP)).toBe(i);
+        expect.soft(h.count(SCHEDULES)).toBe(i);
+        expect(h.usage().entries).toBe(0);
+      }
+      expect((await h.post("/call", h.docHeaders(), { key: STATUS, request: {} })).status).toBe(
+        409,
+      );
+      h.refused.set(SCHEDULES, "op.unknown-key");
+      expect((await h.schedule(pinned)).status).toBe(409);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("R3 change at the SQLite write boundary leaves no unreferenced file or reading", async () => {
+    const h = await boot(undefined, 1, undefined, true);
+    try {
+      const previous = h.json(await h.schedule(pinned));
+      const work = { workspaceId: previous.workspaceId };
+      const root = join(h.stateDir, "blobs");
+      const files = () =>
+        readdirSync(root, { recursive: true, withFileTypes: true })
+          .filter((f) => f.isFile())
+          .map((f) => {
+            const path = join(f.parentPath, f.name);
+            expect(sha256Hex(readFileSync(path))).toBe(basename(path));
+            return f.name;
+          })
+          .sort();
+      const rows = () => {
+        const db = new DatabaseSync(join(h.stateDir, "cache.db"), { readOnly: true });
+        try {
+          return {
+            blobs: db.prepare("select * from blob").all(),
+            readings: db.prepare("select * from reading").all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const shared = await settle(
+        Context.get(h.context, BlobStore).put(
+          new TextEncoder().encode("shared authority bytes"),
+          true,
+        ),
+      );
+      const original = files(),
+        before = rows();
+      expect(original).toContain(shared.sha256);
+      expect(before.readings).toHaveLength(1);
+      expect(before.blobs).toHaveLength(1);
+      const n = h.natives.get("revit-a")!;
+      n.revision++;
+      n.rows = ["must not be saved"];
+      h.storage.hold = true;
+      const pending = h.schedule(pinned);
+      try {
+        await h.until(async () => h.storage.waiting);
+        n.revision++;
+        n.rows = ["after"];
+        await change(h);
+      } finally {
+        await settle(Deferred.succeed(h.storage.release, undefined));
+      }
+      const response = await pending;
+      expect(response.status, response.text).toBe(409);
+      expect(response.text).toContain("refresh-needed");
+      expect(rows()).toEqual(before);
+      expect(h.usage().entries).toBe(0);
+      expect(h.json(await h.schedule(work, undefined, {}, "schedule.grid.work"))).toEqual(previous);
+      expect(
+        h.json(await h.schedule({ id: previous.id }, undefined, {}, "schedule.grid.saved")),
+      ).toEqual(previous);
+      const wire = h.wires.filter((w) => w.key === SCHEDULES).at(-1)!;
+      expect(files()).toEqual([...original, sha256Hex(wire.body)].sort());
+      // A second publication can encounter already-shared bytes on a validated hit.
+      const retained = h.json(await h.schedule(pinned));
+      const existing = files();
+      const indexed = rows();
+      Object.assign(h.storage, {
+        hold: true,
+        waiting: false,
+        release: Deferred.makeUnsafe<void>(),
+      });
+      const hit = h.schedule(pinned);
+      try {
+        await h.until(async () => h.storage.waiting);
+        await change(h);
+      } finally {
+        await settle(Deferred.succeed(h.storage.release, undefined));
+      }
+      expect((await hit).status).toBe(409);
+      expect(files()).toEqual(existing);
+      expect(rows()).toEqual(indexed);
+      for (const reading of [previous, retained])
+        expect(
+          h.json(await h.schedule({ id: reading.id }, undefined, {}, "schedule.grid.saved")),
+        ).toEqual(reading);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("R4 current cursor silence, next event and out-of-retention recovery guard reads and apply", async () => {
+    const h = await boot();
+    try {
+      const marks = Context.get(h.context, HostDocumentMarks);
+      const first = h.json(await h.schedule(pinned));
+      h.drop();
+      await h.until(async () => h.connections.length === 2);
+      expect(h.connections[1]!.silent).toBe(true);
+      expect((await h.roster()).complete).toBe(false);
+      expect(() => assertFresh(marks, DOC, first.capturedAt)).toThrow();
+      const n = h.natives.get("revit-a")!;
+      n.rows = ["silent edit"];
+      const fresh = h.json(await h.schedule(pinned));
+      expect(fresh.snapshot.rows[0].values).toEqual(["silent edit"]);
+      h.json(await h.schedule(pinned));
+      expect(h.count(SCHEDULES)).toBe(3);
+      expect.soft(() => assertFresh(marks, DOC, fresh.capturedAt)).toThrow();
+      h.emit("ViewActivated");
+      await h.until(async () => (await h.roster()).complete);
+      expect(() => assertFresh(marks, DOC, fresh.capturedAt)).toThrow();
+      const recovered = h.json(await h.schedule(pinned));
+      expect(() => assertFresh(marks, DOC, recovered.capturedAt)).not.toThrow();
+      expect(h.json(await h.schedule(pinned))).toEqual(recovered);
+      expect(h.count(SCHEDULES)).toBe(4);
+      h.drop(undefined, 140);
+      await h.until(async () => h.connections.length === 3 && (await h.roster()).complete);
+      expect(h.connections[2]!.silent).toBe(false);
+      expect(h.connections[2]!.url.searchParams.get("afterSeq")).toBe("1");
+      expect(() => assertFresh(marks, DOC, recovered.capturedAt)).toThrow();
+      h.json(await h.schedule(pinned));
+      expect(h.count(SCHEDULES)).toBe(5);
     } finally {
       await h.close();
     }

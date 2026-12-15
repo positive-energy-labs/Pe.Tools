@@ -503,7 +503,19 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
           // Only the private currency check has no receipt consumer. Public status calls,
           // rendered answers, recovery and all journal attempts still require durable wire evidence.
-          if (isPrivateProbe(attempt)) return { ...classified, evidence: null };
+          if (isPrivateProbe(attempt)) {
+            const unbound =
+              isPost &&
+              !admitted &&
+              classified.outcome.kind === "refused" &&
+              frame.verdict === "refused" &&
+              frame.code === BridgeWireCodes.UnknownKey;
+            return {
+              ...classified,
+              evidence: null,
+              ...(unbound && { probeUnavailable: true as const }),
+            };
+          }
           return yield* persistClassifiedWire(body, classified);
         }
       }, Effect.scoped);

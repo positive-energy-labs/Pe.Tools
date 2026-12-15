@@ -62,6 +62,13 @@ export interface CasStore {
   readonly has: (sha256: string) => boolean;
   readonly stat: (sha256: string) => CasBlobStat | null;
   readonly putBytes: (bytes: Uint8Array) => CasPutResult;
+  /** Keep the existing private temp file until a synchronous cache transaction accepts it. */
+  readonly stageCacheBytes: (bytes: Uint8Array) => Promise<{
+    readonly sha256: string;
+    readonly sizeBytes: number;
+    readonly publish: () => void;
+    readonly discard: () => Promise<void>;
+  }>;
   readonly putBytesAsync: (bytes: Uint8Array, options?: CasPutOptions) => Promise<CasPutResult>;
   readonly putJson: (value: unknown) => CasPutResult;
   readonly putPortable: <T extends PortableCasObject>(object: T) => CasPutResult;
@@ -236,23 +243,19 @@ export function createCasStore(rootDir: string): CasStore {
     }
   };
 
-  const putBytesAsync = async (
-    bytes: Uint8Array,
-    options?: CasPutOptions,
-  ): Promise<CasPutResult> => {
+  const prepare = async (bytes: Uint8Array, options?: CasPutOptions) => {
     // Copy caller bytes synchronously before hashing or yielding so post-call mutations
     // cannot publish mismatched bytes over a concurrent repair.
     const snapshot = new Uint8Array(bytes);
     const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
     const existing = await inspectBlobAsync(target, sha256, snapshot.byteLength);
-    if (existing === "intact") {
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-    }
-
+    const sizeBytes = snapshot.byteLength;
     const durable = existing === "corrupt" || options?.sync !== false;
     const dir = dirname(target);
-    const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    const tempPath = existing === "intact" ? null : join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    const prepared = { sha256, sizeBytes, target, tempPath, dir, durable };
+    if (!tempPath) return prepared;
     try {
       if (!createdDirs.has(dir)) {
         await mkdir(dir, { recursive: true });
@@ -269,18 +272,63 @@ export function createCasStore(rootDir: string): CasStore {
           await handle.close();
         }
       }
+      return prepared;
+    } catch (error) {
+      await unlink(tempPath).catch(() => {});
+      throw new CasError({
+        operation: "putBytesAsync",
+        sha256,
+        code: "CAS_IO_ERROR",
+        message: `Failed to stage CAS blob ${sha256}.`,
+        cause: error,
+      });
+    }
+  };
+
+  const stageCacheBytes = async (bytes: Uint8Array) => {
+    const { sha256, sizeBytes, target, tempPath, dir, durable } = await prepare(bytes, {
+      sync: false,
+    });
+    return {
+      sha256,
+      sizeBytes,
+      publish: () => {
+        if (!tempPath) return;
+        try {
+          renameSync(tempPath, target);
+        } catch (error) {
+          if (inspectBlobSync(target, sha256, sizeBytes) !== "intact") throw error;
+        }
+        if (durable) fsyncParentDirSync(dir);
+      },
+      discard: async () => {
+        if (tempPath)
+          await unlink(tempPath).catch((error) => {
+            if (!isMissing(error)) throw error;
+          });
+      },
+    };
+  };
+
+  const putBytesAsync = async (
+    bytes: Uint8Array,
+    options?: CasPutOptions,
+  ): Promise<CasPutResult> => {
+    const { sha256, sizeBytes, target, tempPath, dir, durable } = await prepare(bytes, options);
+    if (!tempPath) return { sha256, sizeBytes, path: target, existed: true };
+    try {
       try {
         await rename(tempPath, target);
       } catch (error) {
-        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)) === "intact") {
-          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+        if ((await inspectBlobAsync(target, sha256, sizeBytes)) === "intact") {
+          return { sha256, sizeBytes, path: target, existed: true };
         }
         throw error;
       }
       if (durable) {
         await fsyncParentDirAsync(dir);
       }
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
+      return { sha256, sizeBytes, path: target, existed: false };
     } catch (error) {
       if (error instanceof CasError) throw error;
       throw new CasError({
@@ -352,6 +400,7 @@ export function createCasStore(rootDir: string): CasStore {
     stat: statBlob,
     putBytes,
     putBytesAsync,
+    stageCacheBytes,
     putJson,
     putPortable,
     getBytes,

@@ -425,6 +425,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const flakyBlobsLayer = Layer.succeed(
           BlobStore,
           BlobStore.of({
+            stageCache: realBlobs.stageCache,
             put: (bytes, durable) =>
               Effect.suspend(() => {
                 if (defectNextPut) {

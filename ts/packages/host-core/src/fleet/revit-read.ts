@@ -157,6 +157,8 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
     via,
   });
   const result = dispatched.outcome;
+  if (dispatched.probeUnavailable && result.kind === "refused")
+    return yield* refused("native.probe-unavailable", result.message);
   if (result.kind !== "succeeded") {
     const message =
       result.kind === "cancelled"

@@ -13,6 +13,8 @@ import type { DocumentKey } from "@pe/host-contracts/agent";
 import { Refused, FleetIntake } from "@pe/host-core";
 
 export interface DocumentMarks {
+  /** No reading taken while disconnected can establish continuity for apply. */
+  readonly complete?: boolean;
   /** Earliest read this host can judge against its own observed change events. */
   readonly observedSince?: number;
   /** When this exact open document last changed in Revit, or null while it never has. */
@@ -26,7 +28,12 @@ const STALE_READ = "This read is no longer verified against Revit; read again, t
 /** An apply rests on the read taken at `takenAt`; a later mark on its document refuses it undispatched. */
 export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: string | null): void {
   const at = takenAt === null ? Number.NaN : Date.parse(takenAt);
-  if (!Number.isFinite(at) || (marks.observedSince ?? 0) >= at || (marks.changedAt(ref) ?? 0) >= at)
+  if (
+    marks.complete === false ||
+    !Number.isFinite(at) ||
+    (marks.observedSince ?? 0) >= at ||
+    (marks.changedAt(ref) ?? 0) >= at
+  )
     throw new Refused({ problem: "document.stale", status: 409, message: STALE_READ });
 }
 
@@ -37,6 +44,9 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, Docume
   static readonly layer = Layer.effect(
     HostDocumentMarks,
     Effect.map(FleetIntake, (intake) => ({
+      get complete() {
+        return intake.complete;
+      },
       get observedSince() {
         return intake.observedSince;
       },
