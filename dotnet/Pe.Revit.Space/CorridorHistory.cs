@@ -74,16 +74,13 @@ public static class CorridorHistory {
         var trees = inputs.Parts.Select(p => (p.Subjects, Tree: Bvh.Build(p.Triangles))).ToArray();
         var segments = new List<SweepSegment>();
         for (var i = 0; i < path.Segments.Count; i++) {
-            SurfaceHit? best = null;
+            var best = new Verbs.SweepWitness();
             Handle? subject = null;
             foreach (var (subjects, tree) in trees) {
                 var hit = path.Nearest(i, tree, pi => subjects[pi] is not null, out _);
-                if (hit is not { } surface || best is { } previous && surface.Gap >= previous.Gap) continue;
-                best = surface;
-                subject = subjects[surface.Prim];
+                if (best.Consider(hit) is { } prim) subject = subjects[prim];
             }
-            segments.Add(new(i, best?.Verdict ?? "UNKNOWN", best is { } h ? Math.Round(h.Gap, 6) : null,
-                subject, best?.Point.ToArray(), subject is null ? "none-observed" : "observed", "containment-unsupported"));
+            segments.Add(best.Segment(i, subject));
         }
         return new(inputs.Opening, inputs.Evidence, inputs.Points, inputs.WidthFt, inputs.HeightFt, inputs.ClearanceFt, segments);
     }

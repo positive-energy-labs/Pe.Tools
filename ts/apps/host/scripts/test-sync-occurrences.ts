@@ -1,7 +1,9 @@
 // Called by SyncHistoryTests on a fresh, fully drained C# writer directory.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { documentKeySchema } from "@pe/host-contracts/agent";
+import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import {
   applyEmbeddedMigrations,
   openSqliteDatabase,
@@ -37,10 +39,25 @@ try {
   });
   assert.deepEqual(
     syncs.map((entry) => entry.Outcome),
-    ["failed", "cancelled", "succeeded"],
+    ["failed", "cancelled", "succeeded", "skipped-zero-change"],
   );
   assert.deepEqual(syncs, records);
   assert.equal(syncs[2]!.Fence?.OpenId, "opening");
+  const timeline = projectShellTimeline(
+    documentKeySchema.parse(syncs[2]!.DocumentKey),
+    [],
+    events.map((event, i) => ({ seq: i + 1, at: syncs[i]!.At, event })),
+    [],
+    { root: dirname(folder), gap: null },
+  );
+  const selected = timeline.events.filter((e) => e.detail?.includes("Snapshot path "));
+  assert.equal(selected.length, 1);
+  const detail = selected[0]!.detail!;
+  assert(detail.includes("Physical digest " + syncs[2]!.ContentId));
+  assert(detail.includes("Snapshot SHA-256 " + syncs[2]!.Sha256));
+  const path = detail.split("Snapshot path ")[1]!.split(" · ")[0]!;
+  assert(path.endsWith(syncs[2]!.Sha256 + ".json.gz"));
+  assert(statSync(path).isFile());
 } finally {
   store.close();
 }

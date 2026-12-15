@@ -1,6 +1,8 @@
 using Pe.Revit.Documents;
 using Pe.Revit.Global.Services.Host;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Pe.Shared.RevitData;
 using Newtonsoft.Json;
 using static Pe.Revit.Global.Services.Host.SyncDigestStore;
@@ -58,20 +60,153 @@ public sealed class SyncHistoryTests {
     }
 
     [Test]
+    public async Task Offline_overflow_retains_one_marker_across_writer_restart() {
+        var first = Occurrence.Start("document-saved", "a", "opening");
+        var second = Occurrence.Start("document-saved", "b", "opening");
+        using (var writer = new Writer(this._root)) {
+            writer.Publish(first);
+            writer.Publish(second);
+            for (var i = 0; i < EventLimit - 1; i++)
+                writer.Publish(Occurrence.Start("document-saved", "c", "opening"));
+        }
+        var folder = Path.Combine(this._root, "occurrences");
+        var marker = Path.Combine(folder, "expired");
+        Assert.That(File.ReadAllText(marker), Does.StartWith($"0000000000000001|{first.Id:D}|{Guid.Empty:D}"));
+        using (var writer = new Writer(this._root))
+            writer.Publish(Occurrence.Start("document-saved", "c", "opening"));
+        Assert.That(File.ReadAllText(marker), Does.StartWith($"0000000000000002|{second.Id:D}|{first.Id:D}|{Guid.Empty:D}"));
+        Assert.That(new FileInfo(marker).Length, Is.EqualTo(16 + 37 * 65));
+        Assert.That(Directory.GetFiles(folder), Has.Length.EqualTo(EventLimit + 1));
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+        await CheckHost("test-expiry-marker", folder, first.Id.ToString(), second.Id.ToString());
+        var burst = Enumerable.Range(0, 65).Select(_ => Occurrence.Start("document-saved", "d", "opening")).ToList();
+        var oldest = Directory.GetFiles(folder, "*.json").OrderBy(p => p, StringComparer.Ordinal).Take(65)
+            .Select(p => Path.GetFileNameWithoutExtension(p).Substring(20)).Reverse();
+        using (var writer = new Writer(this._root))
+            foreach (var next in burst) writer.Publish(next);
+        Assert.That(File.ReadAllText(marker), Is.EqualTo("0000000000000067|" + string.Join("|", oldest)));
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+    }
+
+    private static Guid[] FillSpool(string root) {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "occurrences")).FullName;
+        return Enumerable.Range(1, EventLimit).Select(i => {
+            var entry = Occurrence.Start("document-saved", "a", "opening");
+            File.WriteAllText(Path.Combine(folder, $"{i:D19}-{entry.Id:D}.json"), JsonConvert.SerializeObject(entry));
+            return entry.Id;
+        }).ToArray();
+    }
+
+    private static void PublishSave(string root) {
+        using var writer = new Writer(root);
+        writer.Publish(Occurrence.Start("document-saved", "b", "opening"));
+    }
+
+    [Test]
+    public void Restart_after_marker_publication_deletes_the_leftover_without_counting_it_twice() {
+        var ids = FillSpool(this._root);
+        var folder = Path.Combine(this._root, "occurrences");
+        var first = Path.Combine(folder, $"0000000000000000001-{ids[0]:D}.json");
+        var original = File.ReadAllBytes(first);
+        PublishSave(this._root);
+        Assert.That(File.Exists(first), Is.False);
+        // Restore the exact disk state between publishing the marker and deleting the first file.
+        File.WriteAllBytes(first, original);
+        PublishSave(this._root);
+        Assert.That(File.Exists(first), Is.False);
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+        Assert.That(File.ReadAllText(Path.Combine(folder, "expired")),
+            Does.StartWith($"0000000000000002|{ids[1]:D}|{ids[0]:D}|{Guid.Empty:D}"));
+    }
+
+    [Test]
+    public void Damaged_marker_resets_with_one_expiry_and_an_explicit_continuity_hole() {
+        var ids = FillSpool(this._root);
+        var marker = Path.Combine(this._root, "occurrences", "expired");
+        PublishSave(this._root);
+        // Use the writer's actual width so interior padding exercises validation even on the old writer.
+        var width = File.ReadAllText(marker).Split('|').Length - 1;
+        string Window(string header, params Guid[] recent) =>
+            header + "|" + string.Join("|", recent.Concat(Enumerable.Repeat(Guid.Empty, width - recent.Length)));
+        var bad = new[] {
+            "torn",
+            Window("0000000000000002", ids[0], Guid.Empty, Guid.NewGuid()),
+            Window("0000000000000001", ids[0], Guid.NewGuid()),
+            Window("0000000000000001"),
+            Window("+000000000000001", ids[0]),
+            Window("0000000000000000", ids[0]),
+            Window("9999999999999999", ids[0])
+        };
+        Assert.Multiple(() => {
+            for (var i = 0; i < bad.Length; i++) {
+                File.WriteAllText(marker, bad[i]);
+                PublishSave(this._root);
+                var expected = $"0000000000000066|{ids[i + 1]:D}|" + string.Join("|", Enumerable.Repeat(Guid.Empty, 64));
+                Assert.That(File.ReadAllText(marker), Is.EqualTo(expected), $"damaged marker case {i}");
+            }
+        });
+    }
+
+    [Test]
+    public void Busy_spool_defers_trimming_only_for_that_home_and_recovers_on_the_next_commit() {
+        var ids = FillSpool(this._root);
+        var other = Path.Combine(this._root, "other");
+        var otherIds = FillSpool(other);
+        var folder = Path.GetFullPath(Path.Combine(this._root, "occurrences"));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant()));
+        var name = @"Local\Pe.Tools.OccurrenceExpiry." + Convert.ToHexString(hash)[..16].ToLowerInvariant();
+        using var held = new Mutex(true, name, out var created);
+        Assert.That(created, Is.True);
+        var waiting = Task.Run(() => {
+            PublishSave(Path.Combine(this._root, "."));
+            PublishSave(this._root);
+        });
+        var marker = Path.Combine(folder, "expired");
+        try {
+            PublishSave(other);
+            Assert.That(File.ReadAllText(Path.Combine(other, "occurrences", "expired")),
+                Does.StartWith($"0000000000000001|{otherIds[0]:D}|"));
+            Assert.That(waiting.Wait(TimeSpan.FromSeconds(10)), Is.True, "Busy writers must return while the lock is held");
+            Assert.That(File.Exists(marker), Is.False);
+            var files = Directory.GetFiles(folder, "*.json").OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            Assert.That(files, Has.Length.EqualTo(EventLimit + 2));
+            Assert.That(files.Take(EventLimit).Select(p => Guid.Parse(Path.GetFileNameWithoutExtension(p)[20..])),
+                Is.EqualTo(ids));
+        } finally {
+            held.ReleaseMutex();
+            waiting.GetAwaiter().GetResult();
+        }
+        PublishSave(this._root);
+        Assert.That(Directory.GetFiles(folder, "*.json"), Has.Length.EqualTo(EventLimit));
+        Assert.That(File.ReadAllText(marker),
+            Does.StartWith($"0000000000000003|{ids[2]:D}|{ids[1]:D}|{ids[0]:D}|{Guid.Empty:D}"));
+    }
+
+    [Test]
     public async Task Desktop_host_accepts_actual_writer_files_including_nullable_fields_and_opening_fence() {
+        const string source = "central-5"; // SHA-256 in base64 includes both '/' and '+'.
+        Occurrence Sync(string status = "succeeded") => Entry(status) with { Source = source };
         var record = ChangeRecord.ForOpening(new DocumentChanges.Opening("opening", "a", 1));
         var digest = new ElementVersionDigest("a", "A", null, Guid.NewGuid(), 1, false,
-            [new(4, "pipe", Guid.NewGuid(), -2, null)], Source: "central", PhysicalOnly: true);
+            [new(4, "pipe", Guid.NewGuid(), -2, null)], Source: source, PhysicalOnly: true);
         using (var writer = new Writer(this._root)) {
-            writer.Sync(Entry("failed"), record, new(), () => digest);
-            writer.Sync(Entry("cancelled"), record, new(), () => digest);
-            writer.Sync(Entry() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
+            writer.Sync(Sync("failed"), record, new(), () => digest);
+            writer.Sync(Sync("cancelled"), record, new(), () => digest);
+            writer.Sync(Sync() with { Fence = new("process", "opening", 1) }, record, new(), () => digest);
+            writer.Sync(Sync(), record, new(2, TimeSpan.FromDays(1)), () => digest);
         }
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile(source, this._root, true));
+        Assert.Throws<InvalidDataException>(() => ResolveSpoolFile(source, this._root, false));
+        await CheckHost("test-sync-occurrences", Path.Combine(this._root, "occurrences"));
+    }
+
+    private static async Task CheckHost(string script, params string[] arguments) {
         var start = new ProcessStartInfo("node") {
             WorkingDirectory = Path.Combine(PrivateFixtures.RepoRoot(), "ts", "apps", "host"),
-            ArgumentList = { "--import", "tsx", "scripts/test-sync-occurrences.ts", Path.Combine(this._root, "occurrences") },
+            ArgumentList = { "--import", "tsx", $"scripts/{script}.ts" },
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
         };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var host = Process.Start(start)!;
         var errors = host.StandardError.ReadToEndAsync();
         await host.WaitForExitAsync();

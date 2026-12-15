@@ -97,6 +97,7 @@ const glyphs = {
   "run-failed": [X, "Run failed"],
   "run-cancelled": [Minus, "Run cancelled"],
   "run-unknown": [CircleHelp, "Run outcome unknown"],
+  "history-gap": [CircleHelp, "Machine history may be incomplete"],
   "run-incomplete": [CircleDashed, "Run incomplete"],
   "document-opened": [FilePlus, "Document opened"],
   "document-closed": [FileX, "Document closed"],

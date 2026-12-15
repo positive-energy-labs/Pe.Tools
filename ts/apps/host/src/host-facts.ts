@@ -361,6 +361,32 @@ type AuthoredEvent =
       native?: never;
     });
 
+const expiryKey = { ns: "meta", key: "document-expiry" };
+// Earlier experimental rows never shipped. Reject them rather than guessing which gaps survived.
+const expiryState = z.strictObject({
+  last: z.uuid().nullable(),
+  count: z.int().nonnegative(),
+  unresolved: z.array(z.uuid()).max(65),
+  gap: z
+    .strictObject({
+      id: z.uuid(),
+      detected: z.int(),
+      olderUnresolved: z.boolean(),
+      discontinuity: z.boolean(),
+    })
+    .nullable(),
+});
+function expiryOf(db: PeDbConnection) {
+  const row = db
+    .select({ value: kv.value })
+    .from(kv)
+    .where(and(eq(kv.ns, expiryKey.ns), eq(kv.key, expiryKey.key)))
+    .get();
+  return row && expiryState.parse(JSON.parse(row.value));
+}
+
+export type Expiry = { count: number; ids: string[] } | "corrupt" | "unsettled";
+
 /** The occurrence id and the feed publication commit together. A crash between a scan and its
  * acknowledgement can repeat delivery even when the same host has already expired its feed row. */
 export function importOccurrences(
@@ -368,19 +394,19 @@ export function importOccurrences(
   occurrences: readonly z.output<typeof occurrenceSchema>[],
   retained: readonly string[],
   now: number,
+  expiry?: Expiry,
 ) {
   const ns = "document-occurrence";
   const landed = [];
+  const acknowledged = (id: string) =>
+    tx
+      .select()
+      .from(kv)
+      .where(and(eq(kv.ns, ns), eq(kv.key, id)))
+      .get();
   for (const raw of occurrences) {
     const native = occurrenceSchema.parse(raw);
-    if (
-      tx
-        .select()
-        .from(kv)
-        .where(and(eq(kv.ns, ns), eq(kv.key, native.Id)))
-        .get()
-    )
-      continue;
+    if (acknowledged(native.Id)) continue;
     const event: HostEvent = {
       kind: "document-lifecycle",
       action: native.Action,
@@ -399,11 +425,56 @@ export function importOccurrences(
       .run();
     landed.push({ seq, dep: Agent.feedDep.document(native.DocumentKey) });
   }
+  const marker = typeof expiry === "object" ? expiry : undefined;
+  if (expiry || occurrences.length) {
+    const old = expiryOf(tx);
+    const ids = marker?.ids ?? [];
+    const count = marker?.count ?? old?.count ?? 0;
+    const last = ids[0] ?? old?.last ?? null;
+    const complete = ids.length === Math.min(count, 65);
+    const advance = marker && (!complete || old?.last !== last || old.count !== count);
+    if (advance || expiry === "corrupt" || (occurrences.length && old?.unresolved.length)) {
+      const delta = count - (old?.count ?? 0);
+      const continuous = complete && (old?.last ? ids[delta] === old.last : count === ids.length);
+      const recent = !advance ? [] : continuous ? ids.slice(0, delta) : ids;
+      const prior = old?.unresolved ?? [];
+      const missing = [...new Set([...recent, ...prior])].filter((id) => !acknowledged(id));
+      const unresolved = missing.slice(0, 65);
+      let gap = old?.gap ?? null;
+      const olderUnresolved = !!gap?.olderUnresolved || missing.length > 65;
+      const discontinuity =
+        !!gap?.discontinuity || expiry === "corrupt" || (!!advance && !continuous);
+      if (
+        discontinuity !== !!gap?.discontinuity ||
+        olderUnresolved !== !!gap?.olderUnresolved ||
+        prior.length !== unresolved.length ||
+        prior[0] !== unresolved[0]
+      ) {
+        gap =
+          discontinuity || olderUnresolved || unresolved.length
+            ? { id: last ?? crypto.randomUUID(), detected: now, olderUnresolved, discontinuity }
+            : null;
+        const event = { kind: "reading", key: Agent.SHELL_TIMELINE_READ, dep: Agent.feedDep.shell };
+        const { seq } = tx
+          .insert(hostFact)
+          .values({ kind: "reading", payloadJson: JSON.stringify(event), createdMs: now })
+          .returning({ seq: hostFact.seq })
+          .get()!;
+        landed.push({ seq, dep: event.dep });
+      }
+      const value = JSON.stringify({ last, count, unresolved, gap });
+      tx.insert(kv)
+        .values({ ...expiryKey, value })
+        .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
+        .run();
+    }
+  }
+  if (retained.length > 1024 || expiry === "unsettled" || expiry === "corrupt") return landed;
   tx.delete(kv)
     .where(
       and(
         eq(kv.ns, ns),
-        notInArray(kv.key, [...retained]),
+        notInArray(kv.key, [...retained, ...(marker?.ids ?? [])]),
         sql`cast(${kv.value} as integer) not in (select ${hostFact.seq} from ${hostFact})`,
       ),
     )
@@ -473,12 +544,18 @@ export class HostFacts {
     void this.appendAll([event]).catch((error) => console.error("Host fact append failed", error));
   }
 
+  get historyGap() {
+    const state = expiryOf(this.handle.db);
+    return state?.gap ? { ...state.gap, unresolved: state.unresolved } : null;
+  }
+
   importNative(
     occurrences: readonly z.output<typeof occurrenceSchema>[],
     retained: readonly string[],
+    expiry?: Expiry,
   ) {
     const landed = this.handle.transaction("host-fact.native", (tx) =>
-      importOccurrences(tx, occurrences, retained, this.now()),
+      importOccurrences(tx, occurrences, retained, this.now(), expiry),
     );
     this.onCommitted?.(landed);
     this.publish();

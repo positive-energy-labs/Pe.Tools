@@ -8,6 +8,7 @@ using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -202,10 +203,52 @@ public static class SyncDigestStore {
             if (bytes.Length > 128 * 1024) throw new InvalidDataException("Oversize document occurrence.");
             StoredFile.WriteAtomic(Path.Combine(folder, $"{this._order:D19}-{entry.Id:D}.json"), bytes);
             try {
-                foreach (var file in Directory.EnumerateFiles(folder, "*.json")
-                             .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit))
-                    File.Delete(file);
+                var expired = Directory.EnumerateFiles(folder, "*.json")
+                    .OrderByDescending(f => f, StringComparer.Ordinal).Skip(EventLimit).Reverse().ToArray();
+                if (expired.Length == 0) return;
+                // Multiple Revit processes can reach the same machine spool.
+                var home = Sha(Encoding.UTF8.GetBytes(Path.GetFullPath(folder).ToUpperInvariant()));
+                using var mutex = new System.Threading.Mutex(false, @"Local\Pe.Tools.OccurrenceExpiry." + home[..16]);
+                try {
+                    if (!mutex.WaitOne(TimeSpan.FromSeconds(1)))
+                        throw new TimeoutException("Expiry lock busy. Occurrences retained for the next trim.");
+                } catch (System.Threading.AbandonedMutexException) { }
+                try {
+                    foreach (var file in expired)
+                        if (File.Exists(file)) Expire(folder, file);
+                } finally { mutex.ReleaseMutex(); }
             } catch (Exception error) { Log.Warning(error, "Could not expire document occurrences"); }
+        }
+
+        // One machine-wide handoff, independent of the document that happens to trigger expiry.
+        // Publish before deleting. Newest first, padded with empty GUIDs. A single host poll
+        // can account for up to 64 expiries even if several Revit processes wrote between polls.
+        private const int ExpiryWindow = 65; // 64 new expiries plus the host's previous anchor.
+        private static void Expire(string folder, string file) {
+            var marker = Path.Combine(folder, "expired");
+            var id = Guid.ParseExact(Path.GetFileNameWithoutExtension(file).Substring(20), "D");
+            long count = 0;
+            var recent = new Guid[ExpiryWindow];
+            if (File.Exists(marker)) {
+                using var stream = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.ASCII, false);
+                var fields = stream.Length == 16 + 37 * ExpiryWindow ? reader.ReadToEnd().Split('|') : [];
+                if (fields.Length != ExpiryWindow + 1 || fields[0].Length != 16
+                    || !long.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out count)
+                    || count is < 1 or >= 9_007_199_254_740_991 // Next count must be a safe JS integer.
+                    || !fields.Skip(1).Select((s, i) => Guid.TryParseExact(s, "D", out recent[i])).All(valid => valid)
+                    || recent[0] == Guid.Empty || recent.Count(g => g != Guid.Empty) > count
+                    || recent.SkipWhile(g => g != Guid.Empty).Any(g => g != Guid.Empty)) {
+                    // A damaged marker cannot certify continuity. Leave an explicit hole in the window.
+                    count = ExpiryWindow;
+                    recent = new Guid[ExpiryWindow];
+                } else if (recent[0] == id) { File.Delete(file); return; }
+            }
+            Array.Copy(recent, 0, recent, 1, ExpiryWindow - 1);
+            recent[0] = id;
+            var bytes = Encoding.ASCII.GetBytes($"{count + 1:D16}|{string.Join("|", recent)}");
+            StoredFile.WriteAtomic(marker, bytes, overwrite: true);
+            File.Delete(file);
         }
     }
 
