@@ -786,11 +786,16 @@ def run_live_scene(
 
 
 def reopen_primary_document(
-    session_id: str, open_id: str, doc_path: str, env: dict[str, str]
+    run_id: str, session_id: str, open_id: str, doc_path: str, env: dict[str, str]
 ) -> tuple[str, str]:
     """Close and reopen the disposable copy so SessionAcquisition starts genuinely cold."""
     close_code, close_out, close_err, _ = run_cmd(
         [
+            sys.executable,
+            str(CHECKOUT / "tools" / "acceptance.py"),
+            "run",
+            run_id,
+            "--",
             "dotnet",
             "tool",
             "run",
@@ -814,6 +819,11 @@ def reopen_primary_document(
 
     open_code, open_out, open_err, _ = run_cmd(
         [
+            sys.executable,
+            str(CHECKOUT / "tools" / "acceptance.py"),
+            "run",
+            run_id,
+            "--",
             "dotnet",
             "tool",
             "run",
@@ -992,7 +1002,7 @@ def run_live(args: argparse.Namespace) -> int:
 
         # 8. Cold single-shot (close & reopen disposable copy so SessionAcquisition starts cold -> sessionHits=0).
         reopened_key, _reopened_open_id = reopen_primary_document(
-            primary_session_id, primary_open_id, primary_doc_path, env
+            args.run_id, primary_session_id, primary_open_id, primary_doc_path, env
         )
         cold_ss = run_live_scene(
             args.run_id,
