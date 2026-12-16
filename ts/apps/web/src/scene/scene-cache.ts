@@ -85,7 +85,6 @@ class SceneResourceCache {
     // Scene ids are the SHA-256 of immutable PSC1 bytes, so an older revision's scene stays a valid
     // picture of its own revision; only the byte budget and LRU below retire it.
     this.#decoded.delete(id);
-    if (!data.metadata.completeness.complete) return data;
     this.#decoded.set(id, {
       value: data,
       bytes,

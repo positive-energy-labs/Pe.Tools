@@ -31,7 +31,7 @@ public sealed class SpaceHostContextCacheProofTests {
 
             document.SaveAs(Path.Combine(directory, "host.rvt"));
             using (var warm = new MemoryStream()) {
-                var whole = Scene.Write(document, new SceneRequest([compound.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.LinkBoxes), warm);
+                var whole = Scene.Write(document, new SceneRequest([compound.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None), warm);
                 Assert.That(whole.Triangles, Is.EqualTo(24), "Prewarm includes both near and remote bodies.");
             }
             // Verb preparation records whole, uncropped source-local captures in session memory.

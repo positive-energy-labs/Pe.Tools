@@ -1,7 +1,7 @@
 """Space proof harness: MAP "Proof gate" in one command, on the three local model copies.
 
     python tools/space-proof/run.py run   [--models chadds,cleremont,manuella] [--label L] [--baseline DIR]
-                                          [--context link-boxes|meshes] [--pin] [--cold-each] [--settle S] [--plan]
+                                          [--context overview|meshes] [--pin] [--cold-each] [--settle S] [--plan]
     python tools/space-proof/run.py diff  <runDirA> <runDirB>        A = baseline, B = candidate
     python tools/space-proof/run.py check <artifact.bin> [frames.json]   offline decode + accuracy self-check
 
@@ -174,15 +174,16 @@ def accuracy(meta, frames):
         kinds[kind] = kinds.get(kind, 0) + 1
         t = out["tally"].setdefault(rep, {"rotated": 0, "square": 0, "unknown": 0})
         t["rotated" if rot == 1 else "square" if rot == 0 else "unknown"] += 1
+        box = e.get("orientedBox") if rep == "oriented-box" else None
         for b in (out, bucket):
             b["nonFocus"] += 1
             if rot == 1:
                 b["rotated"] += 1
-                b["rotatedBoxes"] += rep == "box"
+                b["rotatedBoxes"] += bool(box and box["frame"] == "bounds")
             elif rot == -1:
                 b["unknownFrame"] += 1
-        if rep == "oriented-box" and isinstance(e.get("orientedBox"), dict):
-            ok = oriented_box_agrees(e["orientedBox"], r)
+        if box and box["frame"] == "symbol":
+            ok = oriented_box_agrees(box, r)
             if ok is not None:
                 out["orientedBoxChecked"] += 1
                 out["orientedBoxMismatch"] += not ok
@@ -603,15 +604,15 @@ def table(results):
         L += [f"## {name}", ""]
         for p in m["processes"]:
             L.append(f'- process pid {p.get("pid")} build `{p.get("buildStamp")}` systems {p["group"]}; private at open {mib(p.get("privateAtOpen", 0))} MiB, after settle {mib(p.get("privateAfterSettle", 0))} MiB; free before open {p.get("availableGiBBeforeOpen")} GiB; revit pid gone: {p.get("revitPidGone")}')
-        L += ["", "| system | call | temp | Revit s | wall s | Δ MiB | peak MiB | broad | elements (focus/ctx) | mesh | box | run | obox | complete | modified |", "|---|---|---|--:|--:|--:|--:|--:|--|--:|--:|--:|--:|--|--|"]
+        L += ["", "| system | call | temp | Revit s | wall s | Δ MiB | peak MiB | broad | elements (focus/ctx) | mesh | run | box | complete | modified |", "|---|---|---|--:|--:|--:|--:|--:|--|--:|--:|--:|--|--|"]
         for x in m["reads"]:
             if "receipt" not in x:
-                L.append(f'| {x["system"]} | {x["call"]} | {x["temp"]} | ERROR {x.get("error")} |||||||||||')
+                L.append(f'| {x["system"]} | {x["call"]} | {x["temp"]} | ERROR {x.get("error")} ||||||||||')
                 continue
             rep = x["census"]["byRepresentation"]
             g = lambda k: sum(rep.get(k, {"focus": 0, "context": 0}).values())
             rc = x["receipt"]
-            L.append(f'| {x["system"]} | {x["call"]} | {x["temp"]} | {x["revitMs"] / 1000:.2f} | {x["wallS"]} | {x["deltaMiB"]} | {mib(x["privatePeak"] - x["privateBefore"])} | {rc["work"]["broadCandidates"]} | {rc["focusElements"]}/{rc["contextElements"]} | {g("mesh")} | {g("box")} | {g("run")} | {g("oriented-box")} | {rc["completeness"]["complete"]} | {x["isModified"]} |')
+            L.append(f'| {x["system"]} | {x["call"]} | {x["temp"]} | {x["revitMs"] / 1000:.2f} | {x["wallS"]} | {x["deltaMiB"]} | {mib(x["privatePeak"] - x["privateBefore"])} | {rc["work"]["broadCandidates"]} | {rc["focusElements"]}/{rc["contextElements"]} | {g("mesh")} | {g("run")} | {g("oriented-box")} | {rc["completeness"]["complete"]} | {x["isModified"]} |')
         L += ["", "Focus ids: " + "; ".join(f'{s} {v["idCount"]} ids `{v["idsSha"]}` ({v["source"]}{", drift " + json.dumps(v["drift"]) if v["drift"] and not v["drift"]["same"] else ""})' for s, v in m["pins"].items()), ""]
         L += ["Sources per context cold read (receipt sources, kept elements per source):", ""]
         for x in m["reads"]:
@@ -643,8 +644,8 @@ def diff(a, b):
             if not y or "receipt" not in x:
                 continue
             same = ma["pins"].get(x["system"], {}).get("idsSha") == mb["pins"].get(x["system"], {}).get("idsSha")
-            ba = sum(y["census"]["byRepresentation"].get("box", {"focus": 0, "context": 0}).values())
-            bb = sum(x["census"]["byRepresentation"].get("box", {"focus": 0, "context": 0}).values())
+            ba = sum(y["census"]["byRepresentation"].get("oriented-box", {"focus": 0, "context": 0}).values())
+            bb = sum(x["census"]["byRepresentation"].get("oriented-box", {"focus": 0, "context": 0}).values())
             sa = ma["accuracy"].get(x["system"], {}).get("shareRotatedDrawnAxisAligned") if x["call"] == "context" and x["temp"] == "cold" else None
             sb = mb["accuracy"].get(x["system"], {}).get("shareRotatedDrawnAxisAligned") if x["call"] == "context" and x["temp"] == "cold" else None
             fmt = lambda v: "" if v is None else f"{v:.1%}"
@@ -662,7 +663,7 @@ def main():
     r.add_argument("--models", default="chadds,cleremont,manuella")
     r.add_argument("--label", default="main")
     r.add_argument("--baseline")
-    r.add_argument("--context", default="link-boxes")  # the product default; main before step 3 knew only boxes|meshes
+    r.add_argument("--context", choices=("overview", "meshes"), default="overview")
     r.add_argument("--pin", action="store_true")
     r.add_argument("--cold-each", action="store_true")
     r.add_argument("--settle", type=int, default=120)

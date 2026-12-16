@@ -14,11 +14,8 @@ MAGIC = 0x31435350  # "PSC1" little-endian
 # C# owns this contract (Scene.cs, SceneContracts.cs); scene-format-consumers.guard.test.ts keeps these in step.
 FORMAT = "space-scene-v6"
 REPRESENTATIONS = ("mesh", "oriented-box", "run")
-FRAMES = ("bounds", "symbol", "link")
-# Frames that do not follow the element: world bounds, or a link's source bounds through the link transform.
-# A square footprint in one of these is the signature of a rotated object drawn as an envelope (the 45 degree wing).
-# symbol frames follow the element, so a square footprint there is a square thing.
-ENVELOPE_FRAMES = ("bounds", "link")
+FRAMES = ("bounds", "symbol")
+# World bounds can hide a rotated footprint. Symbol frames follow the element.
 EQUAL_XY_FT = 0.01
 NOISE = (("center line", "MEP centre-line helper, not geometry"), ("centerline", "MEP centre-line helper, not geometry"),
          ("insulation", "insulation: a shell over a host"), ("lining", "lining: a shell inside a host"),
@@ -76,7 +73,7 @@ def score(meta):
     elements = meta["elements"]
     context = [e for e in elements if not e["focus"]]
     boxes = [e for e in context if e["representation"] == "oriented-box"]
-    envelopes = [e for e in boxes if e["orientedBox"]["frame"] in ENVELOPE_FRAMES]
+    envelopes = [e for e in boxes if e["orientedBox"]["frame"] == "bounds"]
     square = [e for e in envelopes if abs(dims(e)[0] - dims(e)[1]) <= EQUAL_XY_FT]
 
     by_category = collections.defaultdict(collections.Counter)

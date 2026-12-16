@@ -10,8 +10,8 @@ The driver switches the product files with `git checkout <ref> -- <files>` and r
 finish unless `git diff HEAD` is empty afterwards. Requests are verbs.py's (pinned picks, verbs-requests.json) in the Region shape.
 Per request: pass 1 (first touch) and pass 2 (repeat); wall s, host ms, Revit private bytes before/after and 4 Hz peak. A refusal or
 error is recorded as the answer (A must be able to refuse a Curve2D sweep) and does not stop the run; any IsModified does.
---extras link,meshes,ladder (Chadds): the read-cost ladder, one kind per process so each first touch is cold. link: SA 7 and SA 7 + EX 7 scenes under
-link-boxes; meshes: SA 7 meshes at 2, 5, 10, 15 ft; ladder: nested boxes through space-census (count, time, memory).
+--extras overview,meshes,ladder (Chadds): the read-cost ladder, one kind per process so each first touch is cold. overview: SA 7 and SA 7 + EX 7 scenes under
+overview; meshes: SA 7 meshes at 2, 5, 10, 15 ft; ladder: nested boxes through space-census (count, time, memory).
 """
 import argparse, json, os, subprocess, sys, time
 from pathlib import Path
@@ -192,9 +192,9 @@ def run_variant(variant, model, args, out, results, pins):
                 read.update({"verb": r["verb"], "pass": pas, "reqId": r["id"]})
                 proc["reads"].append(read)
         extras = (args.extras or "").split(",")
-        if model == "chadds" and "link" in extras:
-            scenes(s, ps, ev, proc, fixture[model]["SA 7"]["ids"], "sa7", [("link-boxes", 15)])
-            scenes(s, ps, ev, proc, fixture[model]["SA 7"]["ids"] + fixture[model]["EX 7"]["ids"], "sa7ex7", [("link-boxes", 15)])
+        if model == "chadds" and "overview" in extras:
+            scenes(s, ps, ev, proc, fixture[model]["SA 7"]["ids"], "sa7", [("overview", 15)])
+            scenes(s, ps, ev, proc, fixture[model]["SA 7"]["ids"] + fixture[model]["EX 7"]["ids"], "sa7ex7", [("overview", 15)])
         if model == "chadds" and "meshes" in extras:
             scenes(s, ps, ev, proc, fixture[model]["SA 7"]["ids"], "sa7", [("meshes", 2), ("meshes", 5), ("meshes", 10), ("meshes", 15)])
         if model == "chadds" and "ladder" in extras:
@@ -280,7 +280,7 @@ def main():
     r.add_argument("--models")
     r.add_argument("--variants", default="A,B")
     r.add_argument("--base-ref", default="85db8cb5")
-    r.add_argument("--extras", default="", help="comma list: link, meshes, ladder (Chadds, B)")
+    r.add_argument("--extras", default="", help="comma list: overview, meshes, ladder (Chadds, B)")
     r.add_argument("--label", default="admission")
     r.add_argument("--take", type=int, default=2)
     r.add_argument("--settle", type=float, default=20)

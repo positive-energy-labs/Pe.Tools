@@ -6,7 +6,6 @@ namespace Pe.Shared.RevitData.Space;
 public enum SceneContextRepresentation {
     [EnumMember(Value = "overview")] Overview,
     [EnumMember(Value = "none")] None,
-    [EnumMember(Value = "link-boxes")] LinkBoxes,
     [EnumMember(Value = "meshes")] Meshes
 }
 public enum SceneRepresentation {
@@ -21,8 +20,7 @@ public enum SceneRunShape {
 }
 public enum SceneBoxFrame {
     [EnumMember(Value = "bounds")] Bounds,
-    [EnumMember(Value = "symbol")] Symbol,
-    [EnumMember(Value = "link")] Link
+    [EnumMember(Value = "symbol")] Symbol
 }
 /// <param name="ContextPaddingFt">Reach: context is what lies within this distance of each focus element's own box, never a crop around the whole focus.</param>
 public sealed record SceneRequest(
@@ -48,7 +46,7 @@ public sealed record SceneRun(IReadOnlyList<double> Start, IReadOnlyList<double>
         // Reserve that displacement in the drawn radius, rather than tolerating a physical containment loss.
         : 1 / (Math.Cos(Math.PI / this.RadialSegments) - Math.Pow(2, -24)) - 1;
 }
-/// <summary>Box placed in host feet with explicit frame provenance. Link frames can overdraw elements rotated within their source. Axes are orthonormal and right-handed; HalfSize is in feet.</summary>
+/// <summary>Box in host feet aligned to host bounds or a family symbol. Axes are orthonormal and right-handed; HalfSize is in feet.</summary>
 public sealed record SceneOrientedBox(IReadOnlyList<double> Center, IReadOnlyList<double> AxisX,
     IReadOnlyList<double> AxisY, IReadOnlyList<double> AxisZ, IReadOnlyList<double> HalfSize,
     SceneBoxFrame Frame = SceneBoxFrame.Symbol);
@@ -66,7 +64,7 @@ public sealed record SceneSource(Placement Placement, string DocumentKey, long? 
     SceneSourceState State, string Name, SceneSourceRead? Read, string? SdkSource = null);
 /// <param name="Counted">Ids within reach, counted without loading.</param>
 /// <param name="Kept">Elements handed to representation.</param>
-/// <param name="Excluded">Ids within reach per exclusion class; classes may overlap. Quick-filter classes are removed before iteration; run-insulation is classified after reading its host. <c>no-geometry</c> (native geometry has nothing to draw: curtain hosts, reveals, openings) and <c>outside-crop</c> (geometry wholly outside the picture's crop) are classified after the geometry read and stay counted in Kept.</param>
+/// <param name="Excluded">Ids removed before iteration by each quick-filter class. Classes may overlap.</param>
 /// <param name="RejectedAfterLoad">Passed every quick filter, then refused by the managed gate: loaded for nothing.</param>
 /// <param name="CutByBound">Kept elements left out by a bound or a failed native read: missing native bounds, the triangle or acquisition budget, or a geometry read that threw.</param>
 /// <param name="QueryMilliseconds">The reach query; ExcludeMilliseconds the exclusion-class queries; IterateMilliseconds the element loads.</param>

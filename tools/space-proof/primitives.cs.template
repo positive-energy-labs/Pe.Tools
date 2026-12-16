@@ -1,7 +1,7 @@
 // Space proof native primitive witness (MAP proof gate, step 3). Read-only post-script for tools/space-proof/run.py:
 // __METADATA__ = decoded PSC1 metadata, __CACHE__ = the space-scenes dir holding <artifact id>.bin. Rebuilt 2026-10-31 from the
-// surviving cabe69e3 materialized copy (the frozen InstrumentBundle source was lost with worktree t3-5b8bc59c), plus the
-// link-frame branch. Containment tiers against runtime VertexTolerance: <=0.1x pass, 0.1-1x diagnose, >1x fail.
+// surviving cabe69e3 materialized copy (the frozen InstrumentBundle source was lost with worktree t3-5b8bc59c).
+// Containment tiers against runtime VertexTolerance: <=0.1x pass, 0.1-1x diagnose, >1x fail.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -17,8 +17,8 @@ public sealed class ArtifactPrimitives : PeScriptContainer {
   // Revit point resolution; pass <=0.1x; record/diagnose 0.1-1x without abort; fail >1x. Manuella SA42 adc1c811: inscribed4.098x, circumscribed0.0196x, folded insulation0.0264x.
   var vertexTolerance=doc.Application.VertexTolerance;
   if(!double.IsFinite(vertexTolerance) || vertexTolerance<=0)throw new Exception("Invalid native VertexTolerance");
-  var errors=new JArray(); var residuals=new Dictionary<string,JObject>(); var failed=0;var boxes=0;var linkBoxes=0;var runs=0;var paths=0;var meshes=0;long meshTriangles=0;var surfaceChecks=0;var surfaceMissing=0;var maxSurfaceExcess=0.0;
-  double maxMeshDeviation=0,maxMeshBound=0,maxMeshRatio=0,maxEnvelopeExcess=0,maxEnvelopeBound=0;var crop=meta["bounds"]!;
+  var errors=new JArray(); var residuals=new Dictionary<string,JObject>(); var failed=0;var boxes=0;var runs=0;var paths=0;var meshes=0;long meshTriangles=0;var surfaceChecks=0;var surfaceMissing=0;var maxSurfaceExcess=0.0;
+  double maxMeshDeviation=0,maxMeshBound=0,maxMeshRatio=0;var crop=meta["bounds"]!;
   var meshClasses=new Dictionary<string,int>();var nestedMeshes=0;var multipleInstanceMeshes=0;var modifiedFamilyMeshes=0;
   long insulationMeshVertices=0,insulationRunVertices=0,curvedMeshVertices=0; JObject worstMesh=null;double maxInsulationMeshDeviation=0,maxInsulationMeshBound=0,maxInsulationRunExcess=0,maxInsulationRunBound=0;
   long facetVertices=0,inscribedOutsideVertices=0;double maxInscribedFacetExcess=0,maxCircumscribedFacetExcess=0,maxFacetBound=0;
@@ -118,49 +118,19 @@ public sealed class ArtifactPrimitives : PeScriptContainer {
    }
    if(representation=="oriented-box") {
     boxes++;
-    if((string)row["orientedBox"]!["frame"]! == "triangles") {
-     if(e is not DirectShape) {Error(row,"triangle envelope is not a DirectShape");continue;}
-     var envelope=row["orientedBox"]!;var axes=new[]{P(envelope["axisX"]!),P(envelope["axisY"]!),P(envelope["axisZ"]!)};
-     var envelopeCenter=P(envelope["center"]!);var envelopeHalf=P(envelope["halfSize"]!);var sizes=new[]{envelopeHalf.X,envelopeHalf.Y,envelopeHalf.Z};
-     var outside=false;var triangleFrame=false;var vertices=0;
-     void Triangle(XYZ a,XYZ b,XYZ c) {
-      vertices+=3;
-      var normal=(b-a).CrossProduct(c-a);if(normal.GetLength()<1e-10)return;normal=normal.Normalize();
-      foreach(var edge in new[]{b-a,c-a,c-b}) {
-       if(edge.GetLength()<1e-10)continue;var unit=edge.Normalize();
-       for(var j=0;j<3;j++)for(var k=0;k<3;k++)
-        if(j!=k && Math.Abs(axes[j].DotProduct(normal))>Math.Cos(Math.PI/180) && Math.Abs(axes[k].DotProduct(unit))>Math.Cos(Math.PI/180))triangleFrame=true;
-      }
-     }
-     foreach(var detail in new[]{ViewDetailLevel.Medium,ViewDetailLevel.Fine})EachTriangle(e,transform,detail,Triangle,(original,rounded)=>{
-      var points=new[]{original.A,original.B,original.C};
-      for(var k=0;k<3;k++)for(var j=0;j<3;j++) {
-       var excess=Math.Abs((points[k]-Point.Of(envelopeCenter)).Dot(Point.Of(axes[j])))-sizes[j];
-       var bound=rounded[k].Error+32*Math.Pow(2,-53)/(1-32*Math.Pow(2,-53))*(points[k].Length+envelopeCenter.GetLength()+sizes[j]);
-       maxEnvelopeExcess=Math.Max(maxEnvelopeExcess,excess);maxEnvelopeBound=Math.Max(maxEnvelopeBound,bound);
-       if(excess>bound)outside=true;
-      }
-     });
-     if(vertices==0 || outside || !triangleFrame)Error(row,"triangle envelope native check: vertices="+vertices+", outside="+outside+", ownFaceFrame="+triangleFrame);
-     continue;
-    }
-    if((string)row["orientedBox"]!["frame"]! == "link") {
-     // Interim IFC default (MAP Owed): the element's own bounding box in its link's frame, then the link transform.
-     // Its axes must be the link placement's; every native vertex must lie inside it (containment, never orientation).
-     if(e is not DirectShape) {Error(row,"link-frame box is not a DirectShape");continue;}
-     var lb=row["orientedBox"]!;var laxes=new[]{P(lb["axisX"]!),P(lb["axisY"]!),P(lb["axisZ"]!)};
-     if(Math.Abs(laxes[0].DotProduct(transform.BasisX))<1-1e-7 || Math.Abs(laxes[1].DotProduct(transform.BasisY))<1-1e-7 || Math.Abs(laxes[2].DotProduct(transform.BasisZ))<1-1e-7) {Error(row,"link-frame box axes differ from the link placement");continue;}
-     var lcenter=P(lb["center"]!);var lhalf=P(lb["halfSize"]!);var lsizes=new[]{lhalf.X,lhalf.Y,lhalf.Z};var lvertices=0;
-     foreach(var detail in new[]{ViewDetailLevel.Medium,ViewDetailLevel.Fine})EachTriangle(e,transform,detail,(_,_,_)=>lvertices+=3,(original,rounded)=>{
-      var points=new[]{original.A,original.B,original.C};
-      for(var k=0;k<3;k++)for(var j=0;j<3;j++) {
-       var excess=Math.Abs((points[k]-Point.Of(lcenter)).Dot(Point.Of(laxes[j])))-lsizes[j];
-       var bound=rounded[k].Error+32*Math.Pow(2,-53)/(1-32*Math.Pow(2,-53))*(points[k].Length+lcenter.GetLength()+lsizes[j]);
-       maxEnvelopeExcess=Math.Max(maxEnvelopeExcess,excess);maxEnvelopeBound=Math.Max(maxEnvelopeBound,bound);
-       Containment(row,"link envelope",excess);
-      }
-     });
-     linkBoxes++;if(lvertices==0)Error(row,"link-frame box has no native vertices");
+    if((string)row["orientedBox"]!["frame"]! == "bounds") {
+     var envelope=row["orientedBox"]!;
+     using var nativeBounds=e.get_BoundingBox(null);
+     if(nativeBounds==null){Error(row,"overview has no native bounds");continue;}
+     var corners=(from x in new[]{nativeBounds.Min.X,nativeBounds.Max.X}
+                  from y in new[]{nativeBounds.Min.Y,nativeBounds.Max.Y}
+                  from z in new[]{nativeBounds.Min.Z,nativeBounds.Max.Z}
+                  select transform.OfPoint(nativeBounds.Transform.OfPoint(new XYZ(x,y,z)))).ToArray();
+     var lo=new XYZ((float)corners.Min(p=>p.X),(float)corners.Min(p=>p.Y),(float)corners.Min(p=>p.Z));
+     var hi=new XYZ((float)corners.Max(p=>p.X),(float)corners.Max(p=>p.Y),(float)corners.Max(p=>p.Z));
+     if(!P(envelope["axisX"]!).IsAlmostEqualTo(XYZ.BasisX)||!P(envelope["axisY"]!).IsAlmostEqualTo(XYZ.BasisY)
+        ||!P(envelope["axisZ"]!).IsAlmostEqualTo(XYZ.BasisZ)||P(envelope["center"]!).DistanceTo((lo+hi)*0.5)>1e-7
+        ||P(envelope["halfSize"]!).DistanceTo((hi-lo)*0.5)>1e-7)Error(row,"overview differs from native bounds in host axes");
      continue;
     }
     if((string)row["orientedBox"]!["frame"]! != "symbol") {Error(row,"unknown box frame provenance");continue;}
@@ -303,7 +273,7 @@ public sealed class ArtifactPrimitives : PeScriptContainer {
   var residualFiles=new JArray();var residualRows=residuals.Values.ToArray();
   for(var start=0;start<residualRows.Length;start+=1000){var file=Artifacts.WriteText("containment-residuals-"+start+".json",new JArray(residualRows.Skip(start).Take(1000)).ToString(Newtonsoft.Json.Formatting.None),"application/json");residualFiles.Add(file.FullPath);}
   var residualSummary=new JArray(residualRows.GroupBy(r=>(string)r["kind"]!).Select(g=>new JObject{["kind"]=g.Key,["elements"]=g.Count(),["maxRatio"]=g.Max(r=>(double)r["ratio"]!)}));
-  Result(new JObject {["worstMesh"]=worstMesh,["curvedMeshVerticesChecked"]=curvedMeshVertices,["containmentResiduals"]=residualSummary,["containmentResidualFiles"]=residualFiles,["hostInsulation"]=hostInsulation,["nativeVertexToleranceFt"]=vertexTolerance,["inscribedFacetExcursionRatio"]=maxInscribedFacetExcess/vertexTolerance,["circumscribedFacetExcursionRatio"]=maxCircumscribedFacetExcess/vertexTolerance,["foldedInsulationExcursionRatio"]=maxInsulationRunExcess/vertexTolerance,["roundFacetVerticesChecked"]=facetVertices,["inscribedOutsideVertices"]=inscribedOutsideVertices,["maxInscribedFacetExcessFt"]=maxInscribedFacetExcess,["maxCircumscribedFacetExcessFt"]=maxCircumscribedFacetExcess,["maxFacetArithmeticBoundFt"]=maxFacetBound,["missingInsulationCandidatesChecked"]=missingInsulationChecked,["boxesChecked"]=boxes,["linkBoxesChecked"]=linkBoxes,["runsChecked"]=runs,["curvedPathsChecked"]=paths,["meshesChecked"]=meshes,["meshNativeClasses"]=JObject.FromObject(meshClasses),["nestedInstanceMeshes"]=nestedMeshes,["multipleRootInstanceMeshes"]=multipleInstanceMeshes,["modifiedFamilyMeshes"]=modifiedFamilyMeshes,["meshTrianglesChecked"]=meshTriangles,["maxMeshDeviationFt"]=maxMeshDeviation,["maxDerivedMeshBoundFt"]=maxMeshBound,["maxMeshDeviationBoundRatio"]=maxMeshRatio,["maxEnvelopeExcessFt"]=maxEnvelopeExcess,["maxDerivedEnvelopeBoundFt"]=maxEnvelopeBound,["meshBoundRule"]="Native tessellation triangle; exact float32 placement residuals + convex interpolation of endpoint residual bounds + each Vector3.Lerp rounding residual; directed-interval triangle distance predicate + gamma128 endpoint/clip arithmetic. No analytic curved-surface claim.",["roundSurfaceChecks"]=surfaceChecks,["roundSurfaceMissing"]=surfaceMissing,["maxNativeSurfaceExcessFt"]=maxSurfaceExcess,["insulationMeshVerticesChecked"]=insulationMeshVertices,["maxInsulationMeshDeviationFt"]=maxInsulationMeshDeviation,["maxInsulationMeshBoundFt"]=maxInsulationMeshBound,["insulationRunVerticesChecked"]=insulationRunVertices,["maxInsulationRunExcessFt"]=maxInsulationRunExcess,["maxInsulationRunBoundFt"]=maxInsulationRunBound,["failures"]=failed,["errors"]=errors,["modifiedBefore"]=modified,["modifiedAfter"]=doc.IsModified});
+  Result(new JObject {["worstMesh"]=worstMesh,["curvedMeshVerticesChecked"]=curvedMeshVertices,["containmentResiduals"]=residualSummary,["containmentResidualFiles"]=residualFiles,["hostInsulation"]=hostInsulation,["nativeVertexToleranceFt"]=vertexTolerance,["inscribedFacetExcursionRatio"]=maxInscribedFacetExcess/vertexTolerance,["circumscribedFacetExcursionRatio"]=maxCircumscribedFacetExcess/vertexTolerance,["foldedInsulationExcursionRatio"]=maxInsulationRunExcess/vertexTolerance,["roundFacetVerticesChecked"]=facetVertices,["inscribedOutsideVertices"]=inscribedOutsideVertices,["maxInscribedFacetExcessFt"]=maxInscribedFacetExcess,["maxCircumscribedFacetExcessFt"]=maxCircumscribedFacetExcess,["maxFacetArithmeticBoundFt"]=maxFacetBound,["missingInsulationCandidatesChecked"]=missingInsulationChecked,["boxesChecked"]=boxes,["runsChecked"]=runs,["curvedPathsChecked"]=paths,["meshesChecked"]=meshes,["meshNativeClasses"]=JObject.FromObject(meshClasses),["nestedInstanceMeshes"]=nestedMeshes,["multipleRootInstanceMeshes"]=multipleInstanceMeshes,["modifiedFamilyMeshes"]=modifiedFamilyMeshes,["meshTrianglesChecked"]=meshTriangles,["maxMeshDeviationFt"]=maxMeshDeviation,["maxDerivedMeshBoundFt"]=maxMeshBound,["maxMeshDeviationBoundRatio"]=maxMeshRatio,["meshBoundRule"]="Native tessellation triangle; exact float32 placement residuals + convex interpolation of endpoint residual bounds + each Vector3.Lerp rounding residual; directed-interval triangle distance predicate + gamma128 endpoint/clip arithmetic. No analytic curved-surface claim.",["roundSurfaceChecks"]=surfaceChecks,["roundSurfaceMissing"]=surfaceMissing,["maxNativeSurfaceExcessFt"]=maxSurfaceExcess,["insulationMeshVerticesChecked"]=insulationMeshVertices,["maxInsulationMeshDeviationFt"]=maxInsulationMeshDeviation,["maxInsulationMeshBoundFt"]=maxInsulationMeshBound,["insulationRunVerticesChecked"]=insulationRunVertices,["maxInsulationRunExcessFt"]=maxInsulationRunExcess,["maxInsulationRunBoundFt"]=maxInsulationRunBound,["failures"]=failed,["errors"]=errors,["modifiedBefore"]=modified,["modifiedAfter"]=doc.IsModified});
  }
  static void EachTriangle(Element element,Transform transform,ViewDetailLevel detail,Action<XYZ,XYZ,XYZ> triangle,Action<Triangle,Rounded[]> detailed=null,Action<int> instanceDepth=null,Action<int> rootCount=null) {
   void MeshVertices(Mesh mesh,Transform placed,IReadOnlyList<Transform> stages) {

@@ -8,7 +8,7 @@ namespace Pe.Revit.Tests;
 /// <summary>Native representations preserve element frames, curved bodies, insulation and mesh-only context.</summary>
 public sealed class SpaceContextRepresentationProofTests {
     [Test]
-    public void DetailedLinkBoxesUsesNativeMeshesForDirectShapesWithoutAnElementFrame(UIApplication uiApplication) {
+    public void MeshesKeepEveryDirectShapeInReachAndNoneSkipsContext(UIApplication uiApplication) {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             DirectShape focus;
@@ -22,7 +22,7 @@ public sealed class SpaceContextRepresentationProofTests {
                 transaction.Commit();
             }
             using var bytes = new MemoryStream();
-            var scene = Scene.Write(document, new SceneRequest([focus.Id.Value()], 100, MaxTriangles: 1000, ContextRepresentation: SceneContextRepresentation.LinkBoxes), bytes);
+            var scene = Scene.Write(document, new SceneRequest([focus.Id.Value()], 100, MaxTriangles: 1000, ContextRepresentation: SceneContextRepresentation.Meshes), bytes);
             Assert.That(scene.Format, Is.EqualTo("space-scene-v6"));
             Assert.That(scene.Elements.Select(row => row.Handle.ElementId), Is.EquivalentTo(expectedIds),
                 "A triangle budget must not become a box candidate cap. Actual: " + string.Join(", ",
@@ -61,7 +61,7 @@ public sealed class SpaceContextRepresentationProofTests {
                 transaction.Commit();
             }
             using var bytes = new MemoryStream();
-            var scene = Scene.Write(document, new SceneRequest([round.Id.Value(), rectangular.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.LinkBoxes), bytes);
+            var scene = Scene.Write(document, new SceneRequest([round.Id.Value(), rectangular.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None), bytes);
             Assert.That(scene.Elements.All(row => row.Focus && row.Representation == SceneRepresentation.Run && row.VertexCount == 0), Is.True);
             Assert.That(scene.Triangles, Is.Zero);
             Assert.That(scene.Work.NativeGeometryCalls, Is.Zero);
@@ -137,7 +137,7 @@ public sealed class SpaceContextRepresentationProofTests {
             var connector = manager.Connectors.Cast<Connector>().First();
             Assert.That(hostRun.DiameterFt, Is.EqualTo(2 * connector.Radius + 2 * insulation.Thickness).Within(1e-8));
             using var bytes = new MemoryStream();
-            var scene = Scene.Write(document, new SceneRequest([insulation.Id.Value(), flex.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.LinkBoxes), bytes);
+            var scene = Scene.Write(document, new SceneRequest([insulation.Id.Value(), flex.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None), bytes);
             Assert.That(scene.UnavailableElements, Is.Empty);
             Assert.That(scene.Elements.Select(row => row.Handle.ElementId), Is.EquivalentTo(new[] { insulation.Id.Value(), flex.Id.Value() }));
             Assert.That(scene.Elements.All(row => row.Focus), Is.True);
@@ -150,7 +150,7 @@ public sealed class SpaceContextRepresentationProofTests {
     }
 
     [Test]
-    public void FittingInsulationKeepsItsOwnMeshWhileRepresentedRunsAbsorbTheirs(UIApplication uiApplication) {
+    public void MeshContextKeepsRunAndFittingInsulationAndPublishesEveryFittingVertex(UIApplication uiApplication) {
         var document = MechanicalDocument(uiApplication);
         try {
             Duct duct;
@@ -175,9 +175,9 @@ public sealed class SpaceContextRepresentationProofTests {
                 transaction.Commit();
             }
             using var bytes = new MemoryStream();
-            var scene = Scene.Write(document, new SceneRequest([duct.Id.Value()], 20, ContextRepresentation: SceneContextRepresentation.LinkBoxes), bytes);
+            var scene = Scene.Write(document, new SceneRequest([duct.Id.Value()], 20, ContextRepresentation: SceneContextRepresentation.Meshes), bytes);
             Assert.That(scene.Completeness.Complete, Is.True);
-            Assert.That(scene.Elements.Any(e => e.Handle.ElementId == runInsulation.Id.Value()), Is.False);
+            Assert.That(scene.Elements.Any(e => e.Handle.ElementId == runInsulation.Id.Value()), Is.True);
             var drawn = scene.Elements.Single(e => e.Handle.ElementId == fittingInsulation.Id.Value());
             Assert.That(drawn.Representation, Is.EqualTo(SceneRepresentation.Mesh));
             Assert.That(drawn.VertexCount, Is.GreaterThan(0));
@@ -190,13 +190,6 @@ public sealed class SpaceContextRepresentationProofTests {
             foreach (var triangle in native)
                 foreach (var point in new[] { triangle.A, triangle.B, triangle.C })
                     Assert.That(points, Does.Contain(point), "Every native insulation vertex must be published.");
-
-            using var meshBytes = new MemoryStream();
-            var meshes = Scene.Write(document, new SceneRequest([duct.Id.Value()], 20,
-                ContextRepresentation: SceneContextRepresentation.Meshes), meshBytes);
-            Assert.That(meshes.Elements.Any(e => e.Handle.ElementId == runInsulation.Id.Value()), Is.True,
-                "A bare host mesh cannot absorb run insulation.");
-            Assert.That(meshes.Elements.Any(e => e.Handle.ElementId == fittingInsulation.Id.Value()), Is.True);
         } finally { document.Close(false); }
     }
 
