@@ -27,6 +27,11 @@
 
     <ItemGroup>
         <Compile Include="../../eng/PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptProjectGenerator.cs" Link="Scripting/Linked/ScriptProjectGenerator.cs" />
+        <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptFileTemplates.cs" Link="Scripting/Linked/ScriptFileTemplates.cs" />
+        <Compile Include="../Pe.Revit.Scripting/References/CsProjReader.cs" Link="Scripting/Linked/CsProjReader.cs" />
+        <Compile Include="../Pe.Revit.Scripting/References/ResolvedScriptProject.cs" Link="Scripting/Linked/ResolvedScriptProject.cs" />
+        <Compile Include="../Pe.Revit.Scripting/Storage/RevitScriptingStorageLocations.cs" Link="Scripting/Linked/RevitScriptingStorageLocations.cs" />
         <None Include="../Pe.Shared.Tests/RevitData/Fixtures/Ashrae/*.tbl" Link="Fixtures/Ashrae/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

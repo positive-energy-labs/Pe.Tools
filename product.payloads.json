@@ -35,7 +35,14 @@
       "app/bin/runtime/node.exe",
       "app/bin/t3/dist/bin.mjs",
       "app/bin/t3/dist/archive-cache.mts",
-      "app/bin/t3/runtime.tar.gz"
+      "app/bin/t3/runtime.tar.gz",
+      "app/bin/space/Pe.Space.Runner.exe",
+      "app/bin/space/Pe.Space.Runner.dll",
+      "app/bin/space/Pe.Space.Runner.deps.json",
+      "app/bin/space/Pe.Space.Runner.runtimeconfig.json",
+      "app/bin/space/Pe.Space.dll",
+      "app/bin/space/Pe.Shared.RevitData.dll",
+      "app/bin/space/coreclr.dll"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],
@@ -140,6 +147,12 @@
       "entry": "dist/bin.mjs",
       "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-5b2977eb99/t3-win-x64-5b2977eb9933788809ea772d1b5a6f70d2850958.tar.gz",
       "sha256": "8cd72cd5d31bbdd9f9a3b1602ebe2d1521aa6ee6e86a7a8b13335da1f9e3970d"
+    },
+    {
+      "type": "VersionedApp",
+      "name": "space",
+      "source": ".artifacts/publish/installer/space",
+      "entry": "Pe.Space.Runner.exe"
     },
     {
       "type": "VersionedApp",

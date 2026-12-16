@@ -83,6 +83,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         await Task.WhenAll(
             PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "host"), "Pe.Host.Launcher", signing, cancellationToken),
             PublishAppAsync(context, rootDirectory, layout.Artifacts.PublishRoot, ReadPayload(sourceManifestPath, "pea"), "Pea.Launcher", signing, cancellationToken),
+            PublishSpaceRunnerAsync(context, rootDirectory, ReadPayload(sourceManifestPath, "space"), signing, cancellationToken),
             StageT3Async(context, rootDirectory, ReadPayload(sourceManifestPath, "t3"), cancellationToken)
         );
         await StageNodeAsync(rootDirectory, ReadPayload(sourceManifestPath, "runtime"), signing, cancellationToken);
@@ -204,6 +205,53 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         pe.PEHeaders.CoffHeader.Machine.ShouldBe(Machine.Amd64, $"Expected a Windows x64 launcher: {path}");
         var header = pe.PEHeaders.PEHeader ?? throw new InvalidDataException($"Missing PE header: {path}");
         header.Subsystem.ShouldBe(expectedSubsystem, $"Wrong launcher subsystem: {path}");
+    }
+
+    private static async Task PublishSpaceRunnerAsync(
+        IModuleContext context,
+        Folder rootDirectory,
+        Payload payload,
+        PackageSigningResult signing,
+        CancellationToken cancellationToken
+    ) {
+        var project = Path.Combine(rootDirectory.Path, "dotnet", "Pe.Space.Runner", "Pe.Space.Runner.csproj");
+        var output = Path.Combine(rootDirectory.Path, payload.Source);
+        if (Directory.Exists(output))
+            Directory.Delete(output, recursive: true);
+        Directory.CreateDirectory(output);
+
+        await context.Shell.Command.ExecuteCommandLineTool(
+            new GenericCommandLineToolOptions("dotnet") {
+                Arguments = [
+                    "publish", project,
+                    "-c", "Release",
+                    "-r", "win-x64",
+                    "--self-contained", "true",
+                    "-p:PublishTrimmed=false",
+                    "-p:PublishSingleFile=false",
+                    "-o", output
+                ]
+            },
+            new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
+            cancellationToken
+        );
+
+        var entry = payload.Required("entry");
+        var files = new Folder(output);
+        foreach (var required in new[] {
+            entry,
+            "Pe.Space.Runner.dll",
+            "Pe.Space.Runner.deps.json",
+            "Pe.Space.Runner.runtimeconfig.json",
+            "Pe.Space.dll",
+            "Pe.Shared.RevitData.dll",
+            "coreclr.dll"
+        }) {
+            files.GetFile(required).Exists.ShouldBeTrue(
+                $"Space runner self-contained publish is missing required file '{required}' in {output}.");
+        }
+
+        signing.SignAndVerifyFile(Path.Combine(output, entry));
     }
 
     private static Task StageT3Async(IModuleContext context, Folder root, Payload payload, CancellationToken cancellationToken) =>

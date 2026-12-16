@@ -5,7 +5,12 @@ export { desktopContentStoreLayer } from "./content-store.ts";
 export {
   classifyRevitCliOpState,
   classifyRevitCliReply,
+  desktopSpaceRunnerLayer,
+  encodeSpaceReplayFrame,
   makeRevitLaunchStep,
+  resolveSpaceRunnerExecutable,
+  type DesktopSpaceRunnerOptions,
+  type SpaceRunnerCommand,
 } from "./contributions.ts";
 export { type T3McpSession, type T3RunLifecycleEvent } from "./plugin-types.ts";
 export { desktopPrincipalVerifierLayer } from "./principal-verifier.ts";
