@@ -198,10 +198,14 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   // Scene3D's hover (scene3d.tsx aim) declares the element on the canvas. Where the displayed read
   // supplies its references, as every Work route with attention does (duct-systems included), it
   // writes data-revit-refs only, never data-revit-ids (observation.tsx observedElements). A ref
-  // with a null elementId marks a linked element or one the read never captured, and the picture
-  // selects only captured members (picture.tsx pick), so only an all-named declaration is pickable.
+  // with a null elementId marks a linked element or one the read never captured; scene-target.ts
+  // still appends the host element's own { elementId, uniqueId }. Real system ducts/fittings also
+  // frequently carry an issue marker (data-issue), whose click (picture.tsx pickMark) still selects
+  // and populates [data-picture-readout="selection"]. Prefer a clean non-issue captured member, and
+  // fall back to a hovered host issue marker when no clean captured member falls under the 300 probes.
   const outcomes: Record<string, number> = {};
   const samples: Record<string, unknown> = {};
+  let issueFallback: { px: number; py: number; hit: string } | null = null;
   for (let i = 0; i < 300; i++) {
     const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
     const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
@@ -222,6 +226,9 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     const refs: unknown = probe?.refs ? JSON.parse(probe.refs) : null;
     const captured = !!probe?.ids || Array.isArray(refs) && refs.length > 0 &&
       refs.every((r: { elementId?: unknown }) => typeof r?.elementId === "number");
+    const hostRef = !!probe?.ids || Array.isArray(refs) && refs.some(
+      (r: { elementId?: unknown; linkInstanceIds?: unknown }) =>
+        typeof r?.elementId === "number" && !(Array.isArray(r.linkInstanceIds) && r.linkInstanceIds.length > 0));
     const outcome = !probe ? "no new frame" : probe.on !== "canvas" ? `over ${probe.on}` :
       probe.issue ? "issue marker" : captured ? "captured member" : refs ? "linked or uncaptured" : "no element";
     outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
@@ -231,6 +238,20 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       await mouse("mouseReleased", px, py);
       return { px, py, hit: probe!.ids ?? probe!.refs, probes: i + 1, outcomes };
     }
+    if (outcome === "issue marker" && hostRef && !issueFallback)
+      issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)! };
+  }
+  if (issueFallback) {
+    const { px, py, hit } = issueFallback;
+    await mouse("mouseMoved", px, py);
+    const frame = await page.evaluate(() => window.proofFrame);
+    for (let j = 0; j < 20; j++) {
+      await poll(16);
+      if (await page.evaluate((f: number) => window.proofFrame > f, frame)) break;
+    }
+    await mouse("mousePressed", px, py, 1);
+    await mouse("mouseReleased", px, py);
+    return { px, py, hit, kind: "issue-marker", probes: 300, outcomes };
   }
   throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
