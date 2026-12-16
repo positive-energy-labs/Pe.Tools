@@ -52,9 +52,10 @@ internal sealed class Clearance {
         new(_corridor, from, to, widthFt, heightFt, _clearance, _cell, check == null ? 3 : 1,
             [.._keepOuts, ..planned ?? []], CheckPolyline: check);
 
-    // The only caller that may name subjects as self: an in-process seam, never a wire field. Self is the route's own
-    // recorded members and, for a terminal leg, that leg's mating terminal alone.
-    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self) => Routing.Route(_world, request, self);
+    // The only caller that may name subjects as self or as a landing terminal: an in-process seam, never a wire field.
+    // Self is the route's own recorded members; a terminal leg also names its mating terminal, never as self.
+    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self, SubjectExclusion? toTerminal = null) =>
+        Routing.Route(_world, request, self, toTerminal);
 
     internal static double[] Axis(double[] a, double[] b) {
         var d = new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
@@ -78,11 +79,13 @@ internal sealed class Clearance {
     }
 
     /// <summary>
-    ///     A terminal leg's only contact exemption: its own mating terminal. Exception to "verify to the port"
-    ///     (RoutePort.Connection): Space reads a terminal's faces as packed floats, so flush contact can never be
-    ///     witnessed and a Connection port would always read UNKNOWN. The leg is therefore swept all the way to its
-    ///     live end with that one terminal left out in process; every other body, however thin, between the duct
-    ///     and the terminal face still blocks. The terminal is never self for any other leg or fitting.
+    ///     A terminal leg's only contact exemption: its own mating terminal, on its final approach alone. Exception to
+    ///     "verify to the port" (RoutePort.Connection): Space reads a terminal's faces as packed floats, so flush
+    ///     contact can never be witnessed and a Connection port would always read UNKNOWN. The leg is therefore swept
+    ///     all the way to its live end, and Space exempts this terminal only on the last straight run, arriving along
+    ///     the connector axis from outside, and only behind the connector face. Every earlier run and bend of the leg,
+    ///     every other leg and every fitting still read it as an obstacle, verified like any other body (a terminal
+    ///     Space cannot verify as a closed solid leaves the leg UNKNOWN, as it already did for every sibling leg).
     /// </summary>
     internal static SubjectExclusion Mating(Document doc, Connector terminal) => Subject(doc, terminal.Owner);
 
@@ -137,7 +140,7 @@ internal sealed class Clearance {
                 }
                 planned = [..tap?.Planned ?? [], ..siblings];
             }
-            IReadOnlyList<SubjectExclusion> exempt = self;
+            SubjectExclusion? mating = null;
             if (path.TerminalId != 0) {
                 var connector = DraftIdentity.Target(_doc, path);
                 if (TerminalAxis(connector) is not { } axis) {
@@ -152,23 +155,30 @@ internal sealed class Clearance {
                     continue;
                 }
                 to = Free(points[^1], axis);
-                exempt = [..self, Mating(_doc, connector)];
+                mating = Mating(_doc, connector);
             }
             var request = Request(from, to, w, h, planned, points);
-            var answer = Route(request, exempt);
+            var answer = Route(request, self, mating);
             var option = answer.Certified.Concat(answer.Advisory).FirstOrDefault();
             results.Add(option == null
                 ? new(path, RouteVerdict.Unknown, answer.Refusal ?? "No verdict.", null)
                 : new(path, option.Verdict, option.Reason, Blocker(option)));
             if (option is { Verdict: RouteVerdict.Clear } && Orthogonal(points))
-                _verified.AddRange(new CorridorRouter(request).Envelope(points)
-                    .Select(b => new Aabb(b.Box[0], b.Box[1], b.Box[2], b.Box[3], b.Box[4], b.Box[5])));
+                _verified.AddRange(Verified(new CorridorRouter(request).Envelope(points), mating != null)
+                    .Select(b => new Aabb(b[0], b[1], b[2], b[3], b[4], b[5])));
             if (path.Kind == "trunk" && Orthogonal(live[path.Key]))
                 trunkBodies = new CorridorRouter(request).Envelope(live[path.Key]);
             else if (path.Kind == "branch" && Orthogonal(points))
                 siblings.AddRange(new CorridorRouter(request).Envelope(points).Select(b => b.Box));
         }
         return results;
+    }
+
+    // The bodies a CLEAR check verified against every obstacle. A terminal leg's final straight run was verified with
+    // its terminal exempt, so it is no cover: a fitting reaching into it must clear that terminal on its own (Body).
+    private static IEnumerable<double[]> Verified(IReadOnlyList<(double[] Box, bool Bend)> envelope, bool landsOnTerminal) {
+        var last = landsOnTerminal ? envelope.Select((b, i) => (b, i)).Last(x => !x.b.Bend).i : -1;
+        return envelope.Where((_, i) => i != last).Select(b => b.Box);
     }
 
     // Exact on-axis test: a connected leg ends at the connector itself; a near-connect leg (occupied terminal or

@@ -238,6 +238,44 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
     }
 
+    // B5 (mk-cut-b5-final): a branch's own terminal is an obstacle for every run, bend and fitting except its final
+    // approach. A 4 ft terminal stands through the trunk's elevation with its connector 2 ft above the trunk, facing up,
+    // so Solve detours up and over it. Dragged so its first run passes through the terminal's lower body before rising
+    // and coming back down onto the same connector, the branch refuses Commit naming the terminal and restores the
+    // exact draft; dragged back onto the solved detour, it commits and connects.
+    [Test]
+    public void A_branch_dragged_through_its_own_tall_terminal_refuses_Commit(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal(heightFt: 4, topFt: 2);
+        var port = f.Port(id).Origin;
+        Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"BRANCH {id} CLEAR"));
+        var branch = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{id}#")).OrderBy(Index).ToArray();
+        Assert.That(branch, Has.Length.EqualTo(4), "off the trunk face, up, over the terminal and down onto it");
+        var solved = branch.Select(LineOf).ToArray();
+        Assert.That(solved[^1].GetEndPoint(1).DistanceTo(port), Is.LessThan(1e-6), "the draft lands on the connector");
+        var start = solved[0].GetEndPoint(0);
+        var over = solved[^1].GetEndPoint(0).Z;
+        Assert.That(over, Is.GreaterThan(port.Z), "the solved route comes down onto the connector");
+        // Through the lower body at the trunk's elevation (the terminal spans Z - 2 to Z + 2), past it, back over it.
+        XYZ[] crossing = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), solved[^1].GetEndPoint(0), port];
+        void Drag(Func<int, (XYZ A, XYZ B)> line) => f.Edit(() => {
+            for (var i = 0; i < branch.Length; i++)
+                ((LocationCurve)branch[i].Location).Curve = Line.CreateBound(line(i).A, line(i).B);
+        });
+        Drag(i => (crossing[i], crossing[i + 1]));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("COMMIT REFUSED").And.Contain($"{id} BLOCKED")
+            .And.Contain("blocker").And.Contain($" {id} '"), "the terminal itself is the named blocker");
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the dragged draft's exact members survive the refused conversion");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty, "zero partial fittings");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+        Drag(i => (solved[i].GetEndPoint(0), solved[i].GetEndPoint(1)));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the terminal is exempt on its final approach");
+        Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
+    }
+
     // Every run and bend body Space reserves for the solved chains, from the trunk centreline (a superset of what
     // Commit verifies, so a probe outside these plus clearance is outside every verified run's reach).
     private static List<double[]> Envelopes(SolveDto record, double clearance) => record.Paths.SelectMany(p => {

@@ -54,8 +54,11 @@ internal static class Draft
             if (idx == 0) s.Incomplete = $"No placeable segment in {p.Key}. Adjust the route and re-solve.";
         }
         doc.Regenerate();
-        // The prior draft and its copied pieces were cleared in this unit, so every tagged placeholder is one made here.
-        if (made.Count == 0 || TK.MarkerPlaceholders(doc).Count != made.Count)
+        // Exactly the placeholders made here, each still in the model as a tagged placeholder. Other placeholders,
+        // whatever their tag, are not this draft's and are not counted.
+        if (made.Count == 0 || made.Select(d => d.Id).Distinct().Count() != made.Count
+            || made.Any(d => doc.GetElement(d.Id) is not Duct { IsPlaceholder: true } live
+                || live.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() != TK.Marker))
             throw new PlacementRefusedException("Draft creation did not produce the expected tagged placeholders.");
         say($"DRAFT: {made.Count} placeholder ducts placed (marker {TK.Marker}). They are draggable — commit converts what is in the model.");
         return made;

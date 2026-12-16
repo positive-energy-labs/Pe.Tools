@@ -33,6 +33,10 @@ public sealed class SpaceRouteTests {
         public RouteAnswer Solve(RouteRequest request, params SubjectExclusion[] self) =>
             new CorridorRouter(request, self).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
 
+        // Placement's terminal leg (Engine.Solve, Clearance.Check): the route's own members plus its mating terminal.
+        public RouteAnswer Approach(RouteRequest request, SubjectExclusion terminal) =>
+            new CorridorRouter(request, [], terminal).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
+
         public Read WithoutBodies() => new(
             this.Evidence with { Acquisition = [], Resolved = this.Evidence.Resolved with { Categories = [] } },
             this.Source with { Rows = [], Triangles = [] });
@@ -577,6 +581,66 @@ public sealed class SpaceRouteTests {
         Assert.That(route.Polyline, Is.EqualTo(new[] { request.From.Point, [10, 10, 9], request.To.Point }));
         Assert.That(read.Solve(request with { CheckPolyline = route.Polyline }).Certified.Single().Polyline, Is.EqualTo(route.Polyline));
         TestContext.WriteLine(string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
+    }
+
+    // B5: a branch's own terminal is exempt only on the confirmed final approach: the last straight run, arriving
+    // along the connector axis from its outward side, and only for the part of the terminal behind the connector face.
+    // A 4.5 ft tall terminal (body-7) whose 8 in connector faces up at (10,10,6) on its top face.
+    private static readonly Aabb TallTerminal = new(9.5, 9.5, 1.5, 10.5, 10.5, 6);
+    private static readonly SubjectExclusion Terminal7 = new("doc", Host, "body-7");
+    private static readonly double[][] Crossing = [[10, 2, 3], [10, 14, 3], [10, 14, 9], [10, 10, 9], [10, 10, 6]];
+    private static readonly double[][] AroundIt = [[10, 2, 3], [10, 6, 3], [10, 6, 9], [10, 10, 9], [10, 10, 6]];
+    private static readonly double[][] ShortDrop = [[2, 10, 7.3], [10, 10, 7.3], [10, 10, 6]];
+    private static readonly double[][] Sideways = [[2, 10, 6], [10, 10, 6]];
+
+    private static RouteRequest Approach(double[][] polyline) => new(
+        CorridorRouter.Around([..Crossing, ..AroundIt, ..ShortDrop], 8d / 12, J7Clearance, .5),
+        new(polyline[0], Axis(polyline[0], polyline[1]), .25), new([10, 10, 6], [0, 0, 1], .25),
+        8d / 12, 8d / 12, J7Clearance, .5, 1, CheckPolyline: polyline);
+
+    private static double[] Axis(double[] a, double[] b) =>
+        Enumerable.Range(0, 3).Select(i => (double)Math.Sign(b[i] - a[i])).ToArray();
+
+    [Test]
+    public void AnEditedBranchThroughItsOwnTallTerminalIsBlockedAndOnlyTheFinalApproachIsExempt() {
+        var read = Capture(TallTerminal, request: Approach(Crossing), slabs: false);
+        // Through the terminal's lower body, up past it, back over it and down onto its upward connector.
+        var crossing = read.Approach(Approach(Crossing), Terminal7);
+        Blocked(crossing);
+        Assert.That(crossing.Advisory.Single().Obstacle, Is.EqualTo(Terminal7), "the terminal blocks its own branch");
+        Assert.That(crossing.Advisory.Single().Index, Is.Zero, "the first run, through the terminal's lower body");
+        // The same terminal-free route around it lands on the connector: only the final approach is exempt.
+        Assert.That(read.Approach(Approach(AroundIt), Terminal7).Certified.Single().Polyline, Is.EqualTo(AroundIt));
+        var unexempt = read.Solve(Approach(AroundIt));
+        Blocked(unexempt);
+        Assert.That(unexempt.Advisory.Single().Index, Is.EqualTo(3), "without the exemption only the final approach meets it");
+        // A bend is never exempt: a turn at the top of a short drop reaches into the terminal's clearance.
+        var shortDrop = read.Approach(Approach(ShortDrop), Terminal7);
+        Blocked(shortDrop);
+        Assert.That(shortDrop.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
+        Assert.That(shortDrop.Advisory.Single().Index, Is.EqualTo(1), "the bend above the connector");
+        // A run grazing the connector face sideways is no approach along the connector axis: never clear.
+        var sideways = read.Approach(Approach(Sideways), Terminal7);
+        Assert.That(sideways.Certified, Is.Empty);
+        Assert.That(sideways.Advisory.Single().Reason, Does.StartWith("Insufficient straight lead, wrong port direction"));
+        // Terminal geometry in front of its connector face (a connector recessed 0.5 ft) blocks even the final approach.
+        var recessed = Capture(TallTerminal with { MaxZ = 6.5 }, request: Approach(AroundIt), slabs: false)
+            .Approach(Approach(AroundIt), Terminal7);
+        Blocked(recessed);
+        Assert.That(recessed.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
+        Assert.That(recessed.Advisory.Single().Index, Is.EqualTo(3));
+        // Search (Engine.Solve) still lands on the connector, and no searched run or bend before that lands in it.
+        var searched = read.Approach(Approach(Crossing) with { CheckPolyline = null, MaxOptions = 3 }, Terminal7);
+        Assert.That(searched.Certified, Is.Not.Empty, searched.Refusal ?? string.Join("; ", searched.Advisory.Select(o => o.Reason)));
+        foreach (var route in searched.Certified) {
+            Assert.That(route.Polyline[^1], Is.EqualTo((double[])[10, 10, 6]));
+            var bodies = new CorridorRouter(Approach(route.Polyline)).Envelope(route.Polyline);
+            var final = bodies.Select((b, i) => (b, i)).Last(x => !x.b.Bend).i;
+            Assert.That(bodies.Where((b, i) => i != final && new Aabb(b.Box[0], b.Box[1], b.Box[2], b.Box[3], b.Box[4], b.Box[5])
+                .Expand(J7Clearance).Overlaps(TallTerminal)), Is.Empty, string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
+        }
+        TestContext.WriteLine($"crossing: {crossing.Advisory.Single().Reason}; shortDrop: {shortDrop.Advisory.Single().Reason}; " +
+            $"recessed: {recessed.Advisory.Single().Reason}");
     }
 
     // The native sibling fixture (Engine.Solve): terminals at x=25 and x=30 lie past the trunk end, so both takeoffs

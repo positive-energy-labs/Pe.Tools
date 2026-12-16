@@ -16,6 +16,12 @@ public sealed class PlacementRefusedException(string message, Exception? inner =
 ///     retagged or left out as self; the Comments tag is a display and filter label and never proves ownership, so a
 ///     foreign element or a copied real duct carrying it is an ordinary obstacle that no call touches. A copied
 ///     member carries a copy of the entity, but its own UniqueId is not on that list, so it never reads as a record.
+///     Every member also carries its own member stamp (document key, generation, its own UniqueId). Revit copies the
+///     stamp with the element, so a placeholder whose stamp names a recorded member of the current generation in
+///     this document, under a UniqueId of its own, is a genuine copy of the draft: the only unrecorded element a
+///     new draft replaces. A placeholder with no stamp is never Placement's, whatever its Comments say; one whose
+///     stamp no current record accounts for (another document, generation or no record) refuses every replacing
+///     call instead of being guessed at.
 ///     Identity is (document key, solve generation, level, system, owned UniqueIds with each member's mark, live
 ///     size and live system type, target connectors, connection intent). A drag changes geometry, not identity; a
 ///     resize or a System Type change does, because Clearance sizes every run from the solve and the system refusal
@@ -26,6 +32,9 @@ internal static class DraftIdentity {
     // A new schema: the owned list joined the record (no shipped model holds the earlier one).
     private static readonly Guid SchemaId = new("3c0f3f4e-2b1d-4a7e-9d65-0e5c2a7b8f41");
     private const string SolveField = "Solve", DigestField = "Digest", OwnedField = "Owned";
+    // Per-member stamp (new with the record's member binding; no shipped model holds a Placement draft).
+    private static readonly Guid MemberSchemaId = new("e139aea8-fa1b-46ad-8b5a-5e16666fb944");
+    private const string DocumentField = "Document", GenerationField = "Generation", OriginalField = "OriginalUniqueId";
 
     /// <summary>The active record: its holder, solve, digest, owned UniqueIds and the owned members still in the model.</summary>
     private sealed record Active(Element Holder, SolveDto? Solve, string? Digest, IReadOnlyList<string> Owned, Element[] Members);
@@ -44,6 +53,15 @@ internal static class DraftIdentity {
         entity.Set(DigestField, Digest(doc, solve, members));
         entity.Set<IList<string>>(OwnedField, members.Select(m => m.UniqueId).ToList());
         members[0].SetEntity(entity);
+        var stamp = Schema.Lookup(MemberSchemaId) ?? CreateMemberSchema();
+        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        foreach (var member in members) {
+            using var own = new Entity(stamp);
+            own.Set(DocumentField, key);
+            own.Set(GenerationField, solve.Generation.ToString("D"));
+            own.Set(OriginalField, member.UniqueId);
+            member.SetEntity(own);
+        }
     }
 
     /// <summary>The solve record of the current draft or converted increment, or null. Comparison only.</summary>
@@ -66,15 +84,14 @@ internal static class DraftIdentity {
         return (draft.Solve, placeholders);
     }
 
-    /// <summary>Removes the current record's members and any copied draft placeholder, for a new draft to replace
-    /// them. Nothing else is deleted, whatever its tag.</summary>
-    internal static (int Owned, int Copies) Clear(Document doc) {
+    /// <summary>Removes the current record's members and every genuine copy of a recorded placeholder, for a new
+    /// draft to replace them, and returns the ids it deleted. Nothing else is deleted, whatever its tag.</summary>
+    internal static (IReadOnlyList<ElementId> Owned, IReadOnlyList<ElementId> Copies) Clear(Document doc) {
         var draft = Find(doc);
-        var owned = draft?.Members ?? [];
-        var copies = Copies(doc, draft);
-        var ids = owned.Concat(copies).Select(e => e.Id).ToList();
-        if (ids.Count > 0) doc.Delete(ids);
-        return (owned.Length, copies.Count);
+        var owned = (draft?.Members ?? []).Select(e => e.Id).ToList();
+        var copies = Copies(doc, draft).Select(e => e.Id).ToList();
+        if (owned.Count + copies.Count > 0) doc.Delete([..owned, ..copies]);
+        return (owned, copies);
     }
 
     /// <summary>Graduates the converted increment: retags exactly its recorded members and drops the record, so
@@ -92,6 +109,9 @@ internal static class DraftIdentity {
         }
         if (!draft.Holder.DeleteEntity(Schema.Lookup(SchemaId)))
             throw new PlacementRefusedException("KEEP: the draft record could not be released.");
+        var stamp = Schema.Lookup(MemberSchemaId);
+        if (stamp == null || draft.Members.Any(m => !m.DeleteEntity(stamp)))
+            throw new PlacementRefusedException("KEEP: a member stamp could not be released.");
         return draft.Members.Length;
     }
 
@@ -121,9 +141,33 @@ internal static class DraftIdentity {
             entity.Get<string>(DigestField), owned, members);
     }
 
-    // Tagged placeholders outside the record: copied draft pieces. Never a real duct or any other category.
-    private static List<Duct> Copies(Document doc, Active? draft) =>
-        TK.MarkerPlaceholders(doc).Where(d => draft == null || !draft.Owned.Contains(d.UniqueId)).ToList();
+    // Stamped placeholders outside the record. A genuine copy carries the stamp Revit cloned from a recorded member
+    // of this draft's generation, in this document, under a UniqueId of its own. Any other stamped placeholder (from
+    // another document or generation, or with no record left) is uncertain: refuse rather than guess. Unstamped
+    // placeholders, a manually tagged one included, are never selected. Never a real duct or any other category.
+    private static List<Duct> Copies(Document doc, Active? draft) {
+        if (Schema.Lookup(MemberSchemaId) is not { } schema) return [];
+        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        var generation = draft?.Solve?.Generation.ToString("D");
+        var copies = new List<Duct>();
+        var uncertain = new List<long>();
+        foreach (var d in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_PlaceHolderDucts)
+                     .WhereElementIsNotElementType().WherePasses(new ExtensibleStorageFilter(MemberSchemaId)).OfType<Duct>()) {
+            if (draft != null && draft.Owned.Contains(d.UniqueId)) continue;
+            using var stamp = d.GetEntity(schema);
+            var original = stamp.Get<string>(OriginalField);
+            if (draft != null && original != d.UniqueId && draft.Owned.Contains(original)
+                && stamp.Get<string>(DocumentField) == key && stamp.Get<string>(GenerationField) == generation)
+                copies.Add(d);
+            else uncertain.Add(d.Id.Value());
+        }
+        if (uncertain.Count > 0)
+            throw new PlacementRefusedException(
+                $"uncertain draft pieces: placeholders {string.Join(", ", uncertain)} carry a Placement member stamp that " +
+                "no current draft record accounts for (another document, another generation or a released record). " +
+                "Nothing was changed. Delete them if they are drafts you no longer want, then re-run.");
+        return copies;
+    }
 
     private static string Digest(Document doc, SolveDto s, Element[] members) {
         string? Identity(long id) => doc.GetElement(id.ToElementId())?.UniqueId;
@@ -160,6 +204,17 @@ internal static class DraftIdentity {
         builder.AddSimpleField(SolveField, typeof(string));
         builder.AddSimpleField(DigestField, typeof(string));
         builder.AddArrayField(OwnedField, typeof(string));
+        return builder.Finish();
+    }
+
+    private static Schema CreateMemberSchema() {
+        var builder = new SchemaBuilder(MemberSchemaId);
+        builder.SetSchemaName("PePlacementMember");
+        builder.SetReadAccessLevel(AccessLevel.Public);
+        builder.SetWriteAccessLevel(AccessLevel.Public);
+        builder.AddSimpleField(DocumentField, typeof(string));
+        builder.AddSimpleField(GenerationField, typeof(string));
+        builder.AddSimpleField(OriginalField, typeof(string));
         return builder.Finish();
     }
 }

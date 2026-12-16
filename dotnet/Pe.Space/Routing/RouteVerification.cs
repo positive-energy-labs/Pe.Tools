@@ -67,6 +67,14 @@ public sealed partial class CorridorRouter {
                 // subject is checked again on every bend and all other runs.
                 if (!bend && ((start == 0 && this._from.Leaves(obstacle)) || (end == path.Count - 1 && this._to.Leaves(obstacle))))
                     continue;
+                // The confirmed final approach onto the route's own terminal: the last straight run, which the port
+                // test above proves runs against To's outward axis and ends exactly at To. Only the terminal behind
+                // To's face is exempt; any of it in front of the face, every bend and every earlier run still block.
+                if (!bend && end == path.Count - 1 && obstacle.Subject is { } landing && landing == this._toTerminal) {
+                    if (this.InFront(obstacle) is not { } front || !reach.Overlaps(front)) continue;
+                    return Answer($"{part} or its clearance meets its terminal in front of the connector face.", start,
+                        obstacle, RouteVerdict.Blocked);
+                }
                 var reason = obstacle.KeepOut is null ? "model envelope" : "keep-out";
                 if (!body.Expand(this._clearance).Overlaps(obstacle.Box.Expand(-obstacle.Error)))
                     return Answer($"{part} separation from a {reason} is within coordinate precision.", start, obstacle);
@@ -74,6 +82,18 @@ public sealed partial class CorridorRouter {
             }
         }
         return Answer(null, verdict: RouteVerdict.Clear);
+    }
+
+    // The part of the landing terminal on To's outward side, past coordinate precision, or null when it lies wholly
+    // behind To's face. Its box is the obstacle the final approach is still checked against.
+    private Aabb? InFront(Obstacle o) {
+        var b = o.Box;
+        var face = this._to.Point + this._to.Direction * o.Error;
+        var d = this._to.Direction;
+        var front = d.X > 0 ? b with { MinX = Math.Max(b.MinX, face.X) } : d.X < 0 ? b with { MaxX = Math.Min(b.MaxX, face.X) }
+            : d.Y > 0 ? b with { MinY = Math.Max(b.MinY, face.Y) } : d.Y < 0 ? b with { MaxY = Math.Min(b.MaxY, face.Y) }
+            : d.Z > 0 ? b with { MinZ = Math.Max(b.MinZ, face.Z) } : b with { MaxZ = Math.Min(b.MaxZ, face.Z) };
+        return front.MinX < front.MaxX && front.MinY < front.MaxY && front.MinZ < front.MaxZ ? front : null;
     }
 
     /// <summary>The reserved bodies <see cref="Solve" /> verifies for this polyline: straight runs, then a bend

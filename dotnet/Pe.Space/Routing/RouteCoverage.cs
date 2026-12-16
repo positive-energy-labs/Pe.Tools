@@ -86,6 +86,8 @@ public sealed partial class CorridorRouter {
                 var error = Math.Max(1, magnitude) * (packed ? 1.0 / (1 << 23) : 1e-14);
                 // The route's own members were read and accounted for above, like every element.
                 // They are not obstacles to themselves, and their solidity decides nothing here.
+                // The terminal the route lands on is no member: it is an obstacle verified like any other body,
+                // and only Verify's confirmed final approach may meet it.
                 if (this._self.Contains(subject)) continue;
                 obstacles.Add(new(bounds, subject, null, error));
                 if (uncertain != null) continue;

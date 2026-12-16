@@ -5,6 +5,8 @@ public sealed partial class CorridorRouter {
     // put search planes one cell beyond expanded obstacles. Never snap a requested point.
     // Reserve what Verify will check: each edge sweeps its run, and only a real turn adds a bend box.
     // A lead exit sits closer to its port's body than a bend box reaches, so it can only carry a run straight on.
+    // The terminal a route lands on is in the index like every obstacle: every searched edge and bend avoids it. Only
+    // the final approach, the unsearched lead from the last exit to To, may meet it, and Verify alone judges that run.
     private sealed class Search(CorridorRouter route, List<Obstacle> obstacles, CancellationToken cancellation) {
         private readonly SceneFocusIndex _index = new(obstacles.Select(o => o.Box.Expand(o.Error)).ToArray());
         private readonly double _pad = route.Elbow + route._clearance + 1e-7;
