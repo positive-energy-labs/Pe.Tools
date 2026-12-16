@@ -70,6 +70,7 @@ public sealed class AppCore : IPePayload {
             SyncDigestStore.Observe(tracked, change, sandbox);
         };
         DocumentCacheMaintenance.Wire(documents);
+        SyncDigestStore.SettleAbandoned();
         Pe.Revit.Space.SpaceWorld.Wire(documents);
         documents.ViewActivated += (doc, viewId) => {
 #if REVIT2025_OR_GREATER

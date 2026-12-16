@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 
-export const PHYSICAL_SCOPE = "physical-v1";
 const MAX_EXPANDED_BYTES = 256 * 1024 * 1024;
 
 const boxSchema = z.strictObject({
@@ -25,7 +24,7 @@ const rowSchema = z.strictObject({
   categoryId: z.int().nullish(),
   box: boxSchema.nullish(),
 });
-export const elementVersionDigestSchema = z.strictObject({
+const elementVersionDigestSchema = z.strictObject({
   documentKey: z.string().min(1),
   title: z.string(),
   path: z.string().nullish(),
@@ -38,7 +37,7 @@ export const elementVersionDigestSchema = z.strictObject({
   schemaVersion: z.literal(2),
 });
 export type ElementVersionDigest = z.infer<typeof elementVersionDigestSchema>;
-export type ElementVersionRow = ElementVersionDigest["rows"][number];
+type ElementVersionRow = ElementVersionDigest["rows"][number];
 
 export function decodeDigest(bytes: Uint8Array): ElementVersionDigest {
   const text = gunzipSync(bytes, { maxOutputLength: MAX_EXPANDED_BYTES }).toString("utf8");
@@ -67,7 +66,7 @@ export function contentIdOf(digest: ElementVersionDigest): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export interface DigestElement {
+interface DigestElement {
   readonly uniqueId: string;
   readonly elementId: number;
 }
@@ -84,7 +83,7 @@ export interface DigestDiff {
   readonly unchanged: number;
   readonly toleranceFeet: number;
 }
-export const DEFAULT_TOLERANCE_FEET = 0.01;
+const DEFAULT_TOLERANCE_FEET = 0.01;
 
 type Box = NonNullable<ElementVersionRow["box"]>;
 const boxMoved = (a: Box | null | undefined, b: Box | null | undefined, tolerance: number) => {

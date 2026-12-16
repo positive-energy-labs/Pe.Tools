@@ -3,12 +3,10 @@ using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
-using Pe.Shared.RevitData.Serialization;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Diagnostics;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -41,6 +39,19 @@ public static class SyncDigestStore {
         }
     }
 
+    /// <summary>
+    ///     At startup, off the API thread: captures owed by Revit processes that have since died are settled as failed.
+    ///     The host never times a capture out (<c>sync-handoff.ts</c>); this is the only place a capture is declared lost.
+    /// </summary>
+    public static void SettleAbandoned() => Task.Run(() => {
+        try {
+            var settled = SyncOccurrences.SettleAbandoned(Root);
+            if (settled.Count > 0) Log.Information("Settled {Count} sync captures abandoned by exited Revit processes", settled.Count);
+        } catch (Exception error) {
+            Log.Warning(error, "Abandoned sync captures could not be settled");
+        }
+    });
+
     private static OpeningLedger Ledger(TrackedDocument tracked) => tracked.State(_ => new OpeningLedger());
 
     private static void Synchronized(TrackedDocument tracked, DocumentChange change) {
@@ -55,7 +66,7 @@ public static class SyncDigestStore {
                 RevitAPIEventStatus.Cancelled => "cancelled",
                 _ => "failed"
             },
-            Synchronizer(document), ledger.Read(l => l.Pending(after)));
+            Synchronizer(document), ledger.Read(l => l.Pending(after)), SyncWriter.Current);
         var root = Root;
         if (!Admit(root)) {
             ledger.Note(l => l.Dropped(after));
@@ -118,7 +129,7 @@ public static class SyncDigestStore {
         ledger.Note(l => l.Lost(after));
         try { StoredFile.WriteAtomic(Path.Combine(root, SyncOccurrences.CaptureFile(capture.Id)), Json(capture)); }
         catch (Exception error) {
-            // The host times the occurrence out as a capture that never finished; nothing is substituted.
+            // The occurrence waits in the spool; once this process is gone a later Revit settles it as failed.
             Log.Warning(error, "Sync {Id} capture outcome could not be written", capture.Id);
         }
     }
@@ -144,12 +155,7 @@ public static class SyncDigestStore {
 
     private static string Describe(Exception error) => $"{error.GetType().Name}: {error.Message}";
 
-    /// <summary>Stored spelling: defaults are written, so <c>schema</c> and gap counts are always present.</summary>
-    private static byte[] Json(object value) {
-        using var text = new StringWriter();
-        RevitDataJson.CreateStoredSerializer().Serialize(text, value);
-        return Encoding.UTF8.GetBytes(text.ToString());
-    }
+    private static byte[] Json(object value) => SyncOccurrences.Json(value);
 
     private static byte[] Gzip(ElementVersionDigest digest) {
         using var buffer = new MemoryStream();

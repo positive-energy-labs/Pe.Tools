@@ -1,5 +1,8 @@
 using Newtonsoft.Json;
 using Pe.Shared.RevitData.Serialization;
+using Pe.Shared.StorageRuntime;
+using Serilog;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -61,8 +64,38 @@ public sealed record SyncOccurrence(
     string Status,
     string? Synchronizer,
     IReadOnlyList<SyncGap> Gaps,
+    SyncWriter Writer,
     string Schema = SyncOccurrences.OccurrenceSchema
 );
+
+/// <summary>
+///     The Revit process that owes an occurrence its capture. A pid alone is reused; a pid with its start time
+///     (to the millisecond) names one process, so a capture is declared lost only when that process is gone.
+/// </summary>
+public sealed record SyncWriter(int Pid, DateTimeOffset StartedAt) {
+    public static SyncWriter Current { get; } = Of(Process.GetCurrentProcess());
+
+    /// <summary>
+    ///     Provably gone: no process holds the pid, or the one that does started at another instant. A process whose
+    ///     start time cannot be read (another user's) is not provably gone.
+    /// </summary>
+    public bool IsGone() {
+        Process process;
+        try { process = Process.GetProcessById(this.Pid); }
+        catch (ArgumentException) { return true; }
+        using (process) {
+            try { return Of(process) != this; }
+            catch (InvalidOperationException) { return true; }
+            catch (Exception error) {
+                Log.Debug(error, "Start time of process {Pid} could not be read", this.Pid);
+                return false;
+            }
+        }
+    }
+
+    private static SyncWriter Of(Process process) =>
+        new(process.Id, DateTimeOffset.FromUnixTimeMilliseconds(new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds()));
+}
 
 /// <summary>
 ///     What became of one occurrence's capture, written after the digest bytes (or after the failure). Kept apart
@@ -96,6 +129,41 @@ public static class SyncOccurrences {
     public static string OccurrenceFile(Guid id) => $"{id:D}.sync.json";
     public static string DigestFile(Guid id) => $"{id:D}.digest.json.gz";
     public static string CaptureFile(Guid id) => $"{id:D}.capture.json";
+
+    /// <summary>Stored spelling: defaults are written, so <c>schema</c> and gap counts are always present.</summary>
+    public static byte[] Json(object value) {
+        using var text = new StringWriter();
+        RevitDataJson.CreateStoredSerializer().Serialize(text, value);
+        return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    /// <summary>
+    ///     Write the failed outcome of every occurrence in <paramref name="root" /> whose capture never landed and whose
+    ///     writer process is provably gone. The writer is the only other author of that file, so nothing can land after
+    ///     this; a live writer's occurrence waits, however long its capture takes. Several Revits may settle at once:
+    ///     the outcome file is create-only, so the first one wins. Returns the settled occurrence ids.
+    /// </summary>
+    public static IReadOnlyList<Guid> SettleAbandoned(string root) {
+        if (!Directory.Exists(root)) return [];
+        var settled = new List<Guid>();
+        foreach (var path in Directory.EnumerateFiles(root, "*.sync.json").OrderBy(p => p, StringComparer.Ordinal)) {
+            var occurrence = StoredFile.Read(path, StoredPolicy.Keep, "sync occurrence", text =>
+                RevitDataJson.CreateStoredSerializer().Deserialize<SyncOccurrence>(new JsonTextReader(new StringReader(text))));
+            if (occurrence is null || File.Exists(Path.Combine(root, CaptureFile(occurrence.Id))) || !occurrence.Writer.IsGone())
+                continue;
+            var writer = occurrence.Writer;
+            var capture = new SyncCapture(occurrence.Id, Failed,
+                $"Revit process {writer.Pid} (started {writer.StartedAt.UtcDateTime:O}) exited before writing this sync's capture.");
+            try {
+                StoredFile.WriteAtomic(Path.Combine(root, CaptureFile(occurrence.Id)), Json(capture));
+                settled.Add(occurrence.Id);
+            } catch (IOException error) {
+                // Another Revit settled it first, or the host already imported and removed the occurrence.
+                Log.Debug(error, "Sync {Id} was settled elsewhere", occurrence.Id);
+            }
+        }
+        return settled;
+    }
 }
 
 /// <summary>

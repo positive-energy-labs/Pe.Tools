@@ -59,6 +59,8 @@ public sealed class ElementDigestDiffProofTests {
             }));
             Assert.That(Occurrence(created).Gaps.Select(g => g.Reason), Is.EqualTo(new[] { "opening" }));
             Assert.That(Occurrence(created).Synchronizer, Is.EqualTo(app.Username));
+            Assert.That(Occurrence(created).Writer, Is.EqualTo(SyncWriter.Current), "The occurrence names this Revit process as the one owing its capture.");
+            Assert.That(SyncOccurrences.SettleAbandoned(spool), Is.Empty, "A live writer's occurrence is never settled as lost.");
             Assert.That(Occurrence(recovered).Gaps.Select(g => g.Reason), Does.Contain("capture-lost"),
                 "The failed capture leaves a named gap on the next occurrence.");
             Assert.That(Capture(same).ContentId, Is.EqualTo(Capture(moved).ContentId));

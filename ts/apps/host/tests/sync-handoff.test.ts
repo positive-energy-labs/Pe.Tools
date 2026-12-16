@@ -38,7 +38,6 @@ import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { contentIdOf, type ElementVersionDigest } from "../src/sync-digest.ts";
 import {
-  CAPTURE_DEADLINE_MS,
   compareSyncOccurrences,
   importSyncSpool,
   listSyncOccurrences,
@@ -83,7 +82,39 @@ const digestOf = (rows: Row[], saves: number, key = local1, scope = "physical-v1
   schemaVersion: 2 as const,
 });
 
-/** One sync as C# `SyncDigestStore` spools it. `capture: null` = Revit died before writing the outcome. */
+const writer = { pid: 4242, startedAt: "2026-12-16T08:00:00.000Z" };
+/** The failed outcome a later Revit writes once the occurrence's writer process is provably gone. */
+const abandoned = (id: string) => ({
+  id,
+  outcome: "failed",
+  reason:
+    "Revit process 4242 (started 2026-12-16T08:00:00.0000000+00:00) exited before writing this sync's capture.",
+  schema: "pe.sync-capture/1",
+});
+/** The digest bytes, then the capture outcome naming them, as the C# background write lands them. */
+const landCapture = (root: string, id: string, digest: ReturnType<typeof digestOf>) => {
+  const bytes = gzipSync(JSON.stringify(digest));
+  writeFileSync(join(root, `${id}.digest.json.gz`), bytes);
+  writeFileSync(
+    join(root, `${id}.capture.json`),
+    JSON.stringify({
+      id,
+      outcome: "captured",
+      scope: digest.scope,
+      contentId: contentIdOf(digest),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sizeBytes: bytes.byteLength,
+      rows: digest.rows.length,
+      collectMs: 12,
+      schema: "pe.sync-capture/1",
+    }),
+  );
+};
+
+/**
+ * One sync as C# `SyncDigestStore` spools it. `capture: null` = the outcome has not landed (yet);
+ * `"abandoned"` = a later Revit settled it after its writer process died.
+ */
 const spool = (
   root: string,
   o: {
@@ -91,7 +122,7 @@ const spool = (
     after: DocumentBasisRef;
     status?: string;
     digest?: ReturnType<typeof digestOf>;
-    capture?: Record<string, unknown> | null;
+    capture?: Record<string, unknown> | null | "abandoned";
     gaps?: unknown[];
   },
 ) => {
@@ -107,34 +138,28 @@ const spool = (
       status: o.status ?? "succeeded",
       synchronizer: "kait",
       gaps: o.gaps ?? [],
+      writer,
       schema: "pe.sync-occurrence/1",
     }),
   );
-  if (o.digest) {
-    const bytes = gzipSync(JSON.stringify(o.digest));
-    writeFileSync(join(root, `${id}.digest.json.gz`), bytes);
-    o.capture ??= {
-      id,
-      outcome: "captured",
-      scope: o.digest.scope,
-      contentId: contentIdOf(o.digest),
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      sizeBytes: bytes.byteLength,
-      rows: o.digest.rows.length,
-      collectMs: 12,
-      schema: "pe.sync-capture/1",
-    };
+  if (o.digest && o.capture === undefined) {
+    landCapture(root, id, o.digest);
+    return id;
   }
+  if (o.digest)
+    writeFileSync(join(root, `${id}.digest.json.gz`), gzipSync(JSON.stringify(o.digest)));
   if (o.capture !== null)
     writeFileSync(
       join(root, `${id}.capture.json`),
       JSON.stringify(
-        o.capture ?? {
-          id,
-          outcome: "skipped",
-          reason: "the synchronize ended failed",
-          schema: "pe.sync-capture/1",
-        },
+        o.capture === "abandoned"
+          ? abandoned(id)
+          : (o.capture ?? {
+              id,
+              outcome: "skipped",
+              reason: "the synchronize ended failed",
+              schema: "pe.sync-capture/1",
+            }),
       ),
     );
   return id;
@@ -253,6 +278,43 @@ test("a crash between the blob put and the commit, or after the commit, imports 
   rmSync(root, { recursive: true, force: true });
 });
 
+test("a capture that lands hours after its sync, while its writer still runs, imports as captured and leaves nothing behind", async () => {
+  const { root, spoolRoot } = fresh();
+  // A dense model on a slow disk: the occurrence is hours old and its capture has not landed yet.
+  const slow = spool(spoolRoot, {
+    at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+    after: basis(4),
+    capture: null,
+  });
+  const first = await lifetime(root, importSyncSpool(spoolRoot));
+  expect([first.imported, first.waiting]).toEqual([[], [slow]]);
+  expect(await lifetime(root, listSyncOccurrences(local1))).toEqual([]);
+  // The writer finishes: digest bytes, then the capture outcome.
+  landCapture(spoolRoot, slow, digestOf([wall(0)], 7));
+  const second = await lifetime(root, importSyncSpool(spoolRoot));
+  expect(second.imported).toEqual([slow]);
+  const rows = await lifetime(root, listSyncOccurrences(local1));
+  expect(rows.map((r) => [r.id, r.capture.outcome, r.capture.blob !== null])).toEqual([
+    [slow, "captured", true],
+  ]);
+  expect(readdirSync(spoolRoot)).toEqual([]);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("capture files left behind by a committed sync are removed, never imported twice", async () => {
+  const { root, spoolRoot } = fresh();
+  const digest = digestOf([wall(0)], 7);
+  const id = spool(spoolRoot, { at: "2026-12-16T10:00:00.000Z", after: basis(4), digest });
+  await lifetime(root, importSyncSpool(spoolRoot));
+  // A host killed between deleting the occurrence and its capture files leaves these behind.
+  landCapture(spoolRoot, id, digest);
+  await lifetime(root, importSyncSpool(spoolRoot));
+  expect(readdirSync(spoolRoot)).toEqual([]);
+  expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id)).toEqual([id]);
+  expect(syncFacts(root).map((f) => f.id)).toEqual([id]);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("identical content after an undo is two occurrences with one ContentId; the diff names the moved wall", async () => {
   const { root, spoolRoot } = fresh();
   const first = spool(spoolRoot, {
@@ -289,7 +351,7 @@ test("identical content after an undo is two occurrences with one ContentId; the
   rmSync(root, { recursive: true, force: true });
 });
 
-test("mixed scopes refuse; a missing blob is a dated gap; a capture that never finished is a recorded failure", async () => {
+test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer died is a recorded failure", async () => {
   const { root, spoolRoot } = fresh();
   const physical = spool(spoolRoot, {
     at: "2026-12-16T10:00:00.000Z",
@@ -301,11 +363,11 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture that never f
     after: basis(5),
     digest: digestOf([wall(0)], 8, local1, "all-elements"),
   });
-  // Revit wrote the occurrence and died before the digest: no capture file at all, long ago.
+  // Revit wrote the occurrence and died before the digest; the next Revit settled it as failed.
   const crashed = spool(spoolRoot, {
     at: "2026-12-16T09:00:00.000Z",
     after: basis(3),
-    capture: null,
+    capture: "abandoned",
   });
   const pending = spool(spoolRoot, {
     at: new Date().toISOString(),
@@ -318,8 +380,7 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture that never f
   const rows = await lifetime(root, listSyncOccurrences(local1));
   const crash = rows.find((r) => r.id === crashed)!;
   expect([crash.capture.outcome, crash.capture.blob]).toEqual(["failed", null]);
-  expect(crash.capture.reason).toMatch(/never finished/);
-  expect(Date.now() - Date.parse(crash.at)).toBeGreaterThan(CAPTURE_DEADLINE_MS);
+  expect(crash.capture.reason).toMatch(/exited before writing this sync's capture/);
 
   await expect(lifetime(root, compareSyncOccurrences(physical, diagnostic))).rejects.toMatchObject({
     problem: "sync.mixed-scope",
@@ -428,7 +489,7 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     at: "2026-12-16T10:07:00.000Z",
     after: basis(7),
     status: "succeeded",
-    capture: null,
+    capture: "abandoned",
     gaps: [{ fromRevision: 6, toRevision: 7, reason: "incomplete-edit", count: 1 }],
   });
   const timeline = await lifetime(
@@ -450,7 +511,7 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     }),
   );
   const rows = timeline.view.events.filter((e) => e.kind === "document-sync");
-  // The sync whose capture never finished is its own row, named as a gap with its missing interval.
+  // The sync whose writer died before its capture is its own row, named as a gap with its missing interval.
   expect(rows.map((e) => e.source.id)).toEqual([ids[0], ids[1], ids[2], failed]);
   expect(rows.map((e) => e.label)).toEqual([
     "Sync succeeded · first retained capture · by kait",
@@ -458,7 +519,7 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
     "Sync succeeded · content changed since the previous capture · by kait",
     "Sync succeeded · gap · capture failed · by kait",
   ]);
-  expect(rows[3]!.detail).toMatch(/never finished.*Gap incomplete-edit: revisions 6–7/);
+  expect(rows[3]!.detail).toMatch(/exited before writing.*Gap incomplete-edit: revisions 6–7/);
   const middle = rows[1]!;
   if (middle.target?.kind !== "sync") throw Error("sync target expected");
   expect(middle.target.observations).toEqual([timeline.exact]);
