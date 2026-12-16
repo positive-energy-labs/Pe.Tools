@@ -43,6 +43,7 @@ from clean import writable
 from workstation import WORKSPACE_INSTALL, run_command
 
 CHECKOUT = Path(__file__).resolve().parents[1]
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Local fixture in the main checkout's ignored artifacts; never searched for. Without it, --model is required.
 DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
 DEV_REVIT_YEAR = "2026"
@@ -102,7 +103,7 @@ def owner_home() -> Path:
     # The user root (ADR 0035 rule 11): the Documents known folder's Pe.Tools, OneDrive when it redirects.
     docs = subprocess.run(
         ["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('MyDocuments')"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, creationflags=QUIET,
     ).stdout.strip()
     return Path(docs) / "Pe.Tools"
 
@@ -639,7 +640,7 @@ def admission_refusal(kind: str) -> str | None:
         reading = subprocess.run(
             [sys.executable, str(CHECKOUT / ".agents/skills/execute/machine.py"),
              "admit", kind, "--json"],
-            capture_output=True, text=True, timeout=8,
+            capture_output=True, text=True, timeout=8, creationflags=QUIET,
         )
         verdict = json.loads(reading.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -1056,7 +1057,7 @@ def powershell_rows(query: str) -> list[dict]:
         ["powershell", "-NoProfile", "-Command",
          "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; "
          f"ConvertTo-Json -Compress -InputObject @({query})"],
-        capture_output=True, encoding="utf8", check=True,
+        capture_output=True, encoding="utf8", check=True, creationflags=QUIET,
     ).stdout
     return json.loads(out)
 
@@ -1086,7 +1087,7 @@ def pid_alive(pid: int) -> bool:
 
 def git(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(["git", *args], cwd=cwd or CHECKOUT, capture_output=True,
-                          text=True, check=True).stdout.rstrip("\r\n")
+                          text=True, check=True, creationflags=QUIET).stdout.rstrip("\r\n")
 
 
 def value_list(args: list[str], flag: str) -> list[str]:

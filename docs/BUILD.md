@@ -364,13 +364,17 @@ Package outputs:
 - Portable install package: `.artifacts/packages/installers/Pe.Tools.<version>.install.zip`
 - Installer: `.artifacts/packages/installers/*.msi`
 
-**Testing the installer:** Windows Sandbox, runbook at `%USERPROFILE%\WindowsSandbox\InstallerTests\README.md`. SDK `--msi-authoring` only proves the MSI builds and passes ICE.
+**Testing the installer:** Use the unified host runner `python tools/release-sandbox/sandbox.py` (`start`, `exec`, `run --mode clean-install|direct-upgrade|auto-update`, `drive-ui`, `stop`, `status`). SDK `--msi-authoring` only proves the MSI builds and passes ICE.
 
-Repo-owned Sandbox preparation is `tools/release-sandbox/Prepare.ps1 -Spec <json> -RunDirectory <new-directory>`.
+`sandbox.py` boots Windows Sandbox via `wsb start --raw`, immediately runs a `System`-context preamble that disables Windows 11 24H2+ Smart App Control evaluation mode (`VerifiedAndReputablePolicyState = 0` + `CiTool.exe -r`, eliminating the 120s-per-MSI `wintrust` hang) and installs the pinned VC++ x64 runtime in ~3 s, connects `WDAGUtilityAccount` with a 90 s fail-fast heartbeat (spawning all host helpers with `CREATE_NO_WINDOW` so no PowerShell/Terminal windows pop up), and drives guest scripts over `wsb exec` rather than relying on `<LogonCommand>`. On teardown, `sandbox.py stop` shuts down the guest cleanly and verifies zero running Sandboxes and zero orphaned `WindowsSandboxRemoteSession.exe` processes.
+
+For interactive UI and Pea verification inside Sandbox, run `sandbox.py drive-ui --id <id> --out <subdir>` (or invoke installed `pea.exe browser` over `wsb exec -r ExistingLogin`). `@pe/browser` uses a WMI-free Win32 process census in `Pe.Browser.Guardian.exe`, falls back to `CREATE_BREAKAWAY_FROM_JOB` under `pea.exe`, and launches in-box `msedge.exe` headlessly with real CDP gestures and screenshots.
+
+Repo-owned Sandbox preparation is `tools/release-sandbox/Prepare.ps1 -Spec <json> -RunDirectory <new-directory>` (invoked automatically by `sandbox.py run`).
 It stages explicit hashed files and creates `acceptance.wsb`; it never launches Sandbox or executes an installer.
 Preparation always adds the Microsoft VC++ x64 14.51.36247 installer from `%USERPROFILE%\WindowsSandbox\InstallerTests\Input\VcRuntime\vc_redist.x64.exe`.
 `VcRuntime.ps1` pins its SHA-256, and preparation refuses a missing or changed cache before staging. There is no VC++ flag or caller-supplied spec row.
-Every guest installs that pinned runtime before the previous MSI; this is Sandbox setup, not a product MSI prerequisite.
+Every guest installs that pinned runtime before the previous MSI (skipped in `Guest.ps1` when `preamble.json` already proves the pinned SHA-256 installed cleanly); this is Sandbox setup, not a product MSI prerequisite.
 The spec contains `previousVersion`, `candidateVersion`, and `files` rows with `role`, `name`, `path`, and `sha256`.
 Require `previousMsi`, `candidateMsi`, `previousReceipt`, and `candidateReceipt` roles.
 Each original SDK installer receipt binds `releaseVersion`, `productKind: Msi`, `sourceRevision` (full SHA), and `sha256` of the final MSI.
