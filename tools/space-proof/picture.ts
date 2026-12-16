@@ -228,7 +228,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   // fall back to a hovered host issue marker when no clean captured member falls under the 300 probes.
   const outcomes: Record<string, number> = {};
   const samples: Record<string, unknown> = {};
-  let issueFallback: { px: number; py: number; hit: string } | null = null;
+  let issueFallback: { px: number; py: number; hit: string; issue: string } | null = null;
   for (let i = 0; i < 300; i++) {
     const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
     const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
@@ -242,7 +242,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
         const el = document.elementFromPoint(x, y);
         const label = el?.getAttribute("aria-label") ?? el?.getAttribute("role");
         return { on: el?.matches(q) ? "canvas" : el ? el.tagName.toLowerCase() + (label ? ` "${label.slice(0, 40)}"` : "") : "nothing",
-          issue: el?.hasAttribute("data-issue") ?? false,
+          issue: el?.getAttribute("data-issue") ?? null,
           ids: el?.getAttribute("data-revit-ids") ?? null, refs: el?.getAttribute("data-revit-refs") ?? null };
       }, sel.canvas, px, py, frame);
     }
@@ -261,11 +261,11 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       await mouse("mouseReleased", px, py);
       return { px, py, hit: probe!.ids ?? probe!.refs, probes: i + 1, outcomes };
     }
-    if (outcome === "issue marker" && hostRef && !issueFallback)
-      issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)! };
+    if (outcome === "issue marker" && probe?.issue && hostRef && !issueFallback)
+      issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)!, issue: probe.issue };
   }
   if (issueFallback) {
-    const { px, py, hit } = issueFallback;
+    const { px, py, hit, issue } = issueFallback;
     await mouse("mouseMoved", px, py);
     const frame = await page.evaluate(() => window.proofFrame);
     for (let j = 0; j < 20; j++) {
@@ -274,7 +274,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     }
     await mouse("mousePressed", px, py, 1);
     await mouse("mouseReleased", px, py);
-    return { px, py, hit, kind: "issue-marker", probes: 300, outcomes };
+    return { px, py, hit, issue, kind: "issue-marker", probes: 300, outcomes };
   }
   throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
@@ -362,7 +362,8 @@ try {
           // A pick passes only when the readout names the hit it clicked, never on NaN or on mere
           // presence; a switch or return must not carry the old selection (checkpoint-j1 §3b).
           if (step === "pick") {
-            const wrong = pickedIdentity(last.picked, hitIds(String((action as { hit?: unknown }).hit ?? "")));
+            const pickAction = action as { hit?: unknown; issue?: string | null };
+            const wrong = pickedIdentity(last.picked, hitIds(String(pickAction.hit ?? "")), pickAction.issue);
             if (wrong) throw Error(`picked: ${wrong}`);
           }
           if ((step === "switch" || step === "return") && last.picked)
