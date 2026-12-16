@@ -7,7 +7,6 @@ export {
   sha256Hex,
   type BranchAnnouncementCasObject,
   type CasObjectKind,
-  type ElementDigestCasObject,
   type Gpk1PackCasObject,
   type PortableCasObject,
   type WorkCommitCasObject,

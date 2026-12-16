@@ -81,6 +81,27 @@ const spaceQueryRequestSchema = Schema.Struct({
   }),
 });
 
+/** `document.sync.compare`: two sync occurrence IDs (the Timeline's sync rows), compared from host storage. */
+const syncCompareRequestSchema = Schema.Struct({ before: Schema.String, after: Schema.String });
+const syncElementSchema = Schema.Struct({ uniqueId: Schema.String, elementId: Schema.Number });
+const syncCompareResultSchema = Schema.Struct({
+  status: Schema.Literals(["compared", "gap"]),
+  /** SDK Source of the later capture: a picture outlines only instances of this Source. */
+  afterSource: Schema.NullOr(Schema.String),
+  arrived: Schema.Array(syncElementSchema),
+  departed: Schema.Array(syncElementSchema),
+  moved: Schema.Array(syncElementSchema),
+  changed: Schema.Array(syncElementSchema),
+  unchanged: Schema.Number,
+  gaps: Schema.Array(
+    Schema.Struct({
+      occurrenceId: Schema.String,
+      at: Schema.NullOr(Schema.String),
+      reason: Schema.String,
+    }),
+  ),
+});
+
 const spaceQueryResultSchema = Schema.Struct({
   status: Schema.Literals(["answered", "gap"]),
   liveSession: Schema.Null,
@@ -936,6 +957,25 @@ export const builtinLocalSchemas = {
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",
     searchTerms: ["space", "route", "clearance", "offline", "observation", "dated", "replay"],
+  },
+  "document.sync.compare": {
+    request: syncCompareRequestSchema,
+    response: syncCompareResultSchema,
+    displayName: "Compare Two Syncs",
+    description:
+      "Compare the physical inventories two synchronize attempts retained, by occurrence ID (the Timeline's sync rows), with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "SyncCompareRequest",
+    responseTypeName: "SyncCompareResult",
+    searchTerms: [
+      "sync",
+      "synchronize",
+      "compare",
+      "history",
+      "changes",
+      "moved",
+      "element-digest",
+    ],
   },
   "logs.tail": {
     request: hostLogsRequestSchema,

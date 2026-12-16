@@ -86,6 +86,12 @@ function feedEventOf(event: HostEvent): FeedEvent | null {
         next: event.next,
         dep: feedDep.document(event.document),
       };
+    case "document-sync":
+      return {
+        kind: "reading",
+        key: `document-sync:${event.id}`,
+        dep: feedDep.document(event.document),
+      };
     case "receipt": {
       if (event.receipt.body.kind !== "action") return null;
       const { id, key, state, refusal, target } = event.receipt.body.value;

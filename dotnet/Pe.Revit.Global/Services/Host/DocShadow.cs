@@ -38,6 +38,13 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             return;
         }
         if (!Shadows.TryGetValue(Opening(change.After.Fence), out var shadow)) return;
+        // A synchronize reloads other people's edits that no DocumentChanged names, whatever its status
+        // (FamiliesRelevance and SessionAcquisition treat it as unknown too). Never carry pre-sync records forward.
+        if (change.Kind == DocumentChangeKind.Synchronized) {
+            shadow.Clear("synchronized");
+            shadow._basis = change.After;
+            return;
+        }
         if (change.Complete && shadow._basis == change.After) return;
         if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
         else if (!sandbox && change.Kind == DocumentChangeKind.Edit)

@@ -15,6 +15,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type { HostFactEntry } from "../host-facts.ts";
+import type { SyncOccurrence } from "../sync-handoff.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
@@ -112,14 +113,69 @@ type PeaSession = {
 
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
+/** One imported sync with the Space observations taken at exactly its `After` basis. */
+export interface TimelineSync {
+  readonly occurrence: SyncOccurrence;
+  readonly observations: ReadonlyArray<string>;
+}
+
+const retained = (o: SyncOccurrence) => o.capture.blob !== null;
+
+/** Outcome, synchronizer and content against the previous retained capture, or the gap. */
+function syncLabel(o: SyncOccurrence, previous: SyncOccurrence | undefined) {
+  const content = !retained(o)
+    ? `gap · capture ${o.capture.outcome}`
+    : !previous
+      ? "first retained capture"
+      : previous.capture.contentId === o.capture.contentId
+        ? "same content as the previous capture"
+        : "content changed since the previous capture";
+  return `Sync ${o.status} · ${content}${o.synchronizer ? ` · by ${o.synchronizer}` : ""}`;
+}
+
+function syncDetail(o: SyncOccurrence) {
+  const parts = [
+    ...(o.capture.reason ? [o.capture.reason] : []),
+    ...o.gaps.map(
+      (g) =>
+        `Gap ${g.reason}: revisions ${g.fromRevision ?? "opening"}–${g.toRevision}` +
+        (g.count > 1 ? ` (${g.count})` : ""),
+    ),
+  ];
+  return parts.length ? parts.join("; ") : null;
+}
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
   sessions: readonly PeaSession[] = [],
+  syncs: readonly TimelineSync[] = [],
 ): ShellTimeline {
   const scope = { document };
   const events: ShellTimelineEvent[] = [];
+  let previous: SyncOccurrence | undefined;
+  for (const { occurrence, observations } of [...syncs].sort((a, b) =>
+    a.occurrence.at.localeCompare(b.occurrence.at),
+  )) {
+    events.push({
+      kind: "document-sync",
+      lane: "machine",
+      scope,
+      source: { owner: "machine", id: occurrence.id, revision: occurrence.after.revision },
+      at: Date.parse(occurrence.at),
+      actor: null,
+      label: syncLabel(occurrence, previous),
+      detail: syncDetail(occurrence),
+      target: {
+        kind: "sync",
+        id: occurrence.id,
+        after: occurrence.after,
+        observations: [...observations],
+      },
+    });
+    if (retained(occurrence)) previous = occurrence;
+  }
   /** Runs a receipt on this document names. Joined by id, never by time. */
   const receiptRuns = new Set<string>();
   for (const ack of writes) {

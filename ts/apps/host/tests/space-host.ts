@@ -153,8 +153,10 @@ export async function bootSpaceHost(options: {
   let port = 0;
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const dbPath = desktopPeDbPath(config);
+  // One runtime for the read door and the routes that fill it, as `plugin.ts` shares it.
+  const readRuntime = {};
   const coreLayer = desktopHostLayer(config, {
-    readRuntime: {},
+    readRuntime,
     ports: {
       authorityDb: { path: dbPath },
       cacheDb: { path: join(stateDir, "cache.db") },
@@ -168,7 +170,7 @@ export async function bootSpaceHost(options: {
     {
       config,
       coreLayer,
-      readRuntime: {},
+      readRuntime,
       capabilities: { ...toDesktopCapabilities(config), revit: true },
       lifecycle: { handle },
       webRoot: null,

@@ -67,7 +67,7 @@ public sealed class AppCore : IPePayload {
             var sandbox = change.Kind == DocumentChangeKind.Edit && change.Complete &&
                 (DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(change.Transactions));
             DocumentCacheMaintenance.Observe(tracked, change, sandbox);
-            if (!sandbox && change.Kind == DocumentChangeKind.Edit) SyncDigestStore.Count(tracked, change);
+            SyncDigestStore.Observe(tracked, change, sandbox);
         };
         DocumentCacheMaintenance.Wire(documents);
         Pe.Revit.Space.SpaceWorld.Wire(documents);
@@ -87,7 +87,6 @@ public sealed class AppCore : IPePayload {
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
         Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
-        SyncDigestStore.Wire(documents);
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(

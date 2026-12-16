@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
  */
 export type CasObjectKind =
   | "work-commit"
-  | "element-digest"
   | "gpk1-pack"
   | "branch-announcement"
   | "observation"
@@ -24,16 +23,6 @@ export interface WorkCommitCasObject {
   readonly author: string;
   readonly committedAt: string;
   readonly payload: unknown;
-}
-
-export interface ElementDigestCasObject {
-  readonly kind: "element-digest";
-  readonly schemaVersion: 1;
-  readonly source: string;
-  readonly documentKey: string;
-  readonly documentVersionGuid: string;
-  readonly numberOfSaves: number;
-  readonly encoding: "json" | "json.gz";
 }
 
 export interface Gpk1PackCasObject {
@@ -55,7 +44,6 @@ export interface BranchAnnouncementCasObject {
 
 export type PortableCasObject =
   | WorkCommitCasObject
-  | ElementDigestCasObject
   | Gpk1PackCasObject
   | BranchAnnouncementCasObject;
 
