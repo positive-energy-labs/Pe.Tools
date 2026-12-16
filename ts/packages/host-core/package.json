@@ -18,7 +18,8 @@
     "./cache": "./src/cache/index.ts",
     "./history": "./src/history/index.ts",
     "./reads": "./src/reads/index.ts",
-    "./homes": "./src/homes/index.ts"
+    "./homes": "./src/homes/index.ts",
+    "./space": "./src/space/index.ts"
   },
   "scripts": {
     "test": "vp test run"

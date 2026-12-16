@@ -1,11 +1,12 @@
-import { and, desc, eq, like, sql, isNotNull, type SQL } from "drizzle-orm";
-import { Clock, Effect, Layer, Option } from "effect";
-import { BlobStore, CacheDb, type Sha256 } from "../ports.ts";
+import { and, asc, desc, eq, inArray, like, sql, isNotNull, type SQL } from "drizzle-orm";
+import { Clock, Context, Effect, Layer, Option } from "effect";
+import { CacheBlobStore, CacheDb, type Sha256 } from "../ports.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   HeavyReadCache,
   Refused,
   type CacheCodec,
+  type CacheReclaimed,
   type Cached,
   type CacheKey,
   type Observation,
@@ -22,6 +23,24 @@ export const HEAVY_READ_KINDS = {
 } as const;
 
 export type HeavyReadKind = (typeof HEAVY_READ_KINDS)[keyof typeof HEAVY_READ_KINDS];
+
+/** Default disposable byte budget across `HEAVY_READ_KINDS` entries (1 GiB). */
+export const DEFAULT_MAX_CACHE_BYTES = 1024 * 1024 * 1024;
+/** Default age after which an entry (by its last write) is reclaimed (30 days). */
+export const DEFAULT_MAX_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface HeavyReadCacheLimitsConfig {
+  readonly maxBytes: number;
+  readonly maxAgeMs: number;
+}
+
+/** Byte and age bounds `HeavyReadCache.reclaim` enforces on its disposable pool. */
+export const HeavyReadCacheLimits = Context.Reference<HeavyReadCacheLimitsConfig>(
+  "pe/HeavyReadCacheLimits",
+  {
+    defaultValue: () => ({ maxBytes: DEFAULT_MAX_CACHE_BYTES, maxAgeMs: DEFAULT_MAX_CACHE_AGE_MS }),
+  },
+);
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -68,16 +87,35 @@ const rowIdFor = (key: CacheKey): string =>
 const isSha256 = (value: string | null): value is Sha256 =>
   value !== null && /^[0-9a-f]{64}$/.test(value);
 
+/** SQLite's default bound-parameter ceiling is far above this; chunks keep `IN (...)` small. */
+const IN_CHUNK = 500;
+const chunked = <A>(items: ReadonlyArray<A>): A[][] =>
+  Array.from({ length: Math.ceil(items.length / IN_CHUNK) }, (_, i) =>
+    items.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK),
+  );
+
 /**
- * Construct an isolated `HeavyReadCache` instance over `CacheDb` and `BlobStore`.
+ * Construct an isolated `HeavyReadCache` instance over `CacheDb` and its disposable
+ * `CacheBlobStore`. No byte it writes is an authority byte, so reclamation can unlink freely.
  */
 export const makeHeavyReadCache: Effect.Effect<
   HeavyReadCache["Service"],
   never,
-  CacheDb | BlobStore
+  CacheDb | CacheBlobStore
 > = Effect.gen(function* () {
   const cacheDb = yield* CacheDb;
-  const blobs = yield* BlobStore;
+  const blobs = yield* CacheBlobStore;
+  const limits = yield* HeavyReadCacheLimits;
+  const maxBytes = Math.max(0, Math.trunc(limits.maxBytes));
+  const maxAgeMs = Math.max(0, Math.trunc(limits.maxAgeMs));
+  /** Digests a `put` is writing: reclamation neither drops their row nor unlinks their bytes. */
+  const inFlight = new Map<string, number>();
+  const hold = (sha: string) => inFlight.set(sha, (inFlight.get(sha) ?? 0) + 1);
+  const release = (sha: string) => {
+    const left = (inFlight.get(sha) ?? 1) - 1;
+    if (left > 0) inFlight.set(sha, left);
+    else inFlight.delete(sha);
+  };
 
   const decodeStored = <A>(
     blobSha: string | null,
@@ -177,7 +215,22 @@ export const makeHeavyReadCache: Effect.Effect<
           status: 500,
         }),
     });
-    const blob = yield* blobs.put(bytes, false).pipe(
+    const sha = sha256Hex(bytes);
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => hold(sha)),
+      () => store(key, bytes, observation),
+      () => Effect.sync(() => release(sha)),
+    );
+    yield* reclaim;
+    return { value, blob: { sha256: sha, sizeBytes: bytes.byteLength }, reused: false };
+  });
+
+  const store = Effect.fn("HeavyReadCache.store")(function* (
+    key: CacheKey,
+    bytes: Uint8Array,
+    observation?: Observation,
+  ): Effect.fn.Return<void, Refused> {
+    const blob = yield* blobs.put(bytes).pipe(
       Effect.mapError(
         () =>
           new Refused({
@@ -240,7 +293,77 @@ export const makeHeavyReadCache: Effect.Effect<
             }),
         ),
       );
-    return { value, blob, reused: false };
+  });
+
+  /**
+   * One cache transaction picks what goes: unreferenced blob rows, rows older than `maxAgeMs`, then
+   * the oldest until the pool fits `maxBytes`. Rows go first; bytes are unlinked after commit, and a
+   * digest a `put` holds is skipped both times. A failed unlink leaves an orphan the shell's open
+   * sweep removes. Losing a cache byte is a miss, never a wrong answer.
+   */
+  const reclaim: Effect.Effect<CacheReclaimed> = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const picked = yield* cacheDb
+      .tx("heavy-cache.reclaim", (tx) => {
+        const rows = tx
+          .select({
+            sha256: cacheBlob.sha256,
+            sizeBytes: cacheBlob.sizeBytes,
+            lastSeenMs: cacheBlob.lastSeenMs,
+          })
+          .from(cacheBlob)
+          .orderBy(asc(cacheBlob.lastSeenMs), asc(cacheBlob.sha256))
+          .all();
+        const referenced = new Set(
+          tx
+            .selectDistinct({ sha: cacheReading.blobSha })
+            .from(cacheReading)
+            .where(isNotNull(cacheReading.blobSha))
+            .all()
+            .map((row) => row.sha),
+        );
+        let total = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
+        const drop = rows.filter((row) => {
+          if (inFlight.has(row.sha256)) return false;
+          const go =
+            !referenced.has(row.sha256) || nowMs - row.lastSeenMs > maxAgeMs || total > maxBytes;
+          if (go) total -= row.sizeBytes;
+          return go;
+        });
+        let dropped = 0;
+        for (const part of chunked(drop.map((row) => row.sha256))) {
+          dropped += tx
+            .delete(cacheReading)
+            .where(
+              and(
+                inArray(cacheReading.blobSha, part),
+                like(cacheReading.kind, `${HRC_KIND_PREFIX}%`),
+              ),
+            )
+            .returning({ id: cacheReading.id })
+            .all().length;
+          tx.delete(cacheBlob)
+            .where(inArray(cacheBlob.sha256, part))
+            .returning({ sha256: cacheBlob.sha256 })
+            .all();
+        }
+        return { drop, rows: dropped };
+      })
+      .pipe(Effect.orElseSucceed(() => ({ drop: [], rows: 0 })));
+    let removed = 0;
+    let bytes = 0;
+    for (const row of picked.drop) {
+      if (!isSha256(row.sha256) || inFlight.has(row.sha256)) continue;
+      const ok = yield* blobs.remove(row.sha256).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (ok) {
+        removed += 1;
+        bytes += row.sizeBytes;
+      }
+    }
+    return { rows: picked.rows, blobs: removed, bytes };
   });
 
   const invalidateScope = Effect.fn("HeavyReadCache.invalidateScope")(function* (
@@ -282,9 +405,10 @@ export const makeHeavyReadCache: Effect.Effect<
     latest: (kind, scope, codec) => find(kind, eq(cacheReading.scopeKey, scope), codec),
     history,
     invalidateScope,
+    reclaim,
   });
 });
 
-/** Scoped `HeavyReadCache` Layer over `CacheDb` and `BlobStore`. */
-export const heavyReadCacheLayer: Layer.Layer<HeavyReadCache, never, CacheDb | BlobStore> =
+/** Scoped `HeavyReadCache` Layer over `CacheDb` and `CacheBlobStore`. */
+export const heavyReadCacheLayer: Layer.Layer<HeavyReadCache, never, CacheDb | CacheBlobStore> =
   Layer.effect(HeavyReadCache, makeHeavyReadCache);

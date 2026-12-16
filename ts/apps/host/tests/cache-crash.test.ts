@@ -70,7 +70,7 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
         })),
       );
     });
-    rmSync(createCasStore(join(root, "blobs")).pathOf(committed[0]!.blobSha!));
+    rmSync(createCasStore(root).pathOf(committed[0]!.blobSha!));
     await withStore(root, async (store) => {
       await expect(store.schedule(reading(0).id)).rejects.toThrow("re-read");
       expect(await store.scheduleWork("sheet")).toBeNull();

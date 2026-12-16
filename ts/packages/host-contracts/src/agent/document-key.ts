@@ -52,13 +52,19 @@ export const documentMarkSchema = z.strictObject({
 });
 export type DocumentMark = z.infer<typeof documentMarkSchema>;
 
-/** Wire copy of the SDK `DocumentBasis(Key, Source, Fence, Revision)`; all four fields are the reuse key. */
-const documentBasisSchema = z.strictObject({
-  key: documentKeySchema,
-  source: documentKeySchema,
-  fence: openFenceSchema,
-  revision: z.int().nonnegative(),
-});
+/**
+ * The one TypeScript spelling of C# `DocumentBasisRef(Key, Source, Fence, Revision)` (SDK
+ * `DocumentBasis`); all four fields are the reuse key. Every stored or wire basis uses this shape.
+ */
+export const documentBasisSchema = z
+  .strictObject({
+    key: documentKeySchema,
+    source: documentKeySchema,
+    fence: openFenceSchema,
+    revision: z.int().nonnegative(),
+  })
+  .readonly();
+export type DocumentBasisRef = z.infer<typeof documentBasisSchema>;
 
 /** Every SDK change from `before` through `after`: the interval one relevance answer covers. */
 export const documentChangeSpanSchema = z.strictObject({

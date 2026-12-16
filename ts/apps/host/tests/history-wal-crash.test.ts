@@ -205,6 +205,8 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
 
     try {
       const cas = createCasStore(dir);
+      // HeavyReadCache bytes live in the disposable pool beside cache.db, never in the authority CAS.
+      const cachePool = createCasStore(join(dir, "disposable"));
       const cases = new Map<
         FaultKind,
         {
@@ -251,7 +253,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                 answer,
                 blobSha,
                 blobPath: cas.pathOf(blobSha),
-                cacheBlobPath: cas.pathOf(cached.blob.sha256),
+                cacheBlobPath: cachePool.pathOf(cached.blob.sha256),
                 digestKey,
               });
             }

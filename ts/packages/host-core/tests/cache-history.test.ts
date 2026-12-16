@@ -11,6 +11,7 @@ import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
   HEAVY_READ_KINDS,
+  HeavyReadCacheLimits,
   bytesCacheCodec,
   cacheBlob,
   cacheKey,
@@ -30,11 +31,15 @@ import {
 import {
   AuthorityDb,
   BlobStore,
+  CacheBlobStore,
   CacheDb,
   CheckpointHistory,
   HeavyReadCache,
   Refused,
+  SPACE_OBSERVATION_SCHEMA,
+  SpaceObservations,
   sha256Hex,
+  spaceObservationsLayer,
   type CacheCodec,
 } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
@@ -211,7 +216,10 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         ).toBe(true);
 
         // Corrupt underlying CAS blob -> treated as a cache miss (Option.none), never fatal.
-        a.controls.blobs.corrupt(put2.blob.sha256, new TextEncoder().encode("corrupted-bytes"));
+        a.controls.cacheBlobs.corrupt(
+          put2.blob.sha256,
+          new TextEncoder().encode("corrupted-bytes"),
+        );
         expect(Option.isNone(yield* a.cache.get(k2, jsonCodec))).toBe(true);
         expect(
           Option.isNone(yield* a.cache.latest(HEAVY_READ_KINDS.takeoff, scopeA, jsonCodec)),
@@ -589,6 +597,73 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         }));
         expect(kvCounts.points).toBe(keptCount);
         expect(kvCounts.pubs).toBe(keptCount);
+      }),
+  );
+});
+
+describe("HeavyReadCache reclamation never reaches retained Space observation bytes", () => {
+  effectTest(
+    "a zero-byte cache budget empties the disposable pool; the shared retained digest stays",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "space-reclaim" });
+        const ctx = yield* Layer.build(
+          Layer.mergeAll(
+            spaceObservationsLayer,
+            heavyReadCacheLayer.pipe(
+              Layer.provide(
+                Layer.succeed(HeavyReadCacheLimits, {
+                  ...HeavyReadCacheLimits.defaultValue(),
+                  maxBytes: 0,
+                }),
+              ),
+            ),
+          ).pipe(Layer.provideMerge(mem.layer)),
+        );
+        const store = Context.get(ctx, SpaceObservations);
+        const cache = Context.get(ctx, HeavyReadCache);
+        const host = docKey("space");
+        const basis = {
+          key: host,
+          source: host,
+          fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
+          revision: 4,
+        };
+        const scene = new TextEncoder().encode("PSC1 shared");
+        const { record } = yield* store.publish(
+          {
+            manifest: {
+              schema: SPACE_OBSERVATION_SCHEMA,
+              inputSchema: "pe.space-capture/1",
+              ruleVersion: "space-rules/1",
+              observedAt: "2026-12-16T10:00:00.000Z",
+              host: basis,
+              sources: [
+                {
+                  placement: { hostDocumentKey: host, linkUniqueId: null },
+                  basis,
+                  availability: "loaded",
+                  toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                  openWorksets: "",
+                },
+              ],
+              regions: [],
+              chunks: [],
+              scene: { sha256: sha256Hex(scene), sizeBytes: scene.byteLength },
+            },
+            chunks: [],
+            scene,
+          },
+          { standing: "dated" },
+        );
+        const key = cacheKey(HEAVY_READ_KINDS.spaceScene, host, sha256Hex(scene));
+        yield* cache.put(key, bytesCacheCodec, scene);
+        expect(yield* cache.get(key, bytesCacheCodec)).toEqual(Option.none());
+        expect(yield* Context.get(ctx, CacheBlobStore).get(sha256Hex(scene))).toEqual(
+          Option.none(),
+        );
+        const read = Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId));
+        expect(read.kind === "verified" && read.scene).toEqual(scene);
       }),
   );
 });
