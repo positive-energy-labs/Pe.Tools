@@ -69,9 +69,18 @@ public sealed partial class CorridorRouter {
                     continue;
                 // The confirmed final approach onto the route's own terminal: the last straight run, which the port
                 // test above proves runs against To's outward axis and ends exactly at To. Only the terminal behind
-                // To's face is exempt; any of it in front of the face, every bend and every earlier run still block.
-                if (!bend && end == path.Count - 1 && obstacle.Subject is { } landing && landing == this._toTerminal) {
-                    if (this.InFront(obstacle) is not { } front || !reach.Overlaps(front)) continue;
+                // its connector face is exempt, even when To stops short of that face (near-connect). Any of it in
+                // front of the face, every bend and every earlier run still block.
+                if (!bend && end == path.Count - 1 && this._landing is { } landing && obstacle.Subject == landing.Subject) {
+                    // Within coordinate precision of the connector face is flush: the connection itself.
+                    if (this.Beyond(obstacle.Box, landing.Face + this._to.Direction * obstacle.Error) is null) continue;
+                    // A real protrusion is judged like any body, but only its part in front of the face.
+                    if (this.Beyond(obstacle.Box.Expand(obstacle.Error), landing.Face) is not { } possible
+                        || !reach.Overlaps(possible)) continue;
+                    if (this.Beyond(obstacle.Box.Expand(-obstacle.Error), landing.Face) is not { } sure
+                        || !body.Expand(this._clearance).Overlaps(sure))
+                        return Answer($"{part} separation from its terminal in front of the connector face is within coordinate precision.",
+                            start, obstacle);
                     return Answer($"{part} or its clearance meets its terminal in front of the connector face.", start,
                         obstacle, RouteVerdict.Blocked);
                 }
@@ -84,11 +93,9 @@ public sealed partial class CorridorRouter {
         return Answer(null, verdict: RouteVerdict.Clear);
     }
 
-    // The part of the landing terminal on To's outward side, past coordinate precision, or null when it lies wholly
-    // behind To's face. Its box is the obstacle the final approach is still checked against.
-    private Aabb? InFront(Obstacle o) {
-        var b = o.Box;
-        var face = this._to.Point + this._to.Direction * o.Error;
+    // The part of box b on the outward side (To's direction) of the plane through face, or null when it lies wholly
+    // behind that plane.
+    private Aabb? Beyond(Aabb b, Vec3 face) {
         var d = this._to.Direction;
         var front = d.X > 0 ? b with { MinX = Math.Max(b.MinX, face.X) } : d.X < 0 ? b with { MaxX = Math.Min(b.MaxX, face.X) }
             : d.Y > 0 ? b with { MinY = Math.Max(b.MinY, face.Y) } : d.Y < 0 ? b with { MaxY = Math.Min(b.MaxY, face.Y) }

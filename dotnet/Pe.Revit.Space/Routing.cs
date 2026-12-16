@@ -29,10 +29,11 @@ public static class Routing {
 
     /// <summary>As <see cref="Route(World, RouteRequest, CancellationToken)" />, with <paramref name="self" /> the
     /// route's own placed members left out as obstacles after they are verified, and <paramref name="toTerminal" />
-    /// the terminal it lands on, an obstacle everywhere but its confirmed final approach. In-process only:
+    /// the terminal it lands on with its connector origin, an obstacle everywhere but behind its connector face on
+    /// its confirmed final approach. In-process only:
     /// Placement's Clearance is the sole caller, and no wire request can carry either.</summary>
     internal static RouteAnswer Route(World world, RouteRequest request, IReadOnlyList<SubjectExclusion> self,
-        SubjectExclusion? toTerminal, CancellationToken cancellation = default) =>
+        TerminalApproach? toTerminal, CancellationToken cancellation = default) =>
         Route(world, new CorridorRouter(request, self, toTerminal), cancellation);
 
     private static RouteAnswer Route(World world, CorridorRouter router, CancellationToken cancellation) {

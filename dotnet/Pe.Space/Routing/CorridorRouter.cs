@@ -7,6 +7,11 @@ namespace Pe.Space.Routing;
 public sealed record RouteSource<T>(int Index, SourceKind Kind, Placement Placement, string DocumentKey,
     PrimRow[] Rows, T[] Triangles) where T : struct, ITriangle;
 
+/// <summary>In-process only: the body a route lands on at <c>To</c> (a branch's own air terminal) and its actual
+/// connector origin. A near-connect leg ends up to a setback short of the connector, so the duct end and the
+/// connector face are two planes; only the terminal behind the connector face is exempt.</summary>
+internal readonly record struct TerminalApproach(SubjectExclusion Subject, double[] ConnectorOrigin);
+
 /// <summary>One bounded question, in host internal feet. Both search and manual edits terminate
 /// in the same continuous check. Results describe only this read, never authority for a write.</summary>
 public sealed partial class CorridorRouter {
@@ -21,7 +26,8 @@ public sealed partial class CorridorRouter {
     private readonly Vec3[]? _edited;
     private readonly Aabb[] _keepOuts;
     private readonly HashSet<SubjectExclusion> _self;
-    private readonly SubjectExclusion? _toTerminal;
+    // The landing terminal and the point on its exempt face plane: the connector face, never past To.
+    private readonly (SubjectExclusion Subject, Vec3 Face)? _landing;
     private readonly int _limit;
     private readonly double _width, _height, _clearance, _cell;
     private double Size => Math.Max(this._width, this._height);
@@ -36,10 +42,11 @@ public sealed partial class CorridorRouter {
     /// members (its draft or converted ducts and fittings). They are acquired and verified like every other element,
     /// then left out as obstacles; they never narrow the acquisition. No wire request can carry them, so a caller of
     /// a public route op can never clear a path by naming a real obstacle as self.
-    /// <paramref name="toTerminal" /> is the body the route lands on at <c>To</c> (a branch's own air terminal). It is
-    /// never self: it stays an obstacle for every run and bend, exempt only on the confirmed final approach (Verify).</summary>
+    /// <paramref name="toTerminal" /> is the body the route lands on at <c>To</c> and its connector origin. It is
+    /// never self: it stays an obstacle for every run and bend, exempt on the confirmed final approach only behind
+    /// its connector face (Verify). <c>To</c> stays the live duct end the run is swept to.</summary>
     internal CorridorRouter(RouteRequest request, IReadOnlyList<SubjectExclusion>? selfMembers,
-        SubjectExclusion? toTerminal = null) {
+        TerminalApproach? toTerminal = null) {
         this.Corridor = Box(request.Corridor);
         this._width = request.WidthFt;
         this._height = request.HeightFt;
@@ -59,9 +66,15 @@ public sealed partial class CorridorRouter {
         this._waypoints = (request.Waypoints ?? []).Select(Point).ToArray();
         this._edited = request.CheckPolyline?.Select(Point).ToArray();
         this._self = new(selfMembers ?? []);
-        this._toTerminal = toTerminal;
-        if (toTerminal != null && this._self.Contains(toTerminal))
-            throw new ArgumentException("The terminal a route lands on is never one of its own members.");
+        if (toTerminal is { } landing) {
+            if (this._self.Contains(landing.Subject))
+                throw new ArgumentException("The terminal a route lands on is never one of its own members.");
+            // Placement's live end may sit a hair behind the connector (Clearance.MeetsTerminal's tolerance). Clamp
+            // the face to To so the exemption never reaches past the end the run is swept to.
+            var connector = Point(landing.ConnectorOrigin);
+            var past = (connector - this._to.Point).Dot(this._to.Direction) > 0;
+            this._landing = (landing.Subject, past ? this._to.Point : connector);
+        }
 
         static Port Read(RoutePort port) {
             if (port is null || !Positive(port.LeadFt)) throw new ArgumentException("Each port needs a positive lead.");

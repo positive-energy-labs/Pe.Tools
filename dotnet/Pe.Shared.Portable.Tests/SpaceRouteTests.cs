@@ -33,9 +33,10 @@ public sealed class SpaceRouteTests {
         public RouteAnswer Solve(RouteRequest request, params SubjectExclusion[] self) =>
             new CorridorRouter(request, self).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
 
-        // Placement's terminal leg (Engine.Solve, Clearance.Check): the route's own members plus its mating terminal.
-        public RouteAnswer Approach(RouteRequest request, SubjectExclusion terminal) =>
-            new CorridorRouter(request, [], terminal).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
+        // Placement's terminal leg (Engine.Solve, Clearance.Check): the route's own members plus its mating terminal
+        // and its real connector origin (Clearance.Mating).
+        public RouteAnswer Approach(RouteRequest request, SubjectExclusion terminal, double[] connector) =>
+            new CorridorRouter(request, [], new(terminal, connector)).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
 
         public Read WithoutBodies() => new(
             this.Evidence with { Acquisition = [], Resolved = this.Evidence.Resolved with { Categories = [] } },
@@ -588,6 +589,7 @@ public sealed class SpaceRouteTests {
     // A 4.5 ft tall terminal (body-7) whose 8 in connector faces up at (10,10,6) on its top face.
     private static readonly Aabb TallTerminal = new(9.5, 9.5, 1.5, 10.5, 10.5, 6);
     private static readonly SubjectExclusion Terminal7 = new("doc", Host, "body-7");
+    private static readonly double[] Connector7 = [10, 10, 6];
     private static readonly double[][] Crossing = [[10, 2, 3], [10, 14, 3], [10, 14, 9], [10, 10, 9], [10, 10, 6]];
     private static readonly double[][] AroundIt = [[10, 2, 3], [10, 6, 3], [10, 6, 9], [10, 10, 9], [10, 10, 6]];
     private static readonly double[][] ShortDrop = [[2, 10, 7.3], [10, 10, 7.3], [10, 10, 6]];
@@ -595,7 +597,7 @@ public sealed class SpaceRouteTests {
 
     private static RouteRequest Approach(double[][] polyline) => new(
         CorridorRouter.Around([..Crossing, ..AroundIt, ..ShortDrop], 8d / 12, J7Clearance, .5),
-        new(polyline[0], Axis(polyline[0], polyline[1]), .25), new([10, 10, 6], [0, 0, 1], .25),
+        new(polyline[0], Axis(polyline[0], polyline[1]), .25), new(Connector7, [0, 0, 1], .25),
         8d / 12, 8d / 12, J7Clearance, .5, 1, CheckPolyline: polyline);
 
     private static double[] Axis(double[] a, double[] b) =>
@@ -605,32 +607,32 @@ public sealed class SpaceRouteTests {
     public void AnEditedBranchThroughItsOwnTallTerminalIsBlockedAndOnlyTheFinalApproachIsExempt() {
         var read = Capture(TallTerminal, request: Approach(Crossing), slabs: false);
         // Through the terminal's lower body, up past it, back over it and down onto its upward connector.
-        var crossing = read.Approach(Approach(Crossing), Terminal7);
+        var crossing = read.Approach(Approach(Crossing), Terminal7, Connector7);
         Blocked(crossing);
         Assert.That(crossing.Advisory.Single().Obstacle, Is.EqualTo(Terminal7), "the terminal blocks its own branch");
         Assert.That(crossing.Advisory.Single().Index, Is.Zero, "the first run, through the terminal's lower body");
         // The same terminal-free route around it lands on the connector: only the final approach is exempt.
-        Assert.That(read.Approach(Approach(AroundIt), Terminal7).Certified.Single().Polyline, Is.EqualTo(AroundIt));
+        Assert.That(read.Approach(Approach(AroundIt), Terminal7, Connector7).Certified.Single().Polyline, Is.EqualTo(AroundIt));
         var unexempt = read.Solve(Approach(AroundIt));
         Blocked(unexempt);
         Assert.That(unexempt.Advisory.Single().Index, Is.EqualTo(3), "without the exemption only the final approach meets it");
         // A bend is never exempt: a turn at the top of a short drop reaches into the terminal's clearance.
-        var shortDrop = read.Approach(Approach(ShortDrop), Terminal7);
+        var shortDrop = read.Approach(Approach(ShortDrop), Terminal7, Connector7);
         Blocked(shortDrop);
         Assert.That(shortDrop.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
         Assert.That(shortDrop.Advisory.Single().Index, Is.EqualTo(1), "the bend above the connector");
         // A run grazing the connector face sideways is no approach along the connector axis: never clear.
-        var sideways = read.Approach(Approach(Sideways), Terminal7);
+        var sideways = read.Approach(Approach(Sideways), Terminal7, Connector7);
         Assert.That(sideways.Certified, Is.Empty);
         Assert.That(sideways.Advisory.Single().Reason, Does.StartWith("Insufficient straight lead, wrong port direction"));
         // Terminal geometry in front of its connector face (a connector recessed 0.5 ft) blocks even the final approach.
         var recessed = Capture(TallTerminal with { MaxZ = 6.5 }, request: Approach(AroundIt), slabs: false)
-            .Approach(Approach(AroundIt), Terminal7);
+            .Approach(Approach(AroundIt), Terminal7, Connector7);
         Blocked(recessed);
         Assert.That(recessed.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
         Assert.That(recessed.Advisory.Single().Index, Is.EqualTo(3));
         // Search (Engine.Solve) still lands on the connector, and no searched run or bend before that lands in it.
-        var searched = read.Approach(Approach(Crossing) with { CheckPolyline = null, MaxOptions = 3 }, Terminal7);
+        var searched = read.Approach(Approach(Crossing) with { CheckPolyline = null, MaxOptions = 3 }, Terminal7, Connector7);
         Assert.That(searched.Certified, Is.Not.Empty, searched.Refusal ?? string.Join("; ", searched.Advisory.Select(o => o.Reason)));
         foreach (var route in searched.Certified) {
             Assert.That(route.Polyline[^1], Is.EqualTo((double[])[10, 10, 6]));
@@ -641,6 +643,61 @@ public sealed class SpaceRouteTests {
         }
         TestContext.WriteLine($"crossing: {crossing.Advisory.Single().Reason}; shortDrop: {shortDrop.Advisory.Single().Reason}; " +
             $"recessed: {recessed.Advisory.Single().Reason}");
+    }
+
+    // B5 near-connect: connect=false or an occupied terminal ends the leg Draft.Setback (0.15 ft) out along the
+    // connector axis, so the duct end (To, z=6.15) and the connector face (z=6) are two planes. Only the terminal
+    // behind the connector face is exempt; a body protruding between them, inside the requested 1 in clearance, is not.
+    private const double Inch = 1d / 12;
+    private static readonly double[] NearEnd = [10, 10, 6.15];
+    private static readonly double[][] NearConnect = [[10, 2, 3], [10, 6, 3], [10, 6, 9], [10, 10, 9], NearEnd];
+
+    private static RouteRequest NearApproach(double[][]? polyline) => new(
+        CorridorRouter.Around([..AroundIt, NearEnd], 8d / 12, Inch, .5),
+        new(NearConnect[0], [0, 1, 0], .25), new(NearEnd, [0, 0, 1], .25),
+        8d / 12, 8d / 12, Inch, .5, polyline == null ? 3 : 1, CheckPolyline: polyline);
+
+    // The edited leg (Clearance.Check at Commit) and the searched leg (Engine.Solve) onto a terminal topped at `top`.
+    private static (RouteAnswer Edited, RouteAnswer Searched) NearConnectLeg(double top) {
+        var read = Capture(TallTerminal with { MaxZ = top }, request: NearApproach(NearConnect), slabs: false);
+        return (read.Approach(NearApproach(NearConnect), Terminal7, Connector7),
+            read.Approach(NearApproach(null), Terminal7, Connector7));
+    }
+
+    [Test]
+    public void ANearConnectLegIsBlockedByItsTerminalProtrudingPastTheConnectorFaceInsideItsClearance() {
+        // Top at 6.125: 0.3 in below the duct end, so the 1 in clearance (down to ~6.067) reaches into it.
+        var (edited, searched) = NearConnectLeg(6.125);
+        Blocked(edited);
+        Assert.That(edited.Advisory.Single().Obstacle, Is.EqualTo(Terminal7), "the protrusion is the terminal's");
+        Assert.That(edited.Advisory.Single().Index, Is.EqualTo(3), "the final approach");
+        Assert.That(searched.Certified, Is.Empty, "no searched leg lands past the protrusion either");
+        Assert.That(searched.Advisory, Is.Not.Empty, searched.Refusal);
+        Assert.That(searched.Advisory.Where(o => o.Verdict == RouteVerdict.Blocked).Select(o => o.Obstacle),
+            Is.Not.Empty.And.All.EqualTo(Terminal7), string.Join("; ", searched.Advisory.Select(o => $"{o.Verdict} {o.Reason}")));
+        // A connector origin named past the duct end never widens the exemption beyond To: a body the run sweeps
+        // through (top 6.2, above To at 6.15) still blocks.
+        var past = Capture(TallTerminal with { MaxZ = 6.2 }, request: NearApproach(NearConnect), slabs: false)
+            .Approach(NearApproach(NearConnect), Terminal7, [10, 10, 6.25]);
+        Blocked(past);
+        Assert.That(past.Advisory.Single().Obstacle, Is.EqualTo(Terminal7));
+        // A connector origin that is no finite host point, or a terminal named as self, fails fast.
+        Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [], new(Terminal7, [10, 10])));
+        Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [], new(Terminal7, [10, 10, double.NaN])));
+        Assert.Throws<ArgumentException>(() => _ = new CorridorRouter(NearApproach(NearConnect), [Terminal7], new(Terminal7, Connector7)));
+        TestContext.WriteLine($"edited: {edited.Advisory.Single().Reason}; searched: " +
+            string.Join("; ", searched.Advisory.Select(o => $"{o.Verdict} {o.Reason}")));
+    }
+
+    [Test]
+    public void ANearConnectLegOverAFlushTerminalClears() {
+        // Flush at the connector face (6.0) leaves 1.8 in; a protrusion to 6.05 still leaves 1.2 in. Both clear.
+        foreach (var top in new[] { 6.0, 6.05 }) {
+            var (edited, searched) = NearConnectLeg(top);
+            Assert.That(edited.Certified.Single().Polyline, Is.EqualTo(NearConnect), $"top {top}: {edited.Advisory.FirstOrDefault()?.Reason}");
+            Assert.That(searched.Certified, Is.Not.Empty, $"top {top}: {searched.Refusal}");
+            Assert.That(searched.Certified.Select(o => o.Polyline[^1]), Is.All.EqualTo(NearEnd));
+        }
     }
 
     // The native sibling fixture (Engine.Solve): terminals at x=25 and x=30 lie past the trunk end, so both takeoffs

@@ -54,7 +54,7 @@ internal sealed class Clearance {
 
     // The only caller that may name subjects as self or as a landing terminal: an in-process seam, never a wire field.
     // Self is the route's own recorded members; a terminal leg also names its mating terminal, never as self.
-    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self, SubjectExclusion? toTerminal = null) =>
+    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self, TerminalApproach? toTerminal = null) =>
         Routing.Route(_world, request, self, toTerminal);
 
     internal static double[] Axis(double[] a, double[] b) {
@@ -83,11 +83,13 @@ internal sealed class Clearance {
     ///     "verify to the port" (RoutePort.Connection): Space reads a terminal's faces as packed floats, so flush
     ///     contact can never be witnessed and a Connection port would always read UNKNOWN. The leg is therefore swept
     ///     all the way to its live end, and Space exempts this terminal only on the last straight run, arriving along
-    ///     the connector axis from outside, and only behind the connector face. Every earlier run and bend of the leg,
+    ///     the connector axis from outside, and only behind the connector face itself (the real connector origin, not
+    ///     the live end: a near-connect leg stops short of it). Every earlier run and bend of the leg,
     ///     every other leg and every fitting still read it as an obstacle, verified like any other body (a terminal
     ///     Space cannot verify as a closed solid leaves the leg UNKNOWN, as it already did for every sibling leg).
     /// </summary>
-    internal static SubjectExclusion Mating(Document doc, Connector terminal) => Subject(doc, terminal.Owner);
+    internal static TerminalApproach Mating(Document doc, Connector terminal) =>
+        new(Subject(doc, terminal.Owner), [terminal.Origin.X, terminal.Origin.Y, terminal.Origin.Z]);
 
     /// <summary>A branch port on the outward face of the planned trunk run that holds <paramref name="centre" />,
     /// with the trunk's whole envelope as keep-outs (trunk boxes first: the port's ConnectionKeepOut indexes them).
@@ -140,7 +142,7 @@ internal sealed class Clearance {
                 }
                 planned = [..tap?.Planned ?? [], ..siblings];
             }
-            SubjectExclusion? mating = null;
+            TerminalApproach? mating = null;
             if (path.TerminalId != 0) {
                 var connector = DraftIdentity.Target(_doc, path);
                 if (TerminalAxis(connector) is not { } axis) {
