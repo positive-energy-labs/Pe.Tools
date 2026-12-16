@@ -456,6 +456,42 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(exactBasis.provenance.observationId).toBe(emptyId); // newest at that exact basis
         expect(exactBasis.gap?.kind).toBe("outside-reach"); // the empty region never saw this corridor
 
+        // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
+        const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
+        const conflicts: Array<[object, string, string[]]> = [
+          [{ ...own, source: LINK }, "other-basis", ["source"]],
+          [{ ...own, key: LINK }, "other-document", ["key"]],
+          [{ ...own, fence: { ...FENCE, openId: "open-sp-2" } }, "other-basis", ["fence"]],
+          [{ ...own, revision: 10 }, "other-basis", ["revision"]],
+        ];
+        for (const ask of [viaHttp, viaMcp]) {
+          for (const [basis, kind, fields] of conflicts) {
+            const got = await ask({ observationId: occupiedId, basis, question: route });
+            expect([got.status, got.gap?.kind, got.gap?.fields, got.answer]).toEqual([
+              "gap",
+              kind,
+              fields,
+              null,
+            ]);
+            expect(got.provenance.basis).toEqual(own);
+          }
+          const matched = await ask({ observationId: occupiedId, basis: own, question: route });
+          expect([matched.status, matched.provenance.observationId]).toEqual([
+            "answered",
+            occupiedId,
+          ]);
+          expect(withoutTimings(matched.answer)).toEqual(withoutTimings(want.route));
+        }
+        const crossed = await offline.http(
+          "/call",
+          {
+            key: "space.query",
+            request: { observationId: occupiedId, documentKey: LINK, basis: own, question: route },
+          },
+          human,
+        );
+        expect([crossed.status, crossed.text]).toEqual([400, expect.stringContaining("basis.key")]);
+
         flipLastByte(findBlob(join(offline.stateDir, "blobs"), beam.ref.sha256));
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });
         expect(corrupt.status).toBe("gap");
