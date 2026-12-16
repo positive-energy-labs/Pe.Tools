@@ -21,10 +21,10 @@ internal static class SceneSlicePolicy {
         double? sliceMaxMilliseconds,
         int acquiredInSlice,
         int cachedInSlice,
-        double elapsedMilliseconds
+        double uncachedWorkMilliseconds
     ) {
         var elementExceeded = sliceMaxElements is { } maxEl && acquiredInSlice >= maxEl;
-        var timeExceeded = sliceMaxMilliseconds is { } maxMs && elapsedMilliseconds >= maxMs;
+        var timeExceeded = sliceMaxMilliseconds is { } maxMs && uncachedWorkMilliseconds >= maxMs;
         if (!elementExceeded && !timeExceeded) return SceneSliceStopKind.Continue;
         // Resumable progress requires >= 1 newly acquired element retained in session memory so the next
         // identical call skips it via session hit; otherwise repeating the same request cannot advance.
@@ -42,54 +42,61 @@ internal static class SceneSlicePolicy {
 
 /// <summary>
 ///     Two clocks for one bounded scene call, kept apart on purpose. The API hold measures the WHOLE Revit API call
-///     (fixed setup included) for <c>LongestApiHoldMilliseconds</c>/<c>CumulativeApiHoldMilliseconds</c>. The slice
-///     clock measures only context-acquisition work: it starts at the first stop check inside the context loop, so
-///     fixed per-call setup (levels, plan, focus, reach, bounds) never spends <c>sliceMaxMilliseconds</c> (Chadds R25
-///     j6-acq-eaccb3be4: a 1,571 ms warm setup pre-expired a 250 ms slice and acquired nothing). Element accounting
-///     spans the whole hold, focus included, so a cold focus larger than <c>sliceMaxElements</c> still stops the slice.
+///     (fixed setup and warm replay included) for <c>LongestApiHoldMilliseconds</c>/<c>CumulativeApiHoldMilliseconds</c>.
+///     The slice clock is the sum of UNCACHED acquisition work recorded inside the context loop: each miss reports its
+///     own elapsed ticks, a warm session hit reports nothing. So neither fixed per-call setup (Chadds R25
+///     j6-acq-eaccb3be4: a 1,571 ms warm setup pre-expired a 250 ms slice) nor replaying ~1,000 warm hits (Chadds R25
+///     j6-acq-3cd408229: 400–500 ms of replay starved every later slice into <c>slice-budget-exhausted</c>) can spend
+///     <c>sliceMaxMilliseconds</c>. Misses before the first context check (focus) count toward <c>sliceMaxElements</c> but
+///     not toward the slice time, so a cold focus larger than <c>sliceMaxElements</c> still stops the slice.
 ///     Timestamps are <see cref="System.Diagnostics.Stopwatch" /> ticks, passed in so the contract is deterministic.
 /// </summary>
 internal sealed class SceneSliceClock(int? sliceMaxElements, double? sliceMaxMilliseconds, long ticksPerSecond) {
     private long? _holdStart;
-    private long? _sliceStart;
+    private bool _contextStarted;
+    private long _uncachedWorkTicks;
 
     internal int? SliceMaxElements { get; } = sliceMaxElements;
     internal double? SliceMaxMilliseconds { get; } = sliceMaxMilliseconds;
     internal int AcquiredInSlice { get; private set; }
     internal int CachedInSlice { get; private set; }
+    internal double UncachedWorkMilliseconds => this.Milliseconds(this._uncachedWorkTicks);
     internal int HoldCount { get; private set; }
     internal double LongestHoldMilliseconds { get; private set; }
     internal double CumulativeHoldMilliseconds { get; private set; }
 
     internal void BeginHold(long now) {
         this._holdStart = now;
-        this._sliceStart = null;
+        this._contextStarted = false;
+        this._uncachedWorkTicks = 0;
         this.AcquiredInSlice = 0;
         this.CachedInSlice = 0;
         this.HoldCount++;
     }
 
-    internal void Record(bool cachedInSession) {
+    /// <summary>One uncached acquisition (a session miss or an unsessioned read) and the ticks it spent.</summary>
+    internal void RecordMiss(long elapsedTicks, bool cachedInSession) {
         this.AcquiredInSlice++;
         if (cachedInSession) this.CachedInSlice++;
+        if (this._contextStarted) this._uncachedWorkTicks += Math.Max(0, elapsedTicks);
     }
 
-    /// <summary>The first call of a hold starts the slice clock (elapsed 0, so only the element budget can stop it).</summary>
-    internal SceneSliceStopKind Evaluate(long now) {
-        this._sliceStart ??= now;
+    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock.</summary>
+    internal SceneSliceStopKind Evaluate() {
+        this._contextStarted = true;
         return SceneSlicePolicy.Evaluate(
             this.SliceMaxElements,
             this.SliceMaxMilliseconds,
             this.AcquiredInSlice,
             this.CachedInSlice,
-            this.Milliseconds(now - this._sliceStart.Value));
+            this.UncachedWorkMilliseconds);
     }
 
     /// <summary>Ends the hold; idempotent. Returns the full-call hold in milliseconds, or null when no hold was open.</summary>
     internal double? EndHold(long now) {
         if (this._holdStart is not { } start) return null;
         this._holdStart = null;
-        this._sliceStart = null;
+        this._contextStarted = false;
         var held = this.Milliseconds(now - start);
         if (held > this.LongestHoldMilliseconds) this.LongestHoldMilliseconds = held;
         this.CumulativeHoldMilliseconds += held;

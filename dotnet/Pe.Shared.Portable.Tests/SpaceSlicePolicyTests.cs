@@ -15,7 +15,7 @@ public sealed class SpaceSlicePolicyTests {
             sliceMaxMilliseconds: 5.0,
             acquiredInSlice: 0,
             cachedInSlice: 0,
-            elapsedMilliseconds: 12.4);
+            uncachedWorkMilliseconds: 12.4);
 
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.TerminalExhausted));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget-exhausted"));
@@ -29,7 +29,7 @@ public sealed class SpaceSlicePolicyTests {
             sliceMaxMilliseconds: null,
             acquiredInSlice: 1,
             cachedInSlice: 0,
-            elapsedMilliseconds: 0.5);
+            uncachedWorkMilliseconds: 0.5);
 
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.TerminalExhausted));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget-exhausted"));
@@ -42,7 +42,7 @@ public sealed class SpaceSlicePolicyTests {
             sliceMaxMilliseconds: 250.0,
             acquiredInSlice: 1,
             cachedInSlice: 1,
-            elapsedMilliseconds: 10.0);
+            uncachedWorkMilliseconds: 10.0);
 
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.ResumableLimit));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget"));
@@ -55,7 +55,7 @@ public sealed class SpaceSlicePolicyTests {
             sliceMaxMilliseconds: 50.0,
             acquiredInSlice: 2,
             cachedInSlice: 1,
-            elapsedMilliseconds: 55.0);
+            uncachedWorkMilliseconds: 55.0);
 
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.ResumableLimit));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget"));
@@ -68,7 +68,7 @@ public sealed class SpaceSlicePolicyTests {
             sliceMaxMilliseconds: 250.0,
             acquiredInSlice: 2,
             cachedInSlice: 2,
-            elapsedMilliseconds: 100.0);
+            uncachedWorkMilliseconds: 100.0);
 
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.Continue));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.Null);
@@ -98,7 +98,7 @@ public sealed class SpaceSlicePolicyTests {
                     sliceMaxMilliseconds: null,
                     acquiredInSlice: acquired,
                     cachedInSlice: cachedInSlice,
-                    elapsedMilliseconds: 1.0);
+                    uncachedWorkMilliseconds: 1.0);
                 if (stop != SceneSliceStopKind.Continue) {
                     deferred = totalElements - i;
                     limitReason = SceneSlicePolicy.LimitReason(stop);
@@ -120,7 +120,7 @@ public sealed class SpaceSlicePolicyTests {
         Assert.That(cached, Has.Count.EqualTo(2));
     }
 
-    // SceneSliceClock: the slice clock runs from the first context-loop stop check; the API hold spans the whole call.
+    // SceneSliceClock: the slice clock sums uncached misses recorded inside the context loop; the API hold spans the whole call.
     private const long TicksPerSecond = 10_000_000;
     private static long At(double milliseconds) => (long)Math.Round(milliseconds * TicksPerSecond / 1000.0);
 
@@ -130,12 +130,13 @@ public sealed class SpaceSlicePolicyTests {
         var clock = new SceneSliceClock(sliceMaxElements: 250, sliceMaxMilliseconds: 250.0, TicksPerSecond);
         clock.BeginHold(At(0));
 
-        Assert.That(clock.Evaluate(At(1571)), Is.EqualTo(SceneSliceStopKind.Continue),
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue),
             "Setup time before the context loop must not pre-expire sliceMaxMilliseconds.");
-        for (var i = 0; i < 40; i++) clock.Record(cachedInSession: true);
-        Assert.That(clock.Evaluate(At(1571 + 249)), Is.EqualTo(SceneSliceStopKind.Continue));
-        Assert.That(clock.Evaluate(At(1571 + 250)), Is.EqualTo(SceneSliceStopKind.ResumableLimit),
-            "250 ms of context work with cached progress stops resumably.");
+        for (var i = 0; i < 40; i++) clock.RecordMiss(At(249.0 / 40), cachedInSession: true);
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue));
+        clock.RecordMiss(At(1), cachedInSession: true);
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.ResumableLimit),
+            "250 ms of uncached context work with cached progress stops resumably.");
 
         Assert.That(clock.EndHold(At(1900)), Is.EqualTo(1900.0).Within(1e-9),
             "The API hold measures the full call, fixed setup included.");
@@ -144,14 +145,46 @@ public sealed class SpaceSlicePolicyTests {
     }
 
     [Test]
-    public void ContextLoopTimeWithZeroCachedProgressStillDeclaresTerminalExhausted() {
-        // Warm focus + one warm context candidate, impossibly tiny slice: replay inside the loop spends the budget.
+    public void WarmReplayNeverSpendsSliceBudgetButCountsInApiHold() {
+        // Chadds R25 j6-acq-3cd408229: ~950-1,016 warm hits replayed over ~400-500 ms before the first miss starved
+        // every later slice into slice-budget-exhausted. Warm hits record nothing; only misses spend the slice.
+        var clock = new SceneSliceClock(sliceMaxElements: 800, sliceMaxMilliseconds: 500.0, TicksPerSecond);
+        clock.BeginHold(At(0));
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue));
+
+        // 1,000 warm session hits from t=0 to t=520 ms: each is checked, none records a miss.
+        for (var hit = 0; hit < 1000; hit++)
+            Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue),
+                $"Warm hit {hit} must not exhaust the uncached slice budget.");
+        Assert.That(clock.UncachedWorkMilliseconds, Is.Zero);
+
+        // Then uncached misses, 2 ms each, are acquired until their own work spends the 500 ms budget.
+        var acquired = 0;
+        SceneSliceStopKind stop;
+        while ((stop = clock.Evaluate()) == SceneSliceStopKind.Continue) {
+            clock.RecordMiss(At(2), cachedInSession: true);
+            acquired++;
+        }
+        Assert.That(acquired, Is.EqualTo(250), "The whole uncached budget is spent on new acquisitions.");
+        Assert.That(stop, Is.EqualTo(SceneSliceStopKind.ResumableLimit));
+        Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget"));
+
+        Assert.That(clock.EndHold(At(520 + 500 + 30)), Is.EqualTo(1050.0).Within(1e-9),
+            "The API hold still honestly includes the 520 ms of warm replay.");
+        Assert.That(clock.LongestHoldMilliseconds, Is.EqualTo(1050.0).Within(1e-9));
+    }
+
+    [Test]
+    public void UncachedWorkWithZeroCachedProgressStillDeclaresTerminalExhausted() {
+        // Inside an open transaction (CanUseSession == false), overview, or an uncacheable element: the miss spends the
+        // budget without caching anything, so repeating the identical request cannot advance.
         var clock = new SceneSliceClock(sliceMaxElements: null, sliceMaxMilliseconds: 0.0001, TicksPerSecond);
         clock.BeginHold(At(0));
 
-        Assert.That(clock.Evaluate(At(12)), Is.EqualTo(SceneSliceStopKind.Continue),
-            "Candidate 0 is always reached: the slice clock starts at the first context check.");
-        var stop = clock.Evaluate(At(12.02));
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue),
+            "Candidate 0 is always reached: no uncached work has been spent yet.");
+        clock.RecordMiss(At(0.02), cachedInSession: false);
+        var stop = clock.Evaluate();
         Assert.That(stop, Is.EqualTo(SceneSliceStopKind.TerminalExhausted));
         Assert.That(SceneSlicePolicy.LimitReason(stop), Is.EqualTo("slice-budget-exhausted"));
     }
@@ -161,19 +194,24 @@ public sealed class SpaceSlicePolicyTests {
         // Chadds R25 j6-acq-eaccb3be4 Slice 1: 283 newly cached focus elements over a 250 element slice.
         var clock = new SceneSliceClock(sliceMaxElements: 250, sliceMaxMilliseconds: 250.0, TicksPerSecond);
         clock.BeginHold(At(0));
-        for (var i = 0; i < 283; i++) clock.Record(cachedInSession: true);
-        Assert.That(clock.Evaluate(At(6173)), Is.EqualTo(SceneSliceStopKind.ResumableLimit),
+        for (var i = 0; i < 283; i++) clock.RecordMiss(At(20), cachedInSession: true);
+        Assert.That(clock.UncachedWorkMilliseconds, Is.Zero, "Focus misses precede the context loop and spend no slice time.");
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.ResumableLimit),
             "Element accounting spans the whole hold, focus included.");
         Assert.That(clock.EndHold(At(6200)), Is.EqualTo(6200.0).Within(1e-9));
         Assert.That(clock.EndHold(At(9999)), Is.Null, "Ending a hold twice records it once.");
 
         clock.BeginHold(At(10_000));
         Assert.That(clock.AcquiredInSlice, Is.Zero);
-        Assert.That(clock.Evaluate(At(10_000 + 1571)), Is.EqualTo(SceneSliceStopKind.Continue),
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.Continue),
             "Each hold restarts the slice clock at its own context loop.");
-        Assert.That(clock.EndHold(At(10_000 + 1600)), Is.EqualTo(1600.0).Within(1e-9));
-        Assert.That(clock.HoldCount, Is.EqualTo(2));
+        clock.RecordMiss(At(300), cachedInSession: true);
+        Assert.That(clock.Evaluate(), Is.EqualTo(SceneSliceStopKind.ResumableLimit));
+        clock.BeginHold(At(10_400));
+        Assert.That(clock.UncachedWorkMilliseconds, Is.Zero, "A new hold resets the uncached work clock.");
+        Assert.That(clock.EndHold(At(10_000 + 1600)), Is.EqualTo(1200.0).Within(1e-9));
+        Assert.That(clock.HoldCount, Is.EqualTo(3));
         Assert.That(clock.LongestHoldMilliseconds, Is.EqualTo(6200.0).Within(1e-9));
-        Assert.That(clock.CumulativeHoldMilliseconds, Is.EqualTo(7800.0).Within(1e-9));
+        Assert.That(clock.CumulativeHoldMilliseconds, Is.EqualTo(7400.0).Within(1e-9));
     }
 }

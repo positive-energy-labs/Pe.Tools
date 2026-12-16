@@ -226,8 +226,9 @@ internal sealed class Partition {
             local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
             cachedInSession = SessionAcquisition.Record(this.SessionScope, key, local);
         }
-        var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, element.UniqueId);
-        this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
+        // The key already read UniqueId (with VersionGuid) once; a warm hit reads nothing else from the element twice.
+        var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, key.UniqueId);
+        this.Captured.Add(new CapturedElement(element.Id.Value(), key.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
         return placed;
     }
 
