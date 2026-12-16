@@ -19,6 +19,10 @@ const RUN_SHAPES = { round: true, rectangular: true, oval: true } satisfies Reco
   RevitDetailSpaceScene.Artifact.SceneRunShape,
   true
 >;
+const COMPLETENESS_CLASSES = { exact: true, approximate: true, limited: true } satisfies Record<
+  RevitDetailSpaceScene.Artifact.SceneCompletenessClass,
+  true
+>;
 
 const MAGIC = 0x31435350; // "PSC1" little-endian
 const MAX_TRIANGLES = 3_000_000;
@@ -139,6 +143,9 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
         completeness.deferredCandidates < 0)) ||
     !Number.isSafeInteger(completeness.acquisitionLimitedElements) ||
     completeness.acquisitionLimitedElements < 0 ||
+    !Number.isSafeInteger(completeness.approximateElements) ||
+    completeness.approximateElements < 0 ||
+    !Object.hasOwn(COMPLETENESS_CLASSES, completeness.class) ||
     (completeness.limitReason !== null && typeof completeness.limitReason !== "string")
   )
     throw Error("Invalid scene completeness metadata");
@@ -153,7 +160,7 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
     throw Error("Invalid scene frame or vertex budget");
   let nextVertex = 0;
   const byPlacement = new Map(
-    (metadata.sources ?? []).map((source) => [source.linkInstanceId ?? null, source]),
+    (metadata.sources ?? []).map((source) => [source.placement.linkUniqueId ?? null, source]),
   );
   const instances = metadata.elements.map((e): SceneInstance => {
     if (!validBounds(e.bounds)) throw Error("Invalid element bounds");
@@ -177,7 +184,7 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
     // stays on the instance as observation basis (the element menu's document scope), not identity.
     if (link !== null && !h.linkInstanceUniqueId)
       throw Error("Linked scene element has no link UniqueId");
-    const source = byPlacement.get(link);
+    const source = byPlacement.get(h.linkInstanceUniqueId ?? null);
     return {
       key: spaceElementKey({
         uniqueId: h.uniqueId,

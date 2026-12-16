@@ -14,6 +14,9 @@ public sealed partial class CorridorRouter {
             return "Missing document or searched region.";
         try { evidence.RequireBasis(evidence.DocumentKey, revision, region.Fence); }
         catch (InvalidOperationException error) { return error.Message; }
+        if (region.Omissions.Any(o => o.Reason == CoverageReason.Nested)
+            || evidence.Coverage.Any(g => g.Reason == CoverageReason.Nested))
+            return "Nested attached link was not acquired; corridor clearance is unknown.";
         var gate = evidence.Resolved;
         // Resolved categories describe the rows found. The search must have admitted every category.
         var asked = new SearchedRegion(evidence.DocumentKey, region.Fence, revision, this.Corridor,

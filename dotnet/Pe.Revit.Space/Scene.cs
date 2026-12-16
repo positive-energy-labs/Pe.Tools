@@ -421,9 +421,9 @@ public static class Scene {
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,
                 triangles, elements, ids.ToList(), omitted, evidence.Sources.Select(source => {
                     var p = world.Partitions.SingleOrDefault(p => p.Placement == source.Placement);
-                    var unread = world.Unread.FirstOrDefault(u => u.UniqueId == source.Placement.LinkUniqueId);
-                    return new SceneSource(source.Placement, source.DocumentKey ?? "", p is not null ? p.LinkInstanceId : unread.LinkInstanceId,
-                        source.ToHost, source.Availability, p?.Doc.Title ?? unread.Name,
+                    var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == source.Placement.LinkUniqueId);
+                    return new SceneSource(source.Placement, source.DocumentKey ?? "", p is not null ? p.LinkInstanceId : unread?.LinkInstanceId,
+                        source.ToHost, source.Availability, p?.Doc.Title ?? unread?.Name ?? "",
                         p is not null && reads.TryGetValue(p, out var r)
                             ? new SceneSourceRead(r.Reach.Counted, r.Kept, Merge(r.Reach.Excluded, classified.GetValueOrDefault(p)),
                                 r.Reach.RejectedAfterLoad, r.Cut, r.Reach.Milliseconds, r.Reach.QueryMilliseconds,
@@ -435,7 +435,7 @@ public static class Scene {
                     budget.GeometryCalls - focusGeometryCalls, phases,
                     budget.LongestApiHoldMilliseconds, budget.CumulativeApiHoldMilliseconds, budget.SliceCount,
                     basisValidations, ledgerTouches),
-                new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
+                SceneCompleteness.From(evidence, deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
             apiHold.Dispose();
             oriented.Meshes.Entries.Clear();

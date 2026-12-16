@@ -435,7 +435,9 @@ public static class SpaceReplay {
         foreach (var source in region.Sources) {
             if (source.Availability != SceneSourceState.Loaded)
                 return Gap(SpaceReplayGapKind.UnloadedSource,
-                    $"Source placement '{FormatPlacement(source.Placement)}' is {source.Availability}; unloaded or unavailable sources cannot certify clearance.",
+                    source.Revision.Reason == RevisionUnavailableReason.Nested
+                        ? $"Source placement '{FormatPlacement(source.Placement)}' is a nested attached link that was not acquired; clearance is unknown."
+                        : $"Source placement '{FormatPlacement(source.Placement)}' is {source.Availability}; unloaded or unavailable sources cannot certify clearance.",
                     placement: source.Placement);
         }
 
