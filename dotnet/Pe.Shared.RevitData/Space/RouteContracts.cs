@@ -3,8 +3,11 @@ using System.Runtime.Serialization;
 namespace Pe.Shared.RevitData.Space;
 
 /// <summary>Point and signed unit axis in host feet. Only the named subject's outward contact
-/// face at this point can be exempt from the end clearance. Quantized contact is advisory.</summary>
-public sealed record RoutePort(double[] Point, double[] Direction, double LeadFt, SubjectExclusion? Connection = null);
+/// face at this point can be exempt from the end clearance. Quantized contact is advisory.
+/// ConnectionKeepOut names instead a keep-out that stands for a planned body the port leaves,
+/// such as an undrafted trunk under its branch; the same exact outward-face contact applies.</summary>
+public sealed record RoutePort(double[] Point, double[] Direction, double LeadFt, SubjectExclusion? Connection = null,
+    int? ConnectionKeepOut = null);
 
 /// <summary>Orthogonal route in host internal feet. Bounds are [minX,minY,minZ,maxX,maxY,maxZ].
 /// Waypoints are exact, ordered centreline points. CheckPolyline requests verification of an
@@ -12,7 +15,9 @@ public sealed record RoutePort(double[] Point, double[] Direction, double LeadFt
 /// without roll. A vertical start reserves the larger dimension on both axes throughout.
 /// Answers reuse a covering shared acquisition for the same opening, revision, sources and
 /// placements when valid, and acquire missing reach honestly; every verdict is stamped with
-/// the exact evidence of the acquisition used.</summary>
+/// the exact evidence of the acquisition used. SelfMembers are the route's own placed members
+/// (its draft or converted ducts and fittings): they are acquired and verified like every other
+/// element, then left out as obstacles. They never narrow the acquisition itself.</summary>
 public sealed record RouteRequest(
     double[] Corridor,
     RoutePort From,
@@ -24,7 +29,8 @@ public sealed record RouteRequest(
     int MaxOptions,
     double[][]? KeepOuts = null,
     double[][]? Waypoints = null,
-    double[][]? CheckPolyline = null
+    double[][]? CheckPolyline = null,
+    IReadOnlyList<SubjectExclusion>? SelfMembers = null
 );
 
 /// <summary>BLOCKED: the reserved envelope meets a keep-out, the route itself, or an obstacle's bounding box; not proof of physical contact.

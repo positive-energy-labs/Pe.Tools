@@ -14,7 +14,10 @@ public sealed partial class CorridorRouter {
         var stop = 0;
         for (var i = 1; i < path.Count; i++) {
             var d = path[i] - path[i - 1];
-            if (Axis(d) < 0 || d.Length <= 1e-8 || (i > 1 && d.Dot(path[i - 1] - path[i - 2]) != 0))
+            // A hand-dragged diagonal is a real draft, but no envelope here describes it.
+            if (Axis(d) < 0 && d.Length > 1e-8)
+                return Answer("Non-orthogonal run: only axis-aligned runs can be verified. Drag it square or re-solve.", i - 1);
+            if (d.Length <= 1e-8 || (i > 1 && d.Dot(path[i - 1] - path[i - 2]) != 0))
                 return Answer("Expected nonzero orthogonal runs without reversal.", i - 1);
             var first = i == 1;
             var last = i == path.Count - 1;
@@ -33,28 +36,14 @@ public sealed partial class CorridorRouter {
         }
         if (stop != this._waypoints.Length) return Answer($"Missed ordered waypoint {stop}.");
 
-        foreach (var port in new[] { this._from, this._to })
+        foreach (var port in new[] { this._from, this._to }) {
             if (port.Connection is { } subject && !obstacles.Any(o => o.Subject == subject && Contact(port, o.Box)))
                 return Answer("Connection must name the exact placed subject at its outward face.");
-
-        var bodies = new List<(Aabb Box, int Start, int End)>();
-        var runAxis = Axis(this._from.Direction);
-        var widthAxis = runAxis == 2 ? -1 : 1 - runAxis;
-        for (var i = 0; i + 1 < path.Count; i++) {
-            // A quarter turn exchanges the two axes in its plane. The normal stays fixed.
-            // A vertical start has no known roll, so carry a square through every turn.
-            var next = Axis(path[i + 1] - path[i]);
-            if (widthAxis == next) widthAxis = runAxis;
-            runAxis = next;
-            double Half(int axis) => axis == runAxis ? 0 :
-                (widthAxis < 0 ? this.Size : axis == widthAxis ? this._width : this._height) / 2;
-            var half = new Vec3(Half(0), Half(1), Half(2));
-            var a = path[i];
-            var b = path[i + 1];
-            var box = Aabb.Empty.Include(a - half).Include(a + half).Include(b - half).Include(b + half);
-            bodies.Add((box, i, i + 1));
-            if (i > 0) bodies.Add((Aabb.Empty.Include(path[i]).Expand(this.Elbow), i, i));
+            if (port.KeepOut is { } k && !obstacles.Any(o => o.KeepOut == k && Contact(port, o.Box)))
+                return Answer("Connection must name the exact planned keep-out at its outward face.");
         }
+
+        var bodies = this.Bodies(path, Axis(this._from.Direction));
 
         // These are continuous world-axis prisms, not samples. Reserve the full bend box,
         // including the outer quadrant missed by two straight sweeps meeting at the vertex.
@@ -76,8 +65,7 @@ public sealed partial class CorridorRouter {
                 // Contact is only at the named flush end plane. The direction test above
                 // proves this entire straight run moves away from that plane. Even the same
                 // subject is checked again on every bend and all other runs.
-                if (!bend && obstacle.Subject is { } id &&
-                    ((start == 0 && id == this._from.Connection) || (end == path.Count - 1 && id == this._to.Connection)))
+                if (!bend && ((start == 0 && this._from.Leaves(obstacle)) || (end == path.Count - 1 && this._to.Leaves(obstacle))))
                     continue;
                 var reason = obstacle.KeepOut is null ? "model envelope" : "keep-out";
                 if (!body.Expand(this._clearance).Overlaps(obstacle.Box.Expand(-obstacle.Error)))
@@ -86,6 +74,38 @@ public sealed partial class CorridorRouter {
             }
         }
         return Answer(null, verdict: RouteVerdict.Clear);
+    }
+
+    /// <summary>The reserved bodies <see cref="Solve" /> verifies for this polyline: straight runs, then a bend
+    /// box at every vertex reserving the full elbow. A placed fitting outside them was never checked.</summary>
+    public IReadOnlyList<(double[] Box, bool Bend)> Envelope(double[][] polyline) {
+        var path = Simplify(polyline.Select(Vec3.Of));
+        if (path.Count < 2 || Enumerable.Range(1, path.Count - 1).Any(i => Axis(path[i] - path[i - 1]) < 0))
+            throw new ArgumentException("An envelope needs nonzero orthogonal runs.");
+        return this.Bodies(path, Axis(path[1] - path[0]))
+            .Select(b => (new[] { b.Box.MinX, b.Box.MinY, b.Box.MinZ, b.Box.MaxX, b.Box.MaxY, b.Box.MaxZ }, b.Start == b.End))
+            .ToArray();
+    }
+
+    private List<(Aabb Box, int Start, int End)> Bodies(List<Vec3> path, int runAxis) {
+        var bodies = new List<(Aabb Box, int Start, int End)>();
+        var widthAxis = runAxis == 2 ? -1 : 1 - runAxis;
+        for (var i = 0; i + 1 < path.Count; i++) {
+            // A quarter turn exchanges the two axes in its plane. The normal stays fixed.
+            // A vertical start has no known roll, so carry a square through every turn.
+            var next = Axis(path[i + 1] - path[i]);
+            if (widthAxis == next) widthAxis = runAxis;
+            runAxis = next;
+            double Half(int axis) => axis == runAxis ? 0 :
+                (widthAxis < 0 ? this.Size : axis == widthAxis ? this._width : this._height) / 2;
+            var half = new Vec3(Half(0), Half(1), Half(2));
+            var a = path[i];
+            var b = path[i + 1];
+            var box = Aabb.Empty.Include(a - half).Include(a + half).Include(b - half).Include(b + half);
+            bodies.Add((box, i, i + 1));
+            if (i > 0) bodies.Add((Aabb.Empty.Include(path[i]).Expand(this.Elbow), i, i));
+        }
+        return bodies;
     }
 
     private static bool Contact(Port port, Aabb b) {

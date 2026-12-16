@@ -1,12 +1,12 @@
 namespace Pe.Revit.Placement;
 
-// VerbRoute — the fluent escape hatch (from mep-route's VSession, cut to 6 verbs). Same probe voice
-// (Report.Scan), same draft medium (placeholders via Draft.Materialize), same marker, same
-// last_solve.json — so Commit() converts a verbs draft exactly like an intent draft. No A* here:
-// you place legs, the report tells you what they hit.
+// VerbRoute — the fluent escape hatch (from mep-route's VSession, cut to 6 verbs). Same clearance
+// owner (Pe.Space CheckPolyline through Clearance), same draft medium (placeholders via
+// Draft.Materialize), same marker, same draft identity — so DuctPlacer.Commit() converts a verbs
+// draft exactly like an intent draft. No search here: you place legs, Space says what they meet.
 //
-// Config injected by DuctPlacer: the resolved level/system/duct-types and the state dir replace the
-// pod's hardcoded "L4"/"Supply Air" defaults and workspace-relative last_solve.json path.
+// Config injected by DuctPlacer: the resolved level/system/duct-types replace the pod's hardcoded
+// "L4"/"Supply Air" defaults.
 public sealed class VerbRoute
 {
     readonly Document Doc;
@@ -14,17 +14,16 @@ public sealed class VerbRoute
     readonly SolveDto Dto;
     readonly DuctType BranchType;
     readonly double LvlZ;
-    readonly string StateDir;
     double X, Y, Z;          // cursor
     bool HasCursor;
     PathDto Trunk;           // Points3 polyline
 
     void W(string s) => Buf.AppendLine(s);
 
-    internal VerbRoute(Document doc, string stateDir, Level level, MechanicalSystemType system,
+    internal VerbRoute(Document doc, Level level, MechanicalSystemType system,
         DuctType trunkType, DuctType branchType, string name, string size, double elevationFt, double clearanceIn)
     {
-        Doc = doc; StateDir = stateDir; BranchType = branchType; LvlZ = level.ProjectElevation;
+        Doc = doc; BranchType = branchType; LvlZ = level.ProjectElevation;
         var parts = size.ToLowerInvariant().Replace("\"", "").Split('x');
         if (parts.Length != 2 || !double.TryParse(parts[0], out var wIn) || !double.TryParse(parts[1], out var hIn))
             throw new InvalidOperationException($"trunk size '{size}' unreadable. Use inches as \"WxH\", e.g. \"12x8\".");
@@ -34,7 +33,6 @@ public sealed class VerbRoute
             IntentName = name, Source = "verbs",
             LevelId = level.Id.Value(), LevelElev = level.ProjectElevation, SystemTypeId = system.Id.Value(),
             ClearanceIn = clearanceIn,
-            Avoid = new List<string> { "mep", "walls", "structure", "equipment", "terminals" },
         };
         Z = level.ProjectElevation + elevationFt;
         Trunk = new PathDto
@@ -84,7 +82,7 @@ public sealed class VerbRoute
     {
         var fi = Doc.GetElement(terminalId.ToElementId()) as FamilyInstance;
         var tc = fi == null ? null : Draft.TerminalConnector(fi);
-        if (tc == null) { W($"STAGE BRANCH {terminalId}: SKIPPED — no HVAC connector on that element"); return this; }
+        if (tc == null) { W(Dto.Incomplete = $"STAGE BRANCH {terminalId}: SKIPPED — no HVAC connector on that element"); return this; }
         XYZ o = tc.Origin, d = tc.CoordinateSystem.BasisZ;
         bool occupied = tc.IsConnected;
         double diaIn = tc.Shape == ConnectorProfileType.Round ? tc.Radius * 24.0
@@ -100,7 +98,7 @@ public sealed class VerbRoute
             double dist = Engine.DistToPolyline(new List<double[]> { new[] { a[0], a[1] }, new[] { b[0], b[1] } }, o.X, o.Y);
             if (dist < best) { best = dist; seg = k; segZ = a[2]; }
         }
-        if (seg < 0) { W("  BRANCH SKIPPED: no horizontal trunk leg staged yet"); return this; }
+        if (seg < 0) { W(Dto.Incomplete = "  BRANCH SKIPPED: no horizontal trunk leg staged yet"); return this; }
         var pa = Trunk.Points3[seg - 1]; var pb = Trunk.Points3[seg];
         double vx = pb[0] - pa[0], vy = pb[1] - pa[1];
         double len = Math.Sqrt(vx * vx + vy * vy);
@@ -114,6 +112,7 @@ public sealed class VerbRoute
         {
             Key = terminalId.ToString(), Kind = "branch", DuctTypeId = BranchType.Id.Value(), Shape = "round",
             DiaIn = diaIn, ZFt = segZ, TerminalId = terminalId, Connect = !occupied,
+            ConnectorId = tc.Id, Occupied = occupied,
             Conn = new[] { o.X, o.Y, o.Z },
             Points3 = new List<double[]> { new[] { tkx, tky, segZ } },
             Points = new List<double[]> { new[] { tkx, tky } },
@@ -155,32 +154,46 @@ public sealed class VerbRoute
         return this;
     }
 
-    /// Verb 5 — probe everything staged against the full model + links. Mutates nothing. Returns the report.
+    /// Verb 5 — check everything staged against the full model + links. Mutates nothing. Returns the report.
+    /// The current draft's members are the route's own: the verbs Commit would replace them.
     public string Preview()
     {
         Seal();
         W("");
-        W($"PREVIEW '{Dto.IntentName}' — probing staged route (nothing placed)");
-        Report.Scan(Doc, Dto, W);
+        W($"PREVIEW '{Dto.IntentName}' — checking staged route (nothing placed)");
+        Check();
         W(Report.Verdict(Dto, false));
         return Buf.ToString();
     }
 
-    /// Verb 6 — replace the marked draft with this session's placeholders + persist last_solve.json.
-    /// DuctPlacer.Commit() then converts to real ducts + fittings, same as an intent draft.
+    void Check()
+    {
+        if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return; }
+        var staged = Dto.Paths.ToDictionary(p => p.Key, Draft.Polyline);
+        Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc)), W);
+    }
+
+    /// Verb 6 — replace the marked draft with this session's placeholders, bound to their solve record
+    /// in one owned unit (a caught failure keeps the previous draft). DuctPlacer.Commit() then converts.
     public string Commit()
     {
         Seal();
+        if (Dto.Paths.Count == 0) throw new PlacementRefusedException("Stage a trunk before replacing the draft.");
         W("");
         W($"VERBS COMMIT '{Dto.IntentName}' — drafting placeholders");
-        var prev = TK.ReadLastSolve(StateDir);
-        int deleted = TK.DeleteMarked(Doc);
-        W($"CLEAR: {deleted} prior {TK.Marker} elements removed");
-        foreach (var line in Draft.Materialize(Doc, Dto)) W(line);
-        Report.Scan(Doc, Dto, W);
-        foreach (var line in TK.Diff(prev, Dto)) W(line);
-        Dto.Report = new List<string> { $"verbs session '{Dto.IntentName}'" };
-        TK.WriteLastSolve(StateDir, Dto);
+        DraftUnit.Run(Doc, "Placement verbs draft", () =>
+        {
+            var prev = DraftIdentity.Read(Doc);
+            int deleted = TK.DeleteMarked(Doc);
+            W($"CLEAR: {deleted} prior {TK.Marker} elements removed");
+            Dto.Generation = Guid.Empty;
+            foreach (var line in Draft.Materialize(Doc, Dto)) W(line);
+            Check();
+            foreach (var line in TK.Diff(prev, Dto)) W(line);
+            Dto.Report = new List<string> { $"verbs session '{Dto.IntentName}'" };
+            DraftIdentity.Record(Doc, Dto);
+            return 0;
+        });
         W(Report.Verdict(Dto, false));
         return Buf.ToString();
     }
