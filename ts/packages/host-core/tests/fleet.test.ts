@@ -6,7 +6,11 @@ import {
   type FeedDep,
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
-import { BridgeWireFields, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import {
+  BridgeWireCodes,
+  BridgeWireFields,
+  BridgeWireRoutes,
+} from "@pe/host-contracts/pe-revit-contract";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
@@ -37,6 +41,7 @@ import {
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, decodeWireJson } from "./in-memory-layer.ts";
+import { sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
 
 const DOC_KEY_1 = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
 const DOC_KEY_2 = documentKeySchema.parse("cloud:model-22222222-2222-2222-2222-222222222222");
@@ -1441,6 +1446,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                   ...RevitFleetLimits.defaultValue(),
                   pollDelay: "250 millis",
                   maxSettlementPolls: 2,
+                  maxLiveWait: "500 millis",
                 }),
               ),
             ),
@@ -1504,7 +1510,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(postOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
         expect(finishOrder).toEqual(["r1-attempt-1", "r1-attempt-2"]);
 
-        // 9b. Bounded settlement: if Revit stays `running` past `maxSettlementPolls`,
+        // 9b. Bounded settlement: if Revit stays `running` past `maxLiveWait`,
         // slot stays held across the polls then settles honestly as `unknown(dispatched: true)`.
         const boundedFiber = yield* Effect.forkChild(
           fleet.dispatch({
@@ -2760,6 +2766,258 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             via: undefined,
           },
         ]);
+      }),
+  );
+});
+
+// Chadds R25 dense IFC: `revit.detail.space-scene` ran 65-70 s while Revit answered every
+// `GET /op/:id` with `started`, yet the fleet settled `unknown` at 63.5 s because live
+// heartbeats spent the same budget as transport-loss recovery.
+describe("Live settlement is bounded separately from transport-loss recovery", () => {
+  const POLL = "250 millis";
+  const encoder = new TextEncoder();
+  const frame = (requestId: string, verdict: string, extra: Record<string, unknown> = {}) => ({
+    status: 200,
+    body: encoder.encode(JSON.stringify({ requestId, key: "revit.slow", verdict, ...extra })),
+  });
+
+  type Script = {
+    readonly post: (requestId: string) => Effect.Effect<ReturnType<typeof frame>, TransportLost>;
+    readonly get: (
+      requestId: string,
+      n: number,
+    ) => Effect.Effect<ReturnType<typeof frame>, TransportLost>;
+    readonly cancel?: (requestId: string) => ReturnType<typeof frame>;
+  };
+
+  const scriptedFleet = (
+    serviceName: string,
+    script: Script,
+    limits: Partial<RevitFleetLimitsConfig>,
+  ) =>
+    Effect.gen(function* () {
+      const mem = createInMemoryTestLayer({ serviceName });
+      const gets = new Map<string, number>();
+      const transport = Layer.effect(
+        RevitTransport,
+        Effect.gen(function* () {
+          const base = yield* RevitTransport;
+          return RevitTransport.of({
+            roster: base.roster,
+            events: base.events,
+            exchange: (sessionId, request) =>
+              Effect.gen(function* () {
+                if (request.method === "POST" && request.path === BridgeWireRoutes.OpRun) {
+                  const { requestId } = JSON.parse(request.body ?? "{}") as { requestId: string };
+                  return yield* script.post(requestId);
+                }
+                if (request.method === "GET" && request.path === sdkOpPath("slow")) {
+                  const n = (gets.get("slow") ?? 0) + 1;
+                  gets.set("slow", n);
+                  return yield* script.get("slow", n);
+                }
+                if (
+                  request.method === "POST" &&
+                  request.path === sdkOpCancelPath("slow") &&
+                  script.cancel
+                )
+                  return script.cancel("slow");
+                return yield* base.exchange(sessionId, request);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(mem.layer));
+      const ctx = yield* Layer.build(
+        fleetLayer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              mem.layer,
+              transport,
+              Layer.succeed(RevitFleetLimits, {
+                ...RevitFleetLimits.defaultValue(),
+                pollDelay: POLL,
+                ...limits,
+              }),
+            ),
+          ),
+        ),
+      );
+      yield* mem.controls.revit.addSession(makeSession("s1", 4242));
+      const fleet = Context.get(ctx, RevitFleet);
+      const run = yield* Effect.forkChild(
+        fleet.dispatch({
+          requestId: "slow",
+          intentSha: sha256Hex("slow"),
+          sessionId: "s1",
+          key: "revit.slow",
+          body: {},
+          target: null,
+          via: null,
+        }),
+      );
+      return { fleet, controls: mem.controls, run, gets };
+    });
+
+  /** Advance one poll at a time until the dispatch settles; returns the polls it took. */
+  const settle = <A, E>(run: Fiber.Fiber<A, E>, maxPolls: number) =>
+    Effect.gen(function* () {
+      for (let i = 0; i <= maxPolls; i++) {
+        yield* Effect.yieldNow;
+        if (run.pollUnsafe()) return { value: yield* Fiber.join(run), polls: i };
+        yield* TestClock.adjust(POLL);
+      }
+      return yield* Effect.die(new Error(`dispatch still unsettled after ${maxPolls} polls`));
+    });
+
+  const lost = new TransportLost({ sessionId: "s1", sent: "uncertain" });
+
+  effectTest(
+    "a. POST times out, then Revit answers `started` far past maxSettlementPolls: waits and succeeds",
+    () =>
+      Effect.gen(function* () {
+        const { run, gets } = yield* scriptedFleet(
+          "live-long-started",
+          {
+            post: () => Effect.fail(lost),
+            get: (id, n) =>
+              Effect.succeed(n <= 20 ? frame(id, "started") : frame(id, "ok", { result: { n } })),
+          },
+          { maxSettlementPolls: 2 },
+        );
+        const { value } = yield* settle(run, 40);
+        expect(value.outcome).toEqual({ kind: "succeeded", result: { n: 21 } });
+        expect(gets.get("slow")).toBe(21);
+      }),
+  );
+
+  effectTest(
+    "b. transport lost after admission still settles unknown after maxSettlementPolls consecutive losses",
+    () =>
+      Effect.gen(function* () {
+        const { run, gets } = yield* scriptedFleet(
+          "live-transport-lost",
+          { post: (id) => Effect.succeed(frame(id, "started")), get: () => Effect.fail(lost) },
+          { maxSettlementPolls: 2 },
+        );
+        const { value } = yield* settle(run, 10);
+        expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+        if (value.outcome.kind === "unknown")
+          expect(value.outcome.message).toContain("Transport lost while settling");
+        expect(gets.get("slow")).toBe(3);
+      }),
+  );
+
+  effectTest(
+    "c. a live `started` frame resets the loss counter: interleaved losses never exhaust recovery",
+    () =>
+      Effect.gen(function* () {
+        const { run } = yield* scriptedFleet(
+          "live-interleaved",
+          {
+            post: (id) => Effect.succeed(frame(id, "started")),
+            // lost, lost, started, lost, lost, started, ... then ok: 12 losses total, never 3 in a row.
+            get: (id, n) =>
+              n > 18
+                ? Effect.succeed(frame(id, "ok", { result: null }))
+                : n % 3 === 0
+                  ? Effect.succeed(frame(id, "started"))
+                  : Effect.fail(lost),
+          },
+          { maxSettlementPolls: 2 },
+        );
+        const { value } = yield* settle(run, 40);
+        expect(value.outcome.kind).toBe("succeeded");
+      }),
+  );
+
+  effectTest("d. a never-settling live attempt still ends at maxLiveWait", () =>
+    Effect.gen(function* () {
+      const { run } = yield* scriptedFleet(
+        "live-ceiling",
+        {
+          post: (id) => Effect.succeed(frame(id, "started")),
+          get: (id) => Effect.succeed(frame(id, "started")),
+        },
+        { maxSettlementPolls: 2, maxLiveWait: "2 seconds" },
+      );
+      const { value, polls } = yield* settle(run, 20);
+      expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+      if (value.outcome.kind === "unknown")
+        expect(value.outcome.message).toContain("still running");
+      expect(polls).toBe(8);
+    }),
+  );
+
+  effectTest("e. session death settles a live attempt without another poll", () =>
+    Effect.gen(function* () {
+      const { run, controls } = yield* scriptedFleet(
+        "live-session-death",
+        {
+          post: (id) => Effect.succeed(frame(id, "started")),
+          get: (id) => Effect.succeed(frame(id, "started")),
+        },
+        { maxSettlementPolls: 2 },
+      );
+      yield* TestClock.adjust(POLL);
+      yield* TestClock.adjust(POLL);
+      expect(run.pollUnsafe()).toBeUndefined();
+      yield* controls.revit.setRoster({ sessions: [], complete: true });
+      const { value, polls } = yield* settle(run, 4);
+      expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+      if (value.outcome.kind === "unknown")
+        expect(value.outcome.message).toContain("worker stopped");
+      expect(polls).toBe(0);
+    }),
+  );
+
+  effectTest("f. cancel settles a live attempt once Revit confirms it", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { run, fleet } = yield* scriptedFleet(
+        "live-cancel",
+        {
+          post: (id) => Effect.succeed(frame(id, "started")),
+          get: (id) =>
+            Effect.succeed(
+              cancelled
+                ? frame(id, "cancelled", { code: "CancelledCooperatively" })
+                : frame(id, "started"),
+            ),
+          cancel: (id) => {
+            cancelled = true;
+            return frame(id, "cancelled", { code: "CancelledCooperatively" });
+          },
+        },
+        { maxSettlementPolls: 2 },
+      );
+      for (let i = 0; i < 10; i++) yield* TestClock.adjust(POLL);
+      expect(run.pollUnsafe()).toBeUndefined();
+      yield* Effect.forkChild(fleet.cancel("slow"));
+      const { value, polls } = yield* settle(run, 4);
+      expect(value.outcome.kind).toBe("cancelled");
+      expect(polls).toBeLessThanOrEqual(1);
+    }),
+  );
+
+  effectTest(
+    "g. after cancel, `started` heartbeats no longer extend the wait: bounded by maxSettlementPolls",
+    () =>
+      Effect.gen(function* () {
+        const { run, fleet } = yield* scriptedFleet(
+          "live-cancel-ignored",
+          {
+            post: (id) => Effect.succeed(frame(id, "started")),
+            get: (id) => Effect.succeed(frame(id, "started")),
+            cancel: (id) => frame(id, "started", { code: BridgeWireCodes.StillRunning }),
+          },
+          { maxSettlementPolls: 2 },
+        );
+        for (let i = 0; i < 10; i++) yield* TestClock.adjust(POLL);
+        expect(run.pollUnsafe()).toBeUndefined();
+        yield* Effect.forkChild(fleet.cancel("slow"));
+        const { value, polls } = yield* settle(run, 6);
+        expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+        expect(polls).toBeLessThanOrEqual(3);
       }),
   );
 });
