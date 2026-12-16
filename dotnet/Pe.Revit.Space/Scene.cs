@@ -397,7 +397,7 @@ public static class Scene {
                     budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                     budget.GeometryCalls - focusGeometryCalls, phases,
                     budget.LongestApiHoldMilliseconds, budget.CumulativeApiHoldMilliseconds, budget.SliceCount,
-                    basisValidations, ledgerTouches),
+                    basisValidations, ledgerTouches, sessionHits),
                 SceneCompleteness.From(evidence, deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
             apiHold.Dispose();

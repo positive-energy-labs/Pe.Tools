@@ -35,7 +35,13 @@ public sealed class SpaceAcquisitionSliceProofTests {
 
             Assert.That(slice1.Completeness.Complete, Is.False);
             Assert.That(slice1.Completeness.LimitReason, Is.EqualTo("slice-budget"));
-            Assert.That(slice1.Completeness.DeferredCandidates, Is.GreaterThan(0));
+            Assert.That(slice1.Completeness.DeferredCandidates, Is.EqualTo(10));
+            Assert.That(slice1.Elements, Has.Count.EqualTo(3));
+            Assert.That(slice1.Work.SessionHits, Is.Zero, "Cold Slice 1 must acquire from Revit with zero session hits.");
+            Assert.That(slice1.Work.ContextGeometryCalls, Is.EqualTo(slice1.Elements.Count - 1));
+            Assert.That(slice1.Work.NativeGeometryCalls, Is.GreaterThan(0));
+            Assert.That(slice1.Work.NativeGeometryCalls % slice1.Elements.Count, Is.Zero,
+                "Identical cubes must spend the same native call count each.");
             Assert.That(slice1.Work.BasisValidations, Is.EqualTo(1), "Astra D8: one basis validation per source document, never per element.");
             Assert.That(slice1.Work.LedgerTouches, Is.GreaterThan(0));
             Assert.That(slice1.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0));
@@ -51,10 +57,17 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 MaxTriangles: 100000,
                 ContextRepresentation: SceneContextRepresentation.Meshes), slice2Bytes);
 
+            var newlyAcquired = slice2.Elements.Count - slice1.Elements.Count;
+            var nativeCallsPerCube = slice1.Work.NativeGeometryCalls / slice1.Elements.Count;
             Assert.That(slice2.Completeness.Complete, Is.True);
+            Assert.That(slice2.Elements, Has.Count.EqualTo(13));
             Assert.That(slice2.Work.BasisValidations, Is.EqualTo(1));
-            Assert.That(slice2.Work.NativeGeometryCalls, Is.LessThan(slice2.Elements.Count * 10),
-                "Session hits from Slice 1 must avoid re-acquiring already captured elements.");
+            Assert.That(slice2.Work.SessionHits, Is.EqualTo(slice1.Elements.Count),
+                "Slice 2 must serve every element captured in Slice 1 directly from SessionAcquisition.");
+            Assert.That(slice2.Work.ContextGeometryCalls, Is.EqualTo(newlyAcquired),
+                "Slice 2 must only call Revit get_Geometry for context elements not already captured in Slice 1.");
+            Assert.That(slice2.Work.NativeGeometryCalls, Is.EqualTo(newlyAcquired * nativeCallsPerCube),
+                "Slice-1 elements must spend zero native geometry calls during Slice 2.");
         } finally {
             GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value);
             doc.Close(false);
