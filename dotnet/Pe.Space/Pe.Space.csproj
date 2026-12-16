@@ -10,8 +10,10 @@
         <Using Include="Pe.Shared.RevitData.Space" />
     </ItemGroup>
     <ItemGroup>
-        <!-- The route's own members (self) are an in-process seam, never a wire field (CorridorRouter). -->
+        <!-- The route's own members (self) and its landing terminal are an in-process seam, never a wire field
+             (CorridorRouter). Placement's Clearance names the terminal with its real connector origin. -->
         <InternalsVisibleTo Include="Pe.Revit.Space" />
+        <InternalsVisibleTo Include="Pe.Revit.Placement" />
         <InternalsVisibleTo Include="Pe.Shared.Portable.Tests" />
     </ItemGroup>
 </Project>

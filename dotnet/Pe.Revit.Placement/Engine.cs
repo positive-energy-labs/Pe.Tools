@@ -7,7 +7,8 @@ namespace Pe.Revit.Placement;
 // verifies every candidate over one shared acquisition of every element and link in the corridor. The trunk is
 // routed first; each branch then leaves the trunk's planned face (a keep-out it names as its connection, Trap 2)
 // and is searched all the way to its real end at the terminal. That terminal (Clearance.Mating) stays an obstacle for
-// every searched run and bend; only the final approach onto its connector may meet it.
+// every searched run and bend; only the final approach onto its connector may meet it, and only behind the connector
+// face itself (Mating carries the real connector origin; a near-connect end stops Draft.Setback short of it).
 // Only CLEAR routes are drafted.
 // Report: the route-grammar voice (per-path verdicts with named blockers, ENDPOINT gaps, VERDICT).
 internal static class Engine
