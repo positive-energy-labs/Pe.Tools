@@ -20,7 +20,7 @@ import {
 } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
-import { Clock, Effect, Option } from "effect";
+import { Clock, type Context, Effect, Option } from "effect";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -309,6 +309,40 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
   }
   return { imported, waiting, rejected };
 });
+
+/**
+ * One scan at a time over `root`, started now and again on each call; a call during a scan runs
+ * exactly one more scan after it. Rejected files are logged and left for the operator.
+ */
+export function syncImporter(
+  root: string,
+  run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>,
+  services: Context.Context<AuthorityDb | BlobStore>,
+) {
+  let scan: Promise<void> | null = null;
+  let again = false;
+  const trigger = () => {
+    if (scan) {
+      again = true;
+      return;
+    }
+    scan = run(importSyncSpool(root).pipe(Effect.provide(services)))
+      .then(({ rejected }) => {
+        for (const { file, reason } of rejected)
+          console.warn(`Sync spool file ${file} was not imported: ${reason}`);
+      })
+      .catch((error) => console.warn("Sync spool import failed", error))
+      .finally(() => {
+        scan = null;
+        if (again) {
+          again = false;
+          trigger();
+        }
+      });
+  };
+  trigger();
+  return trigger;
+}
 
 /** Every imported sync of one document, oldest first. */
 export const listSyncOccurrences = Effect.fn("SyncHandoff.list")(function* (document: DocumentKey) {

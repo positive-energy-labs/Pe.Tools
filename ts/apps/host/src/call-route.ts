@@ -54,6 +54,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
+import { compareSyncOccurrences } from "./sync-handoff.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -307,6 +308,29 @@ const localReadEntries = {
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
       querySpace(input as SpaceQueryInput),
+    ),
+  // J5: two sync occurrences from host storage; no roster, no native read.
+  "document.sync.compare": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("document.sync.compare", call.request), ({ before, after }) =>
+      Effect.map(compareSyncOccurrences(before, after), (result) =>
+        result.status === "gap"
+          ? {
+              status: "gap" as const,
+              afterSource: null,
+              arrived: [],
+              departed: [],
+              moved: [],
+              changed: [],
+              unchanged: 0,
+              gaps: result.gaps,
+            }
+          : {
+              status: "compared" as const,
+              afterSource: result.afterSource,
+              ...result.diff,
+              gaps: [],
+            },
+      ),
     ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {

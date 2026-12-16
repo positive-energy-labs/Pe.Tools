@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDownLeft,
   ArrowRightLeft,
+  RefreshCw,
   ArrowUpRight,
   Check,
   Circle,
@@ -65,6 +66,9 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey)
       return routeAddress("ops").link({ actionId: target.id }, { target: document });
     case "document":
       return routeAddress("chat").link({}, { target: target.document });
+    // A sync row has no page of its own yet: compare is chosen in the picture's Sync changes.
+    case "sync":
+      return null;
     case "work": {
       const route = routeOf(target.work.route);
       const carry =
@@ -101,6 +105,7 @@ const glyphs = {
   "document-opened": [FilePlus, "Document opened"],
   "document-closed": [FileX, "Document closed"],
   "document-moved": [ArrowRightLeft, "Document moved"],
+  "document-sync": [RefreshCw, "Synchronized"],
 } satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
 type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
 const peaGlyphs = {

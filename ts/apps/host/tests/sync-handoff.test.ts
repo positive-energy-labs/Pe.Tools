@@ -457,3 +457,35 @@ test("the Timeline shows each sync and joins Space only at the exact After basis
   expect(middle.target.after).toEqual(basis(6));
   rmSync(root, { recursive: true, force: true });
 });
+
+test("the host ContentId matches the C# vector (SyncOccurrenceTests.SharedVector)", () => {
+  const digest = {
+    ...digestOf([], 1, documentKeySchema.parse("k")),
+    rows: [
+      {
+        elementId: 9,
+        uniqueId: "b-uid",
+        versionGuid: "22222222-2222-2222-2222-222222222222",
+        categoryId: 5,
+        box: null,
+      },
+      {
+        elementId: 7,
+        uniqueId: "a-uid",
+        versionGuid: "AAAAAAAA-1111-1111-1111-111111111111",
+        categoryId: 4,
+        box: {
+          minX: -0.0078125,
+          minY: 1.23456789,
+          minZ: 0,
+          maxX: 0.0078125,
+          maxY: 1e-7,
+          maxZ: -12345.6789,
+        },
+      },
+    ],
+  };
+  expect(contentIdOf(digest)).toBe(
+    "2214013582dcdd987afaf7510d737ef940903fd8083f1a50d82191557d19d2f4",
+  );
+});

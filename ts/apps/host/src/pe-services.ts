@@ -84,7 +84,7 @@ import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
-import { importSyncSpool, timelineSyncs } from "./sync-handoff.ts";
+import { syncImporter, timelineSyncs } from "./sync-handoff.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 
@@ -135,38 +135,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
-  // J5: Revit spools every sync attempt while the host may be down. Import at boot and on each roster
-  // refresh; one scan at a time, and a refresh during a scan runs one more after it.
-  const syncAuthority = yield* AuthorityDb;
-  const syncBlobs = yield* BlobStore;
-  const syncSpool = join(config.rootPath, "cache", "sync-spool");
-  let syncScan: Promise<void> | null = null;
-  let syncAgain = false;
-  const importSyncs = () => {
-    if (syncScan) {
-      syncAgain = true;
-      return;
-    }
-    syncScan = runPort(
-      importSyncSpool(syncSpool).pipe(
-        Effect.provideService(AuthorityDb, syncAuthority),
-        Effect.provideService(BlobStore, syncBlobs),
-      ),
-    )
-      .then(({ rejected }) => {
-        for (const { file, reason } of rejected)
-          console.warn(`Sync spool file ${file} was not imported: ${reason}`);
-      })
-      .catch((error) => console.warn("Sync spool import failed", error))
-      .finally(() => {
-        syncScan = null;
-        if (syncAgain) {
-          syncAgain = false;
-          importSyncs();
-        }
-      });
-  };
-  importSyncs();
+  // J5: Revit spools every sync attempt while the host may be down. Import at boot and on each roster.
+  const importSyncs = syncImporter(
+    join(config.rootPath, "cache", "sync-spool"),
+    runPort,
+    Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
+  );
   // Fleet changes, fanned out to the route callbacks that follow the open documents.
   // Also discover `projectHome` once per live non-family document opening via `project.home.get`
   // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.

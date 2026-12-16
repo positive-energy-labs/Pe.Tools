@@ -1,64 +1,112 @@
 using Newtonsoft.Json;
-using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Global.Services.Host;
-using Pe.Shared.HostContracts.Bridge;
-using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Serialization;
 using System.IO;
 
 namespace Pe.Revit.Tests;
 
+/// <summary>
+///     J5 · Revisit a sync, native half (driver-run on windows-desk). A disposable central and two private locals
+///     in a temp folder; every sync goes through the SDK <c>Observed</c> stream into <see cref="SyncDigestStore" />'s
+///     spool (redirected to a temp root). The host half is <c>ts/apps/host/tests/sync-handoff.test.ts</c>.
+/// </summary>
 public sealed class ElementDigestDiffProofTests {
     [Test]
-    public void Saved_element_digests_report_the_changed_native_id_and_view_source(UIApplication uiApplication) {
-        var name = $"digest-proof-{Guid.NewGuid():N}";
-        var folder = Directory.CreateDirectory(Path.Combine(SyncDigestStore.Root, name)).FullName;
-        var modelPath = Path.Combine(folder, name + ".rvt");
-        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+    public void Every_sync_attempt_spools_its_own_occurrence_outcome_and_gap(UIApplication uiApplication) {
+        var app = uiApplication.Application;
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"pe-sync-proof-{Guid.NewGuid():N}")).FullName;
+        var spool = Path.Combine(folder, "spool");
+        var central = Path.Combine(folder, "central.rvt");
+        SyncDigestStore.RootOverride = spool;
+        Document? local1 = null, local2 = null;
         try {
-            _ = OpRegistry.RegisterFrom(typeof(ElementDigestOps).Assembly);
-            Assert.That(OpRegistry.TryGet("revit.detail.element-digest-diff", out var op), Is.True);
-            Level level;
-            using (var transaction = new Transaction(doc, "Create tracked level")) {
+            var seed = RevitFamilyFixtureHarness.CreateProjectDocument(app);
+            seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
+            var saveAs = new SaveAsOptions();
+            saveAs.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+            seed.SaveAs(central, saveAs);
+            seed.Close(false);
+            local1 = OpenLocal(app, central, Path.Combine(folder, "local-1.rvt"));
+            local2 = OpenLocal(app, central, Path.Combine(folder, "local-2.rvt"));
+
+            Wall wall;
+            using (var transaction = new Transaction(local1, "Create tracked wall")) {
                 transaction.Start();
-                level = Level.Create(doc, 42);
+                var level = Level.Create(local1, 0);
+                wall = Wall.Create(local1, Line.CreateBound(XYZ.Zero, new XYZ(20, 0, 0)), level.Id, false);
                 transaction.Commit();
             }
-            doc.SaveAs(modelPath);
-            var before = doc.CollectElementVersionDigest();
-            using (var transaction = new Transaction(doc, "Move tracked level")) {
+            var created = Sync(local1);
+            var incoming = Sync(local2);
+            using (var transaction = new Transaction(local1, "Move tracked wall")) {
                 transaction.Start();
-                level.Elevation += 1;
+                ElementTransformUtils.MoveElement(local1, wall.Id, new XYZ(0, 5, 0));
                 transaction.Commit();
             }
-            doc.Save();
-            var after = doc.CollectElementVersionDigest();
-            var beforePath = Write("before.json.gz", before);
-            var afterPath = Write("after.json.gz", after);
-            var result = Compare(afterPath);
-            Assert.That((result.BeforeSource, result.AfterSource, result.MatchesView), Is.EqualTo((before.Source, after.Source, true)));
-            Assert.That(result.Changed, Does.Contain(new ElementDigestId(level.Id.Value(), level.UniqueId)));
-            var otherPath = Write("other.json.gz", after with { Source = before.Source + "-other" });
-            Assert.That(Compare(otherPath).MatchesView, Is.False);
+            var moved = Sync(local1);
+            var same = Sync(local1);
+            SyncDigestStore.CollectFault = _ => throw new IOException("Simulated failed capture");
+            Guid failed;
+            try { failed = Sync(local1); } finally { SyncDigestStore.CollectFault = null; }
+            var recovered = Sync(local1);
 
-            string Write(string fileName, ElementVersionDigest digest) {
-                var path = Path.Combine(folder, fileName);
-                using var file = File.Create(path);
-                ElementVersionDigests.Write(file, digest);
-                return path;
-            }
+            var ids = new[] { created, incoming, moved, same, failed, recovered };
+            Assert.That(ids.Distinct().Count(), Is.EqualTo(ids.Length), "Every sync attempt is its own occurrence.");
+            Assert.That(ids.Select(id => Capture(id).Outcome), Is.EqualTo(new[] {
+                SyncOccurrences.Captured, SyncOccurrences.Captured, SyncOccurrences.Captured,
+                SyncOccurrences.NoChange, SyncOccurrences.Failed, SyncOccurrences.Captured
+            }));
+            Assert.That(Occurrence(created).Gaps.Select(g => g.Reason), Is.EqualTo(new[] { "opening" }));
+            Assert.That(Occurrence(created).Synchronizer, Is.EqualTo(app.Username));
+            Assert.That(Occurrence(recovered).Gaps.Select(g => g.Reason), Does.Contain("capture-lost"),
+                "The failed capture leaves a named gap on the next occurrence.");
+            Assert.That(Capture(same).ContentId, Is.EqualTo(Capture(moved).ContentId));
+            Assert.That(Capture(incoming).Scope, Is.EqualTo(ElementVersionDigests.PhysicalScope));
 
-            ElementDigestDiffResult Compare(string newerPath) {
-                var request = new ElementDigestDiffRequest(new(Path: beforePath), new(Path: newerPath));
-                var ran = OpRunner.RunAsync(op, JsonConvert.SerializeObject(request, SdkOperations.Json),
-                    SdkOperations.Wrap(op.Definition.Needs, doc), CancellationToken.None).GetAwaiter().GetResult();
-                Assert.That(ran.Response, Is.InstanceOf<ElementDigestDiffResult>(), ran.Error?.ToString());
-                Assert.That(ran.Touched, Is.InstanceOf<Touched.None>());
-                return (ElementDigestDiffResult)ran.Response!;
-            }
+            var before = Digest(created).Rows.Single(r => r.UniqueId == wall.UniqueId);
+            var after = Digest(moved).Rows.Single(r => r.UniqueId == wall.UniqueId);
+            Assert.That(after.Box!.MinY - before.Box!.MinY, Is.EqualTo(5).Within(1e-6), "The diff names the moved wall.");
+            Assert.That(File.Exists(Path.Combine(spool, SyncOccurrences.DigestFile(failed))), Is.False);
         } finally {
-            doc.Close(false);
+            local1?.Close(false);
+            local2?.Close(false);
+            SyncDigestStore.RootOverride = null;
             Directory.Delete(folder, recursive: true);
         }
+
+        Guid Sync(Document document) {
+            var known = Occurrences().ToHashSet();
+            var options = new SynchronizeWithCentralOptions { SaveLocalAfter = true };
+            options.SetRelinquishOptions(new RelinquishOptions(true));
+            document.SynchronizeWithCentral(new TransactWithCentralOptions(), options);
+            var added = Occurrences().Except(known).ToArray();
+            Assert.That(added, Has.Length.EqualTo(1), "One synchronize, one occurrence file.");
+            // The digest write runs off the API thread; its capture lands shortly after.
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!File.Exists(Path.Combine(spool, SyncOccurrences.CaptureFile(added[0]))) && DateTime.UtcNow < deadline)
+                Thread.Sleep(50);
+            return added[0];
+        }
+
+        IEnumerable<Guid> Occurrences() => Directory.Exists(spool)
+            ? Directory.EnumerateFiles(spool, "*.sync.json").Select(p => Guid.Parse(Path.GetFileName(p)[..36]))
+            : [];
+        SyncOccurrence Occurrence(Guid id) => Read<SyncOccurrence>(SyncOccurrences.OccurrenceFile(id));
+        SyncCapture Capture(Guid id) => Read<SyncCapture>(SyncOccurrences.CaptureFile(id));
+        T Read<T>(string name) {
+            using var reader = new JsonTextReader(new StreamReader(Path.Combine(spool, name)));
+            return RevitDataJson.CreateStoredSerializer().Deserialize<T>(reader)!;
+        }
+        ElementVersionDigest Digest(Guid id) {
+            using var stream = File.OpenRead(Path.Combine(spool, SyncOccurrences.DigestFile(id)));
+            return ElementVersionDigests.Read(stream);
+        }
+    }
+
+    private static Document OpenLocal(Autodesk.Revit.ApplicationServices.Application app, string central, string local) {
+        WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central),
+            ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
+        return app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
     }
 }
