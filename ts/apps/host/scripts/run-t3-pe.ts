@@ -4,6 +4,7 @@
  * child processes and the plugin owns the Pe service receipt.
  */
 import { webClient } from "../../../scripts/web-paths.ts";
+import { devT3Home, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -39,7 +40,7 @@ const usage = `Usage: node apps/host/scripts/run-t3-pe.ts [--t3-dir <path>] [--p
                      pinned by product.payloads.json. Other platforms use a local plugin host.
   --port <n>         The SDK chooses the checkout port unless one is specified.
   --base-dir <dir>   T3 stores threads and auth under this directory. Defaults to this checkout's
-                     folder under %LOCALAPPDATA%\\pe-tools-dev\\t3 (Linux: ~/.local/state/pe-tools-dev/t3).
+                     folder under pe-tools-dev/t3 in the user's local data directory.
   --frontend         Start the checkout Vite frontend once the plugin holds the service claim.
   --no-web           Start only the backend. PE_NO_WEB=1 also selects this mode.
   --take-over-host   Gracefully replace the host serving this checkout.
@@ -161,9 +162,6 @@ async function probePort(port: number) {
 let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
 if (!listen || listen === installedPort) listen = await probePort(0);
 
-const { devT3Home, runtimeOwnerRejection } = await jiti.import<
-  typeof import("@pe/host-contracts/node/service-identity")
->("@pe/host-contracts/node/service-identity");
 // T3's own data sits outside the checkout (T3 makes no scratch folder inside a Git repository);
 // the rest of the dev state stays in the checkout's `.artifacts/pe-tools`.
 const checkout = resolve(hostDir, "../../..");

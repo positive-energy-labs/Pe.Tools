@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
 
-const repo = resolve(import.meta.dirname, "../../../..");
-const at = (file: string) => join(repo, file);
+const repo = resolve(import.meta.dirname, "../../../..").replaceAll("\\", "/");
+const at = (file: string) => join(repo, file).replaceAll("\\", "/");
 /** Where the two Work tables are declared: every alias, re-export or property carries their type. */
 const declarations = [
   { file: "ts/packages/host-core/src/history/schema.ts", name: "historySubject" },

@@ -15,6 +15,7 @@ const sharedPackageProducts = new Set(
 const contractPackage = "packages/host-contracts/";
 const contracts = `${contractPackage}src/`;
 const tooling = new Set([
+  "apps/host/scripts/run-t3-pe.ts",
   "apps/web/vite.config.ts",
   "packages/host-contracts/scripts/native-adapter-schema.ts",
   "packages/host-contracts/scripts/route-links-cs.ts",
@@ -237,6 +238,7 @@ const toolingOnly = [
     "packages/host-contracts/scripts/native-adapter-schema.ts",
   ],
   ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
+  ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
 ] as const;
 
 function protectedPath(file: string) {

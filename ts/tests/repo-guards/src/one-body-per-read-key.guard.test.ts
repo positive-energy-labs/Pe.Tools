@@ -79,7 +79,8 @@ test("every served read has one defineRead body, one registry, and no nested exe
               (declaration) =>
                 ts.isInterfaceDeclaration(declaration.parent) &&
                 declaration.parent.name.text === name &&
-                relative(root, declaration.getSourceFile().fileName) === owner,
+                relative(root, declaration.getSourceFile().fileName).replaceAll("\\", "/") ===
+                  owner,
             ),
           );
   const isDefinition = (type: ts.Type) => hasReadType(type, registry, "RegisteredRead");
@@ -105,7 +106,8 @@ test("every served read has one defineRead body, one registry, and no nested exe
         if (symbol && symbol.flags & ts.SymbolFlags.Alias)
           symbol = checker.getAliasedSymbol(symbol);
         const declaration = symbol?.valueDeclaration;
-        const owner = declaration && relative(root, declaration.getSourceFile().fileName);
+        const owner =
+          declaration && relative(root, declaration.getSourceFile().fileName).replaceAll("\\", "/");
         if (
           owner === "packages/host-contracts/src/agent/product.ts" &&
           symbol?.name === "product"
