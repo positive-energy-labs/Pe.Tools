@@ -1,12 +1,8 @@
 namespace Pe.Revit.Space;
 
 public static class HeightRoles {
-    // FOOTGUN: a floor is a triangle within 5 degrees of flat from 1.5 ft below a level plane (Knobs.FloorTolFt; Project A
-    // has sunken proxy slabs at -0.45 to -1.19) to 0.5 ft above it (the island closet's Return Air duct top is at 0.25,
-    // and MEP is excluded anyway). Project A Main Level's IFC slab top reads z -0.0 at level 0.
-    private static readonly float FlatCos = (float)Math.Cos(5.0 * Math.PI / 180.0);
-    public const double BelowLevelFt = 1.5;
-    public const double AboveLevelFt = 0.5;
+    public const double BelowLevelFt = VerticalProbe.BelowLevelFt;
+    public const double AboveLevelFt = VerticalProbe.AboveLevelFt;
 
     // MEP runs and devices sit on and under slabs; their flat faces are never the room's floor or ceiling.
     // Ids, not the enum: this class stays pure so it runs without RevitAPI loaded.
@@ -30,34 +26,23 @@ public static class HeightRoles {
         _ => HeightRole.ByGeometry
     };
 
-    // Winding is not trusted, so facing is not read: a ray down meets a slab's top first, a ray up its underside.
-    // Overhead reads no slope at all: Project A's vaulted IFC roof undersides slope 9.5 to 33.7 degrees and are the
-    // ceiling, whose height at a point is where the ray meets it.
-    private static bool Flat(Tri t) {
-        var n = Vector3.Cross(t.B - t.A, t.C - t.A);
-        return Math.Abs(n.Z) >= FlatCos * n.Length();
-    }
+    public static bool Floor(HeightRole role, Tri t, IReadOnlyList<double> levelZs) =>
+        VerticalProbe.Floor(role, t.AsTriangle(), levelZs);
 
-    public static bool Floor(HeightRole role, Tri t, IReadOnlyList<double> levelZs) {
-        if ((role & HeightRole.Floor) != 0) return true;
-        if ((role & HeightRole.ByGeometry) == 0 || !Flat(t)) return false;
-        var z = (t.A.Z + t.B.Z + t.C.Z) / 3.0;
-        return levelZs.Any(l => z >= l - BelowLevelFt && z <= l + AboveLevelFt);
-    }
-
-    public static bool Overhead(HeightRole role) => (role & (HeightRole.Overhead | HeightRole.ByGeometry)) != 0;
+    public static bool Overhead(HeightRole role) => VerticalProbe.Overhead(role);
 }
 
 /// <summary>
 ///     One triangle in host internal feet. 40 bytes.
-///     ponytail: float vertices, so a stored coordinate quantizes to about 1.5e-4 ft at 1300 ft from
-///     the origin. Widen to double only when a claim needs finer than 0.001 ft; that triples memory.
+///     Capture and scene bytes use floats (about 1.5e-4 ft at 1300 ft from the origin).
+///     Queries widen a triangle on demand. That does not restore lost capture precision.
 /// </summary>
-public struct Tri {
+public struct Tri : ITriangle {
     public Vector3 A, B, C;
 
     /// <summary>Index into the partition's <see cref="PrimRow" /> array. Nothing else is per triangle.</summary>
     public int Prim;
+    public readonly Triangle3 AsTriangle() => Triangle3.FromPacked(this.A, this.B, this.C, this.Prim);
 
     /// <summary>
     ///     Zero area after float quantization. Ericson's closest-point routine divides by the
@@ -72,24 +57,13 @@ public struct Tri {
 ///     FileNotFoundException for RevitAPI: Newtonsoft resolves every method signature of a response type, and the offline
 ///     catalog process cannot load RevitAPI. Aabb is a response type, so it keeps Revit types out of its own members.
 /// </summary>
-internal static class AabbRevit {
-    internal static double CoverageBy(this Aabb box, Aabb drawn) {
-        var spans = new[] { box.MaxX - box.MinX, box.MaxY - box.MinY, box.MaxZ - box.MinZ };
-        var axis = Array.IndexOf(spans, spans.Max());
-        var extent = axis == 0 ? drawn.MaxX - drawn.MinX : axis == 1 ? drawn.MaxY - drawn.MinY : drawn.MaxZ - drawn.MinZ;
-        return spans[axis] > 0 ? extent / spans[axis] : 1;
-    }
+internal static class NativeGeometry {
+    internal static Vec3 AsVector(this XYZ p) => new(p.X, p.Y, p.Z);
+    internal static XYZ AsXyz(this Vec3 p) => new(p.X, p.Y, p.Z);
+    internal static Frame3 AsFrame(this Transform t) =>
+        new(t.Origin.AsVector(), t.BasisX.AsVector(), t.BasisY.AsVector(), t.BasisZ.AsVector());
 
-    internal static double DistanceSquared(this Aabb box, Aabb b) {
-        static double Gap(double minA, double maxA, double minB, double maxB) => Math.Max(0, Math.Max(minA - maxB, minB - maxA));
-        var x = Gap(box.MinX, box.MaxX, b.MinX, b.MaxX);
-        var y = Gap(box.MinY, box.MaxY, b.MinY, b.MaxY);
-        var z = Gap(box.MinZ, box.MaxZ, b.MinZ, b.MaxZ);
-        return x * x + y * y + z * z;
-    }
-
-    internal static bool Contains(this Aabb box, Aabb o) =>
-        box.MinX <= o.MinX && box.MaxX >= o.MaxX && box.MinY <= o.MinY && box.MaxY >= o.MaxY && box.MinZ <= o.MinZ && box.MaxZ >= o.MaxZ;
+    internal static bool Within(this Bvh tree, Tri t, double radius) => tree.WithinPackedTriangle(t.A, t.B, t.C, radius);
 
     internal static XYZ[] Corners(this Aabb box) =>
         [.. from x in new[] { box.MinX, box.MaxX } from y in new[] { box.MinY, box.MaxY } from z in new[] { box.MinZ, box.MaxZ }

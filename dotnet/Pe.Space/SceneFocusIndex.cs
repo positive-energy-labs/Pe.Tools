@@ -1,10 +1,10 @@
-namespace Pe.Revit.Space;
+namespace Pe.Space;
 
 /// <summary>An operation-local index over focus element bounds, never their Revit objects.</summary>
-internal sealed class SceneFocusIndex {
+public sealed class SceneFocusIndex {
     private sealed record Node(Aabb Box, Node? Left, Node? Right);
     private readonly Node? _root;
-    internal SceneFocusIndex(Aabb[] boxes) => this._root = Build(boxes, 0, boxes.Length);
+    public SceneFocusIndex(Aabb[] boxes) => this._root = Build(boxes, 0, boxes.Length);
     private static Node? Build(Aabb[] boxes, int start, int count) {
         if (count == 0) return null;
         var box = boxes[start];
@@ -17,15 +17,13 @@ internal sealed class SceneFocusIndex {
         var half = count / 2;
         return new Node(box, Build(boxes, start, half), Build(boxes, start + half, count - half));
     }
-    internal bool Overlaps(Aabb bounds, double padding) => Overlaps(this._root, bounds, padding);
+    public bool Overlaps(Aabb bounds, double padding) => Overlaps(this._root, bounds, padding);
     private static bool Overlaps(Node? node, Aabb bounds, double padding) => node is not null && node.Box.Expand(padding).Overlaps(bounds)
         && (node.Left is null || Overlaps(node.Left, bounds, padding) || Overlaps(node.Right, bounds, padding));
-    internal bool ContainedBy(Aabb bounds) => ContainedBy(this._root, bounds);
-    private static bool Contains(Aabb a, Aabb b) => a.MinX <= b.MinX && a.MinY <= b.MinY && a.MinZ <= b.MinZ
-        && a.MaxX >= b.MaxX && a.MaxY >= b.MaxY && a.MaxZ >= b.MaxZ;
+    public bool ContainedBy(Aabb bounds) => ContainedBy(this._root, bounds);
     private static bool ContainedBy(Node? node, Aabb bounds) => node is not null && node.Box.Overlaps(bounds)
-        && (Contains(bounds, node.Box) || (node.Left is not null && (ContainedBy(node.Left, bounds) || ContainedBy(node.Right, bounds))));
-    internal double DistanceSquared(Aabb bounds) {
+        && (bounds.Contains(node.Box) || (node.Left is not null && (ContainedBy(node.Left, bounds) || ContainedBy(node.Right, bounds))));
+    public double DistanceSquared(Aabb bounds) {
         var best = double.PositiveInfinity;
         void Visit(Node? node) {
             if (node is null || node.Box.DistanceSquared(bounds) >= best) return;

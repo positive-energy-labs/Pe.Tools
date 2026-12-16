@@ -7,3 +7,5 @@ global using Pe.Bcl.Compat;
 global using Pe.Revit.Compat;
 global using Pe.Revit.Extensions.ProjDocument;
 global using Pe.Shared.RevitData.Space;
+global using Pe.Space;
+global using Bvh = Pe.Space.Bvh<Pe.Revit.Space.Tri>;
