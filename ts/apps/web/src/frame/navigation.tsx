@@ -681,6 +681,9 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
 
 /* ── A route's Place ─────────────────────────────────────────────────────────── */
 
+/** A page value as callers may hold it: read-only all the way down. `patch` parses it anyway. */
+type Held<T> = T extends object ? { readonly [K in keyof T]: Held<T[K]> } : T;
+
 /**
  * The Place a route shows, as its declared page: every field its stored value or its default. The
  * route reads its fields here and changes them through `patch`; nothing else holds them. The
@@ -730,17 +733,22 @@ export function usePlace<R extends RouteKey>(route: R) {
     [router, path],
   );
   const send = nav?.patch;
+  // A patch moves only the keys it names, each checked by its own field schema. Parsing the
+  // change through the whole page schema (`.partial()`) fills every omitted defaulted key
+  // (`system: []`) and clears it: a radius-only change emptied the open systems (mk-w0-1).
+  const fieldSchemas: Readonly<Record<string, z.ZodType>> = address.schema.shape;
   const patch = useCallback(
-    (change: Partial<RoutePage<R>>) =>
+    (change: Held<Partial<RoutePage<R>>>) =>
       send?.(
         Object.fromEntries(
-          Object.entries(change).map(([name, value]) => [
-            name,
-            value === undefined ? null : jsonValue.parse(value),
-          ]),
+          Object.entries(change).map(([name, value]) => {
+            const field = fieldSchemas[name];
+            if (!field) throw Error(`${route} has no field ${name}`);
+            return [name, value === undefined ? null : jsonValue.parse(field.parse(value))];
+          }),
         ),
       ),
-    [send],
+    [send, fieldSchemas, route],
   );
   const picked = fields?.selected;
   const selected = useMemo(

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches, routeAddress } from "@pe/host-contracts/agent";
+import { cellPatches } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -76,12 +76,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     () => openSet(page.fan, (fan) => patch({ fan }), { max: FAN_DETAIL_LIMIT }),
     [page.fan, patch],
   );
-  const pose = picturePose(
-    page,
-    selected,
-    (change) => patch(routeAddress("fans").schema.partial().parse(change)),
-    select,
-  );
+  const pose = picturePose(page, selected, patch, select);
   const onSelect = (id: string) => void select(id ? [id] : []);
 
   const rosterArgs = useMemo(() => ({ fan: [] as string[] }), []);

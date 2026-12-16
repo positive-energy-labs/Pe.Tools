@@ -1,18 +1,11 @@
 import type { DocumentKey } from "@pe/host-contracts/agent";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useScene, type SceneRead } from "#/scene/use-scene";
 import { clipMeshes } from "#/scene/clip";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { sceneRequest } from "#/scene/host";
 type CaptureRequest = ReturnType<typeof sceneRequest>;
 const EMPTY_CUTS: SceneMeshes["cuts"] = new Map();
-const coverages = new Map<string, CaptureRequest>();
-function retain<T>(entries: Map<string, T>, key: string, value: T): T {
-  entries.delete(key);
-  entries.set(key, value);
-  if (entries.size > 32) entries.delete(entries.keys().next().value!);
-  return value;
-}
 
 /** N6: retain drawing data by bound document, even while native action authority is withdrawn. */
 export function usePictureRead(
@@ -39,7 +32,8 @@ export function usePictureRead(
   };
 }
 
-/** Focus owns the first frame. Coverage grows only within one document/revision/membership. */
+/** Focus owns the first frame. Revit owns reach and coverage (its 5 ft detailed floor included);
+ * the browser asks for exactly the radius shown and never widens it. */
 export function useCapture(
   request: ReturnType<typeof sceneRequest> | null,
   doc: DocumentKey | null,
@@ -47,11 +41,6 @@ export function useCapture(
   cuts: SceneMeshes["cuts"] = EMPTY_CUTS,
   overviewRequest: CaptureRequest | null = null,
 ): SceneRead {
-  if (
-    request &&
-    (request.contextRepresentation === "meshes" || request.contextRepresentation === "none")
-  )
-    request = { ...request, contextPaddingFt: Math.max(5, request.contextPaddingFt) };
   const overview = request?.contextRepresentation === "overview";
   const staged = !overview && !!request && !!overviewRequest;
   // The overview already carries focus bounds and zero-tessellation drawing data. An explicit
@@ -66,20 +55,6 @@ export function useCapture(
   const preview = staged ? (priorOverview.current?.read ?? declared) : declared;
   const activeRequest = request;
   request = overview ? null : request;
-  const identity = JSON.stringify([
-    doc,
-    epoch,
-    request?.elementIds,
-    request?.maxTriangles,
-    request?.contextRepresentation,
-  ]);
-  let coverage = coverages.get(identity) ?? null;
-  if (request && !request.focusOnly) {
-    coverage = {
-      ...request,
-      contextPaddingFt: Math.max(request.contextPaddingFt, coverage?.contextPaddingFt ?? 0),
-    };
-  }
   const focus = useScene(
     request && !staged
       ? {
@@ -93,11 +68,11 @@ export function useCapture(
     epoch,
   );
   // Callers without an overview still stage exact focus first. Picture replaces its overview directly.
-  const context = useScene(staged ? request : focus.meshes ? coverage : null, doc, epoch);
-  useEffect(() => {
-    if (coverage && context.meshes && context.completeness?.complete)
-      retain(coverages, identity, coverage);
-  }, [identity, coverage, context.meshes, context.completeness]);
+  const context = useScene(
+    staged || (focus.meshes && !request?.focusOnly) ? request : null,
+    doc,
+    epoch,
+  );
   const focusMeshes = useMemo(
     () => (focus.meshes ? clipMeshes(focus.meshes, cuts) : null),
     [focus.meshes, cuts],

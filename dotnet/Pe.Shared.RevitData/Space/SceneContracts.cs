@@ -6,8 +6,6 @@ namespace Pe.Shared.RevitData.Space;
 public enum SceneContextRepresentation {
     [EnumMember(Value = "overview")] Overview,
     [EnumMember(Value = "none")] None,
-    [EnumMember(Value = "oriented")] Oriented,
-    [EnumMember(Value = "triangle-boxes")] TriangleBoxes,
     [EnumMember(Value = "link-boxes")] LinkBoxes,
     [EnumMember(Value = "meshes")] Meshes
 }
@@ -81,16 +79,7 @@ public sealed record SceneMetadata(string Format, SpatialEvidence Evidence, Aabb
     /// <summary>Detailed requests below 5 ft are raised; overview keeps the requested reach.</summary>
     public double RequestedContextPaddingFt { get; init; }
     public double EffectiveContextPaddingFt { get; init; }
-    /// <summary>Counts by link placement. Bounding boxes alone cannot identify geometry rotated inside the source frame.</summary>
-    public IReadOnlyDictionary<long, SceneLinkEnvelopeCount> LinkEnvelopes => this.Elements
-        .Where(e => !e.Focus && e.Handle.LinkInstanceId.HasValue && e.OrientedBox?.Frame == SceneBoxFrame.Link)
-        .GroupBy(e => e.Handle.LinkInstanceId!.Value)
-        .ToDictionary(g => g.Key, g => new SceneLinkEnvelopeCount(g.Count(), null, "unmeasured-without-element-geometry"));
 }
-/// <param name="Elements">Published link-frame boxes in one source placement.</param>
-/// <param name="LooseElements">Count exceeding 1.5 times a triangle-fitted envelope's volume; null when unmeasured, never inferred from the source bounding box.</param>
-/// <param name="Looseness">Why the loose count is unknown. Measuring it requires geometry that this representation deliberately avoids.</param>
-public sealed record SceneLinkEnvelopeCount(int Elements, int? LooseElements, string Looseness);
 /// <param name="DeferredCandidates">Known unacquired candidates, or null when discovery stopped before the remaining count was known.</param>
 public sealed record SceneCompleteness(bool Complete, int? DeferredCandidates, int AcquisitionLimitedElements, string? LimitReason);
 public sealed record SceneMemory(long StartPrivateBytes, long EndPrivateBytes, long PeakPrivateBytes, long ManagedBytes);

@@ -1,7 +1,7 @@
 """Space proof harness: MAP "Proof gate" in one command, on the three local model copies.
 
     python tools/space-proof/run.py run   [--models chadds,cleremont,manuella] [--label L] [--baseline DIR]
-                                          [--context link-boxes|triangle-boxes|oriented|meshes] [--pin] [--cold-each] [--settle S] [--plan]
+                                          [--context link-boxes|meshes] [--pin] [--cold-each] [--settle S] [--plan]
     python tools/space-proof/run.py diff  <runDirA> <runDirB>        A = baseline, B = candidate
     python tools/space-proof/run.py check <artifact.bin> [frames.json]   offline decode + accuracy self-check
 

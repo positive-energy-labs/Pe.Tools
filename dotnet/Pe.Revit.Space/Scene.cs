@@ -15,7 +15,7 @@ public static class Scene {
         if (request.MaxTriangles is < 1 or > 3000000)
             throw new ArgumentException("maxTriangles must be between 1 and 3000000.");
         if (!Enum.IsDefined(typeof(SceneContextRepresentation), request.ContextRepresentation))
-            throw new ArgumentException("contextRepresentation must be none, oriented, triangle-boxes, link-boxes or meshes.");
+            throw new ArgumentException("contextRepresentation must be overview, none, link-boxes or meshes.");
         if (!Finite(request.ContextPaddingFt) || request.ContextPaddingFt is < 0 or > 1000)
             throw new ArgumentException("contextPaddingFt must be between 0 and 1000.");
         // A region is admission, not capture bounds (spatial ledger, 2026-11-02): focus elements keep their own context reach
@@ -264,19 +264,14 @@ public static class Scene {
                             deferred++; limit ??= "output-budget"; Cut(partition);
                             partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget)); return;
                         }
-                        var envelope = !isFocus && context == SceneContextRepresentation.TriangleBoxes && element is DirectShape;
-                        // An element's envelope needs its whole geometry, before the scene crop clips any triangles.
-                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop, bounds));
-                        box = envelope ? Timed("meshes", () => TriangleBox.Fit(captured.Triangles, budget.Check)) : null;
-                        if (box is null) {
-                            var wrote = Timed("meshes", () => captured.Rows.Aggregate(false, (any, meshRow) => Write(partition, meshRow, captured.Triangles, isFocus) | any));
-                            // Only a native read that threw is missing geometry. Nothing to draw, or nothing inside the
-                            // crop, is disclosed per source and leaves the picture complete (Cleremont 204, MAP step 3).
-                            if (captured.Acquisition.Outcome is AcquisitionOutcome.Failed or AcquisitionOutcome.Partial) {
-                                omitted++; limit ??= "missing-geometry"; Cut(partition);
-                            } else if (!wrote && !isFocus) Classify(partition, captured.Acquisition.Outcome == AcquisitionOutcome.Empty ? "no-geometry" : "outside-crop");
-                            return;
-                        }
+                        var captured = Timed("meshes", () => Capture(partition, element, crop, bounds));
+                        var wrote = Timed("meshes", () => captured.Rows.Aggregate(false, (any, meshRow) => Write(partition, meshRow, captured.Triangles, isFocus) | any));
+                        // Only a native read that threw is missing geometry. Nothing to draw, or nothing inside the
+                        // crop, is disclosed per source and leaves the picture complete (Cleremont 204, MAP step 3).
+                        if (captured.Acquisition.Outcome is AcquisitionOutcome.Failed or AcquisitionOutcome.Partial) {
+                            omitted++; limit ??= "missing-geometry"; Cut(partition);
+                        } else if (!wrote && !isFocus) Classify(partition, captured.Acquisition.Outcome == AcquisitionOutcome.Empty ? "no-geometry" : "outside-crop");
+                        return;
                     }
                     bounds = run is not null ? Oriented.Bounds(run) : Oriented.Bounds(box!);
                     var row = new PrimRow(partition.Source, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>",
@@ -301,7 +296,7 @@ public static class Scene {
                     var partition = plan.Source;
                     budget.Check();
                     var read = Timed("reach", () => partition.Load(plan,
-                        context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes));
+                        context == SceneContextRepresentation.LinkBoxes));
                     reads[partition] = (read, 0, 0);
                     broad += read.Counted;
                     foreach (var element in read.Kept) {
@@ -316,7 +311,7 @@ public static class Scene {
                         reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
                         // ETW showed Revit retains native tessellation allocations; bound what we ask it to tessellate.
                         // Runs and proven family frames avoid tessellation. Unknown frames retain native meshes.
-                        if (overview || context is SceneContextRepresentation.Oriented or SceneContextRepresentation.TriangleBoxes or SceneContextRepresentation.LinkBoxes) {
+                        if (overview || context == SceneContextRepresentation.LinkBoxes) {
                             Primitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), false);
                             continue;
                         }
