@@ -7,13 +7,18 @@ checks, apples-to-apples cold-vs-cold and warm-vs-warm comparisons, and an hones
 Usage:
     python tools/space-proof/j6_acquire.py --plan [--model PATH] [--system "SA 7"] [--out PATH]
     python tools/space-proof/j6_acquire.py --selftest
-    python tools/space-proof/j6_acquire.py --run [--model PATH] [--system "SA 7"] [--max-focus 60]
-        [--context-padding-ft 5] [--slice-ms 500] [--slice-elements 500] [--baseline-repeats 3] [--out PATH]
+    python tools/space-proof/j6_acquire.py --run [--model PATH] [--system "SA 7"] [--max-focus 40]
+        [--context-padding-ft 5] [--slice-ms 500] [--slice-elements 800] [--baseline-repeats 3] [--out PATH]
 
-Scope calibration (Chadds R25 receipt j6-acq-eaccb3be4): all 501 `SA 7` focus elements at 15 ft reach admitted
-56,129 context candidates and hit the 1.5M-triangle output budget even single-shot (17,192 elements, 25.3 s), so
-`complete` was unreachable. The default scope is the first 60 `SA 7` ids (fixture order) at 5 ft, the minimum
-detailed reach `Scene.Write` enforces: still thousands of Chadds + Global IFC candidates, below the output budget.
+Scope calibration (Chadds R25 receipts): all 501 `SA 7` focus elements at 15 ft reach admitted 56,129 context
+candidates and hit the 1.5M-triangle output budget even single-shot (j6-acq-eaccb3be4). The first 60 `SA 7` ids at
+5 ft admitted 16,063 candidates and held the API 25.6 s single-shot (j6-acq-3cd408229). The default scope is the
+first 40 `SA 7` ids (fixture order) at 5 ft, the minimum detailed reach `Scene.Write` enforces: still thousands of
+Chadds + Global IFC candidates for a shorter run (expected, not yet measured: ~14-18 s single-shot hold).
+
+Completion: a scenario completes when every candidate is acquired (`deferredCandidates == 0`, no `limitReason`).
+`completeness.complete` can stay false for model-level omissions such as Chadds' 3 unloaded Revit links; it is
+recorded raw, never treated as a budget cutoff.
 
 Runs setup, preflight (SDK bootstrap, TCP exclusions 55000-55048, Global IFC loaded),
 all 5 primary scenarios, receipt preservation, and teardown in ONE remote `fleet run` job.
@@ -46,10 +51,10 @@ PEA_ARGV = ["node", "--import", "jiti/register", "src/main.ts"]
 DEFAULT_MODEL_NAME = "MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt"
 REQUIRED_IFC_PLACEMENT = "a3643175-9ff5-4f73-baca-db291ec038b8-00906e89"
 DEFAULT_SYSTEM = "SA 7"
-DEFAULT_MAX_FOCUS = 60
+DEFAULT_MAX_FOCUS = 40
 DEFAULT_CONTEXT_PADDING_FT = 5.0
 DEFAULT_SLICE_MS = 500.0
-DEFAULT_SLICE_ELEMENTS = 500
+DEFAULT_SLICE_ELEMENTS = 800
 MAX_TRIANGLES = 1_500_000
 TCP_EXCLUSION_BAND = (55000, 55048)
 
@@ -192,14 +197,24 @@ def validate_slice_sample(
         raise InvalidSampleError(f"completeness.complete must be boolean, got {complete!r}.")
 
     limit_reason = comp.get("limitReason")
-    if not complete and (not isinstance(limit_reason, str) or not limit_reason):
-        raise InvalidSampleError(
-            f"Incomplete slice must declare a non-empty limitReason, got {limit_reason!r}."
-        )
+    if limit_reason is not None and (not isinstance(limit_reason, str) or not limit_reason):
+        raise InvalidSampleError(f"completeness.limitReason must be null or a non-empty string, got {limit_reason!r}.")
 
     deferred = comp.get("deferredCandidates")
     if deferred is not None and (isinstance(deferred, bool) or not isinstance(deferred, int) or deferred < 0):
         raise InvalidSampleError(f"completeness.deferredCandidates invalid: {deferred!r}")
+
+    # `complete` also folds in model-level omissions (Chadds R25 j6-acq-3cd408229: 3 unloaded Revit links keep it
+    # false with deferredCandidates 0 and no limitReason). Only an acquisition cutoff must name its limitReason.
+    if limit_reason is None and deferred is not None and deferred > 0:
+        raise InvalidSampleError(
+            f"deferredCandidates={deferred} without a limitReason: deferred work must name its limit (Astra B6)."
+        )
+    if limit_reason is None and deferred is None and not complete:
+        raise InvalidSampleError(
+            "Incomplete slice with unknown deferredCandidates must declare a non-empty limitReason, got None."
+        )
+    acquisition_complete = deferred == 0 and limit_reason is None
 
     longest_hold = _require_nonneg_number(work, "longestApiHoldMilliseconds")
     cumulative_hold = _require_nonneg_number(work, "cumulativeApiHoldMilliseconds")
@@ -222,7 +237,9 @@ def validate_slice_sample(
     return {
         "exitCode": exit_code,
         "wallMs": round(float(wall_ms), 2),
+        "acquisitionComplete": acquisition_complete,
         "complete": complete,
+        "completenessClass": comp.get("class"),
         "limitReason": limit_reason,
         "deferredCandidates": deferred,
         "elements": elements_count,
@@ -256,7 +273,7 @@ def run_scene_sequence(
     prev_deferred: int | None = None
     prev_elements: int | None = None
     error: str | None = None
-    complete = False
+    acquisition_complete = False
 
     for step in range(1, max_slices + 1):
         code, payload, stderr, wall_ms = call_fn(step)
@@ -281,8 +298,10 @@ def run_scene_sequence(
         longest_hold = max(longest_hold, work["longestApiHoldMilliseconds"])
         cumulative_hold += work["cumulativeApiHoldMilliseconds"]
 
-        if validated["complete"] is True:
-            complete = True
+        # The loop completes when every loaded candidate is acquired, even if completeness.complete stays false
+        # for model-level omissions such as unloaded links (recorded raw per slice and in finalCompleteness).
+        if validated["acquisitionComplete"]:
+            acquisition_complete = True
             break
 
         if require_single_shot:
@@ -324,15 +343,24 @@ def run_scene_sequence(
         prev_deferred = deferred
         prev_elements = elements
     else:
-        error = f"Exceeded max_slices ({max_slices}) without reaching completeness.complete=true."
+        error = f"Exceeded max_slices ({max_slices}) without acquiring every candidate (deferredCandidates=0)."
 
     total_ms = round((time.monotonic() - t0) * 1000.0, 2)
     last_work = slices[-1].get("work") if slices and isinstance(slices[-1].get("work"), dict) else {}
-    status = "ok" if (error is None and complete) else "invalid"
+    last = slices[-1] if slices else {}
+    status = "ok" if (error is None and acquisition_complete) else "invalid"
     return {
         "status": status,
         "error": error,
-        "complete": complete,
+        "acquisitionComplete": acquisition_complete,
+        "finalCompleteness": {
+            "complete": last.get("complete"),
+            "class": last.get("completenessClass"),
+            "limitReason": last.get("limitReason"),
+            "deferredCandidates": last.get("deferredCandidates"),
+        },
+        "elements": last.get("elements"),
+        "triangles": last.get("triangles"),
         "totalMs": total_ms,
         "sliceCount": len(slices),
         "slices": slices,
@@ -382,8 +410,8 @@ def _scenario_valid(scenario: dict[str, Any] | None, label: str) -> list[str]:
         return [f"{label}: missing scenario object"]
     if scenario.get("status") != "ok":
         problems.append(f"{label}: status={scenario.get('status')!r} error={scenario.get('error')!r}")
-    if scenario.get("complete") is not True:
-        problems.append(f"{label}: complete={scenario.get('complete')!r}")
+    if scenario.get("acquisitionComplete") is not True:
+        problems.append(f"{label}: acquisitionComplete={scenario.get('acquisitionComplete')!r}")
     fg = scenario.get("foregroundProbe") or {}
     fg_failures = fg.get("failures") or []
     if fg_failures:
@@ -431,6 +459,15 @@ def evaluate_gate(
                         f"{label}: sceneScope {scenario.get('sceneScope')!r} differs from cold-incremental {reference!r}"
                     )
 
+    # Both cold runs must acquire the same final scene, or the hold comparison compares different work.
+    if not problems:
+        for field in ("elements", "triangles"):
+            single, incremental = cold_single_shot.get(field), cold_incremental.get(field)
+            if not isinstance(single, int) or isinstance(single, bool) or single != incremental:
+                problems.append(
+                    f"cold-single-shot {field}={single!r} differs from cold-incremental {field}={incremental!r}"
+                )
+
     # Verify cold runs were genuinely cold (slice 1 had 0 session hits).
     if not problems:
         cold_ss_hits = cold_single_shot["slices"][0]["work"]["sessionHits"]
@@ -469,7 +506,7 @@ def evaluate_gate(
     warm_reuses_session = all(
         r["totals"]["sessionHits"] > 0 for r in warm_incremental_repeats
     )
-    post_edit_complete = post_edit_incremental["complete"] is True
+    post_edit_complete = post_edit_incremental["acquisitionComplete"] is True
 
     passed = cold_reduces_hold and warm_reuses_session and post_edit_complete
     decision = "PASS_INCREMENTAL" if passed else "FAIL_GATE"
@@ -506,6 +543,11 @@ def evaluate_gate(
             "longestApiHoldMs": post_edit_incremental["primaryStall"]["longestApiHoldMs"],
         },
         "sceneScope": cold_incremental["sceneScope"],
+        "finalScene": {
+            "elements": cold_incremental["elements"],
+            "triangles": cold_incremental["triangles"],
+            "completeness": cold_incremental["finalCompleteness"],
+        },
         "verdictLine": verdict_line,
     }
 
@@ -533,7 +575,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         else CHECKOUT / ".artifacts" / "accept" / "j6-acquire" / f"{commit[:9]}-{utc_stamp()}" / "results.json"
     )
     return {
-        "schema": "pe.j6-acquire-plan/3",
+        "schema": "pe.j6-acquire-plan/4",
         "commit": commit,
         "generatedAtUtc": utc_iso(),
         "platform": sys.platform,
@@ -582,9 +624,11 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         ],
         "outputPath": str(out_path),
         "gateRule": (
-            "PASS_INCREMENTAL only if every scenario completes with valid native counters "
-            "(zero substituted wall times, zero probe/subprocess failures, zero stalls), "
+            "PASS_INCREMENTAL only if every scenario acquires every candidate (deferredCandidates=0, no limitReason; "
+            "completeness.complete may stay false for model-level omissions such as unloaded links) with valid "
+            "native counters (zero substituted wall times, zero probe/subprocess failures, zero stalls), "
             "every scenario asks the identical sceneScope (focus ids, contextPaddingFt, maxTriangles), "
+            "cold single-shot and cold incremental acquire the same final elements and triangles, "
             "both cold runs start at sessionHits=0, cold incremental reduces native "
             "longestApiHoldMilliseconds vs cold single-shot, warm incremental reuses session "
             "memory, and post-edit incremental completes cleanly."
@@ -1353,11 +1397,15 @@ def run_selftest() -> int:
     # 12. Default plan records the calibrated Chadds SA 7 scope and slice limits.
     plan = build_plan(build_parser().parse_args(["--plan"]))
     assert plan["system"] == "SA 7", plan
-    assert plan["focusElementCount"] == DEFAULT_MAX_FOCUS == 60, plan
+    assert plan["focusElementCount"] == DEFAULT_MAX_FOCUS == 40, plan
     assert plan["totalSystemFocusCount"] == len(load_fixture_ids("SA 7")), plan
     assert plan["contextPaddingFt"] == 5.0 and plan["maxTriangles"] == 1_500_000, plan
-    assert plan["sliceMaxMilliseconds"] == 500.0 and plan["sliceMaxElements"] == 500, plan
-    assert plan["sceneScope"] == scene_scope(load_fixture_ids("SA 7")[:60], 5.0, MAX_TRIANGLES), plan
+    assert plan["sliceMaxMilliseconds"] == 500.0 and plan["sliceMaxElements"] == 800, plan
+    assert plan["sceneScope"] == scene_scope(load_fixture_ids("SA 7")[:40], 5.0, MAX_TRIANGLES), plan
+    overridden = build_plan(build_parser().parse_args(
+        ["--plan", "--max-focus", "60", "--context-padding-ft", "7", "--slice-ms", "250", "--slice-elements", "300"]))
+    assert overridden["focusElementCount"] == 60 and overridden["contextPaddingFt"] == 7.0, overridden
+    assert overridden["sliceMaxMilliseconds"] == 250.0 and overridden["sliceMaxElements"] == 300, overridden
     for bad in (["--max-focus", "-1"], ["--context-padding-ft", "-1"], ["--slice-ms", "0"], ["--slice-elements", "0"]):
         try:
             build_plan(build_parser().parse_args(["--plan", *bad]))
@@ -1365,11 +1413,71 @@ def run_selftest() -> int:
         except ValueError:
             pass
 
+    # 13. Chadds R25 j6-acq-3cd408229: every loaded candidate acquired (deferred 0, no limitReason) while 3 unloaded
+    #     Revit links keep completeness.complete false (class "limited") is VALID and acquisition-complete.
+    unloaded_links = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=False, limit_reason=None, deferred=0, elements=9, longest_hold_ms=980.0, session_hits=0, native_geometry_calls=9), "", 1050.0),
+        require_single_shot=True,
+    )
+    assert unloaded_links["status"] == "ok", unloaded_links
+    assert unloaded_links["acquisitionComplete"] is True, unloaded_links
+    assert unloaded_links["finalCompleteness"]["complete"] is False, unloaded_links
+    assert unloaded_links["finalCompleteness"]["limitReason"] is None, unloaded_links
+    assert unloaded_links["finalCompleteness"]["deferredCandidates"] == 0, unloaded_links
+
+    # 13b. A gate over unloaded-link scenarios (complete false, every candidate acquired) still passes.
+    def unloaded(outcome_steps: list[dict[str, Any]], single: bool = False) -> dict[str, Any]:
+        r = run_scene_sequence(lambda s: (0, outcome_steps[s - 1], "", 100.0), require_single_shot=single)
+        r["foregroundProbe"] = {"latencyMs": [20.0], "failures": []}
+        r["sceneScope"] = scope
+        return r
+    linked = dict(complete=False, limit_reason=None, deferred=0, elements=9)
+    linked_gate = evaluate_gate(
+        unloaded([_fake_outcome(**linked, longest_hold_ms=980.0, native_geometry_calls=9)], single=True),
+        unloaded([
+            _fake_outcome(complete=False, limit_reason="slice-budget", deferred=4, elements=5, longest_hold_ms=200.0),
+            _fake_outcome(**linked, longest_hold_ms=210.0, session_hits=5, native_geometry_calls=4),
+        ]),
+        [unloaded([_fake_outcome(**linked, longest_hold_ms=h, session_hits=9, native_geometry_calls=0)], single=True) for h in (20.0, 22.0)],
+        [unloaded([_fake_outcome(**linked, longest_hold_ms=h, session_hits=9, native_geometry_calls=0)]) for h in (18.0, 21.0)],
+        unloaded([_fake_outcome(**{**linked, "elements": 10}, longest_hold_ms=95.0, session_hits=9, native_geometry_calls=1)]),
+    )
+    assert linked_gate["decision"] == "PASS_INCREMENTAL", linked_gate
+    assert linked_gate["finalScene"]["completeness"]["complete"] is False, linked_gate
+
+    # 14. Deferred candidates without a limitReason are dishonest (Astra B6) -> INVALID, as is an incomplete slice
+    #     with an unknown deferred count and no limitReason.
+    for unexplained in (
+        _fake_outcome(complete=False, limit_reason=None, deferred=4, elements=5),
+        _fake_outcome(complete=False, limit_reason=None, deferred=None, elements=5),
+    ):
+        rejected = run_scene_sequence(lambda _s, o=unexplained: (0, o, "", 300.0))
+        assert rejected["status"] == "invalid", rejected
+        assert "limitReason" in (rejected["error"] or ""), rejected
+        assert rejected["acquisitionComplete"] is False, rejected
+
+    # 15. Cold single-shot and cold incremental must acquire the same final scene (elements and triangles).
+    short_ss = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=8, longest_hold_ms=980.0, session_hits=0, native_geometry_calls=8), "", 1050.0),
+        require_single_shot=True,
+    )
+    short_ss["foregroundProbe"] = {"latencyMs": [940.0], "failures": []}
+    short_ss["sceneScope"] = scope
+    mismatch = evaluate_gate(short_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert mismatch["decision"] == "INVALID", mismatch
+    assert "elements" in mismatch["verdictLine"], mismatch
+    fewer_triangles = dict(cold_ss)
+    fewer_triangles["triangles"] = cold_inc["triangles"] - 12
+    tri_mismatch = evaluate_gate(fewer_triangles, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert tri_mismatch["decision"] == "INVALID" and "triangles" in tri_mismatch["verdictLine"], tri_mismatch
+
     print(
         json.dumps(
             {
                 "selftest": "ok",
-                "cases": 12,
+                "cases": 15,
+                "unloadedLinksLine": linked_gate["verdictLine"],
+                "sceneMismatchLine": mismatch["verdictLine"],
                 "scopeMismatchLine": scope_mismatch["verdictLine"],
                 "passedLine": passed["verdictLine"],
                 "invalidColdLine": invalid_cold["verdictLine"],
@@ -1395,7 +1503,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--context-padding-ft", type=float, default=DEFAULT_CONTEXT_PADDING_FT,
                         help=f"Scene context reach in ft; Scene.Write floors detailed reach at 5 (default: {DEFAULT_CONTEXT_PADDING_FT:g})")
     parser.add_argument("--slice-ms", type=float, default=DEFAULT_SLICE_MS,
-                        help=f"Incremental slice max context-loop time in ms (default: {DEFAULT_SLICE_MS:g})")
+                        help=f"Incremental slice max uncached acquisition time in ms; warm replay spends none (default: {DEFAULT_SLICE_MS:g})")
     parser.add_argument("--slice-elements", type=int, default=DEFAULT_SLICE_ELEMENTS,
                         help=f"Incremental slice max newly acquired elements (default: {DEFAULT_SLICE_ELEMENTS})")
     parser.add_argument("--run-id", default="j6-acquire", help="tools/acceptance.py run id (default: j6-acquire)")
