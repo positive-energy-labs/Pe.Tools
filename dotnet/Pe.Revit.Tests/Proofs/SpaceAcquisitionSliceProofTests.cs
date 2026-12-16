@@ -183,34 +183,37 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
-            // Warm ONLY the focus element so the next call has a warm focus hit (0 newly acquired elements)
-            // while the 4 context elements remain uncached.
-            using (var warmBytes = new MemoryStream()) {
-                var warm = Scene.Write(doc, new SceneRequest(
-                    [focus.Id.Value()],
-                    MaxTriangles: 100000,
-                    FocusOnly: true,
-                    ContextRepresentation: SceneContextRepresentation.None), warmBytes);
-                Assert.That(warm.Completeness.Complete, Is.True);
-            }
-
-            // Impossibly tiny SliceMaxMilliseconds: planning + warm focus hit exhausts time before any new
-            // element can be acquired -> must declare terminal "slice-budget-exhausted" rather than "slice-budget".
-            using var bytes = new MemoryStream();
-            var result = Scene.Write(doc, new SceneRequest(
+            // Warm the focus and the nearest context cube (SliceMaxElements: 2 = focus + candidate 0), leaving 3 uncached.
+            var request = new SceneRequest(
                 [focus.Id.Value()],
                 ContextPaddingFt: 50,
                 MaxTriangles: 100000,
                 ContextRepresentation: SceneContextRepresentation.Meshes,
-                SliceMaxMilliseconds: 0.0001), bytes);
+                SliceMaxElements: 2);
+            using (var warmBytes = new MemoryStream()) {
+                var warm = Scene.Write(doc, request, warmBytes);
+                Assert.That(warm.Completeness.Complete, Is.False);
+                Assert.That(warm.Completeness.LimitReason, Is.EqualTo("slice-budget"));
+                Assert.That(warm.Completeness.DeferredCandidates, Is.EqualTo(3));
+                Assert.That(warm.Elements, Has.Count.EqualTo(2));
+            }
+
+            // Impossibly tiny SliceMaxMilliseconds. Fixed setup no longer spends the slice: the clock starts at the
+            // first context check, so candidate 0 is reached and replays from SessionAcquisition. That replay spends
+            // the slice with zero new cached elements -> terminal "slice-budget-exhausted" at candidate 1, never
+            // resumable "slice-budget".
+            using var bytes = new MemoryStream();
+            var result = Scene.Write(doc, request with { SliceMaxElements = null, SliceMaxMilliseconds = 0.0001 }, bytes);
 
             Assert.That(result.Completeness.Complete, Is.False);
             Assert.That(result.Completeness.LimitReason, Is.EqualTo("slice-budget-exhausted"),
                 "Zero-progress time exhaustion must declare terminal partial instead of resumable slice-budget.");
-            Assert.That(result.Completeness.DeferredCandidates, Is.EqualTo(4));
-            Assert.That(result.Elements, Has.Count.EqualTo(1));
-            Assert.That(result.Work.SessionHits, Is.EqualTo(1));
+            Assert.That(result.Completeness.DeferredCandidates, Is.EqualTo(3));
+            Assert.That(result.Elements, Has.Count.EqualTo(2));
+            Assert.That(result.Work.SessionHits, Is.EqualTo(2));
             Assert.That(result.Work.ContextGeometryCalls, Is.Zero);
+            Assert.That(result.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0.0001),
+                "The API hold still measures the whole call, setup included.");
         } finally {
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
             SessionAcquisition.Closed(docKey);

@@ -7,7 +7,13 @@ checks, apples-to-apples cold-vs-cold and warm-vs-warm comparisons, and an hones
 Usage:
     python tools/space-proof/j6_acquire.py --plan [--model PATH] [--system "SA 7"] [--out PATH]
     python tools/space-proof/j6_acquire.py --selftest
-    python tools/space-proof/j6_acquire.py --run [--model PATH] [--system "SA 7"] [--baseline-repeats 3] [--out PATH]
+    python tools/space-proof/j6_acquire.py --run [--model PATH] [--system "SA 7"] [--max-focus 60]
+        [--context-padding-ft 5] [--slice-ms 500] [--slice-elements 500] [--baseline-repeats 3] [--out PATH]
+
+Scope calibration (Chadds R25 receipt j6-acq-eaccb3be4): all 501 `SA 7` focus elements at 15 ft reach admitted
+56,129 context candidates and hit the 1.5M-triangle output budget even single-shot (17,192 elements, 25.3 s), so
+`complete` was unreachable. The default scope is the first 60 `SA 7` ids (fixture order) at 5 ft, the minimum
+detailed reach `Scene.Write` enforces: still thousands of Chadds + Global IFC candidates, below the output budget.
 
 Runs setup, preflight (SDK bootstrap, TCP exclusions 55000-55048, Global IFC loaded),
 all 5 primary scenarios, receipt preservation, and teardown in ONE remote `fleet run` job.
@@ -17,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -39,6 +46,11 @@ PEA_ARGV = ["node", "--import", "jiti/register", "src/main.ts"]
 DEFAULT_MODEL_NAME = "MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt"
 REQUIRED_IFC_PLACEMENT = "a3643175-9ff5-4f73-baca-db291ec038b8-00906e89"
 DEFAULT_SYSTEM = "SA 7"
+DEFAULT_MAX_FOCUS = 60
+DEFAULT_CONTEXT_PADDING_FT = 5.0
+DEFAULT_SLICE_MS = 500.0
+DEFAULT_SLICE_ELEMENTS = 500
+MAX_TRIANGLES = 1_500_000
 TCP_EXCLUSION_BAND = (55000, 55048)
 
 SCENARIOS = (
@@ -100,6 +112,23 @@ def load_fixture_ids(system: str) -> list[int]:
     if not entry or not entry.get("ids"):
         raise ValueError(f"System '{system}' not found in {FIXTURE_PATH} under 'chadds'.")
     return [int(x) for x in entry["ids"]]
+
+
+def select_focus_ids(system_ids: list[int], max_focus: int) -> list[int]:
+    """Deterministic focus subset: the first `max_focus` ids in fixture order; 0 keeps the whole system."""
+    if isinstance(max_focus, bool) or not isinstance(max_focus, int) or max_focus < 0:
+        raise ValueError(f"max_focus must be a non-negative integer, got {max_focus!r}.")
+    return list(system_ids[:max_focus]) if max_focus > 0 else list(system_ids)
+
+
+def scene_scope(focus_ids: list[int], context_padding_ft: float, max_triangles: int) -> dict[str, Any]:
+    """The exact scene question a scenario asked; the gate compares scenarios only on an identical scope."""
+    return {
+        "focusElementCount": len(focus_ids),
+        "focusElementIdsSha256": hashlib.sha256(",".join(str(i) for i in focus_ids).encode("ascii")).hexdigest(),
+        "contextPaddingFt": float(context_padding_ft),
+        "maxTriangles": int(max_triangles),
+    }
 
 
 # ── Pure validation, loop accounting & gate verdict (exercised on Linux via --selftest) ────────
@@ -387,6 +416,21 @@ def evaluate_gate(
     for idx, rep in enumerate(warm_incremental_repeats):
         problems.extend(_scenario_valid(rep, f"warm-incremental[{idx}]"))
 
+    # Every scenario must answer the identical scene question (same focus ids, reach and triangle budget).
+    if not problems:
+        reference = cold_incremental.get("sceneScope")
+        if not isinstance(reference, dict) or not reference:
+            problems.append("cold-incremental: missing sceneScope")
+        else:
+            labelled = [("cold-single-shot", cold_single_shot), ("post-edit-incremental", post_edit_incremental)]
+            labelled += [(f"warm-single-shot[{i}]", r) for i, r in enumerate(warm_single_shot_repeats)]
+            labelled += [(f"warm-incremental[{i}]", r) for i, r in enumerate(warm_incremental_repeats)]
+            for label, scenario in labelled:
+                if scenario.get("sceneScope") != reference:
+                    problems.append(
+                        f"{label}: sceneScope {scenario.get('sceneScope')!r} differs from cold-incremental {reference!r}"
+                    )
+
     # Verify cold runs were genuinely cold (slice 1 had 0 session hits).
     if not problems:
         cold_ss_hits = cold_single_shot["slices"][0]["work"]["sessionHits"]
@@ -461,21 +505,35 @@ def evaluate_gate(
             "sliceCount": post_edit_incremental["sliceCount"],
             "longestApiHoldMs": post_edit_incremental["primaryStall"]["longestApiHoldMs"],
         },
+        "sceneScope": cold_incremental["sceneScope"],
         "verdictLine": verdict_line,
     }
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    if isinstance(args.max_focus, bool) or args.max_focus < 0:
+        raise ValueError(f"--max-focus must be >= 0 (0 = every system id), got {args.max_focus!r}.")
+    if not math.isfinite(args.context_padding_ft) or not 0 <= args.context_padding_ft <= 1000:
+        raise ValueError(f"--context-padding-ft must be between 0 and 1000, got {args.context_padding_ft!r}.")
+    if not math.isfinite(args.slice_ms) or args.slice_ms <= 0:
+        raise ValueError(f"--slice-ms must be a finite positive number, got {args.slice_ms!r}.")
+    if args.slice_elements <= 0:
+        raise ValueError(f"--slice-elements must be positive, got {args.slice_elements!r}.")
 
 
 def build_plan(args: argparse.Namespace) -> dict[str, Any]:
     commit = git("rev-parse", "HEAD") or "unknown"
     model = Path(args.model) if args.model else default_model_path()
-    focus_ids = load_fixture_ids(args.system)
+    validate_args(args)
+    system_ids = load_fixture_ids(args.system)
+    focus_ids = select_focus_ids(system_ids, args.max_focus)
     out_path = (
         Path(args.out)
         if args.out
         else CHECKOUT / ".artifacts" / "accept" / "j6-acquire" / f"{commit[:9]}-{utc_stamp()}" / "results.json"
     )
     return {
-        "schema": "pe.j6-acquire-plan/2",
+        "schema": "pe.j6-acquire-plan/3",
         "commit": commit,
         "generatedAtUtc": utc_iso(),
         "platform": sys.platform,
@@ -487,6 +545,11 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         "requiredIfcPlacement": REQUIRED_IFC_PLACEMENT,
         "system": args.system,
         "focusElementCount": len(focus_ids),
+        "totalSystemFocusCount": len(system_ids),
+        "maxFocus": args.max_focus,
+        "contextPaddingFt": args.context_padding_ft,
+        "maxTriangles": MAX_TRIANGLES,
+        "sceneScope": scene_scope(focus_ids, args.context_padding_ft, MAX_TRIANGLES),
         "baselineRepeats": args.baseline_repeats,
         "sliceMaxMilliseconds": args.slice_ms,
         "sliceMaxElements": args.slice_elements,
@@ -521,6 +584,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         "gateRule": (
             "PASS_INCREMENTAL only if every scenario completes with valid native counters "
             "(zero substituted wall times, zero probe/subprocess failures, zero stalls), "
+            "every scenario asks the identical sceneScope (focus ids, contextPaddingFt, maxTriangles), "
             "both cold runs start at sessionHits=0, cold incremental reduces native "
             "longestApiHoldMilliseconds vs cold single-shot, warm incremental reuses session "
             "memory, and post-edit incremental completes cleanly."
@@ -709,6 +773,7 @@ def run_live_scene(
     run_id: str,
     doc_key: str,
     focus_ids: list[int],
+    context_padding_ft: float,
     slice_ms: float | None,
     slice_elements: int | None,
     work_dir: Path,
@@ -719,8 +784,8 @@ def run_live_scene(
 ) -> dict[str, Any]:
     req_body: dict[str, Any] = {
         "elementIds": focus_ids,
-        "contextPaddingFt": 15,
-        "maxTriangles": 1500000,
+        "contextPaddingFt": context_padding_ft,
+        "maxTriangles": MAX_TRIANGLES,
         "contextRepresentation": "meshes",
     }
     if slice_ms is not None:
@@ -775,6 +840,7 @@ def run_live_scene(
         if fg_thread is not None:
             fg_thread.join(timeout=30)
 
+    scenario["sceneScope"] = scene_scope(focus_ids, context_padding_ft, MAX_TRIANGLES)
     scenario["foregroundProbe"] = {
         "latencyMs": fg_samples,
         "failures": fg_failures,
@@ -876,7 +942,7 @@ def run_live(args: argparse.Namespace) -> int:
     env = os.environ.copy()
 
     results: dict[str, Any] = {
-        "schema": "pe.j6-acquire-results/2",
+        "schema": "pe.j6-acquire-results/3",
         "plan": plan,
         "startedAtUtc": utc_iso(),
         "preflight": {},
@@ -937,11 +1003,12 @@ def run_live(args: argparse.Namespace) -> int:
             )
         write_receipt(out_path, results)
 
-        focus_ids = load_fixture_ids(args.system)
+        focus_ids = select_focus_ids(load_fixture_ids(args.system), args.max_focus)
+        padding = args.context_padding_ft
 
         # 4. Cold incremental (first acquisition on freshly opened doc -> sessionHits must be 0 on slice 1).
         cold_inc = run_live_scene(
-            args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
+            args.run_id, primary_doc_key, focus_ids, padding, args.slice_ms, args.slice_elements, work_dir, env
         )
         results["scenarios"]["cold-incremental"] = cold_inc
         write_receipt(out_path, results)
@@ -949,7 +1016,7 @@ def run_live(args: argparse.Namespace) -> int:
         # 5. Warm incremental repeats (same limits; quantifies warm baseline noise band).
         warm_inc_runs = [
             run_live_scene(
-                args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
+                args.run_id, primary_doc_key, focus_ids, padding, args.slice_ms, args.slice_elements, work_dir, env
             )
             for _ in range(args.baseline_repeats)
         ]
@@ -970,6 +1037,7 @@ def run_live(args: argparse.Namespace) -> int:
                 args.run_id,
                 primary_doc_key,
                 focus_ids,
+                padding,
                 None,
                 None,
                 work_dir,
@@ -994,7 +1062,7 @@ def run_live(args: argparse.Namespace) -> int:
         edit_script.write_text(EDIT_PRIMARY_SCRIPT, encoding="utf8")
         edit_receipt = run_script_checked(args.run_id, primary_doc_key, edit_script, env, "post-edit-mutate")
         post_edit_inc = run_live_scene(
-            args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
+            args.run_id, primary_doc_key, focus_ids, padding, args.slice_ms, args.slice_elements, work_dir, env
         )
         post_edit_inc["editReceipt"] = edit_receipt
         results["scenarios"]["post-edit-incremental"] = post_edit_inc
@@ -1008,6 +1076,7 @@ def run_live(args: argparse.Namespace) -> int:
             args.run_id,
             reopened_key,
             focus_ids,
+            padding,
             None,
             None,
             work_dir,
@@ -1100,6 +1169,8 @@ def _fake_outcome(
 
 
 def run_selftest() -> int:
+    scope = scene_scope(list(range(1, 61)), DEFAULT_CONTEXT_PADDING_FT, MAX_TRIANGLES)
+
     # 1. Reject complete: null (exact B6 regression).
     null_complete = run_scene_sequence(
         lambda _s: (0, _fake_outcome(complete=None), "", 11369.37)
@@ -1184,6 +1255,7 @@ def run_selftest() -> int:
     ]
     cold_inc = run_scene_sequence(lambda s: cold_inc_steps[s - 1])
     cold_inc["foregroundProbe"] = {"latencyMs": [45.0, 52.0], "failures": []}
+    cold_inc["sceneScope"] = scope
     assert cold_inc["status"] == "ok", cold_inc
     assert cold_inc["sliceCount"] == 3, cold_inc
     assert cold_inc["primaryStall"]["longestApiHoldMs"] == 225.0, cold_inc
@@ -1194,6 +1266,7 @@ def run_selftest() -> int:
         require_single_shot=True,
     )
     cold_ss["foregroundProbe"] = {"latencyMs": [940.0], "failures": []}
+    cold_ss["sceneScope"] = scope
     assert cold_ss["status"] == "ok", cold_ss
 
     warm_inc_reps = []
@@ -1202,6 +1275,7 @@ def run_selftest() -> int:
             lambda _s, h=hold: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=h, session_hits=9, native_geometry_calls=0), "", h + 15.0)
         )
         r["foregroundProbe"] = {"latencyMs": [12.0], "failures": []}
+        r["sceneScope"] = scope
         warm_inc_reps.append(r)
 
     warm_ss_reps = []
@@ -1211,12 +1285,14 @@ def run_selftest() -> int:
             require_single_shot=True,
         )
         r["foregroundProbe"] = {"latencyMs": [14.0], "failures": []}
+        r["sceneScope"] = scope
         warm_ss_reps.append(r)
 
     post_edit = run_scene_sequence(
         lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=10, longest_hold_ms=95.0, session_hits=9, native_geometry_calls=1), "", 130.0)
     )
     post_edit["foregroundProbe"] = {"latencyMs": [30.0], "failures": []}
+    post_edit["sceneScope"] = scope
 
     passed = evaluate_gate(cold_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert passed["decision"] == "PASS_INCREMENTAL", passed
@@ -1229,11 +1305,13 @@ def run_selftest() -> int:
         require_single_shot=True,
     )
     contaminated_ss["foregroundProbe"] = {"latencyMs": [940.0], "failures": []}
+    contaminated_ss["sceneScope"] = scope
     invalid_cold = evaluate_gate(contaminated_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert invalid_cold["decision"] == "INVALID", invalid_cold
 
     bad_probe_inc = dict(cold_inc)
     bad_probe_inc["foregroundProbe"] = {"latencyMs": [45.0], "failures": [{"exitCode": 1}]}
+    bad_probe_inc["sceneScope"] = scope
     invalid_probe = evaluate_gate(cold_ss, bad_probe_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert invalid_probe["decision"] == "INVALID", invalid_probe
 
@@ -1242,15 +1320,57 @@ def run_selftest() -> int:
         lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=1100.0, session_hits=0, native_geometry_calls=9), "", 1200.0)
     )
     slower_inc["foregroundProbe"] = {"latencyMs": [1050.0], "failures": []}
+    slower_inc["sceneScope"] = scope
     failed_gate = evaluate_gate(cold_ss, slower_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert failed_gate["decision"] == "FAIL_GATE", failed_gate
     assert failed_gate["passed"] is False, failed_gate
+
+    # 10. Deterministic focus subset: first N in fixture order, 0 = whole system, negative rejected.
+    system_ids = [900 + i for i in range(501)]
+    assert select_focus_ids(system_ids, 60) == system_ids[:60]
+    assert select_focus_ids(system_ids, 0) == system_ids
+    assert select_focus_ids(system_ids, 9999) == system_ids
+    try:
+        select_focus_ids(system_ids, -1)
+        raise AssertionError("negative max_focus must be rejected")
+    except ValueError:
+        pass
+
+    # 11. Gate refuses to compare scenarios that asked different scene questions (or recorded none).
+    wider_ss = dict(cold_ss)
+    wider_ss["sceneScope"] = scene_scope(list(range(1, 61)), 15.0, MAX_TRIANGLES)
+    scope_mismatch = evaluate_gate(wider_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert scope_mismatch["decision"] == "INVALID", scope_mismatch
+    assert "sceneScope" in scope_mismatch["verdictLine"], scope_mismatch
+    other_focus_post_edit = dict(post_edit)
+    other_focus_post_edit["sceneScope"] = scene_scope(list(range(2, 62)), DEFAULT_CONTEXT_PADDING_FT, MAX_TRIANGLES)
+    assert evaluate_gate(cold_ss, cold_inc, warm_ss_reps, warm_inc_reps, other_focus_post_edit)["decision"] == "INVALID"
+    unscoped_inc = {k: v for k, v in cold_inc.items() if k != "sceneScope"}
+    unscoped = evaluate_gate(cold_ss, unscoped_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert unscoped["decision"] == "INVALID", unscoped
+    assert passed["sceneScope"] == scope, passed
+
+    # 12. Default plan records the calibrated Chadds SA 7 scope and slice limits.
+    plan = build_plan(build_parser().parse_args(["--plan"]))
+    assert plan["system"] == "SA 7", plan
+    assert plan["focusElementCount"] == DEFAULT_MAX_FOCUS == 60, plan
+    assert plan["totalSystemFocusCount"] == len(load_fixture_ids("SA 7")), plan
+    assert plan["contextPaddingFt"] == 5.0 and plan["maxTriangles"] == 1_500_000, plan
+    assert plan["sliceMaxMilliseconds"] == 500.0 and plan["sliceMaxElements"] == 500, plan
+    assert plan["sceneScope"] == scene_scope(load_fixture_ids("SA 7")[:60], 5.0, MAX_TRIANGLES), plan
+    for bad in (["--max-focus", "-1"], ["--context-padding-ft", "-1"], ["--slice-ms", "0"], ["--slice-elements", "0"]):
+        try:
+            build_plan(build_parser().parse_args(["--plan", *bad]))
+            raise AssertionError(f"{bad} must be rejected")
+        except ValueError:
+            pass
 
     print(
         json.dumps(
             {
                 "selftest": "ok",
-                "cases": 9,
+                "cases": 12,
+                "scopeMismatchLine": scope_mismatch["verdictLine"],
                 "passedLine": passed["verdictLine"],
                 "invalidColdLine": invalid_cold["verdictLine"],
                 "failedGateLine": failed_gate["verdictLine"],
@@ -1261,7 +1381,7 @@ def run_selftest() -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="J6 Protect designing measurement runner (Chadds R25).")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", "--dry-run", dest="plan", action="store_true", help="Print execution plan JSON without launching Revit.")
@@ -1270,11 +1390,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None, help=f"Path to {DEFAULT_MODEL_NAME}")
     parser.add_argument("--system", default=DEFAULT_SYSTEM, help="Pinned Chadds system in fixture.json (default: SA 7)")
     parser.add_argument("--baseline-repeats", type=int, default=3, help="Warm repeats for noise band (default: 3)")
-    parser.add_argument("--slice-ms", type=float, default=250.0, help="Incremental slice max API-thread hold in ms (default: 250)")
-    parser.add_argument("--slice-elements", type=int, default=250, help="Incremental slice max newly acquired elements (default: 250)")
+    parser.add_argument("--max-focus", type=int, default=DEFAULT_MAX_FOCUS,
+                        help=f"First N system ids in fixture order as focus; 0 = all (default: {DEFAULT_MAX_FOCUS})")
+    parser.add_argument("--context-padding-ft", type=float, default=DEFAULT_CONTEXT_PADDING_FT,
+                        help=f"Scene context reach in ft; Scene.Write floors detailed reach at 5 (default: {DEFAULT_CONTEXT_PADDING_FT:g})")
+    parser.add_argument("--slice-ms", type=float, default=DEFAULT_SLICE_MS,
+                        help=f"Incremental slice max context-loop time in ms (default: {DEFAULT_SLICE_MS:g})")
+    parser.add_argument("--slice-elements", type=int, default=DEFAULT_SLICE_ELEMENTS,
+                        help=f"Incremental slice max newly acquired elements (default: {DEFAULT_SLICE_ELEMENTS})")
     parser.add_argument("--run-id", default="j6-acquire", help="tools/acceptance.py run id (default: j6-acquire)")
     parser.add_argument("--out", default=None, help="Output JSON receipt path")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.selftest:
         return run_selftest()

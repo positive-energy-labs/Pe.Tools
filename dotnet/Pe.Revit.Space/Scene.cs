@@ -46,6 +46,8 @@ public static class Scene {
         if (request.SliceMaxMilliseconds is { } sliceMs && (!Finite(sliceMs) || sliceMs <= 0))
             throw new ArgumentException("sliceMaxMilliseconds must be a finite positive number.");
         var budget = new SceneBudget(request.MaxTriangles, cancellationToken, request.SliceMaxElements, request.SliceMaxMilliseconds);
+        // The API hold spans this whole call; the slice clock starts at the first context-loop stop check, so the fixed
+        // setup below (levels, plan, focus, reach, bounds) never spends sliceMaxMilliseconds (SceneSliceClock).
         var apiHold = budget.BeginApiHold();
         var phases = new Dictionary<string, double>();
         T Timed<T>(string phase, Func<T> work) {
@@ -403,7 +405,7 @@ public static class Scene {
                 new SceneWork(broad, extracted, extractedTriangles, clock.Elapsed.TotalMilliseconds,
                     budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                     budget.GeometryCalls - focusGeometryCalls, phases,
-                    budget.LongestApiHoldMilliseconds, budget.CumulativeApiHoldMilliseconds, budget.SliceCount,
+                    budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
                     basisValidations, ledgerTouches, sessionHits),
                 SceneCompleteness.From(evidence, deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
