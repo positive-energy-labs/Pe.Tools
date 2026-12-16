@@ -426,13 +426,8 @@ insulation, native `05686ec9` / build `e4ae1c82be20`, 2026-10-28 08:57–08:58Z]
 Evidence in worktree `t3-5b8bc59c`: `.artifacts/accept/oriented-20261028/ev/cleremont-insulation-hosts.json`
 and `cleremont-insulation-family-bounds.json`.
 
-The chosen split retains fitting/accessory insulation as separate native geometry. Only a
-represented duct/pipe run with matching host thickness can absorb its insulation. Missing
-hosts, missing sizes, and the all-mesh request retain insulation geometry. Host classification
-requires loading the insulation and its host, after the quick reach and noise filters; it
-cannot be reported as a quick-filter exclusion. The full-read cost and Chadds host-class
-counts are below; separate insulation cost and the three-model containment gate remain unproven.
-
+Sized runs include host insulation thickness. Mesh context retains run and fitting
+insulation separately. The three-model containment gate remains unproven.
 
 ## Representation cost under shipped reach, 2026-10-28
 
@@ -507,21 +502,17 @@ Their 535,531,520-byte in-process private delta is narrower than the harness del
 All costs exclude the later accuracy witness. SA 7's link-envelope witness passed:
 maximum native vertex excursion 0.00000762694 ft, 0.014572 times VertexTolerance;
 all represented runs, family boxes, flex and insulation also passed. Source `9465481`
-has 29,734 link boxes; 22 DirectShapes retain native meshes, including degenerate
+has 29,734 source-frame envelopes; 22 DirectShapes retain native meshes, including degenerate
 native bounding boxes. The redundant premise that all triangle-box elements have
 positive native bounding-box extents was FALSIFIED after the gate, and retired.
 PROVEN[session dev, controlled probe-o PID 45052, `440cdf85`, 2026-10-28 14:18-14:27Z].
-Root evidence: `.artifacts/accept/space-proof/440cdf85-20261028T141432Z-link-boxes`.
 
 The 29,733 common envelopes have volume-ratio median 0.99993, p90 1.07219,
 p95 5.97021, p99 12.10914 and max 518.15895. 2,834 exceed 1.5x; 2,817 of those
 also differ from the link frame by more than one degree. The worst is structural
 framing element `1239883` in IFC placement `9465481`, 3,847.807 versus 7.426 cubic feet.
 A source bounding box alone cannot distinguish internally rotated geometry from an
-axis-aligned body with the same extents. No proven cheap classifier is implemented;
-production reports the loose count as unmeasured, not zero. The measured tail identities
-come from the earlier geometry read. Its separate materialization cost remains pending.
-EX 7 cold cost, remaining model gates and final browser comparisons remain pending.
+axis-aligned body with the same extents. The [later comparison](#step-3-gates-and-ifc-ruling-evidence-2026-10-31) measured the cost of meshing the outliers.
 
 ### U6 step 6: Pea's spatial verbs read only their question's scope
 
@@ -595,7 +586,7 @@ The "Revit read cost census" entrypoint in the [`document-profiler` Pod](../../.
 
 ### Step 3 EX 7 and Cleremont checkpoint, 2026-10-28
 
-PROVEN[session dev controlled, probe-o PID 16412, `2c282583`, 2026-10-28 15:21-15:23Z]: Chadds EX 7 link boxes, fresh process, took 2.196188 s native and +85.3 MiB over the harness interval. The complete artifact is 12,398,544 bytes, 8,514 elements and 114,749 triangles; 6,183 elements use the disclosed link frame. All 7,175 boxes, 886 runs and 453 meshes passed. Maximum envelope excursion is 7.629234e-6 ft, 0.01458 times runtime VertexTolerance; maximum mesh deviation is 3.385487e-5 ft, 0.06468 times it. The document stayed unmodified. Evidence: `.artifacts/accept/space-proof/2c282583-20261028T151640Z-link-boxes` in the root checkout.
+PROVEN[session dev controlled, probe-o PID 16412, `2c282583`, 2026-10-28 15:21-15:23Z]: Chadds EX 7 source-frame envelopes, fresh process, took 2.196188 s native and +85.3 MiB over the harness interval. The complete artifact is 12,398,544 bytes, 8,514 elements and 114,749 triangles; 6,183 elements use the disclosed link frame. All 7,175 boxes, 886 runs and 453 meshes passed. Maximum envelope excursion is 7.629234e-6 ft, 0.01458 times runtime VertexTolerance; maximum mesh deviation is 3.385487e-5 ft, 0.06468 times it. The document stayed unmodified.
 
 EX 7 is less tight than SA 7. Exact placed-identity comparison of 6,183 link/triangle boxes finds 1,294 above 1.5x volume (20.93%), median 0.99997, p90 4.6712, p95 15.2138, p99 222.1348 and max 643.1223. This is containing over-draw, not exact element orientation. SA 7's corresponding tail is 9.53%. Same-camera pictures for all three options on both systems are saved under `t3-5b8bc59c/.artifacts/accept/oriented-20261028/browser/comparison-*.png`; the browser lane is owned headless Chromium. Each screenshot has a camera/canvas receipt and archived rendered PSC1. EX 7's UI includes 153 focus elements against the fixed native gate's 108, so its screenshot is supporting testimony rather than a second full native accuracy claim.
 
@@ -614,9 +605,7 @@ Cleremont 204, rebuilt offline. Step 2's main-equivalent boxes artifacts (`68422
 
 Product change, compile only. `Ingest.Miss` records a native read that threw (`get_Geometry`, `Triangulate`, `GetSymbolGeometry`) and a body rejected by the read region. `Scene` keeps `missing-geometry` (incomplete) only when nothing was written and a read threw; otherwise a context element that wrote nothing is classified per source in `Excluded` as `no-geometry` (no rows, no region rejection) or `outside-crop`. A failed symbol read is no longer cached. PROVEN[compile, branch `15db054e`]; UNPROVEN[native behaviour; the Cleremont hold must show 0 failed among the 204 and a complete receipt].
 
-Instruments, committed so they cannot be lost with a worktree again: `native-truth.cs.template` (Medium and Fine native census per id; verdict empty / outside / failed / drawn against the artifact crop), `primitives.cs.template` (the witness, rebuilt from the surviving `cabe69e3` materialized copy plus a link-frame branch: link-placement axes and every native vertex inside the box, tiered against `VertexTolerance`), `tail-cost.cs.template`, and `picture.ts` (headless @pe/browser, one fresh navigation per representation). All three C# templates compile against RevitAPI 2025 offline; the native-truth rules pass their offline checks over the saved Cleremont artifacts; `picture.ts` drove owned headless Chromium against a stub page. PROVEN[deterministic/compile, `a41e25d1`, 2026-10-31]. The rebuilt witness is not the frozen `b6df172b` DLL; its link branch is native-UNPROVEN.
-
-Chadds tail, rebuilt offline from the `440cdf85` link-box and `cabe69e3` triangle-box metadata: SA 7 2,834 of 29,733 common envelopes above 1.5x (median 0.99993, p95 5.97, max 518.16); EX 7 1,294 of 6,183 (p95 15.22, max 643.12), equal to the recorded numbers. PROVEN[deterministic, 2026-10-31]. Its materialization cost remains UNPROVEN.
+Chadds tail, rebuilt offline from the `440cdf85` source-frame and `cabe69e3` triangle-box metadata: SA 7 2,834 of 29,733 common envelopes above 1.5x (median 0.99993, p95 5.97, max 518.16); EX 7 1,294 of 6,183 (p95 15.22, max 643.12), equal to the recorded numbers. PROVEN[deterministic, 2026-10-31]. Its materialization cost remains UNPROVEN.
 
 Blocked: every checkout `session start` stops at Revit's "Security - Unsigned Add-In" prompt (step 6 agent, three boots and a fresh test, 2026-10-31 09:17-09:52Z). The coordinator traced it to an unsigned `Pe.App.addin` plus `Pe.App\` folder added to `%APPDATA%\Autodesk\Revit\Addins\2025` on 10/30 (kaitpw's machine state; not touched here). This worktree's build output (`Pe.App.dll`, `Pe.Revit.Loader.dll`) is NotSigned; the SDK dev certificate is in CurrentUser My, TrustedPublisher and Root.
 
@@ -629,24 +618,24 @@ All holds: session dev controlled `probe-o`, isolated product home `.artifacts/a
 
 **Manuella is green.** PROVEN[PID 58076, `7c10ba5e` (product `15db054e`), 18:55-19:05Z]: SA 42/SA 39 cold 0.335/0.185 s, +12.3/+14.7 MiB, complete, zero cuts; witness 0 failures, all residuals at most 0.026x. The later stopwatch-only commit `7a552e39` was not re-gated on Manuella.
 
-**Chadds SA 7 and EX 7 are green.** PROVEN[PID 59508 `7a552e39` 19:37-20:05Z; PID 43224 `dc9b76f9` 20:34-21:00Z]: SA 7 link-boxes process-cold 5.99/6.50 s, +674/+661 MiB, 37,307 elements, complete; EX 7 2.04 s (after SA 7, not process-cold). The rebuilt witness's link branch checked 29,734 (SA 7) and 6,183 (EX 7) link boxes with 0 failures and maximum envelope excess 7.63e-6 ft (0.0146x), equal to the lost frozen DLL's result.
+**Chadds SA 7 and EX 7 are green.** PROVEN[PID 59508 `7a552e39` 19:37-20:05Z; PID 43224 `dc9b76f9` 20:34-21:00Z]: SA 7 source-frame envelopes process-cold 5.99/6.50 s, +674/+661 MiB, 37,307 elements, complete; EX 7 2.04 s (after SA 7, not process-cold). The rebuilt witness's link branch checked 29,734 (SA 7) and 6,183 (EX 7) source-frame envelopes with 0 failures and maximum envelope excess 7.63e-6 ft (0.0146x), equal to the lost frozen DLL's result.
 
 **Cleremont cost against main, explained.** PROVEN[receipt `phaseMilliseconds`, PID 76588, `dc9b76f9`]. SA 19 cold 1,277 ms splits into reach 397, family frames 261, meshes 225, bounds 121, levels 108, focus 96, runs 17. Step 2's read (current main's) was 594 ms with reach 386 and 207 outside reach. Step 3 adds family frames (1,144 per-instance Fine `get_Geometry` reads; the box cache is keyed by native symbol geometry identity, which the instance read must find) and native meshes for 444 elements (house-link walls and floors, fitting insulation, flex) that main drew as AABBs: about 0.49 s. Levels (108 ms) came with step 4 and is already on main. The reach read is unchanged. No cheap fix exists without a new premise: a FamilySymbol-keyed cache is falsified (800 fittings, 290 geometry identities) and wall boxes would need their own containment proof. SA 21's split was not measured; its receipts show the same pattern (extracted 46 to 335 elements, outside-reach 87 to 549-670 ms).
 
-**IFC options, SA 7 / EX 7** (Revit seconds, harness private delta):
+**IFC experiments, SA 7 / EX 7** (Revit seconds, harness private delta):
 
 | Option | SA 7 | EX 7 | Notes |
 |---|---|---|---|
-| link-boxes (interim default) | 6.0-6.5 s, +661-674 MiB | 2.0-2.2 s | process-cold |
-| triangle-boxes | 72.7 s, +3,417 MiB | 13.0 s, +792 MiB | first of its kind in process, after link-boxes; 10-28 cold 79.3 s, +5,233 MiB |
+| source-frame envelopes (retired) | 6.0-6.5 s, +661-674 MiB | 2.0-2.2 s | process-cold |
+| triangle-boxes | 72.7 s, +3,417 MiB | 13.0 s, +792 MiB | first of its kind in process, after source-frame envelopes; 10-28 cold 79.3 s, +5,233 MiB |
 | meshes (IFC as mesh, `oriented`) | 64.1 s, +5,197 MiB (10-28 cold) | 3.5 s warm | today's 18.9 s was warm after triangle-boxes |
-| hybrid: link-boxes + loose tail meshed | tail itself +1.09 s, +145 MiB (2,834 elements, 117,215 triangles) | not measured | needs a tail classifier, below |
+| hybrid: source-frame envelopes + loose tail meshed | tail itself +1.09 s, +145 MiB (2,834 elements, 117,215 triangles) | not measured | needs a tail classifier, below |
 
 The tail classifier is the hybrid's real cost. FALSIFIED on this model: bounding-box shape (the best rule meshes 58% of DirectShapes for 88% recall); numeric IFC parameters (none exist; the importer stores `BaseQuantities` as TEXT, so a text-quantity rule is the remaining candidate); the IFC source file (`2026.07.31_3D Global in progress.ifc`, 522.6 MB, a Desktop Connector copy beside its 1.41 GB `.ifc.RVT` cache, parsed with IfcOpenShell 0.9.0 in 39.7 s) has 77,903 products, every body faceted B-rep or tessellation, 0 extrusions and 0 openings, so no free exact oriented box. A category rule cannot select the arches: in SA 7 reach the link holds 25,321 Structural Framing and 40 Walls (30 of them loose), 0 Doors, Windows or Curtain Panels; EX 7 holds none of the four. PROVEN[deterministic over this hold's live rows and the IFC file].
 
 **The in-UI comparison control loops.** FALSIFIED[browser headless + session, PID 59508, 19:41-19:53Z]: a context read longer than 30 s (SA 7 triangle-boxes, 61.7 s) was re-issued every ~31 s, 18 times in 10 minutes, each run to completion in Revit (7.6 GB). The browser aborts the call near 30 s (`ClientAbort` in the host log) and the host never cancels the abandoned queued op; the readings watchdog (`READING_DEADLINE_MS`) is the likely trigger. Owned by `probe-loop` on main; the buttons are withheld on this branch.
 
-Ruling pictures, same camera per system, rendered from this hold's artifacts in `/space` (`tools/space-proof/space-picture.ts`; the hybrid composed by `tools/space-proof/hybrid.py`): worktree `.artifacts/accept/oriented-20261031/ruling/{SA7,SA7-close,EX7}/{link-boxes,triangle-boxes,oriented,link-boxes-hybrid}.png`, plus `SA7*/link-boxes-wdw.png` and `link-boxes-hybrid-wdw.png`. The `/ducts` link-boxes pictures are in `.artifacts/accept/space-proof/dc9b76f9-20261031T203425Z/pictures/`.
+The comparison used a fixed camera per system. Pictures were saved under
+`.artifacts/accept/oriented-20261031/ruling/` in the proof worktree.
 
-
-Landing candidate, 2026-10-31 21:55Z: main `737376d6` (the re-capture loop fix) merged; the comparison buttons stay withheld; the interim link-boxes default stays. An unexplained 10-27 WIP change had reversed top-level winding under a reflected link transform and failed `SpaceSymbolGeometryProofTests` in every reflected-host case; restored to main's contract (the renderer draws `DoubleSide` and the witness compares vertex distances, so no picture or gate depended on it). PROVEN[fresh `pe-revit test --filter FullyQualifiedName~Tests.Space`, 32/32, 2026-10-31 21:53Z]. The three-model gates ran on products before the stopwatch-only `7a552e39` (Cleremont, Manuella) and before the winding restore (all three); neither changes drawn positions. Web: `vp check` 0 errors; the web suite's only failures are the pre-existing `native-title` guard on untouched `ducts/sheet` files and rooms/takeoff tests that time out under suite load and pass alone.
+Landing candidate, 2026-10-31 21:55Z: main `737376d6` (the re-capture loop fix) merged; the comparison buttons stay withheld. An unexplained 10-27 WIP change had reversed top-level winding under a reflected link transform and failed `SpaceSymbolGeometryProofTests` in every reflected-host case; restored to main's contract (the renderer draws `DoubleSide` and the witness compares vertex distances, so no picture or gate depended on it). PROVEN[fresh `pe-revit test --filter FullyQualifiedName~Tests.Space`, 32/32, 2026-10-31 21:53Z]. The three-model gates ran on products before the stopwatch-only `7a552e39` (Cleremont, Manuella) and before the winding restore (all three); neither changes drawn positions. Web: `vp check` 0 errors; the web suite's only failures are the pre-existing `native-title` guard on untouched `ducts/sheet` files and rooms/takeoff tests that time out under suite load and pass alone.

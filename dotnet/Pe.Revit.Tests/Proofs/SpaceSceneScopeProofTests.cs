@@ -104,7 +104,7 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(read.Excluded["sketch"], Is.GreaterThanOrEqualTo(1), "The exclusion is counted before iteration, not hidden.");
             Assert.That(read.Counted, Is.GreaterThan(read.Kept));
             using var boxBytes = new MemoryStream();
-            var boxes = Scene.Write(doc, new SceneRequest([first.Id.Value(), last.Id.Value()], 3, ContextRepresentation: SceneContextRepresentation.LinkBoxes), boxBytes);
+            var boxes = Scene.Write(doc, new SceneRequest([first.Id.Value(), last.Id.Value()], 3, ContextRepresentation: SceneContextRepresentation.Overview), boxBytes);
             Assert.That(boxes.Evidence.SearchedRegion, Is.Null, "Disjoint focus boxes never searched the middle cube.");
             Assert.That(boxes.Elements.Any(e => e.Handle.ElementId == gap.Id.Value()), Is.False,
                 "Boxes read per-element reach too: the gap inside the focus's enclosing crop is never iterated.");
@@ -148,7 +148,7 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(scoped.Triangles, Is.EqualTo(24));
 
             using var focusBytes = new MemoryStream();
-            var focusScene = Scene.Write(doc, new SceneRequest([focus.Id.Value(), long.MaxValue], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.LinkBoxes), focusBytes);
+            var focusScene = Scene.Write(doc, new SceneRequest([focus.Id.Value(), long.MaxValue], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None), focusBytes);
             Assert.That(focusScene.Phase, Is.EqualTo("focus"));
             Assert.That(focusScene.Elements.Single().Handle.ElementId, Is.EqualTo(focus.Id.Value()));
             Assert.That(focusScene.Triangles, Is.EqualTo(12));

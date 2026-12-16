@@ -300,9 +300,7 @@ internal sealed class Partition {
     /// <param name="bound">Host-frame box every reach box is clamped to, as 8 corners: nothing within reach lies outside it.</param>
     /// <param name="obstacles">A verb's read: skip only the classes Ingest draws no triangle for, and keep
     ///     insulation, CAD, planting and site, which a sweep or probe can hit.</param>
-    /// <param name="light">The kept elements of this source the read will load but never tessellate (a link's DirectShapes
-    ///     under link-boxes, sized runs and family frames under oriented context); counted for cost reporting.</param>
-    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound, bool obstacles = false, ElementFilter? light = null) {
+    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound, bool obstacles = false) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (reach.Count == 0) return ReachPlan.Empty(this);
         using var inverse = this.Transform.Inverse;
@@ -336,12 +334,7 @@ internal sealed class Partition {
             }
         }
         var classified = clock.Elapsed.TotalMilliseconds;
-        var lightCount = 0;
-        if (light is not null && keep.Count > 0) {
-            using var collector = new FilteredElementCollector(this.Doc, keep).WherePasses(light);
-            lightCount = collector.GetElementCount();
-        }
-        return new ReachPlan(this, inside.Count, keep, excluded, lightCount, queried, classified - queried);
+        return new ReachPlan(this, inside.Count, keep, excluded, queried, classified - queried);
     }
 
     internal ReachPlan PlanAll() {
@@ -364,11 +357,9 @@ internal sealed class Partition {
         return plan with { Keep = keep, Counted = Math.Max(plan.Counted, keep.Count) };
     }
 
-    /// <summary>Loads what <see cref="Plan" /> kept. <paramref name="absorbRunInsulation" />: a scene read, where a represented duct/pipe run absorbs its insulation (classified after load).</summary>
-    internal SceneReach Load(ReachPlan plan, bool absorbRunInsulation = false) {
+    internal SceneReach Load(ReachPlan plan) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var keep = plan.Keep;
-        var excluded = plan.Excluded.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         var kept = new List<Element>();
         var rejected = 0;
         if (keep.Count > 0) {
@@ -378,25 +369,11 @@ internal sealed class Partition {
                 .WhereElementIsNotElementType();
             // The managed gate stays as a witness: what it rejects here was loaded for nothing and is disclosed.
             foreach (var element in collector) {
-                // Host ownership is not a quick-filter property. Only a represented run absorbs its
-                // insulation; fitting insulation extends beyond the family symbol box (Cleremont).
-                // Keep missing hosts/sizes and unsupported runs as native insulation meshes.
-                if (absorbRunInsulation && element is Autodesk.Revit.DB.InsulationLiningBase insulation
-                    && element is Autodesk.Revit.DB.Mechanical.DuctInsulation or Autodesk.Revit.DB.Plumbing.PipeInsulation
-                    && keep.Contains(insulation.HostElementId)
-                    && this.Doc.GetElement(insulation.HostElementId) is { } host
-                    && host is Autodesk.Revit.DB.Mechanical.Duct or Autodesk.Revit.DB.Plumbing.Pipe
-                    && host.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS)?.AsDouble() == insulation.Thickness
-                    && Oriented.Run(host, this.Transform) is not null) {
-                    excluded.TryGetValue("run-insulation", out var count);
-                    excluded["run-insulation"] = count + 1;
-                    continue;
-                }
                 if (Ingest.Allowed(element)) kept.Add(element); else rejected++;
             }
         }
         var iterate = clock.Elapsed.TotalMilliseconds;
-        return new SceneReach(plan.Counted, kept, excluded, rejected, plan.QueryMilliseconds + plan.ExcludeMilliseconds + iterate,
+        return new SceneReach(plan.Counted, kept, plan.Excluded, rejected, plan.QueryMilliseconds + plan.ExcludeMilliseconds + iterate,
             plan.QueryMilliseconds, plan.ExcludeMilliseconds, iterate);
     }
 
@@ -570,8 +547,7 @@ internal sealed record SceneReach(int Counted, IReadOnlyList<Element> Kept, IRea
 /// <summary>What one source's reach query found, before anything is loaded: the ids a read would walk.</summary>
 /// <param name="Counted">Ids inside reach before any exclusion.</param>
 /// <param name="Keep">Ids that survive every exclusion class: the elements a read would load.</param>
-/// <param name="Light">Of <paramref name="Keep" />, the ones the read loads but never tessellates.</param>
 internal sealed record ReachPlan(Partition Source, int Counted, IReadOnlyCollection<ElementId> Keep, IReadOnlyDictionary<string, int> Excluded,
-    int Light, double QueryMilliseconds, double ExcludeMilliseconds) {
-    public static ReachPlan Empty(Partition source) => new(source, 0, [], new Dictionary<string, int>(), 0, 0, 0);
+    double QueryMilliseconds, double ExcludeMilliseconds) {
+    public static ReachPlan Empty(Partition source) => new(source, 0, [], new Dictionary<string, int>(), 0, 0);
 }

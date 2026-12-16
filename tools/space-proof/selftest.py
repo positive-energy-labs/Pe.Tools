@@ -7,11 +7,14 @@ import run
 def el(i, rep, focus=False, link=None, **kw):
     return {"handle": {"elementId": i, "linkInstanceId": link, "category": "Generic Models"}, "focus": focus, "representation": rep, **kw}
 
-meta = {"format": "space-scene-v3", "elements": [el(1, "mesh", True), el(2, "box"), el(3, "box"), el(4, "box", link=9), el(5, "run", run={"start": [5, 0, 0], "end": [0, 0, 0]}), el(6, "box"),
-        el(7, "oriented-box", orientedBox={"axisX": [0.7071, 0.7071, 0], "axisY": [-0.7071, 0.7071, 0], "axisZ": [0, 0, 1]}),
-        el(8, "oriented-box", orientedBox={"axisX": [1, 0, 0], "axisY": [0, 1, 0], "axisZ": [0, 0, 1]})]}
+def bounds(i, **kw):
+    return el(i, "oriented-box", orientedBox={"frame": "bounds"}, **kw)
+
+meta = {"format": "space-scene-v6", "elements": [el(1, "mesh", True), bounds(2), bounds(3), bounds(4, link=9), el(5, "run", run={"start": [5, 0, 0], "end": [0, 0, 0]}), bounds(6),
+        el(7, "oriented-box", orientedBox={"frame": "symbol", "axisX": [0.7071, 0.7071, 0], "axisY": [-0.7071, 0.7071, 0], "axisZ": [0, 0, 1]}),
+        el(8, "oriented-box", orientedBox={"frame": "symbol", "axisX": [1, 0, 0], "axisY": [0, 1, 0], "axisZ": [0, 0, 1]})]}
 blob = b"PSC1" + struct.pack("<i", len(json.dumps(meta))) + json.dumps(meta).encode()
-assert run.decode_psc1(blob)["elements"][1]["id" if False else "representation"] == "box"
+assert run.decode_psc1(blob)["elements"][1]["orientedBox"]["frame"] == "bounds"
 items = run.frame_items(meta)  # 7 non-focus, in order: ids 2,3,4,5,6,7,8
 B45 = [0.70711, 0.70711, 0, -0.70711, 0.70711, 0, 0, 0, 1]
 rows = [[0, 1, 1, 450, 0, 0, B45], [1, 1, 0, 0, 0, 0, [1, 0, 0, 0, 1, 0, 0, 0, 1]], [2, 2, 1, 300, 0, 0, [0] * 9], [3, 2, 1, 10, 0, 0, [0, 0, 0, 5, 0, 0, 1, 0, 0]], [4, 0, -1, 0, 0, 0, []], [5, 1, 1, 450, 0, 0, B45], [6, 1, 1, 450, 0, 0, B45]]
@@ -21,9 +24,9 @@ assert abs(a["shareRotatedDrawnAxisAligned"] - 2 / 5) < 1e-9, a
 assert a["unknownFrame"] == 1 and a["orientedBoxChecked"] == 2 and a["orientedBoxMismatch"] == 1, a  # id 8 is square-drawn on a 45 degree frame
 assert a["runChecked"] == 1 and a["runMismatch"] == 0, a  # endpoints match the line in reverse order
 assert a["bySource"]["9"]["rotatedBoxes"] == 1 and a["bySource"]["host"]["rotated"] == 4, a
-assert run.census(meta)["byRepresentation"]["box"]["context"] == 4
-f, c = run.page_requests([3, 1], "link-boxes")
-assert f["focusOnly"] and f["contextRepresentation"] == "none" and c["contextPaddingFt"] == 10 and c["maxTriangles"] == 3_000_000
+assert run.census(meta)["byRepresentation"]["oriented-box"]["context"] == 6
+f, c = run.page_requests([3, 1], "overview")
+assert f["focusOnly"] and f["contextRepresentation"] == "none" and c["contextRepresentation"] == "overview" and c["contextPaddingFt"] == 10 and c["maxTriangles"] == 3_000_000
 print("selftest ok")
 roll = {"axisX": [1, 0, 0], "axisY": [0, 0.866, 0.5], "axisZ": [0, -0.5, 0.866]}  # rolled 30 degrees about X against an unrolled frame
 assert run.oriented_box_agrees(roll, [0, 1, 1, 0, 0, 0, [1, 0, 0, 0, 1, 0, 0, 0, 1]]) is False
