@@ -39,7 +39,7 @@ public sealed class SpaceRouteTests {
     }
 
     private static Read Capture(Aabb? obstacle = null, Func<Triangle3[], Triangle3[]>? change = null,
-        RouteRequest? request = null, bool slabs = true) {
+        RouteRequest? request = null, bool slabs = true, IReadOnlyList<Aabb>? more = null) {
         var triangles = new List<Triangle3>();
         var rows = new List<PrimRow>();
         if (slabs) {
@@ -47,6 +47,7 @@ public sealed class SpaceRouteTests {
             Add(3, new(-5, -5, 12, 45, 25, 13));
         }
         if (obstacle is { } box) Add(7, box);
+        foreach (var (extra, i) in (more ?? []).Select((b, i) => (b, i))) Add(8 + i, extra);
         var region = new CorridorRouter(request ?? Corridor).Corridor;
         double[] reach = (from x in new[] { region.MinX, region.MaxX }
                           from y in new[] { region.MinY, region.MaxY }
@@ -198,7 +199,12 @@ public sealed class SpaceRouteTests {
         Assert.That(route.Polyline.Any(p => p[1] == 14.1), Is.True);
         Unknown(read.Solve(request with { CheckPolyline = Straight }));
         Unknown(read.Solve(request with { Waypoints = [[22,10,6], [9,10,6]], CheckPolyline = Straight }));
-        Unknown(read.Solve(request with { KeepOuts = [[8,14,5,9,15,7]] }));
+        // A steering point inside a keep-out boxes the search in. The proposal still passes through the exact,
+        // unsnapped point, and Verify names the keep-out that holds it.
+        var boxed = read.Solve(request with { KeepOuts = [[8,14,5,9,15,7]] });
+        Blocked(boxed);
+        Assert.That(boxed.Advisory.Single().KeepOutIndex, Is.Zero);
+        Assert.That(boxed.Advisory.Single().Polyline, Has.Some.EqualTo(new[] { 8.03, 14.1, 6 }));
     }
 
     [Test]
@@ -571,6 +577,61 @@ public sealed class SpaceRouteTests {
         Assert.That(route.Polyline, Is.EqualTo(new[] { request.From.Point, [10, 10, 9], request.To.Point }));
         Assert.That(read.Solve(request with { CheckPolyline = route.Polyline }).Certified.Single().Polyline, Is.EqualTo(route.Polyline));
         TestContext.WriteLine(string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
+    }
+
+    // The native sibling fixture (Engine.Solve): terminals at x=25 and x=30 lie past the trunk end, so both takeoffs
+    // clamp to one tap on the trunk face. The first branch certifies and becomes a planned body; every route of the
+    // second leaves through it, so the search finds nothing. Space must still name that body (the keep-out after the
+    // trunk's) by verifying a proposal, never answer with a bare "No path found".
+    [Test]
+    public void ABranchBoxedInAtASharedTapNamesItsSiblingAsTheBlocker() {
+        double[][] terminals = [[25, 10, 6], [30, 10, 6]];
+        var corridor = CorridorRouter.Around([[0, 0, 9], [20, 0, 9], ..terminals], 1, J7Clearance, .5);
+        var trunkRequest = new RouteRequest(corridor, new([0, 0, 9], [1, 0, 0], .25), new([20, 0, 9], [-1, 0, 0], .25),
+            1, 8d / 12, J7Clearance, .5, 3, KeepOuts: []);
+        var boxes = terminals.Select(t => new Aabb(t[0] - .5, t[1] - .5, t[2] - 1, t[0] + .5, t[1] + .5, t[2])).ToArray();
+        var read = Capture(request: trunkRequest, slabs: false, more: boxes);
+        var trunk = read.Solve(trunkRequest).Certified.First();
+        Assert.That(trunk.Polyline, Is.EqualTo(new[] { trunkRequest.From.Point, trunkRequest.To.Point }));
+        var bodies = new CorridorRouter(trunkRequest).Envelope(trunk.Polyline).Select(b => b.Box).ToArray();
+        // Engine.TakeoffOn keeps the tap 2 trunk sizes + a branch + clearance from the run end; Clearance.Tap puts the
+        // port on the trunk's outward face.
+        double[] tap = [20 - (2 + 8d / 12 + J7Clearance), .5, 9];
+        RouteRequest Branch(double[] t, double[][] planned) => new(corridor, new(tap, [0, 1, 0], .25, ConnectionKeepOut: 0),
+            new([t[0], t[1], t[2] + J7Clearance + .01], [0, 0, 1], .25), 8d / 12, 8d / 12, J7Clearance, .5, 3,
+            KeepOuts: [..bodies, ..planned]);
+
+        var near = Branch(terminals[0], []);
+        var leg = read.Solve(near).Certified.First();
+        Assert.That(leg.Polyline, Is.EqualTo(new[] { tap, [tap[0], 10, 9], [25, 10, 9], near.To.Point }));
+        var sibling = new CorridorRouter(near).Envelope(leg.Polyline).Select(b => b.Box).ToArray();
+
+        var farRequest = Branch(terminals[1], sibling);
+        var far = read.Solve(farRequest);
+        // Alone, the far branch clears: only its planned sibling can refuse it.
+        Assert.That(read.Solve(Branch(terminals[1], [])).Certified, Is.Not.Empty);
+        Assert.That(far.Certified, Is.Empty, "two branches through one tap are never both clear");
+        Assert.That(far.Refusal, Is.Null, "a boxed-in search still verifies a proposal");
+        var blocked = far.Advisory.Single();
+        Assert.That(blocked.Verdict, Is.EqualTo(RouteVerdict.Blocked));
+        Assert.That(blocked.KeepOutIndex, Is.EqualTo(bodies.Length), "the first sibling body, after the trunk's");
+        Assert.That(blocked.Index, Is.Zero, "the shared first run off the tap");
+        Assert.That(blocked.Polyline, Is.EqualTo(new[] { tap, [tap[0], 10, 9], [30, 10, 9], farRequest.To.Point }));
+        TestContext.WriteLine($"far: {blocked.Verdict} {blocked.Reason} keepOut={blocked.KeepOutIndex} " +
+            string.Join(" -> ", blocked.Polyline.Select(Vec3.Of)));
+    }
+
+    // Every searched proposal must hold both bend setbacks between its turns, as Verify requires. With no bodies in
+    // the corridor the search once dropped 1.57 ft between two bends (2 ft owed), and every option came back UNKNOWN.
+    [Test]
+    public void SearchedBendsHoldBothSetbacksBetweenThem() {
+        var request = new RouteRequest(CorridorRouter.Around([[0, 0, 9], [20, 0, 9], [25, 10, 6]], 1, J7Clearance, .5),
+            new([20 - (2 + 8d / 12 + J7Clearance), .5, 9], [0, 1, 0], .25, ConnectionKeepOut: 0),
+            new([25, 10, 6 + J7Clearance + .01], [0, 0, 1], .25), 8d / 12, 8d / 12, J7Clearance, .5, 3,
+            KeepOuts: [Bounds(Trunk12x8)]);
+        var answer = Capture(request: request).WithoutBodies().Solve(request);
+        Assert.That(answer.Advisory.Select(o => o.Reason), Has.None.StartWith("Insufficient straight lead"));
+        Assert.That(answer.Certified, Is.Not.Empty);
     }
 
     // A new 12x8 run crosses a kept 12x8 duct at its own elevation, and the duct spans the corridor's plan room. The
