@@ -34,7 +34,8 @@ public sealed class OneEditTwoDomainsProofTests {
 
             // Both domains read at one basis, and neither read moves it.
             var basis = PeDocumentIdentity.Observe(doc);
-            var reading = LoadedFamiliesReadTests.FreshRead(doc, filter);
+            var authored = LoadedFamiliesReadTests.ReadAuthored(doc, filter);
+            var reading = LoadedFamiliesReadTests.Matrix(doc, filter, authored);
             var empty = Routing.Route(doc, Request);
             Assert.That(PeDocumentIdentity.Observe(doc), Is.EqualTo(basis), "Reading families or routing must not move the basis.");
             Assert.That(empty.Certified.Single().Polyline, Is.EqualTo(straight));
@@ -57,9 +58,11 @@ public sealed class OneEditTwoDomainsProofTests {
                 Assert.That(counts.Span, Is.EqualTo(new DocumentChangeSpan(basis.ToWire(), afterEntrant)));
                 Assert.That(rebase?.Spans.Single().Span, Is.EqualTo(counts.Span), "Space and Families must cite one span.");
             });
-            var recounted = LoadedFamiliesReadTests.Matrix(doc, filter, reading.Families);
+            // Counts keeps every authored record: the records extracted before the edit (what the shadow still serves)
+            // recount to a fresh read. The prior reading's own records are Matrix output, never authored input (mk-j3-1).
+            var recounted = LoadedFamiliesReadTests.Matrix(doc, filter, authored);
             var fresh = LoadedFamiliesReadTests.FreshRead(doc, filter);
-            Assert.That(Json(recounted), Is.EqualTo(Json(fresh)), "Counts over the prior records must equal a fresh read.");
+            Assert.That(Json(recounted), Is.EqualTo(Json(fresh)), "Counts over the prior authored records must equal a fresh read.");
             Assert.That(fresh.Families.Single().PlacedInstanceCount, Is.EqualTo(reading.Families.Single().PlacedInstanceCount + 1));
 
             // 2. An edit outside Reach that no family reads: Space reuses its region, Families is unaffected.

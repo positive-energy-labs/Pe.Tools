@@ -28,8 +28,8 @@ const basisOf = (mark: DocumentMark): DocumentBasis => ({
 
 /**
  * One read's relevance owner. Revit judges every SDK edit since a basis (`Check`); this decides what
- * the read does with the verdict: copy a prior reading, recount over its records, or refuse a read
- * that an edit overtook. The host never compares revisions itself; mutation gates keep exact marks.
+ * the read does with the verdict: copy a prior reading, or refuse a read that an edit overtook. The
+ * host never compares revisions itself; mutation gates keep exact marks.
  */
 export function readRelevance(read: {
   readonly document: DocumentKey;
@@ -39,7 +39,6 @@ export function readRelevance(read: {
   readonly invoke: (input: Request) => Promise<Matrix>;
   /** The mark the reading will be saved under; settling moves it to the basis Revit reached. */
   readonly mark: { get(): DocumentMark; set(mark: DocumentMark): void };
-  readonly recounting: () => Promise<void>;
 }) {
   const { document, filter, fence, invoke, mark } = read;
   const startMark = mark.get();
@@ -70,9 +69,12 @@ export function readRelevance(read: {
   };
 
   /**
-   * A complete prior reading of this document, filter and opening carried forward. Unaffected copies
-   * its records; Counts re-collects project values over them with one Matrix. Anything else, or a
-   * recount past the prior budget, leaves the full read to the caller.
+   * A complete prior reading of this document, filter and opening, copied when Revit judges every edit
+   * since it Unaffected. Any other verdict leaves the full read to the caller. Counts is not recounted
+   * here: a reading's records are Matrix output (project-side parameters, instance parameters only of
+   * placed instances, the read's issues), never the authored records a Matrix takes as `snapshots`.
+   * The full read's Prepare serves the authored records Revit's in-session shadow kept (a Counts edit
+   * evicts none), so only shadow misses are extracted again.
    */
   const reuse = async (
     prior: FamiliesObservation | null,
@@ -88,34 +90,14 @@ export function readRelevance(read: {
       return undefined;
     const since = basisOf(prior.documentMark);
     const relevance = await check(since);
-    if (relevance.verdict !== "Unaffected" && relevance.verdict !== "Counts") return undefined;
-    const counts = relevance.verdict === "Counts";
-    if (counts) await read.recounting();
-    const result: Matrix = counts
-      ? await invoke({
-          filter,
-          budget: {
-            maxEntries: Math.max(1, prior.result.families.length),
-            maxSamplesPerEntry: 1000,
-          },
-          snapshots: prior.result.families,
-          includeTempPlacement: false,
-        })
-      : prior.result;
-    // Counts ran a native Matrix after the Check: settle anything that landed meanwhile.
-    const through = counts ? await settle(relevance.span.after) : relevance.span.after;
-    if (result.page?.isTruncated) {
-      // New families entered the scope past the prior budget: read in full from the start.
-      mark.set(startMark);
-      return undefined;
-    }
-    mark.set(markAt(through));
+    if (relevance.verdict !== "Unaffected") return undefined;
+    mark.set(markAt(relevance.span.after));
     return {
-      result,
+      result: prior.result,
       reuse: {
         from: prior.id,
-        through: { before: since, after: through },
-        verdict: relevance.verdict,
+        through: { before: since, after: relevance.span.after },
+        verdict: "Unaffected",
       },
     };
   };

@@ -51,7 +51,10 @@ const SESSION: RevitSessionRef = {
 const CHANGED = "The project changed during the Families read. Read again.";
 const RANK: Record<Verdict, number> = { Unaffected: 0, Counts: 1, Authored: 2, Unknown: 3 };
 
-/** The Revit side: an SDK edit log Check judges, two families, and the phases the host asked for. */
+/**
+ * The Revit side: an SDK edit log Check judges, two families, the in-session shadow of authored
+ * records (`DocShadow`), and the phases the host asked for.
+ */
 class Model {
   revision = 1;
   readonly edits: { revision: number; verdict: Verdict; familyIds: number[] }[] = [];
@@ -63,13 +66,19 @@ class Model {
     [1, 1],
     [2, 1],
   ]);
+  /** Authored records Extract stored; an authored edit evicts its family, an unknown one clears all. */
+  readonly shadow = new Set<number>();
   duringExtract: (() => void) | undefined;
 
   edit(verdict: Verdict, familyIds: number[] = []) {
     this.revision++;
     this.edits.push({ revision: this.revision, verdict, familyIds });
     if (verdict === "Counts") this.placed.set(1, this.placed.get(1)! + 1);
-    for (const id of familyIds) this.authored.set(id, this.authored.get(id)! + 1);
+    if (verdict === "Unknown") this.shadow.clear();
+    for (const id of familyIds) {
+      this.authored.set(id, this.authored.get(id)! + 1);
+      this.shadow.delete(id);
+    }
   }
 
   basis(revision: number) {
@@ -114,7 +123,7 @@ class Model {
       }
       case "Prepare":
         return {
-          families: [],
+          families: [...this.shadow].map((familyId) => this.record(familyId)),
           issues: [],
           source: {
             families: [1, 2].map((familyId) => ({
@@ -136,12 +145,19 @@ class Model {
         const during = this.duringExtract;
         this.duringExtract = undefined;
         during?.();
+        this.shadow.add(input.familyId!);
         return { families: [this.record(input.familyId!)], issues: [], elapsedMs: 1 } as Matrix;
       }
       default: {
-        // The final Matrix decorates the supplied authored records with project values.
+        // The final Matrix decorates the supplied authored records with project values and, like the
+        // real collector (`LoadedFamiliesFormulaCollector.Supplement`), carries each record's issues into
+        // its own: its output is no authored record, and feeding it back adds the issue again.
         const families = (input.snapshots ?? []).map((record) => ({
           ...record,
+          issues: [
+            ...record.issues,
+            { code: "ProjectValuesCollected", severity: "Info", message: record.familyName },
+          ],
           placedInstanceCount: this.placed.get(record.familyId)!,
         }));
         return {
@@ -245,19 +261,30 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
       }),
   );
 
-  effectTest("Counts re-collects project values over the prior records with one Matrix", () =>
-    Effect.gen(function* () {
-      const { model, phases, read, typeOf } = yield* harness;
-      const first = yield* read();
-      model.edit("Counts"); // an instance of family 1 placed in empty space
-      const second = yield* read();
-      expect(phases).toEqual(["Check", "Matrix", "Check"]);
-      expect(second.phases).toEqual({ check: 2, prepare: 0, extract: 0, matrix: 1 });
-      expect(second.reuse).toMatchObject({ from: first.id, verdict: "Counts" });
-      expect(typeOf(first, 1)?.placedInstanceCount).toBe(2);
-      expect(typeOf(second, 1)?.placedInstanceCount).toBe(3);
-      expect(typeOf(second, 1)?.typeNames).toEqual(typeOf(first, 1)?.typeNames);
-    }),
+  effectTest(
+    "Counts reads again from Prepare over the shadow's authored records, never the prior reading's",
+    () =>
+      Effect.gen(function* () {
+        const { model, phases, read, typeOf } = yield* harness;
+        const first = yield* read();
+        model.edit("Counts"); // an instance of family 1 placed in empty space
+        const second = yield* read();
+        // mk-j3-1: a recount over the prior reading's records re-added its issues.
+        expect(second.result.families.map((family) => family.issues)).toEqual(
+          first.result.families.map((family) => family.issues),
+        );
+        expect(phases).toEqual(["Check", "Prepare", "Matrix", "Check"]);
+        expect(second.phases).toEqual({ check: 2, prepare: 1, extract: 0, matrix: 1 });
+        expect(second.reuse).toBeUndefined();
+        expect(typeOf(first, 1)?.placedInstanceCount).toBe(2);
+        expect(typeOf(second, 1)?.placedInstanceCount).toBe(3);
+        expect(second.result.families).toEqual(
+          first.result.families.map((family) => ({
+            ...family,
+            placedInstanceCount: model.placed.get(family.familyId),
+          })),
+        );
+      }),
   );
 
   effectTest("Authored and Unknown read in full and carry no reuse", () =>
@@ -267,7 +294,7 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
       model.edit("Authored", [2]); // a type parameter of family 2 changed
       const authored = yield* read();
       expect(authored.reuse).toBeUndefined();
-      expect(authored.phases).toEqual({ ...full, check: 2 });
+      expect(authored.phases).toEqual({ ...full, check: 2, extract: 1 });
       expect(typeOf(authored, 2)?.typeNames).toEqual(["Type v2"]);
 
       model.edit("Unknown"); // an empty rollback

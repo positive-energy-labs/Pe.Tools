@@ -64,8 +64,8 @@ public static class FamiliesRelevance {
                 counts |= impact.AffectsProjectValues;
             }
 
-            // Deleted ids no longer resolve: an instance, type or family may be gone. Counts recollects the
-            // catalog, and the final Matrix re-extracts any prior record whose family or types no longer match.
+            // Deleted ids no longer resolve: an instance, type or family may be gone. Counts reads again from
+            // Prepare, and the final Matrix re-extracts any shadow record whose family or types no longer match.
             counts |= change.Deleted.Count > 0;
         }
 
