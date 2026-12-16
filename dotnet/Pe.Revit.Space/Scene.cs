@@ -107,14 +107,29 @@ public static class Scene {
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
+        var sessionHits = 0;
         LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
             LinkedGeometryStore.Geometry captured;
             try {
                 // A straddling element takes the native crop so its outside solids spend no scene budget.
-                // The pack accepts only whole, uncropped link-frame records.
+                // Shared session memory and disk packs accept only whole, uncropped source-local records.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
-                if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
+                if (whole && partition.ReadSessionScene(element) is { } reused) {
+                    sessionHits++;
+                    captured = reused;
+                } else if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
                     captured = partition.ReadScene(element, budget)!;
+                } else if (whole && partition.CanUseSession) {
+                    var rows = new List<PrimRow>();
+                    var mesh = new List<Tri>();
+                    var read = new GeometryRead();
+                    Ingest.Element(element, 0, 0, mesh, Transform.Identity, rows, read,
+                        includeCurves: false, region: null, budget: budget, symbols: oriented.Meshes);
+                    var local = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(),
+                        read.Finish(partition.Placement, element.UniqueId, rows.Count));
+                    partition.RecordSessionScene(element, local);
+                    captured = SessionAcquisition.PlaceForScene(SessionAcquisition.ToLocal(local), partition.Source,
+                        partition.Placement, partition.Transform, element.UniqueId);
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
@@ -125,9 +140,11 @@ public static class Scene {
                 }
             } catch (SceneLimitException) {
                 partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                if (elementBounds is { } deferredBox) partition.RecordKnownBounds(element.UniqueId, deferredBox);
                 throw;
             }
             partition.Outcomes.Add(captured.Acquisition);
+            if (elementBounds is { } knownBox) partition.RecordKnownBounds(element.UniqueId, knownBox);
             captured = captured with { Rows = captured.Rows.Select(row => row with { Source = partition.Source }).ToArray() };
             extracted++;
             extractedTriangles += captured.Triangles.Length;
@@ -361,6 +378,13 @@ public static class Scene {
             world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
             world.Representation = context.ToString();
             world.AcquisitionRequested = !overview;
+            world.Reused = sessionHits > 0 && budget.GeometryCalls == 0;
+            if (!overview && context != SceneContextRepresentation.None && crop is { } sceneScope) {
+                var omissions = world.OmissionsFor(world.Partitions).ToList();
+                if (limit is not null && !omissions.Any(o => o.Box is null))
+                    omissions.Add(new Omission(world.Partitions[0].Placement, null, CoverageReason.Deferred, null));
+                world.SearchedRegion = world.AskedRegion(sceneScope, curves: false) with { Omissions = omissions };
+            }
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,
                 triangles, elements, ids.ToList(), omitted, evidence.Sources.Select(source => {

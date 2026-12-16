@@ -43,12 +43,53 @@ public sealed record SourceObservation(Placement Placement, string? DocumentKey,
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
 public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count);
 
+public enum RepresentationKind {
+    [EnumMember(Value = "native-mesh")] NativeMesh,
+    [EnumMember(Value = "native-curves")] NativeCurves
+}
+
+/// <summary>Source-local identity of one native reading. The same linked element read through two link
+/// instances has one key: placement is never part of it, so a reading is reusable across placements.</summary>
+public sealed record ObservationKey(string SourceDocumentKey, string UniqueId, string VersionGuid, RepresentationKind Representation);
+
+/// <summary>One reading placed in a host. ToHost is the column-major 4x4 source-to-host transform.</summary>
+public sealed record PlacedObservation(ObservationKey Key, Placement Placement, IReadOnlyList<double> ToHost);
+
+/// <summary>Something inside a searched reach that was not read. Box null means its extent is unknown,
+/// so it withholds the whole region. Subject null means the whole placement (an unread source).</summary>
+public sealed record Omission(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, Aabb? Box = null);
+
+/// <summary>Why a searched region cannot answer a question. Every one leaves the question UNKNOWN.</summary>
+public enum RegionGap {
+    [EnumMember(Value = "other-document")] OtherDocument,
+    [EnumMember(Value = "other-opening")] OtherOpening,
+    [EnumMember(Value = "other-revision")] OtherRevision,
+    [EnumMember(Value = "outside-reach")] OutsideReach,
+    [EnumMember(Value = "broader-rules")] BroaderRules,
+    [EnumMember(Value = "omitted")] Omitted
+}
+
+/// <summary>One completed search: in this host opening at this revision, everything the rules admit inside
+/// Reach was read, except the listed omissions. It proves nothing outside Reach or beyond Rules.</summary>
+public sealed record SearchedRegion(
+    string HostDocumentKey,
+    DocumentOpenFence Fence,
+    long Revision,
+    Aabb Reach,
+    Resolved Rules,
+    IReadOnlyList<Omission> Omissions
+);
+
 /// <summary>Observed basis and acquisition, never a claim that a retained answer is current.</summary>
 public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     Resolved Resolved, IReadOnlyList<SourceObservation> Sources, IReadOnlyList<Acquisition> Acquisition,
     IReadOnlyList<CoverageGap> Coverage) : IObserved {
     public const string HostInternalFt = "host-internal-ft";
     public GeometryCost? GeometryCost { get; init; }
+    /// <summary>The searched region this acquisition covered (with any omissions inside its reach), or null when no acquisition was performed.</summary>
+    public SearchedRegion? SearchedRegion { get; init; }
+    /// <summary>True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.</summary>
+    public bool Reused { get; init; }
 
     public bool SameSources(SpatialEvidence other) => this.Sources.Count == other.Sources.Count
         && this.Sources.All(s => other.Sources.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey

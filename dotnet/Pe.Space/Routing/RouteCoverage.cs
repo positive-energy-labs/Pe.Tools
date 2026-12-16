@@ -24,9 +24,15 @@ public sealed partial class CorridorRouter {
             || gate.Scope != this.Corridor || gate.Reach is not { Count: 1 } || !this.FullReach(gate.Reach[0])
             ? "Incomplete or untrusted corridor coverage." : null;
         var missing = new HashSet<SubjectExclusion>();
+        var seen = new HashSet<SubjectExclusion>();
         var placements = evidence.Sources.ToDictionary(s => s.Placement);
         foreach (var acquired in evidence.Acquisition) {
-            if (!missing.Add(new(placements[acquired.Placement].DocumentKey!, acquired.Placement, acquired.SubjectUniqueId))
+            var key = new SubjectExclusion(placements[acquired.Placement].DocumentKey!, acquired.Placement, acquired.SubjectUniqueId);
+            if (!seen.Add(key))
+                uncertain ??= "Missing, incomplete or ambiguous model geometry.";
+            if (acquired.Outcome == AcquisitionOutcome.Empty && acquired.Reason == AcquisitionReason.None)
+                continue;
+            if (!missing.Add(key)
                 || acquired.Outcome != AcquisitionOutcome.Acquired || acquired.Reason != AcquisitionReason.None)
                 uncertain ??= "Missing, incomplete or ambiguous model geometry.";
         }

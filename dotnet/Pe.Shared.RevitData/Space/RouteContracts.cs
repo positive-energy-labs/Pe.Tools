@@ -1,7 +1,6 @@
-namespace Pe.Space.Routing;
+using System.Runtime.Serialization;
 
-// Engine-local route records. The op wire contract (Pe.Shared.RevitData/Space/RouteContracts.cs) is
-// owned by the Revit adapter slice; it maps onto these and never decides clearance itself.
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>Point and signed unit axis in host feet. Only the named subject's outward contact
 /// face at this point can be exempt from the end clearance. Quantized contact is advisory.</summary>
@@ -11,8 +10,9 @@ public sealed record RoutePort(double[] Point, double[] Direction, double LeadFt
 /// Waypoints are exact, ordered centreline points. CheckPolyline requests verification of an
 /// entire edited path instead of a search. Width starts horizontal and follows the bends
 /// without roll. A vertical start reserves the larger dimension on both axes throughout.
-/// The router answers on whatever acquisition the caller hands it; that acquisition's
-/// evidence, not a fresh read per call, is what every verdict is stamped with.</summary>
+/// Answers reuse a covering shared acquisition for the same opening, revision, sources and
+/// placements when valid, and acquire missing reach honestly; every verdict is stamped with
+/// the exact evidence of the acquisition used.</summary>
 public sealed record RouteRequest(
     double[] Corridor,
     RoutePort From,
@@ -29,7 +29,11 @@ public sealed record RouteRequest(
 
 /// <summary>BLOCKED: the reserved envelope meets a keep-out, the route itself, or an obstacle's bounding box; not proof of physical contact.
 /// UNKNOWN includes a gap smaller than the coordinate precision, missing coverage or a stale observation.</summary>
-public enum RouteVerdict { Unknown, Blocked, Clear }
+public enum RouteVerdict {
+    [EnumMember(Value = "UNKNOWN")] Unknown,
+    [EnumMember(Value = "BLOCKED")] Blocked,
+    [EnumMember(Value = "CLEAR")] Clear
+}
 
 /// <summary>A proposal and the first obstruction or uncertainty found on it.
 /// Index is zero-based, naming the segment or the vertex for a bend.</summary>
@@ -47,4 +51,4 @@ public sealed record RouteAnswer(
     double SearchMs,
     double VerificationMs,
     double TotalMs
-);
+) : IEvidenced<SpatialEvidence>;

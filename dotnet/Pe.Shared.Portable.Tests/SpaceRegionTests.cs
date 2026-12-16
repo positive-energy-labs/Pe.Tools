@@ -41,4 +41,24 @@ public sealed class SpaceRegionTests {
         var unread = Searched with { Omissions = [new(new("doc", "link"), null, CoverageReason.SourceUnread)] };
         Assert.That(unread.Gap(Asked(new(0, 0, 0, 1, 1, 1))), Is.EqualTo(RegionGap.Omitted));
     }
+
+    [Test]
+    public void UnrestrictedCategoryAcquisitionServesNarrowerQuestionsAndSameSourcesDetectsDrift() {
+        var unrestricted = Searched with { Rules = Rules with { Categories = [], Exclusions = [] } };
+        Assert.That(unrestricted.Gap(unrestricted), Is.Null);
+        Assert.That(unrestricted.Gap(unrestricted with { Rules = unrestricted.Rules with { Categories = ["Walls"] } }), Is.Null);
+        Assert.That(Searched.Gap(Searched with { Rules = Rules with { Categories = [] } }), Is.EqualTo(RegionGap.BroaderRules));
+
+        var link = new Placement("doc", "link-1");
+        var hostObs = new SourceObservation(Host, "doc", new(RevisionKind.Observed, 9, null, null, Fence),
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SceneSourceState.Loaded);
+        var linkObs = new SourceObservation(link, "link-doc", new(RevisionKind.Observed, 1, null, null, Fence),
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1], SceneSourceState.Loaded);
+        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [linkObs, hostObs]), Is.True);
+        var moved = linkObs.ToHost.ToArray();
+        moved[12] = 12;
+        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { ToHost = moved }]), Is.False);
+        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { Availability = SceneSourceState.Unloaded }]), Is.False);
+        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { Revision = linkObs.Revision with { ChangeRevision = 2 } }]), Is.False);
+    }
 }
