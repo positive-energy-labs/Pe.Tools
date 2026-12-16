@@ -100,6 +100,7 @@ const CONTEXT_LIMITS: Record<string, string> = {
   "memory-growth": "Context limited to protect Revit memory",
   "memory-headroom": "Context limited to protect Revit memory",
   "element-acquisition-limit": "Some context elements exceed the geometry limit",
+  nested: "Context limited (nested links not read)",
 };
 
 const centrelinePoints = (
@@ -924,6 +925,11 @@ export function Picture<L extends string, F extends string>({
                     read.completeness?.acquisitionLimitedElements
                       ? `${read.completeness.acquisitionLimitedElements} geometry limited`
                       : "",
+                    read.completeness?.approximateElements
+                      ? `${read.completeness.approximateElements} approximate`
+                      : read.completeness?.class === "approximate"
+                        ? "Approximate geometry"
+                        : "",
                     read.omittedElements
                       ? `${read.omittedElements} omitted at the geometry limit`
                       : "",

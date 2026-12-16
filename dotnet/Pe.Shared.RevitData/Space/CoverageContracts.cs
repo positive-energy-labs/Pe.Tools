@@ -30,11 +30,13 @@ public enum CoverageReason {
     [EnumMember(Value = "partial-geometry")] PartialGeometry,
     [EnumMember(Value = "failed-geometry")] FailedGeometry,
     [EnumMember(Value = "deferred")] Deferred,
-    [EnumMember(Value = "approximate")] Approximate
+    [EnumMember(Value = "approximate")] Approximate,
+    [EnumMember(Value = "nested")] Nested
 }
 public enum RevisionUnavailableReason {
     [EnumMember(Value = "not-recorded")] NotRecorded,
-    [EnumMember(Value = "source-unread")] SourceUnread
+    [EnumMember(Value = "source-unread")] SourceUnread,
+    [EnumMember(Value = "nested")] Nested
 }
 public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, string? Version, RevisionUnavailableReason? Reason,
     DocumentOpenFence? Opening = null, DocumentBasisRef? Basis = null);
@@ -190,14 +192,15 @@ public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime 
                 evidence.Coverage.Where(g => g.Reason == CoverageReason.PartialGeometry).Sum(g => g.Count),
                 evidence.Coverage.Where(g => g.Reason == CoverageReason.FailedGeometry).Sum(g => g.Count),
                 evidence.Coverage.Where(g => g.Reason == CoverageReason.Deferred).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count))), artifact);
+                evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
+                evidence.Coverage.Where(g => g.Reason == CoverageReason.Nested).Sum(g => g.Count))), artifact);
 }
 public sealed record SceneArtifactReference(string Id, string Url, long Bytes);
 public sealed record SceneEvidenceSummary(bool AcquisitionRequested, string Representation,
     SceneSourceCounts Sources, SceneAcquisitionCounts Acquisition, SceneCoverageCounts Coverage);
 public sealed record SceneSourceCounts(int Loaded, int Unloaded, int Unavailable);
 public sealed record SceneAcquisitionCounts(int Acquired, int Empty, int Partial, int Failed, int Deferred, int Approximate, int OutsideScope);
-public sealed record SceneCoverageCounts(int SourceUnread, int PartialGeometry, int FailedGeometry, int Deferred, int Approximate);
+public sealed record SceneCoverageCounts(int SourceUnread, int PartialGeometry, int FailedGeometry, int Deferred, int Approximate, int Nested = 0);
 
 public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost);
 /// <summary>Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.</summary>

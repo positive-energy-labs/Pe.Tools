@@ -66,6 +66,21 @@ public readonly record struct Frame3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z) {
     public Vec3 Point(Vec3 p) => this.Origin + this.Vector(p);
     public Vec3 Vector(Vec3 v) => this.X * v.X + this.Y * v.Y + this.Z * v.Z;
 
+    /// <summary>Composes a child-to-parent frame into this parent-to-host frame: <c>this.Compose(child).Point(p) == this.Point(child.Point(p))</c>.</summary>
+    public Frame3 Compose(Frame3 child) => new(
+        this.Point(child.Origin),
+        this.Vector(child.X),
+        this.Vector(child.Y),
+        this.Vector(child.Z));
+
+    /// <summary>Encode as a 16-element column-major homogeneous affine matrix matching <see cref="SourceObservation.ToHost" />.</summary>
+    public IReadOnlyList<double> ToMatrix() => [
+        this.X.X, this.X.Y, this.X.Z, 0,
+        this.Y.X, this.Y.Y, this.Y.Z, 0,
+        this.Z.X, this.Z.Y, this.Z.Z, 0,
+        this.Origin.X, this.Origin.Y, this.Origin.Z, 1
+    ];
+
     public bool Orthonormal => Math.Abs(this.X.Length - 1) < 1e-6 && Math.Abs(this.Y.Length - 1) < 1e-6
         && Math.Abs(this.Z.Length - 1) < 1e-6 && Math.Abs(this.X.Dot(this.Y)) < 1e-6
         && Math.Abs(this.X.Dot(this.Z)) < 1e-6 && Math.Abs(this.Y.Dot(this.Z)) < 1e-6;

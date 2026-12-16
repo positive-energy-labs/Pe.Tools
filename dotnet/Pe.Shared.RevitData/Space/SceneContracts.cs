@@ -81,8 +81,44 @@ public sealed record SceneMetadata(string Format, SpatialEvidence Evidence, Aabb
     public double RequestedContextPaddingFt { get; init; }
     public double EffectiveContextPaddingFt { get; init; }
 }
+/// <summary>Named completeness class so the picture and Pea agree on what is exact, approximate, or limited.</summary>
+public enum SceneCompletenessClass {
+    [EnumMember(Value = "exact")] Exact,
+    [EnumMember(Value = "approximate")] Approximate,
+    [EnumMember(Value = "limited")] Limited
+}
 /// <param name="DeferredCandidates">Known unacquired candidates, or null when discovery stopped before the remaining count was known.</param>
-public sealed record SceneCompleteness(bool Complete, int? DeferredCandidates, int AcquisitionLimitedElements, string? LimitReason);
+/// <param name="ApproximateElements">Elements represented approximately (runs, oriented boxes, or overview bounds) rather than exact native meshes.</param>
+/// <param name="Class">Exact when every source and element is exact native geometry, approximate when all elements were read but some use approximate representations, or limited when sources or elements are unread, nested, deferred, partial, or failed.</param>
+public sealed record SceneCompleteness(
+    bool Complete,
+    int? DeferredCandidates,
+    int AcquisitionLimitedElements,
+    string? LimitReason,
+    int ApproximateElements = 0,
+    SceneCompletenessClass Class = SceneCompletenessClass.Exact
+) {
+    public static SceneCompleteness From(
+        SpatialEvidence evidence,
+        int? deferredCandidates,
+        int acquisitionLimitedElements,
+        string? limitReason
+    ) {
+        var approximate = Math.Max(
+            evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
+            evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Approximate));
+        var hasNested = evidence.Coverage.Any(g => g.Reason == CoverageReason.Nested);
+        var hasHardGap = evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate);
+        var effectiveLimit = limitReason ?? (hasNested ? "nested" : null);
+        var limited = effectiveLimit is not null || hasHardGap;
+        var completenessClass = limited
+            ? SceneCompletenessClass.Limited
+            : approximate > 0
+                ? SceneCompletenessClass.Approximate
+                : SceneCompletenessClass.Exact;
+        return new SceneCompleteness(!limited, deferredCandidates, acquisitionLimitedElements, effectiveLimit, approximate, completenessClass);
+    }
+}
 public sealed record SceneMemory(long StartPrivateBytes, long EndPrivateBytes, long PeakPrivateBytes, long ManagedBytes);
 public sealed record SceneWork(int BroadCandidates, int ExtractedElements, int ExtractedTriangles, double NativeMilliseconds,
     int PeakRetainedTriangles = 0, int NativeGeometryCalls = 0, SceneMemory? Memory = null,

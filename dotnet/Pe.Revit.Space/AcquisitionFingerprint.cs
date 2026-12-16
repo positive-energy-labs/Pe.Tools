@@ -103,7 +103,7 @@ public static class AcquisitionFingerprint {
     public static PrimaryChangeIntervalCheck CheckPrimaryChangesSince(
         Document primary,
         DocumentBasisRef copyBasis,
-        IReadOnlySet<long>? scopedHostElementIds = null
+        ISet<long>? scopedHostElementIds = null
     ) {
         var afterSdk = PeDocumentIdentity.Observe(primary);
         var afterWire = afterSdk.ToWire();

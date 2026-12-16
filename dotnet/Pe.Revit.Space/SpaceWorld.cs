@@ -76,38 +76,68 @@ public sealed class World {
     public DateTime BuiltUtc { get; internal set; }
     internal IReadOnlyList<Partition> Partitions => this._partitions;
     internal Document HostDocument => this._partitions[0].Doc;
-    private readonly List<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> _unread = [];
-    /// <summary>Link placements with no readable document: unloaded, or unavailable on this machine.</summary>
-    internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
+    private readonly List<DiscoveredUnreadLink> _unread = [];
+    /// <summary>Link placements not acquired: unloaded, unavailable on this machine, or nested attached links.</summary>
+    internal IReadOnlyList<DiscoveredUnreadLink> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
         var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(host).Revision);
         this._partitions.Add(primary);
         this.CurrentEpoch = primary.SessionScope.Basis.Revision;
         this.HostFence = primary.SessionScope.Basis.Fence;
-        var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+        var topLevelTransforms = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        var discovered = SourceInventory.Discover(this.HostDocumentKey, host,
+            doc => ReadDirectLinks(doc, ReferenceEquals(doc, host), topLevelTransforms));
         var source = 1;
-        foreach (var link in links) {
-            var linked = link.GetLinkDocument();
-            if (linked is null) {
-                // An unread placement is disclosed, never silently dropped (Manuella: every link unloaded).
-                var type = host.GetElement(link.GetTypeId()) as RevitLinkType;
-                var state = type?.GetLinkedFileStatus() is LinkedFileStatus.Unloaded or LinkedFileStatus.LocallyUnloaded
-                    or LinkedFileStatus.InClosedWorkset ? SceneSourceState.Unloaded : SceneSourceState.Unavailable;
-                this._unread.Add((link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, link.GetTotalTransform()));
-                continue;
-            }
-            var kind = linked.Title.IndexOf(".ifc", StringComparison.OrdinalIgnoreCase) >= 0 ? SourceKind.IfcLink : SourceKind.RevitLink;
-            this._partitions.Add(new Partition(source++, linked, kind, link.Id.Value(), link.GetTotalTransform(), null, link.UniqueId));
+        foreach (var loaded in discovered.Loaded) {
+            var kind = loaded.Document.Title.IndexOf(".ifc", StringComparison.OrdinalIgnoreCase) >= 0 ? SourceKind.IfcLink : SourceKind.RevitLink;
+            this._partitions.Add(new Partition(source++, loaded.Document, kind, loaded.LinkInstanceId,
+                topLevelTransforms[loaded.PlacementChainUniqueId], null, loaded.PlacementChainUniqueId));
         }
+        this._unread.AddRange(discovered.Unread);
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
             Revision(p.SessionScope.Basis, Version(p.Doc)), Matrix(p.Transform), SceneSourceState.Loaded, p.SessionScope.Worksets))
-            .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
-                new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State, ""))).ToArray();
+            .Concat(SourceInventory.UnreadObservations(this.HostDocumentKey, this._unread)).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
+
+    private static IReadOnlyList<LinkPlacementNode<Document>> ReadDirectLinks(
+        Document doc,
+        bool isHost,
+        Dictionary<string, Transform> topLevelTransforms
+    ) {
+        var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+        var nodes = new List<LinkPlacementNode<Document>>(links.Count);
+        foreach (var link in links) {
+            var type = doc.GetElement(link.GetTypeId()) as RevitLinkType;
+            var linked = link.GetLinkDocument();
+            var transform = link.GetTotalTransform();
+            // An unread or nested placement is disclosed, never silently dropped.
+            var state = linked is not null
+                ? SceneSourceState.Loaded
+                : type?.GetLinkedFileStatus() is LinkedFileStatus.Unloaded or LinkedFileStatus.LocallyUnloaded
+                    or LinkedFileStatus.InClosedWorkset ? SceneSourceState.Unloaded : SceneSourceState.Unavailable;
+            var attachment = type is { AttachmentType: AttachmentType.Overlay }
+                ? LinkAttachmentKind.Overlay
+                : LinkAttachmentKind.Attachment;
+            var isNestedInHost = isHost && type?.IsNestedLink == true;
+            var loadedKey = linked is not null ? PeDocumentIdentity.KeyOf(linked).Value : null;
+            if (isHost && !isNestedInHost && linked is not null)
+                topLevelTransforms[link.UniqueId] = transform;
+            nodes.Add(new LinkPlacementNode<Document>(
+                link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,
+                FrameOf(transform), linked, loadedKey, isNestedInHost));
+        }
+        return nodes;
+    }
+
+    private static Frame3 FrameOf(Transform t) => new(
+        new(t.Origin.X, t.Origin.Y, t.Origin.Z),
+        new(t.BasisX.X, t.BasisX.Y, t.BasisX.Z),
+        new(t.BasisY.X, t.BasisY.Y, t.BasisY.Z),
+        new(t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z));
 
     internal void BuildAll(Document host) {
         this.InitializeSources(host);
@@ -184,10 +214,7 @@ public sealed class World {
         [], this._observations);
 
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
-        var list = new List<Omission>();
-        foreach (var source in this._observations)
-            if (source.Availability != SceneSourceState.Loaded)
-                list.Add(new Omission(source.Placement, null, CoverageReason.SourceUnread, null));
+        var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
             foreach (var acq in partition.Outcomes) {
                 var reason = acq.Outcome switch {
@@ -222,8 +249,7 @@ public sealed class World {
             AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
             AcquisitionOutcome.Approximate => 3, _ => 4
         }).First()).ToArray();
-        var gaps = sources.Where(s => s.Availability != SceneSourceState.Loaded)
-            .Select(s => new CoverageGap(s.Placement, null, CoverageReason.SourceUnread, 1))
+        var gaps = SourceInventory.UnreadCoverageGaps(sources)
             .Concat(outcomes.Where(a => a.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred or AcquisitionOutcome.Approximate)
                 .Select(a => new CoverageGap(a.Placement, a.SubjectUniqueId, a.Outcome switch {
                     AcquisitionOutcome.Partial => CoverageReason.PartialGeometry, AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
