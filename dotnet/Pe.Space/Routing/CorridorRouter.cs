@@ -68,9 +68,12 @@ public sealed partial class CorridorRouter {
     }
 
     /// <summary>The corridor one placement operation shares, as [minX,minY,minZ,maxX,maxY,maxZ] around every
-    /// <paramref name="points" /> for runs up to <paramref name="sizeFt" />.</summary>
+    /// <paramref name="points" /> for runs up to <paramref name="sizeFt" />. Its height lets a run hop over or under a
+    /// body up to twice its size tall at a point's elevation: the hop's plane sits one bend reach (elbow plus clearance)
+    /// past the body, snapped out by up to a cell, and its bend box needs one more reach inside the corridor.</summary>
     public static double[] Around(IReadOnlyCollection<double[]> points, double sizeFt, double clearanceFt, double cellFt) {
-        double xy = 10 + 2 * sizeFt, z = 2 * sizeFt + clearanceFt + 1;
+        var reach = 2 * sizeFt + clearanceFt;
+        double xy = 10 + 2 * sizeFt, z = sizeFt + 2 * reach + cellFt;
         return [points.Min(p => p[0]) - xy, points.Min(p => p[1]) - xy, points.Min(p => p[2]) - z,
             points.Max(p => p[0]) + xy, points.Max(p => p[1]) + xy, points.Max(p => p[2]) + z];
     }

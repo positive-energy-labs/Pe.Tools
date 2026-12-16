@@ -3,6 +3,8 @@ namespace Pe.Space.Routing;
 public sealed partial class CorridorRouter {
     // Sparse orthogonal grid. Keep the exact coordinates of ports and steering points and
     // put search planes one cell beyond expanded obstacles. Never snap a requested point.
+    // Reserve what Verify will check: each edge sweeps its run, and only a real turn adds a bend box.
+    // A lead exit sits closer to its port's body than a bend box reaches, so it can only carry a run straight on.
     private sealed class Search(CorridorRouter route, List<Obstacle> obstacles, CancellationToken cancellation) {
         private readonly SceneFocusIndex _index = new(obstacles.Select(o => o.Box.Expand(o.Error)).ToArray());
         private readonly double _pad = route.Elbow + route._clearance + 1e-7;
@@ -46,9 +48,11 @@ public sealed partial class CorridorRouter {
                 var sign = variant % 2 == 1 ? 1 : -1;
                 var line = new List<Vec3> { a.Point, exits[0] };
                 var found = true;
+                var heading = Axis(a.Direction);
                 for (var i = 1; i < stops.Length; i++) {
                     if (stops[i] == stops[i - 1]) continue;
-                    if (!this.Connect(axes, stops[i - 1], stops[i], Blocked, line)) { found = false; break; }
+                    var landing = i == stops.Length - 1 ? Axis(b.Direction) : -1;
+                    if (!this.Connect(axes, stops[i - 1], stops[i], landing, ref heading, Blocked, line)) { found = false; break; }
                 }
                 if (!found) continue;
                 line.Add(b.Point);
@@ -62,8 +66,10 @@ public sealed partial class CorridorRouter {
                     if (variant != 0 && (Coord(p, span) - cut) * (Coord(q, span) - cut) <= 0
                         && Math.Min(sign * (Coord(p, across) - Coord(mid, across)),
                             sign * (Coord(q, across) - Coord(mid, across))) < offset) return true;
-                    var edge = Aabb.Empty.Include(p).Include(q).Expand(this._pad);
-                    return !route.Corridor.Contains(edge) || this._index.Overlaps(edge, 0);
+                    // Across the run, as wide as a bend box at either end; along it, only the run itself.
+                    var run = Axis(q - p);
+                    var side = new Vec3(run == 0 ? 0 : this._pad, run == 1 ? 0 : this._pad, run == 2 ? 0 : this._pad);
+                    return !this.Clear(Aabb.Empty.Include(p - side).Include(p + side).Include(q - side).Include(q + side));
                 }
             }
 
@@ -85,6 +91,9 @@ public sealed partial class CorridorRouter {
             }
         }
 
+        private bool Clear(Aabb reach) => route.Corridor.Contains(reach) && !this._index.Overlaps(reach, 0);
+        private bool Bend(Vec3 p) => this.Clear(Aabb.Empty.Include(p).Expand(this._pad));
+
         private static double Coord(Vec3 p, int i) => i == 0 ? p.X : i == 1 ? p.Y : p.Z;
         private static (double Min, double Max) Range(Aabb b, int i) => i == 0 ? (b.MinX, b.MaxX)
             : i == 1 ? (b.MinY, b.MaxY) : (b.MinZ, b.MaxZ);
@@ -94,11 +103,15 @@ public sealed partial class CorridorRouter {
             public int CompareTo(Visit other) => (this.Score, this.Serial).CompareTo((other.Score, other.Serial));
         }
 
-        private bool Connect(double[][] axes, Vec3 start, Vec3 end, Func<Vec3, Vec3, bool> blocked, List<Vec3> line) {
+        /// <summary><paramref name="heading" /> is the run's axis into <paramref name="start" /> and, on success, into
+        /// <paramref name="end" />. Arriving off the <paramref name="landing" /> axis turns at <paramref name="end" />;
+        /// a steering point (no landing) leaves that turn to the next leg.</summary>
+        private bool Connect(double[][] axes, Vec3 start, Vec3 end, int landing, ref int heading,
+            Func<Vec3, Vec3, bool> blocked, List<Vec3> line) {
             Vec3 At(Node n) => new(axes[0][n.X], axes[1][n.Y], axes[2][n.Z]);
             double Remaining(Vec3 p) => Math.Abs(end.X - p.X) + Math.Abs(end.Y - p.Y) + Math.Abs(end.Z - p.Z);
             var first = new Node(Array.BinarySearch(axes[0], start.X), Array.BinarySearch(axes[1], start.Y),
-                Array.BinarySearch(axes[2], start.Z), -1);
+                Array.BinarySearch(axes[2], start.Z), heading);
             var cost = new Dictionary<Node, double> { [first] = 0 };
             var parent = new Dictionary<Node, Node>();
             // A serial breaks all ties deterministically, including on .NET Framework.
@@ -116,6 +129,7 @@ public sealed partial class CorridorRouter {
                 if (cost[n] < entry.Cost) continue;
                 var p = At(n);
                 if (p == end) {
+                    heading = n.Axis;
                     var begin = line.Count;
                     for (; n != first; n = parent[n]) line.Add(At(n));
                     line.Reverse(begin, line.Count - begin);
@@ -130,8 +144,10 @@ public sealed partial class CorridorRouter {
                     };
                     if ((uint)next.X >= axes[0].Length || (uint)next.Y >= axes[1].Length || (uint)next.Z >= axes[2].Length) continue;
                     var q = At(next);
-                    var candidate = entry.Cost + (p - q).Length + (n.Axis < 0 || n.Axis == axis ? 0 : route.Size);
-                    if (cost.TryGetValue(next, out var best) && best <= candidate || blocked(p, q)) continue;
+                    var turn = n.Axis >= 0 && n.Axis != axis;
+                    var candidate = entry.Cost + (p - q).Length + (turn ? route.Size : 0);
+                    if (cost.TryGetValue(next, out var best) && best <= candidate || blocked(p, q)
+                        || turn && !this.Bend(p) || q == end && landing >= 0 && axis != landing && !this.Bend(q)) continue;
                     cost[next] = candidate;
                     parent[next] = n;
                     queue.Add(new(candidate + Remaining(q), ++serial, next, candidate));
