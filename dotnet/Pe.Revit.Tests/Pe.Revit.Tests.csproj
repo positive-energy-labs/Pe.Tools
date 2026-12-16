@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <PeProjectKind>RevitTests</PeProjectKind>
+        <!-- The Revit runner loads this assembly from TargetPath, outside Pe.App's payload context. -->
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     </PropertyGroup>
     <PropertyGroup>
         <Nullable>enable</Nullable>
