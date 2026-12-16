@@ -3,6 +3,7 @@ import {
   bindFile,
   bindWork,
   documentKeySchema,
+  familiesObservationSummarySchema,
   familiesRouteState,
   familyCellKey,
   podMemberFile,
@@ -69,7 +70,7 @@ import { bindHostOrigin } from "@pe/runtime/context";
 import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Layer, Option, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
-import { describe, expect, test } from "vite-plus/test";
+import { assert, describe, expect, test } from "vite-plus/test";
 import { snapshot as ductSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import {
   parameterLinksRouteState,
@@ -981,6 +982,12 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     familyName: name,
     categoryName: category,
   });
+  const catalog = names.map((name) => ({
+    ...rowOf(name),
+    typeCount: 1,
+    placedInstanceCount: 0,
+    types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
+  }));
   const matrix = (selected: string[]) => ({
     issues: [],
     families: selected.map((name) => ({
@@ -1013,12 +1020,7 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
             truncated: false,
           },
           issues: [],
-          families: names.map((name) => ({
-            ...rowOf(name),
-            typeCount: 1,
-            placedInstanceCount: 0,
-            types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
-          })),
+          families: catalog,
         };
       if (key === "families.plan")
         result = {
@@ -1057,8 +1059,13 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
         };
       }
       if (key === "revit.matrix.loaded-families") {
-        cachedAtReadback = (await latest())?.id ?? null;
-        result = matrix(args.filter.familyNames);
+        if (!args.phase && !args.snapshots) cachedAtReadback = (await latest())?.id ?? null;
+        result = {
+          ...matrix(args.filter.familyNames),
+          ...(args.phase === "Prepare" && {
+            source: { families: catalog, revitVersion: "2026", version: "1" },
+          }),
+        };
       }
       return {
         status: 200,
@@ -1074,19 +1081,23 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     const work = bindWork("families", DOC_KEY);
     const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
     latest = () => store.latestFamilies(work);
-    const capturedAt = new Date().toISOString();
-    const captured = await store.saveFamilies({
-      work,
-      document: DOC_KEY,
-      filter,
-      capturedAt,
-      result: matrix(names),
-    });
+    // A partial apply readback cannot establish the opening and revision for a new review.
+    const readScope = async (revision: number) => {
+      const reading = await client.execute("families.read", {
+        work: { key: work, revision },
+        readId: randomUUID(),
+      });
+      expect(reading).toMatchObject({ state: "succeeded" });
+      assert("result" in reading);
+      const { documentMark, envelope } = familiesObservationSummarySchema.parse(reading.result);
+      expect(documentMark).toMatchObject({ key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1 });
+      assert(envelope);
+      return { work: { key: work, revision: envelope.revision } };
+    };
     const cells = names.map((familyName) =>
       familyCellKey({ familyName, typeName: "Standard", parameter: "Mark" }),
     );
     const staged = familiesRouteState.schema.parse({
-      takenAt: capturedAt,
       scope: { edit: { value: filter, by: "human" } },
       cells: Object.fromEntries(
         cells.map((cell) => [
@@ -1103,7 +1114,8 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
         by,
       ),
     );
-    const input = { work: { key: work, revision: seeded.revision } };
+    const input = await readScope(seeded.revision);
+    const captured = (await store.latestFamilies(work))!;
     const preview = await client.execute("families.apply.preview", input);
     expect(preview).toMatchObject({ state: "succeeded" });
     expect(nativeInputs).toHaveLength(0);
@@ -1157,7 +1169,7 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
         by,
       ),
     );
-    const patchInput = { work: { key: work, revision: patched.revision } };
+    const patchInput = await readScope(patched.revision);
     convergedPatch = false;
     expect(await client.execute("families.apply.preview", patchInput)).toMatchObject({
       state: "succeeded",
@@ -1186,7 +1198,7 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
         by,
       ),
     );
-    const namedInput = { work: { key: work, revision: reviewed.revision } };
+    const namedInput = await readScope(reviewed.revision);
     expect(
       await client.execute("families.plan", namedInput, exactTarget, namedPlanId),
     ).toMatchObject({

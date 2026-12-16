@@ -1458,7 +1458,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
     }
   });
 
-  test("D-011: POST /actions sheet.plan forwards matched.act (with fence.openId) on Read-effect ducts.apply.plan and settles succeeded", async () => {
+  test("D-011: POST /actions sheet.plan sends the reviewed opening and revision to Read-effect ducts.apply.plan and succeeds", async () => {
     const ductsSnapshot = {
       ...structuredClone(ductSliceSnapshot),
       nodes: ductSliceSnapshot.nodes.map((node) =>
@@ -1469,6 +1469,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       readonly key: string;
       readonly target: {
         key?: string;
+        changeRevision?: number;
         fence?: { incarnationId?: string; openId?: string; keyEpoch?: number };
       } | null;
     }> = [];
@@ -1589,11 +1590,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settled.steps.length).toBeGreaterThanOrEqual(1);
       expect(settled.steps[0]!.key).toBe("ducts.apply.plan");
 
-      // Prove FakeRevitTransport received ducts.apply.plan with the EXACT matched.act (key + fence.openId)!
+      // This read seals the plan, so it must target the revision used for review.
       expect(planDispatches).toEqual([
         {
           key: "ducts.apply.plan",
-          target: { key: DOC_KEY, fence: DOC_FENCE },
+          target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1 },
         },
       ]);
     } finally {
