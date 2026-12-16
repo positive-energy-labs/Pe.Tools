@@ -1,17 +1,16 @@
 """J6 · Protect designing — single-job measurement runner for windows-desk (Chadds R25 dense IFC).
 
-Compares (a) budgeted incremental Space collection on the primary Revit against (b) the
-experiment-only saved-model auxiliary Space worker (`PE_EXPERIMENT_SPACE_WORKER=1`), with every
-phase measured separately, baseline noise quantified across repeats, and a gate verdict on primary
-API-thread stall AND end-to-end time with memory recovered.
+Measures primary incremental Space acquisition slicing against unbounded single-shot acquisition
+on the primary Revit session, with strict native counter validation, real foreground probe latency
+checks, apples-to-apples cold-vs-cold and warm-vs-warm comparisons, and an honest gate verdict.
 
 Usage:
     python tools/space-proof/j6_acquire.py --plan [--model PATH] [--system "SA 7"] [--out PATH]
     python tools/space-proof/j6_acquire.py --selftest
     python tools/space-proof/j6_acquire.py --run [--model PATH] [--system "SA 7"] [--baseline-repeats 3] [--out PATH]
 
-Runs setup, preflight (SDK bootstrap, desktop, TCP exclusions 55000-55048, Global IFC loaded),
-all 9 scenarios, receipt preservation, and teardown in ONE remote `fleet run` job.
+Runs setup, preflight (SDK bootstrap, TCP exclusions 55000-55048, Global IFC loaded),
+all 5 primary scenarios, receipt preservation, and teardown in ONE remote `fleet run` job.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -44,39 +44,29 @@ TCP_EXCLUSION_BAND = (55000, 55048)
 SCENARIOS = (
     "cold-incremental",
     "warm-incremental",
+    "warm-single-shot",
     "post-edit-incremental",
-    "cold-worker",
-    "warm-worker",
-    "post-edit-worker",
-    "link-changed-gap",
-    "primary-edited-during-worker",
-    "cancel-mid-backlog",
+    "cold-single-shot",
 )
 
-MEASURED_PHASES = (
-    "workerStartupMs",
-    "copyMs",
-    "detachedOpenMs",
-    "copyAndOpenMs",
-    "bridgeAttachMs",
-    "revisionCheckMs",
-    "linkCheckMs",
-    "changesSinceCheckMs",
-    "items",
-    "workerDocCloseMs",
-    "workerProcessStopMs",
-    "cancelToGoneMs",
-    "memory.workerBeforeCloseBytes",
-    "memory.workerAfterDocCloseBytes",
-    "memory.workerAfterStopBytes",
-    "memory.primarySceneMemory",
-    "primaryStall.longestApiHoldMs",
-    "primaryStall.cumulativeApiHoldMs",
-    "primaryStall.foregroundLatencyMs",
-    "astraD8.basisValidations",
-    "astraD8.ledgerTouches",
-    "astraD8.ledgerMs",
+MEASURED_COUNTERS = (
+    "completeness.complete",
+    "completeness.limitReason",
+    "completeness.deferredCandidates",
+    "work.longestApiHoldMilliseconds",
+    "work.cumulativeApiHoldMilliseconds",
+    "work.sliceCount",
+    "work.basisValidations",
+    "work.ledgerTouches",
+    "work.sessionHits",
+    "work.nativeGeometryCalls",
+    "work.memory",
+    "foregroundProbe.latencyMs",
 )
+
+
+class InvalidSampleError(ValueError):
+    """Raised when a native Space response or subprocess call fails strict honesty checks."""
 
 
 def utc_stamp() -> str:
@@ -112,7 +102,230 @@ def load_fixture_ids(system: str) -> list[int]:
     return [int(x) for x in entry["ids"]]
 
 
-# ── Pure noise & benefit-vs-noise gate verdict (tested on Linux via --selftest) ──────────────────
+# ── Pure validation, loop accounting & gate verdict (exercised on Linux via --selftest) ────────
+
+
+def _require_nonneg_number(obj: dict[str, Any], field: str) -> float:
+    val = obj.get(field)
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val < 0:
+        raise InvalidSampleError(f"work.{field} missing or invalid: {val!r}")
+    return float(val)
+
+
+def _require_int(obj: dict[str, Any], field: str, minimum: int = 0) -> int:
+    val = obj.get(field)
+    if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
+        raise InvalidSampleError(f"work.{field} missing or invalid (expected int >= {minimum}): {val!r}")
+    return val
+
+
+def extract_scene_response(payload: Any) -> dict[str, Any]:
+    """Unpack a `CapabilityActOutcome` emitted by `pea host call --key revit.detail.space-scene`."""
+    if not isinstance(payload, dict):
+        raise InvalidSampleError(f"Expected JSON object from pea host call, got {type(payload).__name__}.")
+    kind = payload.get("kind")
+    if kind == "refused":
+        raise InvalidSampleError(
+            f"Host refused revit.detail.space-scene ({payload.get('code')}): {payload.get('reason')}"
+        )
+    if kind != "executed":
+        raise InvalidSampleError(f"Unexpected CapabilityActOutcome kind: {kind!r}")
+    result = payload.get("result")
+    if not isinstance(result, dict) or result.get("kind") != "immediate":
+        raise InvalidSampleError(f"Expected immediate CapabilityActOutcome result, got: {result!r}")
+    data = result.get("data")
+    if not isinstance(data, dict):
+        raise InvalidSampleError("Missing result.data object in CapabilityActOutcome.")
+    scene = data.get("scene")
+    if not isinstance(scene, dict):
+        raise InvalidSampleError("Missing result.data.scene receipt in CapabilityActOutcome.")
+    return scene
+
+
+def validate_slice_sample(
+    exit_code: int, payload: Any, stderr: str = "", wall_ms: float = 0.0
+) -> dict[str, Any]:
+    """Strictly validate one `revit.detail.space-scene` response. Never substitutes wall time."""
+    if exit_code != 0:
+        raise InvalidSampleError(f"Non-zero subprocess exit code {exit_code}: {stderr[-400:]}")
+
+    scene = extract_scene_response(payload)
+    work = scene.get("work")
+    if not isinstance(work, dict) or not work:
+        raise InvalidSampleError("Missing or empty native work counters (work={}).")
+
+    comp = scene.get("completeness")
+    if not isinstance(comp, dict) or not comp:
+        raise InvalidSampleError("Missing or empty completeness object.")
+
+    complete = comp.get("complete")
+    if not isinstance(complete, bool):
+        raise InvalidSampleError(f"completeness.complete must be boolean, got {complete!r}.")
+
+    limit_reason = comp.get("limitReason")
+    if not complete and (not isinstance(limit_reason, str) or not limit_reason):
+        raise InvalidSampleError(
+            f"Incomplete slice must declare a non-empty limitReason, got {limit_reason!r}."
+        )
+
+    deferred = comp.get("deferredCandidates")
+    if deferred is not None and (isinstance(deferred, bool) or not isinstance(deferred, int) or deferred < 0):
+        raise InvalidSampleError(f"completeness.deferredCandidates invalid: {deferred!r}")
+
+    longest_hold = _require_nonneg_number(work, "longestApiHoldMilliseconds")
+    cumulative_hold = _require_nonneg_number(work, "cumulativeApiHoldMilliseconds")
+    if cumulative_hold + 1e-6 < longest_hold:
+        raise InvalidSampleError(
+            f"work.cumulativeApiHoldMilliseconds ({cumulative_hold}) < longestApiHoldMilliseconds ({longest_hold})."
+        )
+    slice_count = _require_int(work, "sliceCount", minimum=1)
+    basis_validations = _require_int(work, "basisValidations", minimum=0)
+    ledger_touches = _require_int(work, "ledgerTouches", minimum=0)
+    session_hits = _require_int(work, "sessionHits", minimum=0)
+    native_geometry_calls = _require_int(work, "nativeGeometryCalls", minimum=0)
+
+    elements_count = scene.get("elements")
+    if isinstance(elements_count, list):
+        elements_count = len(elements_count)
+    elif elements_count is not None and (isinstance(elements_count, bool) or not isinstance(elements_count, int)):
+        elements_count = None
+
+    return {
+        "exitCode": exit_code,
+        "wallMs": round(float(wall_ms), 2),
+        "complete": complete,
+        "limitReason": limit_reason,
+        "deferredCandidates": deferred,
+        "elements": elements_count,
+        "triangles": scene.get("triangles"),
+        "work": {
+            "longestApiHoldMilliseconds": longest_hold,
+            "cumulativeApiHoldMilliseconds": cumulative_hold,
+            "sliceCount": slice_count,
+            "basisValidations": basis_validations,
+            "ledgerTouches": ledger_touches,
+            "sessionHits": session_hits,
+            "nativeGeometryCalls": native_geometry_calls,
+            "nativeMilliseconds": work.get("nativeMilliseconds"),
+            "memory": work.get("memory"),
+            "phaseMilliseconds": work.get("phaseMilliseconds"),
+        },
+    }
+
+
+def run_scene_sequence(
+    call_fn: Callable[[int], tuple[int, Any, str, float]],
+    *,
+    max_slices: int = 200,
+    require_single_shot: bool = False,
+) -> dict[str, Any]:
+    """Drive bounded or single-shot `revit.detail.space-scene` calls with strict progress checks."""
+    t0 = time.monotonic()
+    slices: list[dict[str, Any]] = []
+    longest_hold = 0.0
+    cumulative_hold = 0.0
+    prev_deferred: int | None = None
+    prev_elements: int | None = None
+    error: str | None = None
+    complete = False
+
+    for step in range(1, max_slices + 1):
+        code, payload, stderr, wall_ms = call_fn(step)
+        try:
+            validated = validate_slice_sample(code, payload, stderr=stderr, wall_ms=wall_ms)
+        except InvalidSampleError as exc:
+            slices.append(
+                {
+                    "slice": step,
+                    "exitCode": code,
+                    "wallMs": round(float(wall_ms), 2),
+                    "error": str(exc),
+                    **({"stderrTail": stderr[-400:]} if stderr else {}),
+                }
+            )
+            error = f"Slice {step} invalid: {exc}"
+            break
+
+        validated["slice"] = step
+        slices.append(validated)
+        work = validated["work"]
+        longest_hold = max(longest_hold, work["longestApiHoldMilliseconds"])
+        cumulative_hold += work["cumulativeApiHoldMilliseconds"]
+
+        if validated["complete"] is True:
+            complete = True
+            break
+
+        if require_single_shot:
+            error = (
+                f"Single-shot scene did not complete in 1 call "
+                f"(limitReason={validated['limitReason']!r}, deferred={validated['deferredCandidates']!r})."
+            )
+            break
+
+        reason = validated["limitReason"]
+        if reason == "slice-budget-exhausted":
+            error = (
+                f"Slice {step} hit terminal partial 'slice-budget-exhausted' "
+                f"(deferred={validated['deferredCandidates']!r}); no further progress possible under this budget."
+            )
+            break
+        if reason != "slice-budget":
+            error = (
+                f"Slice {step} stopped with non-resumable limitReason={reason!r} "
+                f"(deferred={validated['deferredCandidates']!r})."
+            )
+            break
+
+        deferred = validated["deferredCandidates"]
+        elements = validated["elements"]
+        if prev_deferred is not None and deferred is not None and deferred >= prev_deferred:
+            error = (
+                f"Slice {step} stalled: deferredCandidates did not decrease "
+                f"({prev_deferred} -> {deferred})."
+            )
+            break
+        if deferred is None and prev_elements is not None and elements is not None and elements <= prev_elements:
+            error = (
+                f"Slice {step} stalled: elements did not increase "
+                f"({prev_elements} -> {elements})."
+            )
+            break
+
+        prev_deferred = deferred
+        prev_elements = elements
+    else:
+        error = f"Exceeded max_slices ({max_slices}) without reaching completeness.complete=true."
+
+    total_ms = round((time.monotonic() - t0) * 1000.0, 2)
+    last_work = slices[-1].get("work") if slices and isinstance(slices[-1].get("work"), dict) else {}
+    status = "ok" if (error is None and complete) else "invalid"
+    return {
+        "status": status,
+        "error": error,
+        "complete": complete,
+        "totalMs": total_ms,
+        "sliceCount": len(slices),
+        "slices": slices,
+        "primaryStall": {
+            "longestApiHoldMs": round(longest_hold, 2),
+            "cumulativeApiHoldMs": round(cumulative_hold, 2),
+        },
+        "primarySceneMemory": last_work.get("memory"),
+        "astraD8": {
+            "basisValidations": last_work.get("basisValidations"),
+            "ledgerTouches": last_work.get("ledgerTouches"),
+            "ledgerMs": (last_work.get("phaseMilliseconds") or {}).get("ledger"),
+        },
+        "totals": {
+            "sessionHits": sum(
+                s["work"]["sessionHits"] for s in slices if isinstance(s.get("work"), dict)
+            ),
+            "nativeGeometryCalls": sum(
+                s["work"]["nativeGeometryCalls"] for s in slices if isinstance(s.get("work"), dict)
+            ),
+        },
+    }
 
 
 def summarize_samples(values: list[float]) -> dict[str, float | int]:
@@ -134,94 +347,120 @@ def summarize_samples(values: list[float]) -> dict[str, float | int]:
     }
 
 
-def evaluate_gate(
-    baseline_stall_ms: list[float],
-    baseline_e2e_ms: list[float],
-    worker_stall_ms: float | None,
-    worker_e2e_ms: float | None,
-    worker_memory_before_stop_bytes: int | None,
-    worker_memory_after_doc_close_bytes: int | None,
-    worker_memory_after_stop_bytes: int | None,
-    correspondence_gaps_enforced: bool,
-    cancel_pid_gone: bool,
-) -> dict[str, Any]:
-    """Compare worker benefit vs baseline noise on primary stall AND end-to-end time + memory recovery."""
-    stall_stats = summarize_samples(baseline_stall_ms)
-    e2e_stats = summarize_samples(baseline_e2e_ms)
+def _scenario_valid(scenario: dict[str, Any] | None, label: str) -> list[str]:
+    problems: list[str] = []
+    if not isinstance(scenario, dict):
+        return [f"{label}: missing scenario object"]
+    if scenario.get("status") != "ok":
+        problems.append(f"{label}: status={scenario.get('status')!r} error={scenario.get('error')!r}")
+    if scenario.get("complete") is not True:
+        problems.append(f"{label}: complete={scenario.get('complete')!r}")
+    fg = scenario.get("foregroundProbe") or {}
+    fg_failures = fg.get("failures") or []
+    if fg_failures:
+        problems.append(f"{label}: {len(fg_failures)} foreground probe failure(s)")
+    if not scenario.get("slices"):
+        problems.append(f"{label}: zero slices recorded")
+    return problems
 
-    if (
-        stall_stats["count"] < 2
-        or e2e_stats["count"] < 2
-        or worker_stall_ms is None
-        or worker_e2e_ms is None
-    ):
-        line = (
-            "VERDICT=INCONCLUSIVE: insufficient baseline repeats (need >=2) or missing worker "
-            "measurements; keep adaptiveWork unchanged and Space worker behind experiment switch."
-        )
+
+def evaluate_gate(
+    cold_single_shot: dict[str, Any],
+    cold_incremental: dict[str, Any],
+    warm_single_shot_repeats: list[dict[str, Any]],
+    warm_incremental_repeats: list[dict[str, Any]],
+    post_edit_incremental: dict[str, Any],
+) -> dict[str, Any]:
+    """Apples-to-apples gate comparing primary incremental slicing vs unbounded single-shot."""
+    problems: list[str] = []
+    problems.extend(_scenario_valid(cold_single_shot, "cold-single-shot"))
+    problems.extend(_scenario_valid(cold_incremental, "cold-incremental"))
+    problems.extend(_scenario_valid(post_edit_incremental, "post-edit-incremental"))
+
+    if len(warm_single_shot_repeats) < 2:
+        problems.append(f"warm-single-shot: need >= 2 repeats, got {len(warm_single_shot_repeats)}")
+    for idx, rep in enumerate(warm_single_shot_repeats):
+        problems.extend(_scenario_valid(rep, f"warm-single-shot[{idx}]"))
+
+    if len(warm_incremental_repeats) < 2:
+        problems.append(f"warm-incremental: need >= 2 repeats, got {len(warm_incremental_repeats)}")
+    for idx, rep in enumerate(warm_incremental_repeats):
+        problems.extend(_scenario_valid(rep, f"warm-incremental[{idx}]"))
+
+    # Verify cold runs were genuinely cold (slice 1 had 0 session hits).
+    if not problems:
+        cold_ss_hits = cold_single_shot["slices"][0]["work"]["sessionHits"]
+        cold_inc_hits = cold_incremental["slices"][0]["work"]["sessionHits"]
+        if cold_ss_hits != 0:
+            problems.append(
+                f"cold-single-shot was not cold: slice 1 had sessionHits={cold_ss_hits} (expected 0)"
+            )
+        if cold_inc_hits != 0:
+            problems.append(
+                f"cold-incremental was not cold: slice 1 had sessionHits={cold_inc_hits} (expected 0)"
+            )
+
+    if problems:
+        line = "VERDICT=INVALID: " + "; ".join(problems)
         return {
-            "decision": "INCONCLUSIVE",
-            "expandDispatch": False,
-            "stall": {"baseline": stall_stats, "workerMs": worker_stall_ms, "beatsNoise": False},
-            "endToEnd": {"baseline": e2e_stats, "workerMs": worker_e2e_ms, "beatsNoise": False},
-            "memoryRecovered": False,
-            "correspondenceGapsEnforced": correspondence_gaps_enforced,
-            "cancelPidGone": cancel_pid_gone,
+            "decision": "INVALID",
+            "passed": False,
+            "problems": problems,
             "verdictLine": line,
         }
 
-    stall_gain_ms = float(stall_stats["mean"]) - worker_stall_ms
-    e2e_gain_ms = float(e2e_stats["mean"]) - worker_e2e_ms
-    stall_noise = float(stall_stats["noise"])
-    e2e_noise = float(e2e_stats["noise"])
+    cold_ss_hold = float(cold_single_shot["primaryStall"]["longestApiHoldMs"])
+    cold_inc_hold = float(cold_incremental["primaryStall"]["longestApiHoldMs"])
+    cold_hold_reduction = round(cold_ss_hold - cold_inc_hold, 2)
+    cold_reduces_hold = cold_inc_hold < cold_ss_hold
 
-    stall_beats_noise = stall_gain_ms > stall_noise and stall_gain_ms > 0
-    e2e_beats_noise = e2e_gain_ms > e2e_noise and e2e_gain_ms > 0
+    cold_ss_fg = (cold_single_shot.get("foregroundProbe") or {}).get("latencyMs") or []
+    cold_inc_fg = (cold_incremental.get("foregroundProbe") or {}).get("latencyMs") or []
 
-    memory_recovered = worker_memory_after_stop_bytes == 0
-    doc_close_reclaimed_bytes = (
-        (worker_memory_before_stop_bytes - worker_memory_after_doc_close_bytes)
-        if worker_memory_before_stop_bytes is not None
-        and worker_memory_after_doc_close_bytes is not None
-        else None
+    warm_ss_hold = summarize_samples([float(r["primaryStall"]["longestApiHoldMs"]) for r in warm_single_shot_repeats])
+    warm_inc_hold = summarize_samples([float(r["primaryStall"]["longestApiHoldMs"]) for r in warm_incremental_repeats])
+    warm_ss_e2e = summarize_samples([float(r["totalMs"]) for r in warm_single_shot_repeats])
+    warm_inc_e2e = summarize_samples([float(r["totalMs"]) for r in warm_incremental_repeats])
+
+    warm_reuses_session = all(
+        r["totals"]["sessionHits"] > 0 for r in warm_incremental_repeats
     )
+    post_edit_complete = post_edit_incremental["complete"] is True
 
-    passed = (
-        stall_beats_noise
-        and e2e_beats_noise
-        and memory_recovered
-        and correspondence_gaps_enforced
-        and cancel_pid_gone
-    )
-    decision = "PASS_GATE" if passed else "KEEP_INCREMENTAL"
+    passed = cold_reduces_hold and warm_reuses_session and post_edit_complete
+    decision = "PASS_INCREMENTAL" if passed else "FAIL_GATE"
     verdict_line = (
-        f"VERDICT={decision}: stall gain {stall_gain_ms:.1f}ms vs noise {stall_noise:.1f}ms "
-        f"({'PASS' if stall_beats_noise else 'NO'}), "
-        f"e2e gain {e2e_gain_ms:.1f}ms vs noise {e2e_noise:.1f}ms "
-        f"({'PASS' if e2e_beats_noise else 'NO'}), "
-        f"memoryRecovered={memory_recovered} "
-        f"(docCloseReclaimedBytes={doc_close_reclaimed_bytes}), "
-        f"gapsEnforced={correspondence_gaps_enforced}, cancelPidGone={cancel_pid_gone}."
+        f"VERDICT={decision}: cold longestApiHoldMs incremental={cold_inc_hold:.1f}ms vs "
+        f"single-shot={cold_ss_hold:.1f}ms (reduction={cold_hold_reduction:.1f}ms, "
+        f"{'PASS' if cold_reduces_hold else 'NO'}), "
+        f"warm hold mean inc={warm_inc_hold['mean']:.1f}ms vs ss={warm_ss_hold['mean']:.1f}ms, "
+        f"warmSessionReuse={warm_reuses_session}, postEditComplete={post_edit_complete}."
     )
     return {
         "decision": decision,
-        "expandDispatch": passed,
-        "stall": {
-            "baseline": stall_stats,
-            "workerMs": round(worker_stall_ms, 2),
-            "gainMs": round(stall_gain_ms, 2),
-            "beatsNoise": stall_beats_noise,
+        "passed": passed,
+        "problems": [],
+        "cold": {
+            "singleShotLongestApiHoldMs": round(cold_ss_hold, 2),
+            "incrementalLongestApiHoldMs": round(cold_inc_hold, 2),
+            "holdReductionMs": cold_hold_reduction,
+            "reducesHold": cold_reduces_hold,
+            "incrementalSliceCount": cold_incremental["sliceCount"],
+            "singleShotForegroundMaxMs": round(max(cold_ss_fg), 2) if cold_ss_fg else None,
+            "incrementalForegroundMaxMs": round(max(cold_inc_fg), 2) if cold_inc_fg else None,
         },
-        "endToEnd": {
-            "baseline": e2e_stats,
-            "workerMs": round(worker_e2e_ms, 2),
-            "gainMs": round(e2e_gain_ms, 2),
-            "beatsNoise": e2e_beats_noise,
+        "warm": {
+            "singleShotLongestApiHold": warm_ss_hold,
+            "incrementalLongestApiHold": warm_inc_hold,
+            "singleShotEndToEnd": warm_ss_e2e,
+            "incrementalEndToEnd": warm_inc_e2e,
+            "incrementalSessionReuse": warm_reuses_session,
         },
-        "memoryRecovered": memory_recovered,
-        "docCloseReclaimedBytes": doc_close_reclaimed_bytes,
-        "correspondenceGapsEnforced": correspondence_gaps_enforced,
-        "cancelPidGone": cancel_pid_gone,
+        "postEdit": {
+            "complete": post_edit_complete,
+            "sliceCount": post_edit_incremental["sliceCount"],
+            "longestApiHoldMs": post_edit_incremental["primaryStall"]["longestApiHoldMs"],
+        },
         "verdictLine": verdict_line,
     }
 
@@ -236,7 +475,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         else CHECKOUT / ".artifacts" / "accept" / "j6-acquire" / f"{commit[:9]}-{utc_stamp()}" / "results.json"
     )
     return {
-        "schema": "pe.j6-acquire-plan/1",
+        "schema": "pe.j6-acquire-plan/2",
         "commit": commit,
         "generatedAtUtc": utc_iso(),
         "platform": sys.platform,
@@ -251,13 +490,11 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         "baselineRepeats": args.baseline_repeats,
         "sliceMaxMilliseconds": args.slice_ms,
         "sliceMaxElements": args.slice_elements,
-        "experimentSwitch": "PE_EXPERIMENT_SPACE_WORKER=1",
         "scenarios": list(SCENARIOS),
-        "measuredPhases": list(MEASURED_PHASES),
+        "measuredCounters": list(MEASURED_COUNTERS),
         "preflightChecks": [
             "commit-pinned",
             "sdk-bootstrap-2025",
-            "desktop-session",
             f"tcp-exclusions-{TCP_EXCLUSION_BAND[0]}-{TCP_EXCLUSION_BAND[1]}",
             "chadds-model-exists",
             f"global-ifc-loaded:{REQUIRED_IFC_PLACEMENT}",
@@ -282,14 +519,16 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         ],
         "outputPath": str(out_path),
         "gateRule": (
-            "Expand dispatch ONLY if worker beats incremental baseline noise on BOTH primary "
-            "API-thread stall AND end-to-end time, with worker memory recovered, correspondence "
-            "gaps enforced, and cancel-to-gone PID verified."
+            "PASS_INCREMENTAL only if every scenario completes with valid native counters "
+            "(zero substituted wall times, zero probe/subprocess failures, zero stalls), "
+            "both cold runs start at sessionHits=0, cold incremental reduces native "
+            "longestApiHoldMilliseconds vs cold single-shot, warm incremental reuses session "
+            "memory, and post-edit incremental completes cleanly."
         ),
     }
 
 
-# ── Windows-desk preflight & live single-job execution ──────────────────────────────────────────
+# ── Windows-desk preflight & live single-job execution ─────────────────────────────────────────
 
 
 def check_windows_tcp_exclusions() -> dict[str, Any]:
@@ -310,32 +549,6 @@ def check_windows_tcp_exclusions() -> dict[str, Any]:
     return {"exitCode": proc.returncode, "band": [lo, hi], "overlappingRanges": overlaps}
 
 
-def sample_pid_private_bytes(pid: int | None) -> int | None:
-    if not pid:
-        return None
-    try:
-        import psutil  # type: ignore[import-untyped]
-
-        return int(psutil.Process(pid).memory_info().private)
-    except Exception:
-        return None
-
-
-def pid_alive(pid: int | None) -> bool:
-    if not pid:
-        return False
-    try:
-        import psutil  # type: ignore[import-untyped]
-
-        return bool(psutil.pid_exists(pid))
-    except Exception:
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
-
-
 def run_cmd(
     argv: list[str], cwd: Path = CHECKOUT, env: dict[str, str] | None = None, timeout: int = 1800
 ) -> tuple[int, str, str, float]:
@@ -347,10 +560,8 @@ def run_cmd(
 
 
 def parse_last_json(text: str) -> Any:
-    idx = text.rfind("{")
-    if idx == -1:
+    if "{" not in text:
         return None
-    # Walk backwards to find the largest valid JSON object in stdout.
     for start in range(len(text)):
         if text[start] == "{":
             try:
@@ -367,38 +578,27 @@ def write_receipt(path: Path, payload: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-FINGERPRINT_SCRIPT = """
+CHECK_IFC_LINK_SCRIPT = f"""
 using System;
 using System.Linq;
 using Autodesk.Revit.DB;
 
-var links = new FilteredElementCollector(doc)
+var link = new FilteredElementCollector(doc)
     .OfClass(typeof(RevitLinkInstance))
     .Cast<RevitLinkInstance>()
-    .Select(inst => {
-        var type = doc.GetElement(inst.GetTypeId()) as RevitLinkType;
-        var loaded = type != null && RevitLinkType.IsLoaded(doc, type.Id);
-        var ldoc = loaded ? inst.GetLinkDocument() : null;
-        var ver = ldoc != null ? Document.GetDocumentVersion(ldoc)?.VersionGUID.ToString() : null;
-        var tr = inst.GetTotalTransform();
-        return new {
-            linkUniqueId = inst.UniqueId,
-            state = loaded ? "Loaded" : "Unloaded",
-            linkDocumentVersionGuid = ver,
-            toHost = new[] {
-                tr.BasisX.X, tr.BasisX.Y, tr.BasisX.Z,
-                tr.BasisY.X, tr.BasisY.Y, tr.BasisY.Z,
-                tr.BasisZ.X, tr.BasisZ.Y, tr.BasisZ.Z,
-                tr.Origin.X, tr.Origin.Y, tr.Origin.Z
-            }
-        };
-    })
-    .ToList();
-
-Result(new {
-    documentVersionGuid = Document.GetDocumentVersion(doc)?.VersionGUID.ToString(),
-    links
-});
+    .FirstOrDefault(l => l.UniqueId == "{REQUIRED_IFC_PLACEMENT}");
+if (link is null) {{
+    Result(new {{ linkUniqueId = "{REQUIRED_IFC_PLACEMENT}", found = false, loaded = false }});
+}} else {{
+    var type = doc.GetElement(link.GetTypeId()) as RevitLinkType;
+    var loaded = type is not null && RevitLinkType.IsLoaded(doc, type.Id) && link.GetLinkDocument() is not null;
+    Result(new {{
+        linkUniqueId = link.UniqueId,
+        found = true,
+        loaded,
+        name = link.Name
+    }});
+}}
 """.strip()
 
 EDIT_PRIMARY_SCRIPT = """
@@ -417,20 +617,45 @@ tx.Commit();
 Result(ds.Id.Value.ToString());
 """.strip()
 
-UNLOAD_IFC_SCRIPT = f"""
-using System;
-using System.Linq;
-using Autodesk.Revit.DB;
 
-var link = new FilteredElementCollector(doc)
-    .OfClass(typeof(RevitLinkInstance))
-    .Cast<RevitLinkInstance>()
-    .FirstOrDefault(l => l.UniqueId == "{REQUIRED_IFC_PLACEMENT}");
-if (link is null) throw new InvalidOperationException("Required IFC link missing.");
-var type = (RevitLinkType)doc.GetElement(link.GetTypeId());
-type.Unload(null);
-Result("unloaded");
-""".strip()
+def run_script_checked(
+    run_id: str, doc_key: str, script_path: Path, env: dict[str, str], label: str
+) -> dict[str, Any]:
+    code, out, err, ms = run_cmd(
+        [
+            sys.executable,
+            str(CHECKOUT / "tools" / "acceptance.py"),
+            "run",
+            run_id,
+            "--",
+            *PEA_ARGV,
+            "script",
+            "execute",
+            "--file",
+            str(script_path),
+            "--permission-mode",
+            "NoTransaction",
+            "--document-key",
+            doc_key,
+            "--json",
+        ],
+        cwd=PEA_CWD,
+        env=env,
+        timeout=300,
+    )
+    parsed = parse_last_json(out)
+    if code != 0 or not isinstance(parsed, dict) or parsed.get("status") != "Succeeded":
+        raise RuntimeError(
+            f"{label} script failed (exit={code}, status={(parsed or {}).get('status') if isinstance(parsed, dict) else None}): "
+            f"stdout={out[-800:]} stderr={err[-400:]}"
+        )
+    data = parsed.get("data")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            pass
+    return {"elapsedMs": ms, "status": parsed.get("status"), "data": data}
 
 
 def probe_foreground_loop(
@@ -439,10 +664,11 @@ def probe_foreground_loop(
     doc_key: str,
     env: dict[str, str],
     samples: list[float],
+    failures: list[dict[str, Any]],
 ) -> None:
     empty_req = HERE / "empty.json"
     while not stop_event.is_set():
-        _, _, _, ms = run_cmd(
+        code, out, err, ms = run_cmd(
             [
                 sys.executable,
                 str(CHECKOUT / "tools" / "acceptance.py"),
@@ -463,11 +689,23 @@ def probe_foreground_loop(
             env=env,
             timeout=120,
         )
-        samples.append(ms)
+        payload = parse_last_json(out)
+        if code != 0 or not isinstance(payload, dict) or payload.get("kind") != "executed":
+            failures.append(
+                {
+                    "exitCode": code,
+                    "wallMs": ms,
+                    "kind": payload.get("kind") if isinstance(payload, dict) else None,
+                    "stdoutTail": out[-400:],
+                    "stderrTail": err[-400:],
+                }
+            )
+        else:
+            samples.append(ms)
         stop_event.wait(0.25)
 
 
-def run_incremental_scene(
+def run_live_scene(
     run_id: str,
     doc_key: str,
     focus_ids: list[int],
@@ -475,6 +713,8 @@ def run_incremental_scene(
     slice_elements: int | None,
     work_dir: Path,
     env: dict[str, str],
+    *,
+    require_single_shot: bool = False,
     measure_foreground: bool = True,
 ) -> dict[str, Any]:
     req_body: dict[str, Any] = {
@@ -491,94 +731,117 @@ def run_incremental_scene(
     req_file.write_text(json.dumps(req_body), encoding="utf8")
 
     fg_samples: list[float] = []
+    fg_failures: list[dict[str, Any]] = []
     stop_fg = threading.Event()
     fg_thread = None
     if measure_foreground:
         fg_thread = threading.Thread(
             target=probe_foreground_loop,
-            args=(stop_fg, run_id, doc_key, env, fg_samples),
+            args=(stop_fg, run_id, doc_key, env, fg_samples, fg_failures),
             daemon=True,
         )
         fg_thread.start()
 
-    t0 = time.monotonic()
-    slices: list[dict[str, Any]] = []
-    longest_hold = 0.0
-    cumulative_hold = 0.0
-    last_work: dict[str, Any] = {}
-    complete = False
+    def invoke_slice(_step: int) -> tuple[int, Any, str, float]:
+        code, out, err, wall_ms = run_cmd(
+            [
+                sys.executable,
+                str(CHECKOUT / "tools" / "acceptance.py"),
+                "run",
+                run_id,
+                "--",
+                *PEA_ARGV,
+                "host",
+                "call",
+                "--key",
+                "revit.detail.space-scene",
+                "--document-key",
+                doc_key,
+                "--request-file",
+                str(req_file),
+            ],
+            cwd=PEA_CWD,
+            env=env,
+            timeout=900,
+        )
+        return code, parse_last_json(out), err, wall_ms
+
     try:
-        for step in range(1, 200):
-            code, out, err, wall_ms = run_cmd(
-                [
-                    sys.executable,
-                    str(CHECKOUT / "tools" / "acceptance.py"),
-                    "run",
-                    run_id,
-                    "--",
-                    *PEA_ARGV,
-                    "host",
-                    "call",
-                    "--key",
-                    "revit.detail.space-scene",
-                    "--document-key",
-                    doc_key,
-                    "--request-file",
-                    str(req_file),
-                    "--verbosity",
-                    "full",
-                ],
-                cwd=PEA_CWD,
-                env=env,
-                timeout=900,
-            )
-            payload = parse_last_json(out) or {}
-            scene = ((payload.get("response") or {}).get("scene")) or {}
-            work = scene.get("work") or {}
-            comp = scene.get("completeness") or {}
-            hold = float(work.get("longestApiHoldMilliseconds") or work.get("nativeMilliseconds") or wall_ms)
-            cum = float(work.get("cumulativeApiHoldMilliseconds") or hold)
-            longest_hold = max(longest_hold, hold)
-            cumulative_hold += cum
-            last_work = work
-            slices.append(
-                {
-                    "slice": step,
-                    "exitCode": code,
-                    "wallMs": wall_ms,
-                    "complete": comp.get("complete"),
-                    "limitReason": comp.get("limitReason"),
-                    "deferredCandidates": comp.get("deferredCandidates"),
-                    "work": work,
-                    **({"stderrTail": err[-400:]} if code != 0 else {}),
-                }
-            )
-            if code != 0 or comp.get("complete") or comp.get("limitReason") != "slice-budget":
-                complete = bool(comp.get("complete"))
-                break
+        scenario = run_scene_sequence(
+            invoke_slice, max_slices=200, require_single_shot=require_single_shot
+        )
     finally:
         stop_fg.set()
         if fg_thread is not None:
             fg_thread.join(timeout=30)
 
-    total_ms = round((time.monotonic() - t0) * 1000.0, 2)
-    return {
-        "complete": complete,
-        "totalMs": total_ms,
-        "sliceCount": len(slices),
-        "slices": slices,
-        "primaryStall": {
-            "longestApiHoldMs": round(longest_hold, 2),
-            "cumulativeApiHoldMs": round(cumulative_hold, 2),
-            "foregroundLatencyMs": fg_samples,
-        },
-        "primarySceneMemory": last_work.get("memory"),
-        "astraD8": {
-            "basisValidations": last_work.get("basisValidations"),
-            "ledgerTouches": last_work.get("ledgerTouches"),
-            "ledgerMs": (last_work.get("phaseMilliseconds") or {}).get("ledger"),
-        },
+    scenario["foregroundProbe"] = {
+        "latencyMs": fg_samples,
+        "failures": fg_failures,
     }
+    if fg_failures and scenario["status"] == "ok":
+        scenario["status"] = "invalid"
+        scenario["error"] = f"Foreground probe had {len(fg_failures)} failure(s)."
+    return scenario
+
+
+def reopen_primary_document(
+    session_id: str, open_id: str, doc_path: str, env: dict[str, str]
+) -> tuple[str, str]:
+    """Close and reopen the disposable copy so SessionAcquisition starts genuinely cold."""
+    close_code, close_out, close_err, _ = run_cmd(
+        [
+            "dotnet",
+            "tool",
+            "run",
+            "pe-revit",
+            "--",
+            "doc",
+            "close",
+            "--id",
+            session_id,
+            "--doc",
+            open_id,
+            "--unsaved",
+            "discard",
+            "--json",
+        ],
+        env=env,
+        timeout=180,
+    )
+    if close_code != 0:
+        raise RuntimeError(f"pe-revit doc close failed ({close_code}): {close_out[-400:]} {close_err[-400:]}")
+
+    open_code, open_out, open_err, _ = run_cmd(
+        [
+            "dotnet",
+            "tool",
+            "run",
+            "pe-revit",
+            "--",
+            "doc",
+            "open",
+            doc_path,
+            "--id",
+            session_id,
+            "--year",
+            "2025",
+            "--links",
+            "allow",
+            "--deadline",
+            "4m",
+            "--json",
+        ],
+        env=env,
+        timeout=300,
+    )
+    parsed = parse_last_json(open_out) or {}
+    doc_info = (parsed.get("result") or {}).get("document") or {}
+    new_key = doc_info.get("key")
+    new_open_id = doc_info.get("openId")
+    if open_code != 0 or not new_key or not new_open_id:
+        raise RuntimeError(f"pe-revit doc open failed ({open_code}): {open_out[-400:]} {open_err[-400:]}")
+    return str(new_key), str(new_open_id)
 
 
 def run_live(args: argparse.Namespace) -> int:
@@ -600,12 +863,10 @@ def run_live(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"Required Chadds R25 model not found: {model_path}")
 
     work_dir = Path(tempfile.mkdtemp(prefix="pe-j6-acquire-"))
-    worker_sessions: list[str] = []
     env = os.environ.copy()
-    env["PE_EXPERIMENT_SPACE_WORKER"] = "1"
 
     results: dict[str, Any] = {
-        "schema": "pe.j6-acquire-results/1",
+        "schema": "pe.j6-acquire-results/2",
         "plan": plan,
         "startedAtUtc": utc_iso(),
         "preflight": {},
@@ -630,10 +891,10 @@ def run_live(args: argparse.Namespace) -> int:
         }
         write_receipt(out_path, results)
         if sdk_code != 0:
-            raise RuntimeError(f"SDK bootstrap check failed: {sdk_err}")
+            raise RuntimeError(f"SDK bootstrap check failed ({sdk_code}): {sdk_err}")
 
-        # 2. Setup primary controlled session via acceptance.py (non-workshared Chadds R25, --all-addins).
-        setup_code, setup_out, setup_err, setup_ms = run_cmd(
+        # 2. Setup primary controlled session via acceptance.py (Chadds R25, --all-addins).
+        setup_code, _setup_out, setup_err, setup_ms = run_cmd(
             plan["setupCommand"], env=env, timeout=900
         )
         results["preflight"]["setupExit"] = setup_code
@@ -643,358 +904,123 @@ def run_live(args: argparse.Namespace) -> int:
             raise RuntimeError(f"acceptance setup failed ({setup_code}): {setup_err[-500:]}")
 
         accept_root = CHECKOUT / ".artifacts" / "accept" / args.run_id
+        accept_state = json.loads((accept_root / "state.json").read_text(encoding="utf8"))
         doc_open = json.loads((accept_root / "ev" / "doc-open-0.json").read_text(encoding="utf8"))
-        primary_doc_key = doc_open["result"]["document"]["key"]
-        primary_open_id = doc_open["result"]["document"]["openId"]
+        doc_info = doc_open["result"]["document"]
+        primary_session_id = str(accept_state["session"])
+        primary_doc_key = str(doc_info["key"])
+        primary_open_id = str(doc_info["openId"])
+        primary_doc_path = str(doc_info.get("path") or model_path)
+        results["preflight"]["primarySessionId"] = primary_session_id
         results["preflight"]["primaryDocumentKey"] = primary_doc_key
         results["preflight"]["primaryOpenId"] = primary_open_id
 
-        # 3. Verify Global IFC placement is loaded via AcquisitionFingerprint.Capture.
-        fp_file = work_dir / "fingerprint.cs"
-        fp_file.write_text(FINGERPRINT_SCRIPT, encoding="utf8")
-        fp_code, fp_out, fp_err, fp_ms = run_cmd(
-            [
-                sys.executable,
-                str(CHECKOUT / "tools" / "acceptance.py"),
-                "run",
-                args.run_id,
-                "--",
-                *PEA_ARGV,
-                "script",
-                "execute",
-                "--file",
-                str(fp_file),
-                "--permission-mode",
-                "NoTransaction",
-                "--document-key",
-                primary_doc_key,
-                "--json",
-            ],
-            cwd=PEA_CWD,
-            env=env,
-            timeout=300,
-        )
-        if fp_code != 0:
-            raise RuntimeError(f"Primary fingerprint script failed (exit={fp_code}): stdout={fp_out[-800:]} stderr={fp_err[-400:]}")
-        fp_env = parse_last_json(fp_out) or {}
-        primary_fp = json.loads(fp_env["data"]) if isinstance(fp_env.get("data"), str) else fp_env.get("data", {})
-        ifc_link = next(
-            (l for l in (primary_fp.get("links") or []) if l.get("linkUniqueId") == REQUIRED_IFC_PLACEMENT),
-            None,
-        )
-        results["preflight"]["primaryFingerprintMs"] = fp_ms
-        results["preflight"]["globalIfcLink"] = ifc_link
-        if not ifc_link or str(ifc_link.get("state", "")).lower() != "loaded":
+        # 3. Verify Global IFC placement is loaded (strict exit & status check).
+        ifc_script = work_dir / "check-ifc-link.cs"
+        ifc_script.write_text(CHECK_IFC_LINK_SCRIPT, encoding="utf8")
+        ifc_check = run_script_checked(args.run_id, primary_doc_key, ifc_script, env, "preflight-ifc-link")
+        results["preflight"]["globalIfcCheck"] = ifc_check
+        ifc_data = ifc_check.get("data") if isinstance(ifc_check.get("data"), dict) else {}
+        if ifc_data.get("loaded") is not True:
             raise RuntimeError(
-                f"Required Global IFC placement {REQUIRED_IFC_PLACEMENT} is not loaded: {ifc_link}"
+                f"Required Global IFC placement {REQUIRED_IFC_PLACEMENT} is not loaded: {ifc_data}"
             )
         write_receipt(out_path, results)
 
         focus_ids = load_fixture_ids(args.system)
 
-        # 4. Incremental scenarios: cold, warm x baseline_repeats, post-edit.
-        results["scenarios"]["cold-incremental"] = run_incremental_scene(
+        # 4. Cold incremental (first acquisition on freshly opened doc -> sessionHits must be 0 on slice 1).
+        cold_inc = run_live_scene(
             args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
         )
+        results["scenarios"]["cold-incremental"] = cold_inc
         write_receipt(out_path, results)
 
-        warm_runs = []
-        for idx in range(args.baseline_repeats):
-            warm_runs.append(
-                run_incremental_scene(
-                    args.run_id,
-                    primary_doc_key,
-                    focus_ids,
-                    args.slice_ms,
-                    args.slice_elements,
-                    work_dir,
-                    env,
-                )
+        # 5. Warm incremental repeats (same limits; quantifies warm baseline noise band).
+        warm_inc_runs = [
+            run_live_scene(
+                args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
             )
+            for _ in range(args.baseline_repeats)
+        ]
         results["scenarios"]["warm-incremental"] = {
-            "repeats": warm_runs,
-            "stallSummary": summarize_samples(
-                [r["primaryStall"]["longestApiHoldMs"] for r in warm_runs]
+            "repeats": warm_inc_runs,
+            "holdSummary": summarize_samples(
+                [r["primaryStall"]["longestApiHoldMs"] for r in warm_inc_runs if r["status"] == "ok"]
             ),
-            "endToEndSummary": summarize_samples([r["totalMs"] for r in warm_runs]),
+            "endToEndSummary": summarize_samples(
+                [r["totalMs"] for r in warm_inc_runs if r["status"] == "ok"]
+            ),
         }
         write_receipt(out_path, results)
 
-        # 5. Worker lifecycle scenario helper (SDK verbs only, separate doc close vs process stop).
-        def run_worker_scenario(
-            label: str,
-            cancel_mid: bool = False,
-            mutate_primary_during: bool = False,
-            unload_worker_ifc: bool = False,
-        ) -> dict[str, Any]:
-            wid = f"j6w-{label[:8]}-{utc_stamp()[-6:]}"
-            worker_sessions.append(wid)
-            phases: dict[str, Any] = {"workerSessionId": wid}
-            worker_pid: int | None = None
-            worker_open_id: str | None = None
-            scratch_copy = work_dir / f"{wid}.rvt"
-            t_total = time.monotonic()
-            try:
-                t0 = time.monotonic()
-                run_cmd(
-                    [
-                        "dotnet", "tool", "run", "pe-revit", "--",
-                        "session", "start", "--id", wid, "--year", "2025",
-                        "--background", "--all-addins", "--plan", "--json",
-                    ],
-                    env=env,
-                    timeout=120,
-                )
-                s_code, s_out, s_err, _ = run_cmd(
-                    [
-                        "dotnet", "tool", "run", "pe-revit", "--",
-                        "session", "start", "--id", wid, "--year", "2025",
-                        "--background", "--all-addins", "--json",
-                    ],
-                    env=env,
-                    timeout=600,
-                )
-                phases["workerStartupMs"] = round((time.monotonic() - t0) * 1000.0, 2)
-                s_res = (parse_last_json(s_out) or {}).get("result") or {}
-                worker_pid = ((s_res.get("session") or {}).get("process") or {}).get("pid") or s_res.get("pid")
-                phases["workerPid"] = worker_pid
-                if s_code != 0 or s_res.get("phase") != "ready":
-                    raise RuntimeError(f"Worker start failed: {s_err[-400:]}")
-
-                t_copy = time.monotonic()
-                shutil.copy2(model_path, scratch_copy)
-                phases["copyMs"] = round((time.monotonic() - t_copy) * 1000.0, 2)
-
-                t_open = time.monotonic()
-                o_code, o_out, o_err, _ = run_cmd(
-                    [
-                        "dotnet", "tool", "run", "pe-revit", "--",
-                        "doc", "open", str(scratch_copy), "--id", wid,
-                        "--window", "headless", "--links", "allow", "--deadline", "4m", "--json",
-                    ],
-                    env=env,
-                    timeout=300,
-                )
-                phases["detachedOpenMs"] = round((time.monotonic() - t_open) * 1000.0, 2)
-                phases["copyAndOpenMs"] = round(phases["copyMs"] + phases["detachedOpenMs"], 2)
-                o_res = (parse_last_json(o_out) or {}).get("result") or {}
-                worker_doc = o_res.get("document") or {}
-                worker_open_id = worker_doc.get("openId")
-                worker_doc_key = worker_doc.get("key")
-                if o_code != 0 or not worker_open_id:
-                    raise RuntimeError(f"Worker doc open failed: {o_err[-400:]}")
-
-                if unload_worker_ifc and worker_doc_key:
-                    ul_file = work_dir / "unload-ifc.cs"
-                    ul_file.write_text(UNLOAD_IFC_SCRIPT, encoding="utf8")
-                    run_cmd(
-                        [
-                            sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
-                            "run", args.run_id, "--",
-                            *PEA_ARGV, "script", "execute", "--file", str(ul_file),
-                            "--permission-mode", "NoTransaction",
-                            "--document-key", worker_doc_key, "--json",
-                        ],
-                        cwd=PEA_CWD,
-                        env=env,
-                        timeout=180,
-                    )
-
-                # Capture worker fingerprint & measure revision/link check separately.
-                t_rev = time.monotonic()
-                wfp_code, wfp_out, _, _ = run_cmd(
-                    [
-                        sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
-                        "run", args.run_id, "--",
-                        *PEA_ARGV, "script", "execute", "--file", str(fp_file),
-                        "--permission-mode", "NoTransaction",
-                        "--document-key", worker_doc_key or "", "--json",
-                    ],
-                    cwd=PEA_CWD,
-                    env=env,
-                    timeout=300,
-                )
-                phases["revisionCheckMs"] = round((time.monotonic() - t_rev) * 1000.0, 2)
-                wfp_env = parse_last_json(wfp_out) or {}
-                worker_fp = (
-                    json.loads(wfp_env["data"])
-                    if isinstance(wfp_env.get("data"), str)
-                    else wfp_env.get("data", {})
-                )
-                t_link = time.monotonic()
-                p_links = {l["linkUniqueId"]: l for l in (primary_fp.get("links") or [])}
-                w_links = {l["linkUniqueId"]: l for l in (worker_fp.get("links") or [])}
-                link_mismatch = [
-                    lid
-                    for lid, pl in p_links.items()
-                    if lid not in w_links
-                    or w_links[lid].get("state") != pl.get("state")
-                    or w_links[lid].get("linkDocumentVersionGuid") != pl.get("linkDocumentVersionGuid")
-                    or w_links[lid].get("toHost") != pl.get("toHost")
-                ]
-                phases["linkCheckMs"] = round((time.monotonic() - t_link) * 1000.0, 2)
-                phases["linkMismatches"] = link_mismatch
-                phases["workerFingerprintExit"] = wfp_code
-
-                if cancel_mid:
-                    t_cancel = time.monotonic()
-                    run_cmd(
-                        [
-                            "dotnet", "tool", "run", "pe-revit", "--",
-                            "session", "stop", "--id", wid, "--unsaved", "discard", "--force", "--json",
-                        ],
-                        env=env,
-                        timeout=120,
-                    )
-                    while pid_alive(worker_pid):
-                        time.sleep(0.05)
-                    phases["cancelToGoneMs"] = round((time.monotonic() - t_cancel) * 1000.0, 2)
-                    phases["workerPidGone"] = not pid_alive(worker_pid)
-                    phases["totalMs"] = round((time.monotonic() - t_total) * 1000.0, 2)
-                    return phases
-
-                if mutate_primary_during:
-                    ed_file = work_dir / "edit-primary.cs"
-                    ed_file.write_text(EDIT_PRIMARY_SCRIPT, encoding="utf8")
-                    run_cmd(
-                        [
-                            sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
-                            "run", args.run_id, "--",
-                            *PEA_ARGV, "script", "execute", "--file", str(ed_file),
-                            "--permission-mode", "NoTransaction",
-                            "--document-key", primary_doc_key, "--json",
-                        ],
-                        cwd=PEA_CWD,
-                        env=env,
-                        timeout=180,
-                    )
-                    phases["primaryEditedDuringRun"] = True
-
-                # Acquire dense IFC scene on worker while measuring primary foreground latency.
-                fg_samples: list[float] = []
-                stop_fg = threading.Event()
-                fg_thread = threading.Thread(
-                    target=probe_foreground_loop,
-                    args=(stop_fg, args.run_id, primary_doc_key, env, fg_samples),
-                    daemon=True,
-                )
-                fg_thread.start()
-                try:
-                    item_res = run_incremental_scene(
-                        args.run_id,
-                        worker_doc_key or "",
-                        focus_ids,
-                        None,
-                        None,
-                        work_dir,
-                        env,
-                        measure_foreground=False,
-                    )
-                finally:
-                    stop_fg.set()
-                    fg_thread.join(timeout=30)
-
-                phases["items"] = [{"id": args.system, "elapsedMs": item_res["totalMs"], "slices": item_res["sliceCount"]}]
-                phases["primaryStall"] = {
-                    "longestApiHoldMs": max(fg_samples) if fg_samples else 0.0,
-                    "cumulativeApiHoldMs": round(sum(fg_samples), 2),
-                    "foregroundLatencyMs": fg_samples,
-                }
-                phases["publishedAsCurrent"] = (not link_mismatch) and (not mutate_primary_during)
-                phases["gap"] = (
-                    {"code": "link-mismatch", "links": link_mismatch}
-                    if link_mismatch
-                    else ({"code": "primary-changed-since-copy"} if mutate_primary_during else None)
-                )
-
-                # Separate doc close vs process stop memory recovery measurement.
-                mem_before = sample_pid_private_bytes(worker_pid)
-                t_close = time.monotonic()
-                run_cmd(
-                    [
-                        "dotnet", "tool", "run", "pe-revit", "--",
-                        "doc", "close", "--id", wid, "--doc", worker_open_id,
-                        "--unsaved", "discard", "--json",
-                    ],
-                    env=env,
-                    timeout=180,
-                )
-                phases["workerDocCloseMs"] = round((time.monotonic() - t_close) * 1000.0, 2)
-                mem_after_close = sample_pid_private_bytes(worker_pid)
-
-                t_stop = time.monotonic()
-                run_cmd(
-                    [
-                        "dotnet", "tool", "run", "pe-revit", "--",
-                        "session", "stop", "--id", wid, "--unsaved", "discard", "--force", "--json",
-                    ],
-                    env=env,
-                    timeout=180,
-                )
-                while pid_alive(worker_pid):
-                    time.sleep(0.05)
-                phases["workerProcessStopMs"] = round((time.monotonic() - t_stop) * 1000.0, 2)
-                phases["memory"] = {
-                    "workerBeforeCloseBytes": mem_before,
-                    "workerAfterDocCloseBytes": mem_after_close,
-                    "workerAfterStopBytes": 0 if not pid_alive(worker_pid) else sample_pid_private_bytes(worker_pid),
-                }
-                phases["totalMs"] = round((time.monotonic() - t_total) * 1000.0, 2)
-                return phases
-            finally:
-                if scratch_copy.exists():
-                    scratch_copy.unlink(missing_ok=True)
-
-        results["scenarios"]["cold-worker"] = run_worker_scenario("cold")
+        # 6. Warm single-shot repeats (apples-to-apples warm comparison against warm-incremental).
+        warm_ss_runs = [
+            run_live_scene(
+                args.run_id,
+                primary_doc_key,
+                focus_ids,
+                None,
+                None,
+                work_dir,
+                env,
+                require_single_shot=True,
+            )
+            for _ in range(args.baseline_repeats)
+        ]
+        results["scenarios"]["warm-single-shot"] = {
+            "repeats": warm_ss_runs,
+            "holdSummary": summarize_samples(
+                [r["primaryStall"]["longestApiHoldMs"] for r in warm_ss_runs if r["status"] == "ok"]
+            ),
+            "endToEndSummary": summarize_samples(
+                [r["totalMs"] for r in warm_ss_runs if r["status"] == "ok"]
+            ),
+        }
         write_receipt(out_path, results)
-        results["scenarios"]["warm-worker"] = run_worker_scenario("warm")
-        write_receipt(out_path, results)
-        results["scenarios"]["link-changed-gap"] = run_worker_scenario("linkgap", unload_worker_ifc=True)
-        write_receipt(out_path, results)
-        results["scenarios"]["cancel-mid-backlog"] = run_worker_scenario("cancel", cancel_mid=True)
-        write_receipt(out_path, results)
-        results["scenarios"]["primary-edited-during-worker"] = run_worker_scenario(
-            "edited", mutate_primary_during=True
-        )
-        write_receipt(out_path, results)
-        results["scenarios"]["post-edit-incremental"] = run_incremental_scene(
+
+        # 7. Post-edit incremental (real committed model mutation, checked exit & status).
+        edit_script = work_dir / "edit-primary.cs"
+        edit_script.write_text(EDIT_PRIMARY_SCRIPT, encoding="utf8")
+        edit_receipt = run_script_checked(args.run_id, primary_doc_key, edit_script, env, "post-edit-mutate")
+        post_edit_inc = run_live_scene(
             args.run_id, primary_doc_key, focus_ids, args.slice_ms, args.slice_elements, work_dir, env
         )
-        results["scenarios"]["post-edit-worker"] = run_worker_scenario("postedit")
+        post_edit_inc["editReceipt"] = edit_receipt
+        results["scenarios"]["post-edit-incremental"] = post_edit_inc
+        write_receipt(out_path, results)
 
-        warm_inc = results["scenarios"]["warm-incremental"]["repeats"]
-        cold_w = results["scenarios"]["cold-worker"]
+        # 8. Cold single-shot (close & reopen disposable copy so SessionAcquisition starts cold -> sessionHits=0).
+        reopened_key, _reopened_open_id = reopen_primary_document(
+            primary_session_id, primary_open_id, primary_doc_path, env
+        )
+        cold_ss = run_live_scene(
+            args.run_id,
+            reopened_key,
+            focus_ids,
+            None,
+            None,
+            work_dir,
+            env,
+            require_single_shot=True,
+        )
+        results["scenarios"]["cold-single-shot"] = cold_ss
+        write_receipt(out_path, results)
+
         gate = evaluate_gate(
-            baseline_stall_ms=[r["primaryStall"]["longestApiHoldMs"] for r in warm_inc],
-            baseline_e2e_ms=[r["totalMs"] for r in warm_inc],
-            worker_stall_ms=(cold_w.get("primaryStall") or {}).get("longestApiHoldMs"),
-            worker_e2e_ms=cold_w.get("totalMs"),
-            worker_memory_before_stop_bytes=(cold_w.get("memory") or {}).get("workerBeforeCloseBytes"),
-            worker_memory_after_doc_close_bytes=(cold_w.get("memory") or {}).get("workerAfterDocCloseBytes"),
-            worker_memory_after_stop_bytes=(cold_w.get("memory") or {}).get("workerAfterStopBytes"),
-            correspondence_gaps_enforced=(
-                not results["scenarios"]["link-changed-gap"].get("publishedAsCurrent", True)
-                and not results["scenarios"]["primary-edited-during-worker"].get("publishedAsCurrent", True)
-            ),
-            cancel_pid_gone=bool(results["scenarios"]["cancel-mid-backlog"].get("workerPidGone")),
+            cold_single_shot=cold_ss,
+            cold_incremental=cold_inc,
+            warm_single_shot_repeats=warm_ss_runs,
+            warm_incremental_repeats=warm_inc_runs,
+            post_edit_incremental=post_edit_inc,
         )
         results["verdict"] = gate
         results["verdictLine"] = gate["verdictLine"]
         results["finishedAtUtc"] = utc_iso()
         write_receipt(out_path, results)
         print(gate["verdictLine"], flush=True)
-        return 0
+        return 0 if gate["decision"] == "PASS_INCREMENTAL" else 1
     finally:
-        # Stop any stray auxiliary worker sessions started by this run, then tear down acceptance.
-        for wid in worker_sessions:
-            run_cmd(
-                [
-                    "dotnet", "tool", "run", "pe-revit", "--",
-                    "session", "stop", "--id", wid, "--unsaved", "discard", "--force", "--json",
-                ],
-                env=env,
-                timeout=60,
-            )
         td_code, td_out, td_err, td_ms = run_cmd(plan["teardownCommand"], env=env, timeout=300)
         results["teardown"] = {
             "exitCode": td_code,
@@ -1006,65 +1032,218 @@ def run_live(args: argparse.Namespace) -> int:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _fake_outcome(
+    *,
+    complete: Any = True,
+    limit_reason: str | None = None,
+    deferred: int | None = 0,
+    elements: int = 10,
+    longest_hold_ms: float | None = 120.0,
+    cumulative_hold_ms: float | None = None,
+    slice_count: int = 1,
+    basis_validations: int = 1,
+    ledger_touches: int = 10,
+    session_hits: int = 0,
+    native_geometry_calls: int = 10,
+    empty_work: bool = False,
+) -> dict[str, Any]:
+    if empty_work:
+        work: dict[str, Any] = {}
+    else:
+        work = {
+            "sliceCount": slice_count,
+            "basisValidations": basis_validations,
+            "ledgerTouches": ledger_touches,
+            "sessionHits": session_hits,
+            "nativeGeometryCalls": native_geometry_calls,
+            "memory": {
+                "startPrivateBytes": 1_000_000,
+                "endPrivateBytes": 1_100_000,
+                "peakPrivateBytes": 1_200_000,
+                "managedBytes": 500_000,
+            },
+            "phaseMilliseconds": {"plan": 10.0, "ledger": 2.0},
+        }
+        if longest_hold_ms is not None:
+            work["longestApiHoldMilliseconds"] = longest_hold_ms
+            work["cumulativeApiHoldMilliseconds"] = (
+                longest_hold_ms if cumulative_hold_ms is None else cumulative_hold_ms
+            )
+    return {
+        "kind": "executed",
+        "result": {
+            "kind": "immediate",
+            "data": {
+                "scene": {
+                    "elements": elements,
+                    "triangles": elements * 12,
+                    "work": work,
+                    "completeness": {
+                        "complete": complete,
+                        "limitReason": limit_reason,
+                        "deferredCandidates": deferred,
+                    },
+                }
+            },
+        },
+    }
+
+
 def run_selftest() -> int:
-    # 1. Passing gate: worker beats baseline noise on BOTH stall and e2e + memory recovered.
-    passed = evaluate_gate(
-        baseline_stall_ms=[420.0, 435.0, 428.0],
-        baseline_e2e_ms=[180000.0, 182500.0, 179200.0],
-        worker_stall_ms=18.0,
-        worker_e2e_ms=115000.0,
-        worker_memory_before_stop_bytes=3_200_000_000,
-        worker_memory_after_doc_close_bytes=1_100_000_000,
-        worker_memory_after_stop_bytes=0,
-        correspondence_gaps_enforced=True,
-        cancel_pid_gone=True,
+    # 1. Reject complete: null (exact B6 regression).
+    null_complete = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=None), "", 11369.37)
     )
-    assert passed["decision"] == "PASS_GATE", passed
-    assert passed["expandDispatch"] is True, passed
-    assert passed["docCloseReclaimedBytes"] == 2_100_000_000, passed
+    assert null_complete["status"] == "invalid", null_complete
+    assert "boolean" in (null_complete["error"] or ""), null_complete
 
-    # 2. Noise gate: worker improves stall, but e2e gain is inside baseline noise -> KEEP_INCREMENTAL.
-    noisy = evaluate_gate(
-        baseline_stall_ms=[420.0, 435.0, 428.0],
-        baseline_e2e_ms=[180000.0, 195000.0, 172000.0],
-        worker_stall_ms=20.0,
-        worker_e2e_ms=178000.0,
-        worker_memory_before_stop_bytes=3_200_000_000,
-        worker_memory_after_doc_close_bytes=3_100_000_000,
-        worker_memory_after_stop_bytes=0,
-        correspondence_gaps_enforced=True,
-        cancel_pid_gone=True,
+    # 2. Reject empty work: {} — MUST NOT substitute wall_ms!
+    empty_work = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, empty_work=True), "", 11369.37)
     )
-    assert noisy["decision"] == "KEEP_INCREMENTAL", noisy
-    assert noisy["expandDispatch"] is False, noisy
+    assert empty_work["status"] == "invalid", empty_work
+    assert empty_work["primaryStall"]["longestApiHoldMs"] == 0.0, empty_work
+    assert "work" in (empty_work["error"] or ""), empty_work
 
-    # 3. Memory leak / unrecovered process memory -> KEEP_INCREMENTAL.
-    leaked = evaluate_gate(
-        baseline_stall_ms=[420.0, 435.0, 428.0],
-        baseline_e2e_ms=[180000.0, 182000.0, 179000.0],
-        worker_stall_ms=15.0,
-        worker_e2e_ms=100000.0,
-        worker_memory_before_stop_bytes=3_200_000_000,
-        worker_memory_after_doc_close_bytes=3_200_000_000,
-        worker_memory_after_stop_bytes=1_500_000_000,
-        correspondence_gaps_enforced=True,
-        cancel_pid_gone=True,
+    # 3. Reject missing longestApiHoldMilliseconds — MUST NOT substitute wall_ms!
+    missing_hold = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, longest_hold_ms=None), "", 5000.0)
     )
-    assert leaked["decision"] == "KEEP_INCREMENTAL", leaked
-    assert leaked["memoryRecovered"] is False, leaked
+    assert missing_hold["status"] == "invalid", missing_hold
+    assert "longestApiHoldMilliseconds" in (missing_hold["error"] or ""), missing_hold
 
-    # 4. Insufficient repeats -> INCONCLUSIVE.
-    inc = evaluate_gate([400.0], [180000.0], 20.0, 100000.0, 100, 50, 0, True, True)
-    assert inc["decision"] == "INCONCLUSIVE", inc
+    # 4. Reject non-zero subprocess exit immediately.
+    nonzero_exit = run_scene_sequence(
+        lambda _s: (1, _fake_outcome(complete=True), "boom stderr", 42.0)
+    )
+    assert nonzero_exit["status"] == "invalid", nonzero_exit
+    assert "Non-zero subprocess exit code 1" in (nonzero_exit["error"] or ""), nonzero_exit
+
+    # 5. Reject terminal "slice-budget-exhausted" immediately without looping.
+    exhausted_calls = 0
+
+    def exhausted_fn(step: int) -> tuple[int, Any, str, float]:
+        nonlocal exhausted_calls
+        exhausted_calls += 1
+        return (
+            0,
+            _fake_outcome(
+                complete=False,
+                limit_reason="slice-budget-exhausted",
+                deferred=4,
+                elements=1,
+                longest_hold_ms=0.5,
+                session_hits=1,
+                native_geometry_calls=0,
+            ),
+            "",
+            25.0,
+        )
+
+    exhausted = run_scene_sequence(exhausted_fn)
+    assert exhausted["status"] == "invalid", exhausted
+    assert exhausted_calls == 1, exhausted_calls
+    assert "slice-budget-exhausted" in (exhausted["error"] or ""), exhausted
+
+    # 6. Reject stalled deferredCandidates (10 -> 10).
+    stalled = run_scene_sequence(
+        lambda step: (
+            0,
+            _fake_outcome(
+                complete=False,
+                limit_reason="slice-budget",
+                deferred=10,
+                elements=3,
+                longest_hold_ms=100.0,
+                session_hits=0,
+                native_geometry_calls=3,
+            ),
+            "",
+            150.0,
+        )
+    )
+    assert stalled["status"] == "invalid", stalled
+    assert stalled["sliceCount"] == 2, stalled
+    assert "stalled" in (stalled["error"] or "").lower(), stalled
+
+    # 7. Honest multi-slice pass + apples-to-apples evaluate_gate PASS_INCREMENTAL.
+    cold_inc_steps = [
+        (0, _fake_outcome(complete=False, limit_reason="slice-budget", deferred=6, elements=3, longest_hold_ms=210.0, session_hits=0, native_geometry_calls=3), "", 260.0),
+        (0, _fake_outcome(complete=False, limit_reason="slice-budget", deferred=3, elements=6, longest_hold_ms=225.0, session_hits=3, native_geometry_calls=3), "", 280.0),
+        (0, _fake_outcome(complete=True, limit_reason=None, deferred=0, elements=9, longest_hold_ms=190.0, session_hits=6, native_geometry_calls=3), "", 240.0),
+    ]
+    cold_inc = run_scene_sequence(lambda s: cold_inc_steps[s - 1])
+    cold_inc["foregroundProbe"] = {"latencyMs": [45.0, 52.0], "failures": []}
+    assert cold_inc["status"] == "ok", cold_inc
+    assert cold_inc["sliceCount"] == 3, cold_inc
+    assert cold_inc["primaryStall"]["longestApiHoldMs"] == 225.0, cold_inc
+    assert cold_inc["primaryStall"]["cumulativeApiHoldMs"] == 625.0, cold_inc
+
+    cold_ss = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=980.0, session_hits=0, native_geometry_calls=9), "", 1050.0),
+        require_single_shot=True,
+    )
+    cold_ss["foregroundProbe"] = {"latencyMs": [940.0], "failures": []}
+    assert cold_ss["status"] == "ok", cold_ss
+
+    warm_inc_reps = []
+    for hold in (18.0, 21.0, 19.5):
+        r = run_scene_sequence(
+            lambda _s, h=hold: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=h, session_hits=9, native_geometry_calls=0), "", h + 15.0)
+        )
+        r["foregroundProbe"] = {"latencyMs": [12.0], "failures": []}
+        warm_inc_reps.append(r)
+
+    warm_ss_reps = []
+    for hold in (20.0, 22.0, 19.0):
+        r = run_scene_sequence(
+            lambda _s, h=hold: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=h, session_hits=9, native_geometry_calls=0), "", h + 15.0),
+            require_single_shot=True,
+        )
+        r["foregroundProbe"] = {"latencyMs": [14.0], "failures": []}
+        warm_ss_reps.append(r)
+
+    post_edit = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=10, longest_hold_ms=95.0, session_hits=9, native_geometry_calls=1), "", 130.0)
+    )
+    post_edit["foregroundProbe"] = {"latencyMs": [30.0], "failures": []}
+
+    passed = evaluate_gate(cold_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert passed["decision"] == "PASS_INCREMENTAL", passed
+    assert passed["passed"] is True, passed
+    assert passed["cold"]["holdReductionMs"] == 755.0, passed
+
+    # 8. Reject contaminated "cold" run (sessionHits > 0) and failed foreground probe -> INVALID.
+    contaminated_ss = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=980.0, session_hits=4, native_geometry_calls=5), "", 1050.0),
+        require_single_shot=True,
+    )
+    contaminated_ss["foregroundProbe"] = {"latencyMs": [940.0], "failures": []}
+    invalid_cold = evaluate_gate(contaminated_ss, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert invalid_cold["decision"] == "INVALID", invalid_cold
+
+    bad_probe_inc = dict(cold_inc)
+    bad_probe_inc["foregroundProbe"] = {"latencyMs": [45.0], "failures": [{"exitCode": 1}]}
+    invalid_probe = evaluate_gate(cold_ss, bad_probe_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert invalid_probe["decision"] == "INVALID", invalid_probe
+
+    # 9. Honest FAIL_GATE when cold incremental does NOT reduce longestApiHoldMilliseconds.
+    slower_inc = run_scene_sequence(
+        lambda _s: (0, _fake_outcome(complete=True, deferred=0, elements=9, longest_hold_ms=1100.0, session_hits=0, native_geometry_calls=9), "", 1200.0)
+    )
+    slower_inc["foregroundProbe"] = {"latencyMs": [1050.0], "failures": []}
+    failed_gate = evaluate_gate(cold_ss, slower_inc, warm_ss_reps, warm_inc_reps, post_edit)
+    assert failed_gate["decision"] == "FAIL_GATE", failed_gate
+    assert failed_gate["passed"] is False, failed_gate
 
     print(
         json.dumps(
             {
                 "selftest": "ok",
-                "cases": 4,
+                "cases": 9,
                 "passedLine": passed["verdictLine"],
-                "noisyLine": noisy["verdictLine"],
-                "leakedLine": leaked["verdictLine"],
+                "invalidColdLine": invalid_cold["verdictLine"],
+                "failedGateLine": failed_gate["verdictLine"],
             },
             indent=2,
         )
@@ -1076,11 +1255,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="J6 Protect designing measurement runner (Chadds R25).")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", "--dry-run", dest="plan", action="store_true", help="Print execution plan JSON without launching Revit.")
-    mode.add_argument("--selftest", action="store_true", help="Run deterministic gate/noise self-tests on Linux.")
+    mode.add_argument("--selftest", action="store_true", help="Run deterministic honesty & gate self-tests on Linux.")
     mode.add_argument("--run", action="store_true", help="Execute full single-job measurement on windows-desk.")
     parser.add_argument("--model", default=None, help=f"Path to {DEFAULT_MODEL_NAME}")
     parser.add_argument("--system", default=DEFAULT_SYSTEM, help="Pinned Chadds system in fixture.json (default: SA 7)")
-    parser.add_argument("--baseline-repeats", type=int, default=3, help="Warm baseline repeats for noise band (default: 3)")
+    parser.add_argument("--baseline-repeats", type=int, default=3, help="Warm repeats for noise band (default: 3)")
     parser.add_argument("--slice-ms", type=float, default=250.0, help="Incremental slice max API-thread hold in ms (default: 250)")
     parser.add_argument("--slice-elements", type=int, default=250, help="Incremental slice max newly acquired elements (default: 250)")
     parser.add_argument("--run-id", default="j6-acquire", help="tools/acceptance.py run id (default: j6-acquire)")
