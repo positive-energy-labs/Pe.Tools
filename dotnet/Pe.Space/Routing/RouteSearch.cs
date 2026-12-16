@@ -9,6 +9,7 @@ public sealed partial class CorridorRouter {
         private readonly SceneFocusIndex _index = new(obstacles.Select(o => o.Box.Expand(o.Error)).ToArray());
         private readonly double _pad = route.Elbow + route._clearance + 1e-7;
         private int _remaining = 100_000;
+        private bool _blind;
         public string Refusal { get; private set; } = "No path found with the requested leads, turn room and clearance.";
 
         public IEnumerable<Vec3[]> Candidates() {
@@ -43,23 +44,30 @@ public sealed partial class CorridorRouter {
 
             // Cross the middle of the corridor freely, then on each side and at each elevation.
             // The extra planes change only the search. Verification never consults the grid.
-            for (var variant = 0; variant < 5 && this._remaining > 0; variant++) {
+            for (var variant = 0; variant < 5 && this._remaining > 0; variant++)
+                if (Trace(variant) is { } path) yield return path;
+            // Boxed in (a lead exit inside another body, such as a sibling branch at a shared tap): propose the one
+            // obstacle-blind path so Verify, still the only verdict owner, names the first body that blocks it.
+            if (seen.Count == 0 && this._remaining > 0) {
+                this._blind = true;
+                if (Trace(0) is { } path) yield return path;
+            }
+
+            Vec3[]? Trace(int variant) {
                 var across = (span + 1 + (variant - 1) / 2) % 3;
                 var sign = variant % 2 == 1 ? 1 : -1;
                 var line = new List<Vec3> { a.Point, exits[0] };
-                var found = true;
                 var heading = Axis(a.Direction);
                 for (var i = 1; i < stops.Length; i++) {
                     if (stops[i] == stops[i - 1]) continue;
                     var landing = i == stops.Length - 1 ? Axis(b.Direction) : -1;
-                    if (!this.Connect(axes, stops[i - 1], stops[i], landing, ref heading, Blocked, line)) { found = false; break; }
+                    if (!this.Connect(axes, stops[i - 1], stops[i], landing, ref heading, Blocked, line)) return null;
                 }
-                if (!found) continue;
                 line.Add(b.Point);
                 var path = Simplify(line).ToArray();
-                if (seen.Any(previous => previous.SequenceEqual(path))) continue;
+                if (seen.Any(previous => previous.SequenceEqual(path))) return null;
                 seen.Add(path);
-                yield return path;
+                return path;
 
                 bool Blocked(Vec3 p, Vec3 q) {
                     var cut = Coord(mid, span);
@@ -91,7 +99,7 @@ public sealed partial class CorridorRouter {
             }
         }
 
-        private bool Clear(Aabb reach) => route.Corridor.Contains(reach) && !this._index.Overlaps(reach, 0);
+        private bool Clear(Aabb reach) => route.Corridor.Contains(reach) && (this._blind || !this._index.Overlaps(reach, 0));
         private bool Bend(Vec3 p) => this.Clear(Aabb.Empty.Include(p).Expand(this._pad));
 
         private static double Coord(Vec3 p, int i) => i == 0 ? p.X : i == 1 ? p.Y : p.Z;
@@ -114,6 +122,10 @@ public sealed partial class CorridorRouter {
                 Array.BinarySearch(axes[2], start.Z), heading);
             var cost = new Dictionary<Node, double> { [first] = 0 };
             var parent = new Dictionary<Node, Node>();
+            // The bend each run leaves (none for a leg's first run): two bends need both setbacks between them, as
+            // Verify requires. A lead exit already carries its own setback.
+            var bend = new Dictionary<Node, Vec3?> { [first] = null };
+            bool Spaced(Vec3? from, Vec3 at) => from is not { } b || (at - b).Length >= 2 * route.Setback;
             // A serial breaks all ties deterministically, including on .NET Framework.
             var queue = new SortedSet<Visit> { new(0, 0, first, 0) };
             var serial = 0;
@@ -146,10 +158,13 @@ public sealed partial class CorridorRouter {
                     var q = At(next);
                     var turn = n.Axis >= 0 && n.Axis != axis;
                     var candidate = entry.Cost + (p - q).Length + (turn ? route.Size : 0);
+                    var run = turn ? p : bend[n];
                     if (cost.TryGetValue(next, out var best) && best <= candidate || blocked(p, q)
-                        || turn && !this.Bend(p) || q == end && landing >= 0 && axis != landing && !this.Bend(q)) continue;
+                        || turn && (!Spaced(bend[n], p) || !this.Bend(p))
+                        || q == end && landing >= 0 && axis != landing && (!Spaced(run, q) || !this.Bend(q))) continue;
                     cost[next] = candidate;
                     parent[next] = n;
+                    bend[next] = run;
                     queue.Add(new(candidate + Remaining(q), ++serial, next, candidate));
                 }
             }
