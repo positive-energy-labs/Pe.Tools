@@ -1,4 +1,5 @@
 using System.Numerics;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
 using Pe.Space.Routing;
@@ -8,9 +9,14 @@ namespace Pe.Shared.Portable.Tests;
 
 public sealed class SpaceRouteTests {
     private static readonly Placement Host = new("doc", null);
+    private static readonly DocumentOpenFence Fence = new("incarnation", "open-1", 0);
     private static readonly SourceObservation Observation = new(Host, "doc",
-        new(RevisionKind.Observed, 9, null, null, new("incarnation", "open-1", 0)),
-        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SceneSourceState.Loaded);
+        new(RevisionKind.Observed, 9, null, null, Fence, new("doc", "source", Fence, 9)),
+        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SceneSourceState.Loaded, "1,3");
+    private static SourceObservation Linked(Placement placement) => Observation with {
+        Placement = placement, DocumentKey = "link-doc",
+        Revision = Observation.Revision with { Basis = new("link-doc", "link-source", Fence, 9) }
+    };
     private static readonly Aabb LeadBox = new(2.3, 9.7, 5.7, 2.6, 10.3, 6.3);
     private static readonly Aabb Beam = new(15, -5, 5.5, 16, 25, 12);
     private static readonly RouteRequest Corridor = new([0, 0, .5, 32, 20, 11.5],
@@ -42,7 +48,9 @@ public sealed class SpaceRouteTests {
                           from value in new[] { x, y, z } select value).ToArray();
         var resolved = new Resolved([SourceKind.Host], ["Body"], [PrimKind.Solid, PrimKind.Mesh], [], [], region, [reach]);
         var evidence = new SpatialEvidence("doc", 9, DateTime.UtcNow, SpatialEvidence.HostInternalFt, resolved, [Observation],
-            rows.Select(r => new Acquisition(Host, r.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)).ToArray(), []);
+            rows.Select(r => new Acquisition(Host, r.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)).ToArray(), []) {
+            SearchedRegion = new("doc", Fence, 9, region, resolved with { Categories = [] }, [], [Observation])
+        };
         return new(evidence, new(0, SourceKind.Host, Host, "doc", [..rows], [..triangles]));
 
         void Add(long id, Aabb b) {
@@ -224,6 +232,35 @@ public sealed class SpaceRouteTests {
         Unknown(Capture(LeadBox).Solve(edit, () => [next]));
     }
 
+    [TestCase("missing")]
+    [TestCase("lost basis")]
+    [TestCase("duplicate host")]
+    [TestCase("duplicate placement")]
+    [TestCase("omitted")]
+    [TestCase("stale")]
+    [TestCase("worksets")]
+    [TestCase("rules")]
+    [TestCase("reach")]
+    public void InvalidSearchWitnessCannotCertify(string defect) {
+        var read = Capture();
+        var e = read.Evidence;
+        var region = e.SearchedRegion!;
+        var lost = Observation with { Revision = Observation.Revision with { Basis = null } };
+        var evidence = defect switch {
+            "missing" => e with { SearchedRegion = null },
+            "lost basis" => e with { Sources = [lost], SearchedRegion = region with { Sources = [lost] } },
+            "duplicate host" => e with { Sources = [Observation, Observation] },
+            "duplicate placement" => e with { SearchedRegion = region with { Sources = [Observation, Observation] } },
+            "omitted" => e with { SearchedRegion = region with { Omissions = [new(Host, "lost", CoverageReason.PartialGeometry)] } },
+            "stale" => e with { SearchedRegion = region with { Revision = 8 } },
+            "worksets" => e with { SearchedRegion = region with { Sources = [Observation with { OpenWorksets = "1" }] } },
+            "rules" => e with { SearchedRegion = region with { Rules = region.Rules with { Categories = ["Body"] } } },
+            "reach" => e with { SearchedRegion = region with { Reach = region.Reach.Expand(1) } },
+            _ => throw new ArgumentOutOfRangeException(nameof(defect))
+        };
+        Unknown((read with { Evidence = evidence }).Solve(Corridor with { CheckPolyline = Straight }));
+    }
+
     [Test]
     public void MissingCoverageRowsSourcesOrScopeNeverCertify() {
         var read = Capture();
@@ -282,10 +319,14 @@ public sealed class SpaceRouteTests {
     public void PlacedSourceIdentityAndTransformBelongToTheFinalObservation() {
         var host = Capture();
         var placed = new Placement("doc", "instance-a");
-        var link = Observation with { Placement = placed, DocumentKey = "link-doc" };
+        var link = Linked(placed);
         var other = Capture(LeadBox);
         var basis = host.Evidence with {
             Sources = [Observation, link],
+            SearchedRegion = host.Evidence.SearchedRegion! with {
+                Sources = [Observation, link],
+                Rules = host.Evidence.SearchedRegion.Rules with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
+            },
             Acquisition = [..host.Evidence.Acquisition, ..other.Evidence.Acquisition.Select(a => a with { Placement = placed })],
             Resolved = host.Evidence.Resolved with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
         };
@@ -301,6 +342,17 @@ public sealed class SpaceRouteTests {
         var clearBasis = basis with { Acquisition = basis.Acquisition.Take(4).ToArray() };
         RouteSource<Triangle3>[] clearSources = [host.Source, clearSource];
         Assert.That(router.Solve(clearBasis, clearSources, () => clearBasis.Sources).Certified, Has.Count.EqualTo(1));
+        var lost = link with { Revision = link.Revision with { Basis = null } };
+        foreach (SourceObservation[] invalid in new[] {
+            new[] { Observation, link, link },
+            [Observation, lost],
+            [Observation, link with { Availability = SceneSourceState.Unloaded }]
+        }) {
+            var damaged = clearBasis with {
+                Sources = invalid, SearchedRegion = clearBasis.SearchedRegion! with { Sources = invalid }
+            };
+            Unknown(router.Solve(damaged, clearSources, () => invalid));
+        }
         var moved = link.ToHost.ToArray();
         moved[12] = 1;
         Unknown(router.Solve(clearBasis, clearSources, () => [Observation, link with { ToHost = moved }]));
@@ -361,10 +413,14 @@ public sealed class SpaceRouteTests {
             Triangle3.FromPacked(Placed(t.A), Placed(t.B), Placed(t.C), t.Prim)).ToArray());
         var host = Capture();
         var placed = new Placement("doc", "instance-a");
-        var link = Observation with { Placement = placed, DocumentKey = "link-doc",
+        var link = Linked(placed) with {
             ToHost = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-offset,0,1] };
         var basis = host.Evidence with {
             Sources = [Observation, link],
+            SearchedRegion = host.Evidence.SearchedRegion! with {
+                Sources = [Observation, link],
+                Rules = host.Evidence.SearchedRegion.Rules with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
+            },
             Acquisition = [..host.Evidence.Acquisition, new(placed, "body-7", AcquisitionOutcome.Acquired, AcquisitionReason.None)],
             Resolved = host.Evidence.Resolved with { Sources = [SourceKind.Host, SourceKind.RevitLink] }
         };

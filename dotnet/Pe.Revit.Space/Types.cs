@@ -60,8 +60,6 @@ public struct Tri : ITriangle {
 internal static class NativeGeometry {
     internal static Vec3 AsVector(this XYZ p) => new(p.X, p.Y, p.Z);
     internal static XYZ AsXyz(this Vec3 p) => new(p.X, p.Y, p.Z);
-    internal static Frame3 AsFrame(this Transform t) =>
-        new(t.Origin.AsVector(), t.BasisX.AsVector(), t.BasisY.AsVector(), t.BasisZ.AsVector());
 
     internal static bool Within(this Bvh tree, Tri t, double radius) => tree.WithinPackedTriangle(t.A, t.B, t.C, radius);
 

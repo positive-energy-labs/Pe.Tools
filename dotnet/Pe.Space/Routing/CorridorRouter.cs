@@ -91,7 +91,7 @@ public sealed partial class CorridorRouter {
         var before = clock.Elapsed.TotalMilliseconds;
         cancellation.ThrowIfCancellationRequested();
         var current = observeNow();
-        if (current is null || !evidence.SameSources(evidence with { Sources = current }))
+        if (current is null || !SourceObservations.SameSources(evidence.Sources, current))
             uncertainty = "Source placement or revision changed during routing. Reacquire the corridor.";
         verificationMs += clock.Elapsed.TotalMilliseconds - before;
         // Rank the final verdicts before limiting options so blocked paths cannot displace uncertain detours.

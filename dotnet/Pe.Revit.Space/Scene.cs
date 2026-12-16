@@ -379,11 +379,12 @@ public static class Scene {
             world.Representation = context.ToString();
             world.AcquisitionRequested = !overview;
             world.Reused = sessionHits > 0 && budget.GeometryCalls == 0;
-            if (!overview && context != SceneContextRepresentation.None && crop is { } sceneScope) {
+            if (!overview && context != SceneContextRepresentation.None && proximity is null && crop is { } sceneScope) {
                 var omissions = world.OmissionsFor(world.Partitions).ToList();
                 if (limit is not null && !omissions.Any(o => o.Box is null))
                     omissions.Add(new Omission(world.Partitions[0].Placement, null, CoverageReason.Deferred, null));
-                world.SearchedRegion = world.AskedRegion(sceneScope, curves: false) with { Omissions = omissions };
+                var searched = world.AskedRegion(sceneScope, curves: false);
+                if (searched.Rules.CoversBox(sceneScope)) world.SearchedRegion = searched with { Omissions = omissions };
             }
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,

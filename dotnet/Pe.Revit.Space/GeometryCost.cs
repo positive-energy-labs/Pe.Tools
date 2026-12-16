@@ -22,8 +22,9 @@ internal static class GeometryLedger {
         SessionAcquisition.Renamed(oldKey, newKey);
     }
     internal static void Touch(Element element) {
-        var key = PeDocumentIdentity.KeyOf(element.Document).Value;
-        var entry = new TessellatedElement(key, SpaceWorld.Epoch(element.Document), element.Id.Value());
+        var basis = PeDocumentIdentity.Observe(element.Document);
+        var key = basis.Key.Value;
+        var entry = new TessellatedElement(key, basis.Revision, element.Id.Value());
         lock (Sync) {
             if (!Retained.TryGetValue(key, out var ids)) Retained[key] = ids = [];
             ids.Add(entry);

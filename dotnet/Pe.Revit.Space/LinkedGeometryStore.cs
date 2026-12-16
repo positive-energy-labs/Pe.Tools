@@ -112,7 +112,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link";
             return new LinkedGeometryStore(Directory("link", identity), identity) {
                 _session = loaded.VersionGUID, Lifetime = OpenLifetime.Of(doc),
-                Worksets = OpenWorksets(doc), Frame = transform.IsIdentity ? null : new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
+                Worksets = SessionAcquisition.OpenWorksets(doc), Frame = transform.IsIdentity ? null : new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
                     .SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()
             };
         } catch (Exception ex) {
@@ -128,7 +128,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             if (doc.IsModified || doc.IsModifiable) return null;
             using var loaded = Document.GetDocumentVersion(doc);
             if (loaded.VersionGUID == Guid.Empty || loaded.NumberOfSaves < 1) return null;
-            return Host(generation, $"{doc.Application.VersionNumber}|{doc.Application.VersionBuild}||{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{Placement(Transform.Identity)}");
+            return Host(generation, $"{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|{SessionAcquisition.OpenWorksets(doc)}|{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{Placement(Transform.Identity)}");
         } catch (Exception ex) {
             Log.Debug(ex, "Host geometry cache identity unavailable; extracting current geometry");
             return null;
@@ -156,11 +156,6 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             catch (Exception ex) { Log.Debug(ex, "Closed host geometry pack kept at {Path}", pack); }
         }
     }
-
-    /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
-    ///     is kept, so a record is served only under the worksets it was captured with. UNPROVEN on Revit: no workshared link fixture has run it.</summary>
-    private static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",", new FilteredWorksetCollector(doc)
-        .OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen).Select(w => w.Id.IntegerValue).OrderBy(id => id));
 
     private static string Placement(Transform transform) => string.Join(",", new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
         .SelectMany(p => new[] { p.X, p.Y, p.Z }).Select(v => v.ToString("R", CultureInfo.InvariantCulture)));

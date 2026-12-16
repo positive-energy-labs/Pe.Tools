@@ -22,7 +22,6 @@ public enum SceneRunShape {
 public enum SceneBoxFrame {
     [EnumMember(Value = "bounds")] Bounds,
     [EnumMember(Value = "symbol")] Symbol,
-    [EnumMember(Value = "triangles")] Triangles,
     [EnumMember(Value = "link")] Link
 }
 /// <param name="ContextPaddingFt">Reach: context is what lies within this distance of each focus element's own box, never a crop around the whole focus.</param>

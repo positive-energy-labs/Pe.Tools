@@ -286,7 +286,7 @@ public static class Verbs {
         if (stamp.DocumentKey != hostKey || stamp.Frame != SpatialEvidence.HostInternalFt)
             throw new PartitionException($"malformed capture: {stage} document or coordinate frame mismatch");
         if (stamp.Revision != expected.Revision || stamp.ObservedAt != expected.ObservedAt
-            || !stamp.SameSources(expected))
+            || !SourceObservations.SameSources(stamp.Sources, expected.Sources))
             throw new PartitionException($"stale capture: {stage} Space evidence changed during capture");
     }
 

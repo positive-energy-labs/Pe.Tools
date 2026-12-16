@@ -38,8 +38,9 @@ public enum RevisionUnavailableReason {
 }
 public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, string? Version, RevisionUnavailableReason? Reason,
     DocumentOpenFence? Opening = null, DocumentBasisRef? Basis = null);
+/// <summary>OpenWorksets is the sorted list of open user workset ids, empty for an unshared document.</summary>
 public sealed record SourceObservation(Placement Placement, string? DocumentKey, SourceRevision Revision,
-    IReadOnlyList<double> ToHost, SceneSourceState Availability);
+    IReadOnlyList<double> ToHost, SceneSourceState Availability, string OpenWorksets);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
 public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count);
 
@@ -48,12 +49,29 @@ public enum RepresentationKind {
     [EnumMember(Value = "native-curves")] NativeCurves
 }
 
+public static class SourceObservations {
+    public static bool SameSources(IReadOnlyList<SourceObservation> left, IReadOnlyList<SourceObservation> right) =>
+        left.Count == right.Count && left.Select(s => s.Placement).Distinct().Count() == left.Count
+        && left.All(s => right.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey
+            && o.Revision == s.Revision && o.Availability == s.Availability && o.OpenWorksets == s.OpenWorksets
+            && o.ToHost.SequenceEqual(s.ToHost)));
+
+    public static bool HasBasis(IReadOnlyList<SourceObservation> sources, string key, long revision, DocumentOpenFence opening) =>
+        sources is { Count: > 0 } && sources.Select(s => s.Placement).Distinct().Count() == sources.Count
+        && sources.Any(s => s.Placement.LinkUniqueId is null && s.DocumentKey == key
+            && s.Revision.ChangeRevision == revision && s.Revision.Opening == opening && s.Availability == SceneSourceState.Loaded)
+        && sources.All(s => s.Placement.HostDocumentKey == key && s.OpenWorksets is not null
+            && s.ToHost is { Count: 16 } && s.ToHost.All(v => !double.IsNaN(v) && !double.IsInfinity(v))
+            && (s.Availability != SceneSourceState.Loaded || s.Revision.Kind == RevisionKind.Observed
+                && s.Revision.Basis is { Fence: { } fence } basis && !string.IsNullOrWhiteSpace(basis.Key)
+                && !string.IsNullOrWhiteSpace(basis.Source) && !string.IsNullOrWhiteSpace(fence.IncarnationId)
+                && !string.IsNullOrWhiteSpace(fence.OpenId) && basis.Key == s.DocumentKey
+                && fence == s.Revision.Opening && basis.Revision == s.Revision.ChangeRevision));
+}
+
 /// <summary>Source-local identity of one native reading. The same linked element read through two link
 /// instances has one key: placement is never part of it, so a reading is reusable across placements.</summary>
 public sealed record ObservationKey(string SourceDocumentKey, string UniqueId, string VersionGuid, RepresentationKind Representation);
-
-/// <summary>One reading placed in a host. ToHost is the column-major 4x4 source-to-host transform.</summary>
-public sealed record PlacedObservation(ObservationKey Key, Placement Placement, IReadOnlyList<double> ToHost);
 
 /// <summary>Something inside a searched reach that was not read. Box null means its extent is unknown,
 /// so it withholds the whole region. Subject null means the whole placement (an unread source).</summary>
@@ -77,7 +95,8 @@ public sealed record SearchedRegion(
     long Revision,
     Aabb Reach,
     Resolved Rules,
-    IReadOnlyList<Omission> Omissions
+    IReadOnlyList<Omission> Omissions,
+    IReadOnlyList<SourceObservation> Sources
 );
 
 /// <summary>How a set of SDK document changes affects a previously searched region.</summary>
@@ -110,8 +129,6 @@ public sealed record RegionRebase(
     IReadOnlyList<SourceRebaseSpan> Spans,
     IReadOnlyList<RegionRebaseSubject> Entrants,
     IReadOnlyList<RegionRebaseSubject> Departures,
-    bool ClearValid,
-    bool BlockedValid,
     RegionGap? Gap = null,
     string? Reason = null
 );
@@ -122,28 +139,18 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     IReadOnlyList<CoverageGap> Coverage) : IObserved {
     public const string HostInternalFt = "host-internal-ft";
     public GeometryCost? GeometryCost { get; init; }
-    /// <summary>The searched region this acquisition covered (with any omissions inside its reach), or null when no acquisition was performed.</summary>
+    /// <summary>Null unless the acquisition searched one complete box under the recorded rules.</summary>
     public SearchedRegion? SearchedRegion { get; init; }
     /// <summary>True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.</summary>
     public bool Reused { get; init; }
     /// <summary>Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.</summary>
     public RegionRebase? Rebase { get; init; }
 
-    public bool SameSources(SpatialEvidence other) => this.Sources.Count == other.Sources.Count
-        && this.Sources.All(s => other.Sources.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey
-            && o.Revision == s.Revision && o.Availability == s.Availability && o.ToHost.SequenceEqual(s.ToHost)));
-
     /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
         if (this.DocumentKey != documentKey || this.Revision != revision || this.ObservedAt == default
-            || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested || this.Sources.Count == 0
-            || this.Sources.Select(s => s.Placement).Distinct().Count() != this.Sources.Count
-            || !this.Sources.Any(s => s.Placement.LinkUniqueId is null && s.DocumentKey == documentKey
-                && s.Revision.ChangeRevision == revision && s.Revision.Opening == opening && s.Availability == SceneSourceState.Loaded)
-            || this.Sources.Any(s => s.Placement.HostDocumentKey != documentKey
-                || s.ToHost.Count != 16 || s.ToHost.Any(v => double.IsNaN(v) || double.IsInfinity(v))
-                || s.Availability == SceneSourceState.Loaded && (s.DocumentKey is null || s.Revision.Kind != RevisionKind.Observed || s.Revision.ChangeRevision is null || s.Revision.Opening is null)
-                || (s.Revision.Basis is { } basis && (basis.Key != s.DocumentKey || basis.Fence != s.Revision.Opening || basis.Revision != s.Revision.ChangeRevision)))
+            || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested
+            || !SourceObservations.HasBasis(this.Sources, documentKey, revision, opening)
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
             throw new InvalidOperationException("Space evidence has no matching observed document basis.");

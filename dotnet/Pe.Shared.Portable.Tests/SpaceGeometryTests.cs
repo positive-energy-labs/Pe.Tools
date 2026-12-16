@@ -185,8 +185,6 @@ public sealed class SpaceGeometryTests {
         Assert.That(mirrored.All(t => (t.B - t.A).Cross(t.C - t.A).Dot(t.A - center) > 0), Is.True);
         Assert.That(mirrored.Select(frame.Place), Is.EqualTo(faces));
         Assert.That(ClosedSolid.Classify(mirrored, center, PrimKind.Solid, true), Is.EqualTo(Containment.Inside));
-        var fit = TriangleBox.Fit(mirrored, () => { });
-        Assert.That(fit!.Bounds(), Is.EqualTo(new Aabb(-62, 0, 0, -60, 2, 1)));
         var path = new SweepPath([new(-64, 1, 1.75), new(-58, 1, 1.75)], 1, 0.5, 1);
         var near = path.Nearest(0, Bvh<Triangle3>.Build(mirrored), null, out _)!.Value;
         Assert.That((near.Verdict, near.Gap, near.Point.Z, near.Prim), Is.EqualTo(("NEAR", 0.5, 1d, 7)));

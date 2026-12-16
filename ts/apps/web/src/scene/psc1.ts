@@ -14,10 +14,7 @@ export type Psc1Metadata = RevitDetailSpaceScene.Artifact.SceneMetadata;
 export const SCENE_FORMAT = "space-scene-v6";
 
 type SceneBoxFrame = RevitDetailSpaceScene.Artifact.SceneBoxFrame;
-const BOX_FRAMES = { bounds: true, symbol: true, triangles: true, link: true } satisfies Record<
-  SceneBoxFrame,
-  true
->;
+const BOX_FRAMES = { bounds: true, symbol: true, link: true } satisfies Record<SceneBoxFrame, true>;
 const RUN_SHAPES = { round: true, rectangular: true, oval: true } satisfies Record<
   RevitDetailSpaceScene.Artifact.SceneRunShape,
   true

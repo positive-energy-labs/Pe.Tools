@@ -68,7 +68,7 @@ public sealed class SpaceCoverageProofTests {
             Assert.That(unread.Evidence.Sources.Where(s => s.Availability != SceneSourceState.Loaded).Select(s => s.Placement.LinkUniqueId),
                 Is.EquivalentTo(new[] { first.UniqueId, second.UniqueId }));
             Assert.That(unread.Evidence.Coverage.Count(g => g.Reason == CoverageReason.SourceUnread), Is.EqualTo(2));
-            Assert.That(status.Evidence.SameSources(unread.Evidence), Is.True);
+            Assert.That(SourceObservations.SameSources(status.Evidence.Sources, unread.Evidence.Sources), Is.True);
             Assert.That(status.Evidence.Resolved.AcquisitionRequested, Is.False);
         } finally {
             document.Close(false);
