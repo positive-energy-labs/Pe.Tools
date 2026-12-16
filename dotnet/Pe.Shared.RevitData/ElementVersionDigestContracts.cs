@@ -1,6 +1,8 @@
 using Newtonsoft.Json;
 using Pe.Shared.RevitData.Serialization;
+using System.Globalization;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Pe.Shared.RevitData;
@@ -21,9 +23,12 @@ public sealed record ElementVersionRow(
 );
 
 /// <summary>
-///     Every non-type element of one document at one version. Document identity is the first three fields of
+///     The elements of one document at one version. Document identity is the first three fields of
 ///     <see cref="RevitDocumentSummary" />. <c>Element.VersionGuid</c> is a valid identity only at a save boundary
 ///     (it does not tick per transaction), so <c>HasUnsavedChanges</c> says when the rows may be older than the model.
+///     <c>Scope</c> names which elements were read (<see cref="ElementVersionDigests.PhysicalScope" /> for sync
+///     captures, <see cref="ElementVersionDigests.AllElementsScope" /> for an explicit diagnostic read); two digests of
+///     different scopes are never compared.
 /// </summary>
 public sealed record ElementVersionDigest(
     string DocumentKey,
@@ -33,126 +38,145 @@ public sealed record ElementVersionDigest(
     int NumberOfSaves,
     bool HasUnsavedChanges,
     IReadOnlyList<ElementVersionRow> Rows,
-    int SchemaVersion = ElementVersionDigests.SchemaVersion,
-    string? Source = null
+    string Scope,
+    string Source,
+    int SchemaVersion = ElementVersionDigests.SchemaVersion
 );
 
-/// <summary>An element present in both digests whose version guid differs.</summary>
-/// <param name="BoxChanged">A box appeared, vanished, or one coordinate moved more than the tolerance.</param>
-public sealed record ElementVersionChange(ElementVersionRow Before, ElementVersionRow After, bool BoxChanged);
+/// <summary>Missing change evidence between two revisions of one opening. A null <c>FromRevision</c> is open:
+/// nothing earlier in this opening was retained.</summary>
+/// <param name="Reason"><c>opening</c>, <c>incomplete-edit</c>, <c>capture-lost</c> or <c>spool-full</c>.</param>
+public sealed record SyncGap(long? FromRevision, long ToRevision, string Reason, int Count = 1);
 
-public sealed record ElementVersionDiff(
-    IReadOnlyList<ElementVersionRow> Created,
-    IReadOnlyList<ElementVersionRow> Deleted,
-    IReadOnlyList<ElementVersionChange> Changed,
-    int UnchangedCount,
-    double BoxToleranceFeet
+/// <summary>
+///     One synchronize attempt, whatever its outcome, written to the private spool before any digest work
+///     (ADR 0074). <c>Id</c> is the occurrence identity; nothing derives it from content. <c>Synchronizer</c> is
+///     the Revit user who synchronized, never who made the edits the sync carried.
+/// </summary>
+public sealed record SyncOccurrence(
+    Guid Id,
+    DateTimeOffset At,
+    DocumentBasisRef Before,
+    DocumentBasisRef After,
+    string Status,
+    string? Synchronizer,
+    IReadOnlyList<SyncGap> Gaps,
+    string Schema = SyncOccurrences.OccurrenceSchema
 );
 
 /// <summary>
-///     When a synchronize writes a digest (kaitpw, 2026-11-27). A sync with no changed element never writes.
-///     Otherwise it writes when the changed elements since the last stored digest reach <c>MinChangedElements</c>, or
-///     when <c>MinInterval</c> has passed since that digest. The defaults write on every sync that changed anything.
+///     What became of one occurrence's capture, written after the digest bytes (or after the failure). Kept apart
+///     from the native <see cref="SyncOccurrence.Status" />: <c>captured</c>, <c>no-change</c> (captured, content
+///     equal to this opening's previous retained capture), <c>skipped</c> (a named policy), <c>failed</c> (an error)
+///     or <c>unworkshared</c>. <c>Sha256</c> addresses the digest bytes; <c>ContentId</c> is observed inventory only.
 /// </summary>
-public sealed record SyncDigestPolicy(int MinChangedElements = 1, TimeSpan MinInterval = default) {
-    /// <param name="sinceLast">Time since the last stored digest; null when none is stored, which always writes.</param>
-    public bool ShouldWrite(int changedElements, TimeSpan? sinceLast) =>
-        changedElements > 0 && (sinceLast is not { } elapsed || changedElements >= this.MinChangedElements || elapsed >= this.MinInterval);
+public sealed record SyncCapture(
+    Guid Id,
+    string Outcome,
+    string? Reason = null,
+    string? Scope = null,
+    string? ContentId = null,
+    string? Sha256 = null,
+    long? SizeBytes = null,
+    int? Rows = null,
+    long? CollectMs = null,
+    string Schema = SyncOccurrences.CaptureSchema
+);
+
+public static class SyncOccurrences {
+    public const string OccurrenceSchema = "pe.sync-occurrence/1";
+    public const string CaptureSchema = "pe.sync-capture/1";
+    public const string Captured = "captured";
+    public const string NoChange = "no-change";
+    public const string Skipped = "skipped";
+    public const string Failed = "failed";
+    public const string Unworkshared = "unworkshared";
+
+    /// <summary>Spool file names: one occurrence, its digest bytes, then its capture outcome, all named by the UUID.</summary>
+    public static string OccurrenceFile(Guid id) => $"{id:D}.sync.json";
+    public static string DigestFile(Guid id) => $"{id:D}.digest.json.gz";
+    public static string CaptureFile(Guid id) => $"{id:D}.capture.json";
+}
+
+/// <summary>
+///     Per-opening change evidence between retained captures. Every sync is unknown until a retained capture
+///     succeeds: only <see cref="Retained" /> advances the baseline; everything else leaves a named gap for the
+///     next occurrence. Pure, so it tests without Revit.
+/// </summary>
+public sealed class SyncGapLedger {
+    private const int MaxGaps = 32;
+    private readonly List<SyncGap> _gaps = [];
+    private long? _baseline;
+
+    public string? BaselineContentId { get; private set; }
+
+    /// <summary>An edit whose element evidence was lost (SDK <c>Complete == false</c>).</summary>
+    public void Incomplete(long fromRevision, long toRevision) => this.Add(new SyncGap(fromRevision, toRevision, "incomplete-edit"));
+
+    /// <summary>A sync whose capture was not retained (failed, skipped, or never written).</summary>
+    public void Lost(long toRevision) => this.Add(new SyncGap(this._baseline, toRevision, "capture-lost"));
+
+    /// <summary>Syncs the bounded spool refused to hold.</summary>
+    public void Dropped(long toRevision) => this.Add(new SyncGap(this._baseline, toRevision, "spool-full"));
+
+    /// <summary>The gaps the next occurrence carries: an open interval first when nothing was retained yet.</summary>
+    public IReadOnlyList<SyncGap> Pending(long toRevision) =>
+        this._baseline is null ? [new SyncGap(null, toRevision, "opening"), .. this._gaps] : [.. this._gaps];
+
+    public void Retained(long revision, string contentId) {
+        this._baseline = revision;
+        this.BaselineContentId = contentId;
+        this._gaps.Clear();
+    }
+
+    private void Add(SyncGap gap) {
+        if (this._gaps.Count > 0 && this._gaps[^1] is var last && last.Reason == gap.Reason
+            && (last.ToRevision == gap.FromRevision || last.FromRevision == gap.FromRevision)) {
+            this._gaps[^1] = last with { ToRevision = Math.Max(last.ToRevision, gap.ToRevision), Count = last.Count + gap.Count };
+            return;
+        }
+        // Bounded: the oldest two collapse into one wider gap, never silently vanish.
+        if (this._gaps.Count == MaxGaps) {
+            var (a, b) = (this._gaps[0], this._gaps[1]);
+            this._gaps.RemoveRange(0, 2);
+            this._gaps.Insert(0, new SyncGap(a.FromRevision, b.ToRevision, "merged", a.Count + b.Count));
+        }
+        this._gaps.Add(gap);
+    }
 }
 
 public static class ElementVersionDigests {
-    public const int SchemaVersion = 1;
-    public const double DefaultBoxToleranceFeet = 0.01;
+    public const int SchemaVersion = 2;
+    public const string PhysicalScope = "physical-v1";
+    public const string AllElementsScope = "all-elements";
 
     /// <summary>
-    ///     Joins two digests of the same model. The join key is <c>UniqueId</c>: it is the half of the handle that
-    ///     survives a worksharing renumber, and two copies of one model have different document keys, so the
-    ///     document identity is recorded but never compared here.
+    ///     Observed inventory identity: SHA-256 over the scope name and, per row sorted by <c>UniqueId</c> (ordinal),
+    ///     the unique ID, the version GUID and the box quantized to whole micro-feet. Document key, path, saves,
+    ///     Source and numeric IDs are excluded, so two locals of one central agree. Equal IDs mean equal observed
+    ///     inventory, never the same version or a parent. The host recomputes it from the stored bytes
+    ///     (<c>sync-digest.ts</c>); quantizing with <c>floor(x * 1e6 + 0.5)</c> keeps both languages bit-identical.
     /// </summary>
-    public static ElementVersionDiff Diff(
-        ElementVersionDigest before,
-        ElementVersionDigest after,
-        double boxToleranceFeet = DefaultBoxToleranceFeet
-    ) {
-        if (boxToleranceFeet < 0) throw new ArgumentOutOfRangeException(nameof(boxToleranceFeet));
-
-        var remaining = before.Rows.ToDictionary(row => row.UniqueId, StringComparer.Ordinal);
-        var created = new List<ElementVersionRow>();
-        var changed = new List<ElementVersionChange>();
-        var unchanged = 0;
-        foreach (var row in after.Rows) {
-            if (!remaining.TryGetValue(row.UniqueId, out var old)) {
-                created.Add(row);
-                continue;
-            }
-
-            _ = remaining.Remove(row.UniqueId);
-            if (old.VersionGuid == row.VersionGuid) unchanged++;
-            else changed.Add(new ElementVersionChange(old, row, BoxChanged(old.Box, row.Box, boxToleranceFeet)));
+    public static string ContentId(ElementVersionDigest digest) {
+        var text = new StringBuilder(digest.Scope).Append('\n');
+        foreach (var row in digest.Rows.OrderBy(r => r.UniqueId, StringComparer.Ordinal)) {
+            text.Append(row.UniqueId).Append('\t').Append(row.VersionGuid.ToString("D")).Append('\t');
+            if (row.Box is not { } b) text.Append('-');
+            else text.Append(string.Join(",", new[] { b.MinX, b.MinY, b.MinZ, b.MaxX, b.MaxY, b.MaxZ }
+                .Select(v => ((long)Math.Floor(v * 1e6 + 0.5)).ToString(CultureInfo.InvariantCulture))));
+            text.Append('\n');
         }
-
-        return new ElementVersionDiff(created, remaining.Values.ToList(), changed, unchanged, boxToleranceFeet);
-    }
-
-    private static bool BoxChanged(ElementVersionBox? a, ElementVersionBox? b, double tolerance) {
-        if (a is null || b is null) return !(a is null && b is null);
-        return Math.Abs(a.MinX - b.MinX) > tolerance || Math.Abs(a.MinY - b.MinY) > tolerance
-            || Math.Abs(a.MinZ - b.MinZ) > tolerance || Math.Abs(a.MaxX - b.MaxX) > tolerance
-            || Math.Abs(a.MaxY - b.MaxY) > tolerance || Math.Abs(a.MaxZ - b.MaxZ) > tolerance;
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text.ToString()))).Replace("-", "").ToLowerInvariant();
     }
 
     /// <summary>Gzipped JSON, streamed row by row so no whole-document string is ever held.</summary>
     public static void Write(Stream stream, ElementVersionDigest digest) => WriteStored(stream, digest);
 
     public static ElementVersionDigest Read(Stream stream) =>
-        ReadStored<ElementVersionDigest>(stream) is { SchemaVersion: SchemaVersion, Rows: not null } digest
+        ReadStored<ElementVersionDigest>(stream) is { SchemaVersion: SchemaVersion, Rows: not null, Scope: not null } digest
             ? digest
             : throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
-
-    public static ElementVersionDigest ReadBounded(Stream stream, long maximumCharacters, int maximumRows) {
-        using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
-        using var text = new StreamReader(gzip, Encoding.UTF8);
-        using var reader = new JsonTextReader(new DigestTextReader(text, maximumCharacters));
-        var serializer = RevitDataJson.CreateStoredSerializer();
-        serializer.Converters.Add(new BoundedRows(maximumRows));
-        if (serializer.Deserialize<ElementVersionDigest>(reader)
-            is not { SchemaVersion: SchemaVersion, Rows: not null } digest)
-            throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
-        return digest;
-    }
-
-    private sealed class BoundedRows(int maximumRows) : JsonConverter<IReadOnlyList<ElementVersionRow>> {
-        private int _count;
-        public override bool CanWrite => false;
-
-        public override IReadOnlyList<ElementVersionRow>? ReadJson(JsonReader reader, Type objectType,
-            IReadOnlyList<ElementVersionRow>? existingValue, bool hasExistingValue, JsonSerializer serializer) {
-            if (reader.TokenType != JsonToken.StartArray)
-                throw new InvalidDataException("Digest rows must be an array.");
-            var rows = new List<ElementVersionRow>();
-            while (reader.Read()) {
-                if (reader.TokenType == JsonToken.Comment) continue;
-                if (reader.TokenType == JsonToken.EndArray) return rows;
-                if (this._count >= maximumRows)
-                    throw new InvalidDataException($"The digest exceeds the {maximumRows} row limit.");
-                this._count++;
-                rows.Add(serializer.Deserialize<ElementVersionRow>(reader) ?? throw new InvalidDataException("Missing digest row."));
-            }
-            throw new InvalidDataException("Unterminated digest rows.");
-        }
-
-        public override void WriteJson(JsonWriter writer, IReadOnlyList<ElementVersionRow>? value, JsonSerializer serializer) =>
-            throw new NotSupportedException();
-    }
-
-    private sealed class DigestTextReader(TextReader inner, long remaining) : TextReader {
-        public override int Read(char[] buffer, int index, int count) {
-            var read = inner.Read(buffer, index, (int)Math.Min(count, remaining + 1));
-            remaining -= read;
-            if (remaining < 0) throw new InvalidDataException("The expanded digest exceeds the text size limit.");
-            return read;
-        }
-    }
 
     private static void WriteStored<T>(Stream stream, T value) {
         using var gzip = new GZipStream(stream, CompressionLevel.Optimal, leaveOpen: true);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { callerRunRefSchema, shellTimelineActorSchema } from "./caller.ts";
-import { documentKeySchema } from "./document-key.ts";
+import { documentBasisSchema, documentKeySchema } from "./document-key.ts";
 import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
 
@@ -20,6 +20,16 @@ const targetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("thread"), thread: z.string() }),
   z.strictObject({ kind: z.literal("run"), id: z.string() }),
   z.strictObject({ kind: z.literal("document"), document: documentKeySchema }),
+  /**
+   * One synchronize attempt by its occurrence UUID. `after` is its exact basis: `space.query` replays a
+   * new question there. `observations` are Space captures taken at exactly that basis, never by time.
+   */
+  z.strictObject({
+    kind: z.literal("sync"),
+    id: z.uuid(),
+    after: documentBasisSchema,
+    observations: z.array(z.string()),
+  }),
 ]);
 export type ShellTimelineTarget = z.infer<typeof targetSchema>;
 
@@ -56,6 +66,7 @@ const shellTimelineEventSchema = z.discriminatedUnion("kind", [
       "document-opened",
       "document-closed",
       "document-moved",
+      "document-sync",
     ]),
     lane: z.enum(["work", "machine"]),
     ...eventFields,

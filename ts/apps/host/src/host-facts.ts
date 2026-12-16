@@ -176,6 +176,15 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
     revision: z.number().int().nonnegative(),
   }),
   /**
+   * One imported synchronize attempt (J5). `id` is the Revit-minted occurrence UUID; the occurrence row
+   * (`sync-handoff.ts`) holds its basis, outcome and capture. Committed in the same transaction as that row.
+   */
+  z.strictObject({
+    kind: z.literal("document-sync"),
+    id: z.uuid(),
+    document: Agent.documentKeySchema,
+  }),
+  /**
    * A reading's source changed: whoever holds a value read under `key` or holding `dep` reads it
    * again. The appender names `dep` (Seam 2); the feed never guesses it from `key`.
    */

@@ -23,6 +23,7 @@ import { bindShellInventory } from "./session-inventory.ts";
 import {
   ActionJournal,
   AuthorityDb,
+  BlobStore,
   CheckpointHistory,
   ContentStore,
   HeavyReadCache,
@@ -55,6 +56,7 @@ import { projectHomeKey } from "@pe/host-core/fleet";
 import { Context, Effect, FiberSet, Layer, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
+import { join } from "node:path";
 import { alignBootstrap } from "./bootstrap.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
@@ -82,6 +84,7 @@ import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
+import { importSyncSpool, timelineSyncs } from "./sync-handoff.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 
@@ -132,6 +135,38 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
+  // J5: Revit spools every sync attempt while the host may be down. Import at boot and on each roster
+  // refresh; one scan at a time, and a refresh during a scan runs one more after it.
+  const syncAuthority = yield* AuthorityDb;
+  const syncBlobs = yield* BlobStore;
+  const syncSpool = join(config.rootPath, "cache", "sync-spool");
+  let syncScan: Promise<void> | null = null;
+  let syncAgain = false;
+  const importSyncs = () => {
+    if (syncScan) {
+      syncAgain = true;
+      return;
+    }
+    syncScan = runPort(
+      importSyncSpool(syncSpool).pipe(
+        Effect.provideService(AuthorityDb, syncAuthority),
+        Effect.provideService(BlobStore, syncBlobs),
+      ),
+    )
+      .then(({ rejected }) => {
+        for (const { file, reason } of rejected)
+          console.warn(`Sync spool file ${file} was not imported: ${reason}`);
+      })
+      .catch((error) => console.warn("Sync spool import failed", error))
+      .finally(() => {
+        syncScan = null;
+        if (syncAgain) {
+          syncAgain = false;
+          importSyncs();
+        }
+      });
+  };
+  importSyncs();
   // Fleet changes, fanned out to the route callbacks that follow the open documents.
   // Also discover `projectHome` once per live non-family document opening via `project.home.get`
   // so `FleetDocument.projectHome` stays populated for project-tier settings & Pod Do-scripts.
@@ -142,6 +177,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       Effect.sync(() => {
         fleetListeners.forEach((listener) => listener());
         if (event.type === "roster") {
+          importSyncs();
           for (const doc of event.roster.documents) {
             if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
             const probeKey = projectHomeKey(doc.act);
@@ -560,7 +596,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const workHistory = await Promise.all(
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
-    return projectShellTimeline(document, workHistory.flat(), entries, []);
+    const syncs = await runPort(
+      timelineSyncs([...keys]).pipe(
+        Effect.provideService(AuthorityDb, authorityDb),
+        Effect.provideService(SpaceObservations, spaceObservations),
+      ),
+    );
+    return projectShellTimeline(document, workHistory.flat(), entries, [], syncs);
   };
   const stopFeedSources = yield* publishFeedSources(facts, {
     workspace: routes.workspace,
