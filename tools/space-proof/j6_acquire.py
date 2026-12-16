@@ -904,7 +904,7 @@ def run_live(args: argparse.Namespace) -> int:
             raise RuntimeError(f"acceptance setup failed ({setup_code}): {setup_err[-500:]}")
 
         accept_root = CHECKOUT / ".artifacts" / "accept" / args.run_id
-        accept_state = json.loads((accept_root / "ev" / "state.json").read_text(encoding="utf8"))
+        accept_state = json.loads((accept_root / "run.json").read_text(encoding="utf8"))
         doc_open = json.loads((accept_root / "ev" / "doc-open-0.json").read_text(encoding="utf8"))
         doc_info = doc_open["result"]["document"]
         primary_session_id = str(accept_state["session"])
