@@ -56,7 +56,10 @@ internal sealed class Partition {
 
     /// <summary>The distinct categories this partition holds, derived once per Adopt so that
     /// resolving an unfiltered answer costs nothing per call.</summary>
-    public IReadOnlyList<string> Categories { get; private set; } = [];
+    public IReadOnlyList<string> Categories => this._categories;
+    // A scene records one element at a time; the set keeps that O(rows) instead of rebuilding the list per element.
+    private List<string> _categories = [];
+    private readonly HashSet<string> _categorySet = new(StringComparer.OrdinalIgnoreCase);
     public Bvh Bvh { get; private set; }
     public int Skipped { get; private set; }
 
@@ -214,7 +217,8 @@ internal sealed class Partition {
         Math.Max(existing.MaxX, b.MaxX), Math.Max(existing.MaxY, b.MaxY), Math.Max(existing.MaxZ, b.MaxZ));
 
     internal void RecordScene(LinkedGeometryStore.Geometry geometry) {
-        this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var row in geometry.Rows)
+            if (this._categorySet.Add(row.Category)) this._categories.Add(row.Category);
     }
 
     /// <summary>Release this scene's lease on the shared pack.</summary>
@@ -550,8 +554,10 @@ internal sealed class Partition {
         this._tris = tris;
         this._prims = prims;
         this._start = start;
-        this.Categories = prims.Select(p => p.Category).Distinct(StringComparer.OrdinalIgnoreCase)
+        this._categories = prims.Select(p => p.Category).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList();
+        this._categorySet.Clear();
+        this._categorySet.UnionWith(this._categories);
         this.Bvh = Bvh.Build(buildIndex ? tris : []);
     }
 

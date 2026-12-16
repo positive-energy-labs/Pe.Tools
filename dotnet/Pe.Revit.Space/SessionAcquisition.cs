@@ -15,7 +15,11 @@ internal static class SessionAcquisition {
 
     // Bounded in-memory caps so repeated whole-model scripts cannot grow session RAM without limit.
     private const int MaxRegionsPerOpening = 64;
-    private const long MaxRetainedTriangles = 4_000_000;
+    // One scene may acquire 2 x its 3M triangle cap (SceneBudget.Mesh), all recorded here as whole captures.
+    // The cap holds one full warm scene plus headroom, so a re-read (radius 10 -> 12) never evicts what it is
+    // about to reuse: LRU under a too-small cap evicts exactly the next element a same-order re-read asks for.
+    // 8M x 40-byte triangles is about 320 MB of managed arrays.
+    private const long MaxRetainedTriangles = 8_000_000;
 
     internal readonly record struct SourceScope(DocumentBasisRef Basis, string Worksets);
 
@@ -42,18 +46,26 @@ internal static class SessionAcquisition {
         DateTime AcquiredAt
     );
 
-    private sealed class GeometryEntry(SourceScope scope, ObservationKey key, LocalGeometry geometry, long sequence) {
-        public readonly SourceScope Scope = scope;
-        public readonly ObservationKey Key = key;
-        public readonly LocalGeometry Geometry = geometry;
-        public long Sequence = sequence;
+    private sealed class GeometryEntry {
+        public readonly SourceScope Scope;
+        public readonly ObservationKey Key;
+        public readonly LocalGeometry Geometry;
+        public readonly LinkedListNode<GeometryEntry> Node;
+
+        public GeometryEntry(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
+            (this.Scope, this.Key, this.Geometry) = (scope, key, geometry);
+            this.Node = new LinkedListNode<GeometryEntry>(this);
+        }
     }
 
     private static readonly object Sync = new();
     private static readonly Dictionary<(SourceScope Scope, ObservationKey Key), GeometryEntry> Geometries = new();
+    // Least recently used first. Touch, store and evict are all O(1); a dense IFC records ~40k elements per scene.
+    private static readonly LinkedList<GeometryEntry> Recency = new();
+    // Newest revision recorded per source opening; older revisions are pruned only when this advances.
+    private static readonly Dictionary<(string Key, DocumentOpenFence Fence), long> LatestRevision = new();
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
     private static long _retainedTriangles;
-    private static long _sequence;
 
     internal static void Closed(string documentKey) {
         lock (Sync) {
@@ -72,7 +84,7 @@ internal static class SessionAcquisition {
     internal static bool TryGet(SourceScope scope, ObservationKey key, out LocalGeometry geometry) {
         lock (Sync) {
             if (Geometries.TryGetValue((scope, key), out var entry)) {
-                entry.Sequence = ++_sequence;
+                TouchLocked(entry);
                 geometry = entry.Geometry;
                 return true;
             }
@@ -84,7 +96,11 @@ internal static class SessionAcquisition {
     internal static void Record(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
         if (geometry.Outcome == AcquisitionOutcome.Failed) return;
         lock (Sync) {
-            PruneOlderRevisionsForSourceLocked(scope);
+            var source = (scope.Basis.Key, scope.Basis.Fence);
+            if (!LatestRevision.TryGetValue(source, out var latest) || scope.Basis.Revision > latest) {
+                LatestRevision[source] = scope.Basis.Revision;
+                PruneOlderRevisionsForSourceLocked(scope);
+            }
             StoreLocked(scope, key, geometry);
             // A NativeCurves capture for a non-curve-bearing element (or its solid/mesh subset) also satisfies
             // NativeMesh reads for the same source revision without re-reading Revit.
@@ -206,7 +222,7 @@ internal static class SessionAcquisition {
                 && !Geometries.TryGetValue((entry.Scope, obsKey), out cached)) {
                 return false;
             }
-            cached.Sequence = ++_sequence;
+            TouchLocked(cached);
             gathered[(entry.Scope, obsKey)] = cached.Geometry;
         }
         return true;
@@ -449,12 +465,22 @@ internal static class SessionAcquisition {
     }
 
     private static void StoreLocked(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
-        var composite = (scope, key);
-        if (Geometries.TryGetValue(composite, out var existing)) {
-            _retainedTriangles -= existing.Geometry.Triangles.Length;
-        }
-        Geometries[composite] = new GeometryEntry(scope, key, geometry, ++_sequence);
+        if (Geometries.TryGetValue((scope, key), out var existing)) RemoveLocked(existing);
+        var entry = new GeometryEntry(scope, key, geometry);
+        Geometries[(scope, key)] = entry;
+        Recency.AddLast(entry.Node);
         _retainedTriangles += geometry.Triangles.Length;
+    }
+
+    private static void TouchLocked(GeometryEntry entry) {
+        Recency.Remove(entry.Node);
+        Recency.AddLast(entry.Node);
+    }
+
+    private static void RemoveLocked(GeometryEntry entry) {
+        Geometries.Remove((entry.Scope, entry.Key));
+        Recency.Remove(entry.Node);
+        _retainedTriangles -= entry.Geometry.Triangles.Length;
     }
 
     private static void PruneOlderRevisionsForSourceLocked(SourceScope current) {
@@ -473,18 +499,12 @@ internal static class SessionAcquisition {
             }
         }
         if (stale is null) return;
-        foreach (var key in stale) {
-            _retainedTriangles -= Geometries[key].Geometry.Triangles.Length;
-            Geometries.Remove(key);
-        }
+        foreach (var key in stale) RemoveLocked(Geometries[key]);
     }
 
     private static void RemoveDocumentLocked(string documentKey) {
-        var geoKeys = Geometries.Keys.Where(k => k.Scope.Basis.Key == documentKey).ToList();
-        foreach (var key in geoKeys) {
-            _retainedTriangles -= Geometries[key].Geometry.Triangles.Length;
-            Geometries.Remove(key);
-        }
+        foreach (var entry in Geometries.Values.Where(e => e.Scope.Basis.Key == documentKey).ToList()) RemoveLocked(entry);
+        foreach (var source in LatestRevision.Keys.Where(k => k.Key == documentKey).ToList()) LatestRevision.Remove(source);
         var regionKeys = Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList();
         foreach (var key in regionKeys) Regions.Remove(key);
         // Also drop host regions that depended on this closed link document as one of their sources.
@@ -493,11 +513,6 @@ internal static class SessionAcquisition {
     }
 
     private static void EnforceTriangleCapLocked() {
-        if (_retainedTriangles <= MaxRetainedTriangles) return;
-        foreach (var entry in Geometries.Values.OrderBy(e => e.Sequence).ToList()) {
-            if (_retainedTriangles <= MaxRetainedTriangles) break;
-            _retainedTriangles -= entry.Geometry.Triangles.Length;
-            Geometries.Remove((entry.Scope, entry.Key));
-        }
+        while (_retainedTriangles > MaxRetainedTriangles && Recency.First is { } oldest) RemoveLocked(oldest.Value);
     }
 }
