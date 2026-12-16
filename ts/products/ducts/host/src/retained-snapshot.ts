@@ -2,9 +2,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
   canonicalRouteInput,
   documentBasisSchema,
-  documentChangeSpanSchema,
   nativeReadValue,
-  type DocumentBasisRef,
   type DocumentKey,
   type NativeValue,
 } from "@pe/host-contracts/agent";
@@ -55,13 +53,9 @@ function complete(body: DuctSnapshot, selector: Selector): boolean {
   }
 }
 
-const checkOp = "revit.matrix.loaded-families";
+const checkOp = "revit.context.document-changes";
 
-/**
- * The roster only proposes a lookup key. Check runs ChangesSince on Revit's API thread
- * without collecting families. Even an Unaffected edit can change ducts, so both ends
- * of the witnessed interval must name the exact same cache entry.
- */
+/** The roster proposes a cache key. Only the API thread can confirm the SDK basis is unchanged. */
 export const retainedSnapshot = Effect.fn("Ducts.retainedSnapshot")(function* (
   key: DocumentKey,
   request: Request & { selector: Selector },
@@ -80,33 +74,18 @@ export const retainedSnapshot = Effect.fn("Ducts.retainedSnapshot")(function* (
   const { connection } = openDoc;
   if (!connection || !basis.success) return yield* acquire;
   const since = basis.data;
-  const at = (basis: DocumentBasisRef) =>
-    cacheKey(
-      HEAVY_READ_KINDS.ductsRetained,
-      key,
-      canonicalRouteInput([basis, connection, op, request]),
-    );
-  const entry = at(since);
+  const entry = cacheKey(
+    HEAVY_READ_KINDS.ductsRetained,
+    key,
+    canonicalRouteInput([since, connection, op, request]),
+  );
   const unchanged = Effect.gen(function* () {
     const result = yield* revit
-      .native(checkOp, {
-        via: null,
-        role: "validate",
-        target,
-        // The matrix door requires a nonempty category even for its history-only phase.
-        request: { phase: "Check", since, filter: { categoryNames: ["Mechanical Equipment"] } },
-      })
+      .native(checkOp, { via: null, role: "validate", target, request: { since } })
       .pipe(Effect.option);
     if (Option.isNone(result)) return false;
     const answer = nativeResponseSchema(checkOp).safeParse(result.value.body).data;
-    if (answer?.relevance?.verdict !== "Unaffected" || answer.issues.length) return false;
-    const span = documentChangeSpanSchema.safeParse(answer.relevance.span);
-    if (
-      !span.success ||
-      at(span.data.before).digest !== entry.digest ||
-      at(span.data.after).digest !== entry.digest
-    )
-      return false;
+    if (!answer?.unchanged) return false;
     return (yield* revit.documents).some(
       (doc) => doc.act.key === key && doc.connection === connection,
     );

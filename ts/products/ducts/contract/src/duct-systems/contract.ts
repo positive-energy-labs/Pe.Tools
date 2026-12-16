@@ -18,7 +18,7 @@ const scopedNetworkArgs = ductsNetworkArgs.extend({ fan: fanScopeSchema.nullable
 export const roster = contract("ducts.roster", {
   input: ductsRosterArgs,
   data: ductsRosterData,
-  uses: ["ducts.snapshot.roster"],
+  uses: ["ducts.snapshot.roster", "revit.context.document-changes"],
   keyedBy: { rows: { kind: "system-name" } },
 });
 export const overview = contract("ducts.overview", {

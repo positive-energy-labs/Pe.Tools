@@ -2,10 +2,11 @@ import { snapshot } from "@pe/ducts-domain/test-fixture";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import {
   bindWork,
-  documentBasisSchema,
+  canonicalRouteInput,
   documentKeySchema,
   feedDep,
 } from "@pe/host-contracts/agent";
+import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
@@ -111,20 +112,15 @@ const boot = Effect.gen(function* () {
             model.tables++;
             result = { folder: "/ashrae", tables: {}, missing: [], unsupported: {} };
             break;
-          case "revit.matrix.loaded-families":
+          case "revit.context.document-changes": {
             model.checks++;
-            expect(input.phase).toBe("Check");
-            expect(input.filter.categoryNames.length).toBeGreaterThan(0);
+            const { since } = nativeRequestSchema("revit.context.document-changes").parse(input);
             result = {
-              families: [],
-              issues: [],
-              relevance: {
-                verdict: model.unknown ? "Unknown" : "Unaffected",
-                span: { before: documentBasisSchema.parse(input.since), after: model.current },
-                familyIds: [],
-              },
+              unchanged:
+                !model.unknown && canonicalRouteInput(since) === canonicalRouteInput(model.current),
             };
             break;
+          }
           default:
             throw Error("Unexpected native operation " + op);
         }
@@ -134,7 +130,7 @@ const boot = Effect.gen(function* () {
             JSON.stringify({
               requestId: envelope[BridgeWireFields.RequestId],
               key: op,
-              verdict: op === "revit.matrix.loaded-families" && model.refused ? "refused" : "ok",
+              verdict: op === "revit.context.document-changes" && model.refused ? "refused" : "ok",
               result,
             }),
           ),
