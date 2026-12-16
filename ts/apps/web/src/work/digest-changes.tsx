@@ -100,7 +100,7 @@ export function DigestChanges({
     const attempt = new AbortController();
     pending.current = attempt;
     const fields = new FormData(event.currentTarget);
-    const ids = { before: String(fields.get("before")), after: String(fields.get("after")) };
+    const ids = { before: fields.get("before") as string, after: fields.get("after") as string };
     setBusy(true);
     setError("");
     try {

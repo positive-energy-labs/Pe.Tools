@@ -7,15 +7,24 @@ import { documentKeySchema, type DocumentBasisRef } from "@pe/host-contracts/age
 import {
   AuthorityDb,
   BlobStore,
+  HeavyReadCache,
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
   sha256Hex,
   spaceObservationsLayer,
+  type Sha256,
 } from "@pe/host-core";
+import {
+  HEAVY_READ_KINDS,
+  HeavyReadCacheLimits,
+  bytesCacheCodec,
+  cacheKey,
+  heavyReadCacheLayer,
+} from "@pe/host-core/cache";
 import { createCasStore } from "@pe/host-internal/cas";
 import { closeSharedPeDb, openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +32,9 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
+import { settle } from "./effect-test.ts";
 import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
+import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { contentIdOf, type ElementVersionDigest } from "../src/sync-digest.ts";
 import {
@@ -143,7 +154,7 @@ const lifetime = <A, E>(
   root: string,
   body: Effect.Effect<A, E, AuthorityDb | BlobStore | SpaceObservations>,
 ) =>
-  Effect.runPromise(
+  settle(
     Effect.scoped(
       Effect.flatMap(
         Layer.build(stack(root)),
@@ -488,4 +499,60 @@ test("the host ContentId matches the C# vector (SyncOccurrenceTests.SharedVector
   expect(contentIdOf(digest)).toBe(
     "2214013582dcdd987afaf7510d737ef940903fd8083f1a50d82191557d19d2f4",
   );
+});
+
+test("host cache eviction, reclaim and a wiped cache.db never touch a retained sync capture", async () => {
+  const { root, spoolRoot } = fresh();
+  const digest = digestOf([wall(0), duct], 7);
+  const first = spool(spoolRoot, { at: "2026-12-16T10:00:00.000Z", after: basis(4), digest });
+  const second = spool(spoolRoot, {
+    at: "2026-12-16T10:05:00.000Z",
+    after: basis(5),
+    digest: digestOf([wall(3), duct], 8),
+  });
+  const pool = join(root, "cache", "pool");
+  const withCache = Layer.mergeAll(
+    stack(root),
+    heavyReadCacheLayer.pipe(
+      Layer.provide(
+        Layer.succeed(HeavyReadCacheLimits, {
+          ...HeavyReadCacheLimits.defaultValue(),
+          maxBytes: 64,
+        }),
+      ),
+      Layer.provide(desktopCacheDbLayer(join(root, "cache", "cache.db"), pool)),
+    ),
+  );
+  await settle(
+    Effect.scoped(
+      Effect.flatMap(
+        Layer.build(withCache),
+        (ctx: Context.Context<AuthorityDb | BlobStore | HeavyReadCache>) =>
+          Effect.gen(function* () {
+            yield* importSyncSpool(spoolRoot);
+            const [row] = yield* listSyncOccurrences(local1);
+            const bytes = Option.getOrThrow(
+              yield* (yield* BlobStore).get(row!.capture.blob!.sha256 as Sha256),
+            );
+            // The same SHA-256 lands in the disposable pool, then is evicted, scoped out and reclaimed.
+            const cache = yield* HeavyReadCache;
+            const key = cacheKey(HEAVY_READ_KINDS.spaceScene, local1, "same-bytes");
+            yield* cache.put(key, bytesCacheCodec, bytes);
+            yield* cache.put(
+              cacheKey(HEAVY_READ_KINDS.spaceScene, local1, "filler"),
+              bytesCacheCodec,
+              new Uint8Array(200),
+            );
+            yield* cache.invalidateScope(local1);
+            yield* cache.reclaim;
+            const result = yield* compareSyncOccurrences(first, second);
+            expect(result.status).toBe("compared");
+          }).pipe(Effect.provide(ctx)),
+      ),
+    ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(join(root, "pe.db"))))),
+  );
+  rmSync(join(root, "cache"), { recursive: true, force: true });
+  const after = await lifetime(root, compareSyncOccurrences(first, second));
+  expect(after.status).toBe("compared");
+  rmSync(root, { recursive: true, force: true });
 });

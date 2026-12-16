@@ -19,7 +19,7 @@ import {
   type Sha256,
 } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, desc, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { Clock, type Context, Effect, Option } from "effect";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -111,7 +111,7 @@ const recordOf = (db: CoreDb, id: string) => {
   return row ? syncOccurrenceSchema.parse(JSON.parse(row.value)) : undefined;
 };
 
-const readJson = async (path: string): Promise<unknown | undefined> => {
+const readJson = async (path: string): Promise<unknown> => {
   try {
     return JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch (error) {
