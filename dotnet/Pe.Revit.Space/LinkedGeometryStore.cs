@@ -332,10 +332,15 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
 
     /// <summary>The verb read of one element. A link record keys on the element's own version and is refused (captured, served,
     ///     never stored) when the element carries no version or this session's version.</summary>
-    internal Geometry Read(Element element, bool curves, Func<Geometry> capture) {
-        if (this._session is null) return this.Read($"{element.UniqueId}/{(curves ? "curves" : "mesh")}", capture);
-        if (this.Address(element, curves) is not { } text) { this.Stats.Volatile++; return Place(capture(), this.Frame); }
-        return this.Read(text, capture);
+    internal Geometry Read(Element element, bool curves, Func<Geometry> capture, Action<Geometry>? onLocal = null) {
+        if (this._session is null) return this.Read($"{element.UniqueId}/{(curves ? "curves" : "mesh")}", capture, onLocal);
+        if (this.Address(element, curves) is not { } text) {
+            this.Stats.Volatile++;
+            var local = capture();
+            onLocal?.Invoke(local);
+            return Place(local, this.Frame);
+        }
+        return this.Read(text, capture, onLocal);
     }
 
     /// <summary>A link element's record address, or null when it is volatile: no version, this session's version, or a modified document.
@@ -377,7 +382,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             (float)(frame[1] + v.X * frame[4] + v.Y * frame[7] + v.Z * frame[10]), (float)(frame[2] + v.X * frame[5] + v.Y * frame[8] + v.Z * frame[11]));
     }
 
-    internal Geometry Read(string text, Func<Geometry> capture) {
+    internal Geometry Read(string text, Func<Geometry> capture, Action<Geometry>? onLocal = null) {
         // Standalone callers get a one-read operation; partition builds explicitly share one open stream.
         var ownsOperation = !this._operation;
         if (ownsOperation) this.Open();
@@ -390,6 +395,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
                     // A record captured under other open worksets is refused; this capture replaces it at the same address.
                     if (worksets == this.Worksets) {
                         this.Stats.Hits++;
+                        onLocal?.Invoke(hit);
                         return Place(hit, this.Frame);
                     }
                 } catch (Exception ex) {
@@ -399,6 +405,7 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
             }
             this.Stats.Misses++;
             var geometry = capture();
+            onLocal?.Invoke(geometry);
             // A failed read may be transient: never stored, so the next read of this address retries it.
             if (!this._unavailable && this._stream is not null && key is not null && geometry.Acquisition.Outcome != AcquisitionOutcome.Failed)
                 this.Append(key, name, text, geometry);

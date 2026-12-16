@@ -9,6 +9,7 @@ internal static class GeometryLedger {
     ///     host closing, so the closing key's own ids are all that go (SpaceGeometryLedgerLinksProofTests).</summary>
     internal static void Closed(string key) {
         lock (Sync) Retained.Remove(key);
+        SessionAcquisition.Closed(key);
     }
     /// <summary>First save or SaveAs: the same native document, so its ids follow the new key the tracker will close.</summary>
     internal static void Renamed(string oldKey, string newKey) {
@@ -18,6 +19,7 @@ internal static class GeometryLedger {
             if (!Retained.TryGetValue(newKey, out var into)) Retained[newKey] = into = [];
             into.UnionWith(ids.Select(id => id with { DocumentKey = newKey }));
         }
+        SessionAcquisition.Renamed(oldKey, newKey);
     }
     internal static void Touch(Element element) {
         var key = PeDocumentIdentity.KeyOf(element.Document).Value;

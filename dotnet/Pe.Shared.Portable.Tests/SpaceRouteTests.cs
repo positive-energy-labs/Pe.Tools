@@ -389,5 +389,17 @@ public sealed class SpaceRouteTests {
         var packed = read.Source with { Triangles = Packed(read.Source.Triangles) };
         Assert.That((read with { Source = packed }).Solve(Corridor).Certified, Has.Count.EqualTo(1));
         Assert.That(read.WithoutBodies().Solve(Corridor).Certified, Has.Count.EqualTo(1));
+        var withEmptyElement = read with {
+            Evidence = read.Evidence with {
+                Acquisition = [..read.Evidence.Acquisition, new(Host, "empty-model-element", AcquisitionOutcome.Empty, AcquisitionReason.None)]
+            }
+        };
+        Assert.That(withEmptyElement.Solve(Corridor).Certified, Has.Count.EqualTo(1));
+        var emptyWithReason = read with {
+            Evidence = read.Evidence with {
+                Acquisition = [..read.Evidence.Acquisition, new(Host, "empty-model-element", AcquisitionOutcome.Empty, AcquisitionReason.GeometryRead)]
+            }
+        };
+        Unknown(emptyWithReason.Solve(Corridor));
     }
 }

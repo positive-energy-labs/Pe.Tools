@@ -1,18 +1,21 @@
 using Pe.Revit.Loader.Documents;
+using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
 
-/// <summary>Operation-owned geometry, bound to the SDK opening and revision.</summary>
+/// <summary>Operation-owned geometry, bound to the SDK opening and revision, sharing session-scoped source-local acquisitions.</summary>
 public static class SpaceWorld {
     /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
     public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
         if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
+            SessionAcquisition.Closed(key.Value);
             LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
+            SessionAcquisition.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
             LinkedGeometryStore.Evict(oldKey);
         };
@@ -73,6 +76,10 @@ public sealed class World {
     internal bool AcquisitionRequested { get; set; }
     internal Aabb? QuestionScope { get; set; }
     internal GeometryLedger.Read? Acquisition { get; set; }
+    internal DocumentOpenFence HostFence { get; private set; } = new("", "", 0);
+    internal SearchedRegion? SearchedRegion { get; set; }
+    internal bool Reused { get; set; }
+    internal IReadOnlyList<SourceObservation> Observations => this._observations;
     public GeometryCost? GeometryCost => this.Acquisition?.Report();
 
     internal World(string hostKey, long epoch, Aabb? scope = null, bool curves = true) {
@@ -92,6 +99,9 @@ public sealed class World {
     internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
+        var hostBasis = PeDocumentIdentity.Observe(host);
+        this.CurrentEpoch = hostBasis.Revision;
+        this.HostFence = new DocumentOpenFence(hostBasis.Fence.IncarnationId, hostBasis.Fence.OpenId, hostBasis.Fence.KeyEpoch);
         this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
         var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var source = 1;
@@ -120,13 +130,24 @@ public sealed class World {
     internal void BuildAll(Document host) {
         this.InitializeSources(host);
         this.AcquisitionRequested = true;
-        var plans = this._partitions.Select(p => {
-            using var collector = new FilteredElementCollector(p.Doc).WhereElementIsNotElementType();
-            return ReachPlan.Empty(p) with { Keep = collector.ToElementIds().ToArray() };
-        }).ToList();
+        var asked = this.AskedRegion(SessionAcquisition.WholeModelReach, curves: true);
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out var covered)) {
+            this.Reused = true;
+            this.SearchedRegion = covered;
+            this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
+            this.BuiltUtc = DateTime.UtcNow;
+            return;
+        }
+        var plans = this._partitions.Select(p => p.PlanAll()).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) plan.Source.Build(this.CurrentEpoch, plan.Source.Load(plan).Kept);
         this.BuiltUtc = DateTime.UtcNow;
+        var recorded = asked with { Omissions = this.OmissionsFor(this._partitions) };
+        this.SearchedRegion = recorded;
+        if (!host.IsModifiable) {
+            var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
+            SessionAcquisition.RecordRegion(recorded, this._observations, entries, wholeModel: true);
+        }
     }
 
     internal void BuildWithin(Document host, IReadOnlyList<XYZ[]> reach) {
@@ -134,6 +155,14 @@ public sealed class World {
         this.AcquisitionRequested = true;
         this.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
         var scope = this.Scope!.Value;
+        var asked = this.AskedRegion(scope, this.Curves);
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out var covered)) {
+            this.Reused = true;
+            this.SearchedRegion = covered;
+            this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
+            this.BuiltUtc = DateTime.UtcNow;
+            return;
+        }
         // Plan every source and CAD ribbon reach before geometry acquisition.
         var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
@@ -143,6 +172,51 @@ public sealed class World {
             partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
         }
         this.BuiltUtc = DateTime.UtcNow;
+        if (SessionAcquisition.ReachCoversScope(reach, scope)) {
+            var recorded = asked with { Omissions = this.OmissionsFor(this._partitions) };
+            this.SearchedRegion = recorded;
+            if (!host.IsModifiable) {
+                var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
+                SessionAcquisition.RecordRegion(recorded, this._observations, entries, wholeModel: false);
+            }
+        }
+    }
+
+    internal SearchedRegion AskedRegion(Aabb reach, bool curves) => new(
+        this.HostDocumentKey,
+        this.HostFence,
+        this.CurrentEpoch,
+        reach,
+        new Resolved(
+            this._partitions.Select(p => p.Kind).Distinct().ToList(),
+            [],
+            curves ? [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D] : [PrimKind.Solid, PrimKind.Mesh],
+            [],
+            [],
+            this.QuestionScope ?? this.Scope,
+            this.Reach,
+            this.Representation,
+            this.AcquisitionRequested),
+        []);
+
+    internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
+        var list = new List<Omission>();
+        foreach (var source in this._observations)
+            if (source.Availability != SceneSourceState.Loaded)
+                list.Add(new Omission(source.Placement, null, CoverageReason.SourceUnread, null));
+        foreach (var partition in partitions)
+            foreach (var acq in partition.Outcomes) {
+                var reason = acq.Outcome switch {
+                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry,
+                    AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
+                    AcquisitionOutcome.Deferred => CoverageReason.Deferred,
+                    AcquisitionOutcome.Approximate => CoverageReason.Approximate,
+                    _ => (CoverageReason?)null
+                };
+                if (reason is { } gapReason)
+                    list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason, partition.KnownBox(acq.SubjectUniqueId)));
+            }
+        return list.Distinct().ToArray();
     }
 
     /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
@@ -171,7 +245,11 @@ public sealed class World {
                     AcquisitionOutcome.Deferred => CoverageReason.Deferred, _ => CoverageReason.Approximate
                 }, 1))).Distinct().ToArray();
         return new SpatialEvidence(this.HostDocumentKey, this.CurrentEpoch, this.BuiltUtc, SpatialEvidence.HostInternalFt,
-            Resolve(seen, filter), sources, acquisition, gaps) { GeometryCost = this.GeometryCost };
+            Resolve(seen, filter), sources, acquisition, gaps) {
+            GeometryCost = this.GeometryCost,
+            SearchedRegion = this.AcquisitionRequested ? this.SearchedRegion : null,
+            Reused = this.AcquisitionRequested && this.Reused
+        };
     }
 
     private static string? Version(Document document) {
