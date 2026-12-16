@@ -74,6 +74,12 @@ export function createUpdateRunner(
       let stdout = "";
       let stderr = "";
       let settled = false;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const fail = (error: unknown) => {
+        // A stream error can precede process exit. Keep the cleanup deadline until finish().
+        settled = true;
+        reject(error);
+      };
       try {
         launch = resolveLaunch();
         const target = resolveTarget(launch, verbArgs, detached);
@@ -88,8 +94,7 @@ export function createUpdateRunner(
             windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"],
           },
-          (cause) =>
-            reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+          (cause) => fail(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
         );
       } catch (cause) {
         reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
@@ -101,7 +106,24 @@ export function createUpdateRunner(
         reject(new UpdateLaunchFailure("Tools could not capture the updater output."));
         return;
       }
-      const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
+      if (!detached) timeout = setTimeout(() => child.kill(), 9_000);
+      const finish = () => {
+        clearTimeout(timeout);
+        if (detached) {
+          // The installer inherits the CLI pipes and waits for this host to exit.
+          output.destroy();
+          errors.destroy();
+        }
+        if (settled) return;
+        try {
+          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
+          settled = true;
+        } catch (error) {
+          fail(withStderr(error, stderr));
+        }
+      };
+      output.setEncoding("utf8");
+      errors.setEncoding("utf8");
       output.on("data", (chunk) => {
         if (settled) return;
         stdout += chunk;
@@ -109,6 +131,7 @@ export function createUpdateRunner(
         try {
           resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
           settled = true;
+          if (child.exitCode !== null || child.signalCode !== null) finish();
         } catch {
           // Wait for remaining chunks or child exit.
         }
@@ -116,25 +139,17 @@ export function createUpdateRunner(
       errors.on("data", (chunk) => {
         stderr = (stderr + chunk).slice(-4096);
       });
-      child.on("error", (cause) => {
-        clearTimeout(readTimeout);
-        reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause }));
+      child.once("error", (cause) => {
+        fail(new UpdateLaunchFailure("Tools could not start the updater.", { cause }));
       });
-      child.on(detached ? "exit" : "close", () => {
-        clearTimeout(readTimeout);
-        if (detached) {
-          // The installer inherits the pipes and waits for this host to exit. Release
-          // them when the CLI exits. Closing earlier can break its final writes.
-          output.destroy();
-          errors.destroy();
-        }
-        if (settled) return;
-        try {
-          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
-        } catch (error) {
-          reject(withStderr(error, stderr));
-        }
-      });
+      child.once("close", finish);
+      if (detached)
+        child.once("exit", () => {
+          // On Windows the last read may complete after process exit. A complete
+          // envelope or normal pipe close ends this wait immediately.
+          if (settled) finish();
+          else timeout = setTimeout(finish, 250);
+        });
     });
 }
 
