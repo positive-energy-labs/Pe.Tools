@@ -7,6 +7,7 @@ using System.Runtime.Loader;
 
 namespace Pe.Shared.Portable.Tests.Scripting;
 
+/// <summary>Pe.Revit.Tests already references Pe.Revit.Space, so only the live J4 drive verifies script-first loading in Revit.</summary>
 [TestFixture]
 public sealed class ScriptAssemblyLoadServiceHostBindingTests {
     [Test]
