@@ -114,7 +114,7 @@ public sealed class PlacementClearanceProofTests {
         var straight = f.Verbs().StartAt(10, -6).Toward(10, 6).Commit();
         Assert.That(straight, Does.Contain("BLOCKED").And.Contain(kept.Id.Value().ToString()));
         var report = f.Solve(f.Intent(name: "crossing", from: [10d, -6d], to: [10d, 6d]));
-        Assert.That(report, Does.Contain("| CLEAR"));
+        Assert.That(report, Does.Contain("TRUNK CLEAR"));
         var box = kept.get_BoundingBox(null);
         Assert.That(f.Placeholders.Where(d => Crosses(LineOf(d), box)).Select(d => d.UniqueId), Is.Empty,
             "the new draft detours around the kept run");
