@@ -370,12 +370,35 @@ def write_receipt(path: Path, payload: dict[str, Any]) -> None:
 FINGERPRINT_SCRIPT = """
 using System;
 using System.Linq;
-using Newtonsoft.Json;
-using Pe.Revit.Space;
-using Pe.Shared.RevitData.Space;
+using Autodesk.Revit.DB;
 
-var fp = AcquisitionFingerprint.Capture(doc);
-return JsonConvert.SerializeObject(fp, SpaceReplayProtocol.CreateJsonSettings());
+var links = new FilteredElementCollector(doc)
+    .OfClass(typeof(RevitLinkInstance))
+    .Cast<RevitLinkInstance>()
+    .Select(inst => {
+        var type = doc.GetElement(inst.GetTypeId()) as RevitLinkType;
+        var loaded = type != null && RevitLinkType.IsLoaded(doc, type.Id);
+        var ldoc = loaded ? inst.GetLinkDocument() : null;
+        var ver = ldoc != null ? Document.GetDocumentVersion(ldoc)?.VersionGUID.ToString() : null;
+        var tr = inst.GetTotalTransform();
+        return new {
+            linkUniqueId = inst.UniqueId,
+            state = loaded ? "Loaded" : "Unloaded",
+            linkDocumentVersionGuid = ver,
+            toHost = new[] {
+                tr.BasisX.X, tr.BasisX.Y, tr.BasisX.Z,
+                tr.BasisY.X, tr.BasisY.Y, tr.BasisY.Z,
+                tr.BasisZ.X, tr.BasisZ.Y, tr.BasisZ.Z,
+                tr.Origin.X, tr.Origin.Y, tr.Origin.Z
+            }
+        };
+    })
+    .ToList();
+
+Result(new {
+    documentVersionGuid = Document.GetDocumentVersion(doc)?.VersionGUID.ToString(),
+    links
+});
 """.strip()
 
 EDIT_PRIMARY_SCRIPT = """
@@ -391,7 +414,7 @@ var solid = GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ
 var ds = DirectShape.CreateElement(doc, new ElementId(BuiltInCategory.OST_GenericModel));
 ds.SetShape([solid]);
 tx.Commit();
-return ds.Id.Value().ToString();
+Result(ds.Id.Value.ToString());
 """.strip()
 
 UNLOAD_IFC_SCRIPT = f"""
@@ -406,7 +429,7 @@ var link = new FilteredElementCollector(doc)
 if (link is null) throw new InvalidOperationException("Required IFC link missing.");
 var type = (RevitLinkType)doc.GetElement(link.GetTypeId());
 type.Unload(null);
-return "unloaded";
+Result("unloaded");
 """.strip()
 
 
@@ -652,7 +675,7 @@ def run_live(args: argparse.Namespace) -> int:
             timeout=300,
         )
         if fp_code != 0:
-            raise RuntimeError(f"Primary fingerprint script failed: {fp_err[-500:]}")
+            raise RuntimeError(f"Primary fingerprint script failed (exit={fp_code}): stdout={fp_out[-800:]} stderr={fp_err[-400:]}")
         fp_env = parse_last_json(fp_out) or {}
         primary_fp = json.loads(fp_env["data"]) if isinstance(fp_env.get("data"), str) else fp_env.get("data", {})
         ifc_link = next(
@@ -838,7 +861,7 @@ def run_live(args: argparse.Namespace) -> int:
                             sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
                             "run", args.run_id, "--",
                             *PEA_ARGV, "script", "execute", "--file", str(ed_file),
-                            "--permission-mode", "AllowWrite",
+                            "--permission-mode", "NoTransaction",
                             "--document-key", primary_doc_key, "--json",
                         ],
                         cwd=PEA_CWD,
