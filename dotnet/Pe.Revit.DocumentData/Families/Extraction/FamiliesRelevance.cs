@@ -13,6 +13,9 @@ public readonly record struct DeltaImpact(
     bool Unresolved = false
 ) {
     public static readonly DeltaImpact None = new(null, false, false);
+
+    /// <summary>A kind the table does not name: assume it feeds matrix values, the browser and parameter evidence.</summary>
+    public static readonly DeltaImpact Unlisted = new(null, true, true, AffectsProjectValues: true);
 }
 
 /// <summary>
@@ -35,26 +38,14 @@ public static class FamiliesRelevance {
         Func<long, DeltaImpact> classify) {
         var span = new DocumentChangeSpan(since.ToWire(), after.ToWire());
         LoadedFamiliesRelevance Unknown(string reason) => new(FamiliesRelevanceVerdict.Unknown, [], span, reason);
-        if (!interval.Complete)
-            return Unknown("The edit history since the prior reading is incomplete.");
-        if (interval.Changes.Count == 0)
-            return since == after
-                ? new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Unaffected, [], span)
-                : Unknown("The edit history does not reach the current revision.");
-        if (interval.Changes[^1].After != after)
-            return Unknown("An edit landed after the edit history was read.");
+        if (DocumentIntervalPolicy.CheckInterval(interval, since, after) is { IsOpaque: true, Reason: var opaque })
+            return Unknown(opaque!);
 
         var authored = new SortedSet<long>();
         var counts = false;
         var ids = 0;
-        foreach (var change in interval.Changes) {
-            if (change.Kind == DocumentChangeKind.Saved) continue; // a save moves the revision, never the content
-            if (change.Kind != DocumentChangeKind.Edit)
-                return Unknown($"The document was {change.Kind}.");
+        foreach (var change in interval.Changes.Where(change => change.Kind == DocumentChangeKind.Edit)) {
             var changeIds = change.Added.Count + change.Modified.Count + change.Deleted.Count;
-            // A group rollback can restore geometry without naming a single affected element.
-            if (changeIds == 0)
-                return Unknown("An edit named no elements.");
             if ((ids += changeIds) > OversizedChangeThreshold)
                 return Unknown($"Too many elements changed ({ids}).");
             foreach (var id in change.Added.Concat(change.Modified)) {
@@ -74,6 +65,10 @@ public static class FamiliesRelevance {
             : new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Unaffected, [], span);
     }
 
+    /// <summary>
+    ///     Unaffected is earned, never the default: an element kind this table does not name is assumed to move
+    ///     project values (units, referenced names, bindings), so the reading is taken again.
+    /// </summary>
     public static DeltaImpact ClassifyElement(Document document, long id) =>
         ScheduleFreeGet(document, id) switch {
             Family family => new DeltaImpact(family.Id.Value(), false, false),
@@ -82,11 +77,18 @@ public static class FamiliesRelevance {
             FamilyInstance => new DeltaImpact(null, false, false, AffectsProjectValues: true),
             // Schedule fields feed evidence and schedule membership; the schedules list feeds the browser.
             ViewSchedule => new DeltaImpact(null, true, true, AffectsProjectValues: true),
-            View or Level => new DeltaImpact(null, true, false),
+            View => new DeltaImpact(null, true, false),
             // Project parameter bindings decorate the matrix, not the authored record.
             ParameterElement => new DeltaImpact(null, false, true, AffectsProjectValues: true),
             null or FamilySymbol => new DeltaImpact(null, true, true, Unresolved: true), // unresolvable: conservative
-            _ => DeltaImpact.None
+            // Model and annotation geometry no family value, count or name reads. A host move that carries hosted
+            // instances lists those instances too, and they classify as FamilyInstance above.
+            Wall or Floor or RoofBase or Ceiling or Grid or CurveElement or TextNote or Dimension or ReferencePlane
+                or DirectShape =>
+                DeltaImpact.None,
+            // Anything else (a Level, Material, ProjectInfo, units holder, binding or an unlisted kind) may be read
+            // into a matrix value or name: refresh the reading and the shadow's browser and evidence.
+            _ => DeltaImpact.Unlisted
         };
 
     private static Element? ScheduleFreeGet(Document document, long id) {

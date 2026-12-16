@@ -128,12 +128,13 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     // ==================== Eviction ====================
 
     internal void Apply(DocumentChange delta, Func<long, DeltaImpact> classify) {
-        var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
-        if (!delta.Complete || totalIds == 0) {
-            // A group rollback can restore geometry without naming a single affected element.
-            if (!delta.Complete || delta.Kind == DocumentChangeKind.Edit) this.Clear("unknown edit impact");
+        if (delta.IsOpaqueEdit()) {
+            this.Clear("unknown edit impact");
             return;
         }
+
+        var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
+        if (totalIds == 0) return; // a save moves the revision, never the content
 
         if (totalIds > FamiliesRelevance.OversizedChangeThreshold) {
             this.Clear($"oversized delta ({totalIds} ids)");

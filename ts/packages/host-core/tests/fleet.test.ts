@@ -527,6 +527,98 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
   );
 
+  effectTest(
+    "4b. A review is the whole mark: a source-only change refuses, and a malformed delta is a gap",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet } = yield* bootFleet("fleet-mark");
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* controls.revit.addSession(makeSession("s1", 411));
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.sessions.length === 1,
+        );
+        const row = { openId: "open-1", key: DOC_KEY_1, title: "Hospital.rvt", isActive: true };
+        yield* controls.revit.pushEvent(
+          "s1",
+          sseSnapshot("inc-1", 0, [{ ...row, changeRevision: 1 }]),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.length === 1,
+        );
+        const doc = (yield* fleet.roster).documents[0]!;
+        const write = (requestId: string, reviewed: ReturnType<typeof documentMarkOf>) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: "s1",
+            key: "fans.apply",
+            body: {},
+            target: doc.act,
+            reviewed,
+            via: null,
+          });
+
+        // Same key, fence, revision and connection; another basis source.
+        const otherSource = yield* write("other-source", {
+          ...documentMarkOf(doc),
+          source: DOC_KEY_2,
+        });
+        expect(otherSource.outcome.kind).toBe("refused");
+        expect(controls.revit.executionCount("s1", "other-source")).toBe(0);
+
+        // A chained step may run while the roster still lags its own predecessor's edits, but
+        // never past them.
+        const chained = { ...documentMarkOf(doc), changeRevision: 2 };
+        const lagging = yield* fleet.dispatch({
+          requestId: "chained-lagging",
+          intentSha: sha256Hex("chained-lagging"),
+          sessionId: "s1",
+          key: "fans.apply",
+          body: {},
+          target: doc.act,
+          reviewed: chained,
+          reviewedSince: 1,
+          via: null,
+        });
+        expect(lagging.outcome.kind).toBe("succeeded");
+        const unchained = yield* write("unchained-ahead", chained);
+        expect(unchained.outcome.kind).toBe("refused");
+        expect(controls.revit.executionCount("s1", "unchained-ahead")).toBe(0);
+
+        // An incremental row with an unreadable source cannot be skipped: the prior row would stay
+        // current while the cursor moved past the edit it hid.
+        yield* controls.revit.pushEvent(
+          "s1",
+          JSON.stringify({
+            event: "DocumentChanged",
+            incarnationId: "inc-1",
+            seq: 1,
+            documents: [
+              {
+                ...row,
+                source: "",
+                fence: { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 },
+                changeRevision: 2,
+              },
+            ],
+          }),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.complete === false,
+        );
+        const stale = yield* write("hidden-edit", documentMarkOf(doc));
+        expect(stale.outcome.kind).toBe("refused");
+        expect(controls.revit.executionCount("s1", "hidden-edit")).toBe(0);
+      }),
+  );
+
   effectTest("5. RevitRead records canonical FeedDeps and enforces fences", () =>
     Effect.gen(function* () {
       const { controls, fleet, read } = yield* bootFleet("fleet-read");

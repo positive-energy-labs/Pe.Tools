@@ -8,6 +8,9 @@ namespace Pe.Revit.Global.Services.Host;
 internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
     internal long? ChangeRevision { get; init; }
 
+    /// <summary>The reviewed SDK basis source, checked with <see cref="ChangeRevision" />.</summary>
+    internal string? Source { get; init; }
+
     internal static SdkOperationTarget? Parse(string? json, bool required) {
         if (json is null) {
             if (!required) return null;
@@ -24,8 +27,10 @@ internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
             {
                 var act = new SdkOperationTarget(key, new(incarnationId, openId, keyEpoch));
                 if (target["changeRevision"] is not { } revision) return act;
-                if (revision.Type == JTokenType.Integer && long.TryParse(revision.ToString(), out var value) && value >= 0)
-                    return act with { ChangeRevision = value };
+                var source = target["source"];
+                if (revision.Type == JTokenType.Integer && long.TryParse(revision.ToString(), out var value) && value >= 0
+                    && (source is null || ReadId(source) is not null))
+                    return act with { ChangeRevision = value, Source = ReadId(source) };
             }
         } catch (JsonException) {
             // A malformed target has no usable execution fence.

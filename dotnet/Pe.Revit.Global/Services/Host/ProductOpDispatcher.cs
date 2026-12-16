@@ -121,7 +121,7 @@ internal static class ProductOpDispatcher {
             async Task<SdkOperationReply> ExecuteAsync(UIApplication? app, CancellationToken beforeDispatch) {
                 try {
                     beforeDispatch.ThrowIfCancellationRequested();
-                    var document = target is null ? null : ResolveSdkDocument(op, target, body,
+                    var (document, resolved) = target is null ? (null, null) : ResolveSdkDocument(op, target, body,
                         app ?? throw new InvalidOperationException("The Revit API context is unavailable."));
                     using var scope = RevitReceiptTransport.EnterRequest(requestId);
                     // Keep script execution in this API turn so the queue can track a stuck script.
@@ -132,7 +132,12 @@ internal static class ProductOpDispatcher {
                             ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
                             (RevitDocument)document!, beforeDispatch, scope)))
                         : OpRunner.RunAsync(op, body, document, cancellationToken, via);
-                    return SdkOperationReply.FromRun(await running.ConfigureAwait(false));
+                    // A reviewed step that finished in this API turn states the basis it left: nothing else could
+                    // edit between its last commit and this read, so the next step of its command can chain on it.
+                    var after = target?.ChangeRevision is not null && resolved is not null && running.IsCompleted
+                        ? PeDocumentIdentity.Observe(resolved)
+                        : null;
+                    return SdkOperationReply.FromRun(ReviewedStepBasis.Attach(await running.ConfigureAwait(false), after));
                 } catch (Exception error) {
                     return SdkOperationReply.FromError(error);
                 }
@@ -184,20 +189,22 @@ internal static class ProductOpDispatcher {
         return await Task.WhenAny(execution, Task.Delay(new RevitTaskQueueOptions().AbandonGrace)).ConfigureAwait(false) == execution;
     }
 
-    private static object? ResolveSdkDocument(Op op, SdkOperationTarget target, string body, UIApplication app) {
+    private static (object? Wrapped, DbDocument Document) ResolveSdkDocument(Op op, SdkOperationTarget target, string body, UIApplication app) {
         var fence = target.Fence;
         var (document, refusal) = PeDocumentIdentity.ResolveActTarget(app,
             new DocumentActTarget(new DocumentKey(target.Key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
         if (document is null)
             throw DocumentActRefused(refusal ?? "stale-fence");
-        // The reviewed revision can already be stale while its SSE update is still in flight.
-        if (target.ChangeRevision is { } reviewed && PeDocumentIdentity.Observe(document).Revision != reviewed)
+        // The reviewed basis (or the one the previous step of the command returned) can already be stale while its
+        // SSE update is still in flight. Revision and source are checked here, exactly; the host's roster check may lag.
+        if (target.ChangeRevision is { } reviewed && PeDocumentIdentity.Observe(document) is var observed
+            && (observed.Revision != reviewed || target.Source is { } source && observed.Source.Value != source))
             throw DocumentActRefused("stale-fence", "The reviewed document changed. Read and plan again.");
         if (op.Key == "document.temporary.release") {
             var release = JsonConvert.DeserializeObject<TemporaryDocumentReleaseRequest>(body, SdkOperations.Json);
             target.RequireMatch(release?.ExpectedFence);
         }
-        return SdkOperations.Wrap(op.Definition.Needs, document);
+        return (SdkOperations.Wrap(op.Definition.Needs, document), document);
     }
 
     internal static BridgeOperationException DocumentActRefused(string code, string? message = null) {

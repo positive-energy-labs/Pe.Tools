@@ -31,6 +31,7 @@ import {
   type RevitSessionRef,
   type Sha256,
 } from "../ports.ts";
+import { sameDocumentMark } from "../commands.ts";
 import {
   RevitFleet,
   type Attempt,
@@ -366,17 +367,30 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const isPost = method === "POST";
           if (isPost && reviewed) {
             const doc = entry.documents.get(reviewed.fence.openId);
+            // A chained step's roster may still lag its predecessor's own edits (`reviewedSince` up to
+            // the basis that step returned); Revit checks the exact basis. Past it is a foreign edit.
+            const since = attempt.reviewedSince ?? reviewed.changeRevision;
+            const inWindow =
+              doc !== undefined &&
+              doc.changeRevision >= since &&
+              doc.changeRevision <= reviewed.changeRevision;
             if (
               !transportComplete ||
               entry.streamLost ||
-              entry.connection !== reviewed.connection ||
               !doc ||
-              doc.changeRevision !== reviewed.changeRevision ||
+              !inWindow ||
+              !sameDocumentMark(
+                {
+                  ...doc.act,
+                  source: doc.source,
+                  changeRevision: reviewed.changeRevision,
+                  connection: entry.connection,
+                },
+                reviewed,
+              ) ||
               !attempt.target ||
               attempt.target.key !== reviewed.key ||
-              !sameOpenFence(attempt.target.fence, reviewed.fence) ||
-              doc.act.key !== reviewed.key ||
-              !sameOpenFence(doc.act.fence, reviewed.fence)
+              !sameOpenFence(attempt.target.fence, reviewed.fence)
             )
               return refusedDispatched(
                 "The reviewed Revit opening or revision changed. Read and plan again.",
@@ -601,6 +615,18 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     return yield* Effect.fail("cursor-gap" as const);
                   }
 
+                  // A row that does not decode is a gap, never a skip: skipping it would leave the
+                  // prior row current while the cursor moved past the change it carried.
+                  const rows = frame.documents.flatMap((row) => {
+                    const act = decodeDocumentActTarget(row.key, row.fence);
+                    const source = documentKeySchema.safeParse(row.source);
+                    return act && source.success ? [{ row, act, source: source.data }] : [];
+                  });
+                  if (rows.length !== frame.documents.length) {
+                    cursorMismatch = true;
+                    return yield* Effect.fail("malformed-document-row" as const);
+                  }
+
                   const previousDocs = new Map(entry.documents);
                   const frameLineage = decodeLineageEvents(frame.lineage);
                   if (isSnapshot) {
@@ -623,10 +649,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
 
                   const changedDocs: FleetDocument[] = [];
-                  for (const row of frame.documents) {
-                    const act = decodeDocumentActTarget(row.key, row.fence);
-                    const source = documentKeySchema.safeParse(row.source);
-                    if (!act || !source.success) continue;
+                  for (const { row, act, source } of rows) {
                     const isFamily = row.isFamily ?? row.isFamilyDocument;
                     const homeCacheKey = projectHomeKey(act);
                     if (row.projectHome !== undefined) {
@@ -646,7 +669,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       title: row.title,
                       isActive: row.isActive,
                       changeRevision: row.changeRevision,
-                      source: source.data,
+                      source,
                       ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
                       ...(address !== null || row.address !== undefined || row.path !== undefined
                         ? { address }
@@ -812,7 +835,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             ...(attempt.target
               ? {
                   [BridgeWireFields.Target]: attempt.reviewed
-                    ? { ...attempt.target, changeRevision: attempt.reviewed.changeRevision }
+                    ? {
+                        ...attempt.target,
+                        changeRevision: attempt.reviewed.changeRevision,
+                        source: attempt.reviewed.source,
+                      }
                     : attempt.target,
                 }
               : {}),

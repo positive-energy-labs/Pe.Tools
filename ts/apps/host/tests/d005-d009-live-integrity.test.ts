@@ -1591,11 +1591,11 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
       expect(settled.steps.length).toBeGreaterThanOrEqual(1);
       expect(settled.steps[0]!.key).toBe("ducts.apply.plan");
 
-      // This read seals the plan, so it must target the revision used for review.
+      // This read seals the plan, so it must target the basis (revision and source) used for review.
       expect(planDispatches).toEqual([
         {
           key: "ducts.apply.plan",
-          target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1 },
+          target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
     } finally {

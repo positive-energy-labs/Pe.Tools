@@ -155,8 +155,10 @@ export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
   };
 }
 
+/** The one mark equivalence: every field of the SDK basis, plus the connection that witnessed it. */
 export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMark) =>
   a?.key === b.key &&
+  a.source === b.source &&
   sameOpenFence(a.fence, b.fence) &&
   a.changeRevision === b.changeRevision &&
   a.connection === b.connection;
