@@ -67,6 +67,14 @@ public sealed partial class CorridorRouter {
         static bool Positive(double x) => Valid(x) && x > 1e-8;
     }
 
+    /// <summary>The corridor one placement operation shares, as [minX,minY,minZ,maxX,maxY,maxZ] around every
+    /// <paramref name="points" /> for runs up to <paramref name="sizeFt" />.</summary>
+    public static double[] Around(IReadOnlyCollection<double[]> points, double sizeFt, double clearanceFt, double cellFt) {
+        double xy = 10 + 2 * sizeFt, z = 2 * sizeFt + clearanceFt + 1;
+        return [points.Min(p => p[0]) - xy, points.Min(p => p[1]) - xy, points.Min(p => p[2]) - z,
+            points.Max(p => p[0]) + xy, points.Max(p => p[1]) + xy, points.Max(p => p[2]) + z];
+    }
+
     private static bool Valid(double x) => Math.Abs(x) <= 1e7;
     private static int Axis(Vec3 d) =>
         d.X != 0 && d.Y == 0 && d.Z == 0 ? 0 : d.Y != 0 && d.X == 0 && d.Z == 0 ? 1 :
