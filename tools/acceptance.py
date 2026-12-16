@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -11,6 +11,7 @@ Evidence lives under <checkout>/.artifacts/accept/<run>/ (run.json is the custod
 The isolated dev product home lives under the system temp directory, outside the checkout.
 Without --model, setup copies the Chadds model from the main checkout's .artifacts/revit/detached, or refuses.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
+Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
@@ -658,6 +659,13 @@ def setup(run: str, args: list[str]) -> None:
     installed = "--installed" in args
     host_only = "--host-only" in args
     web = "--web" in args
+    years = value_list(args, "--year")
+    if "--year" in args and (installed or host_only or args.count("--year") != 1
+                             or years not in (["2025"], ["2026"])):
+        sys.exit("--year requires one dev Revit year, 2025 or 2026")
+    year = years[0] if years else DEV_REVIT_YEAR
+    if year == "2025" and "--all-addins" not in args:
+        sys.exit("Revit 2025 requires --all-addins because private startup is unproven")
     t3_dirs = value_list(args, "--t3-dir")
     if "--t3-dir" in args and (len(t3_dirs) != 1 or installed):
         sys.exit("--t3-dir requires one built T3 directory and a dev setup")
@@ -676,6 +684,8 @@ def setup(run: str, args: list[str]) -> None:
         host = prior.get("host") or {}
         pending = "pid" not in host or prior.get("web") is True
         if "launcher" in host and pending and not prior["sessions"]:
+            if prior.get("devYear", DEV_REVIT_YEAR) != year:
+                sys.exit("Resume with the same Revit year as the original run")
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
             if bool(prior.get("t3Port")) != web:
@@ -693,6 +703,9 @@ def setup(run: str, args: list[str]) -> None:
         code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
         if code:
             sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+        # Source launches bypass the package build that normally refreshes these ignored projections.
+        if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
+            sys.exit("Host operation catalog preparation failed before launch.")
     host_cwd = CHECKOUT / "ts" / "apps" / "host"
     if not installed and not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
         if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
@@ -757,6 +770,8 @@ def setup(run: str, args: list[str]) -> None:
             listener.bind(("127.0.0.1", 0))
             state["t3Port"] = listener.getsockname()[1]
     state["t3Dir"] = str(t3_dir) if t3_dir else None
+    if not installed and not host_only:
+        state["devYear"] = year
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -785,21 +800,6 @@ def setup(run: str, args: list[str]) -> None:
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
     if not host_only:
         dev_session(run, state, args)
-
-
-def find_vp(checkout: Path | None = None) -> str:
-    """Resolve the vite-plus CLI, preferring the checkout's ts/node_modules/.bin before PATH."""
-    bin_dir = (checkout or CHECKOUT) / "ts" / "node_modules" / ".bin"
-    if bin_dir.is_dir():
-        if os.name == "nt":
-            for name in ("vp.cmd", "vp.exe", "vp"):
-                candidate = bin_dir / name
-                if candidate.is_file():
-                    return str(candidate)
-        found = shutil.which("vp", path=str(bin_dir))
-        if found:
-            return found
-    return shutil.which("vp") or "vp"
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
@@ -850,7 +850,7 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     all_addins = "--all-addins" in args
     private_addins = not all_addins
     # Revit 2026 is the SDK's proven year for private startup.
-    start = ["session", "start", "--id", session, "--year", DEV_REVIT_YEAR,
+    start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
              *(["--all-addins"] if all_addins else []), *window]
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
     result = plan.get("result") or {}
@@ -867,17 +867,21 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
     for i, doc in enumerate(docs):
         # Copied models keep their link paths; a link that did not travel stays unloaded.
-        open_dev_model(run, f"doc-open-{i}", state, doc, session,
-                       ["--window", "headless"] if window else [])
+        label = f"doc-open-{i}"
+        opened = open_dev_model(run, label, state, doc, session,
+                                ["--window", "headless"] if window else [])
+        if not sdk_ok(opened):
+            sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
     census(run, "setup")
 
 
 def open_dev_model(run, label, state, doc, session, extra=()):
-    argv = ["doc", "open", doc, "--id", session, "--year", DEV_REVIT_YEAR, "--links", "allow",
+    year = state.get("devYear", DEV_REVIT_YEAR)
+    argv = ["doc", "open", doc, "--id", session, "--year", year, "--links", "allow",
             *(["--detach"] if state.get("detach") else []), *extra]
     opened = sdk(run, label, argv)
     # The default Revit 2025 fixture is a disposable copy. It can already be upgraded after a restart.
-    if (opened.get("exitCode") == 3
+    if (year == "2026" and opened.get("exitCode") == 3
             and any(d.get("code") == "doc.revit-year-mismatch" for d in opened.get("diagnostics", []))
             and any(model["copy"] == doc and Path(model["source"]).name == DEFAULT_MODEL.name
                     for model in state.get("modelCopies", []))):

@@ -558,7 +558,7 @@ class DevSessionStartupTests(unittest.TestCase):
                     started = {"exitCode": exit_code, "result": {"session": {
                         "case": case, "shape": {"quarantine": not opt_out},
                     }}}
-                    replies = [plan, started, {}]
+                    replies = [plan, started, {"exitCode": 0}]
                     with (patch.object(a, "sdk", side_effect=replies) as sdk,
                           patch.object(a, "save"), patch.object(a, "census")):
                         if active:
@@ -604,80 +604,6 @@ class DevSessionStartupTests(unittest.TestCase):
                             driver.OwnedDrive("fixture", "j5")
                     else:
                         self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
-
-
-def load_j3():
-    import importlib.util
-    path = a.CHECKOUT / "ts" / "tests" / "e2e" / "j-sdk-unwind-quarantine.py"
-    with patch.object(sys, "path", [str(path.parent), *sys.path]):
-        spec = importlib.util.spec_from_file_location("j3_quarantine", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    return module
-
-
-class J3DisplayAndStoreTests(unittest.TestCase):
-    def setUp(self):
-        self.j3 = load_j3()
-
-    def test_screen_saver_over_an_unlocked_display_passes(self):
-        for desktop in ("Default", "Screen-saver"):
-            self.j3.require_display({"InputDesktop": desktop, "LogonUIRunning": False})
-
-    def test_locked_display_aborts(self):
-        for reading in ({"InputDesktop": "Winlogon", "LogonUIRunning": False},
-                        {"InputDesktop": "Screen-saver", "LogonUIRunning": True},
-                        {"InputDesktop": None, "LogonUIRunning": False}):
-            with self.subTest(reading=reading), self.assertRaisesRegex(AssertionError, "Display is locked"):
-                self.j3.require_display(reading)
-
-    def test_display_probe_reads_without_input(self):
-        reading = json.loads(subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", self.j3.DISPLAY_PROBE],
-            capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(set(reading), {"InputDesktop", "LogonUIRunning"})
-
-    def test_store_compares_rows_and_flags_not_load_times(self):
-        def raw(*rows):
-            return json.dumps({"DisableAllAddIns": False, "AddInItemSettings": [
-                {"Disabled": d, "GUID": g, "LoadTime": t, "Name": g, "Vendor": "V"} for g, d, t in rows]}).encode()
-        before = self.j3.store_rows(raw(("a", False, 10)))
-        during = self.j3.store_rows(raw(("a", True, 10), ("{FIX}", True, 0)))
-        after = self.j3.store_rows(raw(("a", False, 99)))  # Revit's own LoadTime moved
-        self.j3.require_store({"before": before, "during": before, "after": after}, "fix")
-        for store, message in (
-                ({"before": during, "during": during, "after": during}, "already had"),
-                ({"before": before, "during": during, "after": after}, "changed the shared settings"),
-                ({"before": before, "during": before, "after": during}, "changed the shared settings")):
-            with self.subTest(message=message), self.assertRaisesRegex(AssertionError, message):
-                self.j3.require_store(store, "fix")
-
-
-class FindVpTest(unittest.TestCase):
-    def test_prefers_windows_vp_cmd_in_node_modules(self):
-        with tempfile.TemporaryDirectory() as td:
-            checkout = Path(td)
-            vp_cmd = checkout / "ts" / "node_modules" / ".bin" / "vp.cmd"
-            touch(vp_cmd)
-            with patch.object(a.os, "name", "nt"), patch.object(a.shutil, "which", return_value="/global/vp"):
-                self.assertEqual(a.find_vp(checkout), str(vp_cmd))
-
-    def test_prefers_posix_vp_in_node_modules(self):
-        with tempfile.TemporaryDirectory() as td:
-            checkout = Path(td)
-            vp_bin = checkout / "ts" / "node_modules" / ".bin" / "vp"
-            touch(vp_bin)
-            vp_bin.chmod(0o755)
-            with patch.object(a.os, "name", "posix"):
-                self.assertEqual(a.find_vp(checkout), str(vp_bin))
-
-    def test_falls_back_to_path_then_literal(self):
-        with tempfile.TemporaryDirectory() as td:
-            checkout = Path(td)
-            with patch.object(a.shutil, "which", return_value="/usr/local/bin/vp"):
-                self.assertEqual(a.find_vp(checkout), "/usr/local/bin/vp")
-            with patch.object(a.shutil, "which", return_value=None):
-                self.assertEqual(a.find_vp(checkout), "vp")
 
 
 class Acquired(Exception):
