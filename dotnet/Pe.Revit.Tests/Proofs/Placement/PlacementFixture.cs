@@ -107,6 +107,26 @@ internal sealed class PlacementFixture : IDisposable {
         return result;
     }
 
+    /// <summary>A caught refusal: the script commits, its failing call left nothing behind, and no error stands.</summary>
+    internal static void CaughtCleanly(ExecuteRevitScriptData result) {
+        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
+        Assert.That(result.Changes, Is.Not.Null);
+        Assert.That(result.Changes!.Kept, Is.True, result.Changes.Summary);
+        Assert.That(result.Changes.Added.Total + result.Changes.Deleted.Total, Is.Zero, result.Changes.Summary);
+        Assert.That((result.Failures ?? []).Where(f => f.Severity == "Error"), Is.Empty);
+    }
+
+    /// <summary>An escaped refusal: the script fails and the host rolls the whole run back, so nothing is kept.</summary>
+    internal static void EscapedRolledBack(ExecuteRevitScriptData result) {
+        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
+        Assert.That(result.Changes, Is.Not.Null);
+        Assert.That(result.Changes!.Kept, Is.False, result.Changes.Summary);
+        Assert.That(result.Changes.Undo, Is.Null, "a rolled-back run leaves no undo entry");
+        Assert.That((result.Failures ?? []).Where(f => f.Outcome == ScriptFailureOutcome.Committed), Is.Empty);
+    }
+
+    internal static int Index(Duct d) => int.Parse(Mark(d)!.Split('#')[1]);
+
     /// <summary>A C# string literal for an intent JSON (JSON string escapes are valid C# escapes).</summary>
     internal static string Literal(string json) => JsonConvert.SerializeObject(json);
 

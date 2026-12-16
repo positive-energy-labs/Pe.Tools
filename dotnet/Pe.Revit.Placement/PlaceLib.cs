@@ -65,13 +65,15 @@ internal static class TK
 
     // Graduate the current committed increment: retag Marker -> DoneMarker so subsequent
     // Solve()/Cleanup() calls leave it alone and Pe.Space treats it as an existing duct (an obstacle, not self).
+    // Every matched element is retagged or the caller's unit refuses; none is counted without its new tag.
     public static int KeepMarked(Document doc)
     {
         var els = MarkerElements(doc);
         foreach (var e in els)
         {
             var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
-            if (p != null && !p.IsReadOnly) p.Set(DoneMarker);
+            if (p == null || p.IsReadOnly || !p.Set(DoneMarker))
+                throw new PlacementRefusedException($"KEEP: element {e.Id.Value()} cannot take the {DoneMarker} tag (Comments missing or read-only).");
         }
         return els.Count;
     }

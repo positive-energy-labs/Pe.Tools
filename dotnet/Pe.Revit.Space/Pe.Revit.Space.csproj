@@ -36,5 +36,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Pe.Revit.Tests"/>
+        <!-- Routing.Route(World, RouteRequest, self): only Placement's Commit may name its own members. -->
+        <InternalsVisibleTo Include="Pe.Revit.Placement"/>
     </ItemGroup>
 </Project>

@@ -207,10 +207,11 @@ public sealed class DuctPlacer
         var live = Draft.Live(_doc);   // the dragged draft as it stands, never the solved points
         foreach (var line in Draft.CommitConvert(_doc, s)) W(line);
 
-        // Recheck what was just built, inside this unit: the converted centrelines against every element and
-        // loaded link except the route's own members, recomputed after conversion re-ided them (Trap 8).
+        // Recheck inside this unit: the live draft centrelines read just before conversion, and the real converted
+        // elbows' bounds, against the obstacle world read after conversion, with this route's members (recomputed
+        // after conversion re-ided them, Trap 8) left out as self. Joints are proven from connectors in CommitConvert.
         W("");
-        W("POST-COMMIT CHECK (Space, live converted geometry; this route's members are self):");
+        W("POST-COMMIT CHECK (Space: live draft centrelines and converted elbow bounds against the post-conversion model; this route's members are self):");
         var space = Clearance.For(_doc, s, live.Values);
         Report.Apply(space.Check(s, live, Clearance.Self(_doc)), W);
         var elbow = space.ElbowOutsideEnvelope(s, live, TK.MarkerElements(_doc)
@@ -234,42 +235,42 @@ public sealed class DuctPlacer
     // ---------- Keep: graduate the committed increment out of the live marker ----------
     // After a Commit you intend to keep, call this before the next Solve: the next Solve's
     // clear step deletes everything still tagged PEA-TK-PLACE, including committed real ducts.
-    public string Keep()
+    // Its own unit: a refusal (nothing converted, a tag that cannot change) leaves every tag as it was.
+    public string Keep() => DraftUnit.Run(_doc, "Placement keep", KeepConverted);
+
+    // Only a converted increment graduates: a placeholder draft retagged PEA-TK-DONE would be neither a draft
+    // (Solve and Cleanup never remove it) nor a real duct. Callers own the unit.
+    private string KeepConverted()
     {
+        if (TK.MarkerPlaceholders(_doc).Count > 0)
+            throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().");
+        if (TK.MarkerRealDucts(_doc).Count == 0)
+            throw new PlacementRefusedException($"KEEP refused: nothing converted is tagged {TK.Marker}. Commit() first, then Keep().");
         int n = TK.KeepMarked(_doc);
-        return n == 0
-            ? "KEEP: nothing tagged PEA-TK-PLACE (commit first, then keep)"
-            : $"KEEP: {n} elements retagged {TK.DoneMarker} — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
+        return $"KEEP: {n} elements retagged {TK.DoneMarker} — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
     }
 
     // ---------- Cleanup: delete all PEA-TK-PLACE elements + empty systems; return count ----------
-    public int Cleanup()
+    public int Cleanup() => DraftUnit.Run(_doc, "Placement cleanup", () =>
     {
         var els = TK.MarkerElements(_doc);
         // remember systems our curves belong to, then delete
-        var sysIds = els.OfType<MEPCurve>()
-            .Select(m => { try { return m.MEPSystem?.Id; } catch { return null; } })
-            .Where(id => id != null).Distinct().ToList();
+        var sysIds = els.OfType<MEPCurve>().Select(m => m.MEPSystem?.Id).OfType<ElementId>().Distinct().ToList();
         int count = els.Count;
         if (els.Count > 0) _doc.Delete(els.Select(e => e.Id).ToList());
         _doc.Regenerate();
 
+        // Revit may already have removed a system emptied by the delete.
         foreach (var sid in sysIds)
-        {
-            try
-            {
-                if (_doc.GetElement(sid) is MechanicalSystem ms && (ms.Elements == null || ms.Elements.IsEmpty))
-                    _doc.Delete(sid);
-            }
-            catch { /* leave it */ }
-        }
+            if (_doc.GetElement(sid) is MechanicalSystem { Elements.IsEmpty: true })
+                _doc.Delete(sid);
         _doc.Regenerate();
 
         int remaining = TK.MarkerElements(_doc).Count;
         if (remaining > 0)
-            throw new InvalidOperationException($"Cleanup left {remaining} marked elements — investigate before continuing.");
+            throw new PlacementRefusedException($"Cleanup left {remaining} marked elements — investigate before continuing.");
         return count;
-    }
+    });
 
     // ---------- solve + commit in one call (the thin-first-commit fast path) ----------
     // Solves the intent (its own unit); when the draft is fully clean it converts and keeps the
@@ -286,7 +287,7 @@ public sealed class DuctPlacer
         }
         try
         {
-            sb.Append(DraftUnit.Run(_doc, "Placement commit and keep", () => ConvertDraft() + Keep() + Environment.NewLine));
+            sb.Append(DraftUnit.Run(_doc, "Placement commit and keep", () => ConvertDraft() + KeepConverted() + Environment.NewLine));
         }
         catch (Exception failure)
         {

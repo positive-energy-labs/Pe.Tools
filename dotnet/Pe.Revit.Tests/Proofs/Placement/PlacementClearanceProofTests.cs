@@ -22,7 +22,7 @@ public sealed class PlacementClearanceProofTests {
         f.Edit(() => pipe = f.CrossPipe(3, f.Z));
         var before = f.Snapshot();
         var result = f.Script("""try { WriteLine(placer.Commit()); } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }""");
-        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
+        CaughtCleanly(result);
         Assert.That(result.Output, Does.Contain("caught: COMMIT REFUSED").And.Contain("BLOCKED").And.Contain(pipe!.Id.Value().ToString()));
         Assert.That(f.Snapshot(), Is.EqualTo(before), "the dragged draft survives the refused conversion");
         Assert.That(f.Real, Is.Empty);
@@ -39,7 +39,7 @@ public sealed class PlacementClearanceProofTests {
         using var f = new PlacementFixture(ui);
         Pipe? riser = null;
         f.Edit(() => riser = f.RiserPipe(11.2, -1.2, f.Z - 3, f.Z + 3));
-        var draft = f.Verbs().StartAt(0, 0).Toward(10, 0).Toward(10, 10).Commit();
+        var draft = f.Write(() => f.Verbs().StartAt(0, 0).Toward(10, 0).Toward(10, 10).Commit());
         Assert.That(draft, Does.Contain("BLOCKED: Bend").And.Contain(riser!.Id.Value().ToString()));
         var before = f.Snapshot();
         var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
@@ -69,6 +69,48 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(taps.Distinct().Count(), Is.EqualTo(2), "each branch has its own takeoff");
     }
 
+    // Two terminals past the trunk end clamp to one tap point (H2). A sibling is a planned body, never self: the
+    // second branch meets the first at its trunk face, so Solve refuses it and Commit refuses the incomplete draft.
+    [Test]
+    public void Sibling_branches_that_share_one_tap_are_never_both_clear(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var near = f.Terminal(25);
+        var far = f.Terminal(30);
+        var report = f.Solve(f.Intent(terminals: [near, far]));
+        Assert.That(report, Does.Contain($"BRANCH {near} CLEAR"));
+        Assert.That(report, Does.Contain($"BRANCH {far} REFUSED").And.Contain("an earlier branch"));
+        Assert.That(report, Does.Not.Contain($"BRANCH {far} CLEAR"));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("Incomplete draft"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty, "zero fittings");
+    }
+
+    // A connect=false end stops short of its terminal; the stand-off stands in for it only while it still sits on the
+    // terminal's outward axis (H4). Dragged down through the terminal, the end is unchecked: Commit refuses.
+    [Test]
+    public void A_near_connect_end_dragged_through_its_terminal_refuses_Commit(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal();
+        f.Solve(f.Intent(terminals: [id], connect: false));
+        var last = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{id}#")).OrderBy(Index).Last();
+        var line = LineOf(last);
+        var port = f.Port(id).Origin;
+        Assert.That(line.GetEndPoint(1).Z, Is.GreaterThan(port.Z).And.LessThan(port.Z + 0.2), "the draft stops short above the port");
+        f.Edit(() => ((LocationCurve)last.Location).Curve =
+            Line.CreateBound(line.GetEndPoint(0), new XYZ(port.X, port.Y, f.Level.ProjectElevation + 3)));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("COMMIT REFUSED").And.Contain($"{id} UNKNOWN")
+            .And.Contain("dragged end no longer meets its terminal"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the dragged draft is retained");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty, "zero fittings");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+    }
+
     // The retired filename heuristic read only pipes from a link named "Plumbing". A wall in that link, rotated and
     // moved into the trunk's path by the link instance, is still an obstacle in host coordinates.
     [Test]
@@ -76,27 +118,31 @@ public sealed class PlacementClearanceProofTests {
         using var f = new PlacementFixture(ui);
         var path = Path.Combine(f.DirectoryPath, "Plumbing-Fixtures.rvt");
         var linked = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        string wall;
         try {
             using (var tx = new Transaction(linked, "Wall along X")) {
                 tx.Start();
                 var level = new FilteredElementCollector(linked).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).First();
                 var type = new FilteredElementCollector(linked).OfClass(typeof(WallType)).Cast<WallType>().First(t => t.Kind == WallKind.Basic);
-                Wall.Create(linked, Line.CreateBound(new XYZ(-6, 0, level.Elevation), new XYZ(6, 0, level.Elevation)),
-                    type.Id, level.Id, 30, 0, false, false);
+                wall = Wall.Create(linked, Line.CreateBound(new XYZ(-6, 0, level.Elevation), new XYZ(6, 0, level.Elevation)),
+                    type.Id, level.Id, 30, 0, false, false).UniqueId;
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             linked.SaveAs(path);
         } finally { linked.Close(false); }
+        var link = "";
         f.Edit(() => {
             using var options = new RevitLinkOptions(false);
             using var model = ModelPathUtils.ConvertUserVisiblePathToModelPath(path);
             var instance = RevitLinkInstance.Create(f.Doc, RevitLinkType.Create(f.Doc, model, options).ElementId);
+            link = instance.UniqueId;
             ElementTransformUtils.RotateElement(f.Doc, instance.Id, Line.CreateBound(XYZ.Zero, XYZ.BasisZ), Math.PI / 2);
             ElementTransformUtils.MoveElement(f.Doc, instance.Id, new XYZ(10, 0, 0));
         });
-        var straight = f.Verbs().StartAt(0, 0).Toward(20, 0).Commit();
+        var straight = f.Write(() => f.Verbs().StartAt(0, 0).Toward(20, 0).Commit());
         Assert.That(straight, Does.Not.Contain("| CLEAR"), "a straight run through the linked wall is never clear");
-        Assert.That(straight, Does.Contain("BLOCKED").Or.Contain("UNKNOWN"));
+        Assert.That(straight, Does.Contain("| BLOCKED").And.Contain($"blocker link {link} element {wall}"),
+            "the linked wall itself blocks, never a coverage-wide UNKNOWN");
         var before = f.Snapshot();
         Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
         Assert.That(f.Snapshot(), Is.EqualTo(before));
@@ -111,7 +157,7 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
         f.Write(f.Placer.Keep);
         var kept = f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single();
-        var straight = f.Verbs().StartAt(10, -6).Toward(10, 6).Commit();
+        var straight = f.Write(() => f.Verbs().StartAt(10, -6).Toward(10, 6).Commit());
         Assert.That(straight, Does.Contain("BLOCKED").And.Contain(kept.Id.Value().ToString()));
         var report = f.Solve(f.Intent(name: "crossing", from: [10d, -6d], to: [10d, 6d]));
         Assert.That(report, Does.Contain("TRUNK CLEAR"));

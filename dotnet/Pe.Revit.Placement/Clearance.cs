@@ -50,11 +50,14 @@ internal sealed class Clearance {
     }
 
     internal RouteRequest Request(RoutePort from, RoutePort to, double widthFt, double heightFt, double[][]? planned = null,
-        double[][]? check = null, IReadOnlyList<SubjectExclusion>? self = null) =>
+        double[][]? check = null) =>
         new(_corridor, from, to, widthFt, heightFt, _clearance, _cell, check == null ? 3 : 1,
-            [.._keepOuts, ..planned ?? []], CheckPolyline: check, SelfMembers: self);
+            [.._keepOuts, ..planned ?? []], CheckPolyline: check);
 
     internal RouteAnswer Route(RouteRequest request) => Routing.Route(_world, request);
+
+    // The only caller that may name the route's own members as self: an in-process seam, never a wire field.
+    private RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self) => Routing.Route(_world, request, self);
 
     internal static double[] Axis(double[] a, double[] b) {
         var d = new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
@@ -80,7 +83,8 @@ internal sealed class Clearance {
     }
 
     /// <summary>A branch port on the outward face of the planned trunk run that holds <paramref name="centre" />,
-    /// with the trunk's whole envelope as keep-outs. Null when no straight trunk run holds the point.</summary>
+    /// with the trunk's whole envelope as keep-outs (trunk boxes first: the port's ConnectionKeepOut indexes them).
+    /// Callers append sibling branches after these. Null when no straight trunk run holds the point.</summary>
     internal (RoutePort Port, double[][] Planned)? Tap(IReadOnlyList<(double[] Box, bool Bend)> trunk,
         double[] centre, double[] u) {
         var k = trunk.Select((b, i) => (b, i)).Where(x => !x.b.Bend && Inside(x.b.Box, centre))
@@ -102,12 +106,15 @@ internal sealed class Clearance {
     /// <summary>
     ///     Rechecks whole drafted, dragged or converted chains (exact live centrelines, never the solved points):
     ///     the trunk with free ends, each branch from its trunk face to the terminal stand-off with the trunk's
-    ///     envelope planned around it. <paramref name="self" /> are the route's own placed members.
+    ///     envelope planned around it. <paramref name="self" /> are the route's own placed members. Sibling
+    ///     branches are planned bodies, never self: each checked branch's envelope joins the keep-outs of every
+    ///     branch after it, so two branches of one route can never both read CLEAR through each other.
     /// </summary>
     internal IReadOnlyList<Checked> Check(SolveDto s, IReadOnlyDictionary<string, double[][]> live,
         IReadOnlyList<SubjectExclusion> self) {
         var results = new List<Checked>();
         IReadOnlyList<(double[] Box, bool Bend)>? trunkBodies = null;
+        var siblings = new List<double[]>();
         foreach (var path in s.Paths.OrderBy(p => p.Kind != "trunk")) {
             if (!live.TryGetValue(path.Key, out var points) || points.Length < 2) {
                 results.Add(new(path, RouteVerdict.Unknown, "No live draft members for this path.", null));
@@ -117,30 +124,53 @@ internal sealed class Clearance {
             var from = Free(points[0], Axis(points[0], points[1]));
             var to = Free(points[^1], Axis(points[^1], points[^2]));
             double[][]? planned = null;
-            if (path.Kind == "branch" && trunkBodies != null
-                && Tap(trunkBodies, points[0], Axis(points[0], points[1])) is { } tap) {
-                from = tap.Port;
-                planned = tap.Planned;
-                points = [from.Point, ..points.Skip(1)];
+            if (path.Kind == "branch") {
+                // Trunk boxes stay first so the tap's ConnectionKeepOut index still names the tapped run.
+                var tap = trunkBodies == null ? null : Tap(trunkBodies, points[0], Axis(points[0], points[1]));
+                if (tap is { } t) {
+                    from = t.Port;
+                    points = [from.Point, ..points.Skip(1)];
+                }
+                planned = [..tap?.Planned ?? [], ..siblings];
             }
             if (path.TerminalId != 0) {
-                if (Terminal(DraftIdentity.Target(_doc, path)) is not { } end) {
+                var connector = DraftIdentity.Target(_doc, path);
+                if (Terminal(connector) is not { } end) {
                     results.Add(new(path, RouteVerdict.Unknown, "Terminal connector is not axis-aligned.", null));
+                    continue;
+                }
+                // The stand-off stands in for the live end only while that end still sits on the terminal's outward
+                // axis between the connector and the stand-off (an occupied or connect=false draft stops short of
+                // it); anything else, such as an end dragged through the terminal, is unchecked geometry.
+                if (!MeetsTerminal(points[^1], connector.Origin, end.Axis)) {
+                    results.Add(new(path, RouteVerdict.Unknown, "dragged end no longer meets its terminal", null));
                     continue;
                 }
                 to = Free(end.StandOff, end.Axis);
                 points = [..points.Take(points.Length - 1), end.StandOff];
             }
-            var request = Request(from, to, w, h, planned, points, self);
-            var answer = Route(request);
+            var request = Request(from, to, w, h, planned, points);
+            var answer = Route(request, self);
             var option = answer.Certified.Concat(answer.Advisory).FirstOrDefault();
             results.Add(option == null
                 ? new(path, RouteVerdict.Unknown, answer.Refusal ?? "No verdict.", null)
                 : new(path, option.Verdict, option.Reason, Blocker(option)));
             if (path.Kind == "trunk" && Orthogonal(live[path.Key]))
                 trunkBodies = new CorridorRouter(request).Envelope(live[path.Key]);
+            else if (path.Kind == "branch" && Orthogonal(points))
+                siblings.AddRange(new CorridorRouter(request).Envelope(points).Select(b => b.Box));
         }
         return results;
+    }
+
+    // Exact on-axis test: the live end lies on the outward axis from the connector, no farther out than the stand-off
+    // (or the fixed near-connect setback, whichever is longer; Draft.Setback is used by verbs at any clearance).
+    private bool MeetsTerminal(double[] liveEnd, XYZ origin, double[] axis) {
+        double[] delta = [liveEnd[0] - origin.X, liveEnd[1] - origin.Y, liveEnd[2] - origin.Z];
+        var along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+        var perp = Math.Sqrt(Enumerable.Range(0, 3).Sum(i => Math.Pow(delta[i] - along * axis[i], 2)));
+        var reach = Math.Max(_clearance + StandOff, Draft.Setback);
+        return perp <= 1e-6 && along >= -1e-6 && along <= reach + 1e-6;
     }
 
     /// <summary>Every real elbow must lie inside the bend envelope Space reserved and checked for its chain.</summary>
@@ -199,7 +229,7 @@ internal sealed class Clearance {
         if (option.KeepOutIndex is { } k)
             return k < _keepOuts.Length
                 ? $"keepOut '{(k < _keepOutNames.Count ? _keepOutNames[k] : $"keepOut{k}")}'"
-                : "the planned trunk";
+                : "a planned body of this route (its trunk or an earlier branch)";
         if (option.Obstacle is not { } o) return null;
         if (o.Placement.LinkUniqueId != null) return $"link {o.Placement.LinkUniqueId} element {o.SubjectUniqueId}";
         var e = _doc.GetElement(o.SubjectUniqueId);

@@ -24,9 +24,17 @@ public static class Routing {
 
     /// <summary>Routes over a caller-provided <see cref="World" />, re-checking live source observations before
     /// certifying any path. Any reach gap, omission, or stale source leaves clearance UNKNOWN.</summary>
-    public static RouteAnswer Route(World world, RouteRequest request, CancellationToken cancellation = default) {
+    public static RouteAnswer Route(World world, RouteRequest request, CancellationToken cancellation = default) =>
+        Route(world, new CorridorRouter(request), cancellation);
+
+    /// <summary>As <see cref="Route(World, RouteRequest, CancellationToken)" />, with <paramref name="self" /> the
+    /// route's own placed members left out as obstacles after they are verified. In-process only: Placement's
+    /// Clearance is the sole caller, and no wire request can carry a self set.</summary>
+    internal static RouteAnswer Route(World world, RouteRequest request, IReadOnlyList<SubjectExclusion> self,
+        CancellationToken cancellation = default) => Route(world, new CorridorRouter(request, self), cancellation);
+
+    private static RouteAnswer Route(World world, CorridorRouter router, CancellationToken cancellation) {
         var clock = Stopwatch.StartNew();
-        var router = new CorridorRouter(request);
         cancellation.ThrowIfCancellationRequested();
         return Solve(world, router, ObserveNow, clock, cancellation);
 
