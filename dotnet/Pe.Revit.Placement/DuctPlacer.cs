@@ -10,8 +10,8 @@ namespace Pe.Revit.Placement;
 /// The escape hatch is Verbs() for interactive nudging when intent JSON is the wrong tool.
 ///
 /// All report-returning methods return the full text (nothing is written to a console).
-/// The draft is the tagged members in the model, bound to their solve record (DraftIdentity); no file
-/// carries solve authority. Solve, Commit and SolveAndCommitIfClean each own one undo unit, so a
+/// The draft is the members its solve record names (DraftIdentity); no file and no Comments tag
+/// carries solve or ownership authority. Solve, Commit and SolveAndCommitIfClean each own one undo unit, so a
 /// failure leaves the exact prior draft whether the script catches it or not.
 /// The constructor level is AUTHORITATIVE — a mismatching intent.level warns and is ignored.
 /// </summary>
@@ -175,16 +175,15 @@ public sealed class DuctPlacer
         var dto = DraftUnit.Run(_doc, "Placement solve", () =>
         {
             var prev = DraftIdentity.Read(_doc);
-            int deleted = TK.DeleteMarked(_doc);
-            Say($"CLEAR: {deleted} prior {TK.Marker} elements removed (each solve re-materializes from scratch)");
+            Say(Cleared(DraftIdentity.Clear(_doc)));
 
             var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
-            foreach (var line in Draft.Materialize(_doc, solved)) Say(line);   // only CLEAR routes are drafted
+            var made = Draft.Materialize(_doc, solved, Say);   // only CLEAR routes are drafted
             Report.EndpointGaps(_doc, solved, Say);         // declared-element endpoints must be physically reached
             foreach (var line in TK.Diff(prev, solved)) Say(line);
             Say(Report.Verdict(solved, false));
             solved.Report = R;
-            DraftIdentity.Record(_doc, solved);
+            DraftIdentity.Record(_doc, solved, made);
             return solved;
         });
         Say($"SOLVED in {sw.ElapsedMilliseconds} ms. Draft = placeholder ducts (draggable). Next: ExportPlan() to see it, refine the intent + re-solve, or Commit().");
@@ -201,40 +200,40 @@ public sealed class DuctPlacer
         var sb = new StringBuilder();
         void W(string s) => sb.AppendLine(s);
 
-        var s = DraftIdentity.Require(_doc, _level);
+        var (s, placeholders) = DraftIdentity.Require(_doc, _level);
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
-        var live = Draft.Live(_doc);   // the dragged draft as it stands, never the solved points
-        foreach (var line in Draft.CommitConvert(_doc, s)) W(line);
+        var live = Draft.Live(placeholders);   // the dragged draft as it stands, never the solved points
+        var (log, mine) = Draft.CommitConvert(_doc, s, placeholders);
+        foreach (var line in log) W(line);
 
-        // Recheck inside this unit: the live draft centrelines read just before conversion, and the real converted
-        // elbows' bounds, against the obstacle world read after conversion, with this route's members (recomputed
-        // after conversion re-ided them, Trap 8) left out as self. Joints are proven from connectors in CommitConvert.
+        // Recheck inside this unit, against the obstacle world read after conversion: the live draft centrelines read
+        // just before conversion, each to its terminal's connector, and every converted fitting's real bounds. Only
+        // this conversion's own members (re-ided by conversion, Trap 8) are self, plus each branch's mating terminal
+        // for its own leg. Joints are proven from connectors in CommitConvert.
         W("");
-        W("POST-COMMIT CHECK (Space: live draft centrelines and converted elbow bounds against the post-conversion model; this route's members are self):");
+        W("POST-COMMIT CHECK (Space: live draft centrelines to each terminal connector and every converted fitting's bounds against the post-conversion model; this conversion's members are self):");
         var space = Clearance.For(_doc, s, live.Values);
-        Report.Apply(space.Check(s, live, Clearance.Self(_doc)), W);
-        var elbow = space.ElbowOutsideEnvelope(s, live, TK.MarkerElements(_doc)
-            .Where(e => e.Category?.Id.Value() == (long)BuiltInCategory.OST_DuctFitting));
+        var self = Clearance.Self(_doc, mine);
+        Report.Apply(space.Check(s, live, self), W);
         var open = s.Paths.Where(p => p.Verdict != "CLEAR").Select(p => $"{p.Key} {p.Verdict}").ToList();
-        if (elbow != null) open.Add("UNKNOWN: " + elbow);
+        open.AddRange(space.Fittings(mine, self));   // after Check: it covers what Check verified
         if (open.Count > 0)
             throw new PlacementRefusedException($"COMMIT REFUSED ({string.Join("; ", open)}): conversion rolled back. Draft retained.\n{sb}");
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
-        DraftIdentity.Record(_doc, s);   // the converted increment keeps its record for the next DIFF
+        DraftIdentity.Record(_doc, s, mine);   // the converted increment keeps its record and owned members
 
-        var mine = TK.MarkerElements(_doc);
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");
         W($"PLACED: {mine.Count} elements [{string.Join(", ", byCat)}]");
         W($"IDS: {string.Join(",", mine.Take(40).Select(e => e.Id.Value()))}{(mine.Count > 40 ? ",..." : "")}");
-        W("COMMITTED. Export evidence via ExportPlan()/ExportIso(). To refine: edit the intent, re-run Solve() (replaces this), re-commit. Done with this increment? Call Keep() BEFORE the next Solve — Solve deletes anything still tagged " + TK.Marker + ".");
+        W("COMMITTED. Export evidence via ExportPlan()/ExportIso(). To refine: edit the intent, re-run Solve() (replaces this), re-commit. Done with this increment? Call Keep() BEFORE the next Solve — Solve replaces this increment's recorded members until Keep() releases them.");
         return sb.ToString();
     }
 
-    // ---------- Keep: graduate the committed increment out of the live marker ----------
-    // After a Commit you intend to keep, call this before the next Solve: the next Solve's
-    // clear step deletes everything still tagged PEA-TK-PLACE, including committed real ducts.
+    // ---------- Keep: graduate the committed increment out of the draft record ----------
+    // After a Commit you intend to keep, call this before the next Solve: the next Solve's clear step
+    // deletes the recorded members of the current increment, including committed real ducts and fittings.
     // Its own unit: a refusal (nothing converted, a tag that cannot change) leaves every tag as it was.
     public string Keep() => DraftUnit.Run(_doc, "Placement keep", KeepConverted);
 
@@ -242,22 +241,19 @@ public sealed class DuctPlacer
     // (Solve and Cleanup never remove it) nor a real duct. Callers own the unit.
     private string KeepConverted()
     {
-        if (TK.MarkerPlaceholders(_doc).Count > 0)
-            throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().");
-        if (TK.MarkerRealDucts(_doc).Count == 0)
-            throw new PlacementRefusedException($"KEEP refused: nothing converted is tagged {TK.Marker}. Commit() first, then Keep().");
-        int n = TK.KeepMarked(_doc);
-        return $"KEEP: {n} elements retagged {TK.DoneMarker} — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
+        int n = DraftIdentity.Keep(_doc);
+        return $"KEEP: {n} recorded elements retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
     }
 
-    // ---------- Cleanup: delete all PEA-TK-PLACE elements + empty systems; return count ----------
+    // ---------- Cleanup: delete the recorded draft members (+ copied draft placeholders) and their emptied systems ----------
+    // Never anything outside the draft record, whatever its Comments tag says.
     public int Cleanup() => DraftUnit.Run(_doc, "Placement cleanup", () =>
     {
-        var els = TK.MarkerElements(_doc);
+        var els = DraftIdentity.Members(_doc);
         // remember systems our curves belong to, then delete
         var sysIds = els.OfType<MEPCurve>().Select(m => m.MEPSystem?.Id).OfType<ElementId>().Distinct().ToList();
-        int count = els.Count;
-        if (els.Count > 0) _doc.Delete(els.Select(e => e.Id).ToList());
+        var ids = els.Select(e => e.Id).ToList();
+        var (owned, copies) = DraftIdentity.Clear(_doc);
         _doc.Regenerate();
 
         // Revit may already have removed a system emptied by the delete.
@@ -266,11 +262,16 @@ public sealed class DuctPlacer
                 _doc.Delete(sid);
         _doc.Regenerate();
 
-        int remaining = TK.MarkerElements(_doc).Count;
+        int remaining = ids.Count(id => _doc.GetElement(id) != null) + TK.MarkerPlaceholders(_doc).Count;
         if (remaining > 0)
-            throw new PlacementRefusedException($"Cleanup left {remaining} marked elements — investigate before continuing.");
-        return count;
+            throw new PlacementRefusedException($"Cleanup left {remaining} draft members — investigate before continuing.");
+        return owned + copies;
     });
+
+    static string Cleared((int Owned, int Copies) cleared) =>
+        $"CLEAR: {cleared.Owned} recorded members of the prior draft removed" +
+        (cleared.Copies > 0 ? $", plus {cleared.Copies} copied {TK.Marker} placeholders" : "") +
+        " (each solve re-materializes from scratch; nothing outside the draft record is touched)";
 
     // ---------- solve + commit in one call (the thin-first-commit fast path) ----------
     // Solves the intent (its own unit); when the draft is fully clean it converts and keeps the

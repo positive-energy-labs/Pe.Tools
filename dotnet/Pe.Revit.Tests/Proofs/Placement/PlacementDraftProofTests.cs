@@ -124,6 +124,82 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty);
     }
 
+    // B4: the Comments tag is a label, never ownership. A foreign wall carrying the draft tag is an ordinary obstacle:
+    // no call deletes it, retags it or leaves it out as self, so a route through it still reads BLOCKED.
+    [Test]
+    public void A_foreign_wall_tagged_as_draft_survives_every_call_and_still_blocks(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        Wall? wall = null;
+        f.Edit(() => wall = f.TaggedWall(new XYZ(5, -6, 0), new XYZ(15, -6, 0)));
+        var id = wall!.Id.Value();
+        var uid = wall.UniqueId;
+        void Survives(string call) {
+            var e = f.Doc.GetElement(uid);
+            Assert.That(e, Is.Not.Null, $"{call} deleted the foreign wall");
+            Assert.That(Tag(e!), Is.EqualTo(DraftTag), $"{call} retagged the foreign wall");
+        }
+        Assert.That(f.Solve(f.Intent()), Does.Contain("TRUNK CLEAR"));
+        Survives("Solve");
+        var preview = f.Write(() => f.Verbs().StartAt(10, -10).Toward(10, -2).Preview());
+        Assert.That(preview, Does.Contain("| BLOCKED").And.Contain(id.ToString()).And.Not.Contain("| CLEAR"),
+            "a route through the tagged wall is blocked by it, never cleared as self");
+        Survives("Preview");
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        Survives("Commit");
+        Assert.That(f.Write(f.Placer.Keep), Does.StartWith("KEEP:"));
+        Survives("Keep");
+        var kept = f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId;
+        f.Solve(f.Intent(y: 4));
+        Survives("a second Solve");
+        var removed = 0;
+        f.Edit(() => removed = f.Placer.Cleanup());
+        Assert.That(removed, Is.GreaterThan(0));
+        Assert.That(f.Placeholders, Is.Empty);
+        Survives("Cleanup");
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept));
+    }
+
+    // B4: a copy of a converted duct carries the draft tag and a copy of the draft record, but it is not a recorded
+    // member. It is an obstacle, the recorded increment is still replaced, and no call deletes or retags the copy.
+    [Test]
+    public void A_copied_real_duct_survives_every_call_and_still_blocks(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        var original = f.Real.Single();   // a trunk with no branch converts to one duct, which holds the record
+        var originalId = original.UniqueId;
+        ElementId? copyId = null;
+        f.Edit(() => copyId = ElementTransformUtils.CopyElement(f.Doc, original.Id, new XYZ(0, 6, 0)).Single(i => f.Doc.GetElement(i) is Duct));
+        var copy = (Duct)f.Doc.GetElement(copyId);
+        var uid = copy.UniqueId;
+        var line = $"{LineOf(copy).GetEndPoint(0)} -> {LineOf(copy).GetEndPoint(1)}";
+        Assert.That(Tag(copy), Is.EqualTo(DraftTag), "the copy carries the draft tag");
+        Assert.That(f.Record, Is.Not.Null, "the copy does not make the record ambiguous");
+        void Survives(string call) {
+            var e = f.Doc.GetElement(uid) as Duct;
+            Assert.That(e, Is.Not.Null, $"{call} deleted the copied duct");
+            Assert.That(Tag(e!), Is.EqualTo(DraftTag), $"{call} retagged the copied duct");
+            Assert.That($"{LineOf(e!).GetEndPoint(0)} -> {LineOf(e!).GetEndPoint(1)}", Is.EqualTo(line));
+        }
+        var preview = f.Write(() => f.Verbs().StartAt(10, 3).Toward(10, 9).Preview());
+        Assert.That(preview, Does.Contain("| BLOCKED").And.Contain(copyId!.Value().ToString()).And.Not.Contain("| CLEAR"),
+            "a route through the copy is blocked by it, never cleared as self");
+        Survives("Preview");
+        f.Solve(f.Intent());
+        Assert.That(f.Doc.GetElement(originalId), Is.Null, "the unkept recorded increment is still replaceable");
+        Survives("Solve");
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        Survives("Commit");
+        Assert.That(f.Write(f.Placer.Keep), Does.StartWith("KEEP:"));
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Select(d => d.UniqueId), Has.None.EqualTo(uid));
+        Survives("Keep");
+        f.Solve(f.Intent(y: -4));
+        Survives("a second Solve");
+        f.Edit(() => f.Placer.Cleanup());
+        Assert.That(f.Placeholders, Is.Empty);
+        Survives("Cleanup");
+    }
+
     // Drag changes geometry, not identity; a resize or a System Type change is a different draft (H3).
     [Test]
     public void Resizing_a_placeholder_after_Solve_makes_the_draft_stale(UIApplication ui) =>

@@ -12,8 +12,9 @@ namespace Pe.Revit.Placement;
 internal static class TK
 {
     public const string Marker = "PEA-TK-PLACE";
-    // Kept increments: retagged on Keep() so the next Solve's DeleteMarked leaves them, and Space
-    // reads them as ordinary existing ducts (only the live Marker's members are the route's own).
+    // Kept increments: retagged on Keep() and dropped from the draft record, so Solve and Cleanup never see them
+    // again and Space reads them as ordinary existing ducts. Both tags are display and filter labels only: the
+    // draft record (DraftIdentity) alone says which elements a Placement call may delete, retag or treat as self.
     public const string DoneMarker = "PEA-TK-DONE";
 
     public static readonly JsonSerializerSettings Json = new JsonSerializerSettings
@@ -22,29 +23,16 @@ internal static class TK
         ContractResolver = new CamelCasePropertyNamesContractResolver(),
     };
 
-    // ---------- marker element handling (parameter filter: any category) ----------
+    // ---------- marker tag (display/filter only; ownership is DraftIdentity's record) ----------
     static ElementParameterFilter MineFilter()
         => new ElementParameterFilter(ParameterFilterRuleFactory.CreateEqualsRule(
             new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS), Marker));
 
-    public static List<Element> MarkerElements(Document doc)
-        => new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(MineFilter()).ToList();
-
+    // Tagged placeholders: the draft medium. A tagged placeholder outside the record is a copied draft piece,
+    // which breaks the draft's identity and is the only unrecorded element a new draft may replace.
     public static List<Duct> MarkerPlaceholders(Document doc)
         => new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_PlaceHolderDucts)
             .WhereElementIsNotElementType().WherePasses(MineFilter()).OfType<Duct>().ToList();
-
-    public static List<Duct> MarkerRealDucts(Document doc)
-        => new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctCurves)
-            .WhereElementIsNotElementType().WherePasses(MineFilter()).OfType<Duct>().ToList();
-
-    public static int DeleteMarked(Document doc)
-    {
-        var els = MarkerElements(doc);
-        if (els.Count == 0) return 0;
-        doc.Delete(els.Select(e => e.Id).ToList());
-        return els.Count;
-    }
 
     public static void Tag(Element e, string mark = null)
     {
@@ -55,27 +43,6 @@ internal static class TK
             var m = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
             if (m != null && !m.IsReadOnly) m.Set(mark);
         }
-    }
-
-    public static bool IsMine(Element e)
-    {
-        var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
-        return p != null && p.AsString() == Marker;
-    }
-
-    // Graduate the current committed increment: retag Marker -> DoneMarker so subsequent
-    // Solve()/Cleanup() calls leave it alone and Pe.Space treats it as an existing duct (an obstacle, not self).
-    // Every matched element is retagged or the caller's unit refuses; none is counted without its new tag.
-    public static int KeepMarked(Document doc)
-    {
-        var els = MarkerElements(doc);
-        foreach (var e in els)
-        {
-            var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
-            if (p == null || p.IsReadOnly || !p.Set(DoneMarker))
-                throw new PlacementRefusedException($"KEEP: element {e.Id.Value()} cannot take the {DoneMarker} tag (Comments missing or read-only).");
-        }
-        return els.Count;
     }
 
     // ---------- intent parsing (loose: unknown fields warn, bad values name valid options) ----------

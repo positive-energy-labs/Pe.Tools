@@ -161,16 +161,17 @@ public sealed class VerbRoute
         Seal();
         W("");
         W($"PREVIEW '{Dto.IntentName}' — checking staged route (nothing placed)");
-        Check();
+        Check(DraftIdentity.Members(Doc));
         W(Report.Verdict(Dto, false));
         return Buf.ToString();
     }
 
-    void Check()
+    // Self is only the recorded draft members (the current draft in Preview, the new placeholders in Commit).
+    void Check(IEnumerable<Element> self)
     {
         if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return; }
         var staged = Dto.Paths.ToDictionary(p => p.Key, Draft.Polyline);
-        Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc)), W);
+        Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc, self)), W);
     }
 
     /// Verb 6 — replace the marked draft with this session's placeholders, bound to their solve record
@@ -184,14 +185,14 @@ public sealed class VerbRoute
         DraftUnit.Run(Doc, "Placement verbs draft", () =>
         {
             var prev = DraftIdentity.Read(Doc);
-            int deleted = TK.DeleteMarked(Doc);
-            W($"CLEAR: {deleted} prior {TK.Marker} elements removed");
+            var (owned, copies) = DraftIdentity.Clear(Doc);
+            W($"CLEAR: {owned} recorded members of the prior draft removed" + (copies > 0 ? $", plus {copies} copied {TK.Marker} placeholders" : ""));
             Dto.Generation = Guid.Empty;
-            foreach (var line in Draft.Materialize(Doc, Dto)) W(line);
-            Check();
+            var made = Draft.Materialize(Doc, Dto, W);
+            Check(made);
             foreach (var line in TK.Diff(prev, Dto)) W(line);
             Dto.Report = new List<string> { $"verbs session '{Dto.IntentName}'" };
-            DraftIdentity.Record(Doc, Dto);
+            DraftIdentity.Record(Doc, Dto, made);
             return 0;
         });
         W(Report.Verdict(Dto, false));
