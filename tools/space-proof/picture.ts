@@ -195,28 +195,44 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     return mouse("mouseReleased", x + 128, y + 32);
   }
   // Probe the renderer's real hover hit before clicking, never the surrounding furniture.
+  // Scene3D's hover (scene3d.tsx aim) declares the element on the canvas. Where the displayed read
+  // supplies its references, as every Work route with attention does (duct-systems included), it
+  // writes data-revit-refs only, never data-revit-ids (observation.tsx observedElements). A ref
+  // with a null elementId marks a linked element or one the read never captured, and the picture
+  // selects only captured members (picture.tsx pick), so only an all-named declaration is pickable.
+  const outcomes: Record<string, number> = {};
+  const samples: Record<string, unknown> = {};
   for (let i = 0; i < 300; i++) {
     const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
     const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
     await mouse("mouseMoved", px, py);
     const frame = await page.evaluate(() => window.proofFrame);
-    for (let j = 0; j < 20; j++) {
+    let probe = null;
+    for (let j = 0; j < 20 && !probe; j++) {
       await poll(16);
-      const hit = await page.evaluate((q: string, x: number, y: number, f: number) => {
+      probe = await page.evaluate((q: string, x: number, y: number, f: number) => {
         if (window.proofFrame <= f) return null;
         const el = document.elementFromPoint(x, y);
-        return el?.matches(q) && !el.hasAttribute("data-issue") && el.getAttribute("data-revit-ids") || "";
+        const label = el?.getAttribute("aria-label") ?? el?.getAttribute("role");
+        return { on: el?.matches(q) ? "canvas" : el ? el.tagName.toLowerCase() + (label ? ` "${label.slice(0, 40)}"` : "") : "nothing",
+          issue: el?.hasAttribute("data-issue") ?? false,
+          ids: el?.getAttribute("data-revit-ids") ?? null, refs: el?.getAttribute("data-revit-refs") ?? null };
       }, sel.canvas, px, py, frame);
-      if (hit === null) continue;
-      if (hit) {
-        await mouse("mousePressed", px, py, 1);
-        await mouse("mouseReleased", px, py);
-        return { px, py, hit };
-      }
-      break;
+    }
+    const refs: unknown = probe?.refs ? JSON.parse(probe.refs) : null;
+    const captured = !!probe?.ids || Array.isArray(refs) && refs.length > 0 &&
+      refs.every((r: { elementId?: unknown }) => typeof r?.elementId === "number");
+    const outcome = !probe ? "no new frame" : probe.on !== "canvas" ? `over ${probe.on}` :
+      probe.issue ? "issue marker" : captured ? "captured member" : refs ? "linked or uncaptured" : "no element";
+    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+    samples[outcome] ??= { px, py, ...probe };
+    if (outcome === "captured member") {
+      await mouse("mousePressed", px, py, 1);
+      await mouse("mouseReleased", px, py);
+      return { px, py, hit: probe!.ids ?? probe!.refs, probes: i + 1, outcomes };
     }
   }
-  throw Error("No pickable host element under the probe points");
+  throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
 
 // Inspect compositor output, since the renderer (renderer.ts:211,746) discards its WebGL
