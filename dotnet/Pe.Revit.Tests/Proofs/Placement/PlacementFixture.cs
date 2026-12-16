@@ -175,16 +175,40 @@ internal sealed class PlacementFixture : IDisposable {
             && c.ConnectorType is ConnectorType.End or ConnectorType.Curve).ToArray();
     }
 
-    /// <summary>The physical peer of a connected connector, proven from both sides at one point.</summary>
+    /// <summary>The physical peer of a connected connector, proven from both sides. End joints meet at one point;
+    /// a takeoff meets its trunk's Curve connector across the trunk wall, proven by <see cref="Tap" />.</summary>
     internal static Connector Peer(Connector port) {
         Assert.That(port.IsConnected, Is.True, $"open {port.Owner.UniqueId}/{port.Id} at {port.Origin}");
         var peer = port.AllRefs.Cast<Connector>().Single(c => c.Owner.Id != port.Owner.Id
             && c.ConnectorType is ConnectorType.End or ConnectorType.Curve && c.IsConnectedTo(port));
         Console.WriteLine($"[pair] {port.Owner.UniqueId}/{port.Id} {port.Origin} <-> {peer.Owner.UniqueId}/{peer.Id} {peer.Origin}");
-        Assert.That(port.IsConnectedTo(peer) && peer.IsConnected, Is.True);
+        Assert.That(port.IsConnectedTo(peer) && peer.IsConnectedTo(port), Is.True);
         Assert.That(peer.AllRefs.Cast<Connector>().Any(c => c.Owner.Id == port.Owner.Id && c.Id == port.Id), Is.True);
-        Assert.That(peer.Origin.DistanceTo(port.Origin), Is.LessThan(1e-5));
+        if (port.ConnectorType == ConnectorType.Curve) Tap(port, peer);
+        else if (peer.ConnectorType == ConnectorType.Curve) Tap(peer, port);
+        else Assert.That(peer.Origin.DistanceTo(port.Origin), Is.LessThan(1e-5));
         return peer;
+    }
+
+    // A takeoff seats its trunk-side End connector on the trunk wall while the trunk's Curve connector stays on the
+    // trunk centerline (J7 live run: 0.5 ft apart on a 12 in wide trunk). The joint is exact in the trunk frame:
+    // same station along the axis, offset by half the width (side tap) or half the height (top or bottom tap).
+    private static void Tap(Connector curve, Connector takeoff) {
+        Assert.That(takeoff.ConnectorType, Is.EqualTo(ConnectorType.End));
+        Assert.That(curve.Owner, Is.InstanceOf<Duct>());
+        var trunk = (Duct)curve.Owner;
+        Assert.That(trunk.DuctType.Shape, Is.EqualTo(ConnectorProfileType.Rectangular));
+        var line = LineOf(trunk);
+        Assert.That(Math.Abs(line.Direction.Z), Is.LessThan(1e-5), "fixture trunks are level");
+        Assert.That(line.Distance(curve.Origin), Is.LessThan(1e-5), "the trunk's tap connector sits on its centerline");
+        var offset = takeoff.Origin - curve.Origin;
+        var along = offset.DotProduct(line.Direction);
+        Assert.That(Math.Abs(along), Is.LessThan(1e-5), "the takeoff sits at its trunk connector's station");
+        var across = offset - line.Direction * along;
+        double side = new XYZ(across.X, across.Y, 0).GetLength(), up = Math.Abs(across.Z);
+        Console.WriteLine($"[tap] side={side} up={up} trunk {trunk.Width}x{trunk.Height}");
+        Assert.That(up < 1e-5 && Math.Abs(side - trunk.Width / 2) < 1e-5 || side < 1e-5 && Math.Abs(up - trunk.Height / 2) < 1e-5,
+            Is.True, $"the takeoff sits on the trunk wall: offset {across} from a {trunk.Width}x{trunk.Height} ft trunk centerline");
     }
 
     internal static Connector Other(Connector entry) => Ports(entry.Owner).Single(c => c.Id != entry.Id);

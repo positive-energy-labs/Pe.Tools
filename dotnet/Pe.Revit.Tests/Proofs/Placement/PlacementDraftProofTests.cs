@@ -74,13 +74,15 @@ public sealed class PlacementDraftProofTests {
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the surviving draft still validates");
     }
 
-    // A Return Air connector cannot join a Supply Air run: Revit throws at the terminal joint after conversion.
+    // A Return Air connector cannot join a Supply Air run. Revit 2025 makes that joint without throwing, so Commit
+    // refuses the classification mismatch itself; the commit unit rolls back and the draft stays.
     [Test]
-    public void Automatic_conversion_rolls_back_on_a_Revit_connection_exception_and_retains_the_draft(UIApplication ui) {
+    public void Automatic_conversion_refuses_a_terminal_of_another_air_system_and_retains_the_draft(UIApplication ui) {
         using var f = new PlacementFixture(ui);
         var id = f.Terminal(system: DuctSystemType.ReturnAir);
         var report = f.Write(() => f.Placer.SolveAndCommitIfClean(f.Intent(terminals: [id])));
         Assert.That(report, Does.Contain("NOT COMMITTED").And.Contain("Draft retained").And.Not.Contain("KEEP:").And.Not.Contain("PLAN "));
+        Assert.That(report, Does.Contain("incompatible duct system classification (duct SupplyAir vs terminal ReturnAir)"));
         Assert.That(f.Placeholders, Is.Not.Empty);
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings, Is.Empty, "zero partial fittings");

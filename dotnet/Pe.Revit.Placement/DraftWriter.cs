@@ -104,6 +104,7 @@ internal static class Draft
         var phs = TK.MarkerPlaceholders(doc);
         if (phs.Count == 0)
             throw new PlacementRefusedException("no marked placeholder draft in the model — call Solve() (or run a verbs session) first");
+        RefuseForeignTerminals(doc, s);
         var chains = Chains(doc);
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
 
@@ -214,6 +215,33 @@ internal static class Draft
         }
         return log;
     }
+
+    // Revit 2025 joins a Supply Air run to a Return Air terminal without throwing (J7 live run), so Commit refuses
+    // the mismatch before anything mutates. The drafted system type is the run's classification: a free duct end
+    // reads UndefinedSystemType (Connector.DuctSystemType is computed from connections), while a terminal's
+    // connector carries its family's classification. Neutral terminals (Global, Fitting, undefined) join any run.
+    static void RefuseForeignTerminals(Document doc, SolveDto s)
+    {
+        var run = (doc.GetElement(s.SystemTypeId.ToElementId()) as MechanicalSystemType)?.SystemClassification
+            ?? throw new PlacementRefusedException($"stale system type {s.SystemTypeId}: re-solve.");
+        foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0 && p.Connect && !p.Occupied))
+        {
+            var terminal = DraftIdentity.Target(doc, p).DuctSystemType;
+            if (Air(run) is { } duct && terminal is DuctSystemType.SupplyAir or DuctSystemType.ReturnAir
+                    or DuctSystemType.ExhaustAir or DuctSystemType.OtherAir && terminal != duct)
+                throw new PlacementRefusedException(
+                    $"connect {p.Key}: incompatible duct system classification (duct {duct} vs terminal {terminal}).");
+        }
+    }
+
+    static DuctSystemType? Air(MEPSystemClassification c) => c switch
+    {
+        MEPSystemClassification.SupplyAir => DuctSystemType.SupplyAir,
+        MEPSystemClassification.ReturnAir => DuctSystemType.ReturnAir,
+        MEPSystemClassification.ExhaustAir => DuctSystemType.ExhaustAir,
+        MEPSystemClassification.OtherAir => DuctSystemType.OtherAir,
+        _ => null,
+    };
 
     static void SetSize(Duct d, PathDto p)
     {
