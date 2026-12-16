@@ -365,12 +365,7 @@ export function ductActionBody(
 const invalidateDucts =
   ({ cache }: DuctActionDependencies) =>
   (opening: Effect.Success<ReturnType<typeof openProductDocument>>) =>
-    cache
-      ? Effect.andThen(
-          cache.invalidateScope(opening.act.key, HEAVY_READ_KINDS.ductsRetained),
-          cache.invalidateScope(opening.sessionId, HEAVY_READ_KINDS.ductsRetained),
-        )
-      : Effect.void;
+    cache?.invalidateScope(opening.act.key, HEAVY_READ_KINDS.ductsRetained) ?? Effect.void;
 
 export const ductsRefresh: CommandBody<DuctActionDependencies> = (deps) =>
   defineCommand(

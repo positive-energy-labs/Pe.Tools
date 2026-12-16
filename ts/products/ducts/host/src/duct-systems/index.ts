@@ -2,6 +2,7 @@ import { fanRoster, networkCalcs as fanNetworkCalcs } from "@pe/ducts-contract/p
 import {
   DUCTS_DETAIL_LIMIT,
   ductDetailLimitMessage,
+  ductsPricingData,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
 import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
 /**
@@ -22,8 +23,17 @@ import { stateCells } from "@pe/host-contracts/agent/slots";
 import { Refused, RevitRead } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
+import { retainedSnapshot, snapshotProvenance } from "../retained-snapshot.ts";
 
-const rosterRead = defineRead(contracts.roster, ({ target }) =>
+// Keep the host's reuse evidence alongside the original sourceVersion. It describes
+// the native snapshot, never the derived prices or the current Work and settings.
+const rosterHandle = { ...contracts.roster, data: contracts.roster.data.and(snapshotProvenance) };
+const networkHandle = {
+  ...contracts.network,
+  data: contracts.network.data.and(snapshotProvenance),
+};
+
+const rosterRead = defineRead(rosterHandle, ({ target }) =>
   Effect.gen(function* () {
     const layers = yield* readValue(designLayers, target);
     const acquired = yield* rosterInputsFor(target, layers);
@@ -40,13 +50,13 @@ const rosterRead = defineRead(contracts.roster, ({ target }) =>
       rows: systemList(acquired.snapshot, null),
       sourceVersion: version,
       slotSources: acquired.flow.slotSources,
+      ...(acquired.reuse && { reuse: acquired.reuse }),
     };
   }),
 );
 
-const network = defineRead(contracts.network, (args) =>
+const network = defineRead(networkHandle, (args) =>
   Effect.gen(function* () {
-    const revit = yield* RevitRead;
     const roster = yield* readValue(rosterRead, { target: args.target });
     const layers = yield* readValue(designLayers, args.target);
     const design = ductsDesign(layers.ducts, layers.fans);
@@ -64,14 +74,9 @@ const network = defineRead(contracts.network, (args) =>
         message: "Fan port is not in this document",
       });
     const walk = port
-      ? yield* revit.native("ducts.snapshot.walk", {
-          via: null,
-          role: "acquire",
-          target: { kind: "document", key: args.target },
-          request: {
-            slots: roster.slots,
-            selector: { kind: "from", unitId: port.unitId, portIndex: port.portIndex },
-          },
+      ? yield* retainedSnapshot(args.target, {
+          slots: roster.slots,
+          selector: { kind: "from", unitId: port.unitId, portIndex: port.portIndex },
         })
       : null;
     const names = walk ? fanSystems(walk.body, roster.systems) : [...new Set(args.system)];
@@ -97,15 +102,10 @@ const network = defineRead(contracts.network, (args) =>
     const parts = [];
     for (let i = 0; i < wanted.length; i += SYSTEMS_PER_READ) {
       const systemIds = wanted.slice(i, i + SYSTEMS_PER_READ);
-      const response = yield* revit.native("ducts.snapshot.walk", {
-        via: null,
-        role: "acquire",
-        target: { kind: "document", key: args.target },
-        request: {
-          slots: roster.slots,
-          labelParameter: staged.labelParameter ?? undefined,
-          selector: { kind: "systems", systemIds },
-        },
+      const response = yield* retainedSnapshot(args.target, {
+        slots: roster.slots,
+        labelParameter: staged.labelParameter ?? undefined,
+        selector: { kind: "systems", systemIds },
       });
       if (!response.version) {
         return yield* new Refused({
@@ -116,6 +116,7 @@ const network = defineRead(contracts.network, (args) =>
       }
       parts.push({
         ...response.body,
+        ...(response.reuse && { reuse: response.reuse }),
         sourceVersion: response.version,
         slotSources: roster.slotSources,
         systemReads: {
@@ -150,7 +151,7 @@ export const ductSystemsCoreReads = {
 
   network,
   pricing: defineRead(
-    contracts.pricing,
+    { ...contracts.pricing, data: ductsPricingData.extend({ network: network.output }) },
     Effect.fn("DuctSystems.pricing")(function* (args) {
       const net = yield* readValue(network, args);
       const layers = yield* readValue(designLayers, args.target);
@@ -181,6 +182,7 @@ export const ductSystemsCoreReads = {
         sourceVersion: _version,
         systemReads: _coverage,
         slotSources: _sources,
+        reuse: _reuse,
         ...snapshot
       } = net;
       const design = ductsDesign(layers.ducts, layers.fans);

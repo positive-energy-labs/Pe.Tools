@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { RevitRead } from "@pe/host-core";
+import { retainedSnapshot } from "./retained-snapshot.ts";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
 /**
  * The host side of the inputs resolver (ducts LEDGER 2026-10-29): load the layers the pure
@@ -38,21 +38,15 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
     fans: Parameters<typeof ductsDesign>[1];
   },
 ) {
-  const revit = yield* RevitRead;
   const design = ductsDesign(saved.ducts, saved.fans);
   const labelParameter = stagedDucts(design, design).labelParameter ?? undefined;
   const slots = ductSlotRequest(saved.settings);
-  const { body, version } = yield* revit.native("ducts.snapshot.roster", {
-    via: null,
-    role: "acquire",
-    target: { kind: "document", key: target },
-    request: {
-      ...(Object.keys(slots).length ? { slots } : {}),
-      labelParameter,
-      selector: { kind: "roster" },
-    },
+  const { body, version, reuse } = yield* retainedSnapshot(target, {
+    ...(Object.keys(slots).length ? { slots } : {}),
+    labelParameter,
+    selector: { kind: "roster" },
   });
-  return { ...snapshotInputs(saved.settings, body), version };
+  return { ...snapshotInputs(saved.settings, body), version, reuse };
 });
 
 /** One project choice, measured before the fan walk when no setting serves a name. */
