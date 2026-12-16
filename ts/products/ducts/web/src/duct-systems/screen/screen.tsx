@@ -323,6 +323,14 @@ export function SystemsPane({
   const notes = (data.hasScope ? analysis?.notes : undefined) ?? NO_NOTES;
   const system = systems;
   const systemKeys = { system, active, systemSearch };
+  // A selection is made in the systems open when it was made; closing any of them drops it, so a
+  // switch or a return never reads a stale pick (mk-j1-1). The list stays memoized off the
+  // selection, so it reads the latest through a ref.
+  const latest = useRef(pane);
+  latest.current = pane;
+  const dropSelection = useCallback(() => {
+    if (latest.current.selected.length) latest.current.onSelect("");
+  }, []);
   const fansOf = useCallback(
     (system: ReturnType<typeof systemList>[number]) =>
       fanFacts(priced, drawn ? systemScope(drawn, system.name) : null),
@@ -376,6 +384,7 @@ export function SystemsPane({
         page={systemKeys}
         onQuery={(nextSearch) => pane.onQuery({ systemSearch: nextSearch })}
         coverage={coverage}
+        onClose={dropSelection}
       />
       <ReadCoverage coverage={coverage} />
     </>
@@ -569,6 +578,17 @@ function ScopedNetworkPicture({
   const { displayMembers, neighbours } = useNeighbours(snapshot, scope, systems);
   const activeScope = active ? systemScope(drawn, active) : null;
   const issues = useMemo(() => (inbox ? stageIssues(inbox) : []), [inbox]);
+  const rows = useMemo(
+    () =>
+      new Map(
+        inbox
+          ? [...inbox.fix, ...inbox.set, ...inbox.check, ...inbox.diagnostics].map(
+              (row) => [row.key, row] as const,
+            )
+          : [],
+      ),
+    [inbox],
+  );
   const membership = useMemo(() => {
     const members = new Map<SubjectKey, readonly SubjectKey[]>();
     const elements = ductElements(snapshot);
@@ -641,6 +661,7 @@ function ScopedNetworkPicture({
         work={work}
         picture={picture}
         membership={membership}
+        rows={rows}
         issueScope={issueScope}
         annotated={annotated}
         issues={issues}
@@ -783,6 +804,7 @@ const SystemsList = memo(function SystemsList({
   page,
   onQuery,
   coverage,
+  onClose,
 }: {
   header: ReactNode;
   systems: readonly SystemListItem[];
@@ -799,11 +821,17 @@ const SystemsList = memo(function SystemsList({
   };
   onQuery: (search: ListSearch) => void;
   coverage: Coverage;
+  /** An open system is closing: a selection made in it no longer belongs. */
+  onClose: () => void;
 }) {
   const door = useAdmittedSubject();
   const searchable = useMemo(() => (drawn ? systemSearch(drawn) : null), [drawn]);
-  const openSystem = (name: string) =>
-    all ? door?.select([systemCode(name)]) : door?.toggle(systemCode(name));
+  const openSystem = (name: string) => {
+    // Choosing one of all, or toggling an open system off, closes systems; adding one closes none.
+    if (all || page.system.includes(name)) onClose();
+    if (all) door?.select([systemCode(name)]);
+    else door?.toggle(systemCode(name));
+  };
   const nodes = useMemo(() => systems.map((item) => ({ key: item.key, item })), [systems]);
   const of = useCollection({
     nodes,
@@ -832,7 +860,13 @@ const SystemsList = memo(function SystemsList({
         <Button label="All systems" onPress={() => door?.all()}>
           All
         </Button>
-        <Button label="Clear systems" onPress={() => door?.clear()}>
+        <Button
+          label="Clear systems"
+          onPress={() => {
+            onClose();
+            door?.clear();
+          }}
+        >
           Clear
         </Button>
       </div>

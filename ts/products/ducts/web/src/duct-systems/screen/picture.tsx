@@ -38,7 +38,7 @@ import { elementNamer } from "../../element-names.tsx";
 import { coloursOf } from "../../colours.ts";
 import { NodeFactsView, SegmentFactsView } from "../../facts.tsx";
 import { findingLayers, findingShapes, noRunLayers } from "../../finding-layers.ts";
-import type { StageIssue } from "@pe/ducts-domain/duct-systems/inbox-rows";
+import type { InboxItem, StageIssue } from "@pe/ducts-domain/duct-systems/inbox-rows";
 import type { Run } from "../../legs.ts";
 import { labelOfNode, legsOf } from "../../legs.ts";
 import type { Split } from "@pe/ducts-domain/duct-systems/loss-split";
@@ -57,12 +57,13 @@ import { ScaleLegend } from "../../encoding/scale-legend.tsx";
 import type { GroupEncoding } from "../../encoding/use-encoding.ts";
 import { BarPopover, fmtFt, SystemMark, systemNoteCount } from "./bar.tsx";
 import { GoToSubject } from "../../screen/go-to.tsx";
-import { RulingBody, useMarks } from "./rulings.tsx";
+import { useMarks } from "./rulings.tsx";
 import { RunDetail, runOf } from "./run-detail.tsx";
 
 import { DUCTS_FLAT, DUCTS_LAYER_OPTIONS } from "../../picture-options.ts";
 
 import { issueOf, issueSubject } from "../../cell-focus.ts";
+import { pickedName, pickedOf, rulingIssue, SubjectFacts } from "./picked.tsx";
 
 interface DuctsPictureProps {
   pane: DuctsPaneProps;
@@ -91,6 +92,8 @@ export interface DuctsPictureExtra {
   members?: ReadonlySet<number>;
   /** Issue rows and tree nodes to their elements: the picture registers them on attention. */
   membership: Members;
+  /** The open systems' ruling rows by issue key: what a picked issue subject reads as. */
+  rows: ReadonlyMap<string, InboxItem>;
   /** The networks one unit away (`neighboursOf`): their stubs join the capture, painted `stub`. */
   neighbours: readonly Neighbour[];
   /** The system's issue ids; null = every issue on a drawn element. */
@@ -133,11 +136,6 @@ const ductsFocus = (
   };
 };
 
-function rulingIssue(r: Ruling, issues: readonly StageIssue[]) {
-  const finding = r.kind === "issue" ? r.issue.id : r.finding.id;
-  return issues.find((issue) => issue.findings.includes(finding))?.key ?? finding;
-}
-
 export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
   const { snapshot } = props;
   if (!snapshot) {
@@ -171,6 +169,7 @@ function Content({
   groups,
   members,
   membership,
+  rows,
   neighbours,
   scale,
   nameOf,
@@ -377,10 +376,7 @@ function Content({
     [sub, elements],
   );
 
-  const ruling = (r: Ruling) => {
-    const issue = rulingIssue(r, issues);
-    pickIssue(issue);
-  };
+  const ruling = (r: Ruling) => pickIssue(rulingIssue(r, issues));
   const schematic = (size: "main" | "inset", readout: ReactNode = null) => (
     <Schematic
       index={index}
@@ -394,20 +390,23 @@ function Content({
     />
   );
 
-  const ruled = rulings.find((r) => rulingIssue(r, issues) === page.selected) ?? null;
+  const ruled = rulings.find((r) => rulingIssue(r, issues) === issueOf(page.selected)) ?? null;
+  const picked = (key: SubjectKey) => pickedOf(key, elements, membership, rows);
   const subjects = useContext(SubjectTextContext);
   const systemState = identity.system
     ? systemNoteCount(identity.system, identity.system.note)
     : { issues: [], total: 0 };
   const facts = (key: SubjectKey) => {
-    const readId = elements.idOf(key);
+    const at = picked(key);
+    return at.kind === "element" ? elementFacts(at.id) : <SubjectFacts at={at} ruled={ruled} />;
+  };
+  const elementFacts = (readId: number) => {
     const segFacts = scene.segments.find((f) => f.segment.id === readId);
     const nodeFacts = scene.nodes.find((f) => f.node.id === readId);
     // How Pe prices the selection's run (was the sidebar's run detail; selection lives here now).
     const run = priced && scope ? runOf(priced, readId) : null;
     return (
       <>
-        {ruled && ruled.at === readId ? <RulingBody r={ruled} /> : null}
         {run ? (
           <RunDetail
             run={run}
@@ -550,7 +549,7 @@ function Content({
     widen,
     capture,
     lines,
-    name: (key) => nameOf(elements.idOf(key)),
+    name: (key) => pickedName(picked(key), nameOf),
     paint,
     kinds,
     colour,

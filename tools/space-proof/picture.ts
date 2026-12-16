@@ -21,7 +21,7 @@ import { setTimeout as poll } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { openBrowser, type BrowserPage } from "../../ts/packages/browser/src/index.ts";
 import { createRequire } from "node:module";
-import { record } from "./picture-network.ts";
+import { hitIds, pickedIdentity, record, type Readout } from "./picture-network.ts";
 
 declare global { interface Window { proofFrame: number } }
 const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
@@ -62,6 +62,8 @@ if (target.kind !== "document" || typeof target.key !== "string" || !target.key 
     (steps.includes("switch") && (!other || system === other)) || (steps.includes("return") && !steps.includes("switch")))
   throw Error("Expected document target, system, output and ordered subset starting with overview; switch needs a second system");
 const viewport = { width: 2560, height: 1440 };
+/** Step 1's nearby radius, and the radius step's wider one (feet). */
+const RADIUS = { first: 10, wide: 12 } as const;
 const workload = { target, system, other, steps, viewport };
 // The tool lives outside the TS workspace. Resolve its public exports from the workspace.
 const workspace = createRequire(new URL("../../ts/package.json", import.meta.url));
@@ -111,7 +113,16 @@ function observe(s: typeof sel, name: string, key: string) {
     radius: pane?.querySelector<HTMLInputElement>(s.radius)?.value ?? null,
     north: pane?.querySelector('[data-orbit-look="N"]')?.getAttribute("transform") ?? null,
     cut: pane?.querySelector(s.cut)?.getAttribute("aria-pressed") === "true",
-    picked: !!pane?.querySelector('[data-picture-readout="selection"]'),
+    // What the selection readout names, so a pick is checked against the hit it clicked.
+    picked: ((): Readout | null => {
+      const r = pane?.querySelector<HTMLElement>('[data-picture-readout="selection"]');
+      if (!r) return null;
+      const subject = r.querySelector("[data-picture-subject]");
+      return { text: r.innerText.replace(/\s+/g, " ").slice(0, 400),
+        loss: r.querySelector("[data-pe-loss]")?.getAttribute("data-pe-loss") ?? null,
+        subject: subject?.getAttribute("data-picture-subject") ?? null,
+        members: subject?.getAttribute("data-picture-members") ?? null };
+    })(),
     failure: failure ?? null, controls, text: text.slice(0, 700) };
 }
 
@@ -137,8 +148,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     }, selector, value);
     if (!ok) throw Error(`Missing control: ${selector}`);
   };
-  if (step === "overview") return page.send("Page.navigate", { url });
-  if (["detailed", "radius", "cut"].includes(step)) {
+  const context = async (use: () => Promise<void>) => {
     const trigger = await page.evaluate((q: string) => {
       const body = document.querySelector(q);
       if (!body || body.matches(":popover-open")) return "";
@@ -146,15 +156,17 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       return document.querySelector(button)?.checkVisibility() ? button : "";
     }, sel.context);
     if (trigger) await click(trigger);
-    if (step === "radius") await input(sel.radius, "12");
-    else await click(step === "detailed" ? sel.detailed : sel.cut);
+    await use();
     if (trigger) await page.evaluate((q: string) => {
       const body = document.querySelector<HTMLElement>(q);
       if (body?.matches(":popover-open")) body.hidePopover();
       return true;
     }, sel.context);
-    return;
-  }
+  };
+  if (step === "overview") return page.send("Page.navigate", { url });
+  if (["detailed", "radius", "cut"].includes(step))
+    return context(() => step === "radius" ? input(sel.radius, String(RADIUS.wide))
+      : click(step === "detailed" ? sel.detailed : sel.cut));
 
   if (step === "switch" || step === "return") {
     await click(sel.clear);
@@ -177,7 +189,18 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
         row.scrollIntoView({ block: "nearest" });
         row.click();
         return true;
-      }, sel.rows, name, sel.scroll, i === 0)) return;
+      }, sel.rows, name, sel.scroll, i === 0)) {
+        // The radius step left the context wide. Narrow it back to step 1's radius as soon as the
+        // switched-to picture shows its controls, so `return` repeats step 1's exact scene request
+        // and really tests warm reuse (checkpoint-j1 §1); the switch absorbs the wide request.
+        for (let j = 0; ; j++) {
+          const radius = await page.evaluate((q: string) => document.querySelector<HTMLInputElement>(q)?.value ?? null, sel.radius);
+          if (radius === String(RADIUS.first)) return;
+          if (radius !== null) return context(() => input(sel.radius, String(RADIUS.first)));
+          if (j === 600) throw Error(`No context controls after opening ${name}`);
+          await poll(100);
+        }
+      }
       await poll(100);
     }
     throw Error(`Missing system row: ${name}`);
@@ -303,17 +326,18 @@ try {
     source: "window.proofFrame=0; requestAnimationFrame(function tick(){window.proofFrame++;requestAnimationFrame(tick)})",
   });
   const net = record(page, target.key);
-  let name = system, mode = "overview", radius = 10;
+  let name = system, mode = "overview", radius: number = RADIUS.first;
   let last: ReturnType<typeof observe> | null = null;
   try {
     for (const step of steps) {
       const start = performance.now(), from = net.calls.length;
       const previousNorth: string | null = last?.north ?? null;
       if (step === "detailed") mode = "meshes";
-      if (step === "radius") radius = 12;
+      if (step === "radius") radius = RADIUS.wide;
       if (step === "switch" || step === "return") {
         name = step === "switch" ? other! : system;
         mode = "overview";
+        radius = RADIUS.first;
       }
       const file = resolve(out, `${stem}-${step}.png`);
       let action: unknown, failure: string | undefined, settledMs: number | undefined, stable = "", frame = 0;
@@ -335,6 +359,14 @@ try {
             stable = "";
             continue;
           }
+          // A pick passes only when the readout names the hit it clicked, never on NaN or on mere
+          // presence; a switch or return must not carry the old selection (checkpoint-j1 §3b).
+          if (step === "pick") {
+            const wrong = pickedIdentity(last.picked, hitIds(String((action as { hit?: unknown }).hit ?? "")));
+            if (wrong) throw Error(`picked: ${wrong}`);
+          }
+          if ((step === "switch" || step === "return") && last.picked)
+            throw Error(`stale selection after ${step}: ${last.picked.text.slice(0, 160)}`);
           const key = JSON.stringify([last.clip, last.canvas, last.north, net.calls.length, proof.requests]);
           if (stable !== key) { stable = key; frame = last.frame; continue; }
           if (last.frame < frame + 4) continue;
