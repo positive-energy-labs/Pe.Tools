@@ -8,7 +8,7 @@ internal sealed class SceneLimitException(string reason) : Exception(reason) {
     internal string Reason { get; } = reason;
 }
 
-/// <summary>Stops further acquisition after a native mesh reveals its triangle count or a slice exhausts its API-thread budget; not a native allocation cap.</summary>
+/// <summary>Stops further acquisition after a native mesh reveals its triangle count or a slice exhausts its context-loop budget; not a native allocation cap.</summary>
 internal sealed class SceneBudget(
     int maxTriangles,
     CancellationToken cancellationToken = default,
@@ -16,65 +16,28 @@ internal sealed class SceneBudget(
     double? sliceMaxMilliseconds = null
 ) {
     private readonly long _start = PrivateBytes();
-    private long _sliceStartTicks;
-    private int _sliceAcquiredElements;
-    private int _sliceCachedElements;
 
     internal long PeakPrivateBytes { get; private set; }
     internal int NativeCalls { get; private set; }
     internal int GeometryCalls { get; private set; }
     internal int NativeTriangles { get; private set; }
     internal int PeakRetainedTriangles { get; private set; }
-    internal int? SliceMaxElements { get; } = sliceMaxElements;
-    internal double? SliceMaxMilliseconds { get; } = sliceMaxMilliseconds;
-    internal double LongestApiHoldMilliseconds { get; private set; }
-    internal double CumulativeApiHoldMilliseconds { get; private set; }
-    internal int SliceCount { get; private set; }
-    internal int SliceAcquiredElements => this._sliceAcquiredElements;
-    internal int SliceCachedElements => this._sliceCachedElements;
+    /// <summary>Full-call API hold and context-loop slice accounting (see <see cref="SceneSliceClock" />).</summary>
+    internal SceneSliceClock Slice { get; } = new(sliceMaxElements, sliceMaxMilliseconds, Stopwatch.Frequency);
 
     internal ApiHoldScope BeginApiHold() {
         this.Check();
-        this._sliceStartTicks = Stopwatch.GetTimestamp();
-        this._sliceAcquiredElements = 0;
-        this._sliceCachedElements = 0;
-        this.SliceCount++;
-        return new ApiHoldScope(this, this._sliceStartTicks);
+        this.Slice.BeginHold(Stopwatch.GetTimestamp());
+        return new ApiHoldScope(this);
     }
 
-    internal void RecordSliceElement(bool cachedInSession) {
-        this._sliceAcquiredElements++;
-        if (cachedInSession) this._sliceCachedElements++;
-    }
+    internal void RecordSliceElement(bool cachedInSession) => this.Slice.Record(cachedInSession);
 
-    internal SceneSliceStopKind EvaluateSliceStop() {
-        var elapsedMs = this._sliceStartTicks != 0
-            ? (Stopwatch.GetTimestamp() - this._sliceStartTicks) * (1000.0 / Stopwatch.Frequency)
-            : 0.0;
-        return SceneSlicePolicy.Evaluate(
-            this.SliceMaxElements,
-            this.SliceMaxMilliseconds,
-            this._sliceAcquiredElements,
-            this._sliceCachedElements,
-            elapsedMs);
-    }
+    /// <summary>Checked before each context candidate; the first check of a hold starts the slice clock.</summary>
+    internal SceneSliceStopKind EvaluateSliceStop() => this.Slice.Evaluate(Stopwatch.GetTimestamp());
 
-    internal bool SliceExceeded() => this.EvaluateSliceStop() != SceneSliceStopKind.Continue;
-
-    private void CompleteApiHold(long startTicks) {
-        var elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
-        if (elapsedMs > this.LongestApiHoldMilliseconds) this.LongestApiHoldMilliseconds = elapsedMs;
-        this.CumulativeApiHoldMilliseconds += elapsedMs;
-        this._sliceStartTicks = 0;
-    }
-
-    internal struct ApiHoldScope(SceneBudget owner, long startTicks) : IDisposable {
-        private bool _disposed;
-        public void Dispose() {
-            if (this._disposed) return;
-            this._disposed = true;
-            owner.CompleteApiHold(startTicks);
-        }
+    internal readonly struct ApiHoldScope(SceneBudget owner) : IDisposable {
+        public void Dispose() => owner.Slice.EndHold(Stopwatch.GetTimestamp());
     }
 
     internal void Check() => cancellationToken.ThrowIfCancellationRequested();
