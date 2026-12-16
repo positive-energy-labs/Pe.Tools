@@ -2,12 +2,18 @@
  * J5 · Revisit a sync. The host side of the private Revit spool (`<state>/cache/sync-spool`, C#
  * `SyncDigestStore`): every synchronize attempt Revit wrote, imported exactly once into `pe.db`.
  *
- * Per occurrence UUID: verify the digest bytes against the capture's SHA-256 and recompute its
- * `ContentId`, put the bytes in the durable `BlobStore` (bytes before references), then ONE authority
+ * Per occurrence UUID: verify the digest bytes against Revit's receipt (the bytes' own SHA-256, the
+ * decoded document and Source against the occurrence's After basis, the recomputed `ContentId`), put
+ * the bytes in the durable `BlobStore` (bytes before references), then ONE authority
  * transaction commits the occurrence row (`kv` `sync_occ`, insert-if-absent) with its document index and
  * a `document-sync` host fact. Only after the commit does the host delete the spool files: it is the
  * only deleter. A crash anywhere re-imports exactly once on the next scan; a missing or unverifiable
  * blob is a dated gap.
+ *
+ * One spool file never stalls another sync. An occurrence file that is not JSON, or not an
+ * occurrence, is set aside under `rejected/` (Revit's admission cap counts only top-level files);
+ * malformed capture JSON is that sync's failed capture. A file that cannot be read at all (an I/O
+ * fault, not bad JSON) stays where it is for the next scan.
  *
  * The host never decides that a capture was lost. An occurrence without its capture waits, however
  * long the capture takes: only Revit can tell a slow capture from a dead writer, so a later Revit
@@ -21,13 +27,14 @@ import {
   BlobStore,
   Refused,
   SpaceObservations,
+  sha256Hex,
   type CoreDb,
   type Sha256,
 } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { Clock, type Context, Effect, Option } from "effect";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -42,6 +49,8 @@ import {
 const { kv, hostFact } = peDbSchema;
 const NS_RECORD = "sync_occ";
 const NS_DOCUMENT = "sync_occ_doc";
+/** Occurrence files that never import, kept for the operator below the top level Revit counts. */
+const REJECTED_DIR = "rejected";
 
 const gapSchema = z.strictObject({
   fromRevision: z.int().nullable().default(null),
@@ -80,6 +89,7 @@ const spoolCaptureSchema = z.strictObject({
   collectMs: z.int().nonnegative().nullable().default(null),
 });
 type SpoolCapture = z.output<typeof spoolCaptureSchema>;
+type SpoolOccurrence = z.output<typeof spoolOccurrenceSchema>;
 
 const syncOccurrenceSchema = z.strictObject({
   id: z.uuid(),
@@ -117,20 +127,47 @@ const recordOf = (db: CoreDb, id: string) => {
   return row ? syncOccurrenceSchema.parse(JSON.parse(row.value)) : undefined;
 };
 
-const readJson = async (path: string): Promise<unknown> => {
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as unknown;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
+/**
+ * One spool file, read without ever failing the scan: absent, unreadable (an I/O fault the next scan
+ * retries), malformed (bad JSON: permanent) or read. Never conflate the last two kinds of failure.
+ */
+type SpoolFile<A> =
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreadable"; readonly reason: string }
+  | { readonly kind: "malformed"; readonly reason: string }
+  | { readonly kind: "read"; readonly value: A };
+const readSpoolBytes = (path: string) =>
+  Effect.promise(
+    (): Promise<SpoolFile<Uint8Array>> =>
+      readFile(path).then(
+        (b) => ({ kind: "read", value: new Uint8Array(b.buffer, b.byteOffset, b.byteLength) }),
+        (e: NodeJS.ErrnoException) =>
+          e.code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable", reason: String(e) },
+      ),
+  );
+const utf8 = new TextDecoder();
+const readSpoolJson = (path: string) =>
+  Effect.map(readSpoolBytes(path), (file): SpoolFile<unknown> => {
+    if (file.kind !== "read") return file;
+    try {
+      return { kind: "read", value: JSON.parse(utf8.decode(file.value)) as unknown };
+    } catch (error) {
+      return { kind: "malformed", reason: String(error) };
+    }
+  });
 
+interface SpoolFileNote {
+  readonly file: string;
+  readonly reason: string;
+}
 export interface ImportReport {
   readonly imported: ReadonlyArray<string>;
   /** Occurrences whose capture has not landed yet, however old; the next scan looks again. */
   readonly waiting: ReadonlyArray<string>;
-  readonly rejected: ReadonlyArray<{ readonly file: string; readonly reason: string }>;
+  /** Never importable: occurrence files that are not JSON or not an occurrence, moved under `rejected/`. */
+  readonly rejected: ReadonlyArray<SpoolFileNote>;
+  /** Files an I/O fault kept from being read; left in place, and the next scan tries again. */
+  readonly unreadable: ReadonlyArray<SpoolFileNote>;
 }
 
 /** Test seams: a crash just before the commit or just after it must still import exactly once. */
@@ -139,30 +176,51 @@ export interface ImportHooks {
   readonly afterCommit?: (id: string) => void;
 }
 
+/** Only these outcomes name retained digest bytes (C# `SyncDigestStore` writes all four fields). */
+const RETAINS_DIGEST: ReadonlySet<SpoolCapture["outcome"]> = new Set(["captured", "no-change"]);
+const DIGEST_FIELDS = ["sha256", "sizeBytes", "scope", "contentId"] as const;
+
 /**
- * Verify a capture's bytes. Every refusal becomes a `failed` capture with its reason: the occurrence is
- * still recorded, and the blob is never stored under a claim it does not meet.
+ * Verify a capture against its bytes and its occurrence. Revit's receipt is a claim: the bytes' own
+ * SHA-256, size, decoded document and Source (the occurrence's After basis), scope and `ContentId`
+ * must each match it. Every refusal becomes a `failed` capture with its reason: the occurrence is
+ * still recorded, and no blob is ever stored under a claim it does not meet.
  */
 const verifyCapture = (
   capture: SpoolCapture,
+  after: SpoolOccurrence["after"],
   bytes: Uint8Array | undefined,
 ): { readonly capture: SpoolCapture; readonly bytes: Uint8Array | null } => {
-  if (!capture.sha256) return { capture, bytes: null };
   const failed = (reason: string) => ({
     capture: { ...capture, outcome: "failed" as const, reason, contentId: null },
     bytes: null,
   });
+  const named = DIGEST_FIELDS.filter((field) => capture[field] !== null);
+  if (!RETAINS_DIGEST.has(capture.outcome))
+    return named.length === 0
+      ? { capture, bytes: null }
+      : failed(`Revit's ${capture.outcome} outcome names digest fields (${named.join(", ")}).`);
+  const missing = DIGEST_FIELDS.filter((field) => capture[field] === null);
+  if (missing.length > 0)
+    return failed(`Revit's ${capture.outcome} outcome is missing ${missing.join(", ")}.`);
   if (!bytes) return failed("The digest bytes are missing from the spool.");
   if (bytes.byteLength !== capture.sizeBytes)
     return failed(
       `The digest is ${bytes.byteLength} bytes; the capture says ${capture.sizeBytes}.`,
     );
+  const actual = sha256Hex(bytes);
+  if (actual !== capture.sha256)
+    return failed(`The digest bytes hash to ${actual}; Revit's capture says ${capture.sha256}.`);
   let digest: ElementVersionDigest;
   try {
     digest = decodeDigest(bytes);
   } catch (error) {
     return failed(`The digest could not be decoded: ${String(error)}`);
   }
+  if (digest.documentKey !== after.key)
+    return failed(`The digest is of document ${digest.documentKey}; the sync is of ${after.key}.`);
+  if (digest.source !== after.source)
+    return failed(`The digest names Source ${digest.source}; the sync's is ${after.source}.`);
   if (digest.scope !== capture.scope)
     return failed(`The digest scope ${digest.scope} differs from the capture's ${capture.scope}.`);
   const contentId = contentIdOf(digest);
@@ -193,7 +251,19 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
   );
   const imported: string[] = [];
   const waiting: string[] = [];
-  const rejected: Array<{ file: string; reason: string }> = [];
+  const rejected: SpoolFileNote[] = [];
+  const unreadable: SpoolFileNote[] = [];
+  // Out of the top level, so it no longer counts against Revit's `MaxOccurrences` admission. A move
+  // that fails leaves it in place and says so; the next scan sets it aside again.
+  const setAside = (file: string, reason: string) =>
+    Effect.promise(() =>
+      mkdir(join(root, REJECTED_DIR), { recursive: true })
+        .then(() => rename(join(root, file), join(root, REJECTED_DIR, file)))
+        .then(
+          () => reason,
+          (e: unknown) => `${reason} It could not be set aside: ${String(e)}`,
+        ),
+    ).pipe(Effect.map((noted) => rejected.push({ file, reason: noted })));
   const committed = (id: string) =>
     authority
       .read((db) => recordOf(db, id) !== undefined)
@@ -211,14 +281,19 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
       );
     });
   for (const name of names.filter((n) => n.endsWith(".sync.json")).sort()) {
-    const parsed = spoolOccurrenceSchema.safeParse(
-      yield* io("Sync occurrence could not be read", () => readJson(join(root, name))),
-    );
+    const file = yield* readSpoolJson(join(root, name));
+    if (file.kind === "missing") continue;
+    if (file.kind === "unreadable") {
+      unreadable.push({ file: name, reason: file.reason });
+      continue;
+    }
+    if (file.kind === "malformed") {
+      yield* setAside(name, `The occurrence file is not JSON: ${file.reason}`);
+      continue;
+    }
+    const parsed = spoolOccurrenceSchema.safeParse(file.value);
     if (!parsed.success || `${parsed.data.id}.sync.json` !== name) {
-      rejected.push({
-        file: name,
-        reason: parsed.success ? "name differs from id" : parsed.error.message,
-      });
+      yield* setAside(name, parsed.success ? "name differs from id" : parsed.error.message);
       continue;
     }
     const occurrence = parsed.data;
@@ -234,14 +309,20 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
       continue;
     }
     const now = yield* Clock.currentTimeMillis;
-    const rawCapture = yield* io("Sync capture could not be read", () => readJson(files.capture));
-    if (rawCapture === undefined) {
+    const captureFile = yield* readSpoolJson(files.capture);
+    if (captureFile.kind === "missing") {
       waiting.push(id);
       continue;
     }
-    const decoded = spoolCaptureSchema.safeParse(rawCapture);
+    if (captureFile.kind === "unreadable") {
+      unreadable.push({ file: `${id}.capture.json`, reason: captureFile.reason });
+      continue;
+    }
+    // Malformed JSON, a wrong shape or another ID: Revit's outcome cannot be known, so it failed.
+    const decoded =
+      captureFile.kind === "read" ? spoolCaptureSchema.safeParse(captureFile.value) : undefined;
     const capture: SpoolCapture =
-      decoded.success && decoded.data.id === id
+      decoded?.success && decoded.data.id === id
         ? decoded.data
         : spoolCaptureSchema.parse({
             schema: "pe.sync-capture/1",
@@ -249,15 +330,18 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
             outcome: "failed",
             reason: "The capture outcome file is unreadable.",
           });
-    const bytes = capture.sha256
-      ? yield* io("Sync digest could not be read", () =>
-          readFile(files.digest).then(
-            (b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
-            (e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? undefined : Promise.reject(e)),
-          ),
-        )
+    const digestFile = RETAINS_DIGEST.has(capture.outcome)
+      ? yield* readSpoolBytes(files.digest)
       : undefined;
-    const verified = verifyCapture(capture, bytes);
+    if (digestFile?.kind === "unreadable") {
+      unreadable.push({ file: `${id}.digest.json.gz`, reason: digestFile.reason });
+      continue;
+    }
+    const verified = verifyCapture(
+      capture,
+      occurrence.after,
+      digestFile?.kind === "read" ? digestFile.value : undefined,
+    );
     // Bytes before references: a crash after this put leaves an unreferenced byte, never a dangling row.
     const blob = verified.bytes
       ? yield* blobs
@@ -266,6 +350,9 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
             Effect.mapError(() => refused("sync.spool", 503, "Sync digest could not be stored")),
           )
       : null;
+    // Verified above; a store that keyed the bytes otherwise must never be referenced.
+    if (blob && blob.sha256 !== verified.capture.sha256)
+      return yield* refused("sync.spool", 503, `Sync digest ${id} was stored under ${blob.sha256}`);
     const record: SyncOccurrence = {
       id,
       document: occurrence.after.key,
@@ -331,7 +418,7 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
     if (yield* committed(id)) yield* forget(id);
     else rejected.push({ file: name, reason: "no occurrence file and no committed sync" });
   }
-  return { imported, waiting, rejected };
+  return { imported, waiting, rejected, unreadable };
 });
 
 /**
@@ -351,9 +438,13 @@ export function syncImporter(
       return;
     }
     scan = run(importSyncSpool(root).pipe(Effect.provide(services)))
-      .then(({ rejected }) => {
+      .then(({ rejected, unreadable }) => {
         for (const { file, reason } of rejected)
           console.warn(`Sync spool file ${file} was not imported: ${reason}`);
+        for (const { file, reason } of unreadable)
+          console.warn(
+            `Sync spool file ${file} could not be read; the next scan retries: ${reason}`,
+          );
       })
       .catch((error) => console.warn("Sync spool import failed", error))
       .finally(() => {
