@@ -22,6 +22,8 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly System.Windows.Forms.Timer _health = new() { Interval = 3_000 };
     private readonly CancellationTokenSource _stop = new();
     private bool _ready;
+    private bool _webFailed;
+    private Panel? _fallbackPanel;
     private bool _rendererReady;
     private bool _rendererObservationWritten;
     private bool _hasPage;
@@ -71,7 +73,7 @@ internal sealed class TrayContext : ApplicationContext {
         _menu.Items.Add("Quit host", null, async (_, _) => await QuitHostAsync());
         _icon.MouseClick += (_, e) => {
             if (e.Button != MouseButtons.Left) return;
-            if (!_ready) { _menu.Show(Cursor.Position); return; }
+            if (!_ready && !_webFailed) { _menu.Show(Cursor.Position); return; }
             if (_window.Visible && _window.WindowState != FormWindowState.Minimized) { _window.Hide(); return; }
             RequestShow(null);
         };
@@ -227,11 +229,11 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task InitializeWebAsync() {
         var stage = "runtime discovery";
         try {
-            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            var browserFolder = WebViewRuntimeResolver.ResolveBrowserExecutableFolder();
             stage = "environment creation";
             var profile = WebViewProfileRoot;
             if (_launch.IsDev) profile = Path.Combine(profile, _launch.ProfileKey);
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            var environment = await CoreWebView2Environment.CreateAsync(browserExecutableFolder: browserFolder, userDataFolder: profile);
             if (_closing) return;
             stage = "panel controller";
             await _web.EnsureCoreWebView2Async(environment);
@@ -314,10 +316,107 @@ internal sealed class TrayContext : ApplicationContext {
                                        or InvalidOperationException or IOException or UnauthorizedAccessException) {
             if (_closing) return;
             _ready = false;
+            _webFailed = true;
             _icon.Text = "Pe.Tools: WebView2 unavailable";
+            ShowWebFallback(stage, error);
             LogWebStartupFailure(stage, error);
             RecordFirstRenderer("failed", $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).");
         }
+    }
+
+    private void ShowWebFallback(string stage, Exception error) {
+        if (_closing || _fallbackPanel is not null) return;
+        _web.Visible = false;
+        var scale = Math.Max(1f, _window.DeviceDpi / 96f);
+        int Px(int v) => (int)Math.Round(v * scale);
+
+        var panel = new Panel {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(24, 24, 27),
+            ForeColor = Color.FromArgb(244, 244, 245),
+            Padding = new Padding(Px(24)),
+        };
+        var layout = new TableLayoutPanel {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Color.Transparent,
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var heading = new Label {
+            Text = "Tray view unavailable",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(244, 244, 245),
+            Margin = new Padding(0, 0, 0, Px(10)),
+        };
+        var body = new Label {
+            Text = "Microsoft Edge WebView2 could not start on this machine. The Pe.Tools host is still running — open it in Microsoft Edge instead.",
+            AutoSize = true,
+            MaximumSize = new Size(Px(460), 0),
+            Font = new Font("Segoe UI", 9.5f),
+            ForeColor = Color.FromArgb(212, 212, 216),
+            Margin = new Padding(0, 0, 0, Px(10)),
+        };
+        var detail = new Label {
+            Text = $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).",
+            AutoSize = true,
+            MaximumSize = new Size(Px(460), 0),
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(161, 161, 170),
+            Margin = new Padding(0, 0, 0, Px(18)),
+        };
+        var actions = new FlowLayoutPanel {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0),
+        };
+        var openButton = new Button {
+            Text = "Open in Edge",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(244, 244, 245),
+            ForeColor = Color.FromArgb(24, 24, 27),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Padding = new Padding(Px(12), Px(6), Px(12), Px(6)),
+            Margin = new Padding(0, 0, Px(10), 0),
+            Cursor = Cursors.Hand,
+        };
+        openButton.FlatAppearance.BorderSize = 0;
+        openButton.Click += (_, _) => {
+            OpenWindow();
+            _window.Hide();
+        };
+        var hideButton = new Button {
+            Text = "Hide",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(39, 39, 42),
+            ForeColor = Color.FromArgb(228, 228, 231),
+            Font = new Font("Segoe UI", 9.5f),
+            Padding = new Padding(Px(12), Px(6), Px(12), Px(6)),
+            Margin = new Padding(0),
+            Cursor = Cursors.Hand,
+        };
+        hideButton.FlatAppearance.BorderColor = Color.FromArgb(63, 63, 70);
+        hideButton.Click += (_, _) => _window.Hide();
+
+        actions.Controls.Add(openButton);
+        actions.Controls.Add(hideButton);
+        layout.Controls.Add(heading, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        layout.Controls.Add(detail, 0, 2);
+        layout.Controls.Add(actions, 0, 3);
+        panel.Controls.Add(layout);
+        _fallbackPanel = panel;
+        _window.Controls.Add(panel);
+        panel.BringToFront();
     }
 
     // Both WebViews use the same browser session flow as Edge. Only the native

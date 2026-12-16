@@ -5,7 +5,6 @@ import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { BrowserError, errnoCode } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
-import { installedNodeApp } from "@pe/host-contracts/node/service-identity";
 import { Readable, Writable } from "node:stream";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
 import type { PipeEndpoint } from "./cdp.ts";
@@ -168,49 +167,17 @@ async function linuxProfileInUse(profile: string): Promise<boolean> {
   return false;
 }
 
-export async function assertProfileAvailable(profile: string): Promise<void> {
-  if (process.platform === "win32" && installedNodeApp()) {
-    await assertPackagedProfileAvailable(profile);
+export async function assertProfileAvailable(
+  profile: string,
+  guardianDirectory?: string,
+): Promise<void> {
+  if (process.platform === "win32") {
+    // Always use the native Win32 guardian census (no PowerShell spawn and no WMI dependency).
+    await assertPackagedProfileAvailable(profile, guardianDirectory);
     return;
   }
   let busy = false;
-  if (process.platform === "win32") {
-    const source = `[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" | Select-Object -ExpandProperty CommandLine)`;
-    const commands = await new Promise<string[]>((done, reject) => {
-      const census = spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", source],
-        { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
-      );
-      let output = "";
-      census.stdout?.on("data", (data) => {
-        output += String(data);
-      });
-      const timer = setTimeout(() => {
-        census.kill();
-        reject(new Error("Profile process census timed out; launch refused"));
-      }, 10000);
-      census.once("error", (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      census.once("exit", (code) => {
-        clearTimeout(timer);
-        if (code !== 0) reject(new Error("Profile process census failed; launch refused"));
-        else {
-          try {
-            done(JSON.parse(output));
-          } catch (error) {
-            reject(error);
-          }
-        }
-      });
-    });
-    const normalized = resolve(profile).replaceAll("\\", "/").toLowerCase();
-    busy = commands.some(
-      (command) => command && command.replaceAll("\\", "/").toLowerCase().includes(normalized),
-    );
-  } else if (process.platform === "linux") {
+  if (process.platform === "linux") {
     busy = await linuxProfileInUse(profile);
   } else {
     try {
