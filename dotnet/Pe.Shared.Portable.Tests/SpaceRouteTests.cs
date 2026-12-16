@@ -8,7 +8,8 @@ namespace Pe.Shared.Portable.Tests;
 
 public sealed class SpaceRouteTests {
     private static readonly Placement Host = new("doc", null);
-    private static readonly SourceObservation Observation = new(Host, "doc", new(RevisionKind.Observed, 9, null, null),
+    private static readonly SourceObservation Observation = new(Host, "doc",
+        new(RevisionKind.Observed, 9, null, null, new("incarnation", "open-1", 0)),
         [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SceneSourceState.Loaded);
     private static readonly Aabb LeadBox = new(2.3, 9.7, 5.7, 2.6, 10.3, 6.3);
     private static readonly Aabb Beam = new(15, -5, 5.5, 16, 25, 12);
@@ -211,7 +212,7 @@ public sealed class SpaceRouteTests {
         var read = Capture();
         var path = read.Solve(Corridor).Certified.Single().Polyline;
         var edit = Corridor with { CheckPolyline = path };
-        var next = Observation with { Revision = Observation.Revision with { Epoch = 10 } };
+        var next = Observation with { Revision = Observation.Revision with { ChangeRevision = 10 } };
         var stale = read.Solve(edit, () => [next]);
         Unknown(stale);
         Assert.That(stale.Advisory.Single().Reason, Does.Contain("changed"));

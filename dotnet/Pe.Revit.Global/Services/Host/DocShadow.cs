@@ -11,56 +11,43 @@ using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
-/// <summary>
-///     Per-document cache of collected Revit data, evicted with element granularity from the
-///     SDK document tracker's Changed event (DocumentCacheMaintenance). Replaces the
-///     TTL/blanket-invalidation RevitDataCollectionContext.
-///     <para>
-///         Keyed by the SDK tracker's document key (<see cref="KeyOf" />), NOT the Document reference:
-///         Revit hands back a fresh managed <c>Document</c> wrapper on every <c>ActiveUIDocument.Document</c>
-///         access (verified live — two reads in one request are not reference-equal), so a
-///         ConditionalWeakTable keyed on the wrapper mints a new empty shadow per request and the cache
-///         never survives a request boundary. The store, <see cref="Evict" /> and <see cref="Rekey" /> must
-///         speak the one key the tracker's Closed and KeyChanged events carry (DocumentCacheKeyProofTests).
-///     </para>
-///     <para>
-///         Eviction policy: stale beats slow, never the reverse. Family snapshots evict on Family or
-///         FamilySymbol changes (family-doc truth is untouched by instance placement). Deletions and
-///         unresolvable ids evict conservatively. Oversized deltas clear everything.
-///     </para>
-/// </summary>
+/// <summary>One shadow per SDK opening. Save As moves its basis, never its owner.</summary>
 internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotCache {
     private const int MaxProjectBrowserEntries = 16;
     private const int OversizedDeltaThreshold = 512;
-    private static readonly ConcurrentDictionary<string, DocShadow> Shadows = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<(string, string), DocShadow> Shadows = new();
+    private DocumentBasis? _basis;
 
     private readonly object _sync = new();
     private readonly Dictionary<long, FamilySnapshotRecord> _familySnapshots = new();
     private readonly Dictionary<ProjectBrowserShadowKey, ProjectBrowserShadowEntry> _projectBrowserIndexes = new();
     private ParameterEvidencePrimitiveSet? _parameterEvidencePrimitives;
 
-    public static DocShadow For(RevitDocument document) =>
-        Shadows.GetOrAdd(KeyOf(document), _ => new DocShadow());
+    private static (string, string) Opening(OpenFence fence) => (fence.IncarnationId, fence.OpenId);
 
-    private static string KeyOf(RevitDocument document) => PeDocumentIdentity.KeyOf(document).Value;
-
-    /// <summary>Routes a DocumentChanged delta to the changed document's shadow, if one exists.</summary>
-    public static void HandleChange(RevitDocument document, DocumentDelta delta) {
-        if (Shadows.TryGetValue(KeyOf(document), out var shadow))
-            shadow.Apply(delta, id => ClassifyElement(document, id));
+    public static DocShadow For(RevitDocument document) {
+        var basis = PeDocumentIdentity.Observe(document);
+        var shadow = Shadows.GetOrAdd(Opening(basis.Fence), _ => new DocShadow());
+        if (shadow._basis != null && shadow._basis != basis) shadow.Clear("missed observation");
+        shadow._basis = basis;
+        return shadow;
     }
 
-    /// <summary>Drops a closed document's shadow so a later reopen cannot reuse stale in-memory truth.
-    /// Key-based because the tracker's Closed event fires after the Document wrapper is dead.</summary>
-    public static void Evict(string documentKey) {
-        if (Shadows.TryRemove(documentKey, out _))
-            Log.Debug("DocShadow evicted on close: Document={DocumentKey}", documentKey);
+    public static void HandleChange(TrackedDocument tracked, DocumentChange change, bool sandbox) {
+        if (change.Kind == DocumentChangeKind.Closed) {
+            Evict(change.Before.Fence);
+            return;
+        }
+        if (!Shadows.TryGetValue(Opening(change.After.Fence), out var shadow)) return;
+        if (change.Complete && shadow._basis == change.After) return;
+        if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
+        else if (!sandbox && change.Kind == DocumentChangeKind.Edit)
+            shadow.Apply(change, id => ClassifyElement(tracked.Resolve(), id));
+        shadow._basis = change.After;
     }
 
-    /// <summary>First save or SaveAs: the open document is the same, so its shadow follows the new key.</summary>
-    public static void Rekey(string oldKey, string newKey) {
-        if (Shadows.TryRemove(oldKey, out var shadow))
-            _ = Shadows.TryAdd(newKey, shadow);
+    public static void Evict(OpenFence fence) {
+        if (Shadows.TryRemove(Opening(fence), out var shadow)) shadow.Clear("opening retired");
     }
 
     // ==================== IFamilySnapshotCache ====================
@@ -141,10 +128,13 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     // ==================== Eviction ====================
 
-    internal void Apply(DocumentDelta delta, Func<long, DeltaImpact> classify) {
+    internal void Apply(DocumentChange delta, Func<long, DeltaImpact> classify) {
         var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
-        if (totalIds == 0)
+        if (!delta.Complete || totalIds == 0) {
+            // A group rollback can restore geometry without naming a single affected element.
+            if (!delta.Complete || delta.Kind == DocumentChangeKind.Edit) this.Clear("unknown edit impact");
             return;
+        }
 
         if (totalIds > OversizedDeltaThreshold) {
             this.Clear($"oversized delta ({totalIds} ids)");
@@ -192,7 +182,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
                 browserDirty,
                 evidenceDirty,
                 totalIds,
-                string.Join("|", delta.TransactionNames)
+                string.Join("|", delta.Transactions)
             );
         }
     }
@@ -255,14 +245,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         }
     }
 }
-
-/// <summary>Element-id payload of one DocumentChanged event.</summary>
-internal sealed record DocumentDelta(
-    IReadOnlyList<long> Added,
-    IReadOnlyList<long> Modified,
-    IReadOnlyList<long> Deleted,
-    IReadOnlyList<string> TransactionNames
-);
 
 /// <summary>What one changed element implies for the shadow's sections.</summary>
 internal readonly record struct DeltaImpact(

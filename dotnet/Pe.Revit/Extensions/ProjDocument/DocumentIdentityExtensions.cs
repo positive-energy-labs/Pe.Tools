@@ -5,15 +5,18 @@ namespace Pe.Revit.Extensions.ProjDocument;
 public static class DocumentIdentityExtensions {
     /// <summary>
     ///     API thread only. The exact open lifetime of <paramref name="doc" /> (ADR 0060): its SDK key and full fence.
-    ///     The SDK has no native-document-to-fence door, so the fence is read from this open's roster row; the open id
-    ///     is used only to find that row. False when no SDK authority can name the document.
+    ///     False when no SDK authority can name the document.
     /// </summary>
     public static bool TryGetOpenLifetime(this Document doc, out DocumentKey key, out OpenFence fence) {
-        fence = null!;
-        if (!PeDocumentIdentity.TryGetKey(doc, out key) || !PeDocumentIdentity.TryGetOpenId(doc, out var openId)) return false;
-        try { fence = PeDocumentIdentity.ReadSnapshot().Documents.FirstOrDefault(row => row.Fence.OpenId == openId)?.Fence!; }
-        catch (InvalidOperationException) { return false; }
-        return fence is not null;
+        try {
+            var basis = PeDocumentIdentity.Observe(doc);
+            (key, fence) = (basis.Key, basis.Fence);
+            return true;
+        } catch (InvalidOperationException) {
+            key = default;
+            fence = null!;
+            return false;
+        }
     }
 
     /// <summary>Capture the admitted opening before handing an effect off to another API turn.</summary>

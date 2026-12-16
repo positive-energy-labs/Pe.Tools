@@ -42,7 +42,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
             Assert.That(SpaceWorld.HostGeneration(document), Is.EqualTo(generation), "Verb preparation must not alter host generation.");
 
             // Hold generation fixed so this probe isolates the loaded version component of the store identity.
-            var versionGeneration = generation! with { Epoch = -1 };
+            var versionGeneration = generation! with { Revision = -1 };
             var captures = 0;
             LinkedGeometryStore.Geometry Capture() {
                 captures++;

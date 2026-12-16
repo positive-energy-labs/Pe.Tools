@@ -275,7 +275,11 @@ public static class Verbs {
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
     private static void RequireStamp(SpatialEvidence stamp, SpatialEvidence expected, string hostKey, string stage) {
-        try { stamp.RequireBasis(hostKey, stamp.Revision ?? throw new InvalidOperationException("Missing revision")); }
+        try {
+            var opening = expected.Sources.SingleOrDefault(s => s.Placement.LinkUniqueId is null)?.Revision.Opening;
+            stamp.RequireBasis(hostKey, expected.Revision ?? throw new InvalidOperationException("Missing revision"),
+                opening ?? throw new InvalidOperationException("Missing opening"));
+        }
         catch (InvalidOperationException) {
             throw new PartitionException($"stale capture: {stage} Space evidence is unbuilt or dirty");
         }
@@ -287,8 +291,12 @@ public static class Verbs {
     }
 
     private static void RequireCurrent(Document document, SpatialEvidence stamp) {
-        if (SpaceWorld.Epoch(document) != stamp.Revision)
+        var basis = PeDocumentIdentity.Observe(document);
+        var fence = basis.Fence;
+        try { stamp.RequireBasis(basis.Key.Value, basis.Revision, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)); }
+        catch (InvalidOperationException) {
             throw new PartitionException("stale capture: Space changed during capture or solve");
+        }
     }
 
     // ---------------------------------------------------------------- stage 2

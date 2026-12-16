@@ -15,6 +15,8 @@ import {
   RevitRead,
   defineCommand,
   defineWorkWrite,
+  sameDocumentMark,
+  sealedMarkProbe,
   sha256Hex,
   type BindContext,
   type ConfirmationToken,
@@ -43,6 +45,7 @@ import {
   readProductWork,
   productRefusal as refused,
   stepResult,
+  verifyDocumentMark,
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
 
@@ -439,7 +442,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           if (
             !observed ||
             observed.capturedAt !== doc.takenAt ||
-            observed.document !== opening.act.key
+            !sameDocumentMark(observed.documentMark, opening.mark)
           )
             return yield* refused(
               "Read these staged families in this exact document before planning",
@@ -500,12 +503,18 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     key: K,
     input: z.output<ReturnType<typeof nativeRequestSchema<K>>>,
   ) => Effect.Effect<unknown, Refused>;
+  const verifyOpening = (opening: Opening) =>
+    verifyDocumentMark(opening, deps.mark).pipe(
+      Effect.provideService(RevitRead, deps.revit),
+      Effect.provide(FeedDepsNoopLayer),
+    );
   const preview = Effect.fn("Families.preview")(function* (
     id: string,
     opening: Opening,
     prepared: Plan,
     read: PlanRead,
   ) {
+    yield* verifyOpening(opening);
     const catalog = yield* productDecode(
       nativeResponseSchema("revit.catalog.loaded-families"),
       yield* read(
@@ -529,6 +538,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       }),
       "families.plan",
     );
+    yield* verifyOpening(opening);
     if (result.diagnostics.length)
       return yield* refused(result.diagnostics.map(diagnosticLine).join(" · "));
     const entries = yield* productDecode(
@@ -581,6 +591,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       target: opening.target,
       consumes: [
         consumedWork(work, doc),
+        ...sealedMarkProbe(opening.mark),
         ...items.flatMap((item) => sourceFacts(item.sealed.source)),
         {
           kind: "incarnation" as const,
@@ -631,7 +642,13 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         );
         const { by, doc, work, target } = ctx;
         const pods = yield* deps.pods(target);
-        const opening = { act: ctx.act, openDoc: ctx.openDoc, sessionId: ctx.sessionId, target };
+        const opening = {
+          act: ctx.act,
+          mark: ctx.mark,
+          openDoc: ctx.openDoc,
+          sessionId: ctx.sessionId,
+          target,
+        };
         if (ctx.openDoc.isFamilyDocument) return yield* refused("Select an open project document");
         let paired: { item: Plan; result: Agent.FamilyPlanResult }[];
         let batch: boolean;
@@ -644,6 +661,10 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             !("fence" in row.target) ||
             !Agent.sameOpenFence(row.target.fence, ctx.act.fence) ||
             row.target.key !== ctx.act.key ||
+            !sameDocumentMark(
+              row.consumes.find((item) => item.kind === "document-mark")?.probe,
+              opening.mark,
+            ) ||
             (row.target.session && row.target.session !== ctx.sessionId)
           )
             return yield* refused(
@@ -763,13 +784,14 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         );
         const selected = leaves.filter((leaf) => leaf.included);
         if (!selected.length) return yield* refused("No included family has changes to apply");
-        if (doc.takenAt && deps.mark) {
-          const mark = yield* productIO("document.mark", () => deps.mark!(ctx.act));
-          const captured = Date.parse(doc.takenAt);
+        if (doc.takenAt) {
+          const reading = yield* productIO("families.observation", () =>
+            captures.latestFamilies(work.key),
+          );
           if (
-            !Number.isFinite(captured) ||
-            (mark.changedAt ?? 0) > captured ||
-            (mark.observedSince ?? 0) > captured
+            !reading ||
+            reading.capturedAt !== doc.takenAt ||
+            !sameDocumentMark(reading.documentMark, opening.mark)
           )
             return yield* refused(
               "The reviewed Families reading changed; read and plan again",

@@ -1,4 +1,3 @@
-using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -12,7 +11,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -25,7 +23,6 @@ namespace Pe.Revit.Global.Services.Host;
 /// </summary>
 public static class SyncDigestStore {
     internal const int SnapshotLimit = 64;
-    private static readonly ChangeCounter Changed = new();
     private static readonly ConcurrentDictionary<string, LastSnapshot> Latest = new(StringComparer.Ordinal);
     private static volatile SyncDigestPolicy _policy = new();
     private sealed record LastSnapshot(DateTime? WrittenUtc);
@@ -34,37 +31,27 @@ public static class SyncDigestStore {
 
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
-    /// <summary>
-    ///     Counts on the SDK tracker, so sandbox churn its change filter drops is never counted. The digest itself
-    ///     hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>.
-    /// </summary>
-    public static void Wire(IDocumentTracker documents, ControlledApplication application) {
+    public static void Count(TrackedDocument tracked, DocumentChange change) {
+        if (!tracked.Resolve().IsWorkshared) return;
+        if (!change.Complete) Log.Warning("Incomplete changed ids for {Opening}", tracked.OpenId);
+        tracked.State(_ => new Pending()).Add(change);
+    }
+
+    public static void Wire(IDocumentTracker documents) {
         void Warm(TrackedDocument tracked) {
-            var document = tracked.Resolve();
-            if (!document.IsWorkshared) return;
-            var source = PeDocumentIdentity.SourceOf(document).Value;
+            if (!tracked.Resolve().IsWorkshared) return;
+            var source = tracked.Source.Value;
             Enqueue(source, directory => {
                 _policy = ReadPolicy();
                 LoadLatest(source, directory);
             });
         }
-        foreach (var tracked in documents.Open) Warm(tracked);
         documents.Opened += Warm;
-        documents.Changed += (tracked, change) => {
-            if (tracked.Resolve().IsWorkshared)
-                Changed.Add(tracked.Key.Value, change.GetAddedElementIds().Concat(change.GetModifiedElementIds())
-                    .Concat(change.GetDeletedElementIds()).Select(id => id.Value()));
-        };
-        documents.Closed += key => Changed.Forget(key.Value);
-        documents.KeyChanged += (tracked, oldKey) => {
-            Changed.Rekey(oldKey.Value, tracked.Key.Value);
-            Warm(tracked);
-        };
-        application.DocumentSynchronizedWithCentral += (_, synchronized) => {
+        documents.KeyChanged += (tracked, _) => Warm(tracked);
+        documents.SynchronizationFinished += (tracked, status) => {
             try {
-                if (Digests((int)synchronized.Status))
-                    OnSynchronized(synchronized.Document, PeDocumentIdentity.KeyOf(synchronized.Document).Value);
-                else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
+                if (Digests((int)status) && tracked.Resolve().IsWorkshared) OnSynchronized(tracked);
+                else Log.Information("Sync digest skipped: the synchronize ended {Status}", status);
             } catch (Exception error) {
                 Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
             }
@@ -74,10 +61,13 @@ public static class SyncDigestStore {
     /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
     internal static bool Digests(int status) => status == (int)RevitAPIEventStatus.Succeeded;
 
-    private static void OnSynchronized(RevitDocument document, string key) {
-        var source = PeDocumentIdentity.SourceOf(document).Value;
+    private static void OnSynchronized(TrackedDocument tracked) {
+        var source = tracked.Source.Value;
+        var key = tracked.Key.Value;
+        var pending = tracked.State(_ => new Pending());
+        var batch = pending.Capture();
         var policy = _policy;
-        var ids = Changed.Peek(key);
+        var ids = batch.Keys.OrderBy(id => id).ToList();
         TimeSpan? sinceLast = Latest.TryGetValue(source, out var latest) && latest.WrittenUtc is { } written
             ? DateTime.UtcNow - written : null;
         var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
@@ -91,39 +81,35 @@ public static class SyncDigestStore {
             return;
         }
 
-        var taken = Changed.Take(key);
-        try {
-            var clock = Stopwatch.StartNew();
-            var digest = document.CollectElementVersionDigest();
-            entry = entry with { Written = true, CollectMs = clock.ElapsedMilliseconds, Rows = digest.Rows.Count };
-            Enqueue(source, directory => {
-                // A synchronize can beat the warming task or a previous spool write. Recheck
-                // the policy in writer order, using only the captured digest off the Revit thread.
-                _policy = ReadPolicy();
-                var previous = LoadLatest(source, directory).WrittenUtc;
-                TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
-                if (!_policy.ShouldWrite(taken.Count, elapsed)) {
-                    Changed.Add(key, taken);
-                    _ = Directory.CreateDirectory(directory);
-                    Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
-                    return;
-                }
-                _ = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
-                Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
-            }, restore: () => Changed.Add(key, taken));
-        } catch {
-            Changed.Add(key, taken); // a failed collect loses no count
-            throw;
-        }
+        var clock = Stopwatch.StartNew();
+        var digest = tracked.Resolve().CollectElementVersionDigest();
+        entry = entry with { CollectMs = clock.ElapsedMilliseconds, Rows = digest.Rows.Count };
+        Enqueue(source, directory => {
+            _policy = ReadPolicy();
+            var previous = LoadLatest(source, directory).WrittenUtc;
+            TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
+            // A preceding writer may have acknowledged part of this capture. Later edits of
+            // the same id have a higher revision and remain pending even after this write.
+            var remaining = pending.Unstored(batch);
+            var attempt = entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds,
+                ChangedElements = remaining.Length, IdsSample = remaining.Take(200).ToArray() };
+            if (!_policy.ShouldWrite(remaining.Length, elapsed)) {
+                _ = Directory.CreateDirectory(directory);
+                Append(directory, attempt);
+                return;
+            }
+            _ = Store(directory, digest, attempt);
+            Latest[source] = new LastSnapshot(entry.At.UtcDateTime);
+            pending.Acknowledge(batch);
+        });
     }
 
     // One ordered background writer per process. No Revit object crosses into these tasks.
-    private static void Enqueue(string source, Action<string> write, Action? restore = null) {
+    private static void Enqueue(string source, Action<string> write) {
         lock (WriterGate) _writer = _writer.ContinueWith(_prev => {
             try {
                 write(DirectoryOf(source));
             } catch (Exception error) {
-                restore?.Invoke();
                 Log.Warning(error, "Sync digest spool write failed for {Source}", source);
             }
         }, TaskScheduler.Default);
@@ -153,6 +139,7 @@ public static class SyncDigestStore {
         }
         if (deduped) Touch(spoolPath);
         Append(directory, entry with {
+            Written = true,
             StoreMs = clock.ElapsedMilliseconds,
             Rows = digest.Rows.Count,
             Sha256 = hash,
@@ -278,34 +265,35 @@ public static class SyncDigestStore {
         int? NumberOfSaves = null
     );
 
-    /// <summary>By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.</summary>
-    internal sealed class ChangeCounter {
-        private readonly Dictionary<string, HashSet<long>> _ids = new(StringComparer.Ordinal);
+    // Owned by the opening, including across Save As. Failed collection, rejection and failed
+    // writes leave every id pending. No continuation can re-create a disposed opening.
+    private sealed class Pending : IDisposable {
+        private readonly Dictionary<long, long> _ids = new();
+        private long _storedThrough = -1;
 
-        public void Add(string key, IEnumerable<long> ids) {
-            lock (this._ids) {
-                if (!this._ids.TryGetValue(key, out var set)) this._ids[key] = set = [];
-                set.UnionWith(ids);
-            }
-        }
-
-        public IReadOnlyList<long> Peek(string key) {
-            lock (this._ids) return this._ids.TryGetValue(key, out var set) ? set.OrderBy(id => id).ToList() : [];
-        }
-
-        public IReadOnlyList<long> Take(string key) {
-            lock (this._ids) {
-                var ids = this.Peek(key);
-                _ = this._ids.Remove(key);
-                return ids;
-            }
-        }
-
-        public void Forget(string key) { lock (this._ids) _ = this._ids.Remove(key); }
-
-        public void Rekey(string oldKey, string newKey) {
+        public void Add(DocumentChange change) {
             lock (this._ids)
-                if (this._ids.TryGetValue(oldKey, out var set) && this._ids.Remove(oldKey)) this._ids[newKey] = set;
+                foreach (var id in change.Added.Concat(change.Modified).Concat(change.Deleted))
+                    this._ids[id] = change.After.Revision;
         }
+
+        public Dictionary<long, long> Capture() {
+            lock (this._ids) return new(this._ids);
+        }
+
+        public long[] Unstored(Dictionary<long, long> batch) {
+            lock (this._ids) return batch.Where(p => p.Value > this._storedThrough).Select(p => p.Key).OrderBy(id => id).ToArray();
+        }
+
+        public void Acknowledge(Dictionary<long, long> batch) {
+            lock (this._ids) {
+                this._storedThrough = batch.Values.Max();
+                foreach (var pair in batch)
+                    if (this._ids.TryGetValue(pair.Key, out var revision) && revision == pair.Value)
+                        this._ids.Remove(pair.Key);
+            }
+        }
+
+        public void Dispose() { lock (this._ids) this._ids.Clear(); }
     }
 }

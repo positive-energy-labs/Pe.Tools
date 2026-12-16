@@ -9,9 +9,10 @@ public sealed partial class CorridorRouter {
     // directions: a lost triangle run, a lost row or a lost partition is not an empty corridor.
     private string? ReadObstacles<T>(SpatialEvidence evidence, IReadOnlyList<RouteSource<T>> sources,
         List<Obstacle> obstacles, CancellationToken cancellation) where T : struct, ITriangle {
-        if (evidence.Revision is not { } revision || string.IsNullOrWhiteSpace(evidence.DocumentKey))
+        if (evidence.Revision is not { } revision || string.IsNullOrWhiteSpace(evidence.DocumentKey)
+            || evidence.Sources.SingleOrDefault(s => s.Placement.LinkUniqueId is null)?.Revision.Opening is not { } opening)
             return "Missing document observation.";
-        try { evidence.RequireBasis(evidence.DocumentKey, revision); }
+        try { evidence.RequireBasis(evidence.DocumentKey, revision, opening); }
         catch (InvalidOperationException error) { return error.Message; }
         var gate = evidence.Resolved;
         var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);

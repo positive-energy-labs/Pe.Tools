@@ -29,12 +29,13 @@ public sealed class DocumentCacheKeyProofTests {
     }
 
     [Test]
-    public void SpaceChangeStateFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) =>
-        Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document), "Space change epoch");
+    public void SpaceOpeningFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) =>
+        Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document), "SDK revision", spatial: true);
 
     /// <summary><paramref name="read" /> seeds the store on its first call (reopened: false) and reads it after.</summary>
-    private static void Run(UIApplication uiApplication, Action<IDocumentTracker> wire, Func<Document, bool, long> read, string what) {
+    private static void Run(UIApplication uiApplication, Action<IDocumentTracker> wire, Func<Document, bool, long> read, string what, bool spatial = false) {
         using var tracker = new DocumentTracker(uiApplication);
+        tracker.Observed += (tracked, change) => DocumentCacheMaintenance.Observe(tracked, change, false);
         wire(tracker);
         var directory = Path.Combine(Path.GetTempPath(), "pe-cache-key-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -43,17 +44,25 @@ public sealed class DocumentCacheKeyProofTests {
         try {
             var seeded = Seed();
             Assert.That(seeded, Is.GreaterThan(0), "Fixture must put state in the store before the save.");
+            var draft = PeDocumentIdentity.Observe(document);
             document.SaveAs(path);
+            var saved = PeDocumentIdentity.Observe(document);
+            Assert.That(saved.Fence.OpenId, Is.EqualTo(draft.Fence.OpenId));
+            Assert.That(saved.Fence.KeyEpoch, Is.GreaterThan(draft.Fence.KeyEpoch));
+            Assert.That(saved.Revision, Is.GreaterThan(draft.Revision));
             var afterSaveAs = read(document, true);
             // Seed again under the saved key, so the close has something to leave behind.
             Assert.That(Seed(), Is.GreaterThan(0));
             Assert.That(document.Close(false), Is.True);
             document = uiApplication.Application.OpenDocumentFile(path);
             var afterReopen = read(document, true);
+            var reopened = PeDocumentIdentity.Observe(document);
+            Assert.That(reopened.Fence.OpenId, Is.Not.EqualTo(saved.Fence.OpenId));
+            Assert.That(PeDocumentIdentity.ChangesSince(document, saved).Complete, Is.False);
             Assert.Multiple(() => {
-                Assert.That(afterSaveAs, Is.GreaterThanOrEqualTo(seeded),
+                Assert.That(afterSaveAs, Is.EqualTo(spatial ? saved.Revision : seeded),
                     $"{what}: SaveAs changed the document key and the open document lost its state.");
-                Assert.That(afterReopen, Is.Zero,
+                Assert.That(afterReopen, Is.EqualTo(spatial ? reopened.Revision : 0),
                     $"{what}: the closed document's state is still present and the reopen reuses it.");
             });
         } finally {

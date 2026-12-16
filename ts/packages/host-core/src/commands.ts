@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Effect } from "effect";
 
 import type * as A from "@pe/host-contracts/agent";
-import { sameCaller, writePreviewSchema } from "@pe/host-contracts/agent";
+import { sameCaller, sameOpenFence, writePreviewSchema } from "@pe/host-contracts/agent";
 import * as C from "./journal/confirmation.ts";
 import { canonicalJson, sameJson } from "./journal/json.ts";
 import type { RequestIdentity } from "./ports.ts";
@@ -144,15 +144,21 @@ export const sealDiff = (prev: WriteSeal | undefined, next: WriteSeal): string[]
         canonicalJson({ v: next[k as keyof WriteSeal] }),
   );
 
-export const sealedMarkProbe = (
-  key: A.DocumentActTarget["key"],
-  seal: WriteSeal | undefined,
-): ReadonlyArray<A.Consumed> => {
-  const m = seal?.documentMark;
-  if (!m) return [];
-  const sealed = { observedSince: m.observedSince, changedAt: m.changedAt };
-  return [{ kind: "document-mark", probe: { key, sealed }, expected: true }];
-};
+export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
+  if (!doc.connection)
+    throw refuse("document.stale", "The connection to Revit was lost. Read again before applying.");
+  return { ...doc.act, changeRevision: doc.changeRevision, connection: doc.connection };
+}
+
+export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMark) =>
+  a?.key === b.key &&
+  sameOpenFence(a.fence, b.fence) &&
+  a.changeRevision === b.changeRevision &&
+  a.connection === b.connection;
+
+export const sealedMarkProbe = (mark: A.DocumentMark): ReadonlyArray<A.Consumed> => [
+  { kind: "document-mark", probe: mark, expected: true },
+];
 
 export const workWriteEnvelope = (
   p: {

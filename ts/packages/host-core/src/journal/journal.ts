@@ -31,6 +31,7 @@ import type {
   Claim,
   Consumed,
   DocumentActTarget,
+  DocumentMark,
   ExecutionTarget,
   FeedDep,
   Footprint,
@@ -1054,6 +1055,7 @@ export const makeJournal = () =>
     /** One stamped step, ready for the wire. */
     interface Begun {
       readonly step: Step;
+      readonly reviewed?: DocumentMark;
       readonly intentSha: Sha256;
       readonly act: DocumentActTarget | null;
       /** Derived command provenance forwarded on `/op` (`null` suppresses `via`). */
@@ -1081,6 +1083,7 @@ export const makeJournal = () =>
                 key: step.key,
                 body: step.input,
                 target: begun.act,
+                reviewed: begun.reviewed,
                 via: begun.commandVia,
               });
         const fiber = yield* Effect.forkChild(
@@ -1239,7 +1242,16 @@ export const makeJournal = () =>
                 : sha256Hex(canonicalJson({ intentSha: row.intentSha, via: commandVia }));
             return route instanceof Refused
               ? route
-              : { step: { ...step }, intentSha: stepIntentSha, act: spec.act, commandVia, route };
+              : {
+                  step: { ...step },
+                  intentSha: stepIntentSha,
+                  act: spec.act,
+                  commandVia,
+                  route,
+                  reviewed: spec.act
+                    ? row.draft.consumes.find((item) => item.kind === "document-mark")?.probe
+                    : undefined,
+                };
           })
           .pipe(Effect.mapError(storage));
         yield* announce([id]);

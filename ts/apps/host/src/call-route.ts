@@ -81,7 +81,6 @@ import {
   type Offer,
 } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
-import { HostDocumentMarks } from "./document-marks.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
 import { admitAnonymousCall, consentedRead, requireEligibleCaller } from "./gateway-catalog.ts";
@@ -706,7 +705,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
   );
-  const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const homeFiles = yield* HomeFiles;
   const captureReads = yield* FiberSet.make();
@@ -868,7 +866,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     {
       config,
       workspace: composition.workspace,
-      marks,
       pictures,
       families: composition.families,
       homesServices,
@@ -908,7 +905,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const familyReader: Parameters<typeof readFamily>[1] = {
     readWork: (key) => composition.workspace.read(key, "parameter-links"),
     captures: familiesStore,
-    projectReader: (t) => projectReader(fleet, t, marks),
+    projectReader: (t) => projectReader(fleet, t),
   };
   const readFamilyDirect = (
     key: string,

@@ -67,7 +67,9 @@ internal static class RegionMeasurements
             var label = shape.InteriorPoint.Coordinate;
             // ponytail: one interior height probe, matching Partition; sample multiple points when variable-height rooms are supported.
             var probe = Pe.Revit.Space.Verbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
-            probe.Evidence.RequireBasis(PeDocumentIdentity.KeyOf(doc).Value, SpaceWorld.Epoch(doc));
+            var basis = PeDocumentIdentity.Observe(doc);
+            var fence = basis.Fence;
+            probe.Evidence.RequireBasis(basis.Key.Value, basis.Revision, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch));
             var floor = probe.Floor?.Z;
             var ceiling = probe.Ceiling?.Z;
             var knobs = Pe.Revit.Partition.Knobs.Default;

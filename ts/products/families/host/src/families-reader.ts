@@ -19,7 +19,14 @@ import {
   type SessionStartResult,
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import { HeavyReadCache, RevitFleet, type FleetDocument, type FleetRoster } from "@pe/host-core";
+import {
+  documentMarkOf,
+  sameDocumentMark,
+  HeavyReadCache,
+  RevitFleet,
+  type FleetDocument,
+  type FleetRoster,
+} from "@pe/host-core";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
@@ -88,7 +95,6 @@ interface ScratchFolder {
 
 export interface FamiliesReaderPorts {
   readonly store: (cache: HeavyReadCache["Service"], now: () => string) => ProgressStore;
-  readonly assertFresh: (document: DocumentKey, capturedAt: string) => void;
   readonly documentRow: (
     roster: FleetRoster,
     key: DocumentKey,
@@ -201,7 +207,20 @@ async function readFamiliesProgressively(
   let home!: Target;
   const capturedAt = new Date(now()).toISOString();
   const records = new Map<string, Family>();
-  const base = { work, document, documentTitle, filter, capturedAt };
+  const base: Pick<
+    ObservationInput,
+    "work" | "document" | "documentTitle" | "filter" | "capturedAt" | "documentMark"
+  > = { work, document, documentTitle, filter, capturedAt };
+  const requireCurrent = async () => {
+    const row = ports.documentRow(
+      await runEffect(fleet.roster),
+      document,
+      home.fence,
+      home.session,
+    );
+    if (!row || !sameDocumentMark(base.documentMark, documentMarkOf(row)))
+      throw Error("The project changed during the Families read. Read again.");
+  };
   let total = 0,
     workers = 1,
     message: string | undefined;
@@ -234,13 +253,13 @@ async function readFamiliesProgressively(
     target: Target,
     input: RevitMatrixLoadedFamilies.Req.Request,
   ): Promise<Matrix> => {
-    ports.assertFresh(document, capturedAt);
+    await requireCurrent();
     if (run.cancelled) throw Error("Families read cancelled.");
     const requestId = crypto.randomUUID();
     active.set(requestId, target);
     try {
       const value = await runEffect(ports.readNative(fleet, target, OP, input, requestId));
-      ports.assertFresh(document, capturedAt);
+      await requireCurrent();
       return value;
     } finally {
       active.delete(requestId);
@@ -272,7 +291,8 @@ async function readFamiliesProgressively(
     if (!row) throw Error("This document is not open in exactly one Revit session.");
     if (selection && !sameOpenFence(row.act.fence, selection.fence))
       throw Error("The admitted Families document opening changed.");
-    home = { session: row.sessionId, key: document, fence: selection?.fence };
+    home = { session: row.sessionId, ...row.act };
+    base.documentMark = documentMarkOf(row);
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;

@@ -63,6 +63,12 @@ public sealed class AppCore : IPePayload {
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
+        documents.Observed += (tracked, change) => {
+            var sandbox = change.Kind == DocumentChangeKind.Edit && change.Complete &&
+                (DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(change.Transactions));
+            DocumentCacheMaintenance.Observe(tracked, change, sandbox);
+            if (!sandbox && change.Kind == DocumentChangeKind.Edit) SyncDigestStore.Count(tracked, change);
+        };
         DocumentCacheMaintenance.Wire(documents);
         Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
             EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
@@ -88,8 +94,7 @@ public sealed class AppCore : IPePayload {
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
         Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
-        // An element version digest at each synchronize (the raw event carries the sync's status; see the store).
-        Pe.Revit.Global.Services.Host.SyncDigestStore.Wire(documents, context.Application.ControlledApplication);
+        SyncDigestStore.Wire(documents);
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(

@@ -219,6 +219,7 @@ export const bootHost = (
         act: { key: DOC, fence },
         title: "Model",
         isActive: true,
+        connection: crypto.randomUUID(),
         changeRevision: 1,
       },
     ]);

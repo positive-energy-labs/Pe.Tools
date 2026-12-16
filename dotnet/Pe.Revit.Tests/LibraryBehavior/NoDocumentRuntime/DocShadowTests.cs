@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Global.Services.Host;
 using Pe.Shared.RevitData.Families;
 
@@ -17,11 +18,14 @@ public sealed class DocShadowTests {
         IsPartial: isPartial
     );
 
-    private static DocumentDelta Delta(
+    private static readonly DocumentBasis Basis = new(new("file"), new("central"), new("session", "open", 0), 1);
+
+    private static DocumentChange Delta(
         long[]? added = null,
         long[]? modified = null,
         long[]? deleted = null
-    ) => new(added ?? [], modified ?? [], deleted ?? [], []);
+    ) => new(Basis, Basis with { Revision = 2 }, DocumentChangeKind.Edit, null, "TransactionCommitted",
+        [], added ?? [], modified ?? [], deleted ?? [], true);
 
     [Test]
     public void Symbol_change_evicts_only_its_family() {
@@ -79,12 +83,22 @@ public sealed class DocShadowTests {
     }
 
     [Test]
-    public void Empty_delta_is_a_noop() {
+    public void Successful_save_without_edits_is_a_noop() {
         var shadow = new DocShadow();
         shadow.Store(Record(1));
 
-        shadow.Apply(Delta(), _ => throw new InvalidOperationException("classify must not run for empty deltas"));
+        shadow.Apply(Delta() with { Kind = DocumentChangeKind.Saved }, _ => throw new InvalidOperationException("classify must not run for empty deltas"));
 
         Assert.That(shadow.TryGet(1, out _), Is.True);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Empty_rollback_or_incomplete_capture_invalidates(bool complete) {
+        var shadow = new DocShadow();
+        shadow.Store(Record(1));
+        var change = Delta() with { Complete = complete, Operation = "TransactionGroupRolledBack" };
+        shadow.Apply(change, _ => throw new InvalidOperationException());
+        Assert.That(shadow.CachedFamilyCount, Is.Zero);
     }
 }

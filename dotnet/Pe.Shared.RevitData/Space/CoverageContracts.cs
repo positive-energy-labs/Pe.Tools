@@ -36,7 +36,8 @@ public enum RevisionUnavailableReason {
     [EnumMember(Value = "not-recorded")] NotRecorded,
     [EnumMember(Value = "source-unread")] SourceUnread
 }
-public sealed record SourceRevision(RevisionKind Kind, long? Epoch, string? Version, RevisionUnavailableReason? Reason);
+public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, string? Version, RevisionUnavailableReason? Reason,
+    DocumentOpenFence? Opening = null);
 public sealed record SourceObservation(Placement Placement, string? DocumentKey, SourceRevision Revision,
     IReadOnlyList<double> ToHost, SceneSourceState Availability);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
@@ -54,15 +55,15 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
             && o.Revision == s.Revision && o.Availability == s.Availability && o.ToHost.SequenceEqual(s.ToHost)));
 
     /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
-    public void RequireBasis(string documentKey, long revision) {
+    public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
         if (this.DocumentKey != documentKey || this.Revision != revision || this.ObservedAt == default
             || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested || this.Sources.Count == 0
             || this.Sources.Select(s => s.Placement).Distinct().Count() != this.Sources.Count
             || !this.Sources.Any(s => s.Placement.LinkUniqueId is null && s.DocumentKey == documentKey
-                && s.Revision.Epoch == revision && s.Availability == SceneSourceState.Loaded)
+                && s.Revision.ChangeRevision == revision && s.Revision.Opening == opening && s.Availability == SceneSourceState.Loaded)
             || this.Sources.Any(s => s.Placement.HostDocumentKey != documentKey
                 || s.ToHost.Count != 16 || s.ToHost.Any(v => double.IsNaN(v) || double.IsInfinity(v))
-                || s.Availability == SceneSourceState.Loaded && (s.DocumentKey is null || s.Revision.Kind != RevisionKind.Observed || s.Revision.Epoch is null))
+                || s.Availability == SceneSourceState.Loaded && (s.DocumentKey is null || s.Revision.Kind != RevisionKind.Observed || s.Revision.ChangeRevision is null || s.Revision.Opening is null))
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
             throw new InvalidOperationException("Space evidence has no matching observed document basis.");

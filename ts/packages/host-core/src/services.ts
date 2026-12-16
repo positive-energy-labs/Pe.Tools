@@ -10,6 +10,7 @@ import type {
   Claim,
   Consumed,
   DocumentActTarget,
+  DocumentMark,
   DocumentKey,
   DocumentLineageEvent,
   ExecutionTarget,
@@ -72,6 +73,8 @@ export interface FleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  /** Absent while this host cannot attest uninterrupted delivery for the opening. */
+  readonly connection?: string;
   readonly isFamilyDocument?: boolean;
   readonly address?: Address | null;
   readonly projectHome?: string | null;
@@ -99,6 +102,7 @@ export interface Attempt {
   readonly sessionId: string;
   readonly key: string;
   readonly body: unknown;
+  readonly reviewed?: DocumentMark;
   readonly target: DocumentActTarget | null;
   /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call`; `RevitRead.native` forwards its caller's `via`). */
   readonly via: string | null;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nativeResponseSchema } from "../decoders.ts";
 import { authorSchema } from "./author.ts";
-import { documentKeySchema } from "./document-key.ts";
+import { documentKeySchema, documentMarkSchema } from "./document-key.ts";
 import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema, type RouteStateSpec } from "./route-state.ts";
 import { showCellValue } from "./schedule-grid-data.ts";
@@ -307,6 +307,7 @@ export const familiesObservationSchema = z.object({
   id: z.string(),
   work: workKeySchema,
   document: documentKeySchema,
+  documentMark: documentMarkSchema.optional(),
   documentTitle: z.string().optional(),
   filter: appliedScopeSchema,
   capturedAt: z.string(),

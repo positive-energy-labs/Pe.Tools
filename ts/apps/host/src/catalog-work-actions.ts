@@ -28,7 +28,6 @@ import {
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
 import type { z } from "zod";
-import type { DocumentMarks } from "./document-marks.ts";
 import { projectReader } from "./fleet-helpers.ts";
 
 /** The non-UI owner registrations the runtime binds; the Page-less Work a route may later attach to. */
@@ -62,7 +61,6 @@ type Owner = keyof typeof catalogWorks;
 /** One core command per generated catalog-Work plan and apply entry. */
 export function catalogWorkExecutors(
   fleet: RevitFleet["Service"],
-  marks?: DocumentMarks,
   documentMark?: ProductDocumentMark,
   definitions: Record<
     string,
@@ -86,7 +84,7 @@ export function catalogWorkExecutors(
               "catalog.table-base-required",
             );
           const { doc } = ctx.authored as { doc: unknown };
-          const reader = yield* projectReader(fleet, ctx.act, marks);
+          const reader = yield* projectReader(fleet, ctx.act);
           const observed = yield* reader.read(work.base.op, work.base.input(doc));
           const derived = yield* productTry("catalog.refused", () => {
             try {

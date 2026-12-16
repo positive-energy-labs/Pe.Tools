@@ -10,6 +10,7 @@ import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
   ActionJournal,
   defineCommand,
+  documentMarkOf,
   FeedDeps,
   HeavyReadCache,
   HomeRead,
@@ -32,9 +33,8 @@ import { resolve as absolutePath } from "node:path";
 import { bootstrapExecutor } from "./bootstrap.ts";
 import { catalogWorkExecutors } from "./catalog-work-actions.ts";
 import type { RouteWorkspace } from "@pe/runtime";
-import type { DocumentMarks } from "./document-marks.ts";
 import { operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
-import { fleetLifetime } from "./fleet-helpers.ts";
+import { fleetCurrentDocument, fleetLifetime } from "./fleet-helpers.ts";
 import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
@@ -185,7 +185,6 @@ type CommandDependencies = PodDependencies &
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
     workspace: RouteWorkspace;
-    marks: DocumentMarks;
     homesServices: Context.Context<HomesServices>;
     findings?: FindingsRuntimeValue;
   };
@@ -232,13 +231,8 @@ export function bindCommandRuntime(
   local: GatewayLocal,
   origin: () => string,
 ): CommandRuntime {
-  const documentMark: HostOffers["documentMark"] = async ({ key }) => {
-    await deps.marks.settled?.();
-    return {
-      observedSince: deps.marks.observedSince ?? null,
-      changedAt: deps.marks.changedAt(key),
-    };
-  };
+  const documentMark: HostOffers["documentMark"] = async (act) =>
+    documentMarkOf((await fleetCurrentDocument(fleet, act, false)).document);
   const products = productExecutors({ ...deps, ...offer, documentMark });
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
@@ -277,7 +271,7 @@ export function bindCommandRuntime(
     podsExecutors(fleet, deps, documentMark),
     instancesExecutors(deps),
     sheetExecutors(fleet, deps, documentMark),
-    catalogWorkExecutors(fleet, deps.marks, documentMark),
+    catalogWorkExecutors(fleet, documentMark),
     findingsExecutors(deps.workspace, fleet, deps.config, deps.findings),
     settingsFileExecutors(fleet, deps),
   ]) {

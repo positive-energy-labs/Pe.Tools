@@ -570,9 +570,9 @@ internal sealed partial class LinkedGeometryStore(string directory, string ident
         internal static OpenLifetime? Of(Document document) => document.TryGetOpenLifetime(out var key, out var fence) ? new(key, fence) : null;
     }
 
-    /// <summary>A host pack's generation: one exact open at one change epoch.</summary>
-    internal sealed record HostPackGeneration(OpenLifetime Lifetime, long Epoch) {
-        internal string Text => $"{this.Lifetime.Key.Value}|{this.Lifetime.Fence.IncarnationId}|{this.Lifetime.Fence.OpenId}|{this.Lifetime.Fence.KeyEpoch}|{this.Epoch}";
+    /// <summary>A host pack's generation: one exact open at one SDK revision.</summary>
+    internal sealed record HostPackGeneration(OpenLifetime Lifetime, long Revision) {
+        internal string Text => $"{this.Lifetime.Key.Value}|{this.Lifetime.Fence.IncarnationId}|{this.Lifetime.Fence.OpenId}|{this.Lifetime.Fence.KeyEpoch}|{this.Revision}";
     }
 
     /// <summary>One operation's reuse, reported per source in <see cref="GeometrySourceCost.Reuse" />.</summary>
