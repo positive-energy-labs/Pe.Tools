@@ -35,11 +35,13 @@ public sealed class SpaceRouteTests {
     }
 
     private static Read Capture(Aabb? obstacle = null, Func<Triangle3[], Triangle3[]>? change = null,
-        RouteRequest? request = null) {
+        RouteRequest? request = null, bool slabs = true) {
         var triangles = new List<Triangle3>();
         var rows = new List<PrimRow>();
-        Add(2, new(-5, -5, -1, 45, 25, 0));
-        Add(3, new(-5, -5, 12, 45, 25, 13));
+        if (slabs) {
+            Add(2, new(-5, -5, -1, 45, 25, 0));
+            Add(3, new(-5, -5, 12, 45, 25, 13));
+        }
         if (obstacle is { } box) Add(7, box);
         var region = new CorridorRouter(request ?? Corridor).Corridor;
         double[] reach = (from x in new[] { region.MinX, region.MaxX }
@@ -506,6 +508,50 @@ public sealed class SpaceRouteTests {
         // The bend box at (7,10,6) reserves two outside sizes around the vertex.
         Assert.That(bodies.First(b => b.Bend).Box, Is.EqualTo(new double[] { 5, 8, 4, 9, 12, 8 }));
         Assert.That(bodies.First().Box, Is.EqualTo(new double[] { 2, 9.5, 5.5, 7, 10.5, 6.5 }));
+    }
+
+    // The native J7 placement fixtures, in host feet: a 12x8 in trunk (0,0,9) -> (20,0,9), a 1 ft terminal box whose
+    // round 8 in connector faces up at (10,10,6), 2 in clearance, 0.5 ft cells, and the shared corridor around them.
+    private static readonly Aabb Trunk12x8 = new(0, -.5, 9 - 4d / 12, 20, .5, 9 + 4d / 12);
+    private const double J7Clearance = 2d / 12;
+
+    // Lead plus setback (1.25 ft) is shorter than a bend box (1.5 ft), so the run must leave the trunk face and land on
+    // the terminal stand-off straight, turning once where neither body is near. Both exits sit inside a bend box's
+    // reach of the body behind them; neither carries a bend.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BranchRunsStraightOffItsTrunkFaceAndOntoTheTerminalStandOff(bool model) {
+        var terminal = new Aabb(9.5, 9.5, 5, 10.5, 10.5, 6);
+        var request = new RouteRequest(CorridorRouter.Around([[0, 0, 9], [20, 0, 9], [10, 10, 6]], 1, J7Clearance, .5),
+            new([10, .5, 9], [0, 1, 0], .25, ConnectionKeepOut: 0), new([10, 10, 6 + J7Clearance + .01], [0, 0, 1], .25),
+            8d / 12, 8d / 12, J7Clearance, .5, 3,
+            KeepOuts: model ? [Bounds(Trunk12x8)] : [Bounds(Trunk12x8), Bounds(terminal)]);
+        var read = model ? Capture(terminal, request: request, slabs: false) : Capture(request: request).WithoutBodies();
+        var answer = read.Solve(request);
+        Assert.That(answer.Refusal, Is.Null);
+        var route = answer.Certified.First();
+        Assert.That(route.Polyline, Is.EqualTo(new[] { request.From.Point, [10, 10, 9], request.To.Point }));
+        Assert.That(read.Solve(request with { CheckPolyline = route.Polyline }).Certified.Single().Polyline, Is.EqualTo(route.Polyline));
+        TestContext.WriteLine(string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
+    }
+
+    // A new 12x8 run crosses a kept 12x8 duct at its own elevation, and the duct spans the corridor's plan room. The
+    // shared corridor must leave height for the hop over or under it, within the native maxBends default of 8.
+    [Test]
+    public void ACrossingRunHopsOverOrUnderAKeptDuctAtItsOwnElevation() {
+        var request = new RouteRequest(CorridorRouter.Around([[10, -6, 9], [10, 6, 9]], 1, J7Clearance, .5),
+            new([10, -6, 9], [0, 1, 0], .25), new([10, 6, 9], [0, -1, 0], .25), 1, 8d / 12, J7Clearance, .5, 3);
+        var read = Capture(Trunk12x8, request: request, slabs: false);
+        Blocked(read.Solve(request with { CheckPolyline = [request.From.Point, request.To.Point] }));
+        var answer = read.Solve(request);
+        var route = answer.Certified.FirstOrDefault();
+        Assert.That(route, Is.Not.Null, answer.Refusal ?? string.Join("; ", answer.Advisory.Select(o => o.Reason)));
+        Assert.That(route!.Polyline.Length - 2, Is.InRange(2, 4));
+        var crossing = route.Polyline.Zip(route.Polyline.Skip(1)).Single(s => s.First[1] < Trunk12x8.MinY && s.Second[1] > Trunk12x8.MaxY);
+        Assert.That(crossing.First[2], Is.EqualTo(crossing.Second[2]));
+        Assert.That(crossing.First[2] - .5 - J7Clearance > Trunk12x8.MaxZ || crossing.First[2] + .5 + J7Clearance < Trunk12x8.MinZ, Is.True);
+        Assert.That(read.Solve(request with { CheckPolyline = route.Polyline }).Certified.Single().Polyline, Is.EqualTo(route.Polyline));
+        TestContext.WriteLine(string.Join(" -> ", route.Polyline.Select(Vec3.Of)));
     }
 
     private static Triangle3[] Packed(Triangle3[] faces) {

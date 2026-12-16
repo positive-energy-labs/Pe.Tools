@@ -51,8 +51,10 @@ public sealed class PlacementClearanceProofTests {
         var elbow = f.Fittings.Single(e => Tag(e) == DraftTag);
         var box = elbow.get_BoundingBox(null);
         Console.WriteLine($"[elbow] {elbow.Id.Value()} {box.Min} -> {box.Max}");
-        Assert.That(box.Max.X > 10.5 + 1e-3 || box.Min.Y < -0.5 - 1e-3, Is.True,
-            "the elbow reaches past the straight runs, so only the bend box could have checked it");
+        // The 1 ft wide runs reserve x <= 10 (along X) and y >= 0 (along Y) at the corner. The elbow's outer
+        // quadrant, x > 10 and y < 0, lies in neither, so only the bend box could have checked it.
+        Assert.That(box.Max.X > 10 + 1e-3 && box.Min.Y < -1e-3, Is.True,
+            "the elbow reaches the outer quadrant both straight runs miss");
     }
 
     [Test]

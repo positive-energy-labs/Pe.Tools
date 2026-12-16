@@ -35,10 +35,7 @@ internal sealed class Clearance {
         _doc = doc;
         _clearance = clearanceFt;
         _cell = cellFt;
-        var all = points.ToList();
-        double xy = 10 + 2 * size, z = 2 * size + clearanceFt + 1;
-        _corridor = [all.Min(p => p[0]) - xy, all.Min(p => p[1]) - xy, all.Min(p => p[2]) - z,
-            all.Max(p => p[0]) + xy, all.Max(p => p[1]) + xy, all.Max(p => p[2]) + z];
+        _corridor = CorridorRouter.Around(points.ToList(), size, clearanceFt, cellFt);
         _keepOuts = keepOutsXy.Select(k => new[] { k[0], k[1], _corridor[2], k[2], k[3], _corridor[5] }).ToArray();
         _keepOutNames = keepOutNames;
         _world = SpaceWorld.Prepare(doc, new Aabb(_corridor[0], _corridor[1], _corridor[2], _corridor[3], _corridor[4], _corridor[5]));
