@@ -38,7 +38,7 @@ export type UpdateFact =
       readonly detail: string | null;
       readonly automatic: boolean | null;
       /** The first leg that did not finish ok, and its exit code: the remote-safe failure reason. */
-      readonly failedLeg: string | null;
+      readonly failedLeg: Receipt["legs"][number]["name"] | null;
       readonly exitCode: number | null;
     };
 

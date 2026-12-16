@@ -32,6 +32,7 @@ import {
 } from "./host-facts.ts";
 import type { Lane } from "./local-ops.ts";
 
+import { hostname, userInfo } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
@@ -52,7 +53,8 @@ import {
   type DesktopHostConfigValue,
 } from "./desktop-config.ts";
 import type { UpdateFact } from "./update-reader.ts";
-import { updateDurations, type UpdateTimingsReader } from "./update-timings.ts";
+import { updateDiagnostic, updateDurations, type UpdateTimingsReader } from "./update-timings.ts";
+import { readUpdateStandby } from "./update-standby.ts";
 
 /** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
@@ -123,6 +125,8 @@ const eventFields = {
     "outcome",
     "fault_code",
     "duration_ms",
+    "standby_ms",
+    "outside_standby_ms",
     "candidate_version",
     "from_version",
     "download_ms",
@@ -144,6 +148,18 @@ const eventFields = {
     "install_result_to_done_ms",
     "install_validate_ms",
     "process_components_ms",
+    "update_diagnostic",
+    "update_over_budget",
+    "handoff_to_host_ready_ms",
+    "journal_span_ms",
+    "failed_host_start_ms",
+    "failed_install_ms",
+    "files_copied",
+    "files_removed",
+    "install_finalize_ms",
+    "cost_finalize_ms",
+    "write_registry_ms",
+    "remove_registry_ms",
     "revit_start_before_install_result",
     "mode",
     "failed_leg",
@@ -427,8 +443,52 @@ function stamped(
       commit: stamp.commit,
       lane: stamp.lane,
       $geoip_disable: true,
-      $process_person_profile: false,
     },
+  };
+}
+
+/** The PC and Windows account an installed host runs as (ADR 0073). */
+export type InstalledPerson = { machine_name: string; windows_user: string };
+const personName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .regex(/^[^\p{Cc}]+$/u);
+
+/** Read by this host process from the OS, never from a caller; dev and any failure name nobody. */
+export function installedPerson(lane: Lane): InstalledPerson | null {
+  if (lane !== "installed") return null;
+  try {
+    const machine_name = personName.safeParse(hostname()).data;
+    const windows_user = personName.safeParse(userInfo().username).data;
+    return machine_name && windows_user ? { machine_name, windows_user } : null;
+  } catch (error) {
+    console.warn("Installed person unavailable", error);
+    return null;
+  }
+}
+
+/**
+ * The outbound properties: these person keys are written last, so no producer field can supply or
+ * override them. Without a person they are cleared and PostHog keeps no person profile.
+ */
+export function withPerson(properties: Record<string, unknown>, person: InstalledPerson | null) {
+  return {
+    ...properties,
+    $set_once: undefined,
+    ...(person
+      ? {
+          ...person,
+          $process_person_profile: true,
+          $set: { ...person, name: `${person.windows_user} on ${person.machine_name}` },
+        }
+      : {
+          machine_name: undefined,
+          windows_user: undefined,
+          $set: undefined,
+          $process_person_profile: false,
+        }),
   };
 }
 
@@ -481,6 +541,7 @@ type FeedbackDelivery =
 const { command, hostFact, kv, opAttempt } = peDbSchema;
 const receiptId = sql<string>`json_extract(${hostFact.payloadJson}, '$.id')`;
 const receiptKind = sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`;
+const pendingUpdate = "update.pending";
 
 const decodeReceipt = (json: string) => receiptSchema.safeParse(JSON.parse(json)).data;
 const lookupKv = (db: CoreDb, ns: string, key: string) =>
@@ -626,7 +687,7 @@ export function actionDrainer(
   return { drainActions, actionCursor: () => (enqueue && stamp ? cursor : Infinity) };
 }
 
-function createReceiptExport(
+export function createReceiptExport(
   db: AuthorityDb["Service"],
   journal: ActionJournal["Service"],
   stamps: ProducerStamps,
@@ -634,6 +695,7 @@ function createReceiptExport(
   client: PostHog | undefined,
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
 ) {
+  const person = client && stamps.host ? installedPerson(stamps.host.lane) : null;
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
   const outboundProperties = z.record(z.string(), z.unknown());
@@ -646,7 +708,7 @@ function createReceiptExport(
         const next = delivery.then(async () => {
           if (drained) throw Error("Receipt exporter is closed");
           const properties = outboundProperties.parse(
-            JSON.parse(maskSerializedSecrets(JSON.stringify(event.properties))),
+            JSON.parse(maskSerializedSecrets(JSON.stringify(withPerson(event.properties, person)))),
           );
           let failure: unknown;
           const release = client.on("error", (error: unknown) => {
@@ -692,15 +754,112 @@ function createReceiptExport(
       join,
       stamp,
     });
-    const inserted = yield* db.tx("receipt.record", (tx) =>
-      storeReceipt(tx, receipt, at, source?.keepFirstUpdate),
+    const durable = !!(
+      source?.keepFirstUpdate &&
+      send &&
+      stamp?.lane === "installed" &&
+      body.kind === "usage" &&
+      body.event === "update_outcome" &&
+      body.counters.updateDiagnostic
     );
+    const inserted = yield* db.tx("receipt.record", (tx) => {
+      const stored = storeReceipt(tx, receipt, at, source?.keepFirstUpdate);
+      if (stored && durable && stamp) insertKv(tx, pendingUpdate, receipt.id, stamp.installId);
+      return stored;
+    });
     if (inserted && receipt.body.kind !== "feedback") {
-      const event = projectReceipt(receipt);
-      if (event) enqueue(event);
+      if (durable) wakeUpdateDelivery();
+      else {
+        const event = projectReceipt(receipt);
+        if (event) enqueue(event);
+      }
     }
     return receipt;
   });
+
+  // The pending key and outcome commit together. Re-project from the receipt so
+  // retries obey the current allowlist. The SDK request UUID survives a lost ack.
+  let deliveringUpdates = false;
+  let anotherUpdate = false;
+  let retryUpdates: ReturnType<typeof setTimeout> | undefined;
+  function wakeUpdateDelivery() {
+    if (!send || closing || stamps.host?.lane !== "installed") return;
+    if (deliveringUpdates) {
+      anotherUpdate = true;
+      return;
+    }
+    clearTimeout(retryUpdates);
+    deliveringUpdates = true;
+    anotherUpdate = false;
+    track(
+      drainUpdates(send, stamps.host.installId)
+        .catch((error) => {
+          if (!closing) retryUpdates = setTimeout(wakeUpdateDelivery, 60_000).unref();
+          throw error;
+        })
+        .finally(() => {
+          deliveringUpdates = false;
+          if (anotherUpdate) wakeUpdateDelivery();
+        }),
+    );
+  }
+
+  async function drainUpdates(
+    deliverEvent: (event: ExportEvent) => Promise<void>,
+    installId: string,
+  ) {
+    // A rejected request must not strand later reports.
+    let cursor = "";
+    let failed = false;
+    while (!closing) {
+      const page = await run(
+        db.read((tx) =>
+          tx
+            .select({ id: kv.key, install: kv.value })
+            .from(kv)
+            .where(and(eq(kv.ns, pendingUpdate), gt(kv.key, cursor)))
+            .orderBy(asc(kv.key))
+            .limit(16)
+            .all(),
+        ),
+      );
+      if (!page.length) break;
+      for (const { id, install } of page) {
+        if (closing) return;
+        cursor = id;
+        const row = install === installId ? await run(db.read((tx) => findReceipt(tx, id))) : null;
+        const receipt = row && decodeReceipt(row.payloadJson);
+        if (
+          receipt?.stamp?.lane === "installed" &&
+          receipt.stamp.installId === installId &&
+          receipt.join.requestId === id &&
+          receipt.body.kind === "usage" &&
+          receipt.body.event === "update_outcome" &&
+          receipt.body.counters.updateDiagnostic
+        ) {
+          const event = projectReceipt(receipt);
+          if (event) {
+            try {
+              await deliverEvent({ ...event, uuid: id });
+            } catch {
+              failed = true;
+              continue;
+            }
+          }
+        }
+        // Also forget orphaned references after fact retention or an install reset.
+        await run(
+          db.tx("update.ack", (tx) =>
+            tx
+              .delete(kv)
+              .where(and(eq(kv.ns, pendingUpdate), eq(kv.key, id)))
+              .run(),
+          ),
+        );
+      }
+    }
+    if (failed) throw new Error("Update diagnostics pending delivery");
+  }
 
   /** Best-effort traffic holds at most 64 slots; durable feedback keeps a row for each retry. */
   function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
@@ -896,6 +1055,7 @@ function createReceiptExport(
     client,
     track,
     replayAgentFeedback,
+    wakeUpdateDelivery,
     ...actionDrainer(db, after, stamps.host, send ? enqueue : undefined),
     recordEffect,
     requestJoin,
@@ -1041,6 +1201,7 @@ function createReceiptExport(
     },
     close: () =>
       (closing ??= (async () => {
+        clearTimeout(retryUpdates);
         await bounded(Promise.allSettled(pending)).catch(local);
         drained = true;
         if (client) await bounded(client.shutdown()).catch(local);
@@ -1149,6 +1310,7 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
           yield* Effect.forkScoped(
             exporter.drainActions().pipe(Effect.repeat(Schedule.spaced("250 millis"))),
           );
+        exporter.wakeUpdateDelivery();
         yield* exporter.replayAgentFeedback.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Agent feedback replay unavailable", cause),
@@ -1211,6 +1373,11 @@ export function recordUpdateFact(
     (async () => {
       const requestId =
         fact.kind === "settled" ? fact.requestId : await exporter.updateAvailableId(fact.version);
+      const timings = fact.kind === "settled" ? await updateDurations(fact, readTimings) : {};
+      const standby =
+        fact.kind === "settled" && exporter.client && exporter.stamps.host?.lane === "installed"
+          ? await readUpdateStandby(fact.receipt?.legs.at(-1)?.observedAtUtc, fact.elapsedMs)
+          : {};
       const body: ReceiptFact = {
         kind: "usage",
         event: "update_outcome",
@@ -1239,7 +1406,9 @@ export function recordUpdateFact(
                   : { mode: fact.automatic ? "automatic" : "manual" }),
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
-                ...(await updateDurations(fact, readTimings)),
+                ...timings,
+                ...standby,
+                ...updateDiagnostic(fact.state, timings),
               },
       };
       await exporter.record(body, { requestId }, exporter.stamps.host, {

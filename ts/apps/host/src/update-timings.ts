@@ -6,6 +6,7 @@ import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 
 import type { ReceiptFact } from "./host-facts.ts";
 import type { Receipt } from "./update-record.ts";
+import type { UpdateFact } from "./update-reader-contract.ts";
 import { observedRevitStart } from "./update-startup.ts";
 
 const timestamp = z.string().regex(/^\d{1,20}$/);
@@ -140,6 +141,10 @@ const updatePhaseCounters = {
 const installerCounters = {
   InstallValidate: "installValidateMs",
   ProcessComponents: "processComponentsMs",
+  InstallFinalize: "installFinalizeMs",
+  CostFinalize: "costFinalizeMs",
+  WriteRegistryValues: "writeRegistryMs",
+  RemoveRegistryValues: "removeRegistryMs",
 } as const satisfies Record<string, keyof UsageCounters>;
 
 export type UpdateTimingsReader = (receipt: Receipt) => ReturnType<typeof readUpdateTimings>;
@@ -153,14 +158,20 @@ function journalWindows(legs: Receipt["legs"]) {
     (leg) => leg.name === "install" && (leg.status === "ok" || leg.status === "failed"),
   );
   const done = legs.find((leg) => leg.name === "done");
+  const ready = legs.find((leg) => leg.name === "successor" && leg.status === "ok");
   const between = (from?: string, to?: string) => {
     if (!from || !to) return undefined;
     const ms = Date.parse(to) - Date.parse(from);
     return ms >= 0 ? ms : undefined;
   };
   return {
+    journalSpanMs: between(
+      legs.find((leg) => Number.isFinite(Date.parse(leg.observedAtUtc)))?.observedAtUtc,
+      done?.observedAtUtc,
+    ),
     downloadToHandoffMs: between(download?.observedAtUtc, handoff?.observedAtUtc),
     handoffToInstallMs: between(handoff?.observedAtUtc, start?.observedAtUtc),
+    handoffToHostReadyMs: between(handoff?.observedAtUtc, ready?.observedAtUtc),
     installWallMs: between(start?.observedAtUtc, result?.observedAtUtc),
     installResultToDoneMs: between(result?.observedAtUtc, done?.observedAtUtc),
     // The SDK can relaunch Revit itself after the install result. Never infer who opened it.
@@ -197,7 +208,25 @@ export async function updateDurations(
         ? [row.durationMs]
         : [],
     );
-    if (!durations.length) continue;
+    if (!durations.length) {
+      const failed = [...(saved?.timings ?? []), ...(published?.phases ?? [])].find(
+        (row) => row.phase === phase && row.status === "failed",
+      );
+      if (
+        failed?.durationMs != null &&
+        Number.isSafeInteger(failed.durationMs) &&
+        failed.durationMs >= 0
+      ) {
+        if (phase === "host-start") counters.failedHostStartMs = failed.durationMs;
+        if (phase === "windows-installer") counters.failedInstallMs = failed.durationMs;
+      }
+      continue;
+    }
+    const count = rows?.find((row) => row.phase === phase && row.status === "measured")?.fileCount;
+    if (count != null && Number.isSafeInteger(count) && count >= 0) {
+      if (phase === "file-copy") counters.filesCopied = count;
+      if (phase === "file-removal") counters.filesRemoved = count;
+    }
     if (
       phase === "revit-add-in-ready" &&
       durations.length !== rows?.filter((row) => row.phase === phase).length
@@ -222,5 +251,27 @@ export async function updateDurations(
     ...counters,
     ...journalWindows(receipt?.legs ?? []),
     ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
+  };
+}
+
+/** Keep one outcome per request. A measured phase can prove an overrun even
+ * when a restarted host has no admission timestamp. It cannot prove a fast update. */
+export function updateDiagnostic(
+  state: Extract<UpdateFact, { kind: "settled" }>["state"],
+  counters: UsageCounters,
+): UsageCounters {
+  const limit = 120_000;
+  const exceeded = Object.entries(counters).some(
+    ([key, ms]) => key.endsWith("Ms") && typeof ms === "number" && ms > limit,
+  );
+  const over =
+    counters.durationMs == null ? (exceeded ? true : undefined) : counters.durationMs > limit;
+  return {
+    ...(over == null ? {} : { updateOverBudget: over }),
+    ...(state !== "ok"
+      ? { updateDiagnostic: state }
+      : over
+        ? { updateDiagnostic: "slow" as const }
+        : {}),
   };
 }

@@ -1,6 +1,6 @@
 # 0018: One receipt spine, and a closed telemetry export
 
-Date: 2026-10-13. Status: Accepted 2026-10-13. Decided by: kaitpw ("they look good to me"; item 1 split "50/50"; item 17 A). Source: [telemetry rulings](C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/review-20261012/round3/TELEMETRY-RULINGS.md:76) and [wave-4 plan](C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/review-20261012/round3/WAVE4-PLAN.md:38). Item numbers below are the rulings sheet's 1-17.
+Date: 2026-10-13. Status: Accepted 2026-10-13; item 4's usernames, hostnames and person updates superseded by [ADR 0073](0073-installed-users-and-pcs-are-named-in-posthog.md). Decided by: kaitpw ("they look good to me"; item 1 split "50/50"; item 17 A). Source: [telemetry rulings](C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/review-20261012/round3/TELEMETRY-RULINGS.md:76) and [wave-4 plan](C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/review-20261012/round3/WAVE4-PLAN.md:38). Item numbers below are the rulings sheet's 1-17.
 
 ## Context
 
