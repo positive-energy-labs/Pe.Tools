@@ -153,11 +153,11 @@ public sealed class LoadedFamiliesReadTests {
 
     private static readonly RevitDataOutputBudget Budget = new() { MaxEntries = 100, MaxSamplesPerEntry = 1000 };
 
-    private static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
+    internal static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
         Matrix(project, filter, project.PrepareFamilyRead(filter).Source!.Families
             .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).Families.Single()).ToList());
 
-    private static LoadedFamiliesMatrixData Matrix(Document project, LoadedFamiliesFilter filter,
+    internal static LoadedFamiliesMatrixData Matrix(Document project, LoadedFamiliesFilter filter,
         IReadOnlyList<FamilySnapshotRecord> records) =>
         LoadedFamiliesMatrixCollector.Collect(project, filter, budget: Budget, includeTempPlacement: false,
             snapshotCache: project.WithFamilySnapshots(records, new EmptyCache()));
@@ -169,7 +169,7 @@ public sealed class LoadedFamiliesReadTests {
         transaction.Commit();
     }
 
-    private static Family LoadBox(Application application, Document project, string output, string name) {
+    internal static Family LoadBox(Application application, Document project, string output, string name) {
         var path = Path.Combine(output, name + ".rfa");
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(application, BuiltInCategory.OST_GenericModel, name);
         try {
