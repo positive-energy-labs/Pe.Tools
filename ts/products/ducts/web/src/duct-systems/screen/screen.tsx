@@ -626,49 +626,45 @@ function ScopedNetworkPicture({
   const jump = useRef<((key: SubjectKey) => void) | null>(null);
   return (
     <NetworkFrame data={data} jump={jump}>
-      <div className="relative flex size-full min-w-0 flex-col">
-        <div className="relative min-h-0 flex-1">
-          <DuctsPicture
-            pane={pane}
-            snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
-            priced={priced}
-            analysis={analysis}
-            source={{
-              version: data.captureSource?.version ?? "",
-              current: data.snapshotRead.state === "ready",
-            }}
-            subject={data.subject}
-            work={work}
-            picture={picture}
-            membership={membership}
-            issueScope={issueScope}
-            annotated={annotated}
-            issues={issues}
-            scale={encoded}
-            nameOf={nameOf}
-            jump={jump}
-            groups={drawGroups}
-            members={displayMembers}
-            neighbours={neighbours}
-            identity={{
-              system: chosen ? { ...chosen, note: notes[chosen.key] } : null,
-              census,
-              refreshing: data.snapshotRead.state !== "ready",
-              open: () => {},
-              breakdown:
-                activeCritical?.split && activeCritical.total
-                  ? {
-                      split: activeCritical.split,
-                      scale: activeCritical.total,
-                      fans: () => (
-                        <FanFacts facts={fanFacts(priced, activeScope)} nameOf={nameOf} />
-                      ),
-                    }
-                  : null,
-            }}
-          />
-        </div>
-      </div>
+      {/* The picture is a Pane and sizes as this body's flex child: a block wrapper collapsed it to
+          its head, so it measured zero height and never captured (mk-j0-1). */}
+      <DuctsPicture
+        pane={pane}
+        snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
+        priced={priced}
+        analysis={analysis}
+        source={{
+          version: data.captureSource?.version ?? "",
+          current: data.snapshotRead.state === "ready",
+        }}
+        subject={data.subject}
+        work={work}
+        picture={picture}
+        membership={membership}
+        issueScope={issueScope}
+        annotated={annotated}
+        issues={issues}
+        scale={encoded}
+        nameOf={nameOf}
+        jump={jump}
+        groups={drawGroups}
+        members={displayMembers}
+        neighbours={neighbours}
+        identity={{
+          system: chosen ? { ...chosen, note: notes[chosen.key] } : null,
+          census,
+          refreshing: data.snapshotRead.state !== "ready",
+          open: () => {},
+          breakdown:
+            activeCritical?.split && activeCritical.total
+              ? {
+                  split: activeCritical.split,
+                  scale: activeCritical.total,
+                  fans: () => <FanFacts facts={fanFacts(priced, activeScope)} nameOf={nameOf} />,
+                }
+              : null,
+        }}
+      />
     </NetworkFrame>
   );
 }
