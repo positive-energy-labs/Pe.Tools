@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nativeResponseSchema } from "../decoders.ts";
 import { authorSchema } from "./author.ts";
-import { documentKeySchema, documentMarkSchema } from "./document-key.ts";
+import { documentChangeSpanSchema, documentKeySchema, documentMarkSchema } from "./document-key.ts";
 import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema, type RouteStateSpec } from "./route-state.ts";
 import { showCellValue } from "./schedule-grid-data.ts";
@@ -318,6 +318,27 @@ export const familiesObservationSchema = z.object({
     .object({
       sourceId: z.string(),
       verifiedFamilies: z.array(z.object({ name: z.string(), at: z.string() })),
+    })
+    .optional(),
+  /**
+   * Set when this reading carries a prior one forward: `from` is the prior observation id (still
+   * retrievable), `through` the SDK edit span Revit judged, and `verdict` what those edits meant.
+   * Counts re-collected project values over the prior family records; Unaffected copied them.
+   */
+  reuse: z
+    .object({
+      from: z.string(),
+      through: documentChangeSpanSchema,
+      verdict: z.enum(["Unaffected", "Counts"]),
+    })
+    .optional(),
+  /** Native requests this read sent, by phase: the proof of what reuse skipped. */
+  phases: z
+    .object({
+      check: z.int().nonnegative(),
+      prepare: z.int().nonnegative(),
+      extract: z.int().nonnegative(),
+      matrix: z.int().nonnegative(),
     })
     .optional(),
   result: nativeResponseSchema("revit.matrix.loaded-families"),

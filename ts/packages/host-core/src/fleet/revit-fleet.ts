@@ -1,4 +1,5 @@
 import {
+  documentKeySchema,
   sameOpenFence,
   type DocumentActTarget,
   type DocumentLineageEvent,
@@ -638,12 +639,14 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       : entry.projectHomes.get(homeCacheKey)?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
+                    const source = documentKeySchema.safeParse(row.source);
                     const doc: FleetDocument = {
                       sessionId,
                       act,
                       title: row.title,
                       isActive: row.isActive,
                       changeRevision: row.changeRevision,
+                      ...(source.success ? { source: source.data } : {}),
                       ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
                       ...(address !== null || row.address !== undefined || row.path !== undefined
                         ? { address }

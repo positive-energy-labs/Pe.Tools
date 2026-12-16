@@ -256,6 +256,32 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
   );
 
   effectTest(
+    "a reused reading is a new observation: the prior stays retrievable by id and latest names the reuse",
+    () =>
+      Effect.gen(function* () {
+        const { a } = yield* bootTwoInstances;
+        type Reading = { readonly id: string; readonly capturedAt: string; readonly from?: string };
+        const codec = jsonCacheCodec<Reading>();
+        const scope = "work:families:doc:reuse";
+        const kind = HEAVY_READ_KINDS.loadedFamilies;
+        const prior: Reading = { id: sha256Hex("prior"), capturedAt: "2026-12-16T00:00:00.000Z" };
+        yield* a.cache.put(cacheKey(kind, scope, prior.id), codec, prior, prior);
+        yield* TestClock.adjust("10 millis");
+        const reused: Reading = {
+          id: sha256Hex("reused"),
+          capturedAt: "2026-12-16T00:00:01.000Z",
+          from: prior.id,
+        };
+        yield* a.cache.put(cacheKey(kind, scope, reused.id), codec, reused, reused);
+
+        const byId = yield* a.cache.byId(kind, prior.id, codec);
+        expect(Option.isSome(byId) && byId.value.value).toEqual(prior);
+        const latest = yield* a.cache.latest(kind, scope, codec);
+        expect(Option.isSome(latest) && latest.value.value).toEqual(reused);
+      }),
+  );
+
+  effectTest(
     "CheckpointHistory keeps off-path, seals publications + Work, reads stored-only at(), and isolates two instances",
     () =>
       Effect.gen(function* () {

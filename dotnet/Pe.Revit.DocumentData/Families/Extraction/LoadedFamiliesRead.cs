@@ -57,13 +57,21 @@ public static class LoadedFamiliesRead {
             .Select(value => value.ToString("x2")));
     }
 
-    /// <summary>Remote records are scoped to one call, never seeded into the live document cache.</summary>
+    /// <summary>
+    ///     Remote records are scoped to one call, never seeded into the live document cache. A record whose family is
+    ///     gone or whose types no longer match is dropped, so the matrix leaves it out or extracts that family again:
+    ///     deleted ids cannot say whether a type went with them (<see cref="FamiliesRelevance" />).
+    /// </summary>
     public static IFamilySnapshotCache WithFamilySnapshots(this Document document,
         IReadOnlyList<FamilySnapshotRecord> records, IFamilySnapshotCache fallback) {
         var byId = new Dictionary<long, FamilySnapshotRecord>();
         foreach (var record in records) {
-            if (document.GetElement(record.FamilyId.ToElementId()) is not Family family || family.UniqueId != record.FamilyUniqueId)
+            if (document.GetElement(record.FamilyId.ToElementId()) is not Family family) continue;
+            if (family.UniqueId != record.FamilyUniqueId)
                 throw new InvalidOperationException($"Family '{record.FamilyName}' changed during the read. Read again.");
+            var typeNames = family.GetFamilySymbolIds().Select(id => document.GetElement(id)?.Name)
+                .OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (!typeNames.SetEquals(record.TypeNames)) continue;
             if (byId.ContainsKey(record.FamilyId))
                 throw new ArgumentException($"Duplicate family record {record.FamilyId}.", nameof(records));
             byId.Add(record.FamilyId, record);
