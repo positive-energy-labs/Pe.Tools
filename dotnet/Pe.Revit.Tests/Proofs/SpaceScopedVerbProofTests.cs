@@ -1,7 +1,9 @@
 using System.IO;
 using Newtonsoft.Json;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
 
@@ -263,6 +265,110 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(sweepAfter.Evidence.Reused, Is.True, "A verb on the new revision reuses the newly acquired corridor.");
             Assert.That(sweepAfter.Segments.Single().Nearest, Is.Null);
         } finally { doc.Close(false); }
+    }
+
+    [Test]
+    public void SpaceRouteRebasesOutsideReachAndNamesFamilyInstanceEntrant(UIApplication uiApplication) {
+        using var tracker = new DocumentTracker(uiApplication);
+        SpaceWorld.Wire(tracker);
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var familyDoc = RevitFamilyFixtureHarness.CreateFamilyDocument(uiApplication.Application, BuiltInCategory.OST_GenericModel, "Space entrant fixture");
+        try {
+            using (var tx = new Transaction(familyDoc, "Entrant solid")) {
+                _ = tx.Start();
+                using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
+                var sketch = SketchPlane.Create(familyDoc, plane);
+                var profile = new CurveArray();
+                XYZ[] corners = [XYZ.Zero, new(2, 0, 0), new(2, 4, 0), new(0, 4, 0)];
+                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var profiles = new CurveArrArray();
+                profiles.Append(profile);
+                _ = familyDoc.FamilyCreate.NewExtrusion(true, profiles, sketch, 4);
+                _ = tx.Commit();
+            }
+
+            var family = familyDoc.LoadFamily(doc);
+            FamilySymbol symbol;
+            using (var tx = new Transaction(doc, "Activate entrant symbol")) {
+                _ = tx.Start();
+                symbol = (FamilySymbol)doc.GetElement(family.GetFamilySymbolIds().First());
+                symbol.Activate();
+                doc.Regenerate();
+                _ = tx.Commit();
+            }
+
+            var corridorRequest = new RouteRequest(
+                Corridor: [1000, 1000, 0.5, 1040, 1030, 14.5],
+                From: new RoutePort([1004, 1015, 7], [1, 0, 0], 1),
+                To: new RoutePort([1036, 1015, 7], [-1, 0, 0], 1),
+                WidthFt: 1,
+                HeightFt: 1,
+                ClearanceFt: 0.25,
+                CellFt: 0.5,
+                MaxOptions: 1);
+            double[][] straight = [corridorRequest.From.Point, corridorRequest.To.Point];
+
+            var initial = Routing.Route(doc, corridorRequest);
+            Assert.That(initial.Certified, Has.Count.EqualTo(1));
+            Assert.That(initial.Certified.Single().Polyline, Is.EqualTo(straight));
+            Assert.That(initial.Evidence.Reused, Is.False);
+            var basisBeforeOutside = PeDocumentIdentity.Observe(doc).ToWire();
+
+            // 1. Unrelated edit outside Reach reuses the searched region without re-acquisition.
+            using (var tx = new Transaction(doc, "Place family instance outside reach")) {
+                _ = tx.Start();
+                _ = doc.Create.NewFamilyInstance(new XYZ(2000, 2000, 0), symbol, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+                _ = tx.Commit();
+            }
+            var basisAfterOutside = PeDocumentIdentity.Observe(doc).ToWire();
+            Assert.That(basisAfterOutside.Revision, Is.GreaterThan(basisBeforeOutside.Revision));
+
+            var outsideRoute = Routing.Route(doc, corridorRequest);
+            Assert.That(outsideRoute.Evidence.Reused, Is.True, "An edit outside Reach must reuse the searched region without re-acquisition.");
+            Assert.That(outsideRoute.Evidence.GeometryCost!.PlannedCount, Is.Zero);
+            Assert.That(outsideRoute.Evidence.GeometryCost.NewlyTessellatedCount, Is.Zero);
+            Assert.That(outsideRoute.Certified.Single().Polyline, Is.EqualTo(straight));
+            Assert.That(outsideRoute.Evidence.Rebase, Is.Not.Null);
+            Assert.That(outsideRoute.Evidence.Rebase!.Kind, Is.EqualTo(RegionRebaseKind.OutsideReach));
+            Assert.That(outsideRoute.Evidence.Rebase.ClearValid, Is.True);
+            Assert.That(outsideRoute.Evidence.Rebase.BlockedValid, Is.True);
+            Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span,
+                Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, basisAfterOutside)));
+            Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
+
+            // 2. Placing a FamilyInstance inside the empty route names the new obstacle, cites the exact SDK span, and withdraws/detours.
+            FamilyInstance entrant;
+            using (var tx = new Transaction(doc, "Place family instance inside empty route")) {
+                _ = tx.Start();
+                entrant = doc.Create.NewFamilyInstance(new XYZ(1019, 1013, 5), symbol, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+                _ = tx.Commit();
+            }
+            var basisAfterEntrant = PeDocumentIdentity.Observe(doc).ToWire();
+            Assert.That(basisAfterEntrant.Revision, Is.GreaterThan(basisAfterOutside.Revision));
+
+            var withdrawn = Routing.Route(doc, corridorRequest with { CheckPolyline = straight });
+            Assert.That(withdrawn.Evidence.Reused, Is.False);
+            Assert.That(withdrawn.Certified, Is.Empty, "An obstacle placed in an empty route must withdraw the straight path.");
+            Assert.That(withdrawn.Advisory.Single().Verdict, Is.EqualTo(RouteVerdict.Blocked));
+            Assert.That(withdrawn.Advisory.Single().Obstacle, Is.EqualTo(
+                new SubjectExclusion(basisAfterEntrant.Key, new Pe.Shared.RevitData.Space.Placement(basisAfterEntrant.Key, null), entrant.UniqueId)));
+            Assert.That(withdrawn.Evidence.Rebase, Is.Not.Null);
+            Assert.That(withdrawn.Evidence.Rebase!.Kind, Is.EqualTo(RegionRebaseKind.Entrant));
+            Assert.That(withdrawn.Evidence.Rebase.ClearValid, Is.False);
+            Assert.That(withdrawn.Evidence.Rebase.BlockedValid, Is.False);
+            Assert.That(withdrawn.Evidence.Rebase.Entrants.Any(e => e.UniqueId == entrant.UniqueId && e.ElementId == entrant.Id.Value()), Is.True);
+            Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span,
+                Is.EqualTo(new DocumentChangeSpan(basisAfterOutside, basisAfterEntrant)));
+            Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
+
+            var detoured = Routing.Route(doc, corridorRequest);
+            Assert.That(detoured.Evidence.Reused, Is.True);
+            Assert.That(detoured.Certified, Has.Count.EqualTo(1));
+            Assert.That(detoured.Certified.Single().Polyline.Length, Is.GreaterThan(2), "Route must detour around the newly placed FamilyInstance.");
+        } finally {
+            familyDoc.Close(false);
+            doc.Close(false);
+        }
     }
 
     private static string Json(object? value) => JsonConvert.SerializeObject(value);

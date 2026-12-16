@@ -37,7 +37,7 @@ public enum RevisionUnavailableReason {
     [EnumMember(Value = "source-unread")] SourceUnread
 }
 public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, string? Version, RevisionUnavailableReason? Reason,
-    DocumentOpenFence? Opening = null);
+    DocumentOpenFence? Opening = null, DocumentBasisRef? Basis = null);
 public sealed record SourceObservation(Placement Placement, string? DocumentKey, SourceRevision Revision,
     IReadOnlyList<double> ToHost, SceneSourceState Availability);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
@@ -63,10 +63,10 @@ public sealed record Omission(Placement Placement, string? SubjectUniqueId, Cove
 public enum RegionGap {
     [EnumMember(Value = "other-document")] OtherDocument,
     [EnumMember(Value = "other-opening")] OtherOpening,
-    [EnumMember(Value = "other-revision")] OtherRevision,
     [EnumMember(Value = "outside-reach")] OutsideReach,
     [EnumMember(Value = "broader-rules")] BroaderRules,
-    [EnumMember(Value = "omitted")] Omitted
+    [EnumMember(Value = "omitted")] Omitted,
+    [EnumMember(Value = "incomplete-interval")] IncompleteInterval
 }
 
 /// <summary>One completed search: in this host opening at this revision, everything the rules admit inside
@@ -80,6 +80,42 @@ public sealed record SearchedRegion(
     IReadOnlyList<Omission> Omissions
 );
 
+/// <summary>How a set of SDK document changes affects a previously searched region.</summary>
+public enum RegionRebaseKind {
+    [EnumMember(Value = "outside-reach")] OutsideReach,
+    [EnumMember(Value = "departure")] Departure,
+    [EnumMember(Value = "entrant")] Entrant,
+    [EnumMember(Value = "gap")] Gap
+}
+
+/// <summary>One element that entered or departed a searched region during rebase.</summary>
+public sealed record RegionRebaseSubject(
+    Placement Placement,
+    string DocumentKey,
+    string UniqueId,
+    long ElementId,
+    string? Category = null,
+    Aabb? Box = null
+);
+
+/// <summary>One source opening's SDK edit interval examined during a region rebase.</summary>
+public sealed record SourceRebaseSpan(
+    Placement Placement,
+    DocumentChangeSpan Span
+);
+
+/// <summary>Explanation of how SDK edits between a prior searched region and the current opening affected coverage and prior verdicts.</summary>
+public sealed record RegionRebase(
+    RegionRebaseKind Kind,
+    IReadOnlyList<SourceRebaseSpan> Spans,
+    IReadOnlyList<RegionRebaseSubject> Entrants,
+    IReadOnlyList<RegionRebaseSubject> Departures,
+    bool ClearValid,
+    bool BlockedValid,
+    RegionGap? Gap = null,
+    string? Reason = null
+);
+
 /// <summary>Observed basis and acquisition, never a claim that a retained answer is current.</summary>
 public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     Resolved Resolved, IReadOnlyList<SourceObservation> Sources, IReadOnlyList<Acquisition> Acquisition,
@@ -90,6 +126,8 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     public SearchedRegion? SearchedRegion { get; init; }
     /// <summary>True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.</summary>
     public bool Reused { get; init; }
+    /// <summary>Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.</summary>
+    public RegionRebase? Rebase { get; init; }
 
     public bool SameSources(SpatialEvidence other) => this.Sources.Count == other.Sources.Count
         && this.Sources.All(s => other.Sources.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey
@@ -104,7 +142,8 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
                 && s.Revision.ChangeRevision == revision && s.Revision.Opening == opening && s.Availability == SceneSourceState.Loaded)
             || this.Sources.Any(s => s.Placement.HostDocumentKey != documentKey
                 || s.ToHost.Count != 16 || s.ToHost.Any(v => double.IsNaN(v) || double.IsInfinity(v))
-                || s.Availability == SceneSourceState.Loaded && (s.DocumentKey is null || s.Revision.Kind != RevisionKind.Observed || s.Revision.ChangeRevision is null || s.Revision.Opening is null))
+                || s.Availability == SceneSourceState.Loaded && (s.DocumentKey is null || s.Revision.Kind != RevisionKind.Observed || s.Revision.ChangeRevision is null || s.Revision.Opening is null)
+                || (s.Revision.Basis is { } basis && (basis.Key != s.DocumentKey || basis.Fence != s.Revision.Opening || basis.Revision != s.Revision.ChangeRevision)))
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
             throw new InvalidOperationException("Space evidence has no matching observed document basis.");
