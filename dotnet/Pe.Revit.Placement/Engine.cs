@@ -6,7 +6,8 @@ namespace Pe.Revit.Placement;
 // Engine: intent -> Pe.Space routes -> PathDtos. CorridorRouter is the only clearance owner: it searches and
 // verifies every candidate over one shared acquisition of every element and link in the corridor. The trunk is
 // routed first; each branch then leaves the trunk's planned face (a keep-out it names as its connection, Trap 2)
-// toward the terminal's stand-off. Only CLEAR routes are drafted.
+// and is searched all the way to its real end at the terminal, with only that terminal exempt (Clearance.Mating).
+// Only CLEAR routes are drafted.
 // Report: the route-grammar voice (per-path verdicts with named blockers, ENDPOINT gaps, VERDICT).
 internal static class Engine
 {
@@ -39,7 +40,7 @@ internal static class Engine
         var axis = Clearance.Axis(from, to);
         var trunkRequest = space.Request(Clearance.Free(from, axis), Clearance.Free(to, axis.Select(v => -v).ToArray()),
             it.TrunkWFt, it.TrunkHFt);
-        var trunk = space.Route(trunkRequest);
+        var trunk = space.Route(trunkRequest, []);
         var route = trunk.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
         if (route == null)
         {
@@ -77,22 +78,21 @@ internal static class Engine
         var siblings = new List<double[]>();
         foreach (var t in terms)
         {
-            if (space.Terminal(t.c) is not { } end) { Say($"BRANCH {t.id} REFUSED: terminal connector is not axis-aligned — skipped"); continue; }
+            if (Clearance.TerminalAxis(t.c) is not { } outward) { Say($"BRANCH {t.id} REFUSED: terminal connector is not axis-aligned — skipped"); continue; }
             if (TakeoffOn(route.Polyline, t.c.Origin, 2 * trunkSize + it.BranchDiaFt + it.ClearanceFt) is not { } tap
                 || space.Tap(bodies, tap.Centre, tap.Out) is not { } port)
             { Say($"BRANCH {t.id} REFUSED: no level trunk run is long enough for a takeoff clear of its elbows — skipped"); continue; }
-            var branchRequest = space.Request(port.Port, Clearance.Free(end.StandOff, end.Axis),
+            // The draft starts on the trunk centreline (conversion emits the tap) and ends at the connector, or
+            // Draft.Setback short of it for an occupied terminal or connect=false. The search reaches that exact end.
+            var o = t.c.Origin;
+            var near = t.occupied || !it.Connect ? Draft.Setback : 0;
+            double[] finish = [o.X + outward[0] * near, o.Y + outward[1] * near, o.Z + outward[2] * near];
+            var branchRequest = space.Request(port.Port, Clearance.Free(finish, outward),
                 it.BranchDiaFt, it.BranchDiaFt, [..port.Planned, ..siblings]);
-            var answer = space.Route(branchRequest);
+            var answer = space.Route(branchRequest, [Clearance.Mating(doc, t.c)]);
             var leg = answer.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
             if (leg == null) { Say($"BRANCH {t.id} REFUSED: {Refusal(space, answer, it.MaxBends)} — skipped (edit constraints and re-solve)"); continue; }
             siblings.AddRange(new CorridorRouter(branchRequest).Envelope(leg.Polyline).Select(b => b.Box));
-
-            // The draft starts on the trunk centreline (conversion emits the tap) and ends at the connector, or
-            // short of it for an occupied terminal or connect=false.
-            var o = t.c.Origin;
-            var near = t.occupied || !it.Connect ? Math.Min(Draft.Setback, it.ClearanceFt + Clearance.StandOff) : 0;
-            double[] finish = [o.X + end.Axis[0] * near, o.Y + end.Axis[1] * near, o.Z + end.Axis[2] * near];
             var points = Simplify(new[] { tap.Centre }.Concat(leg.Polyline).Append(finish));
             var p = new PathDto
             {
@@ -253,7 +253,7 @@ internal static class Report
         }
         double connElev = best.Origin.Z - s.LevelElev;
         Say($"ENDPOINT GAP {which} -> #{idv} ({el.Name}): path end ({ep.X:F1},{ep.Y:F1},{ep.Z:F2}) vs connector ({best.Origin.X:F1},{best.Origin.Y:F1},{best.Origin.Z:F2}) — gap {gap:F1} ft ({Math.Abs(dz):F1} vertical). NOT reaching the declared element; this is unfinished routing, not a stub.");
-        Say($"  fix: trunk.elevationFt={connElev:F2} to run at the connector's z, or — after Commit() + Keep() on this run — close the vertical with Verbs().StartAt({best.Origin.X:F1},{best.Origin.Y:F1}).RiseTo({end[2] - s.LevelElev:F2}) then Toward the run (Keep first: any Solve or Verbs commit deletes un-kept {TK.Marker} elements).");
+        Say($"  fix: trunk.elevationFt={connElev:F2} to run at the connector's z, or — after Commit() + Keep() on this run — close the vertical with Verbs().StartAt({best.Origin.X:F1},{best.Origin.Y:F1}).RiseTo({end[2] - s.LevelElev:F2}) then Toward the run (Keep first: any Solve or Verbs commit replaces the un-kept recorded increment).");
     }
 
     public static string Verdict(SolveDto s, bool committed)

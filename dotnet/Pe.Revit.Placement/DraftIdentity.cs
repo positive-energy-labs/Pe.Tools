@@ -10,83 +10,135 @@ public sealed class PlacementRefusedException(string message, Exception? inner =
     : InvalidOperationException(message, inner);
 
 /// <summary>
-///     The draft is the tagged members in the model; this binds its solve record to them in the same
-///     undo unit. Identity is (document key, solve generation, level, ordered member UniqueIds + marks +
-///     live size + live system type, target connector (UniqueId, connector id), connection intent). A drag
-///     changes geometry, not identity; a resize or a System Type change does, because Clearance sizes every
-///     run from the solve and the system refusal reads the solve's system. Save As re-keys the document and a
-///     copied tag adds a member, so both break it. Derived report text is not bound, so a draft restored by
-///     Revit Undo still validates.
+///     The draft is the members its solve record names. The record (an ExtensibleStorage entity on one member, in the
+///     same undo unit that made them) lists the exact sorted UniqueIds the current generation owns: placeholders
+///     before conversion, then the converted ducts and every fitting. Only those members are ever replaced, deleted,
+///     retagged or left out as self; the Comments tag is a display and filter label and never proves ownership, so a
+///     foreign element or a copied real duct carrying it is an ordinary obstacle that no call touches. A copied
+///     member carries a copy of the entity, but its own UniqueId is not on that list, so it never reads as a record.
+///     Identity is (document key, solve generation, level, system, owned UniqueIds with each member's mark, live
+///     size and live system type, target connectors, connection intent). A drag changes geometry, not identity; a
+///     resize or a System Type change does, because Clearance sizes every run from the solve and the system refusal
+///     reads the solve's system. Save As re-keys the document and a copied placeholder is a draft piece outside the
+///     record, so both break it. Derived report text is not bound, so a draft restored by Revit Undo still validates.
 /// </summary>
 internal static class DraftIdentity {
-    private static readonly Guid SchemaId = new("7fb1fb54-f012-47f8-9601-e31913164b41");
-    private const string SolveField = "Solve", DigestField = "Digest";
+    // A new schema: the owned list joined the record (no shipped model holds the earlier one).
+    private static readonly Guid SchemaId = new("3c0f3f4e-2b1d-4a7e-9d65-0e5c2a7b8f41");
+    private const string SolveField = "Solve", DigestField = "Digest", OwnedField = "Owned";
 
-    /// <summary>Binds <paramref name="solve" /> to the tagged members now in the model (placeholders before
-    /// conversion, real ducts after). Call inside the unit that created those members.</summary>
-    internal static void Record(Document doc, SolveDto solve) {
+    /// <summary>The active record: its holder, solve, digest, owned UniqueIds and the owned members still in the model.</summary>
+    private sealed record Active(Element Holder, SolveDto? Solve, string? Digest, IReadOnlyList<string> Owned, Element[] Members);
+
+    /// <summary>Binds <paramref name="solve" /> to exactly <paramref name="owned" />, the members this call made
+    /// (placeholders, or the converted ducts and fittings). Call inside the unit that created them.</summary>
+    internal static void Record(Document doc, SolveDto solve, IEnumerable<Element> owned) {
         if (solve.Generation == Guid.Empty) solve.Generation = Guid.NewGuid();
-        var members = Members(doc);
-        if (members.Length == 0) throw new PlacementRefusedException("No tagged draft member can hold the solve record.");
+        var members = owned.OrderBy(e => e.UniqueId, StringComparer.Ordinal).ToArray();
+        if (members.Length == 0) throw new PlacementRefusedException("No draft member can hold the solve record.");
+        if (Find(doc) != null) throw new PlacementRefusedException("A previous draft record survives; refusing to bind a second one.");
         // Schema registration is session-wide and outlives a rolled-back unit; only the entity is undone.
         var schema = Schema.Lookup(SchemaId) ?? CreateSchema();
         using var entity = new Entity(schema);
         entity.Set(SolveField, JsonConvert.SerializeObject(solve, TK.Json));
         entity.Set(DigestField, Digest(doc, solve, members));
+        entity.Set<IList<string>>(OwnedField, members.Select(m => m.UniqueId).ToList());
         members[0].SetEntity(entity);
     }
 
-    /// <summary>The solve record bound to the current draft or converted increment, or null. Comparison only.</summary>
-    internal static SolveDto? Read(Document doc) =>
-        Members(doc) is { Length: > 0 } members ? Stored(members[0]).Solve : null;
+    /// <summary>The solve record of the current draft or converted increment, or null. Comparison only.</summary>
+    internal static SolveDto? Read(Document doc) => Find(doc)?.Solve;
 
-    /// <summary>The live draft's solve record, refused unless its identity still holds.</summary>
-    internal static SolveDto Require(Document doc, Level level) {
-        var members = Members(doc);
-        if (members.Length == 0)
-            throw new PlacementRefusedException("No draft in the model. Call Solve() or a verbs Commit() first.");
-        if (members[0] is Duct { IsPlaceholder: false })
+    /// <summary>The current record's members still in the model (empty without a record): the route's own.</summary>
+    internal static IReadOnlyList<Element> Members(Document doc) => Find(doc)?.Members ?? [];
+
+    /// <summary>The live draft's solve record and its placeholders, refused unless its identity still holds.</summary>
+    internal static (SolveDto Solve, Duct[] Placeholders) Require(Document doc, Level level) {
+        var draft = Find(doc) ?? throw new PlacementRefusedException("No draft in the model. Call Solve() or a verbs Commit() first.");
+        if (draft.Members.Any(m => m is not Duct { IsPlaceholder: true }))
             throw new PlacementRefusedException("Draft already converted. Call Keep() to retain it or Solve() to replace it.");
-        var (solve, digest) = Stored(members[0]);
-        if (solve?.Incomplete is { } incomplete) throw new PlacementRefusedException("Incomplete draft. " + incomplete);
-        if (solve == null || solve.LevelId != level.Id.Value() || TK.MarkerElements(doc).Count != members.Length
-            || digest != Digest(doc, solve, members))
+        var placeholders = draft.Members.Cast<Duct>().ToArray();
+        if (draft.Solve?.Incomplete is { } incomplete) throw new PlacementRefusedException("Incomplete draft. " + incomplete);
+        if (draft.Solve == null || draft.Solve.LevelId != level.Id.Value() || placeholders.Length != draft.Owned.Count
+            || Copies(doc, draft).Count > 0 || draft.Digest != Digest(doc, draft.Solve, placeholders))
             throw new PlacementRefusedException(
-                "stale draft: document, level, solve, terminal or tagged members changed. Re-run Solve() before Commit().");
-        return solve;
+                "stale draft: document, level, solve, terminal or draft members changed. Re-run Solve() before Commit().");
+        return (draft.Solve, placeholders);
+    }
+
+    /// <summary>Removes the current record's members and any copied draft placeholder, for a new draft to replace
+    /// them. Nothing else is deleted, whatever its tag.</summary>
+    internal static (int Owned, int Copies) Clear(Document doc) {
+        var draft = Find(doc);
+        var owned = draft?.Members ?? [];
+        var copies = Copies(doc, draft);
+        var ids = owned.Concat(copies).Select(e => e.Id).ToList();
+        if (ids.Count > 0) doc.Delete(ids);
+        return (owned.Length, copies.Count);
+    }
+
+    /// <summary>Graduates the converted increment: retags exactly its recorded members and drops the record, so
+    /// no later call can replace them. Refuses a placeholder draft or a missing record.</summary>
+    internal static int Keep(Document doc) {
+        var draft = Find(doc);
+        if (draft?.Members.Any(m => m is Duct { IsPlaceholder: true }) == true)
+            throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().");
+        if (draft == null || draft.Members.Length == 0)
+            throw new PlacementRefusedException($"KEEP refused: no converted increment is recorded. Commit() first, then Keep().");
+        foreach (var e in draft.Members) {
+            var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+            if (p == null || p.IsReadOnly || !p.Set(TK.DoneMarker))
+                throw new PlacementRefusedException($"KEEP: element {e.Id.Value()} cannot take the {TK.DoneMarker} tag (Comments missing or read-only).");
+        }
+        if (!draft.Holder.DeleteEntity(Schema.Lookup(SchemaId)))
+            throw new PlacementRefusedException("KEEP: the draft record could not be released.");
+        return draft.Members.Length;
     }
 
     internal static Connector Target(Document doc, PathDto path) =>
         (doc.GetElement(path.TerminalId.ToElementId()) as FamilyInstance)?.MEPModel?.ConnectorManager?.Lookup(path.ConnectorId)
         ?? throw new PlacementRefusedException($"stale terminal {path.TerminalId}: re-solve the branch.");
 
-    // Placeholders while drafting, real ducts once converted; never a mix in a valid draft.
-    private static Duct[] Members(Document doc) {
-        var placeholders = TK.MarkerPlaceholders(doc);
-        return (placeholders.Count > 0 ? placeholders : TK.MarkerRealDucts(doc))
-            .OrderBy(d => d.UniqueId, StringComparer.Ordinal).ToArray();
+    // The one holder whose own UniqueId is on its owned list. Copies carry the entity but fail that test; two genuine
+    // holders cannot come from Placement, so they refuse every call instead of guessing which draft is current.
+    private static Active? Find(Document doc) {
+        if (Schema.Lookup(SchemaId) is not { } schema) return null;
+        var records = new FilteredElementCollector(doc).WherePasses(new ExtensibleStorageFilter(SchemaId)).ToElements()
+            .Select(e => Stored(e, schema)).Where(r => r != null && r.Owned.Contains(r.Holder.UniqueId)).ToList();
+        if (records.Count > 1)
+            throw new PlacementRefusedException(
+                $"ambiguous draft: {records.Count} elements each hold a current draft record ({string.Join(", ", records.Select(r => r!.Holder.Id.Value()))}). Nothing was changed.");
+        return records.SingleOrDefault();
     }
 
-    private static (SolveDto? Solve, string? Digest) Stored(Element member) {
-        if (Schema.Lookup(SchemaId) is not { } schema) return (null, null);
-        using var entity = member.GetEntity(schema);
-        if (!entity.IsValid()) return (null, null);
-        return (JsonConvert.DeserializeObject<SolveDto>(entity.Get<string>(SolveField), TK.Json), entity.Get<string>(DigestField));
+    private static Active? Stored(Element holder, Schema schema) {
+        using var entity = holder.GetEntity(schema);
+        if (!entity.IsValid()) return null;
+        var owned = entity.Get<IList<string>>(OwnedField).ToArray();
+        var members = owned.Select(id => holder.Document.GetElement(id)).Where(e => e != null)
+            .OrderBy(e => e.UniqueId, StringComparer.Ordinal).ToArray();
+        return new(holder, JsonConvert.DeserializeObject<SolveDto>(entity.Get<string>(SolveField), TK.Json),
+            entity.Get<string>(DigestField), owned, members);
     }
 
-    private static string Digest(Document doc, SolveDto s, Duct[] members) {
+    // Tagged placeholders outside the record: copied draft pieces. Never a real duct or any other category.
+    private static List<Duct> Copies(Document doc, Active? draft) =>
+        TK.MarkerPlaceholders(doc).Where(d => draft == null || !draft.Owned.Contains(d.UniqueId)).ToList();
+
+    private static string Digest(Document doc, SolveDto s, Element[] members) {
         string? Identity(long id) => doc.GetElement(id.ToElementId())?.UniqueId;
         var binding = new {
             Document = PeDocumentIdentity.KeyOf(doc).Value, s.Generation, Level = Identity(s.LevelId),
             System = Identity(s.SystemTypeId),
             Targets = s.Paths.Where(p => p.TerminalId != 0)
                 .Select(p => new { p.Key, Terminal = Identity(p.TerminalId), p.ConnectorId, p.Connect, p.Occupied }),
-            Members = members.Select(d => new {
-                d.UniqueId, Mark = d.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(), d.IsPlaceholder,
-                Width = Length(d, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
-                Height = Length(d, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
-                Diameter = Length(d, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
-                System = d.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
+            Members = members.Select(e => new {
+                e.UniqueId, Category = e.Category?.Id.Value(), Mark = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
+                Placeholder = (e as Duct)?.IsPlaceholder,
+                Width = Length(e, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
+                Height = Length(e, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
+                Diameter = Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
+                System = e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
                     ? Identity(system.Value()) : null
             })
         };
@@ -95,9 +147,10 @@ internal static class DraftIdentity {
     }
 
     // A size reads the same however the member is dragged; any resize changes its rounded text. Round ducts have no
-    // width or height value and rectangular ducts no diameter, so a missing value binds as null on both sides.
-    private static string? Length(Duct d, BuiltInParameter size) =>
-        d.get_Parameter(size) is { HasValue: true } p ? p.AsDouble().ToString("F6", System.Globalization.CultureInfo.InvariantCulture) : null;
+    // width or height value, rectangular ducts no diameter and fittings neither, so a missing value binds as null.
+    private static string? Length(Element e, BuiltInParameter size) =>
+        e.get_Parameter(size) is { HasValue: true, StorageType: StorageType.Double } p
+            ? p.AsDouble().ToString("F6", System.Globalization.CultureInfo.InvariantCulture) : null;
 
     private static Schema CreateSchema() {
         var builder = new SchemaBuilder(SchemaId);
@@ -106,6 +159,7 @@ internal static class DraftIdentity {
         builder.SetWriteAccessLevel(AccessLevel.Public);
         builder.AddSimpleField(SolveField, typeof(string));
         builder.AddSimpleField(DigestField, typeof(string));
+        builder.AddArrayField(OwnedField, typeof(string));
         return builder.Finish();
     }
 }

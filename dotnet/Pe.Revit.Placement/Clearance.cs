@@ -18,10 +18,6 @@ internal sealed record Checked(PathDto Path, RouteVerdict Verdict, string? Reaso
 /// </summary>
 internal sealed class Clearance {
     internal const double Lead = 0.25;
-    // Exception to "verify to the port" (RoutePort.Connection): Space reads a terminal's faces as packed floats, so
-    // flush contact there can never be witnessed. Runs are verified to a stand-off just outside the terminal's
-    // clearance halo; the last stand-off inches are the native joint DraftWriter proves from connectors.
-    internal const double StandOff = 0.01;
 
     private readonly Document _doc;
     private readonly World _world;
@@ -29,6 +25,8 @@ internal sealed class Clearance {
     private readonly double _clearance, _cell;
     private readonly double[][] _keepOuts;
     private readonly IReadOnlyList<string> _keepOutNames;
+    // Every run and bend body Check verified CLEAR, exactly as Space reserved it: the cover a fitting may sit in.
+    private readonly List<Aabb> _verified = [];
 
     internal Clearance(Document doc, IEnumerable<double[]> points, double size, double clearanceFt, double cellFt,
         IReadOnlyList<double[]> keepOutsXy, IReadOnlyList<string> keepOutNames) {
@@ -54,10 +52,9 @@ internal sealed class Clearance {
         new(_corridor, from, to, widthFt, heightFt, _clearance, _cell, check == null ? 3 : 1,
             [.._keepOuts, ..planned ?? []], CheckPolyline: check);
 
-    internal RouteAnswer Route(RouteRequest request) => Routing.Route(_world, request);
-
-    // The only caller that may name the route's own members as self: an in-process seam, never a wire field.
-    private RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self) => Routing.Route(_world, request, self);
+    // The only caller that may name subjects as self: an in-process seam, never a wire field. Self is the route's own
+    // recorded members and, for a terminal leg, that leg's mating terminal alone.
+    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self) => Routing.Route(_world, request, self);
 
     internal static double[] Axis(double[] a, double[] b) {
         var d = new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
@@ -69,18 +66,25 @@ internal sealed class Clearance {
 
     internal static RoutePort Free(double[] point, double[] direction) => new(point, direction, Lead);
 
-    /// <summary>The terminal's connector axis and the verified stand-off on it, or null for a skewed connector.</summary>
-    internal (double[] Axis, double[] StandOff)? Terminal(Connector c) {
+    /// <summary>The terminal connector's outward axis, or null for a skewed connector.</summary>
+    internal static double[]? TerminalAxis(Connector c) {
         var z = c.CoordinateSystem.BasisZ;
         var basis = new[] { z.X, z.Y, z.Z };
         var i = Enumerable.Range(0, 3).OrderByDescending(k => Math.Abs(basis[k])).First();
         if (Math.Abs(basis[i]) < 1 - 1e-9) return null;
         var axis = new double[3];
         axis[i] = Math.Sign(basis[i]);
-        var o = c.Origin;
-        var d = _clearance + StandOff;
-        return (axis, [o.X + axis[0] * d, o.Y + axis[1] * d, o.Z + axis[2] * d]);
+        return axis;
     }
+
+    /// <summary>
+    ///     A terminal leg's only contact exemption: its own mating terminal. Exception to "verify to the port"
+    ///     (RoutePort.Connection): Space reads a terminal's faces as packed floats, so flush contact can never be
+    ///     witnessed and a Connection port would always read UNKNOWN. The leg is therefore swept all the way to its
+    ///     live end with that one terminal left out in process; every other body, however thin, between the duct
+    ///     and the terminal face still blocks. The terminal is never self for any other leg or fitting.
+    /// </summary>
+    internal static SubjectExclusion Mating(Document doc, Connector terminal) => Subject(doc, terminal.Owner);
 
     /// <summary>A branch port on the outward face of the planned trunk run that holds <paramref name="centre" />,
     /// with the trunk's whole envelope as keep-outs (trunk boxes first: the port's ConnectionKeepOut indexes them).
@@ -105,8 +109,8 @@ internal sealed class Clearance {
 
     /// <summary>
     ///     Rechecks whole drafted, dragged or converted chains (exact live centrelines, never the solved points):
-    ///     the trunk with free ends, each branch from its trunk face to the terminal stand-off with the trunk's
-    ///     envelope planned around it. <paramref name="self" /> are the route's own placed members. Sibling
+    ///     the trunk with free ends, each branch from its trunk face to its live end at the terminal (the connector
+    ///     itself for a connected leg) with the trunk's envelope planned around it. <paramref name="self" /> are the route's own placed members. Sibling
     ///     branches are planned bodies, never self: each checked branch's envelope joins the keep-outs of every
     ///     branch after it, so two branches of one route can never both read CLEAR through each other.
     /// </summary>
@@ -133,28 +137,32 @@ internal sealed class Clearance {
                 }
                 planned = [..tap?.Planned ?? [], ..siblings];
             }
+            IReadOnlyList<SubjectExclusion> exempt = self;
             if (path.TerminalId != 0) {
                 var connector = DraftIdentity.Target(_doc, path);
-                if (Terminal(connector) is not { } end) {
+                if (TerminalAxis(connector) is not { } axis) {
                     results.Add(new(path, RouteVerdict.Unknown, "Terminal connector is not axis-aligned.", null));
                     continue;
                 }
-                // The stand-off stands in for the live end only while that end still sits on the terminal's outward
-                // axis between the connector and the stand-off (an occupied or connect=false draft stops short of
-                // it); anything else, such as an end dragged through the terminal, is unchecked geometry.
-                if (!MeetsTerminal(points[^1], connector.Origin, end.Axis)) {
+                // The live end is checked where it is. It must still meet its terminal: at the connector for a
+                // connected leg, on the outward axis within the near-connect setback otherwise. An end dragged
+                // through or off the terminal would hide inside the one exempt body, so it is unchecked geometry.
+                if (!MeetsTerminal(points[^1], connector.Origin, axis, path.Connect && !path.Occupied)) {
                     results.Add(new(path, RouteVerdict.Unknown, "dragged end no longer meets its terminal", null));
                     continue;
                 }
-                to = Free(end.StandOff, end.Axis);
-                points = [..points.Take(points.Length - 1), end.StandOff];
+                to = Free(points[^1], axis);
+                exempt = [..self, Mating(_doc, connector)];
             }
             var request = Request(from, to, w, h, planned, points);
-            var answer = Route(request, self);
+            var answer = Route(request, exempt);
             var option = answer.Certified.Concat(answer.Advisory).FirstOrDefault();
             results.Add(option == null
                 ? new(path, RouteVerdict.Unknown, answer.Refusal ?? "No verdict.", null)
                 : new(path, option.Verdict, option.Reason, Blocker(option)));
+            if (option is { Verdict: RouteVerdict.Clear } && Orthogonal(points))
+                _verified.AddRange(new CorridorRouter(request).Envelope(points)
+                    .Select(b => new Aabb(b.Box[0], b.Box[1], b.Box[2], b.Box[3], b.Box[4], b.Box[5])));
             if (path.Kind == "trunk" && Orthogonal(live[path.Key]))
                 trunkBodies = new CorridorRouter(request).Envelope(live[path.Key]);
             else if (path.Kind == "branch" && Orthogonal(points))
@@ -163,35 +171,57 @@ internal sealed class Clearance {
         return results;
     }
 
-    // Exact on-axis test: the live end lies on the outward axis from the connector, no farther out than the stand-off
-    // (or the fixed near-connect setback, whichever is longer; Draft.Setback is used by verbs at any clearance).
-    private bool MeetsTerminal(double[] liveEnd, XYZ origin, double[] axis) {
+    // Exact on-axis test: a connected leg ends at the connector itself; a near-connect leg (occupied terminal or
+    // connect=false) ends on the outward axis no farther out than Draft.Setback. Never behind the terminal face.
+    private static bool MeetsTerminal(double[] liveEnd, XYZ origin, double[] axis, bool connected) {
         double[] delta = [liveEnd[0] - origin.X, liveEnd[1] - origin.Y, liveEnd[2] - origin.Z];
         var along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
         var perp = Math.Sqrt(Enumerable.Range(0, 3).Sum(i => Math.Pow(delta[i] - along * axis[i], 2)));
-        var reach = Math.Max(_clearance + StandOff, Draft.Setback);
-        return perp <= 1e-6 && along >= -1e-6 && along <= reach + 1e-6;
+        return perp <= 1e-6 && along >= -1e-6 && along <= (connected ? 0 : Draft.Setback) + 1e-6;
     }
 
-    /// <summary>Every real elbow must lie inside the bend envelope Space reserved and checked for its chain.</summary>
-    internal string? ElbowOutsideEnvelope(SolveDto s, IReadOnlyDictionary<string, double[][]> live, IEnumerable<Element> fittings) {
-        var cover = new List<Aabb>();
-        foreach (var path in s.Paths) {
-            if (!live.TryGetValue(path.Key, out var points) || !Orthogonal(points)) return $"{path.Key} is not orthogonal.";
-            var (w, h) = Size(path);
-            var router = new CorridorRouter(Request(Free(points[0], Axis(points[0], points[1])),
-                Free(points[^1], Axis(points[^1], points[^2])), w, h));
-            cover.AddRange(router.Envelope(points).Select(b => new Aabb(b.Box[0], b.Box[1], b.Box[2], b.Box[3], b.Box[4], b.Box[5])));
-        }
-        foreach (var fitting in fittings) {
-            if ((fitting as FamilyInstance)?.MEPModel is not MechanicalFitting { PartType: PartType.Elbow }) continue;
+    /// <summary>
+    ///     Every converted fitting (elbow, tap, takeoff, transition: any non-duct this conversion owns) must lie in
+    ///     verified space: inside the run and bend bodies a prior <see cref="Check" /> verified CLEAR, or else
+    ///     verified by Pe.Space itself as a body the size of its real bounds, with <paramref name="self" /> left out.
+    ///     Returns one refusal per fitting that is not CLEAR, in verdict words.
+    /// </summary>
+    internal IEnumerable<string> Fittings(IEnumerable<Element> owned, IReadOnlyList<SubjectExclusion> self) {
+        foreach (var fitting in owned.Where(e => e is not Duct)) {
             var bb = fitting.get_BoundingBox(null);
-            if (bb == null) return $"elbow {fitting.Id.Value()} has no bounds.";
+            if (bb == null) {
+                yield return $"UNKNOWN: fitting {fitting.Id.Value()} has no bounds.";
+                continue;
+            }
             const double tol = 1e-6;
             var box = new Aabb(bb.Min.X + tol, bb.Min.Y + tol, bb.Min.Z + tol, bb.Max.X - tol, bb.Max.Y - tol, bb.Max.Z - tol);
-            if (!Covered(box, cover, 0)) return $"elbow {fitting.Id.Value()} extends past the reserved bend envelope.";
+            if (Covered(box, _verified, 0)) continue;
+            var option = Body(bb, self);
+            if (option is not { Verdict: RouteVerdict.Clear })
+                yield return $"{Report.Word(option?.Verdict ?? RouteVerdict.Unknown)}: fitting {fitting.Id.Value()} " +
+                    $"'{fitting.Name}' extends past its verified runs and its own body is not clear: {option?.Reason ?? "no verdict"}" +
+                    (option != null && Blocker(option) is { } blocker ? $" — blocker {blocker}" : "");
         }
-        return null;
+    }
+
+    // A fitting's real bounds as one straight check body: run along its longer plan axis, its other two extents as
+    // the width (horizontal) and height (Z), so Pe.Space reserves exactly that box plus clearance.
+    private RouteOption? Body(BoundingBoxXYZ bb, IReadOnlyList<SubjectExclusion> self) {
+        double[] min = [bb.Min.X, bb.Min.Y, bb.Min.Z], max = [bb.Max.X, bb.Max.Y, bb.Max.Z];
+        var run = max[0] - min[0] >= max[1] - min[1] ? 0 : 1;
+        var across = 1 - run;
+        double[] centre = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+        double[] a = centre.ToArray(), b = centre.ToArray(), along = new double[3], back = new double[3];
+        a[run] = min[run];
+        b[run] = max[run];
+        along[run] = 1;
+        back[run] = -1;
+        // Both leads together just fit the body's own length, so the whole box is one straight run.
+        var lead = (max[run] - min[run]) / 2 * (1 - 1e-9);
+        var request = Request(new RoutePort(a, along, lead), new RoutePort(b, back, lead),
+            max[across] - min[across], max[2] - min[2], check: [a, b]);
+        var answer = Route(request, self);
+        return answer.Certified.Concat(answer.Advisory).FirstOrDefault();
     }
 
     internal static bool Orthogonal(double[][] points) => points.Length >= 2 && points.Zip(points.Skip(1), (a, b) =>
@@ -218,11 +248,13 @@ internal sealed class Clearance {
         if (b.MaxZ > c.MaxZ) yield return b with { MinZ = c.MaxZ };
     }
 
-    /// <summary>The route's own placed members, recomputed from the live marker (conversion re-ids everything).</summary>
-    internal static IReadOnlyList<SubjectExclusion> Self(Document doc) {
+    /// <summary>The route's own recorded members (DraftIdentity), never anything chosen by its Comments tag.</summary>
+    internal static IReadOnlyList<SubjectExclusion> Self(Document doc, IEnumerable<Element> members) =>
+        members.Select(e => Subject(doc, e)).ToArray();
+
+    private static SubjectExclusion Subject(Document doc, Element e) {
         var key = PeDocumentIdentity.KeyOf(doc).Value;
-        var host = new Pe.Shared.RevitData.Space.Placement(key, null);
-        return TK.MarkerElements(doc).Select(e => new SubjectExclusion(key, host, e.UniqueId)).ToArray();
+        return new SubjectExclusion(key, new Pe.Shared.RevitData.Space.Placement(key, null), e.UniqueId);
     }
 
     internal string? Blocker(RouteOption option) {

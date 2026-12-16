@@ -1,5 +1,7 @@
 using Autodesk.Revit.DB.Plumbing;
 using Pe.Revit.Placement;
+using Pe.Shared.RevitData.Space;
+using Pe.Space.Routing;
 using Pe.Shared.HostContracts.Scripting;
 using System.IO;
 using static Pe.Revit.Tests.PlacementFixture;
@@ -88,8 +90,9 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Fittings, Is.Empty, "zero fittings");
     }
 
-    // A connect=false end stops short of its terminal; the stand-off stands in for it only while it still sits on the
-    // terminal's outward axis (H4). Dragged down through the terminal, the end is unchecked: Commit refuses.
+    // A connect=false end stops short of its terminal and is checked where it is, with its terminal exempt, only while
+    // it still sits on the terminal's outward axis (H4). Dragged down through the terminal (inside the one exempt
+    // body), the end is unchecked: Commit refuses.
     [Test]
     public void A_near_connect_end_dragged_through_its_terminal_refuses_Commit(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -165,6 +168,103 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Placeholders.Where(d => Crosses(LineOf(d), box)).Select(d => d.UniqueId), Is.Empty,
             "the new draft detours around the kept run");
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept.UniqueId));
+    }
+
+    // B5: a connected leg is swept to its connector with only its own terminal exempt. A thin body inside the duct's
+    // section, 0.003-0.007 ft off the terminal face, blocks Commit (rolled back to the exact draft) and the search.
+    [Test]
+    public void A_thin_body_on_a_connected_terminal_face_blocks_Commit_and_Solve(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal();
+        var port = f.Port(id).Origin;
+        Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"BRANCH {id} CLEAR"));
+        DirectShape? sliver = null;
+        f.Edit(() => sliver = f.Box(new XYZ(port.X - 0.1, port.Y - 0.1, port.Z + 0.003), new XYZ(port.X + 0.1, port.Y + 0.1, port.Z + 0.007)));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("COMMIT REFUSED").And.Contain($"{id} BLOCKED")
+            .And.Contain(sliver!.Id.Value().ToString()));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the draft's exact members survive the refused conversion");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty, "zero partial fittings");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+        var report = f.Solve(f.Intent(terminals: [id]));
+        Assert.That(report, Does.Contain($"BRANCH {id} REFUSED").And.Not.Contain($"BRANCH {id} CLEAR"));
+        f.Edit(() => f.Doc.Delete(sliver.Id));
+        Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"BRANCH {id} CLEAR"));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the terminal is exempt for its own leg");
+        Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
+    }
+
+    // B5: every converted fitting must lie in verified space. A body clear of both straight runs' reserved envelopes
+    // plus clearance, but inside the clearance of the real takeoff Revit builds, refuses Commit and rolls back.
+    [Test]
+    public void A_body_only_the_converted_takeoff_reaches_refuses_Commit(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal();
+        var intent = f.Intent(terminals: [id]);
+        f.Solve(intent);
+        var record = f.Record!;
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        var tap = f.Doc.GetElement(f.CheckBranch(id, 10));
+        var bounds = tap.get_BoundingBox(null);
+        Console.WriteLine($"[tap] {tap.Id.Value()} '{tap.Name}' {bounds.Min} -> {bounds.Max}");
+        var clearance = record.ClearanceIn / 12;
+        if (Probe(bounds, Envelopes(record, clearance), clearance) is not { } at) {
+            Assert.Inconclusive("the takeoff lies inside its runs' envelopes plus clearance: nothing protrudes to witness");
+            return;
+        }
+        f.Solve(intent);
+        Assert.That(f.Real, Is.Empty, "the unkept increment was replaced");
+        DirectShape? body = null;
+        f.Edit(() => body = f.Box(at.Min, at.Max));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("COMMIT REFUSED").And.Contain("BLOCKED: fitting")
+            .And.Contain(body!.Id.Value().ToString()));
+        Assert.That(refused.Message, Does.Not.Contain($"{id} BLOCKED").And.Not.Contain("trunk BLOCKED"),
+            "both straight runs alone read clear");
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the draft's exact members survive the refused conversion");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty, "zero partial fittings");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+        f.Edit(() => f.Doc.Delete(body.Id));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+    }
+
+    // Every run and bend body Space reserves for the solved chains, from the trunk centreline (a superset of what
+    // Commit verifies, so a probe outside these plus clearance is outside every verified run's reach).
+    private static List<double[]> Envelopes(SolveDto record, double clearance) => record.Paths.SelectMany(p => {
+        var points = Draft.Polyline(p);
+        var (w, h) = Clearance.Size(p);
+        var request = new RouteRequest(CorridorRouter.Around(points, Math.Max(w, h), clearance, 0.5),
+            Clearance.Free(points[0], Clearance.Axis(points[0], points[1])),
+            Clearance.Free(points[^1], Clearance.Axis(points[^1], points[^2])), w, h, clearance, 0.5, 1);
+        return new CorridorRouter(request).Envelope(points).Select(b => b.Box);
+    }).ToList();
+
+    // A 0.01 ft cube just outside one face of the fitting, inside its clearance, and more than clearance plus a
+    // margin from every run and bend body; null when the fitting does not protrude far enough for one to exist.
+    private static (XYZ Min, XYZ Max)? Probe(BoundingBoxXYZ fitting, List<double[]> envelopes, double clearance) {
+        double[] min = [fitting.Min.X, fitting.Min.Y, fitting.Min.Z], max = [fitting.Max.X, fitting.Max.Y, fitting.Max.Z];
+        double[] fractions = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02, 0.98];
+        const double half = 0.005, margin = 0.01;
+        foreach (var axis in new[] { 2, 0, 1 })
+        foreach (var sign in new[] { 1, -1 })
+        foreach (var fu in fractions)
+        foreach (var fv in fractions) {
+            int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            var c = new double[3];
+            c[axis] = (sign > 0 ? max[axis] : min[axis]) + sign * (clearance - 2 * half);
+            c[u] = min[u] + fu * (max[u] - min[u]);
+            c[v] = min[v] + fv * (max[v] - min[v]);
+            if (envelopes.Any(b => Enumerable.Range(0, 3).All(k =>
+                    c[k] + half > b[k] - clearance - margin && c[k] - half < b[k + 3] + clearance + margin)))
+                continue;
+            Console.WriteLine($"[probe] axis {axis} sign {sign} at ({c[0]}, {c[1]}, {c[2]})");
+            return (new XYZ(c[0] - half, c[1] - half, c[2] - half), new XYZ(c[0] + half, c[1] + half, c[2] + half));
+        }
+        return null;
     }
 
     private static bool Crosses(Line line, BoundingBoxXYZ box) => Enumerable.Range(0, 401)

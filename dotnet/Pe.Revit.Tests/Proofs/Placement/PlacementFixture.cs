@@ -144,6 +144,30 @@ internal sealed class PlacementFixture : IDisposable {
         return pipe;
     }
 
+    /// <summary>A 30 ft basic wall along the plan line <paramref name="from" />-<paramref name="to" /> on the fixture
+    /// level whose Comments carry the draft tag: a foreign element that only looks like a Placement member.</summary>
+    internal Wall TaggedWall(XYZ from, XYZ to) {
+        var type = All<WallType>().First(t => t.Kind == WallKind.Basic);
+        var wall = Wall.Create(Doc, Line.CreateBound(new XYZ(from.X, from.Y, Level.Elevation), new XYZ(to.X, to.Y, Level.Elevation)),
+            type.Id, Level.Id, 30, 0, false, false);
+        Assert.That(wall.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set(DraftTag), Is.True);
+        return wall;
+    }
+
+    /// <summary>An axis-aligned solid box (a Generic Model DirectShape) between <paramref name="min" /> and
+    /// <paramref name="max" />: an obstacle of any thinness Revit will accept.</summary>
+    internal DirectShape Box(XYZ min, XYZ max) {
+        using var loop = new CurveLoop();
+        XYZ[] corners = [new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z)];
+        for (var i = 0; i < 4; i++) loop.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+        using var solid = GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ, max.Z - min.Z);
+        var shape = DirectShape.CreateElement(Doc, new ElementId(BuiltInCategory.OST_GenericModel));
+        shape.SetShape([solid]);
+        var box = shape.get_BoundingBox(null);
+        Console.WriteLine($"[box] {shape.Id.Value()} {box.Min} -> {box.Max}");
+        return shape;
+    }
+
     /// <summary>A one-port 1 ft box terminal whose round 8 in connector sits exactly at (x, 10, Z - 3), facing up.</summary>
     internal long Terminal(double x = 10, DuctSystemType system = DuctSystemType.SupplyAir) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(_ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementTerminal");
