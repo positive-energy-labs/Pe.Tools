@@ -10,30 +10,59 @@ using System.Runtime.Loader;
 
 namespace Pe.Revit.Scripting.Execution;
 
+internal sealed record RuntimeReferenceScope(
+    IReadOnlyList<MetadataReference> MetadataReferences,
+    IScriptRuntimeScope ResolverScope
+);
+
+/// <summary>
+///     Owns dependency resolution for one script run AND loads the compiled script assembly
+///     itself. The script must be loaded through this scope: on .NET Core the default load
+///     context silently satisfies binds for any assembly the host already has loaded, BEFORE
+///     resolve events fire — so hot-reloading a lib the host loaded only works when the script
+///     lives in a context whose Load() gets first say.
+/// </summary>
+internal interface IScriptRuntimeScope : IDisposable {
+    Assembly LoadScriptAssembly(byte[] assemblyBytes);
+}
+
 /// <summary>
 ///     Builds the per-run reference scope: what a script compiles against and what its binds
-///     load at runtime. The hot-reload policy lives here and is decided by STALENESS, not by
-///     what the host happens to have loaded:
+///     load at runtime. The hot-reload policy lives here and is decided by ownership and STALENESS:
 ///     <list type="bullet">
 ///         <item>Pinned assemblies (script/host contracts, Revit API) always use the host's
 ///         loaded copy — their types cross the script&lt;-&gt;host boundary and two loaded copies
 ///         of an assembly are two incompatible sets of .NET types.</item>
-///         <item>Everything else uses the host copy only when it is the same build (MVID) as
-///         the disk candidate; a rebuilt dll is byte-loaded fresh each run, so the file is
-///         never locked and "rebuild -&gt; rerun script" just works.</item>
-///         <item>The compiled script itself loads into a per-run AssemblyLoadContext so these
-///         rules are consulted before the default context can silently answer with a stale
-///         host copy (see ResolverSubscription.ScriptLoadContext).</item>
+///         <item>Host-shipped payload assemblies (dlls sitting beside the scripting runtime in
+///         the payload directory, such as <c>Pe.Space.dll</c> or <c>Pe.Revit.Space.dll</c>) are
+///         bound into the host's own non-collectible load context on first use, never first-loaded
+///         into a collectible <c>ScriptLoadContext</c>. This prevents a script from poisoning
+///         subsequent native host binds with <c>0x80131515</c> or splitting type identity.</item>
+///         <item>User pod assemblies (outside the payload directory) and explicit MVID-changed
+///         overrides are byte-loaded fresh into the collectible per-run <c>ScriptLoadContext</c>,
+///         so user files are never locked and "rebuild -&gt; rerun script" hot-reloads cleanly.</item>
 ///     </list>
 ///     Compile-side references follow the same rule so compile-time and runtime always agree.
 /// </summary>
 public sealed class ScriptAssemblyLoadService {
+#if NET5_0_OR_GREATER
+    private readonly AssemblyLoadContext _hostLoadContext;
+
+    public ScriptAssemblyLoadService()
+        : this(AssemblyLoadContext.GetLoadContext(typeof(ScriptAssemblyLoadService).Assembly) ?? AssemblyLoadContext.Default) { }
+
+    internal ScriptAssemblyLoadService(AssemblyLoadContext hostLoadContext) {
+        this._hostLoadContext = hostLoadContext;
+    }
+#endif
+
     internal RuntimeReferenceScope CreateScope(
         IReadOnlyList<string> compileReferencePaths,
         IReadOnlyList<string> runtimeReferencePaths,
         string runtimeAssemblyPath,
         List<ScriptDiagnostic> diagnostics
     ) {
+        var runtimeDirectory = ResolveDirectory(runtimeAssemblyPath);
         var alreadyLoadedAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var runtimeResolutionState = this.BuildRuntimeResolutionState(
             runtimeReferencePaths,
@@ -50,8 +79,10 @@ public sealed class ScriptAssemblyLoadService {
                 alreadyLoadedAssemblyNames
             ),
             new ResolverSubscription(
+                this,
                 runtimeResolutionState.AssemblyMap,
-                runtimeResolutionState.ProbeDirectories
+                runtimeResolutionState.ProbeDirectories,
+                runtimeDirectory
             )
         );
     }
@@ -73,7 +104,7 @@ public sealed class ScriptAssemblyLoadService {
                 continue;
             }
 
-            AddAssemblyPath(assemblyMap, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+            this.AddAssemblyPath(assemblyMap, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
             TryAddProbeDirectory(probeDirectories, assemblyPath);
         }
 
@@ -92,19 +123,23 @@ public sealed class ScriptAssemblyLoadService {
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             TryAddFrameworkAssembly(referencePaths, assembly);
 
-        AddAssemblyPath(referencePaths, runtimeAssemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+        this.AddAssemblyPath(referencePaths, runtimeAssemblyPath, diagnostics, alreadyLoadedAssemblyNames);
 
         foreach (var assemblyPath in compileReferencePaths)
-            AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+            this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
 
         foreach (var assemblyPath in runtimeReferencePaths)
-            AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+            this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
 
         // CreateFromFile memory-maps and holds the file handle until GC; byte-images keep freshly
         // built dev dlls rebuildable. Host-loaded files are locked by the host anyway.
         var hostLoadedPaths = new HashSet<string>(
             AppDomain.CurrentDomain.GetAssemblies()
-                .Where(assembly => !assembly.IsDynamic && !string.IsNullOrWhiteSpace(assembly.Location))
+                .Where(assembly =>
+                    !assembly.IsDynamic
+                    && !string.IsNullOrWhiteSpace(assembly.Location)
+                    && this.IsInHostLoadContext(assembly)
+                )
                 .Select(assembly => assembly.Location),
             StringComparer.OrdinalIgnoreCase
         );
@@ -142,7 +177,7 @@ public sealed class ScriptAssemblyLoadService {
         assemblyMap[assemblyName] = assembly.Location;
     }
 
-    private static void AddAssemblyPath(
+    private void AddAssemblyPath(
         IDictionary<string, string> assemblyMap,
         string assemblyPath,
         List<ScriptDiagnostic> diagnostics,
@@ -155,20 +190,7 @@ public sealed class ScriptAssemblyLoadService {
         if (string.IsNullOrWhiteSpace(simpleName))
             return;
 
-        var loadedCandidates = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly =>
-                !assembly.IsDynamic
-                && assembly.GetName().Name != null
-                && assembly.GetName().Name.Equals(simpleName, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(assembly.Location)
-                && File.Exists(assembly.Location)
-            )
-            .ToList();
-        // Single-era loader: this is 0 or 1 assembly. When two same-name copies are loaded
-        // side-by-side, prefer the one the intended candidate path points at (else first) so the
-        // staleness check compares against the build the caller meant, not an arbitrary namesake.
-        var alreadyLoaded = loadedCandidates.FirstOrDefault(a => PathsMatch(a.Location, assemblyPath))
-                            ?? loadedCandidates.FirstOrDefault();
+        var alreadyLoaded = this.FindHostLoadedAssembly(simpleName, assemblyPath, requireExistingLocation: true);
         // Compile-time and run-time must agree: whatever path lands in this map is BOTH what the
         // script compiles against and what the resolver loads. Compiling against one build and
         // running another ends in MissingMethodException.
@@ -202,6 +224,79 @@ public sealed class ScriptAssemblyLoadService {
             }
             assemblyMap[simpleName] = assemblyPath;
         }
+    }
+
+    private Assembly? FindHostLoadedAssembly(
+        string simpleName,
+        string? preferredPath,
+        bool requireExistingLocation
+    ) {
+#if NET5_0_OR_GREATER
+        var inHost = this.FindMatchingLoaded(this._hostLoadContext.Assemblies, simpleName, preferredPath, requireExistingLocation);
+        if (inHost != null)
+            return inHost;
+#endif
+        return this.FindMatchingLoaded(AppDomain.CurrentDomain.GetAssemblies(), simpleName, preferredPath, requireExistingLocation);
+    }
+
+    private Assembly? FindMatchingLoaded(
+        IEnumerable<Assembly> assemblies,
+        string simpleName,
+        string? preferredPath,
+        bool requireExistingLocation
+    ) {
+        var loadedCandidates = assemblies
+            .Where(assembly => {
+                if (assembly.IsDynamic || string.IsNullOrWhiteSpace(assembly.Location))
+                    return false;
+                if (requireExistingLocation && !File.Exists(assembly.Location))
+                    return false;
+                var name = assembly.GetName().Name;
+                return name != null
+                    && name.Equals(simpleName, StringComparison.OrdinalIgnoreCase)
+                    && this.IsInHostLoadContext(assembly);
+            })
+            .ToList();
+        return loadedCandidates.FirstOrDefault(a => PathsMatch(a.Location, preferredPath))
+               ?? loadedCandidates.FirstOrDefault();
+    }
+
+    private bool IsInHostLoadContext(Assembly assembly) {
+#if NET5_0_OR_GREATER
+        var context = AssemblyLoadContext.GetLoadContext(assembly);
+        return context is { IsCollectible: false }
+            && (ReferenceEquals(context, this._hostLoadContext) || ReferenceEquals(context, AssemblyLoadContext.Default));
+#else
+        return true;
+#endif
+    }
+
+    private Assembly? TryLoadIntoHostContext(string simpleName, string hostSiblingPath) {
+        try {
+#if NET5_0_OR_GREATER
+            // In an installed PayloadLoadContext, LoadFromAssemblyName routes through PayloadLoadContext.Load
+            // (honoring deps.json, culture probing, and the Pe.Revit.Loader identity skip-list).
+            // In the dev lane (AssemblyLoadContext.Default via Assembly.LoadFrom), LoadFromAssemblyPath loads
+            // directly into Default without triggering Default.Resolving / AppDomain.AssemblyResolve.
+            if (!ReferenceEquals(this._hostLoadContext, AssemblyLoadContext.Default))
+                return this._hostLoadContext.LoadFromAssemblyName(new AssemblyName(simpleName));
+
+            return this._hostLoadContext.LoadFromAssemblyPath(Path.GetFullPath(hostSiblingPath));
+#else
+            return Assembly.LoadFrom(Path.GetFullPath(hostSiblingPath));
+#endif
+        } catch {
+            return this.FindHostLoadedAssembly(simpleName, hostSiblingPath, requireExistingLocation: false);
+        }
+    }
+
+    private static string? ResolveDirectory(string? assemblyPath) {
+        if (string.IsNullOrWhiteSpace(assemblyPath))
+            return null;
+        var directory = Path.GetDirectoryName(assemblyPath);
+        return !string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)
+            ? Path.GetFullPath(directory)
+            : null;
     }
 
     private static void TryAddProbeDirectory(
@@ -296,7 +391,9 @@ public sealed class ScriptAssemblyLoadService {
 #if !NET5_0_OR_GREATER
         private readonly ResolveEventHandler _appDomainHandler;
 #endif
+        private readonly ScriptAssemblyLoadService _service;
         private readonly IReadOnlyDictionary<string, string> _assemblyMap;
+        private readonly string? _runtimeDirectory;
 #if NET5_0_OR_GREATER
         // The script and its hot-reloaded dependencies live in this per-run context. Its Load()
         // override is consulted BEFORE the default context, which is the only way a fresh disk
@@ -309,11 +406,15 @@ public sealed class ScriptAssemblyLoadService {
         private bool _disposed;
 
         public ResolverSubscription(
+            ScriptAssemblyLoadService service,
             IReadOnlyDictionary<string, string> assemblyMap,
-            IReadOnlyList<string> probeDirectories
+            IReadOnlyList<string> probeDirectories,
+            string? runtimeDirectory
         ) {
+            this._service = service;
             this._assemblyMap = assemblyMap;
             this._probeDirectories = probeDirectories;
+            this._runtimeDirectory = runtimeDirectory;
 #if NET5_0_OR_GREATER
             this._scriptLoadContext = new ScriptLoadContext(this);
 #else
@@ -371,21 +472,26 @@ public sealed class ScriptAssemblyLoadService {
 
             // A copy the host loaded from a real file wins only when it is pinned (type identity
             // crosses the script<->host boundary) or identical to the disk candidate. A stale
-            // host copy loses to the rebuilt dll — that is the hot-reload path. Byte-loaded
-            // copies from earlier script runs have an empty Location and never count as host
-            // copies, so a previous run's version can't satisfy this run's binds.
-            var loadedCandidates = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(assembly =>
-                    !assembly.IsDynamic
-                    && !string.IsNullOrWhiteSpace(assembly.Location)
-                    && assembly.GetName().Name != null
-                    && assembly.GetName().Name.Equals(simpleName, StringComparison.OrdinalIgnoreCase)
-                )
-                .ToList();
-            // Prefer the loaded copy at the resolved candidate path (else first); a no-op under the
-            // single-era loader, correct when same-name copies coexist.
-            var alreadyLoaded = loadedCandidates.FirstOrDefault(a => PathsMatch(a.Location, assemblyPath))
-                                ?? loadedCandidates.FirstOrDefault();
+            // host copy loses to the rebuilt dll — that is the hot-reload path. Collectible
+            // script copies never count as host copies, so a previous run's version can't satisfy
+            // this run's binds.
+            var alreadyLoaded = this._service.FindHostLoadedAssembly(simpleName, assemblyPath, requireExistingLocation: false);
+
+            // Host-shipped payload assemblies (e.g. Pe.Space.dll, Pe.Revit.Space.dll, Pe.Revit.Placement.dll)
+            // must be bound in the host's own non-collectible context BEFORE any script byte-loads them into
+            // the collectible ScriptLoadContext. Otherwise:
+            //  - On .NET 8 dev lane (Assembly.LoadFrom -> Default ALC), an early Revit/addin resolver can return
+            //    the collectible copy when a native op later binds the same name, throwing FileLoadException 0x80131515.
+            //  - In installed PayloadLoadContext or net48, script and host get split type identities.
+            // Pre-loading the payload sibling into the host context also protects the host when a user explicitly
+            // overrides that assembly with a rebuilt DLL elsewhere (ShouldUseLoadedCopy then hot-reloads the override
+            // into ScriptLoadContext while the host keeps its own non-collectible copy cached).
+            if (alreadyLoaded == null) {
+                var hostSiblingPath = this.FindHostPayloadAssemblyPath(simpleName);
+                if (hostSiblingPath != null)
+                    alreadyLoaded = this._service.TryLoadIntoHostContext(simpleName, hostSiblingPath);
+            }
+
             if (alreadyLoaded != null && ShouldUseLoadedCopy(alreadyLoaded, assemblyPath))
                 return alreadyLoaded;
 
@@ -393,8 +499,9 @@ public sealed class ScriptAssemblyLoadService {
                 return null;
 
             try {
-                // Byte-load so the dll file is never locked and each run rereads the freshly built
-                // dll; the collectible per-run context becomes unloadable after execution.
+                // Byte-load user pod assemblies (and explicit MVID-changed overrides) so the dll file is
+                // never locked and each run rereads the freshly built dll; the collectible per-run context
+                // becomes unloadable after execution.
                 // Ceiling: dlls with native sidecars lose next-to-file probing — none exist today.
 #if NET5_0_OR_GREATER
                 var loaded = this._scriptLoadContext.LoadFromStream(
@@ -407,6 +514,13 @@ public sealed class ScriptAssemblyLoadService {
             } catch {
                 return null;
             }
+        }
+
+        private string? FindHostPayloadAssemblyPath(string simpleName) {
+            if (string.IsNullOrWhiteSpace(this._runtimeDirectory))
+                return null;
+            var candidatePath = Path.Combine(this._runtimeDirectory, simpleName + ".dll");
+            return File.Exists(candidatePath) ? candidatePath : null;
         }
 
         private string? FindProbeAssemblyPath(string simpleName) {
