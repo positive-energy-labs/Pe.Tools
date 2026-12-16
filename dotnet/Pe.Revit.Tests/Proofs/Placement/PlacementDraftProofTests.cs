@@ -39,7 +39,7 @@ public sealed class PlacementDraftProofTests {
         var result = f.Script(caught
             ? """try { WriteLine(placer.Commit()); } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }"""
             : "WriteLine(placer.Commit());");
-        Assert.That(result.Status, Is.EqualTo(caught ? ScriptExecutionStatus.Succeeded : ScriptExecutionStatus.RuntimeFailed));
+        if (caught) CaughtCleanly(result); else EscapedRolledBack(result);
         if (caught) Assert.That(result.Output, Does.Contain("caught: ").And.Contain("takeoff").IgnoreCase);
         else Assert.That(result.Diagnostics.Any(d => d.Message.Contains("takeoff", StringComparison.OrdinalIgnoreCase)), Is.True);
         Assert.That(f.Snapshot(), Is.EqualTo(before));
@@ -66,7 +66,7 @@ public sealed class PlacementDraftProofTests {
         var result = f.Script(caught
             ? $$"""try { {{solve}} } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }"""
             : solve);
-        Assert.That(result.Status, Is.EqualTo(caught ? ScriptExecutionStatus.Succeeded : ScriptExecutionStatus.RuntimeFailed));
+        if (caught) CaughtCleanly(result); else EscapedRolledBack(result);
         if (caught) Assert.That(result.Output, Does.Contain("caught: SOLVE FAILED"));
         Assert.That(f.Snapshot(), Is.EqualTo(before), "the refused solve deleted the old draft inside its own unit");
         Assert.That(f.Record!.Generation, Is.EqualTo(generation));
@@ -122,6 +122,79 @@ public sealed class PlacementDraftProofTests {
         f.Solve(f.Intent(y: 2));
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty);
+    }
+
+    // Drag changes geometry, not identity; a resize or a System Type change is a different draft (H3).
+    [Test]
+    public void Resizing_a_placeholder_after_Solve_makes_the_draft_stale(UIApplication ui) =>
+        StaleAfterEdit(ui, f => {
+            var trunk = f.Placeholders.Single(d => Mark(d) == "trunk#0");
+            Assert.That(trunk.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).Set(48d / 12), Is.True);
+        });
+
+    [Test]
+    public void Changing_a_placeholder_System_Type_after_Solve_makes_the_draft_stale(UIApplication ui) =>
+        StaleAfterEdit(ui, f => {
+            var returnAir = new FilteredElementCollector(f.Doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>()
+                .First(t => t.SystemClassification == MEPSystemClassification.ReturnAir);
+            var trunk = f.Placeholders.Single(d => Mark(d) == "trunk#0");
+            Assert.That(trunk.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM).Set(returnAir.Id), Is.True);
+            Assert.That(trunk.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM).AsElementId(), Is.EqualTo(returnAir.Id));
+        });
+
+    private static void StaleAfterEdit(UIApplication ui, Action<PlacementFixture> edit) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        var generation = f.Record!.Generation;
+        f.Edit(() => edit(f));
+        var before = f.Snapshot();
+        var stale = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(stale!.Message, Does.StartWith("stale draft"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Record!.Generation, Is.EqualTo(generation));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty, "zero fittings");
+        f.Solve(f.Intent());
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "a fresh solve of the edited model commits");
+    }
+
+    // Placement never opens its own Transaction (H5): outside a host transaction every write refuses, unchanged.
+    [Test]
+    public void Placement_writes_outside_a_WriteTransaction_refuse_without_changing_the_model(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var before = f.Snapshot();
+        Assert.That(f.Doc.IsModifiable, Is.False);
+        var calls = new (string Name, Func<object> Call)[] {
+            ("Solve", () => f.Placer.Solve(f.Intent())), ("Commit", () => f.Placer.Commit()),
+            ("Keep", () => f.Placer.Keep()), ("Cleanup", () => f.Placer.Cleanup()),
+            ("SolveAndCommitIfClean", () => f.Placer.SolveAndCommitIfClean(f.Intent())),
+            ("Verbs Commit", () => f.Verbs().StartAt(0, 0).Toward(10, 0).Commit()),
+        };
+        foreach (var (name, call) in calls) {
+            var refused = Assert.Throws<PlacementRefusedException>(() => call(), name);
+            Assert.That(refused!.Message, Does.Contain("WriteTransaction"), name);
+        }
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Placeholders, Is.Empty);
+    }
+
+    // Keep graduates only a converted increment (N1): a placeholder draft keeps its draft tag.
+    [Test]
+    public void Keep_refuses_an_unconverted_draft_and_leaves_every_tag(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        var before = f.Snapshot();
+        var drafted = f.Placeholders.Length;
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Keep));
+        Assert.That(refused!.Message, Does.StartWith("KEEP refused: the draft is not converted"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Placeholders, Has.Length.EqualTo(drafted).And.Length.GreaterThan(0));
+        Assert.That(new FilteredElementCollector(f.Doc).WhereElementIsNotElementType().Where(e => Tag(e) == KeptTag), Is.Empty,
+            "zero PEA-TK-DONE elements");
+        var script = f.Script("""try { WriteLine(placer.Keep()); } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }""");
+        CaughtCleanly(script);
+        Assert.That(script.Output, Does.Contain("caught: KEEP refused"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
     }
 
     [Test]
