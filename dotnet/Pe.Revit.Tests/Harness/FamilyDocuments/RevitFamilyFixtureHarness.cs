@@ -1,3 +1,4 @@
+using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Failures;
 using Pe.Shared.RevitData.Families;
@@ -296,6 +297,67 @@ internal static class RevitFamilyFixtureHarness {
     ) {
         var fixturePath = GetFamilyFixturePath(fixtureFileName);
         return LoadFamilyIntoProject(application, projectDocument, fixturePath, loadOptions);
+    }
+
+    public static void CloseWorksharingFixture(
+        UIApplication uiApplication, string directory, bool completed, params Document?[] documents
+    ) {
+        try {
+            Document? active = null;
+            foreach (var document in documents) {
+                if (document is not { IsValidObject: true })
+                    continue;
+                if (document.Equals(uiApplication.ActiveUIDocument?.Document))
+                    active = document;
+                else {
+                    CloseDocument(document);
+                    if (document.IsValidObject)
+                        throw new InvalidOperationException($"Fixture stayed open: {directory}");
+                }
+            }
+            if (active is null)
+                Directory.Delete(directory, true);
+            else
+                CloseActiveFixture(uiApplication, active, directory);
+        } catch (Exception error) when (!completed) {
+            TestContext.Error.WriteLine($"Cleanup failed for {directory}: {error}");
+        }
+    }
+
+    private static void CloseActiveFixture(UIApplication uiApplication, Document document, string directory) {
+        // A sync or reload can activate either local. Revit runs its own Close after the test callback returns.
+        var application = uiApplication.Application;
+        var close = RevitCommandId.LookupPostableCommandId(PostableCommand.Close);
+        if (!document.Equals(uiApplication.ActiveUIDocument?.Document) ||
+            document.IsModified || !uiApplication.CanPostCommand(close))
+            throw new InvalidOperationException($"Cannot close the active fixture without a prompt: {directory}");
+        int? closingId = null;
+        void Closing(object? sender, DocumentClosingEventArgs args) {
+            if (args.Document.Equals(document))
+                closingId = args.DocumentId;
+        }
+        void Closed(object? sender, DocumentClosedEventArgs args) {
+            if (args.DocumentId != closingId)
+                return;
+            Unsubscribe();
+            // DocumentClosed also fires when closing was cancelled.
+            if (!document.IsValidObject)
+                Directory.Delete(directory, true);
+            else
+                TestContext.Error.WriteLine($"Active fixture stayed open: {directory}");
+        }
+        void Unsubscribe() {
+            application.DocumentClosing -= Closing;
+            application.DocumentClosed -= Closed;
+        }
+        application.DocumentClosing += Closing;
+        application.DocumentClosed += Closed;
+        try {
+            uiApplication.PostCommand(close);
+        } catch {
+            Unsubscribe();
+            throw;
+        }
     }
 
     public static void CloseDocument(Document? document) {

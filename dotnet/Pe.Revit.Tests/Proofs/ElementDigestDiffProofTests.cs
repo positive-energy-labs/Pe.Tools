@@ -19,14 +19,16 @@ public sealed class ElementDigestDiffProofTests {
         var spool = Path.Combine(folder, "spool");
         var central = Path.Combine(folder, "central.rvt");
         SyncDigestStore.RootOverride = spool;
-        Document? local1 = null, local2 = null;
+        Document? seed = null, local1 = null, local2 = null;
+        var completed = false;
         try {
-            var seed = RevitFamilyFixtureHarness.CreateProjectDocument(app);
+            seed = RevitFamilyFixtureHarness.CreateProjectDocument(app);
             seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
             var saveAs = new SaveAsOptions();
             saveAs.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
             seed.SaveAs(central, saveAs);
-            seed.Close(false);
+            RevitFamilyFixtureHarness.CloseDocument(seed);
+            seed = null;
             local1 = OpenLocal(app, central, Path.Combine(folder, "local-1.rvt"));
             local2 = OpenLocal(app, central, Path.Combine(folder, "local-2.rvt"));
 
@@ -70,11 +72,10 @@ public sealed class ElementDigestDiffProofTests {
             var after = Digest(moved).Rows.Single(r => r.UniqueId == wall.UniqueId);
             Assert.That(after.Box!.MinY - before.Box!.MinY, Is.EqualTo(5).Within(1e-6), "The diff names the moved wall.");
             Assert.That(File.Exists(Path.Combine(spool, SyncOccurrences.DigestFile(failed))), Is.False);
+            completed = true;
         } finally {
-            local1?.Close(false);
-            local2?.Close(false);
             SyncDigestStore.RootOverride = null;
-            Directory.Delete(folder, recursive: true);
+            RevitFamilyFixtureHarness.CloseWorksharingFixture(uiApplication, folder, completed, local1, local2, seed);
         }
 
         Guid Sync(Document document) {
