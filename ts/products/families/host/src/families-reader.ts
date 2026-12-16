@@ -319,7 +319,6 @@ async function readFamiliesProgressively(
       fence: row.act.fence,
       invoke: (input) => invoke(home, input),
       mark: { get: () => base.documentMark!, set: (mark) => (base.documentMark = mark) },
-      recounting: () => publish("reading", "Collecting project values"),
     });
     const reused = await relevance.reuse(await store.latestFamilies(work));
     if (reused) {

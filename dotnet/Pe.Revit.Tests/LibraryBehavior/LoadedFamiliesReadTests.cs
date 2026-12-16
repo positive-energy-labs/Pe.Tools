@@ -73,7 +73,9 @@ public sealed class LoadedFamiliesReadTests {
 
     /// <summary>
     ///     Each edit's Check verdict over the SDK history must lead to the reading a fresh Prepare/Extract/Matrix
-    ///     produces: Unaffected reuses the prior reading, Counts re-runs only the Matrix over the prior records.
+    ///     produces: Unaffected reuses the prior reading; Counts keeps every authored record, so a Matrix over the
+    ///     records extracted before the edit (what the shadow still serves) equals a fresh read. A reading's own
+    ///     records are Matrix output, never authored input (mk-j3-1).
     /// </summary>
     [Test]
     public void Check_verdicts_lead_to_the_reading_a_fresh_read_produces() {
@@ -91,7 +93,8 @@ public sealed class LoadedFamiliesReadTests {
                     symbol.Activate();
             });
             var filter = new LoadedFamiliesFilter { FamilyNames = [first.Name, second.Name] };
-            var prior = FreshRead(project, filter);
+            var authored = ReadAuthored(project, filter);
+            var prior = Matrix(project, filter, authored);
             var basis = PeDocumentIdentity.Observe(project);
             FamilyInstance placed = null!;
 
@@ -99,10 +102,11 @@ public sealed class LoadedFamiliesReadTests {
                 act();
                 var after = PeDocumentIdentity.Observe(project);
                 var check = FamiliesRelevance.Check(project, basis);
-                var fresh = FreshRead(project, filter);
+                var freshAuthored = ReadAuthored(project, filter);
+                var fresh = Matrix(project, filter, freshAuthored);
                 var reused = expected switch {
                     FamiliesRelevanceVerdict.Unaffected => prior,
-                    FamiliesRelevanceVerdict.Counts => Matrix(project, filter, prior.Families),
+                    FamiliesRelevanceVerdict.Counts => Matrix(project, filter, authored),
                     _ => null
                 };
                 Assert.Multiple(() => {
@@ -114,7 +118,7 @@ public sealed class LoadedFamiliesReadTests {
                         Assert.That(JsonConvert.SerializeObject(reused), Is.EqualTo(JsonConvert.SerializeObject(fresh)),
                             $"{edit}: the {expected} reading differs from a fresh read");
                 });
-                (prior, basis) = (fresh, after);
+                (authored, prior, basis) = (freshAuthored, fresh, after);
             }
 
             Step("place an instance in empty space", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "place",
@@ -154,8 +158,12 @@ public sealed class LoadedFamiliesReadTests {
     private static readonly RevitDataOutputBudget Budget = new() { MaxEntries = 100, MaxSamplesPerEntry = 1000 };
 
     internal static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
-        Matrix(project, filter, project.PrepareFamilyRead(filter).Source!.Families
-            .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).Families.Single()).ToList());
+        Matrix(project, filter, ReadAuthored(project, filter));
+
+    /// <summary>The authored records a fresh Prepare/Extract yields: the only records a Matrix takes as snapshots.</summary>
+    internal static IReadOnlyList<FamilySnapshotRecord> ReadAuthored(Document project, LoadedFamiliesFilter filter) =>
+        project.PrepareFamilyRead(filter).Source!.Families
+            .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).Families.Single()).ToList();
 
     internal static LoadedFamiliesMatrixData Matrix(Document project, LoadedFamiliesFilter filter,
         IReadOnlyList<FamilySnapshotRecord> records) =>

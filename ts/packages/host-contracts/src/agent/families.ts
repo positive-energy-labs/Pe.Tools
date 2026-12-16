@@ -321,15 +321,15 @@ export const familiesObservationSchema = z.object({
     })
     .optional(),
   /**
-   * Set when this reading carries a prior one forward: `from` is the prior observation id (still
+   * Set when this reading copies a prior one: `from` is the prior observation id (still
    * retrievable), `through` the SDK edit span Revit judged, and `verdict` what those edits meant.
-   * Counts re-collected project values over the prior family records; Unaffected copied them.
+   * Only Unaffected carries a reading forward; Counts reads again from Prepare over Revit's shadow.
    */
   reuse: z
     .object({
       from: z.string(),
       through: documentChangeSpanSchema,
-      verdict: z.enum(["Unaffected", "Counts"]),
+      verdict: z.literal("Unaffected"),
     })
     .optional(),
   /** Native requests this read sent, by phase: the proof of what reuse skipped. */

@@ -56,7 +56,8 @@ public record LoadedFamiliesMatrixRequest(
     bool IncludeTempPlacement = true,
     // Progressive-read steps the host drives (Prepare, then Extract per FamilyId, then Matrix over the
     // supplied Snapshots). A direct caller omits all three and gets the whole matrix. Check answers what the
-    // edits since the Since basis mean for family data, without reading any family.
+    // edits since the Since basis mean for family data, without reading any family. Snapshots are authored
+    // records from Prepare or Extract, never a Matrix's own output: its records are project-side (mk-j3-1).
     LoadedFamiliesReadPhase Phase = LoadedFamiliesReadPhase.Matrix,
     long? FamilyId = null,
     IReadOnlyList<Families.FamilySnapshotRecord>? Snapshots = null,
