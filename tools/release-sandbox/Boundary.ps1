@@ -15,6 +15,17 @@ function AssertTerminal($receipt) {
     if ($receipt.state -ne 'ok' -or @($receipt.legs | Where-Object { $_.status -in 'failed', 'refused', 'warning' }).Count -or !@($receipt.legs | Where-Object { $_.name -eq 'install' -and $_.status -eq 'ok' -and $_.exitCode -in 0, 3010 }).Count -or !@($receipt.legs | Where-Object { $_.name -eq 'done' -and $_.status -eq 'ok' }).Count) { throw 'Update has no successful terminal installation/restoration receipt.' }
 }
 
+function Assert-GateMachineRead($machine, $observed) {
+    # An MCP success can carry a failed or stale reading. No Revit installs must be an empty list.
+    foreach ($key in 'host', 'years') {
+        $leg = $machine.legs.$key
+        if (!$leg.observedAtUtc -or $leg.error) { throw "Installed pe_find could not read $key. $($leg.error)" }
+    }
+    if ($machine.host.process.pid -ne $observed.pid -or $machine.host.instanceId -ne $observed.instanceId) {
+        throw 'Installed pe_find reports a different host than the running service.'
+    }
+    if ($machine.revit.years -isnot [array]) { throw 'Installed pe_find did not return a Revit year list.' }
+}
 function Assert-GateNoRevitCapabilityMap($map) {
     # Current discovery owns sessions under machine.revit; the owner's ruling also permits the prior top-level field.
     $nested = $map.machine.revit.PSObject.Properties.Name -contains 'sessions'

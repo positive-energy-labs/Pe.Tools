@@ -1,7 +1,6 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { serviceHeaders } from "./callers.ts";
@@ -29,12 +28,13 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
     Layer.succeed(HostLifecycle, { handle, requestShutdown: () => {} }),
     NodeServices.layer,
   );
-  // effect-edge: island, phase 5
-  const fiber = Effect.runFork(
-    Layer.launch(HttpRouter.serve(routes).pipe(Layer.provide(services))),
-  );
+  const scope = Scope.makeUnsafe();
   try {
-    await once(server, "listening");
+    // Node listens before Effect installs the router. Await both before probing ownership.
+    // effect-edge: island, phase 5
+    await Effect.runPromise(
+      Layer.buildWithScope(HttpRouter.serve(routes).pipe(Layer.provide(services)), scope),
+    );
     const base = `http://127.0.0.1:${port()}`;
     const own = await fetch(`${base}/host/status`, {
       headers: serviceHeaders(),
@@ -53,6 +53,6 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
   } finally {
     server.closeAllConnections();
     // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 }, 10_000);
