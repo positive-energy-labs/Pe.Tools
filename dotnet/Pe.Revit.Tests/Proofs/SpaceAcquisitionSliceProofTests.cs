@@ -9,7 +9,8 @@ namespace Pe.Revit.Tests;
 
 /// <summary>
 ///     Native proofs for J6 incremental slices, Astra D8 per-source ledger basis validation, and Astra B8 bounded
-///     forward progress (cropped straddler picture-only reuse + terminal partial on exhausted time budget).
+///     forward progress (cropped straddler picture-only reuse, warm replay never spending the uncached slice budget,
+///     terminal partial when uncached work exhausts the budget without caching anything).
 /// </summary>
 public sealed class SpaceAcquisitionSliceProofTests {
     [Test]
@@ -183,6 +184,52 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 tx.Commit();
             }
 
+            // The real remaining zero-progress path: inside an open transaction the document is modifiable, so
+            // partition.CanUseSession is false and nothing is retained in session memory. Candidate 0 is reached (no
+            // uncached work spent yet), is read uncached, and spends more than 0.0001 ms with cachedInSession false;
+            // candidate 1 then stops with terminal "slice-budget-exhausted": repeating the call could never advance.
+            var request = new SceneRequest(
+                [focus.Id.Value()],
+                ContextPaddingFt: 50,
+                MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Meshes,
+                SliceMaxMilliseconds: 0.0001);
+            using var open = new Transaction(doc, "Hold the document modifiable");
+            open.Start();
+            Assert.That(doc.IsModifiable, Is.True);
+            using var bytes = new MemoryStream();
+            var result = Scene.Write(doc, request, bytes);
+            open.RollBack();
+
+            Assert.That(result.Completeness.Complete, Is.False);
+            Assert.That(result.Completeness.LimitReason, Is.EqualTo("slice-budget-exhausted"),
+                "Zero-progress uncached work must declare terminal partial instead of resumable slice-budget.");
+            Assert.That(result.Completeness.DeferredCandidates, Is.EqualTo(3));
+            Assert.That(result.Elements, Has.Count.EqualTo(2), "Focus plus candidate 0.");
+            Assert.That(result.Work.SessionHits, Is.Zero);
+            Assert.That(result.Work.ContextGeometryCalls, Is.GreaterThan(0), "Candidate 0 was read natively, uncached.");
+            Assert.That(result.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0.0001),
+                "The API hold still measures the whole call, setup included.");
+        } finally {
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SessionAcquisition.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
+    [Test]
+    public void WarmPrefixNeverPreExpiresTightTimeBudget(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            DirectShape focus;
+            using (var tx = new Transaction(doc, "Create warm-prefix elements")) {
+                tx.Start();
+                focus = Box(doc, 60000, 0, 0, 1, 1, 1);
+                for (var i = 1; i <= 4; i++) Box(doc, 60000 + i * 2, 0, 0, 1, 1, 1);
+                tx.Commit();
+            }
+
             // Warm the focus and the nearest context cube (SliceMaxElements: 2 = focus + candidate 0), leaving 3 uncached.
             var request = new SceneRequest(
                 [focus.Id.Value()],
@@ -192,28 +239,37 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 SliceMaxElements: 2);
             using (var warmBytes = new MemoryStream()) {
                 var warm = Scene.Write(doc, request, warmBytes);
-                Assert.That(warm.Completeness.Complete, Is.False);
                 Assert.That(warm.Completeness.LimitReason, Is.EqualTo("slice-budget"));
                 Assert.That(warm.Completeness.DeferredCandidates, Is.EqualTo(3));
                 Assert.That(warm.Elements, Has.Count.EqualTo(2));
             }
 
-            // Impossibly tiny SliceMaxMilliseconds. Fixed setup no longer spends the slice: the clock starts at the
-            // first context check, so candidate 0 is reached and replays from SessionAcquisition. That replay spends
-            // the slice with zero new cached elements -> terminal "slice-budget-exhausted" at candidate 1, never
-            // resumable "slice-budget".
-            using var bytes = new MemoryStream();
-            var result = Scene.Write(doc, request with { SliceMaxElements = null, SliceMaxMilliseconds = 0.0001 }, bytes);
+            // Chadds R25 j6-acq-3cd408229: warm replay spent sliceMaxMilliseconds and ended every later slice in
+            // slice-budget-exhausted. Now warm hits spend nothing: each identical tight call replays its warm prefix,
+            // reaches the first miss, caches it, and stops resumably until the scene completes.
+            var tight = request with { SliceMaxElements = null, SliceMaxMilliseconds = 0.0001 };
+            var prevElements = 2;
+            var prevDeferred = 3;
+            SceneMetadata? result = null;
+            for (var step = 0; step < 3; step++) {
+                using var bytes = new MemoryStream();
+                result = Scene.Write(doc, tight, bytes);
+                Assert.That(result.Work.SessionHits, Is.EqualTo(prevElements),
+                    $"Tight call {step + 1} replays all {prevElements} warm element(s) from session memory.");
+                Assert.That(result.Work.ContextGeometryCalls, Is.EqualTo(1),
+                    $"Tight call {step + 1} must reach and acquire exactly one uncached candidate after its warm prefix.");
+                Assert.That(result.Elements, Has.Count.EqualTo(prevElements + 1));
+                Assert.That(result.Completeness.DeferredCandidates, Is.EqualTo(prevDeferred - 1));
+                if (result.Completeness.DeferredCandidates == 0) break;
+                Assert.That(result.Completeness.LimitReason, Is.EqualTo("slice-budget"),
+                    "Warm replay must not pre-expire the uncached budget into slice-budget-exhausted.");
+                prevElements = result.Elements.Count;
+                prevDeferred = result.Completeness.DeferredCandidates!.Value;
+            }
 
-            Assert.That(result.Completeness.Complete, Is.False);
-            Assert.That(result.Completeness.LimitReason, Is.EqualTo("slice-budget-exhausted"),
-                "Zero-progress time exhaustion must declare terminal partial instead of resumable slice-budget.");
-            Assert.That(result.Completeness.DeferredCandidates, Is.EqualTo(3));
-            Assert.That(result.Elements, Has.Count.EqualTo(2));
-            Assert.That(result.Work.SessionHits, Is.EqualTo(2));
-            Assert.That(result.Work.ContextGeometryCalls, Is.Zero);
-            Assert.That(result.Work.LongestApiHoldMilliseconds, Is.GreaterThan(0.0001),
-                "The API hold still measures the whole call, setup included.");
+            Assert.That(result!.Completeness.Complete, Is.True);
+            Assert.That(result.Completeness.LimitReason, Is.Null);
+            Assert.That(result.Elements, Has.Count.EqualTo(5));
         } finally {
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;
             SessionAcquisition.Closed(docKey);

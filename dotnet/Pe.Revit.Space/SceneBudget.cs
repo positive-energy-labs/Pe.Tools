@@ -8,7 +8,7 @@ internal sealed class SceneLimitException(string reason) : Exception(reason) {
     internal string Reason { get; } = reason;
 }
 
-/// <summary>Stops further acquisition after a native mesh reveals its triangle count or a slice exhausts its context-loop budget; not a native allocation cap.</summary>
+/// <summary>Stops further acquisition after a native mesh reveals its triangle count or a slice exhausts its uncached-acquisition budget; not a native allocation cap.</summary>
 internal sealed class SceneBudget(
     int maxTriangles,
     CancellationToken cancellationToken = default,
@@ -31,10 +31,15 @@ internal sealed class SceneBudget(
         return new ApiHoldScope(this);
     }
 
-    internal void RecordSliceElement(bool cachedInSession) => this.Slice.Record(cachedInSession);
+    /// <summary>Marks the start of one element's acquisition; pass it to <see cref="RecordSliceMiss" /> if it missed.</summary>
+    internal static long Timestamp() => Stopwatch.GetTimestamp();
 
-    /// <summary>Checked before each context candidate; the first check of a hold starts the slice clock.</summary>
-    internal SceneSliceStopKind EvaluateSliceStop() => this.Slice.Evaluate(Stopwatch.GetTimestamp());
+    /// <summary>An uncached acquisition begun at <paramref name="startedAt" /> spent the slice clock; warm hits never call this.</summary>
+    internal void RecordSliceMiss(long startedAt, bool cachedInSession) =>
+        this.Slice.RecordMiss(Stopwatch.GetTimestamp() - startedAt, cachedInSession);
+
+    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock.</summary>
+    internal SceneSliceStopKind EvaluateSliceStop() => this.Slice.Evaluate();
 
     internal readonly struct ApiHoldScope(SceneBudget owner) : IDisposable {
         public void Dispose() => owner.Slice.EndHold(Stopwatch.GetTimestamp());

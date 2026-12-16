@@ -88,7 +88,7 @@ public static class Scene {
             [(b.MaxX - b.MinX) / 2, (b.MaxY - b.MinY) / 2, (b.MaxZ - b.MinZ) / 2], SceneBoxFrame.Bounds);
         var frames = new List<(Element Element, Aabb Bounds, SceneOrientedBox Box)>();
         var oriented = new Oriented(budget);
-        var focus = new List<(Partition Source, PrimRow Row, Tri[] Triangles)>();
+        var focus = new List<(Partition Source, PrimRow Row, Tri[] Triangles, long? Category)>();
         var runs = new List<(Partition Source, Element Element, Aabb Bounds, SceneRun Run)>();
         var focusCount = 0;
         var unavailable = new List<SceneUnavailableElement>();
@@ -111,6 +111,8 @@ public static class Scene {
         var sessionHits = 0;
         SessionAcquisition.CapturedGeometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
             SessionAcquisition.CapturedGeometry captured;
+            // Only an uncached read spends sliceMaxMilliseconds; a warm session hit is replay and spends nothing.
+            var started = SceneBudget.Timestamp();
             try {
                 // A straddling element takes the native crop so its outside solids spend no scene budget.
                 // Whole captures live in shared source-local session memory; cropped straddlers live in a
@@ -119,18 +121,18 @@ public static class Scene {
                 if (whole && partition.CanUseSession) {
                     captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit, out var cached);
                     if (hit) sessionHits++;
-                    else budget.RecordSliceElement(cached);
+                    else budget.RecordSliceMiss(started, cached);
                 } else if (!whole && region is { } cropBox && partition.CanUseSession) {
                     captured = partition.CaptureCroppedPicture(element, cropBox, budget, oriented.Meshes, out var hit, out var cached);
                     if (hit) sessionHits++;
-                    else budget.RecordSliceElement(cached);
+                    else budget.RecordSliceMiss(started, cached);
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
                     var read = new GeometryRead();
                     Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
                         includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes, ledger: partition.Ledger);
-                    budget.RecordSliceElement(cachedInSession: false);
+                    budget.RecordSliceMiss(started, cachedInSession: false);
                     captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
                     // Cropped or unsessioned: in the picture, never replayable offline (no whole source-local capture).
                     partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, captured.Acquisition));
@@ -141,7 +143,7 @@ public static class Scene {
                 throw;
             }
             partition.Outcomes.Add(captured.Acquisition);
-            if (elementBounds is { } knownBox) partition.RecordKnownBounds(element.UniqueId, knownBox);
+            if (elementBounds is { } knownBox) partition.RecordKnownBounds(captured.Acquisition.SubjectUniqueId, knownBox);
             captured = captured with { Rows = captured.Rows.Select(row => row with { Source = partition.Source }).ToArray() };
             extracted++;
             extractedTriangles += captured.Triangles.Length;
@@ -192,8 +194,9 @@ public static class Scene {
                 if (focusCount + captured.Triangles.Length > request.MaxTriangles)
                     throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow elementIds or raise the budget.");
                 focusCount += captured.Triangles.Length;
+                var focusCategory = element.Category?.Id.Value();
                 foreach (var row in captured.Rows) {
-                    focus.Add((world.Partitions[0], row, captured.Triangles));
+                    focus.Add((world.Partitions[0], row, captured.Triangles, focusCategory));
                     focusBounds = Union(focusBounds, row.Box);
                 }
             }
@@ -218,7 +221,9 @@ public static class Scene {
             var runIndex = new SceneFocusIndex(runs.Select(row => row.Bounds).ToArray());
             var proximity = context == SceneContextRepresentation.Meshes && focus.Count > 0
                 ? Bvh.Build(focus.SelectMany(row => row.Triangles).ToArray()) : null;
-            void Write(Partition partition, PrimRow row, Tri[] source, bool isFocus) {
+            // Every row Ingest emits carries its captured element's own id, so the caller passes that element's category
+            // rather than each row paying a Doc.GetElement per write (Chadds R25 j6-acq-3cd408229 warm replay).
+            void Write(Partition partition, PrimRow row, Tri[] source, bool isFocus, long? category) {
                 if (crop is { } region && !row.Box.Overlaps(region)) return;
                 var contains = row.Kind == PrimKind.Solid && index.ContainedBy(row.Box);
                 var kept = new List<Tri>();
@@ -236,7 +241,6 @@ public static class Scene {
                     if (stopped) break;
                 }
                 if (kept.Count == 0) return;
-                var category = partition.Doc.GetElement(row.ElementId.ToElementId())?.Category?.Id.Value();
                 elements.Add(new SceneElement(partition.HandleFor(row), triangles * 3, kept.Count * 3, bounds, isFocus, category,
                     SceneRepresentation.Mesh, null));
                 foreach (var t in kept) {
@@ -276,11 +280,13 @@ public static class Scene {
                 partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, approximation));
                 writtenBounds = Union(writtenBounds, bounds);
             }
-            foreach (var row in focus) Write(row.Source, row.Row, row.Triangles, true);
+            foreach (var row in focus) Write(row.Source, row.Row, row.Triangles, true, row.Category);
             foreach (var row in frames) Primitive(world.Partitions[0], row.Element, row.Bounds, null, true, row.Box);
             foreach (var row in runs) Primitive(row.Source, row.Element, row.Bounds, row.Run, true);
             if (context != SceneContextRepresentation.None) {
-                var candidates = new List<(Partition Source, long Id, Aabb Bounds, double Distance)>();
+                // Candidates keep the Element read.Kept already loaded, valid for this one call (never stored in
+                // session memory), so no candidate is fetched again with Doc.GetElement.
+                var candidates = new List<(Partition Source, Element Element, Aabb Bounds, double Distance)>();
                 var sliceStopped = false;
                 for (var planIndex = 0; planIndex < plans.Count; planIndex++) {
                     var plan = plans[planIndex];
@@ -316,11 +322,13 @@ public static class Scene {
                         }
                         reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
                         if (overview) {
+                            // Overview has no session cache: every element is an uncached read that spends the slice.
+                            var started = SceneBudget.Timestamp();
                             Primitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), false);
-                            budget.RecordSliceElement(cachedInSession: false);
+                            budget.RecordSliceMiss(started, cachedInSession: false);
                             continue;
                         }
-                        candidates.Add((partition, element.Id.Value(), box.Value, index.DistanceSquared(box.Value)));
+                        candidates.Add((partition, element, box.Value, index.DistanceSquared(box.Value)));
                     }
                 }
                 candidates = candidates.OrderBy(row => row.Distance).ToList();
@@ -330,8 +338,7 @@ public static class Scene {
                         limit ??= SceneSlicePolicy.LimitReason(sliceStop);
                         foreach (var rest in candidates.Skip(i)) {
                             Cut(rest.Source);
-                            var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
-                            if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                            rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                         }
                         break;
                     }
@@ -339,18 +346,16 @@ public static class Scene {
                         deferred += candidates.Count - i; limit ??= "output-budget";
                         foreach (var rest in candidates.Skip(i)) {
                             Cut(rest.Source);
-                            var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
-                            if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                            rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                         }
                         break;
                     }
                     var candidate = candidates[i];
-                    var element = candidate.Source.Doc.GetElement(candidate.Id.ToElementId());
-                    if (element is null) { omitted++; limit ??= "missing-element"; Cut(candidate.Source); continue; }
                     try {
                         budget.Check();
-                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds);
-                        foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false);
+                        var captured = Capture(candidate.Source, candidate.Element, crop, candidate.Bounds);
+                        var category = captured.Rows.Length == 0 ? null : candidate.Element.Category?.Id.Value();
+                        foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false, category);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             omitted++; limit ??= "missing-geometry"; Cut(candidate.Source);
                         }
@@ -360,8 +365,7 @@ public static class Scene {
                             deferred += candidates.Count - i - 1;
                             foreach (var rest in candidates.Skip(i + 1)) {
                                 Cut(rest.Source);
-                                var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
-                                if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                                rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                             }
                             break;
                         }
