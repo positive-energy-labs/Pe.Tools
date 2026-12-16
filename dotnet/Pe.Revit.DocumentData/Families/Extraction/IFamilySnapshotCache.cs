@@ -7,7 +7,7 @@ namespace Pe.Revit.DocumentData.Families.Extraction;
 ///     consult before extracting and store afterwards. Partial records are never cached.
 /// </summary>
 public interface IFamilySnapshotCache {
-    bool TryGet(long familyId, out FamilySnapshotRecord record);
+    bool TryGet(long familyId, out AuthoredFamilySnapshot record);
 
-    void Store(FamilySnapshotRecord record);
+    void Store(AuthoredFamilySnapshot record);
 }

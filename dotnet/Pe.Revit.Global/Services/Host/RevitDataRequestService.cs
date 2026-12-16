@@ -579,9 +579,11 @@ internal sealed class RevitDataRequestService {
                     throw new ArgumentException("An Extract read requires familyId.");
                 var dialogs = new List<(bool IsError, string Message)>();
                 var extracted = RevitDialogs.NoModal(dialogs, () => document.ReadLoadedFamilySnapshot(familyId, cache));
-                // The record travels alone into the final matrix (possibly from a worker), so its dialogs ride on it.
+                // The authored snapshot travels alone into the final matrix (possibly from a worker), so its dialogs ride on it.
                 return extracted with {
-                    Families = [.. extracted.Families.Select(record => record with { Issues = [.. record.Issues, .. DialogIssues(dialogs)] })]
+                    AuthoredSnapshots = extracted.AuthoredSnapshots is { } authored
+                        ? [.. authored.Select(record => record with { Issues = [.. record.Issues, .. DialogIssues(dialogs)] })]
+                        : null
                 };
             }
             return ReadLoadedFamiliesMatrix(document, filter, request.Budget, request.IncludeTempPlacement,

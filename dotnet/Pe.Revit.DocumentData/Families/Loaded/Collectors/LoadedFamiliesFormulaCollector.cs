@@ -7,14 +7,14 @@ namespace Pe.Revit.DocumentData.Families.Loaded.Collectors;
 /// <summary>
 ///     Supplements collected project observations with family-doc truth (formulas) and resolves parameter
 ///     authority (family vs project binding). Family-doc truth arrives as pre-extracted
-///     <see cref="FamilySnapshotRecord" />s (see FamilySnapshotExtractor) — this collector never opens
+///     <see cref="AuthoredFamilySnapshot" />s (see FamilySnapshotExtractor) — this collector never opens
 ///     documents itself.
 /// </summary>
 public static class LoadedFamiliesFormulaCollector {
     public static List<CollectedLoadedFamilyRecord> Supplement(
         Document projectDocument,
         IReadOnlyList<CollectedLoadedFamilyRecord> families,
-        IReadOnlyDictionary<long, FamilySnapshotRecord> recordsByFamilyId,
+        IReadOnlyDictionary<long, AuthoredFamilySnapshot> recordsByFamilyId,
         Action<string, TimeSpan>? onFamilySupplemented = null
     ) {
         var projectBindingLookup = BuildProjectBindingLookup(projectDocument, families);
@@ -31,7 +31,7 @@ public static class LoadedFamiliesFormulaCollector {
 
     private static CollectedLoadedFamilyRecord SupplementFamily(
         CollectedLoadedFamilyRecord family,
-        IReadOnlyDictionary<long, FamilySnapshotRecord> recordsByFamilyId,
+        IReadOnlyDictionary<long, AuthoredFamilySnapshot> recordsByFamilyId,
         List<RevitProjectBindingMetadata> projectBindingLookup
     ) {
         if (family.Parameters.Count == 0)
@@ -76,14 +76,14 @@ public static class LoadedFamiliesFormulaCollector {
         };
 
     private static FamilyParameterLookup BuildFamilyParameterLookup(
-        FamilySnapshotRecord record,
+        AuthoredFamilySnapshot record,
         string familyName,
         List<CollectedIssue> issues
     ) {
         var sharedByGuid = new Dictionary<Guid, FamilyParameterLookupEntry>();
         var byNameAndScope = new Dictionary<string, FamilyParameterLookupEntry>(StringComparer.Ordinal);
 
-        foreach (var parameterSnapshot in record.Parameters) {
+        foreach (var parameterSnapshot in record.AuthoredParameters) {
             var entry = new FamilyParameterLookupEntry(
                 new RevitFamilyParameterMetadata { Definition = parameterSnapshot.Definition },
                 parameterSnapshot.Formula

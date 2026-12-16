@@ -13,7 +13,7 @@ namespace Pe.Revit.DocumentData.Families.Extraction;
 ///     One-pass family truth extraction: all types × all parameters (values + formulas) read via
 ///     <c>FamilyType.As*(FamilyParameter)</c> accessors — no <c>FamilyManager.CurrentType</c> switching,
 ///     no transaction. This is the single reader behind both the loaded-families matrix and FamilyFoundry
-///     snapshot capture; both speak <see cref="FamilySnapshotRecord" />.
+///     snapshot capture; both speak <see cref="AuthoredFamilySnapshot" />.
 /// </summary>
 public static class FamilySnapshotExtractor {
     /// <summary>
@@ -22,19 +22,19 @@ public static class FamilySnapshotExtractor {
     ///     has no project-side Family element); callers with project context should prefer
     ///     <see cref="ExtractFromProjectFamily" /> or overwrite identity afterwards.
     /// </summary>
-    public static FamilySnapshotRecord ExtractFromFamilyDocument(Document familyDocument) {
+    public static AuthoredFamilySnapshot ExtractFromFamilyDocument(Document familyDocument) {
         var famDoc = new FamilyDocument(familyDocument);
         var issues = new List<RevitDataIssue>();
         var parameters = ExtractParameters(famDoc, issues, out var typeNames);
 
-        return new FamilySnapshotRecord(
+        return new AuthoredFamilySnapshot(
             FamilyId: -1,
             FamilyUniqueId: string.Empty,
             FamilyName: familyDocument.Title,
             CategoryName: familyDocument.OwnerFamily?.FamilyCategory?.Name,
             VersionGuid: null, // stamped only at save boundaries by the persistence layer
             TypeNames: typeNames,
-            Parameters: parameters,
+            AuthoredParameters: parameters,
             Issues: issues,
             IsPartial: issues.Any(issue => issue.Severity == RevitDataIssueSeverity.Error)
         );
@@ -44,7 +44,7 @@ public static class FamilySnapshotExtractor {
     ///     Extracts a loaded family's authored truth from its exact project via EditFamily (outside any transaction), always
     ///     Close(false) when we opened it. Failure degrades to an IsPartial record with an issue.
     /// </summary>
-    public static FamilySnapshotRecord ExtractFromProjectFamily(Document projectDocument, Family family) {
+    public static AuthoredFamilySnapshot ExtractFromProjectFamily(Document projectDocument, Family family) {
         var issues = new List<RevitDataIssue>();
         IReadOnlyList<FamilyParameterSnapshot> parameters = [];
         IReadOnlyList<string> typeNames = [];
@@ -69,7 +69,7 @@ public static class FamilySnapshotExtractor {
             )));
         }
 
-        return new FamilySnapshotRecord(
+        return new AuthoredFamilySnapshot(
             family.Id.Value(),
             family.UniqueId,
             family.Name,

@@ -17,12 +17,13 @@ public class CSharpStorePolicyTests {
         } finally { Directory.Delete(folder, true); }
     }
 
-    [Test]
-    public void Unreadable_family_snapshot_is_discarded(UIApplication uiApplication) {
+    [TestCase(1)]
+    [TestCase(99)]
+    public void Unreadable_family_snapshot_is_discarded(UIApplication uiApplication, int schemaVersion) {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var path = FamilySnapshotStore.ResolveStorePath(document);
         try {
-            File.WriteAllText(path, "{\"SchemaVersion\":99}");
+            File.WriteAllText(path, $"{{\"SchemaVersion\":{schemaVersion},\"BaseVersionGuid\":\"{Guid.Empty:D}\",\"Entries\":[]}}");
             FamilySnapshotStore.WarmStart(document);
             Assert.That(File.Exists(path), Is.False);
         } finally {

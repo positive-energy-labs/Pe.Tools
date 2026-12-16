@@ -87,7 +87,7 @@ class Model {
     return { key: DOC, source: SOURCE, fence: FENCE, revision };
   }
 
-  record(familyId: number) {
+  authoredSnapshot(familyId: number): RevitMatrixLoadedFamilies.Res.AuthoredFamilySnapshot {
     return {
       familyId,
       familyUniqueId: `uid-${familyId}`,
@@ -95,11 +95,9 @@ class Model {
       categoryName: "Air Terminals",
       versionGuid: null,
       typeNames: [`Type v${this.authored.get(familyId)}`],
-      parameters: [],
+      authoredParameters: [],
       issues: [],
       isPartial: false,
-      placedInstanceCount: 0,
-      scheduleNames: [],
     };
   }
 
@@ -125,7 +123,8 @@ class Model {
       }
       case "Prepare":
         return {
-          families: [...this.shadow].map((familyId) => this.record(familyId)),
+          families: [],
+          authoredSnapshots: [...this.shadow].map((familyId) => this.authoredSnapshot(familyId)),
           issues: [],
           source: {
             families: [1, 2].map((familyId) => ({
@@ -142,31 +141,48 @@ class Model {
             copyPath: null,
             copyRefusal: "Reading unsaved changes in this instance.",
           },
-        } as Matrix;
+        };
       case "Extract": {
         const during = this.duringExtract;
         this.duringExtract = undefined;
         during?.();
         this.shadow.add(input.familyId!);
-        return { families: [this.record(input.familyId!)], issues: [], elapsedMs: 1 } as Matrix;
+        return {
+          families: [],
+          authoredSnapshots: [this.authoredSnapshot(input.familyId!)],
+          issues: [],
+          elapsedMs: 1,
+        };
       }
       default: {
-        // The final Matrix decorates the supplied authored records with project values and, like the
-        // real collector (`LoadedFamiliesFormulaCollector.Supplement`), carries each record's issues into
-        // its own: its output is no authored record, and feeding it back adds the issue again.
+        // The final Matrix decorates the supplied AuthoredFamilySnapshot records with project values and,
+        // like the real collector (`LoadedFamiliesFormulaCollector.Supplement`), carries each record's
+        // issues into its FamilySnapshotRecord output.
         const incomplete = this.incomplete;
         this.incomplete = undefined;
-        const families = (input.snapshots ?? []).map((record) => ({
+        const families = (input.snapshots ?? []).map(({ authoredParameters, ...record }) => ({
           ...record,
+          parameters: authoredParameters,
           issues: [
             ...record.issues,
-            { code: "ProjectValuesCollected", severity: "Info", message: record.familyName },
+            {
+              code: "ProjectValuesCollected",
+              severity: "Info" as const,
+              message: record.familyName,
+            },
             ...(incomplete === "family" && record.familyId === 1
-              ? [{ code: "ProjectValuesFailed", severity: "Error", message: record.familyName }]
+              ? [
+                  {
+                    code: "ProjectValuesFailed",
+                    severity: "Error" as const,
+                    message: record.familyName,
+                  },
+                ]
               : []),
           ],
           isPartial: incomplete === "family" && record.familyId === 1,
           placedInstanceCount: this.placed.get(record.familyId)!,
+          scheduleNames: [],
         }));
         return {
           families,
@@ -181,7 +197,7 @@ class Model {
                 ]
               : [],
           page: { totalCount: families.length, returnedCount: families.length, isTruncated: false },
-        } as Matrix;
+        };
       }
     }
   }

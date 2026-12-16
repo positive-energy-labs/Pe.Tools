@@ -16,7 +16,7 @@ namespace Pe.Revit.Global.Services.Host;
 ///     optimization and must never be trusted over a miss.
 /// </summary>
 internal static class FamilySnapshotStore {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
 
     /// <summary>Kill switch: deleting the store directory or setting this env var restores pure in-session caching.</summary>
     private static bool Disabled =>
@@ -148,6 +148,6 @@ internal static class FamilySnapshotStore {
     private sealed record StoredFamilySnapshot(
         long FamilyId,
         string VersionGuid,
-        FamilySnapshotRecord Record
+        AuthoredFamilySnapshot Record
     );
 }

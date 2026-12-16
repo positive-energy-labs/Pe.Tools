@@ -24,16 +24,19 @@ public sealed class LoadedFamiliesReadTests {
             var path = Path.Combine(output, "source.rvt");
             project.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = true });
             var prepared = project.PrepareFamilyRead(filter);
+            Assert.That(prepared.Families, Is.Empty, "Prepare returns authored snapshots only, never matrix output records.");
             Assert.That(prepared.Source!.CopyPath, Is.EqualTo(path));
             Assert.That(prepared.Source.Families.Single().FamilyUniqueId, Is.EqualTo(family.UniqueId));
             var extracted = project.ReadLoadedFamilySnapshot(family.Id.Value());
+            Assert.That(extracted.Families, Is.Empty, "Extract returns authored snapshots only, never matrix output records.");
             var budget = new RevitDataOutputBudget { MaxEntries = 100, MaxSamplesPerEntry = 1000 };
             var serial = LoadedFamiliesMatrixCollector.Collect(project, filter, budget: budget, includeTempPlacement: false);
-            var supplied = project.WithFamilySnapshots(extracted.Families, new EmptyCache());
+            Assert.That(serial.AuthoredSnapshots, Is.Null, "Matrix returns project-enriched Families only, never AuthoredSnapshots.");
+            var supplied = project.WithFamilySnapshots(extracted.AuthoredSnapshots!, new EmptyCache());
             var bounded = LoadedFamiliesMatrixCollector.Collect(project, filter, budget: budget,
                 includeTempPlacement: false, snapshotCache: supplied);
             Assert.That(JsonConvert.SerializeObject(bounded), Is.EqualTo(JsonConvert.SerializeObject(serial)));
-            Assert.That(() => project.WithFamilySnapshots([extracted.Families.Single() with { FamilyUniqueId = "foreign" }], new EmptyCache()),
+            Assert.That(() => project.WithFamilySnapshots([extracted.AuthoredSnapshots!.Single() with { FamilyUniqueId = "foreign" }], new EmptyCache()),
                 Throws.InvalidOperationException);
             using (var group = new TransactionGroup(project, "read evaluation")) {
                 group.Start();
@@ -196,13 +199,13 @@ public sealed class LoadedFamiliesReadTests {
     internal static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
         Matrix(project, filter, ReadAuthored(project, filter));
 
-    /// <summary>The authored records a fresh Prepare/Extract yields: the only records a Matrix takes as snapshots.</summary>
-    internal static IReadOnlyList<FamilySnapshotRecord> ReadAuthored(Document project, LoadedFamiliesFilter filter) =>
+    /// <summary>The authored snapshots a fresh Prepare/Extract yields: the only type a Matrix takes as snapshots.</summary>
+    internal static IReadOnlyList<AuthoredFamilySnapshot> ReadAuthored(Document project, LoadedFamiliesFilter filter) =>
         project.PrepareFamilyRead(filter).Source!.Families
-            .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).Families.Single()).ToList();
+            .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).AuthoredSnapshots!.Single()).ToList();
 
     internal static LoadedFamiliesMatrixData Matrix(Document project, LoadedFamiliesFilter filter,
-        IReadOnlyList<FamilySnapshotRecord> records) =>
+        IReadOnlyList<AuthoredFamilySnapshot> records) =>
         LoadedFamiliesMatrixCollector.Collect(project, filter, budget: Budget, includeTempPlacement: false,
             snapshotCache: project.WithFamilySnapshots(records, new EmptyCache()));
 
@@ -223,7 +226,7 @@ public sealed class LoadedFamiliesReadTests {
     }
 
     private sealed class EmptyCache : IFamilySnapshotCache {
-        public bool TryGet(long id, out FamilySnapshotRecord record) { record = null!; return false; }
-        public void Store(FamilySnapshotRecord record) { }
+        public bool TryGet(long id, out AuthoredFamilySnapshot record) { record = null!; return false; }
+        public void Store(AuthoredFamilySnapshot record) { }
     }
 }

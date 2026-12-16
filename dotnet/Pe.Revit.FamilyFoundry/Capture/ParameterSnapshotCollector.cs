@@ -101,8 +101,8 @@ public class ParameterSnapshotCollector : IProjectSnapshotCollector, IFamilySnap
         };
     }
 
-    private static List<ParameterSnapshot> ToSnapshots(FamilySnapshotRecord record) => [
-        .. record.Parameters
+    private static List<ParameterSnapshot> ToSnapshots(AuthoredFamilySnapshot record) => [
+        .. record.AuthoredParameters
             .Where(parameter => !IsInternalHelperParameter(parameter.Definition.Identity.Name))
             .Select(ParameterSnapshot.FromCanonical)
     ];

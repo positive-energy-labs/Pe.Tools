@@ -13,7 +13,7 @@ public static class LoadedFamiliesRead {
     public static LoadedFamiliesMatrixData PrepareFamilyRead(this Document document, LoadedFamiliesFilter? filter,
         IFamilySnapshotCache? cache = null) {
         var catalog = LoadedFamiliesCatalogCollector.CollectCanonical(document, filter);
-        var cached = new List<FamilySnapshotRecord>();
+        var cached = new List<AuthoredFamilySnapshot>();
         foreach (var family in catalog)
             if (cache?.TryGet(family.FamilyId, out var record) == true)
                 cached.Add(record);
@@ -24,25 +24,25 @@ public static class LoadedFamiliesRead {
             document.IsModelInCloud,
             document.PathName,
             !string.IsNullOrEmpty(document.PathName) && File.Exists(document.PathName))?.Message;
-        return new LoadedFamiliesMatrixData(cached, [], Source: new LoadedFamiliesReadSource(
+        return new LoadedFamiliesMatrixData([], [], Source: new LoadedFamiliesReadSource(
             catalog.Select(f => new LoadedFamilyCatalogEntry(f.FamilyId, f.FamilyUniqueId, f.FamilyName,
                 f.CategoryName, f.Types.Count, f.PlacedInstanceCount, [])).ToList(),
             document.Application.VersionNumber,
             InputRevision(catalog.Select(f => (Family)document.GetElement(f.FamilyId.ToElementId()))),
             refusal is null ? document.PathName : null,
-            refusal));
+            refusal), AuthoredSnapshots: cached);
     }
 
     public static LoadedFamiliesMatrixData ReadLoadedFamilySnapshot(this Document document, long familyId,
         IFamilySnapshotCache? cache = null) {
         var timer = Stopwatch.StartNew();
         if (cache?.TryGet(familyId, out var cached) == true)
-            return new LoadedFamiliesMatrixData([cached], [], ElapsedMs: timer.Elapsed.TotalMilliseconds, CacheHit: true);
+            return new LoadedFamiliesMatrixData([], [], ElapsedMs: timer.Elapsed.TotalMilliseconds, CacheHit: true, AuthoredSnapshots: [cached]);
         if (document.GetElement(familyId.ToElementId()) is not Family family)
             throw new ArgumentException($"Element {familyId} is not a loaded family.", nameof(familyId));
         var record = FamilySnapshotExtractor.ExtractFromProjectFamily(document, family);
         cache?.Store(record);
-        return new LoadedFamiliesMatrixData([record], [], ElapsedMs: timer.Elapsed.TotalMilliseconds);
+        return new LoadedFamiliesMatrixData([], [], ElapsedMs: timer.Elapsed.TotalMilliseconds, AuthoredSnapshots: [record]);
     }
 
     private static string InputRevision(IEnumerable<Family> families) {
@@ -65,8 +65,8 @@ public static class LoadedFamiliesRead {
     ///     deleted ids cannot say whether a type went with them (<see cref="FamiliesRelevance" />).
     /// </summary>
     public static IFamilySnapshotCache WithFamilySnapshots(this Document document,
-        IReadOnlyList<FamilySnapshotRecord> records, IFamilySnapshotCache fallback) {
-        var byId = new Dictionary<long, FamilySnapshotRecord>();
+        IReadOnlyList<AuthoredFamilySnapshot> records, IFamilySnapshotCache fallback) {
+        var byId = new Dictionary<long, AuthoredFamilySnapshot>();
         foreach (var record in records) {
             if (document.GetElement(record.FamilyId.ToElementId()) is not Family family) continue;
             if (family.UniqueId != record.FamilyUniqueId)
@@ -81,9 +81,9 @@ public static class LoadedFamiliesRead {
         return new ReadCache(byId, fallback);
     }
 
-    private sealed class ReadCache(Dictionary<long, FamilySnapshotRecord> records, IFamilySnapshotCache fallback) : IFamilySnapshotCache {
-        public bool TryGet(long familyId, out FamilySnapshotRecord record) =>
+    private sealed class ReadCache(Dictionary<long, AuthoredFamilySnapshot> records, IFamilySnapshotCache fallback) : IFamilySnapshotCache {
+        public bool TryGet(long familyId, out AuthoredFamilySnapshot record) =>
             records.TryGetValue(familyId, out record!) || fallback.TryGet(familyId, out record!);
-        public void Store(FamilySnapshotRecord record) => fallback.Store(record);
+        public void Store(AuthoredFamilySnapshot record) => fallback.Store(record);
     }
 }
