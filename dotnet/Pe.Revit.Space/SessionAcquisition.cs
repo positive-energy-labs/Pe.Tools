@@ -20,8 +20,21 @@ internal static class SessionAcquisition {
     // about to reuse: LRU under a too-small cap evicts exactly the next element a same-order re-read asks for.
     // 8M x 40-byte triangles is about 320 MB of managed arrays.
     private const long MaxRetainedTriangles = 8_000_000;
+    // Strictly separate bounded cap for cropped straddler picture captures (never replayable offline,
+    // never evicts whole-element Geometries). Exceeds SceneRequest maxTriangles (3M) so one valid cropped element fits.
+    private const long MaxRetainedCroppedTriangles = 4_000_000;
 
     internal readonly record struct SourceScope(DocumentBasisRef Basis, string Worksets);
+
+    /// <summary>Key for picture-only cropped straddler captures. Never enters whole-element Geometries or offline replay.</summary>
+    internal readonly record struct CroppedPictureKey(
+        SourceScope Scope,
+        Placement Placement,
+        Frame3 Transform,
+        Aabb Crop,
+        string UniqueId,
+        string VersionGuid
+    );
 
     internal sealed record LocalGeometry(
         PrimRow[] Rows,
@@ -65,14 +78,28 @@ internal static class SessionAcquisition {
         }
     }
 
+    private sealed class CroppedPictureEntry {
+        public readonly CroppedPictureKey Key;
+        public readonly CapturedGeometry Geometry;
+        public readonly LinkedListNode<CroppedPictureEntry> Node;
+
+        public CroppedPictureEntry(CroppedPictureKey key, CapturedGeometry geometry) {
+            (this.Key, this.Geometry) = (key, geometry);
+            this.Node = new LinkedListNode<CroppedPictureEntry>(this);
+        }
+    }
+
     private static readonly object Sync = new();
     private static readonly Dictionary<(SourceScope Scope, ObservationKey Key), GeometryEntry> Geometries = new();
     // Least recently used first. Touch, store and evict are all O(1); a dense IFC records ~40k elements per scene.
     private static readonly LinkedList<GeometryEntry> Recency = new();
+    private static readonly Dictionary<CroppedPictureKey, CroppedPictureEntry> CroppedPictures = new();
+    private static readonly LinkedList<CroppedPictureEntry> CroppedRecency = new();
     // Newest revision recorded per source opening; older revisions are pruned only when this advances.
     private static readonly Dictionary<(string Key, DocumentOpenFence Fence), long> LatestRevision = new();
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
     private static long _retainedTriangles;
+    private static long _retainedCroppedTriangles;
 
     internal static void Closed(string documentKey) {
         lock (Sync) {
@@ -100,14 +127,10 @@ internal static class SessionAcquisition {
         }
     }
 
-    internal static void Record(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
-        if (geometry.Outcome == AcquisitionOutcome.Failed) return;
+    internal static bool Record(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
+        if (geometry.Outcome == AcquisitionOutcome.Failed) return false;
         lock (Sync) {
-            var source = (scope.Basis.Key, scope.Basis.Fence);
-            if (!LatestRevision.TryGetValue(source, out var latest) || scope.Basis.Revision > latest) {
-                LatestRevision[source] = scope.Basis.Revision;
-                PruneOlderRevisionsForSourceLocked(scope);
-            }
+            AdvanceRevisionLocked(scope);
             StoreLocked(scope, key, geometry);
             // A NativeCurves capture for a non-curve-bearing element (or its solid/mesh subset) also satisfies
             // NativeMesh reads for the same source revision without re-reading Revit.
@@ -119,6 +142,31 @@ internal static class SessionAcquisition {
                 }
             }
             EnforceTriangleCapLocked();
+            return Geometries.ContainsKey((scope, key));
+        }
+    }
+
+    internal static bool TryGetCroppedPicture(CroppedPictureKey key, out CapturedGeometry geometry) {
+        lock (Sync) {
+            if (CroppedPictures.TryGetValue(key, out var entry)) {
+                TouchCroppedLocked(entry);
+                geometry = entry.Geometry;
+                return true;
+            }
+            geometry = null!;
+            return false;
+        }
+    }
+
+    internal static bool RecordCroppedPicture(CroppedPictureKey key, CapturedGeometry geometry) {
+        if (geometry.Acquisition.Outcome == AcquisitionOutcome.Failed) return false;
+        // Picture-only invariant: never retain a whole LocalGeometry on a cropped capture.
+        var pictureOnly = geometry.Local is null ? geometry : geometry with { Local = null };
+        lock (Sync) {
+            AdvanceRevisionLocked(key.Scope);
+            StoreCroppedLocked(key, pictureOnly);
+            EnforceCroppedTriangleCapLocked();
+            return CroppedPictures.ContainsKey(key);
         }
     }
 
@@ -405,6 +453,18 @@ internal static class SessionAcquisition {
             includeCurves ? RepresentationKind.NativeCurves : RepresentationKind.NativeMesh);
     }
 
+    internal static CroppedPictureKey CroppedKeyOf(
+        SourceScope scope,
+        Placement placement,
+        Transform transform,
+        Aabb crop,
+        Element element
+    ) {
+        var version = element.VersionGuid;
+        var versionText = version == Guid.Empty ? "" : version.ToString("D");
+        return new CroppedPictureKey(scope, placement, FrameOf(transform), crop, element.UniqueId, versionText);
+    }
+
     // A closed workset can change join geometry without changing the element version.
     internal static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",",
         new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen)
@@ -481,6 +541,33 @@ internal static class SessionAcquisition {
         _retainedTriangles -= entry.Geometry.Triangles.Length;
     }
 
+    private static void AdvanceRevisionLocked(SourceScope scope) {
+        var source = (scope.Basis.Key, scope.Basis.Fence);
+        if (!LatestRevision.TryGetValue(source, out var latest) || scope.Basis.Revision > latest) {
+            LatestRevision[source] = scope.Basis.Revision;
+            PruneOlderRevisionsForSourceLocked(scope);
+        }
+    }
+
+    private static void StoreCroppedLocked(CroppedPictureKey key, CapturedGeometry geometry) {
+        if (CroppedPictures.TryGetValue(key, out var existing)) RemoveCroppedLocked(existing);
+        var entry = new CroppedPictureEntry(key, geometry);
+        CroppedPictures[key] = entry;
+        CroppedRecency.AddLast(entry.Node);
+        _retainedCroppedTriangles += geometry.Triangles.Length;
+    }
+
+    private static void TouchCroppedLocked(CroppedPictureEntry entry) {
+        CroppedRecency.Remove(entry.Node);
+        CroppedRecency.AddLast(entry.Node);
+    }
+
+    private static void RemoveCroppedLocked(CroppedPictureEntry entry) {
+        CroppedPictures.Remove(entry.Key);
+        CroppedRecency.Remove(entry.Node);
+        _retainedCroppedTriangles -= entry.Geometry.Triangles.Length;
+    }
+
     private static void PruneOlderRevisionsForSourceLocked(SourceScope current) {
         var referencedScopes = new HashSet<SourceScope>();
         foreach (var list in Regions.Values)
@@ -496,12 +583,25 @@ internal static class SessionAcquisition {
                 (stale ??= []).Add(key);
             }
         }
-        if (stale is null) return;
-        foreach (var key in stale) RemoveLocked(Geometries[key]);
+        if (stale is not null)
+            foreach (var key in stale) RemoveLocked(Geometries[key]);
+
+        List<CroppedPictureKey>? staleCropped = null;
+        foreach (var key in CroppedPictures.Keys) {
+            if (key.Scope.Basis.Key == current.Basis.Key
+                && key.Scope.Basis.Fence == current.Basis.Fence
+                && key.Scope.Basis.Revision < current.Basis.Revision) {
+                (staleCropped ??= []).Add(key);
+            }
+        }
+        if (staleCropped is not null)
+            foreach (var key in staleCropped) RemoveCroppedLocked(CroppedPictures[key]);
     }
 
     private static void RemoveDocumentLocked(string documentKey) {
         foreach (var entry in Geometries.Values.Where(e => e.Scope.Basis.Key == documentKey).ToList()) RemoveLocked(entry);
+        foreach (var entry in CroppedPictures.Values.Where(e => e.Key.Scope.Basis.Key == documentKey || e.Key.Placement.HostDocumentKey == documentKey).ToList())
+            RemoveCroppedLocked(entry);
         foreach (var source in LatestRevision.Keys.Where(k => k.Key == documentKey).ToList()) LatestRevision.Remove(source);
         var regionKeys = Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList();
         foreach (var key in regionKeys) Regions.Remove(key);
@@ -512,5 +612,10 @@ internal static class SessionAcquisition {
 
     private static void EnforceTriangleCapLocked() {
         while (_retainedTriangles > MaxRetainedTriangles && Recency.First is { } oldest) RemoveLocked(oldest.Value);
+    }
+
+    private static void EnforceCroppedTriangleCapLocked() {
+        while (_retainedCroppedTriangles > MaxRetainedCroppedTriangles && CroppedRecency.First is { } oldest)
+            RemoveCroppedLocked(oldest.Value);
     }
 }
