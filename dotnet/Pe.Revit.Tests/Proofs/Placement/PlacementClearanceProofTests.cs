@@ -198,6 +198,9 @@ public sealed class PlacementClearanceProofTests {
 
     // B5: every converted fitting must lie in verified space. A body clear of both straight runs' reserved envelopes
     // plus clearance, but inside the clearance of the real takeoff Revit builds, refuses Commit and rolls back.
+    // The stock Mechanical-Default takeoff lies inside its runs' envelopes plus clearance, so the proof reloads that
+    // takeoff family with a real collar 0.5 ft past every face (3x the 2 in clearance, far inside the corridor):
+    // ConvertDuctPlaceholders then builds a takeoff that genuinely protrudes, and only Clearance.Fittings can see it.
     [Test]
     public void A_body_only_the_converted_takeoff_reaches_refuses_Commit(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -206,14 +209,17 @@ public sealed class PlacementClearanceProofTests {
         f.Solve(intent);
         var record = f.Record!;
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
-        var tap = f.Doc.GetElement(f.CheckBranch(id, 10));
-        var bounds = tap.get_BoundingBox(null);
-        Console.WriteLine($"[tap] {tap.Id.Value()} '{tap.Name}' {bounds.Min} -> {bounds.Max}");
+        var tap = (FamilyInstance)f.Doc.GetElement(f.CheckBranch(id, 10));
+        var stock = tap.get_BoundingBox(null);
+        Console.WriteLine($"[tap] {tap.Id.Value()} '{tap.Symbol.FamilyName}:{tap.Name}' stock {stock.Min} -> {stock.Max}");
+        f.Collar(tap.Symbol.Family, 0.5);
+        var bounds = f.Doc.GetElement(tap.Id).get_BoundingBox(null);
+        Console.WriteLine($"[tap] collared {bounds.Min} -> {bounds.Max}");
+        Assert.That(bounds.Max.Z, Is.GreaterThanOrEqualTo(stock.Max.Z + 0.5 - 1e-6), "the reloaded takeoff carries its collar");
         var clearance = record.ClearanceIn / 12;
-        if (Probe(bounds, Envelopes(record, clearance), clearance) is not { } at) {
-            Assert.Inconclusive("the takeoff lies inside its runs' envelopes plus clearance: nothing protrudes to witness");
-            return;
-        }
+        var probe = Probe(bounds, Envelopes(record, clearance), clearance);
+        Assert.That(probe, Is.Not.Null, "the collared takeoff protrudes past its runs' envelopes plus clearance");
+        var at = probe!.Value;
         f.Solve(intent);
         Assert.That(f.Real, Is.Empty, "the unkept increment was replaced");
         DirectShape? body = null;
