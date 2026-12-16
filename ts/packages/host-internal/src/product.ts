@@ -64,7 +64,7 @@ export type HostOffer = {
  */
 export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
-  documentMark?: ProductDocumentMark;
+  readonly documentMark?: ProductDocumentMark;
   /** `@pe/host-core`'s `HeavyReadCache` for invalidating/storing product heavy reads (P-025). */
   cache?: HeavyReadCache["Service"];
 };

@@ -31,10 +31,10 @@ import {
 } from "@pe/host-core";
 import {
   confirmable,
+  verifyDocumentMark,
   consumedWork,
   openProductDocument,
   productDecode,
-  productIO,
   productRefusal,
   productTry,
   readProductWork,
@@ -42,7 +42,6 @@ import {
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
 import type { RouteWorkspace } from "@pe/runtime";
-import type { DocumentMarks } from "../document-marks.ts";
 import { projectReader } from "../fleet-helpers.ts";
 
 function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
@@ -143,7 +142,7 @@ const planEdit = (write: SheetWrite): Edit => ({
   ...(write.unit ? { unit: write.unit } : {}),
 });
 
-type SheetDependencies = { workspace?: RouteWorkspace; marks?: DocumentMarks };
+type SheetDependencies = { workspace?: RouteWorkspace };
 
 function parameterExecutor(
   fleet: RevitFleet["Service"],
@@ -217,7 +216,7 @@ function parameterExecutor(
               "Nothing to write: stage a parameter cell first",
               "sheet.empty",
             );
-          const reader = yield* projectReader(fleet, opening.act, deps.marks);
+          const reader = yield* projectReader(fleet, opening.act);
           const rawRead = yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) });
           const read = yield* productDecode(
             nativeResponseSchema(PLAN_LEAF),
@@ -277,17 +276,15 @@ function parameterExecutor(
           const editable =
             "editable" in workSpec ? (workSpec.editable as readonly (readonly string[])[]) : [];
           const consumes: Consumed[] = [consumedWork(handle, doc, [], editable)];
-          const current = mark
-            ? yield* productIO("document.mark", () => mark(opening.act))
-            : { observedSince: null, changedAt: opening.openDoc.changeRevision };
+          yield* verifyDocumentMark(opening, mark);
           const input = { doc, ...admission };
           const seal = computeWriteSeal({
             caller: ctx.by.caller,
             request,
             input,
             work: handle,
-            incarnation: opening.target,
-            documentMark: { ...opening.act, ...current },
+            incarnation: { target: opening.target, host: ctx.incarnation },
+            documentMark: opening.mark,
             evidence,
             consumed: consumes.filter(
               (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
@@ -318,7 +315,7 @@ function parameterExecutor(
               previewOnly || !selected
                 ? []
                 : [{ kind: "receipt" as const, id: selected.preview.id }],
-            consumes: [...consumes, ...sealedMarkProbe(opening.act.key, selected?.seal)],
+            consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
             footprint: previewOnly ? [] : [{ kind: "document" as const, key: opening.act.key }],
           };
         }),

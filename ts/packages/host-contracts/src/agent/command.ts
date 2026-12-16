@@ -2,7 +2,7 @@ import { z } from "zod";
 import { blobRefSchema } from "./blob-ref.ts";
 import type { PeRouteId } from "./command-catalog.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
-import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema, documentMarkSchema } from "./document-key.ts";
 import { heldSchema } from "./guards.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import type { ActionReadingKey } from "./reading.ts";
@@ -73,20 +73,9 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   // (K2). A file keeps the `blob` its admission retained (cdb265c9).
   observed("member", { pod: z.string(), path: z.string() }, sha.nullable()),
   observed("file", { path: z.string() }, sha.nullable()).extend({ blob: blobRefSchema.optional() }),
-  // A read names when it was taken; a sealed write names the mark its plan sealed (ADR 0030 rule 4),
-  // so the journal's dispatch probe and the seal share one authority, never a second wall clock.
   z.strictObject({
     kind: z.literal("document-mark"),
-    probe: z.union([
-      z.strictObject({ key: documentKeySchema, takenAt: z.string() }),
-      z.strictObject({
-        key: documentKeySchema,
-        sealed: z.strictObject({
-          observedSince: z.number().nullable(),
-          changedAt: z.number().nullable(),
-        }),
-      }),
-    ]),
+    probe: documentMarkSchema,
     expected: z.literal(true),
   }),
   observed(

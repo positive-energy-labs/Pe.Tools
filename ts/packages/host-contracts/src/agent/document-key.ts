@@ -38,6 +38,15 @@ export const documentActTargetSchema = z
   .readonly();
 export type DocumentActTarget = z.infer<typeof documentActTargetSchema>;
 
+/** SDK opening and revision, plus the host connection that witnessed them. */
+export const documentMarkSchema = z.strictObject({
+  key: documentKeySchema,
+  fence: openFenceSchema,
+  changeRevision: z.int().nonnegative(),
+  connection: z.string().min(1),
+});
+export type DocumentMark = z.infer<typeof documentMarkSchema>;
+
 export const documentLineageEventSchema = z
   .strictObject({
     lineageId: z.string().min(1),

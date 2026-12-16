@@ -12,6 +12,8 @@ import {
   Refused,
   resolveRoster,
   dispatchRead,
+  documentMarkOf,
+  sameDocumentMark,
   type FleetDocument,
   type FleetRoster,
   type RevitFleet,
@@ -20,7 +22,6 @@ import {
 import { productRefusal, productTry } from "@pe/host-internal/product-command";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Clock, Effect } from "effect";
-import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
@@ -185,15 +186,22 @@ export const readFleet = <A = unknown>(
 export const projectReader = Effect.fn("Project.reader")(function* (
   fleet: RevitFleet["Service"],
   selection: DocumentKey | DocumentActTarget,
-  marks: DocumentMarks | undefined,
 ) {
-  const target = typeof selection === "string" ? selection : selection.key;
-  const { process, act } = yield* fleetLifetimeEffect(fleet, selection, "project");
-  const opened = typeof selection === "string" ? act : selection;
+  const {
+    process,
+    act: opened,
+    document,
+  } = yield* fleetLifetimeEffect(fleet, selection, "project");
+  const mark = yield* productTry("document.stale", () => documentMarkOf(document));
   const capturedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
   const fenceEffect = Effect.gen(function* () {
-    yield* fleetCurrentDocumentEffect(fleet, opened, "project", process);
-    yield* productTry("document.stale", () => assertFresh(marks!, target, capturedAt));
+    const current = yield* fleetCurrentDocumentEffect(fleet, opened, "project", process);
+    const latest = yield* productTry("document.stale", () => documentMarkOf(current.document));
+    if (!sameDocumentMark(mark, latest))
+      return yield* productRefusal(
+        "The project changed during the read. Read again.",
+        "document.stale",
+      );
   });
   const read = Effect.fn("Project.read")(function* (key: string, input: unknown) {
     yield* fenceEffect;

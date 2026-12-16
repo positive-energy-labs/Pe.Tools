@@ -1,4 +1,8 @@
-import type { DocumentActTarget, DocumentLineageEvent } from "@pe/host-contracts/agent";
+import {
+  sameOpenFence,
+  type DocumentActTarget,
+  type DocumentLineageEvent,
+} from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireFields,
@@ -113,6 +117,7 @@ interface SessionEntry {
   lineage: DocumentLineageEvent[];
   cursor: { readonly incarnationId: string; readonly seq: number } | null;
   streamLost: boolean;
+  connection: string;
   closed: boolean;
   readonly waiting: SlotJob[];
   readonly notify: Queue.Queue<void>;
@@ -200,7 +205,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const sortedDocs = [...entry.documents.values()].sort((a, b) =>
             a.act.fence.openId.localeCompare(b.act.fence.openId),
           );
-          documents.push(...sortedDocs);
+          for (const doc of sortedDocs)
+            documents.push(
+              entry.streamLost || !transportComplete
+                ? doc
+                : { ...doc, connection: entry.connection },
+            );
           lineage.push(...entry.lineage);
         }
         return {
@@ -333,6 +343,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       ): Effect.fn.Return<Dispatched, never, Scope.Scope> {
         const { attempt, wireBody, active } = job;
         const initialRef = entry.ref;
+        const reviewed = attempt.reviewed;
         // One sender for this wire attempt, including while its initial POST is held.
         yield* Effect.forkScoped(
           Deferred.await(active.cancelRequested).pipe(
@@ -352,6 +363,24 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           }
 
           const isPost = method === "POST";
+          if (isPost && reviewed) {
+            const doc = entry.documents.get(reviewed.fence.openId);
+            if (
+              !transportComplete ||
+              entry.streamLost ||
+              entry.connection !== reviewed.connection ||
+              !doc ||
+              doc.changeRevision !== reviewed.changeRevision ||
+              !attempt.target ||
+              attempt.target.key !== reviewed.key ||
+              !sameOpenFence(attempt.target.fence, reviewed.fence) ||
+              doc.act.key !== reviewed.key ||
+              !sameOpenFence(doc.act.fence, reviewed.fence)
+            )
+              return refusedDispatched(
+                "The reviewed Revit opening or revision changed. Read and plan again.",
+              );
+          }
           const exchangeResult = yield* Effect.result(
             transport.exchange(
               attempt.sessionId,
@@ -657,6 +686,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                     // Preserve session and documents on transport loss; mark roster incomplete.
                     if (!entry.streamLost) {
                       entry.streamLost = true;
+                      entry.connection = crypto.randomUUID();
                       yield* publishEvent({ type: "roster", roster: buildRoster() });
                     }
                   }),
@@ -675,6 +705,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           lineage: [],
           cursor: null,
           streamLost: false,
+          connection: crypto.randomUUID(),
           closed: false,
           waiting: [],
           notify,
@@ -696,6 +727,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       const applyRoster = Effect.fn("RevitFleet.applyRoster")(function* (next: RevitRoster) {
+        if (transportComplete && !next.complete)
+          for (const entry of sessions.values()) entry.connection = crypto.randomUUID();
         transportComplete = next.complete;
         const found = new Map(next.sessions.map((ref) => [ref.sessionId, ref]));
 
@@ -773,7 +806,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             [BridgeWireFields.RequestId]: attempt.requestId,
             [BridgeWireFields.Key]: attempt.key,
             [BridgeWireFields.Body]: attempt.body ?? {},
-            ...(attempt.target ? { [BridgeWireFields.Target]: attempt.target } : {}),
+            ...(attempt.target
+              ? {
+                  [BridgeWireFields.Target]: attempt.reviewed
+                    ? { ...attempt.target, changeRevision: attempt.reviewed.changeRevision }
+                    : attempt.target,
+                }
+              : {}),
             ...(via ? { [BridgeWireFields.Via]: via } : {}),
           });
         } catch {

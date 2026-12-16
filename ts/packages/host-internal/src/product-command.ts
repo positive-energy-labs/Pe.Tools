@@ -12,9 +12,12 @@ import {
   type Claim,
   type WriteBoundaryBinding,
   type DocumentActTarget,
+  type DocumentMark,
 } from "@pe/host-contracts/agent";
 import {
   computeWriteSeal,
+  documentMarkOf,
+  sameDocumentMark,
   defineWorkWrite,
   Refused,
   resolveOpenDocument,
@@ -36,9 +39,7 @@ import {
   type StepRunner,
 } from "@pe/host-core";
 
-export type ProductDocumentMark = (
-  act: DocumentActTarget,
-) => Promise<{ observedSince: number | null; changedAt: number | null }>;
+export type ProductDocumentMark = (act: DocumentActTarget) => Promise<DocumentMark>;
 
 export const productRefusal = (message: string, problem = "domain.refused", status = 409) =>
   new Refused({ problem, message, status });
@@ -73,6 +74,7 @@ export const openProductDocument = Effect.fn("Product.openDocument")(function* (
   const resolved = yield* resolveOpenDocument(target);
   return {
     ...resolved,
+    mark: yield* productTry("document.stale", () => documentMarkOf(resolved.openDoc)),
     target: { kind: "document" as const, ...resolved.act, session: resolved.sessionId },
   };
 });
@@ -152,6 +154,20 @@ export const stepResult = (step: StepDispatched) => {
 
 type ProductBindR = RevitRead | WorkRead | HomeRead | FeedDeps | RequestIdentity;
 type Opening = Effect.Success<ReturnType<typeof openProductDocument>>;
+export const verifyDocumentMark = Effect.fn("Product.verifyDocumentMark")(function* (
+  opening: Opening,
+  provider?: ProductDocumentMark,
+) {
+  const latest = provider
+    ? yield* productIO("document.stale", () => provider(opening.act))
+    : (yield* openProductDocument(opening.target)).mark;
+  if (!sameDocumentMark(opening.mark, latest))
+    return yield* productRefusal(
+      "The document changed during review. Read and plan again.",
+      "document.stale",
+    );
+});
+
 type ProductWriteContext<D> = BindContext &
   Opening & {
     readonly doc: D;
@@ -229,10 +245,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             previewOnly ? undefined : confirmable(ctx.mintConfirmation, handle, doc, path),
         });
         const consumes = [consumedWork(handle, doc, [], work.editable), ...(p.consumes ?? [])];
-        // The desktop mark carries the host observation epoch across native reads. Portable callers use their opening revision.
-        const current = mark
-          ? yield* productIO("document.mark", () => mark(opening.act))
-          : { observedSince: null, changedAt: opening.openDoc.changeRevision };
+        yield* verifyDocumentMark(opening, mark);
         const input = {
           ...(authored && typeof authored === "object" ? authored : {}),
           ...admission,
@@ -242,8 +255,8 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           request: p.request,
           input,
           work: handle,
-          incarnation: opening.target,
-          documentMark: { ...opening.act, ...current },
+          incarnation: { target: opening.target, host: ctx.incarnation },
+          documentMark: opening.mark,
           evidence: p.evidence,
           consumed: consumes.filter(
             (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
@@ -274,7 +287,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
                 ...(selected ? [{ kind: "receipt" as const, id: selected.preview.id }] : []),
                 ...(p.claims ?? []),
               ],
-          consumes: [...consumes, ...sealedMarkProbe(opening.act.key, selected?.seal)],
+          consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
           footprint: previewOnly
             ? []
             : (p.footprint ?? [{ kind: "document", key: opening.act.key }]),

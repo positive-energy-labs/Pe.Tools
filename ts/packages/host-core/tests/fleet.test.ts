@@ -25,6 +25,7 @@ import {
   ActionJournal,
   BlobStore,
   hostCoreLayer,
+  documentMarkOf,
   writer,
   RequestIdentity,
   RevitTransport,
@@ -406,6 +407,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(roster1.complete).toBe(true);
         expect(roster1.documents).toEqual([
           {
+            connection: expect.any(String),
             sessionId: "s1",
             act: makeAct(DOC_KEY_1, "inc-1", "open-1", 1),
             title: "Hospital.rvt",
@@ -413,6 +415,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             changeRevision: 1,
           },
         ]);
+
+        const reviewedWrite = (requestId: string, doc: (typeof roster1.documents)[number]) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: doc.sessionId,
+            key: "fans.apply",
+            body: {},
+            target: doc.act,
+            reviewed: documentMarkOf(doc),
+            via: null,
+          });
 
         // Push DocumentChanged (seq 1, changeRevision 2) -> emits document-changed.
         yield* controls.revit.pushEvent(
@@ -439,6 +453,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           expect(changed.document.act).toEqual(makeAct(DOC_KEY_1, "inc-1", "open-1", 1));
         }
 
+        const stale = yield* reviewedWrite("stale-edit", roster1.documents[0]!);
+        expect(stale.outcome.kind).toBe("refused");
+        expect(controls.revit.executionCount("s1", "stale-edit")).toBe(0);
+
         // 25s of SSE silence on TestClock -> TransportLost -> complete:false while preserving s1 & doc-1!
         yield* TestClock.adjust("25 seconds");
         const degraded = yield* nextEventMatching(
@@ -450,6 +468,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(rosterDegraded.complete).toBe(false);
         expect(rosterDegraded.sessions.map((s) => s.sessionId)).toEqual(["s1"]);
         expect(rosterDegraded.documents).toHaveLength(1);
+        expect(rosterDegraded.documents[0]?.connection).toBeUndefined();
 
         // After 500ms reconnect delay, push seq 2 -> stream recovers and complete returns to true.
         yield* TestClock.adjust("500 millis");
@@ -473,6 +492,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             e.roster.documents[0]?.changeRevision === 3,
         );
 
+        const recovered = (yield* fleet.roster).documents[0]!;
+        expect(recovered.connection).not.toBe(roster1.documents[0]?.connection);
         // Roster update with `complete: false` and empty sessions MUST preserve s1 & doc-1 (absence != death).
         yield* controls.revit.setRoster({ sessions: [], complete: false });
         yield* nextEventMatching(
@@ -482,6 +503,16 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const preserved = yield* fleet.roster;
         expect(preserved.sessions.map((s) => s.sessionId)).toEqual(["s1"]);
         expect(preserved.documents).toHaveLength(1);
+
+        // Even the same opening and revision cannot authorize a review across a blind interval.
+        yield* controls.revit.setRoster({ sessions: [s1], complete: true });
+        yield* nextEventMatching(eventQueue, (e) => e.type === "roster" && e.roster.complete);
+        const lost = yield* reviewedWrite("stale-connection", recovered);
+        expect(lost.outcome.kind).toBe("refused");
+        expect(controls.revit.executionCount("s1", "stale-connection")).toBe(0);
+        const fresh = yield* reviewedWrite("fresh-review", (yield* fleet.roster).documents[0]!);
+        expect(fresh.outcome.kind).toBe("succeeded");
+        expect(controls.revit.executionCount("s1", "fresh-review")).toBe(1);
 
         // Roster update with `complete: true` and empty sessions DOES end s1 and emits session-ended.
         yield* controls.revit.setRoster({ sessions: [], complete: true });

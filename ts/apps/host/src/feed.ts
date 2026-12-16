@@ -9,14 +9,19 @@ import { feedEventSchema } from "@pe/host-contracts/agent/feed";
 import { z } from "zod";
 import type { HostEvent, HostFactEntry } from "./host-facts.ts";
 
-import { FactClock, HostFactStart } from "@pe/host-core";
+import {
+  documentFreshnessVersion,
+  FactClock,
+  HostFactStart,
+  type FleetDocument,
+  type RevitFleet,
+} from "@pe/host-core";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
 import type { RouteWorkspace } from "@pe/runtime";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Stream } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { requireHostMount } from "./command-registry.ts";
 import { DesktopHostConfig, desktopPeDbPath } from "./desktop-config.ts";
-import type { DocumentMarks } from "./document-marks.ts";
 import { HostFacts } from "./host-facts.ts";
 
 type FeedEvent = z.infer<typeof feedEventSchema>;
@@ -111,13 +116,13 @@ export function notifyCaptureChanged(event: CaptureChanged): void {
  * Publish what the host's other owners change: each Work commit's own `host_fact` row, and a
  * reading invalidation for every Revit document change and every stored reading that moved.
  */
-export function publishFeedSources(
+export const publishFeedSources = Effect.fn("Feed.publishSources")(function* (
   facts: HostFacts,
   sources: {
     readonly workspace: Pick<RouteWorkspace, "subscribe" | "changed">;
-    readonly marks: Pick<DocumentMarks, "subscribe">;
+    readonly fleet: RevitFleet["Service"];
   },
-): () => void {
+) {
   const quiet = quietReadings(facts);
   const onCapture = (event: CaptureChanged) => {
     switch (event.kind) {
@@ -135,6 +140,26 @@ export function publishFeedSources(
         return;
     }
   };
+  let previous: readonly FleetDocument[] = [];
+  yield* Effect.forkScoped(
+    Stream.runForEach(sources.fleet.events, (event) =>
+      Effect.sync(() => {
+        if (event.type === "document-changed")
+          return quiet.dep(feedDep.document(event.document.act.key));
+        const next =
+          event.type === "session-ended"
+            ? previous.filter((doc) => doc.sessionId !== event.sessionId)
+            : event.roster.documents;
+        const current = new Map(next.map((doc) => [documentFreshnessVersion(doc), doc]));
+        for (const old of previous) {
+          const row = current.get(documentFreshnessVersion(old));
+          if (!row || row.act.key !== old.act.key || row.connection !== old.connection)
+            quiet.dep(feedDep.document(old.act.key));
+        }
+        previous = next;
+      }),
+    ),
+  );
   captureListeners.add(onCapture);
   const releases = [
     sources.workspace.subscribe(() => facts.publish()),
@@ -146,7 +171,6 @@ export function publishFeedSources(
           .changed(key, event.revision)
           .catch((error) => console.error("Work announcement failed", error));
     }),
-    sources.marks.subscribe((changed) => changed.map(feedDep.document).forEach(quiet.dep)),
     () => {
       captureListeners.delete(onCapture);
     },
@@ -155,7 +179,7 @@ export function publishFeedSources(
     for (const release of releases) release?.();
     quiet.close();
   };
-}
+});
 
 /** One reading fact per key per burst: a source that fires many times in one edit publishes once. */
 function quietReadings(facts: Pick<HostFacts, "append">) {

@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
 import { workHandleForRoute, workHandleSchema, type Command, type WorkHandle } from "./command.ts";
-import { documentKeySchema, openFenceSchema } from "./document-key.ts";
+import { documentMarkSchema } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
+export type { DocumentMark } from "./document-key.ts";
 
 /** Operation options are authored cells; suggestions never authorize a write. */
 export const writeIntentSchema = z.record(
@@ -12,20 +13,14 @@ export const writeIntentSchema = z.record(
 
 /**
  * What a plan returns and apply rechecks (ADR 0030 rule 4): the derived request, the consumed Work
- * handles and revisions, the document mark and the dependency hash. The mark is the host's own
- * change mark for the exact document the plan read: a later Revit change moves `changedAt`, a host
- * restart moves `observedSince`, and either one is "plan changed". No separate freshness probe.
+ * handles and revisions, the SDK opening and revision captured before the read, and the dependency hash.
+ * Losing the host connection invalidates review independently of the SDK revision.
  */
 export const writeSealSchema = z.object({
   caller: callerSchema,
   requestHash: z.string(),
   work: z.unknown(),
-  documentMark: z.object({
-    key: documentKeySchema,
-    fence: openFenceSchema,
-    observedSince: z.number().nullable(),
-    changedAt: z.number().nullable(),
-  }),
+  documentMark: documentMarkSchema,
   incarnation: z.unknown(),
   dependencies: z.string(),
 });

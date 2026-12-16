@@ -60,7 +60,6 @@ import type { DesktopHostServices } from "./compose.ts";
 import { contentHomes, contentHomesFound, observeContentRoots } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { assertFresh, HostDocumentMarks } from "./document-marks.ts";
 import { doorPermissionMiddleware } from "./door-permission.ts";
 import { feedRoute, openHostFacts } from "./feed.ts";
 import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
@@ -851,15 +850,13 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(baseServices));
-  const services = familiesReaderLayer.pipe(Layer.provideMerge(marksServices));
+  const services = familiesReaderLayer.pipe(Layer.provideMerge(baseServices));
   return { routes, services, inProc: inProcProxy };
 }
 
 const familiesReaderLayer = FamiliesReader.layer(
   Effect.gen(function* () {
     const config = yield* DesktopHostConfig;
-    const marks = yield* HostDocumentMarks;
     const cacheDb = yield* CacheDb;
     const launch = peRevitLaunchForConfig(config);
     const scratch = productScratchPath(config.rootPath);
@@ -873,7 +870,6 @@ const familiesReaderLayer = FamiliesReader.layer(
 
     return {
       store: makeFamiliesHeavyStore,
-      assertFresh: (document, capturedAt) => assertFresh(marks, document, capturedAt),
       documentRow: fleetRosterRow,
       readNative: readFleet,
       workerDocument: (fleet, sdkSession, openId) =>
