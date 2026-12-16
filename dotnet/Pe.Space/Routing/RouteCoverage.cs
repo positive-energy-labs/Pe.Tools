@@ -98,13 +98,9 @@ public sealed partial class CorridorRouter {
         return uncertain;
     }
 
-    private static bool RigidFrame(SourceObservation source) {
-        var m = source.ToHost;
-        Vec3 Column(int i) => new(m[i], m[i + 1], m[i + 2]);
-        var frame = new Frame3(Column(12), Column(0), Column(4), Column(8));
-        return m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1 && frame.Orthonormal
-            && (source.Placement.LinkUniqueId != null || frame == new Frame3(default, Vec3.UnitX, new(0, 1, 0), Vec3.UnitZ));
-    }
+    private static bool RigidFrame(SourceObservation source) =>
+        Frame3.TryFromMatrix(source.ToHost, out var frame) && frame.IsRigid
+        && (source.Placement.LinkUniqueId != null || frame.IsIdentity);
 
     // A paired edge graph alone cannot exclude a folded shell. Require every triangle to
     // support the convex hull with the same winding. Then require one closed component

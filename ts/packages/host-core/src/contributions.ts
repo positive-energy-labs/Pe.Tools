@@ -45,3 +45,57 @@ export class RhvacRunner extends Context.Service<
       ),
   });
 }
+
+/* ── SpaceRunner: offline portable spatial replay runner ─────────────────────────────────── */
+/** One content-addressed binary geometry chunk supplied alongside a replay request. */
+export interface SpaceRunnerChunk {
+  /** Lowercase 64-char SHA-256 hex digest matching `GeometryChunkRef.sha256`. */
+  readonly sha256: string;
+  /** Raw `PESG` v1 binary chunk bytes. */
+  readonly bytes: Uint8Array;
+}
+
+/** One bounded offline replay request executed by `Pe.Space.Runner`. */
+export interface SpaceRunnerRequest {
+  /** Versioned `SpaceReplayRequest` JSON payload (camelCase C# contract). */
+  readonly request: unknown;
+  /** Deduplicated binary geometry chunks referenced by `request.snapshot.chunks`. */
+  readonly chunks: ReadonlyArray<SpaceRunnerChunk>;
+  /** Optional per-request execution timeout in milliseconds. */
+  readonly timeoutMs?: number;
+  /** Optional caller abort signal that terminates the runner process cleanly. */
+  readonly signal?: AbortSignal;
+}
+
+export class SpaceRunnerError extends Schema.TaggedError<SpaceRunnerError>()("SpaceRunnerError", {
+  /**
+   * `unavailable`: no desktop runner binary here (cloud, Gate 3, or missing installed runner).
+   * `invalid`: malformed request, protocol/framing error, or undecodable runner stdout.
+   * `timeout`: runner exceeded its bounded execution timeout and was terminated.
+   * `cancelled`: caller interrupted or aborted execution and runner was terminated.
+   * `failed`: runner failed to spawn or exited with a non-zero status.
+   */
+  code: Schema.Literals(["unavailable", "invalid", "timeout", "cancelled", "failed"]),
+  message: Schema.String,
+  stderr: Schema.optional(Schema.String),
+  exitCode: Schema.optional(Schema.Number),
+}) {}
+
+export class SpaceRunner extends Context.Service<
+  SpaceRunner,
+  {
+    /** Executes one bounded offline spatial replay and returns the parsed `SpaceReplayResponse` JSON. */
+    readonly replay: (request: SpaceRunnerRequest) => Effect.Effect<unknown, SpaceRunnerError>;
+  }
+>()("pe/SpaceRunner") {
+  /** Cloud and Gate 3: every replay refuses as `unavailable`. */
+  static readonly unavailable = Layer.succeed(SpaceRunner, {
+    replay: () =>
+      Effect.fail(
+        new SpaceRunnerError({
+          code: "unavailable",
+          message: "Offline Space replay runs only on the desktop host with Pe.Space.Runner.",
+        }),
+      ),
+  });
+}

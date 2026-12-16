@@ -1,0 +1,225 @@
+using System.Runtime.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Serialization;
+
+namespace Pe.Shared.RevitData.Space;
+
+/// <summary>Shared protocol constants and canonical JSON serializer settings for offline spatial replay.</summary>
+public static class SpaceReplayProtocol {
+    public const int SchemaVersion = 1;
+    public const int ChunkFormatVersion = 1;
+    public const string DefaultRuleVersion = "space-replay/1";
+    /// <summary>4-byte ASCII magic header for length-framed Pe.Space.Runner stdin messages.</summary>
+    public const string FrameMagic = "PESR";
+    /// <summary>4-byte ASCII magic header for binary source-local geometry chunks.</summary>
+    public const string ChunkMagic = "PESG";
+
+    public static JsonSerializerSettings CreateJsonSettings() => new() {
+        NullValueHandling = NullValueHandling.Ignore,
+        DateTimeZoneHandling = DateTimeZoneHandling.Utc,
+        ContractResolver = new CamelCasePropertyNamesContractResolver {
+            NamingStrategy = new CamelCaseNamingStrategy {
+                ProcessDictionaryKeys = false,
+                OverrideSpecifiedNames = false
+            }
+        },
+        Converters = [new StringEnumConverter()]
+    };
+}
+
+/// <summary>Vertex coordinate precision recorded inside a persisted source-local geometry chunk.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum GeometryCoordinatePrecision {
+    [EnumMember(Value = "float64")] Float64,
+    [EnumMember(Value = "float32")] Float32
+}
+
+/// <summary>Supported offline spatial replay questions over a persisted observation snapshot.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SpaceReplayQuestionKind {
+    [EnumMember(Value = "route")] Route,
+    [EnumMember(Value = "clearance")] Clearance,
+    [EnumMember(Value = "containment")] Containment,
+    [EnumMember(Value = "corridor")] Corridor
+}
+
+/// <summary>Top-level replay outcome. <see cref="Gap" /> leaves clearance/containment UNKNOWN and never certifies CLEAR.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SpaceReplayStatus {
+    [EnumMember(Value = "answered")] Answered,
+    [EnumMember(Value = "gap")] Gap
+}
+
+/// <summary>Named reason a persisted observation could not certify an offline replay question.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SpaceReplayGapKind {
+    [EnumMember(Value = "other-document")] OtherDocument,
+    [EnumMember(Value = "other-opening")] OtherOpening,
+    [EnumMember(Value = "incompatible-revision")] IncompatibleRevision,
+    [EnumMember(Value = "outside-reach")] OutsideReach,
+    [EnumMember(Value = "broader-rules")] BroaderRules,
+    [EnumMember(Value = "omitted")] Omitted,
+    [EnumMember(Value = "unloaded-source")] UnloadedSource,
+    [EnumMember(Value = "incomplete-basis")] IncompleteBasis,
+    [EnumMember(Value = "missing-chunk")] MissingChunk,
+    [EnumMember(Value = "corrupt-chunk")] CorruptChunk,
+    [EnumMember(Value = "invalid-snapshot")] InvalidSnapshot,
+    [EnumMember(Value = "unsupported-question")] UnsupportedQuestion
+}
+
+/// <summary>Point containment verdict against closed solids in a replayed region.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum PointContainmentVerdict {
+    [EnumMember(Value = "UNKNOWN")] Unknown,
+    [EnumMember(Value = "INSIDE")] Inside,
+    [EnumMember(Value = "OUTSIDE")] Outside
+}
+
+/// <summary>Content-addressed metadata for one source-local geometry chunk (never pre-placed in host coordinates).</summary>
+public sealed record GeometryChunkRef(
+    string Sha256,
+    long ByteLength,
+    ObservationKey Key,
+    string Category,
+    GeometryCoordinatePrecision Precision,
+    int RowCount,
+    int TriangleCount,
+    bool HasCurves = false,
+    int FormatVersion = SpaceReplayProtocol.ChunkFormatVersion
+);
+
+/// <summary>One element observed under a specific placement, referencing a content-addressed local geometry chunk when acquired.</summary>
+public sealed record PlacedElementRef(
+    long ElementId,
+    string SubjectUniqueId,
+    string? ChunkSha256,
+    AcquisitionOutcome Outcome,
+    AcquisitionReason Reason,
+    Aabb? HostBox = null
+);
+
+/// <summary>All elements observed through one placement (host or linked document instance).</summary>
+public sealed record PlacedSourceSnapshot(
+    int SourceIndex,
+    SourceKind Kind,
+    Placement Placement,
+    string? DocumentKey,
+    IReadOnlyList<PlacedElementRef> Elements
+);
+
+/// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
+/// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.</summary>
+public sealed record SpaceObservationSnapshot(
+    int SchemaVersion,
+    string ObservationId,
+    DateTime ObservedAt,
+    string RuleVersion,
+    string Frame,
+    SearchedRegion Region,
+    IReadOnlyList<CoverageGap> Coverage,
+    IReadOnlyList<PlacedSourceSnapshot> Sources,
+    IReadOnlyList<GeometryChunkRef> Chunks
+);
+
+/// <summary>Swept profile clearance check along an ordered polyline in host internal feet.</summary>
+public sealed record SweepClearanceRequest(
+    double[][] Polyline,
+    double WidthFt,
+    double HeightFt,
+    double ClearanceFt,
+    FilterRequest? Filter = null
+);
+
+/// <summary>Point containment query against closed solids in host internal feet.</summary>
+public sealed record PointContainmentRequest(
+    double[] Point,
+    FilterRequest? Filter = null
+);
+
+/// <summary>Stamped point containment answer against closed solids in a covered region.</summary>
+public sealed record PointContainmentAnswer(
+    SpatialEvidence Evidence,
+    PointContainmentVerdict Verdict,
+    SubjectExclusion? ContainingSubject,
+    Handle? ContainingHandle,
+    string? Reason,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>Corridor bounding-box obstacle query in host internal feet.</summary>
+public sealed record CorridorQueryRequest(
+    double[] Box,
+    FilterRequest? Filter = null
+);
+
+/// <summary>One placed obstacle overlapping a queried corridor box.</summary>
+public sealed record CorridorObstacle(
+    Handle Handle,
+    Placement Placement,
+    Aabb Box,
+    int Triangles
+);
+
+/// <summary>Stamped corridor obstacle query result over a covered region.</summary>
+public sealed record CorridorQueryAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<CorridorObstacle> Obstacles,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
+public sealed record SpaceReplayQuestion(
+    SpaceReplayQuestionKind Kind,
+    RouteRequest? Route = null,
+    SweepClearanceRequest? Clearance = null,
+    PointContainmentRequest? Containment = null,
+    CorridorQueryRequest? Corridor = null
+);
+
+/// <summary>Named refusal describing why an offline replay could not certify an answer.</summary>
+public sealed record SpaceReplayGap(
+    SpaceReplayGapKind Kind,
+    string Reason,
+    RegionGap? RegionGap = null,
+    string? ChunkSha256 = null,
+    Placement? Placement = null,
+    string? SubjectUniqueId = null
+);
+
+/// <summary>Dated provenance preserved on every replay response, including gaps.</summary>
+public sealed record SpaceReplayProvenance(
+    string ObservationId,
+    DateTime ObservedAt,
+    string DocumentKey,
+    DocumentOpenFence Fence,
+    long Revision,
+    string RuleVersion,
+    int SchemaVersion,
+    IReadOnlyList<SourceObservation> Sources
+);
+
+/// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.</summary>
+public sealed record SpaceReplayRequest(
+    int SchemaVersion,
+    SpaceObservationSnapshot Snapshot,
+    SpaceReplayQuestion Question,
+    string? ExpectedDocumentKey = null,
+    DocumentOpenFence? ExpectedFence = null,
+    long? ExpectedRevision = null,
+    IReadOnlyList<SourceObservation>? ExpectedSources = null
+);
+
+/// <summary>Versioned replay response emitted by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
+public sealed record SpaceReplayResponse(
+    int SchemaVersion,
+    SpaceReplayStatus Status,
+    SpaceReplayProvenance Provenance,
+    SpaceReplayGap? Gap = null,
+    RouteAnswer? Route = null,
+    SweepAnswer? Clearance = null,
+    PointContainmentAnswer? Containment = null,
+    CorridorQueryAnswer? Corridor = null,
+    double ReplayMs = 0
+);

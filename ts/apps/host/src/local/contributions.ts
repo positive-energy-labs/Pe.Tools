@@ -257,6 +257,14 @@ export interface DesktopContributionsOptions {
   readonly revitCliStepOptions?: RevitCliStepOptions;
 }
 
+export {
+  desktopSpaceRunnerLayer,
+  encodeSpaceReplayFrame,
+  resolveSpaceRunnerExecutable,
+  type DesktopSpaceRunnerOptions,
+  type SpaceRunnerCommand,
+} from "./space-runner.ts";
+
 /** Convenience `HostContributions` Layer bundling desktop steps, and optional routes. */
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,

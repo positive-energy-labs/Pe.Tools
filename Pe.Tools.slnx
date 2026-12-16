@@ -81,4 +81,5 @@
 
     <Project Path="dotnet/Pe.Shared.StorageRuntime/Pe.Shared.StorageRuntime.csproj" />
     <Project Path="dotnet/Pe.Space/Pe.Space.csproj" />
+    <Project Path="dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj" />
 </Solution>

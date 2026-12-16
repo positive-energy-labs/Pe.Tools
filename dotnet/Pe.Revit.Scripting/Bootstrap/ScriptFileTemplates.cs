@@ -22,7 +22,8 @@ internal static class ScriptFileTemplates {
         "Pe.Revit.Scripting",
         "Pe.Revit.Scripting.Context",
         "Pe.Shared.RevitData",
-        "Pe.Shared.RevitData.Schedules"
+        "Pe.Shared.RevitData.Schedules",
+        "Pe.Space"
     ];
 
     /// <summary>
@@ -120,7 +121,7 @@ internal static class ScriptFileTemplates {
         A script compiles and runs against exactly three sources:
 
         - the framework assemblies already loaded in the Revit process - `System*`, `Microsoft*`, `mscorlib`, `netstandard`, `WindowsBase`, `PresentationCore`, `PresentationFramework`. These are automatic.
-        - every `<Reference>` and `<PackageReference>` you add in the pod's `{{ScriptingWorkspaceLayout.ProjectFileName}}`, plus the references this machine supplies: the scripting runtime, its `Pe.Revit*` siblings, `Pe.Shared.HostContracts`, `Pe.Shared.Product`, `Pe.Shared.RevitData`, `Newtonsoft.Json`, `RevitAPI`, and `RevitAPIUI`.
+        - every `<Reference>` and `<PackageReference>` you add in the pod's `{{ScriptingWorkspaceLayout.ProjectFileName}}`, plus the references this machine supplies: the scripting runtime, its `Pe.Revit*` siblings, `Pe.Shared.HostContracts`, `Pe.Shared.Product`, `Pe.Shared.RevitData`, `Pe.Space`, `Newtonsoft.Json`, `RevitAPI`, and `RevitAPIUI`.
         - NuGet packages already present in the local package cache. A package that is not installed is a resolve error, not a download.
 
         Any other assembly Revit has loaded is reachable, but not automatically: add a `<Reference>` naming it, with a `<HintPath>` to its dll, in `{{ScriptingWorkspaceLayout.ProjectFileName}}`. To point at your own build of an assembly this machine already supplies, write `<Reference Update="Name">` with your `<HintPath>`; yours wins. At run time the resolver prefers the copy Revit already has loaded over the file on disk unless the disk build differs, so what the script compiles against and what it runs against are the same build.

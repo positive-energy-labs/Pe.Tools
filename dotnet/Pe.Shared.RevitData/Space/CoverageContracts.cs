@@ -145,6 +145,8 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     public bool Reused { get; init; }
     /// <summary>Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.</summary>
     public RegionRebase? Rebase { get; init; }
+    /// <summary>Immutable persisted observation id when this evidence came from a retained offline snapshot.</summary>
+    public string? ObservationId { get; init; }
 
     /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
