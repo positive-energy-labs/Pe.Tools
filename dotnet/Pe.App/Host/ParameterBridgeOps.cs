@@ -11,12 +11,17 @@ namespace Pe.App.Host;
 ///     transaction, and conflicting aliases refuse. A refused edit is an answer, never a reason to retry by name.
 /// </summary>
 internal static class ParameterBridgeOps {
-    [Op("revit.apply.parameter-values", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write element parameter values in one transaction, including parameters no schedule shows. Read first: a dry run resolves each edit (parameterId exactly, or parameterName for discovery) and returns its current evidence (element, parameter, storage, read-only, hasValue, raw value). A wet run addresses each edit by parameterId and carries that evidence as expected; stale or missing evidence refuses the edit, identical edits to one parameter write once, and differing edits to one parameter refuse together.", Title = "Apply Parameter Values", Finds = ["parameters", "apply", "mutation", "elements", "unscheduled", "evidence", "expected", "write"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"dryRun\": true, \"edits\": [{ \"elementId\": 12345, \"parameterName\": \"Mark\", \"value\": \"AHU-1\" }] }")]
+    [Op("revit.apply.parameter-values", OpSubject.Elements, OpTouches.Metadata, Internal = true,
+        Does = "Write element parameter values in one transaction, including parameters no schedule shows. First call revit.detail.parameter-values with parameterId or parameterName. For each edit, use the returned current.parameterId and copy current into expected. Missing or stale evidence refuses the edit. Identical edits to one parameter write once. Conflicting edits to one parameter are refused together.",
+        Title = "Apply Parameter Values", Finds = ["parameters", "apply", "mutation", "elements", "unscheduled", "evidence", "expected", "write"],
+        Actor = OpActor.Any, Cost = OpCost.Mutation,
+        Example = """{ "edits": [{ "elementId": 12345, "parameterId": -1001203, "value": "AHU-2", "expected": { "elementId": 12345, "parameterId": -1001203, "parameterName": "Mark", "storageType": "String", "isReadOnly": false, "hasValue": true, "rawValue": "AHU-1" } }] }""")]
     private static ParameterValueApplyData Apply(ParameterValueApplyRequest request, RevitDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         // The mode is the entry (ADR 0028): the evidence read is revit.detail.parameter-values.
         if (request.DryRun)
-            throw BridgeOperationExceptions.BadRequest("This entry writes; read evidence through revit.detail.parameter-values.");
+            throw BridgeOperationExceptions.BadRequest("This entry writes. Read evidence through revit.detail.parameter-values.",
+                [BridgeOperationExceptions.Issue("$.dryRun", Pe.Revit.Loader.BridgeWire.Codes.BadBody, "Omit dryRun when applying values.", null)]);
         var target = document.Value;
         if (target.IsReadOnly)
             throw BridgeOperationExceptions.Conflict("The document is read-only. Open a writable document, or plan to read evidence.");
