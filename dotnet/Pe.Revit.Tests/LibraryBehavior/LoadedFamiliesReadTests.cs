@@ -1,5 +1,7 @@
+using Autodesk.Revit.DB.Structure;
 using Newtonsoft.Json;
 using Pe.Revit.DocumentData.Families.Extraction;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.DocumentData.Families.Loaded.Collectors;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
@@ -67,6 +69,113 @@ public sealed class LoadedFamiliesReadTests {
             Assert.That(project.PrepareFamilyRead(filter).Source!.Version, Is.Not.EqualTo(prepared.Source.Version),
                 "A saved type edit must change the worker input identity.");
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
+    /// <summary>
+    ///     Each edit's Check verdict over the SDK history must lead to the reading a fresh Prepare/Extract/Matrix
+    ///     produces: Unaffected reuses the prior reading, Counts re-runs only the Matrix over the prior records.
+    /// </summary>
+    [Test]
+    public void Check_verdicts_lead_to_the_reading_a_fresh_read_produces() {
+        var application = this._ui.Application;
+        using var tracker = new DocumentTracker(this._ui);
+        var project = RevitFamilyFixtureHarness.CreateProjectDocument(application);
+        try {
+            var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(LoadedFamiliesReadTests));
+            var first = LoadBox(application, project, output, "PE Relevance A");
+            var second = LoadBox(application, project, output, "PE Relevance B");
+            FamilySymbol Symbol(Family family) => (FamilySymbol)project.GetElement(family.GetFamilySymbolIds().First());
+            var level = new FilteredElementCollector(project).OfClass(typeof(Level)).Cast<Level>().First();
+            Edit(project, "activate", () => {
+                foreach (var symbol in new[] { Symbol(first), Symbol(second) }.Where(symbol => !symbol.IsActive))
+                    symbol.Activate();
+            });
+            var filter = new LoadedFamiliesFilter { FamilyNames = [first.Name, second.Name] };
+            var prior = FreshRead(project, filter);
+            var basis = PeDocumentIdentity.Observe(project);
+            FamilyInstance placed = null!;
+
+            void Step(string edit, FamiliesRelevanceVerdict expected, long[] familyIds, Action act) {
+                act();
+                var after = PeDocumentIdentity.Observe(project);
+                var check = FamiliesRelevance.Check(project, basis);
+                var fresh = FreshRead(project, filter);
+                var reused = expected switch {
+                    FamiliesRelevanceVerdict.Unaffected => prior,
+                    FamiliesRelevanceVerdict.Counts => Matrix(project, filter, prior.Families),
+                    _ => null
+                };
+                Assert.Multiple(() => {
+                    Assert.That(check.Verdict, Is.EqualTo(expected), $"{edit}: {check.Reason}");
+                    Assert.That(check.FamilyIds, Is.EqualTo(familyIds), edit);
+                    Assert.That(check.Span.Before, Is.EqualTo(basis.ToWire()), $"{edit}: span starts at the prior basis");
+                    Assert.That(check.Span.After, Is.EqualTo(after.ToWire()), $"{edit}: span ends at the current basis");
+                    if (reused != null)
+                        Assert.That(JsonConvert.SerializeObject(reused), Is.EqualTo(JsonConvert.SerializeObject(fresh)),
+                            $"{edit}: the {expected} reading differs from a fresh read");
+                });
+                (prior, basis) = (fresh, after);
+            }
+
+            Step("place an instance in empty space", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "place",
+                () => placed = project.Create.NewFamilyInstance(new XYZ(100, 100, 0), Symbol(first), level, StructuralType.NonStructural)));
+            Step("retype the instance to the other family", FamiliesRelevanceVerdict.Counts, [],
+                () => Edit(project, "retype", () => placed.Symbol = Symbol(second)));
+            Step("edit a type parameter", FamiliesRelevanceVerdict.Authored, [first.Id.Value()], () => Edit(project, "type parameter",
+                () => Symbol(first).get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION).Set("relevance")));
+            Step("delete the instance", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "delete", () => project.Delete(placed.Id)));
+            Step("move nothing a family reads", FamiliesRelevanceVerdict.Unaffected, [],
+                () => Edit(project, "project name", () => project.ProjectInformation.Name = "relevance"));
+
+            // An empty group rollback either moves nothing (an empty span, unaffected) or names no elements
+            // (unknown). It is never read as a family or count change.
+            using (var group = new TransactionGroup(project, "empty")) {
+                group.Start();
+                group.RollBack();
+            }
+            var empty = FamiliesRelevance.Check(project, basis);
+            Assert.That(empty.Verdict, Is.EqualTo(empty.Span.After == empty.Span.Before
+                ? FamiliesRelevanceVerdict.Unaffected
+                : FamiliesRelevanceVerdict.Unknown), empty.Reason);
+
+            // A rolled-back authored edit must never read as unaffected.
+            using (var group = new TransactionGroup(project, "rolled back")) {
+                group.Start();
+                Edit(project, "type parameter", () => Symbol(second).get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION).Set("gone"));
+                group.RollBack();
+            }
+            var rolledBack = FamiliesRelevance.Check(project, basis);
+            Assert.That(rolledBack.Verdict, Is.AnyOf(FamiliesRelevanceVerdict.Authored, FamiliesRelevanceVerdict.Unknown),
+                rolledBack.Reason);
+            Assert.That(JsonConvert.SerializeObject(FreshRead(project, filter)), Is.EqualTo(JsonConvert.SerializeObject(prior)));
+        } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
+    private static readonly RevitDataOutputBudget Budget = new() { MaxEntries = 100, MaxSamplesPerEntry = 1000 };
+
+    private static LoadedFamiliesMatrixData FreshRead(Document project, LoadedFamiliesFilter filter) =>
+        Matrix(project, filter, project.PrepareFamilyRead(filter).Source!.Families
+            .Select(family => project.ReadLoadedFamilySnapshot(family.FamilyId).Families.Single()).ToList());
+
+    private static LoadedFamiliesMatrixData Matrix(Document project, LoadedFamiliesFilter filter,
+        IReadOnlyList<FamilySnapshotRecord> records) =>
+        LoadedFamiliesMatrixCollector.Collect(project, filter, budget: Budget, includeTempPlacement: false,
+            snapshotCache: project.WithFamilySnapshots(records, new EmptyCache()));
+
+    private static void Edit(Document project, string name, Action act) {
+        using var transaction = new Transaction(project, name);
+        transaction.Start();
+        act();
+        transaction.Commit();
+    }
+
+    private static Family LoadBox(Application application, Document project, string output, string name) {
+        var path = Path.Combine(output, name + ".rfa");
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(application, BuiltInCategory.OST_GenericModel, name);
+        try {
+            family.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = true });
+        } finally { RevitFamilyFixtureHarness.CloseDocument(family); }
+        return RevitFamilyFixtureHarness.LoadFamilyIntoProject(application, project, path);
     }
 
     private sealed class EmptyCache : IFamilySnapshotCache {

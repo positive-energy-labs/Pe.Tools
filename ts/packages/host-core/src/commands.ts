@@ -147,7 +147,12 @@ export const sealDiff = (prev: WriteSeal | undefined, next: WriteSeal): string[]
 export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
   if (!doc.connection)
     throw refuse("document.stale", "The connection to Revit was lost. Read again before applying.");
-  return { ...doc.act, changeRevision: doc.changeRevision, connection: doc.connection };
+  return {
+    ...doc.act,
+    ...(doc.source !== undefined ? { source: doc.source } : {}),
+    changeRevision: doc.changeRevision,
+    connection: doc.connection,
+  };
 }
 
 export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMark) =>

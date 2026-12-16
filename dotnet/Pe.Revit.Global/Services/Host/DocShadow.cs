@@ -14,7 +14,6 @@ namespace Pe.Revit.Global.Services.Host;
 /// <summary>One shadow per SDK opening. Save As moves its basis, never its owner.</summary>
 internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotCache {
     private const int MaxProjectBrowserEntries = 16;
-    private const int OversizedDeltaThreshold = 512;
     private static readonly ConcurrentDictionary<(string, string), DocShadow> Shadows = new();
     private DocumentBasis? _basis;
 
@@ -42,7 +41,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         if (change.Complete && shadow._basis == change.After) return;
         if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
         else if (!sandbox && change.Kind == DocumentChangeKind.Edit)
-            shadow.Apply(change, id => ClassifyElement(tracked.Resolve(), id));
+            shadow.Apply(change, id => FamiliesRelevance.ClassifyElement(tracked.Resolve(), id));
         shadow._basis = change.After;
     }
 
@@ -136,7 +135,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             return;
         }
 
-        if (totalIds > OversizedDeltaThreshold) {
+        if (totalIds > FamiliesRelevance.OversizedChangeThreshold) {
             this.Clear($"oversized delta ({totalIds} ids)");
             return;
         }
@@ -223,36 +222,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
                 return this._projectBrowserIndexes.Count;
         }
     }
-
-    private static DeltaImpact ClassifyElement(RevitDocument document, long id) {
-        var element = ScheduleFreeGet(document, id);
-        return element switch {
-            Family family => new DeltaImpact(family.Id.Value(), false, false),
-            FamilySymbol symbol => new DeltaImpact(symbol.Family?.Id.Value(), false, false),
-            ViewSchedule => new DeltaImpact(null, true, true), // schedule fields feed evidence; schedules list feeds browser
-            View or Level => new DeltaImpact(null, true, false),
-            ParameterElement => new DeltaImpact(null, false, true),
-            null => new DeltaImpact(null, true, true), // unresolvable: conservative
-            _ => DeltaImpact.None
-        };
-    }
-
-    private static Element? ScheduleFreeGet(RevitDocument document, long id) {
-        try {
-            return document.GetElement(id.ToElementId());
-        } catch {
-            return null;
-        }
-    }
-}
-
-/// <summary>What one changed element implies for the shadow's sections.</summary>
-internal readonly record struct DeltaImpact(
-    long? EvictFamilyId,
-    bool AffectsBrowserStructure,
-    bool AffectsParameterEvidence
-) {
-    public static readonly DeltaImpact None = new(null, false, false);
 }
 
 internal sealed record ProjectBrowserShadowKey(string Sections, int MaxSamples, ProjectBrowserResultView View) {

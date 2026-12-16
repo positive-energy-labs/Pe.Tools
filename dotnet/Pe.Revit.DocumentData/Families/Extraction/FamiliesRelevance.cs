@@ -1,0 +1,99 @@
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Loader.Documents;
+using Pe.Shared.RevitData;
+
+namespace Pe.Revit.DocumentData.Families.Extraction;
+
+/// <summary>What one changed element implies for document-owned family data and the in-session shadow.</summary>
+public readonly record struct DeltaImpact(
+    long? EvictFamilyId,
+    bool AffectsBrowserStructure,
+    bool AffectsParameterEvidence,
+    bool AffectsProjectValues = false,
+    bool Unresolved = false
+) {
+    public static readonly DeltaImpact None = new(null, false, false);
+}
+
+/// <summary>
+///     The single owner of element classification for family data. The SDK edit history says what changed; this
+///     decides what that means for a Families reading. The DocShadow evicts from the same table.
+/// </summary>
+public static class FamiliesRelevance {
+    /// <summary>Past this many ids in one interval, classifying costs more than reading again.</summary>
+    public const int OversizedChangeThreshold = 512;
+
+    /// <summary>API thread only. The SDK history since <paramref name="since" />, stamped with the current basis.</summary>
+    public static LoadedFamiliesRelevance Check(Document document, DocumentBasis since) {
+        var interval = PeDocumentIdentity.ChangesSince(document, since);
+        var after = PeDocumentIdentity.Observe(document);
+        return Classify(interval, since, after, id => ClassifyElement(document, id));
+    }
+
+    /// <summary>The verdict over the union of every change in the interval. A gap is never unaffected.</summary>
+    public static LoadedFamiliesRelevance Classify(DocumentInterval interval, DocumentBasis since, DocumentBasis after,
+        Func<long, DeltaImpact> classify) {
+        var span = new DocumentChangeSpan(since.ToWire(), after.ToWire());
+        LoadedFamiliesRelevance Unknown(string reason) => new(FamiliesRelevanceVerdict.Unknown, [], span, reason);
+        if (!interval.Complete)
+            return Unknown("The edit history since the prior reading is incomplete.");
+        if (interval.Changes.Count == 0)
+            return since == after
+                ? new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Unaffected, [], span)
+                : Unknown("The edit history does not reach the current revision.");
+        if (interval.Changes[^1].After != after)
+            return Unknown("An edit landed after the edit history was read.");
+
+        var authored = new SortedSet<long>();
+        var counts = false;
+        var ids = 0;
+        foreach (var change in interval.Changes) {
+            if (change.Kind == DocumentChangeKind.Saved) continue; // a save moves the revision, never the content
+            if (change.Kind != DocumentChangeKind.Edit)
+                return Unknown($"The document was {change.Kind}.");
+            var changeIds = change.Added.Count + change.Modified.Count + change.Deleted.Count;
+            // A group rollback can restore geometry without naming a single affected element.
+            if (changeIds == 0)
+                return Unknown("An edit named no elements.");
+            if ((ids += changeIds) > OversizedChangeThreshold)
+                return Unknown($"Too many elements changed ({ids}).");
+            foreach (var id in change.Added.Concat(change.Modified)) {
+                var impact = classify(id);
+                if (impact.Unresolved) return Unknown("A changed element could not be read.");
+                if (impact.EvictFamilyId is { } familyId) _ = authored.Add(familyId);
+                counts |= impact.AffectsProjectValues;
+            }
+
+            // Deleted ids no longer resolve: an instance, type or family may be gone. Counts recollects the
+            // catalog, and the final Matrix re-extracts any prior record whose family or types no longer match.
+            counts |= change.Deleted.Count > 0;
+        }
+
+        return authored.Count > 0 ? new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Authored, [.. authored], span)
+            : counts ? new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Counts, [], span)
+            : new LoadedFamiliesRelevance(FamiliesRelevanceVerdict.Unaffected, [], span);
+    }
+
+    public static DeltaImpact ClassifyElement(Document document, long id) =>
+        ScheduleFreeGet(document, id) switch {
+            Family family => new DeltaImpact(family.Id.Value(), false, false),
+            FamilySymbol { Family: { } family } => new DeltaImpact(family.Id.Value(), false, false),
+            // Placing, retyping or editing an instance changes counts and instance values, never an authored family.
+            FamilyInstance => new DeltaImpact(null, false, false, AffectsProjectValues: true),
+            // Schedule fields feed evidence and schedule membership; the schedules list feeds the browser.
+            ViewSchedule => new DeltaImpact(null, true, true, AffectsProjectValues: true),
+            View or Level => new DeltaImpact(null, true, false),
+            // Project parameter bindings decorate the matrix, not the authored record.
+            ParameterElement => new DeltaImpact(null, false, true, AffectsProjectValues: true),
+            null or FamilySymbol => new DeltaImpact(null, true, true, Unresolved: true), // unresolvable: conservative
+            _ => DeltaImpact.None
+        };
+
+    private static Element? ScheduleFreeGet(Document document, long id) {
+        try {
+            return document.GetElement(id.ToElementId());
+        } catch {
+            return null;
+        }
+    }
+}

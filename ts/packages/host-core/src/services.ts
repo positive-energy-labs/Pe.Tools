@@ -73,6 +73,8 @@ export interface FleetDocument {
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;
+  /** SDK basis source: the model the bytes descend from. Absent when the roster row did not name it. */
+  readonly source?: DocumentKey;
   /** Absent while this host cannot attest uninterrupted delivery for the opening. */
   readonly connection?: string;
   readonly isFamilyDocument?: boolean;

@@ -41,11 +41,31 @@ export type DocumentActTarget = z.infer<typeof documentActTargetSchema>;
 /** SDK opening and revision, plus the host connection that witnessed them. */
 export const documentMarkSchema = z.strictObject({
   key: documentKeySchema,
+  /**
+   * The SDK basis source (the model the bytes descend from). With key, fence and revision it is the
+   * exact SDK `DocumentBasis` a reading can ask `ChangesSince` about. The roster row may omit it; a
+   * mark without it can still gate mutation (exact equality) but can never seed reuse.
+   */
+  source: documentKeySchema.optional(),
   fence: openFenceSchema,
   changeRevision: z.int().nonnegative(),
   connection: z.string().min(1),
 });
 export type DocumentMark = z.infer<typeof documentMarkSchema>;
+
+/** Wire copy of the SDK `DocumentBasis(Key, Source, Fence, Revision)`; all four fields are the reuse key. */
+const documentBasisSchema = z.strictObject({
+  key: documentKeySchema,
+  source: documentKeySchema,
+  fence: openFenceSchema,
+  revision: z.int().nonnegative(),
+});
+
+/** Every SDK change from `before` through `after`: the interval one relevance answer covers. */
+export const documentChangeSpanSchema = z.strictObject({
+  before: documentBasisSchema,
+  after: documentBasisSchema,
+});
 
 export const documentLineageEventSchema = z
   .strictObject({

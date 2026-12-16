@@ -565,6 +565,12 @@ internal sealed class RevitDataRequestService {
         var document = activeDocument.Value;
 
         try {
+            if (request.Phase == LoadedFamiliesReadPhase.Check) {
+                if (request.Since is not { } since)
+                    throw new ArgumentException("A Check read requires since.");
+                // Relevance reads the SDK edit history only: no collector walk and no shadow access.
+                return new LoadedFamiliesMatrixData([], [], Relevance: FamiliesRelevance.Check(document, since.ToSdk()));
+            }
             var cache = DocShadow.For(document);
             if (request.Phase == LoadedFamiliesReadPhase.Prepare)
                 return document.PrepareFamilyRead(filter, cache);
