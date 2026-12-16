@@ -70,14 +70,7 @@ public sealed class AppCore : IPePayload {
             if (!sandbox && change.Kind == DocumentChangeKind.Edit) SyncDigestStore.Count(tracked, change);
         };
         DocumentCacheMaintenance.Wire(documents);
-        Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
-            EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
-            once = (_, _) => {
-                app.Idling -= once;
-                try { work(); } catch (Exception ex) { Log.Debug(ex, "Space idle work failed"); }
-            };
-            app.Idling += once;
-        });
+        Pe.Revit.Space.SpaceWorld.Wire(documents);
         documents.ViewActivated += (doc, viewId) => {
 #if REVIT2025_OR_GREATER
             Toolbar?.Focus.ClearDrawingWindow();

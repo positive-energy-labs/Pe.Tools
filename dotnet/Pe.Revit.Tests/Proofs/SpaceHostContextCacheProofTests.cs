@@ -30,19 +30,16 @@ public sealed class SpaceHostContextCacheProofTests {
             Assert.That(original.Triangles, Is.EqualTo(36));
 
             document.SaveAs(Path.Combine(directory, "host.rvt"));
-            var generation = SpaceWorld.HostGeneration(document);
-            Assert.That(generation, Is.Not.Null);
             using (var warm = new MemoryStream()) {
                 var whole = Scene.Write(document, new SceneRequest([compound.Id.Value()], FocusOnly: true, ContextRepresentation: SceneContextRepresentation.LinkBoxes), warm);
                 Assert.That(whole.Triangles, Is.EqualTo(24), "Prewarm includes both near and remote bodies.");
             }
-            // The retained pack belongs to verb preparation; scene capture may bypass it entirely.
+            // Verb preparation records whole, uncropped source-local captures in session memory.
             SpaceWorld.Prepare(document);
-            using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
-                var whole = cached!.Read(compound.UniqueId + "/curves",
-                    () => throw new InvalidOperationException("Uncropped compound geometry must already be cached."));
-                Assert.That(whole.Triangles.Length, Is.EqualTo(24));
-            }
+            var scope = SessionAcquisition.ScopeOf(document);
+            Assert.That(SessionAcquisition.TryGet(scope, SessionAcquisition.KeyOf(PeDocumentIdentity.KeyOf(document).Value, compound, includeCurves: true), out var prepared),
+                Is.True, "Uncropped compound geometry must already be in session memory.");
+            Assert.That(prepared.Triangles.Length, Is.EqualTo(24));
             using var scopedBytes = new MemoryStream();
             var scoped = Scene.Write(document, request, scopedBytes);
             Assert.That(scopedBytes.ToArray(), Is.EqualTo(originalBytes.ToArray()),
@@ -52,19 +49,17 @@ public sealed class SpaceHostContextCacheProofTests {
             Assert.That(scoped.OmittedElements, Is.Zero, "Remote bodies must not consume the interior element's budget.");
             Assert.That(scoped.Elements.Single(row => row.Handle.ElementId == compound.Id.Value()).VertexCount, Is.EqualTo(36));
 
-            // A separate test generation marks one valid cached row so a native fallback cannot mimic a hit.
-            var interiorGeneration = generation! with { Revision = -1 };
-            using (var cached = LinkedGeometryStore.ForHost(document, interiorGeneration)) {
-                var triangles = new List<Tri>();
-                var rows = new List<PrimRow>();
-                Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
-                cached!.Read(interior.UniqueId + "/mesh", () => new LinkedGeometryStore.Geometry(
-                    rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Shared.RevitData.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)));
-            }
-            var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, interiorGeneration);
+            // A marked session capture, so a native fallback cannot mimic a hit.
+            var triangles = new List<Tri>();
+            var rows = new List<PrimRow>();
+            Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
+            SessionAcquisition.Record(scope, SessionAcquisition.KeyOf(PeDocumentIdentity.KeyOf(document).Value, interior, includeCurves: false),
+                new SessionAcquisition.LocalGeometry(rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(),
+                    AcquisitionOutcome.Acquired, AcquisitionReason.None));
+            var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(document).Revision);
             partition.BuildElements([interior], PeDocumentIdentity.Observe(document).Revision, new Aabb(-4, -4, -4, 5, 5, 5));
             Assert.That(partition.Prims.Single().Category, Is.EqualTo("cached-interior-proof"),
-                "A fully enclosed native element box retains disk reuse for contextual reads.");
+                "A fully enclosed native element box retains session reuse for contextual reads.");
         } finally {
             document.Close(false);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);

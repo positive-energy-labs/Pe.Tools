@@ -7,9 +7,9 @@ internal static class GeometryLedger {
     private static readonly object Sync = new();
     /// <summary>beta.227: every document key closes when its native document dies, a link's on unload, reload or its last
     ///     host closing, so the closing key's own ids are all that go (SpaceGeometryLedgerLinksProofTests).</summary>
+    /// <remarks>Session acquisition retires on its own route in <see cref="SpaceWorld.Wire" />, never through this ledger.</remarks>
     internal static void Closed(string key) {
         lock (Sync) Retained.Remove(key);
-        SessionAcquisition.Closed(key);
     }
     /// <summary>First save or SaveAs: the same native document, so its ids follow the new key the tracker will close.</summary>
     internal static void Renamed(string oldKey, string newKey) {
@@ -19,7 +19,6 @@ internal static class GeometryLedger {
             if (!Retained.TryGetValue(newKey, out var into)) Retained[newKey] = into = [];
             into.UnionWith(ids.Select(id => id with { DocumentKey = newKey }));
         }
-        SessionAcquisition.Renamed(oldKey, newKey);
     }
     internal static void Touch(Element element) {
         var basis = PeDocumentIdentity.Observe(element.Document);
@@ -40,7 +39,7 @@ internal static class GeometryLedger {
         internal GeometryCost Report() {
             var after = Snapshot(plans.Select(p => p.Source.DocumentKey));
             var sources = plans.Select(p => new GeometrySourceCost(p.Source.Doc.Title, p.Source.LinkInstanceId,
-                p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count) { Reuse = p.Source.Reuse }).ToArray();
+                p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count)).ToArray();
             return new GeometryCost(sources.Sum(p => p.Count), sources.Sum(p => p.Cost), sources,
                 after.Except(this._before).Count(), after.Count);
         }

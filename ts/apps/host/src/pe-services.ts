@@ -25,6 +25,7 @@ import {
   AuthorityDb,
   CheckpointHistory,
   ContentStore,
+  HeavyReadCache,
   HomeRead,
   HomesService,
   ReadDoor,
@@ -32,9 +33,11 @@ import {
   RevitFleet,
   RevitRead,
   RunRegistry,
+  SpaceObservations,
   WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { readSpaceScene } from "@pe/host-core/space";
 
 import type { ShellBasis } from "@pe/host-contracts/agent";
 import { settleOnce } from "@pe/runtime/obligation";
@@ -103,6 +106,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
+  const spaceObservations = yield* SpaceObservations;
+  const heavyReadCache = yield* HeavyReadCache;
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
@@ -452,7 +457,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         ),
       ),
     workspace: hostWork.workspace,
-    stateRoot: config.rootPath,
+    readScene: (sha256) =>
+      runRouteEffect(
+        readSpaceScene(sha256).pipe(
+          Effect.provideService(SpaceObservations, spaceObservations),
+          Effect.provideService(HeavyReadCache, heavyReadCache),
+        ),
+      ),
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
       runRouteEffect(

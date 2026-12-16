@@ -6,12 +6,11 @@ internal sealed class Partition {
     private Tri[] _tris = [];
     private PrimRow[] _prims = [];
     private int[] _start = [0];
-    private readonly LinkedGeometryStore? _store;
     private readonly long? _hostRevisionOverride;
     private SessionAcquisition.SourceScope? _sessionScope;
 
-    /// <param name="hostGeneration">The host's exact open and epoch; a host without one reads no pack. Links key their pack per element version.</param>
-    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, LinkedGeometryStore.HostPackGeneration? hostGeneration = null, string? linkInstanceUniqueId = null) {
+    /// <param name="hostRevision">The host revision this operation observed; session memory is scoped to exactly it.</param>
+    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null) {
         this.Source = source;
         this.Doc = doc;
         this.Kind = kind;
@@ -21,10 +20,7 @@ internal sealed class Partition {
         this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
         this.Bvh = Bvh.Build([]);
-        this._hostRevisionOverride = kind == SourceKind.Host ? hostGeneration?.Revision : null;
-        this._store = kind == SourceKind.Host
-            ? hostGeneration is null ? null : LinkedGeometryStore.ForHost(doc, hostGeneration)
-            : LinkedGeometryStore.ForLink(doc, transform);
+        this._hostRevisionOverride = kind == SourceKind.Host ? hostRevision : null;
     }
 
     public int Source { get; }
@@ -38,12 +34,13 @@ internal sealed class Partition {
     internal List<Acquisition> Outcomes { get; } = [];
     internal Dictionary<string, Aabb> KnownBounds { get; } = new(StringComparer.Ordinal);
     internal List<SessionAcquisition.RegionEntry> SessionEntries { get; } = [];
+    /// <summary>Every element this operation read, with its whole source-local capture when it has one: what a staged
+    ///     <see cref="SpaceSnapshot" /> exports, taken during the acquisition, never from evictable session memory later.</summary>
+    internal List<CapturedElement> Captured { get; } = [];
     internal int SessionHits { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
     internal SessionAcquisition.SourceScope SessionScope =>
         this._sessionScope ??= SessionAcquisition.ScopeOf(this.Doc, this._hostRevisionOverride);
-    internal GeometryReuse? Reuse => this._store?.Stats.Report();
-    internal LinkedGeometryStore? Store => this._store;
     internal bool Wants(Filter filter, PrimRow row) => filter.Wants(row, this.DocumentKey, this.Placement);
     internal Aabb? KnownBox(string uniqueId) => this.KnownBounds.TryGetValue(uniqueId, out var box) ? box : null;
 
@@ -66,7 +63,6 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -74,6 +70,7 @@ internal sealed class Partition {
         this.Outcomes.Clear();
         this.KnownBounds.Clear();
         this.SessionEntries.Clear();
+        this.Captured.Clear();
         foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
             if (!Ingest.Allowed(element)) { this.Skipped++; continue; }
             if (this.ReadElement(element, sink, rows, includeCurves, null) == 0) this.Skipped++;
@@ -85,7 +82,6 @@ internal sealed class Partition {
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
         var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
-        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -93,6 +89,7 @@ internal sealed class Partition {
         this.Outcomes.Clear();
         this.KnownBounds.Clear();
         this.SessionEntries.Clear();
+        this.Captured.Clear();
         foreach (var element in list) {
             if (!Ingest.Allowed(element)) continue;
             if (this.ReadElement(element, sink, rows, false, region) == 0) this.Skipped++;
@@ -101,71 +98,57 @@ internal sealed class Partition {
         this.Adopt(sink.ToArray(), rows.ToArray(), false);
     }
 
-    internal void AdoptReused(Tri[] tris, PrimRow[] prims, IReadOnlyList<Acquisition> outcomes, bool buildIndex = true) {
+    internal void AdoptReused(Tri[] tris, PrimRow[] prims, IReadOnlyList<Acquisition> outcomes, IReadOnlyList<CapturedElement> captured, bool buildIndex = true) {
         this.Skipped = 0;
         this.Outcomes.Clear();
         this.Outcomes.AddRange(outcomes);
         this.KnownBounds.Clear();
         this.SessionEntries.Clear();
+        this.Captured.Clear();
+        this.Captured.AddRange(captured);
         foreach (var row in prims) this.RecordKnownBounds(row.UniqueId, row.Box);
         this.Adopt(tris, prims, buildIndex);
     }
 
-    /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
-    private LinkedGeometryStore? OpenStore(SceneBudget? budget = null) => this._store is not { } store ? null
-        : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(key => this.Witness(key, budget), key => {
-            budget?.Check();
-            return this.Live(key) is not null;
-        });
-
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
-        var whole = region is null || this.Kind != SourceKind.Host || this.InsideRegion(element, region.Value);
-        var useSession = whole && this.CanUseSession;
-        var sessionScope = useSession ? this.SessionScope : default;
-        var sessionKey = useSession ? SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves) : null;
-
-        if (useSession && sessionKey is not null && SessionAcquisition.TryGet(sessionScope, sessionKey, out var cached)) {
-            this.SessionHits++;
-            var (placedRows, placedTris) = SessionAcquisition.Place(cached, this.Source, this.Transform, includeCurves);
-            var acq = new Acquisition(this.Placement, element.UniqueId, cached.Outcome, cached.Reason);
-            return this.AppendCaptured(element, placedRows, placedTris, acq, sink, rows, includeCurves, region, sessionScope, sessionKey);
-        }
-
         // A host boundary element needs native per-solid rejection before the element's row bounds and
         // Medium/Fine choice are derived. An uncropped cached row cannot reconstruct those decisions.
-        if (this._store is null || !whole) {
-            if (useSession && sessionKey is not null) {
-                var localTris = new List<Tri>();
-                var localRows = new List<PrimRow>();
-                var localRead = new GeometryRead();
-                Ingest.Element(element, 0, 0, localTris, Transform.Identity, localRows, localRead, includeCurves, null);
-                var localAcq = localRead.Finish(this.Placement, element.UniqueId, localRows.Count);
-                var localGeometry = SessionAcquisition.ToLocal(new LinkedGeometryStore.Geometry(localRows.ToArray(), localTris.ToArray(), localAcq));
-                SessionAcquisition.Record(sessionScope, sessionKey, localGeometry);
-                var (placedRows, placedTris) = SessionAcquisition.Place(localGeometry, this.Source, this.Transform, includeCurves);
-                return this.AppendCaptured(element, placedRows, placedTris, localAcq, sink, rows, includeCurves, region, sessionScope, sessionKey);
+        var whole = region is null || this.Kind != SourceKind.Host || this.InsideRegion(element, region.Value);
+        if (whole && this.CanUseSession) {
+            var scope = this.SessionScope;
+            var key = SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves);
+            if (SessionAcquisition.TryGet(scope, key, out var local)) this.SessionHits++;
+            else {
+                local = this.CaptureLocal(element, includeCurves);
+                SessionAcquisition.Record(scope, key, local);
             }
-            var read = new GeometryRead();
-            var startRow = rows.Count;
-            var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region);
-            var outcome = read.Finish(this.Placement, element.UniqueId, count);
-            this.Outcomes.Add(outcome);
-            Aabb? hostBox = null;
-            for (var i = startRow; i < rows.Count; i++) hostBox = UnionBox(hostBox, rows[i].Box);
-            if (hostBox is null || outcome.Outcome == AcquisitionOutcome.Partial) hostBox = this.SceneBounds(element);
-            if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
-            return count;
+            var (placedRows, placedTris) = SessionAcquisition.Place(local, this.Source, this.Transform, includeCurves);
+            var acquisition = new Acquisition(this.Placement, element.UniqueId, local.Outcome, local.Reason);
+            return this.AppendCaptured(element, placedRows, placedTris, acquisition, sink, rows, includeCurves, region, scope, key, local);
         }
-        // Disk rows are uncropped and source-neutral. The caller's region is applied only after capture.
-        LinkedGeometryStore.Geometry? localCaptured = null;
-        var captured = this._store.Read(element, includeCurves, () => this.Capture(element, includeCurves),
-            useSession ? local => localCaptured = local : null);
-        if (useSession && sessionKey is not null && localCaptured is not null)
-            SessionAcquisition.Record(sessionScope, sessionKey, SessionAcquisition.ToLocal(localCaptured));
-        var placedOutcome = captured.Acquisition with { Placement = this.Placement };
-        return this.AppendCaptured(element, captured.Rows, captured.Triangles, placedOutcome, sink, rows, includeCurves, region,
-            useSession ? sessionScope : default, useSession ? sessionKey : null);
+        var read = new GeometryRead();
+        var startRow = rows.Count;
+        var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region);
+        var outcome = read.Finish(this.Placement, element.UniqueId, count);
+        this.Outcomes.Add(outcome);
+        this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, outcome));
+        Aabb? hostBox = null;
+        for (var i = startRow; i < rows.Count; i++) hostBox = UnionBox(hostBox, rows[i].Box);
+        if (hostBox is null || outcome.Outcome == AcquisitionOutcome.Partial) hostBox = this.SceneBounds(element);
+        if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
+        return count;
+    }
+
+    /// <summary>One whole element in its own document's frame: what session memory and staged snapshots hold, so one
+    ///     capture serves every placement. A link's Medium or Fine choice is made on source-frame boxes (main-agent ruling,
+    ///     2026-11-28: a content-addressed capture must not depend on placement). A budget only throws.</summary>
+    private SessionAcquisition.LocalGeometry CaptureLocal(Element element, bool includeCurves, SceneBudget? budget = null, Ingest.SymbolMeshes? symbols = null) {
+        var triangles = new List<Tri>();
+        var rows = new List<PrimRow>();
+        var read = new GeometryRead();
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, rows, read, includeCurves, region: null, budget: budget, symbols: symbols);
+        var outcome = read.Finish(this.Placement, element.UniqueId, rows.Count);
+        return new SessionAcquisition.LocalGeometry(rows.ToArray(), triangles.ToArray(), outcome.Outcome, outcome.Reason);
     }
 
     private int AppendCaptured(
@@ -178,9 +161,11 @@ internal sealed class Partition {
         bool includeCurves,
         Aabb? region,
         SessionAcquisition.SourceScope sessionScope,
-        ObservationKey? sessionKey
+        ObservationKey? sessionKey,
+        SessionAcquisition.LocalGeometry? local
     ) {
         this.Outcomes.Add(acquisition);
+        this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, sessionKey, local, acquisition));
         var start = 0;
         var added = 0;
         Aabb? hostBox = null;
@@ -216,82 +201,27 @@ internal sealed class Partition {
         Math.Min(existing.MinX, b.MinX), Math.Min(existing.MinY, b.MinY), Math.Min(existing.MinZ, b.MinZ),
         Math.Max(existing.MaxX, b.MaxX), Math.Max(existing.MaxY, b.MaxY), Math.Max(existing.MaxZ, b.MaxZ));
 
-    internal void RecordScene(LinkedGeometryStore.Geometry geometry) {
+    internal void RecordScene(SessionAcquisition.CapturedGeometry geometry) {
         foreach (var row in geometry.Rows)
             if (this._categorySet.Add(row.Category)) this._categories.Add(row.Category);
     }
 
-    /// <summary>Release this scene's lease on the shared pack.</summary>
-    internal void CloseScene() => this._store?.Dispose();
-
-    /// <summary>Check session memory for a whole, source-local mesh capture of <paramref name="element" /> and place it in host coordinates.</summary>
-    internal LinkedGeometryStore.Geometry? ReadSessionScene(Element element) {
-        if (!this.CanUseSession) return null;
+    /// <summary>One scene element capture, whole and source-local through session memory when the read may use it: a
+    ///     session hit is placed, a miss is captured once in its own frame, recorded and placed. Placed host-frame geometry
+    ///     carries its <see cref="SessionAcquisition.CapturedGeometry.Local" /> capture for staging.</summary>
+    internal SessionAcquisition.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit) {
+        hit = false;
         var key = SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves: false);
-        if (!SessionAcquisition.TryGet(this.SessionScope, key, out var cached)) return null;
-        this.SessionHits++;
-        return SessionAcquisition.PlaceForScene(cached, this.Source, this.Placement, this.Transform, element.UniqueId);
-    }
-
-    /// <summary>Record a whole, source-local scene mesh capture into session memory so verbs and later pictures reuse it.</summary>
-    internal void RecordSessionScene(Element element, LinkedGeometryStore.Geometry local) {
-        if (!this.CanUseSession || local.Acquisition.Outcome == AcquisitionOutcome.Failed) return;
-        var key = SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves: false);
-        SessionAcquisition.Record(this.SessionScope, key, SessionAcquisition.ToLocal(local));
-    }
-
-    /// <summary>One scene mesh read of a link element through the pack the Space reader shares: the same address and the same
-    ///     link-frame capture, so either reader serves the other's records. Uncropped; the scene clips on write. Null for the host.</summary>
-    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
-        if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
-        // Each link witnesses its own records on one process-wide pack handle.
-        if (!store.IsOpen) _ = this.OpenStore(budget);
-        LinkedGeometryStore.Geometry? localCaptured = null;
-        var captured = store.Read(element, false, () => this.Capture(element, false, budget),
-            this.CanUseSession ? local => localCaptured = local : null);
-        if (this.CanUseSession && localCaptured is not null)
-            this.RecordSessionScene(element, localCaptured);
-        return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
-    }
-
-    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget = null) {
-        var triangles = new List<Tri>();
-        var prims = new List<PrimRow>();
-        var read = new GeometryRead();
-        // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
-        // So the Medium or Fine choice is made on link-frame boxes, and a rotated instance may get a choice a host-frame read would
-        // not have made: accepted (main-agent ruling, 2026-11-28), because a content-addressed record must not depend on placement.
-        // No region or symbol cache: the tripwire must reproduce these bytes exactly. A budget only throws.
-        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves, budget: budget);
-        return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
-    }
-
-    /// <summary>The tripwire off the request path: Revit idle after a link loads runs the same spot check the first box would,
-    ///     so the first box finds the pack witnessed. A pack with none of this link's records is left unwitnessed, and the first
-    ///     box runs the tripwire inline as before.</summary>
-    internal void Prewitness() {
-        if (this.Kind == SourceKind.Host) return;
-        using (this.OpenStore()) { }
-    }
-
-    /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
-    internal static void PrewitnessOnIdle(Document document, Action<Action> idle) => idle(() => {
-        if (!document.IsValidObject) return;
-        var links = document.IsLinked ? [document] : new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance))
-            .Cast<RevitLinkInstance>().Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToList();
-        foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
-    });
-
-    /// <summary>Recaptures a live link record in its own frame for the tripwire.</summary>
-    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget) =>
-        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget) : null;
-
-    /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
-    private (Element Element, bool Curves)? Live(string key) {
-        var parts = key.Split('|');
-        if (parts.Length < 3 || this._store is not { } store || this.Doc.GetElement(parts[0]) is not { } element) return null;
-        var curves = parts[2] == "curves";
-        return store.Address(element, curves) == key ? (element, curves) : null;
+        if (SessionAcquisition.TryGet(this.SessionScope, key, out var local)) {
+            hit = true;
+            this.SessionHits++;
+        } else {
+            local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
+            SessionAcquisition.Record(this.SessionScope, key, local);
+        }
+        var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, element.UniqueId);
+        this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
+        return placed;
     }
 
     /// <summary>

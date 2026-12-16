@@ -14,3 +14,16 @@ export {
   type VerifiedBlob,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
+export {
+  SPACE_SNAPSHOT_INPUT_SCHEMA,
+  ingestSpaceStaging,
+  manifestOfSnapshot,
+  querySpace,
+  readSpaceScene,
+  spaceSceneCacheKey,
+  type SpaceQueryGap,
+  type SpaceQueryGapKind,
+  type SpaceQueryInput,
+  type SpaceQueryProvenance,
+  type SpaceQueryResult,
+} from "./replay.ts";

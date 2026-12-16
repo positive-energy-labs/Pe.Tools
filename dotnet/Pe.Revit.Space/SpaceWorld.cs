@@ -5,19 +5,16 @@ namespace Pe.Revit.Space;
 
 /// <summary>Operation-owned geometry, bound to the SDK opening and revision, sharing session-scoped source-local acquisitions.</summary>
 public static class SpaceWorld {
-    /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
-    public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
-        if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
+    /// <summary>Retires session acquisition once per document event: SDK close and re-key are the only invalidation routes.</summary>
+    public static void Wire(IDocumentTracker documents) {
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
             SessionAcquisition.Closed(key.Value);
-            LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
-            SessionAcquisition.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
-            LinkedGeometryStore.Evict(oldKey);
+            SessionAcquisition.Renamed(oldKey.Value, tracked.Key.Value);
         };
     }
 
@@ -26,7 +23,6 @@ public static class SpaceWorld {
     public static World Prepare(Document document) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.BuildAll(document);
-        LinkedGeometryStore.Prune();
         return world;
     }
 
@@ -42,7 +38,6 @@ public static class SpaceWorld {
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
-        LinkedGeometryStore.Prune();
         return world;
     }
 
@@ -50,11 +45,6 @@ public static class SpaceWorld {
         var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.InitializeSources(document);
         return world;
-    }
-
-    internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) {
-        var basis = PeDocumentIdentity.Observe(document);
-        return new(new(basis.Key, basis.Fence), basis.Revision);
     }
 }
 
@@ -91,7 +81,7 @@ public sealed class World {
     internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
-        var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host));
+        var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(host).Revision);
         this._partitions.Add(primary);
         this.CurrentEpoch = primary.SessionScope.Basis.Revision;
         this.HostFence = primary.SessionScope.Basis.Fence;

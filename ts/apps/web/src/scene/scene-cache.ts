@@ -39,20 +39,6 @@ function preparedBytesOf(d: PreparedGeometry) {
   return total;
 }
 
-const sourcesChanged = (a: Psc1Metadata["evidence"], b: Psc1Metadata["evidence"]) =>
-  a.sources.length !== b.sources.length ||
-  a.sources.some(
-    (x) =>
-      !b.sources.some(
-        (y) =>
-          x.placement.hostDocumentKey === y.placement.hostDocumentKey &&
-          x.placement.linkUniqueId === y.placement.linkUniqueId &&
-          x.documentKey === y.documentKey &&
-          x.availability === y.availability &&
-          JSON.stringify([x.revision, x.toHost]) === JSON.stringify([y.revision, y.toHost]),
-      ),
-  );
-
 function evictOne<T>(map: Map<string, Entry<T>>): boolean {
   let victim: string | undefined;
   for (const [key, entry] of map) {
@@ -96,16 +82,8 @@ class SceneResourceCache {
     const bytes = decodedBytesOf(data);
     if (bytes > this.maxDecodedBytes)
       throw Error("Scene exceeds the resident geometry budget. Narrow the scope.");
-    const ev = data.metadata.evidence;
-    for (const [key, entry] of this.#decoded) {
-      const prev = entry.value.metadata.evidence;
-      if (
-        prev.documentKey === ev.documentKey &&
-        (prev.revision !== ev.revision || sourcesChanged(prev, ev))
-      ) {
-        this.#decoded.delete(key);
-      }
-    }
+    // Scene ids are the SHA-256 of immutable PSC1 bytes, so an older revision's scene stays a valid
+    // picture of its own revision; only the byte budget and LRU below retire it.
     this.#decoded.delete(id);
     if (!data.metadata.completeness.complete) return data;
     this.#decoded.set(id, {

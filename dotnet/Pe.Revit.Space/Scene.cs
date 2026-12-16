@@ -10,7 +10,9 @@ namespace Pe.Revit.Space;
 
 /// <summary>Bounded native meshes and explicit scene primitives in host internal feet.</summary>
 public static class Scene {
-    public static SceneMetadata Write(Document document, SceneRequest request, Stream vertices, System.Threading.CancellationToken cancellationToken = default) {
+    /// <param name="staging">When given, a scene that searched one complete region stages its replayable snapshot there.</param>
+    public static SceneMetadata Write(Document document, SceneRequest request, Stream vertices, System.Threading.CancellationToken cancellationToken = default,
+        SpaceStaging? staging = null) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (request.MaxTriangles is < 1 or > 3000000)
             throw new ArgumentException("maxTriangles must be between 1 and 3000000.");
@@ -108,35 +110,24 @@ public static class Scene {
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
         var sessionHits = 0;
-        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
-            LinkedGeometryStore.Geometry captured;
+        SessionAcquisition.CapturedGeometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
+            SessionAcquisition.CapturedGeometry captured;
             try {
                 // A straddling element takes the native crop so its outside solids spend no scene budget.
-                // Shared session memory and disk packs accept only whole, uncropped source-local records.
+                // Shared session memory accepts only whole, uncropped source-local captures.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
-                if (whole && partition.ReadSessionScene(element) is { } reused) {
-                    sessionHits++;
-                    captured = reused;
-                } else if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
-                    captured = partition.ReadScene(element, budget)!;
-                } else if (whole && partition.CanUseSession) {
-                    var rows = new List<PrimRow>();
-                    var mesh = new List<Tri>();
-                    var read = new GeometryRead();
-                    Ingest.Element(element, 0, 0, mesh, Transform.Identity, rows, read,
-                        includeCurves: false, region: null, budget: budget, symbols: oriented.Meshes);
-                    var local = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(),
-                        read.Finish(partition.Placement, element.UniqueId, rows.Count));
-                    partition.RecordSessionScene(element, local);
-                    captured = SessionAcquisition.PlaceForScene(SessionAcquisition.ToLocal(local), partition.Source,
-                        partition.Placement, partition.Transform, element.UniqueId);
+                if (whole && partition.CanUseSession) {
+                    captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit);
+                    if (hit) sessionHits++;
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
                     var read = new GeometryRead();
                     Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
                         includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
-                    captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
+                    captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
+                    // Cropped or unsessioned: in the picture, never replayable offline (no whole source-local capture).
+                    partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, captured.Acquisition));
                 }
             } catch (SceneLimitException) {
                 partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
@@ -183,7 +174,7 @@ public static class Scene {
                     unavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
                     continue;
                 }
-                LinkedGeometryStore.Geometry captured;
+                SessionAcquisition.CapturedGeometry captured;
                 try { captured = Capture(world.Partitions[0], element, null); }
                 catch (SceneLimitException ex) {
                     throw new InvalidOperationException($"Exact focus acquisition stopped ({ex.Reason}); no partial focus artifact was published. Narrow the selected scope.", ex);
@@ -297,7 +288,8 @@ public static class Scene {
                         element.Category?.Id.Value(), run is null ? SceneRepresentation.OrientedBox : SceneRepresentation.Run, run, box));
                     var approximation = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported);
                     partition.Outcomes.Add(approximation);
-                    partition.RecordScene(new LinkedGeometryStore.Geometry([row], [], approximation));
+                    partition.RecordScene(new SessionAcquisition.CapturedGeometry([row], [], approximation));
+                    partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, approximation));
                     writtenBounds = Union(writtenBounds, bounds);
                 } catch (SceneLimitException ex) {
                     if (isFocus) throw;
@@ -387,6 +379,7 @@ public static class Scene {
                 if (searched.Rules.CoversBox(sceneScope)) world.SearchedRegion = searched with { Omissions = omissions };
             }
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
+            if (staging is not null && SpaceSnapshot.From(world, evidence) is { } snapshot) staging.Snapshot(snapshot);
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,
                 triangles, elements, ids.ToList(), omitted, evidence.Sources.Select(source => {
                     var p = world.Partitions.SingleOrDefault(p => p.Placement == source.Placement);
@@ -404,7 +397,6 @@ public static class Scene {
                     budget.GeometryCalls - focusGeometryCalls, phases),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
-            foreach (var partition in world.Partitions) partition.CloseScene();
             oriented.Meshes.Entries.Clear();
         }
     }

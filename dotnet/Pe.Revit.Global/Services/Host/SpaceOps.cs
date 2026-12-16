@@ -63,8 +63,11 @@ internal static class SpaceOps {
     [Op("revit.detail.space-route", OpSubject.Region, OpTouches.Geometry,
         Does = "Find 1–5 orthogonal routes through ordered waypoints or verify an edited checkPolyline. Reuses a covering shared acquisition for the same opening, revision, sources and placements when valid, and acquires missing reach honestly. Use host feet, six-number min/max corridor and keep-out boxes, and signed unit-axis port directions. Width starts horizontal and follows bends without roll. A vertical start reserves the larger dimension on both axes throughout. Reserves straight leads and a bend box extending twice the larger outside size on every axis. CLEAR requires complete current coverage and separation from conservative bounds of verified closed convex solids and all keep-outs. Curved bodies are checked against their tessellation. BLOCKED: the reserved envelope meets a keep-out, the route itself, or an obstacle's bounding box; not proof of physical contact. UNKNOWN means unproven. Recheck before use.",
         Title = "Route Through a Corridor", Finds = ["space", "route", "duct", "steer", "clearance", "keep-out"], Cost = OpCost.Expensive)]
-    private static RouteAnswer Route(RouteRequest request, ProjectDocument document, CancellationToken cancellation) =>
-        Routing.Route(document.Value, request, cancellation);
+    private static RouteAnswer Route(RouteRequest request, ProjectDocument document, CancellationToken cancellation) {
+        // Disposal deletes the staging unless the route staged a snapshot and handed its receipt to the host.
+        using var staging = SpaceStaging.Begin();
+        return Routing.Route(document.Value, request, cancellation, staging);
+    }
 
     private static Aabb Box(double[]? values, string name) {
         if (values is not { Length: 6 }) throw new ArgumentException("Expected six ordered host-internal-feet bounds.", name);

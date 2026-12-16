@@ -243,6 +243,16 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
       ],
       chunks: [chunk(wallMesh, hostKey, "wall-1"), chunk(ductMesh, linkKey, "duct-9")],
       scene: { sha256: sha256Hex(scenePsc1), sizeBytes: scenePsc1.byteLength },
+      replay: {
+        schemaVersion: 1,
+        observedAt,
+        ruleVersion: "space-rules/1",
+        region: { hostDocumentKey: hostKey, fence, revision },
+        chunks: [wallMesh, ductMesh].map((b) => ({
+          sha256: sha256Hex(b),
+          byteLength: b.byteLength,
+        })),
+      },
     },
     chunks: [wallMesh, ductMesh],
     scene: scenePsc1,

@@ -53,6 +53,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -302,6 +303,11 @@ const localReadEntries = {
     }),
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
+  // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
+  "space.query": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
+      querySpace(input as SpaceQueryInput),
+    ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pod.list", call.request);
@@ -385,7 +391,8 @@ const nativeRead = (
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
       .pipe(Effect.provide(FeedDepsNoopLayer));
-    return { value: answer.body as unknown, target };
+    // A Space answer's private staging receipt becomes a stored observation before it is returned.
+    return { value: yield* ingestSpaceStaging(answer.body as unknown), target };
   });
 
 /**

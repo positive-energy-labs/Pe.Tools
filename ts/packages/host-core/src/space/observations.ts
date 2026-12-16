@@ -68,6 +68,23 @@ const regionSchema = z.looseObject({
   omissions: z.array(z.unknown()),
 });
 
+/**
+ * The replayable C# `SpaceObservationSnapshot` exactly as the Revit producer emitted it. Its own
+ * `observationId` is the producer's staging token: the authority ID is this manifest's digest, and
+ * replay stamps it at query time. Pe.Space validates the rest; core checks only what binds it here.
+ */
+const replaySnapshotSchema = z.looseObject({
+  schemaVersion: z.literal(1),
+  observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
+  ruleVersion: z.string().min(1),
+  region: z.looseObject({
+    hostDocumentKey: documentKeySchema,
+    fence: openFenceSchema,
+    revision: z.int().nonnegative(),
+  }),
+  chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
+});
+
 const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);
 
 /**
@@ -86,6 +103,7 @@ export const spaceObservationManifestSchema = z
     chunks: z.array(chunkSchema),
     /** Promised PSC1 scene bytes; null when the capture has no picture. */
     scene: blobRefSchema.nullable(),
+    replay: replaySnapshotSchema,
   })
   .superRefine((m, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: "custom", message });
@@ -123,6 +141,23 @@ export const spaceObservationManifestSchema = z
       if ((sizes.get(c.sha256) ?? c.sizeBytes) !== c.sizeBytes) issue("one digest, one size");
       sizes.set(c.sha256, c.sizeBytes);
     }
+    // The replay snapshot is the same capture: same opening, same time, exactly the stored chunks.
+    const { replay } = m;
+    if (
+      replay.region.hostDocumentKey !== m.host.key ||
+      !sameJson(replay.region.fence, m.host.fence) ||
+      replay.region.revision !== m.host.revision ||
+      Date.parse(replay.observedAt) !== Date.parse(m.observedAt) ||
+      replay.ruleVersion !== m.ruleVersion
+    )
+      issue("the replay snapshot was taken at the host basis, time and rules");
+    const cited = new Map(replay.chunks.map((c) => [c.sha256 as string, c.byteLength]));
+    if (
+      cited.size !== replay.chunks.length ||
+      cited.size !== sizes.size ||
+      [...sizes].some(([sha, size]) => cited.get(sha) !== size)
+    )
+      issue("the replay snapshot cites exactly the stored chunks, once each");
   });
 export type SpaceObservationManifest = z.output<typeof spaceObservationManifestSchema>;
 export type SpaceObservationChunk = SpaceObservationManifest["chunks"][number];

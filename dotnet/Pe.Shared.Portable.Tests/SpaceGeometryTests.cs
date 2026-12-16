@@ -190,6 +190,43 @@ public sealed class SpaceGeometryTests {
         Assert.That((near.Verdict, near.Gap, near.Point.Z, near.Prim), Is.EqualTo(("NEAR", 0.5, 1d, 7)));
     }
 
+    /// <summary>Astra D4: one placement law for the live Revit path (packed float32, session and scene) and offline replay
+    ///     (double). Across rotated and reflected placements both keep outward winding, row boxes from placed triangles,
+    ///     contiguous prims and the same vertices to float precision; curves drop only when asked.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void LiveAndReplayedPlacementAgreeOnRotatedAndReflectedFrames(bool reflected) {
+        var c = Math.Cos(Math.PI / 6);
+        var s = Math.Sin(Math.PI / 6);
+        var frame = reflected
+            ? new Frame3(new(16, 0, 0), new(-1, 0, 0), new(0, 1, 0), Vec3.UnitZ)
+            : new Frame3(new(24, 14, 3), new(c, s, 0), new(-s, c, 0), Vec3.UnitZ);
+        var solid = Box(default, new(2, 2, 1));
+        var ribbon = Box(new(5, 0, 0), new(6, 0.1, 0.1));
+        PrimRow Row(long id, PrimKind kind, Triangle3[] faces) => new(0, id, "u" + id, "Generic Models", kind,
+            faces.Aggregate(Aabb.Empty, (box, t) => box.Include(t.A).Include(t.B).Include(t.C)), faces.Length);
+        PrimRow[] rows = [Row(1, PrimKind.Solid, solid), Row(2, PrimKind.Curve2D, ribbon)];
+        var local = solid.Concat(ribbon).Select(t => Triangle3.FromPacked(Triangle3.Pack(t.A), Triangle3.Pack(t.B), Triangle3.Pack(t.C), 0)).ToArray();
+
+        var live = frame.PlaceRows(rows, local, 3, PlacementPrecision.PackedFloat32, includeCurves: false);
+        var replayed = frame.PlaceRows(rows, local, 3, PlacementPrecision.Double, includeCurves: true);
+
+        Assert.That(live.Rows.Select(r => (r.ElementId, r.Source, r.Triangles)), Is.EqualTo(new[] { (1L, 3, 12) }), "Curves drop only when asked.");
+        Assert.That(replayed.Rows.Select(r => r.ElementId), Is.EqualTo(new[] { 1L, 2L }));
+        Assert.That(live.Triangles.All(t => t.Packed && t.Prim == 0), Is.True);
+        var center = frame.Point(new Vec3(1, 1, 0.5));
+        foreach (var t in live.Triangles)
+            Assert.That((t.B - t.A).Cross(t.C - t.A).Dot(t.A - center), Is.GreaterThan(0), "Outward winding after placement.");
+        for (var i = 0; i < live.Triangles.Length; i++) {
+            var (a, b) = (live.Triangles[i], replayed.Triangles[i]);
+            Assert.That(new[] { (a.A - b.A).Length, (a.B - b.B).Length, (a.C - b.C).Length }.Max(), Is.LessThan(1e-5));
+        }
+        var box = live.Rows[0].Box;
+        var expected = live.Triangles.Aggregate(Aabb.Empty, (acc, t) => acc.Include(t.A).Include(t.B).Include(t.C));
+        Assert.That(box, Is.EqualTo(expected), "Row bounds come from the placed triangles.");
+        Assert.That(Math.Abs(box.MinX - replayed.Rows[0].Box.MinX), Is.LessThan(1e-5));
+    }
+
     [Test]
     public void LargeCoordinatesPreserveSubFloatOffsetsInTheIndexAndDistance() {
         const double x = 100_000.0001;

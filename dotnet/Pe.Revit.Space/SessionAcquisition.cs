@@ -30,6 +30,13 @@ internal static class SessionAcquisition {
         AcquisitionReason Reason
     );
 
+    /// <summary>One element's geometry in host coordinates for this operation. <see cref="Local" /> is the whole,
+    ///     source-local capture it was placed from, or null when the read was cropped or could not use session memory
+    ///     (such an element is never replayable offline).</summary>
+    internal sealed record CapturedGeometry(PrimRow[] Rows, Tri[] Triangles, Acquisition Acquisition) {
+        public LocalGeometry? Local { get; init; }
+    }
+
     internal sealed record RegionEntry(
         Placement Placement,
         ObservationKey? Key,
@@ -237,7 +244,7 @@ internal static class SessionAcquisition {
         bool curves
     ) {
         var byPlacement = world.Partitions.ToDictionary(p => p.Placement);
-        var sinks = world.Partitions.ToDictionary(p => p.Placement, _ => (Tris: new List<Tri>(), Rows: new List<PrimRow>(), Outcomes: new List<Acquisition>()));
+        var sinks = world.Partitions.ToDictionary(p => p.Placement, _ => (Tris: new List<Tri>(), Rows: new List<PrimRow>(), Outcomes: new List<Acquisition>(), Captured: new List<CapturedElement>()));
 
         foreach (var entry in match.Entries) {
             if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
@@ -245,6 +252,7 @@ internal static class SessionAcquisition {
             var bucket = sinks[entry.Placement];
             if (entry.Key is not { } obsKey) {
                 bucket.Outcomes.Add(entry.Acquisition);
+                bucket.Captured.Add(new CapturedElement(entry.ElementId, entry.Acquisition.SubjectUniqueId, entry.Category, null, null, entry.Acquisition));
                 continue;
             }
             var local = snapshot[(entry.Scope, obsKey)];
@@ -269,12 +277,13 @@ internal static class SessionAcquisition {
                     ? entry.Acquisition
                     : entry.Acquisition with { Outcome = AcquisitionOutcome.Empty, Reason = AcquisitionReason.None };
                 bucket.Outcomes.Add(outcome);
+                bucket.Captured.Add(new CapturedElement(entry.ElementId, outcome.SubjectUniqueId, entry.Category, obsKey, local, outcome));
             }
         }
 
         foreach (var partition in world.Partitions) {
             var bucket = sinks[partition.Placement];
-            partition.AdoptReused(bucket.Tris.ToArray(), bucket.Rows.ToArray(), bucket.Outcomes);
+            partition.AdoptReused(bucket.Tris.ToArray(), bucket.Rows.ToArray(), bucket.Outcomes, bucket.Captured);
         }
     }
 
@@ -353,43 +362,32 @@ internal static class SessionAcquisition {
         return result.ToArray();
     }
 
-    internal static LocalGeometry ToLocal(LinkedGeometryStore.Geometry geometry) => new(
-        geometry.Rows.Select(r => r with { Source = 0 }).ToArray(),
-        geometry.Triangles.ToArray(),
-        geometry.Acquisition.Outcome,
-        geometry.Acquisition.Reason);
-
+    /// <summary>The one placement law for every Revit path (cold capture, warm session hit, scene): source-local rows and
+    ///     triangles go through <see cref="Frame3.PlaceRows" />, exactly as offline replay places them, so reflected winding,
+    ///     row boxes and float32 vertex precision have one owner. Curve2D rows are dropped unless <paramref name="includeCurves" />.</summary>
     internal static (PrimRow[] Rows, Tri[] Triangles) Place(LocalGeometry local, int sourceIndex, Transform transform, bool includeCurves) {
         if (local.Rows.Length == 0) return ([], []);
-        var identity = transform.IsIdentity;
-        var rows = new List<PrimRow>(local.Rows.Length);
-        var tris = new List<Tri>(local.Triangles.Length);
-        var start = 0;
-        foreach (var row in local.Rows) {
-            if (includeCurves || row.Kind != PrimKind.Curve2D) {
-                var prim = rows.Count;
-                var box = identity ? row.Box : Aabb.Empty;
-                for (var i = start; i < start + row.Triangles; i++) {
-                    var src = local.Triangles[i];
-                    var placed = identity
-                        ? new Tri { A = src.A, B = src.B, C = src.C, Prim = prim }
-                        : new Tri { A = Point(transform, src.A), B = Point(transform, src.B), C = Point(transform, src.C), Prim = prim };
-                    tris.Add(placed);
-                    if (!identity) box = box.Include(placed.A).Include(placed.B).Include(placed.C);
-                }
-                rows.Add(row with { Source = sourceIndex, Box = box });
-            }
-            start += row.Triangles;
+        var triangles = new Triangle3[local.Triangles.Length];
+        for (var i = 0; i < triangles.Length; i++) triangles[i] = local.Triangles[i].AsTriangle();
+        var placed = FrameOf(transform).PlaceRows(local.Rows, triangles, sourceIndex, PlacementPrecision.PackedFloat32, includeCurves);
+        var tris = new Tri[placed.Triangles.Length];
+        for (var i = 0; i < tris.Length; i++) {
+            var t = placed.Triangles[i];
+            tris[i] = new Tri { A = Triangle3.Pack(t.A), B = Triangle3.Pack(t.B), C = Triangle3.Pack(t.C), Prim = t.Prim };
         }
-        return (rows.ToArray(), tris.ToArray());
+        return (placed.Rows, tris);
     }
 
-    internal static LinkedGeometryStore.Geometry PlaceForScene(LocalGeometry local, int sourceIndex, Placement placement, Transform transform, string uniqueId) {
+    /// <summary>A Revit transform as the portable rigid frame <see cref="Pe.Space" /> places with.</summary>
+    internal static Frame3 FrameOf(Transform t) => t.IsIdentity ? Frame3.Identity
+        : new Frame3(t.Origin.AsVector(), t.BasisX.AsVector(), t.BasisY.AsVector(), t.BasisZ.AsVector());
+
+    internal static CapturedGeometry PlaceForScene(LocalGeometry local, int sourceIndex, Placement placement, Transform transform, string uniqueId) {
         var (rows, tris) = Place(local, sourceIndex, transform, includeCurves: false);
         var outcome = local.Outcome == AcquisitionOutcome.Acquired && rows.Length == 0
             ? AcquisitionOutcome.Empty
             : local.Outcome;
-        return new LinkedGeometryStore.Geometry(rows, tris, new Acquisition(placement, uniqueId, outcome, local.Reason));
+        return new CapturedGeometry(rows, tris, new Acquisition(placement, uniqueId, outcome, local.Reason)) { Local = local };
     }
 
     internal static SourceScope ScopeOf(Document doc, long? revisionOverride = null) {
