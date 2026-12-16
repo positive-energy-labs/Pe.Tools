@@ -54,8 +54,9 @@ internal sealed class Clearance {
 
     // The only caller that may name subjects as self or as a landing terminal: an in-process seam, never a wire field.
     // Self is the route's own recorded members; a terminal leg also names its mating terminal, never as self.
-    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self, TerminalApproach? toTerminal = null) =>
-        Routing.Route(_world, request, self, toTerminal);
+    internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self,
+        (SubjectExclusion Subject, double[] Origin)? toTerminal = null) =>
+        Routing.Route(_world, request, self, toTerminal?.Subject, toTerminal?.Origin);
 
     internal static double[] Axis(double[] a, double[] b) {
         var d = new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
@@ -88,8 +89,8 @@ internal sealed class Clearance {
     ///     every other leg and every fitting still read it as an obstacle, verified like any other body (a terminal
     ///     Space cannot verify as a closed solid leaves the leg UNKNOWN, as it already did for every sibling leg).
     /// </summary>
-    internal static TerminalApproach Mating(Document doc, Connector terminal) =>
-        new(Subject(doc, terminal.Owner), [terminal.Origin.X, terminal.Origin.Y, terminal.Origin.Z]);
+    internal static (SubjectExclusion Subject, double[] Origin) Mating(Document doc, Connector terminal) =>
+        (Subject(doc, terminal.Owner), [terminal.Origin.X, terminal.Origin.Y, terminal.Origin.Z]);
 
     /// <summary>A branch port on the outward face of the planned trunk run that holds <paramref name="centre" />,
     /// with the trunk's whole envelope as keep-outs (trunk boxes first: the port's ConnectionKeepOut indexes them).
@@ -142,7 +143,7 @@ internal sealed class Clearance {
                 }
                 planned = [..tap?.Planned ?? [], ..siblings];
             }
-            TerminalApproach? mating = null;
+            (SubjectExclusion Subject, double[] Origin)? mating = null;
             if (path.TerminalId != 0) {
                 var connector = DraftIdentity.Target(_doc, path);
                 if (TerminalAxis(connector) is not { } axis) {
