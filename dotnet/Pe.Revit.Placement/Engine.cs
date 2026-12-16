@@ -16,7 +16,7 @@ internal static class Engine
         Say($"SOLVE '{it.Name}' level={it.Level.Name} sys={it.System.Name} trunk {it.TrunkWFt * 12:F0}x{it.TrunkHFt * 12:F0}in z={zTrunk:F2} ({it.TrunkElevFt:F2} above level); branches {it.BranchDiaFt * 12:F0}in-dia z={zBranch:F2}");
 
         // ---- resolve terminals ----
-        var terms = new List<(long id, XYZ origin, XYZ basis, bool occupied)>();
+        var terms = new List<(long id, int port, XYZ origin, XYZ basis, bool occupied)>();
         foreach (var tid in it.Terminals)
         {
             var fi = doc.GetElement(tid.ToElementId()) as FamilyInstance;
@@ -25,7 +25,7 @@ internal static class Engine
             var sysName = c.DuctSystemType.ToString();
             if (!it.System.Name.Replace(" ", "").Contains(sysName, StringComparison.OrdinalIgnoreCase))
                 Say($"WARN terminal {tid}: connector is {sysName}, intent is {it.System.Name}");
-            terms.Add((tid, c.Origin, c.CoordinateSystem.BasisZ, c.IsConnected));
+            terms.Add((tid, c.Id, c.Origin, c.CoordinateSystem.BasisZ, c.IsConnected));
         }
 
         // ---- solve region + lattice anchored on trunk.from ----
@@ -60,7 +60,8 @@ internal static class Engine
         {
             var why = Diagnose(ix, ox, oy, nx, ny, cell, it, zTrunk, avoid, tr.Fail);
             Say("TRUNK REFUSED: " + why);
-            throw new InvalidOperationException("SOLVE FAILED (all changes rolled back; previous draft intact): " + why);
+            // Holds for a caught refusal too: DuctPlacer.Solve owns the unit that deleted the old draft.
+            throw new PlacementRefusedException("SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why);
         }
         var dto = new SolveDto
         {
@@ -132,6 +133,7 @@ internal static class Engine
                 Key = t.id.ToString(), Kind = "branch", DuctTypeId = it.BranchType.Id.Value(), Shape = "round",
                 DiaIn = it.BranchDiaFt * 12, ZFt = zBranch, Points = rr.Waypoints,
                 LengthFt = rr.LengthFt, Bends = rr.Bends, TerminalId = t.id, Connect = it.Connect,
+                ConnectorId = t.port, Occupied = t.occupied,
                 Conn = new[] { t.origin.X, t.origin.Y, coz },
             };
             double sb = t.occupied || !it.Connect ? Draft.Setback : 0;
@@ -157,6 +159,8 @@ internal static class Engine
             var riserTxt = p.Riser != null ? $", riser {Math.Abs(p.Riser.Z1 - p.Riser.Z0):F1} ft {(p.Riser.Z1 > p.Riser.Z0 ? "up" : "down")}" : "";
             Say($"BRANCH {t.id} ok: len {rr.LengthFt:F1} ft, {rr.Bends} bends{riserTxt}; {p.TerminalStatus}");
         }
+        if (!dto.Paths.Where(p => p.Kind == "branch").Select(p => p.TerminalId).SequenceEqual(it.Terminals))
+            dto.Incomplete = "A requested terminal branch is missing. Resolve the skipped or refused branch and re-solve.";
         return dto;
     }
 
@@ -465,6 +469,7 @@ internal static class Report
 
     public static string Verdict(SolveDto s, bool committed)
     {
+        if (s.Incomplete != null) return "VERDICT: incomplete. " + s.Incomplete;
         if (s.Collisions == 0 && s.SelfHits == 0)
             return committed
                 ? "VERDICT: clear. Export evidence via ExportPlan()/ExportIso() and hand back."

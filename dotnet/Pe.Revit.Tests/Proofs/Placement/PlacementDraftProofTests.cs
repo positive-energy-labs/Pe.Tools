@@ -1,0 +1,152 @@
+using Autodesk.Revit.DB.Mechanical;
+using Pe.Revit.Loader.Documents;
+using Pe.Revit.Placement;
+using Pe.Shared.HostContracts.Scripting;
+using System.IO;
+using static Pe.Revit.Tests.PlacementFixture;
+
+namespace Pe.Revit.Tests;
+
+/// <summary>
+///     Draft safety (J7 OQ-1): every mutating Placement call owns its unit. A refusal caught inside a Pea script and
+///     one that escapes it are separate witnesses and must leave the identical model: the exact prior draft, its
+///     connector references, the kept run, zero converted ducts or fittings and a free terminal.
+/// </summary>
+public sealed class PlacementDraftProofTests {
+    private static string[] DraftReferences(PlacementFixture f) => f.Placeholders.SelectMany(Ports)
+        .Select(c => $"{c.Owner.UniqueId}/{c.Id} -> " + string.Join(",", c.AllRefs.Cast<Connector>()
+            .Where(p => p.Owner.Id != c.Owner.Id && p.ConnectorType is ConnectorType.End or ConnectorType.Curve)
+            .Select(p => $"{p.Owner.UniqueId}/{p.Id}").OrderBy(x => x))).OrderBy(x => x).ToArray();
+
+    [Test] public void Escaped_Commit_failure_restores_the_whole_draft(UIApplication ui) => FailedCommit(ui, false);
+    [Test] public void Caught_Commit_failure_restores_the_whole_draft(UIApplication ui) => FailedCommit(ui, true);
+
+    // The branch start is dragged off the trunk: conversion elbows and converts, then the takeoff cannot be made.
+    private static void FailedCommit(UIApplication ui, bool caught) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal();
+        f.Solve(f.Intent(y: -8));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        f.Write(f.Placer.Keep);
+        var kept = f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId;
+        f.Solve(f.Intent(terminals: [id]));
+        var branch = f.Placeholders.Single(d => Mark(d) == $"{id}#0");
+        var end = LineOf(branch).GetEndPoint(1);
+        Assert.That(end.Y, Is.GreaterThan(3));
+        f.Edit(() => ((LocationCurve)branch.Location).Curve = Line.CreateBound(new XYZ(LineOf(branch).GetEndPoint(0).X, 3, end.Z), end));
+        var before = f.Snapshot();
+        var references = DraftReferences(f);
+        var result = f.Script(caught
+            ? """try { WriteLine(placer.Commit()); } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }"""
+            : "WriteLine(placer.Commit());");
+        Assert.That(result.Status, Is.EqualTo(caught ? ScriptExecutionStatus.Succeeded : ScriptExecutionStatus.RuntimeFailed));
+        if (caught) Assert.That(result.Output, Does.Contain("caught: ").And.Contain("takeoff").IgnoreCase);
+        else Assert.That(result.Diagnostics.Any(d => d.Message.Contains("takeoff", StringComparison.OrdinalIgnoreCase)), Is.True);
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(DraftReferences(f), Is.EqualTo(references));
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty, "zero partial fittings");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+    }
+
+    [Test] public void Escaped_Solve_failure_keeps_the_previous_draft(UIApplication ui) => FailedSolve(ui, false);
+    [Test] public void Caught_Solve_failure_keeps_the_previous_draft(UIApplication ui) => FailedSolve(ui, true);
+
+    // The failing solve clears the old draft first, then refuses: its trunk start sits inside a keep-out.
+    private static void FailedSolve(UIApplication ui, bool caught) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent(name: "previous"));
+        var before = f.Snapshot();
+        var generation = f.Record!.Generation;
+        var blocked = f.Intent(name: "refused", constraints: new {
+            clearanceIn = 2, keepOut = new[] { new { name = "start blocker", min = new[] { -1d, -1d }, max = new[] { 1d, 1d } } }
+        });
+        var solve = $"WriteLine(placer.Solve({Literal(blocked)}));";
+        var result = f.Script(caught
+            ? $$"""try { {{solve}} } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }"""
+            : solve);
+        Assert.That(result.Status, Is.EqualTo(caught ? ScriptExecutionStatus.Succeeded : ScriptExecutionStatus.RuntimeFailed));
+        if (caught) Assert.That(result.Output, Does.Contain("caught: SOLVE FAILED"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the refused solve deleted the old draft inside its own unit");
+        Assert.That(f.Record!.Generation, Is.EqualTo(generation));
+        Assert.That(f.Record!.IntentName, Is.EqualTo("previous"));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the surviving draft still validates");
+    }
+
+    // A Return Air connector cannot join a Supply Air run: Revit throws at the terminal joint after conversion.
+    [Test]
+    public void Automatic_conversion_rolls_back_on_a_Revit_connection_exception_and_retains_the_draft(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal(system: DuctSystemType.ReturnAir);
+        var report = f.Write(() => f.Placer.SolveAndCommitIfClean(f.Intent(terminals: [id])));
+        Assert.That(report, Does.Contain("NOT COMMITTED").And.Contain("Draft retained").And.Not.Contain("KEEP:").And.Not.Contain("PLAN "));
+        Assert.That(f.Placeholders, Is.Not.Empty);
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty, "zero partial fittings");
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Empty, "no Keep");
+        Assert.That(f.Port(id).IsConnected, Is.False);
+    }
+
+    [Test]
+    public void Automatic_conversion_keeps_a_clean_route(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var id = f.Terminal();
+        var report = f.Write(() => f.Placer.SolveAndCommitIfClean(f.Intent(terminals: [id])));
+        Assert.That(report, Does.Contain("COMMITTED.").And.Contain("KEEP:").And.Not.Contain("NOT COMMITTED"));
+        Assert.That(f.Placeholders, Is.Empty);
+        Assert.That(f.Real, Is.Empty, "kept elements carry the kept tag");
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
+        Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
+    }
+
+    [Test]
+    public void A_converted_draft_refuses_a_second_Commit_and_a_copied_tag_breaks_identity(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        var copied = f.Placeholders.First();
+        f.Edit(() => ElementTransformUtils.CopyElement(f.Doc, copied.Id, new XYZ(0, 4, 0)));
+        var before = f.Snapshot();
+        var stale = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(stale!.Message, Does.StartWith("stale draft"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        f.Solve(f.Intent());
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        var converted = f.Snapshot();
+        var again = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(again!.Message, Does.StartWith("Draft already converted"));
+        Assert.That(f.Snapshot(), Is.EqualTo(converted));
+        // A successful manual Commit stays replaceable until Keep: the next Solve removes it.
+        f.Solve(f.Intent(y: 2));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty);
+    }
+
+    [Test]
+    public void Reopen_preserves_the_binding_but_Save_As_invalidates_it(UIApplication ui) {
+        var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("placement-reopen");
+        var path = Path.Combine(root, "Draft.rvt");
+        string key;
+        string[] before;
+        using (var seed = new PlacementFixture(ui, root)) {
+            seed.Doc.SaveAs(path);
+            key = PeDocumentIdentity.KeyOf(seed.Doc).Value;
+            seed.Solve(seed.Intent());
+            before = seed.Snapshot();
+            seed.Doc.Save();
+        }
+        using (var reopened = new PlacementFixture(ui, root, path)) {
+            Assert.That(PeDocumentIdentity.KeyOf(reopened.Doc).Value, Is.EqualTo(key));
+            Assert.That(reopened.Snapshot(), Is.EqualTo(before));
+            Assert.That(reopened.Write(reopened.Placer.Commit), Does.Contain("COMMITTED."));
+        }
+        using var copy = new PlacementFixture(ui, root, path);
+        copy.Doc.SaveAs(Path.Combine(root, "Draft-copy.rvt"));
+        Assert.That(PeDocumentIdentity.KeyOf(copy.Doc).Value, Is.Not.EqualTo(key));
+        var unchanged = copy.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => copy.Write(copy.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("stale draft"));
+        Assert.That(copy.Snapshot(), Is.EqualTo(unchanged));
+        Assert.That(copy.Real, Is.Empty);
+    }
+}

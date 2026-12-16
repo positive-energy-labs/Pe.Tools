@@ -7,7 +7,8 @@ namespace Pe.Revit.Placement;
 // TK = toolkit core: marker, intent parsing, solve DTOs, resolution helpers, diff.
 // Combined toolkit (mep-place): intent front door from mep-solve, placeholder draft medium from
 // mep-sketch, route-grammar feedback from mep-route. Everything is model feet unless a name says In.
-// Config de-hardcoded from the pod: state dir + views/level are injected by DuctPlacer, not consts.
+// Config de-hardcoded from the pod: views/level are injected by DuctPlacer, not consts. The solve
+// record lives on the draft itself (DraftIdentity), never in a file that can outlive a rollback.
 internal static class TK
 {
     public const string Marker = "PEA-TK-PLACE";
@@ -260,24 +261,8 @@ internal static class TK
             : $"ductType '{q}' ambiguous ({string.Join(" | ", hits.Select(Label))}). Be more specific.");
     }
 
-    // ---------- persistence + diff (state dir injected; last_solve.json under it) ----------
-    public static string LastSolvePath(string stateDir) => Path.Combine(stateDir, "last_solve.json");
-
-    public static SolveDto ReadLastSolve(string stateDir)
-    {
-        var path = LastSolvePath(stateDir);
-        if (!File.Exists(path)) return null;
-        try { return JsonConvert.DeserializeObject<SolveDto>(File.ReadAllText(path), Json); }
-        catch { return null; }
-    }
-
-    public static void WriteLastSolve(string stateDir, SolveDto dto)
-    {
-        Directory.CreateDirectory(stateDir);
-        File.WriteAllText(LastSolvePath(stateDir), JsonConvert.SerializeObject(dto, Json));
-    }
-
-    public static IEnumerable<string> Diff(SolveDto prev, SolveDto cur)
+    // ---------- diff against the solve record bound to the draft being replaced ----------
+    public static IEnumerable<string> Diff(SolveDto? prev, SolveDto cur)
     {
         if (prev == null) { yield return "DIFF: first solve, no baseline."; yield break; }
         yield return $"DIFF vs solve of {prev.SolvedAt}:";
@@ -331,9 +316,11 @@ internal sealed class Intent
     public double BranchZRel => double.IsNaN(BranchElevFt) ? TrunkElevFt : BranchElevFt;
 }
 
-// ---------- solve result DTOs (persisted to <stateDir>/last_solve.json; Commit reads this) ----------
+// ---------- solve result DTOs (bound to the draft in extensible storage; Commit reads this) ----------
 public sealed class SolveDto
 {
+    public Guid Generation { get; set; }       // one per drafted solve; part of the draft identity
+    public string? Incomplete { get; set; }    // set when a requested piece could not be drafted
     public string SolvedAt { get; set; } = "";
     public string IntentName { get; set; } = "";
     public string Source { get; set; } = "intent";  // intent | verbs
@@ -373,6 +360,8 @@ public sealed class PathDto
     public int Collisions { get; set; }
     // branch extras
     public long TerminalId { get; set; }
+    public int ConnectorId { get; set; }       // the solve's chosen target connector on TerminalId
+    public bool Occupied { get; set; }         // that connector was already connected at solve time
     public double[] Conn { get; set; }         // terminal connector origin xyz
     public RiserDto Riser { get; set; }        // null when branch z ~= connector z
     public StubDto Stub { get; set; }          // null when riser lands on connector XY

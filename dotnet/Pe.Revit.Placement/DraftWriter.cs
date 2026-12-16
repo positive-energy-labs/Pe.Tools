@@ -3,8 +3,8 @@ namespace Pe.Revit.Placement;
 // Draft: placeholders are THE draft medium (mep-sketch's insight) — visible, user-draggable,
 // disposable. Commit converts whatever marked placeholders are in the model via
 // ConvertDuctPlaceholders (elbows/taps come from the conversion), then places takeoff fittings
-// against the trunk and connects free terminals (IsConnected-gated; occupied ones were already
-// drafted stub-short by the engine).
+// against the trunk and connects the solve's target connectors. Every step is fail-fast: the
+// caller's DraftUnit rolls a partial conversion back, so nothing here logs a failure and moves on.
 internal static class Draft
 {
     public const double Setback = 0.15; // ft left short of an occupied terminal connector (1.8 in)
@@ -17,18 +17,26 @@ internal static class Draft
         foreach (var p in s.Paths)
         {
             int idx = 0;
+            XYZ? skippedFrom = null;
             var typeId = p.DuctTypeId.ToElementId();
             var sysId = s.SystemTypeId.ToElementId();
             var lvlId = s.LevelId.ToElementId();
             void Place(XYZ a, XYZ b, string what)
             {
-                if (a.DistanceTo(b) < 0.05) return;
+                if (a.DistanceTo(b) < 0.05)
+                {
+                    skippedFrom ??= a;
+                    if (skippedFrom.DistanceTo(b) > 0.05)
+                        s.Incomplete = $"Short pieces break continuity at {p.Key} {what}. Adjust the route and re-solve.";
+                    return;
+                }
+                skippedFrom = null;
                 try
                 {
                     var d = Duct.CreatePlaceholder(doc, sysId, typeId, lvlId, a, b);
                     SetSize(d, p); TK.Tag(d, $"{p.Key}#{idx++}"); made++;
                 }
-                catch (Exception ex) { log.Add($"  draft {what} failed ({p.Key}): {Short(ex)}"); }
+                catch (Exception ex) { throw new PlacementRefusedException($"draft {what} failed ({p.Key}): {Short(ex)}", ex); }
             }
             if (p.Points3 != null && p.Points3.Count > 1)
                 for (int k = 1; k < p.Points3.Count; k++)
@@ -43,8 +51,11 @@ internal static class Draft
             if (p.Stub != null)
                 Place(new XYZ(p.Stub.From[0], p.Stub.From[1], p.Stub.From[2]),
                       new XYZ(p.Stub.To[0], p.Stub.To[1], p.Stub.To[2]), "stub");
+            if (idx == 0) s.Incomplete = $"No placeable segment in {p.Key}. Adjust the route and re-solve.";
         }
         doc.Regenerate();
+        if (made == 0 || TK.MarkerPlaceholders(doc).Count != made)
+            throw new PlacementRefusedException("Draft creation did not produce the expected tagged placeholders.");
         log.Insert(0, $"DRAFT: {made} placeholder ducts placed (marker {TK.Marker}). They are draggable — commit converts what is in the model.");
         return log;
     }
@@ -54,25 +65,16 @@ internal static class Draft
     {
         var log = new List<string>();
 
-        // replace-on-commit: drop previously committed REAL marked elements, keep the placeholders
-        var stale = TK.MarkerElements(doc)
-            .Where(e => e.Category != null && (BuiltInCategory)e.Category.Id.Value() != BuiltInCategory.OST_PlaceHolderDucts)
-            .ToList();
-        if (stale.Count > 0)
-        {
-            doc.Delete(stale.Select(e => e.Id).ToList());
-            doc.Regenerate();
-            log.Add($"CLEAR: {stale.Count} previously committed elements removed (placeholders kept)");
-        }
-
+        // Solve owns replacement; DraftIdentity already refused a draft mixed with converted members.
         // chains from the CURRENT model state (hand-dragged placeholders are honored)
         var phs = TK.MarkerPlaceholders(doc);
         if (phs.Count == 0)
-            throw new InvalidOperationException("no marked placeholder draft in the model — call Solve() (or run a verbs session) first");
+            throw new PlacementRefusedException("no marked placeholder draft in the model — call Solve() (or run a verbs session) first");
         var chains = new Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>>();
         foreach (var ph in phs)
         {
-            if (ph.Location is not LocationCurve lc || lc.Curve is not Line ln) continue;
+            if (ph.Location is not LocationCurve lc || lc.Curve is not Line ln)
+                throw new PlacementRefusedException($"Cannot read the live line of placeholder {ph.Id.Value()}.");
             var mark = ph.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() ?? "";
             var hash = mark.IndexOf('#');
             string key = hash > 0 ? mark[..hash] : mark;
@@ -84,7 +86,7 @@ internal static class Draft
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
 
         // elbow-connect consecutive pieces (ConvertDuctPlaceholders then emits the elbow fittings)
-        int elbowOk = 0, elbowTry = 0;
+        int elbowOk = 0;
         foreach (var pair in chains)
         {
             var key = pair.Key;
@@ -93,23 +95,18 @@ internal static class Draft
             {
                 double gap = chain[i].b.DistanceTo(chain[i + 1].a);
                 if (gap > 0.05)
-                {
-                    if (gap < 5.0) log.Add($"  corner gap {key}#{i}->{i + 1}: {gap:F2} ft — left unconnected (dragged apart? re-solve or drag back)");
-                    continue;
-                }
-                elbowTry++;
-                try { if (MechanicalUtils.ConnectDuctPlaceholdersAtElbow(doc, chain[i].ph.Id, chain[i + 1].ph.Id)) elbowOk++; }
-                catch (Exception ex) { log.Add($"  elbow-connect {key}#{i}->{i + 1} failed: {Short(ex)}"); }
+                    throw new PlacementRefusedException($"corner gap {key}#{i}->{i + 1}: {gap:F2} ft. Drag back or re-solve.");
+                if (!MechanicalUtils.ConnectDuctPlaceholdersAtElbow(doc, chain[i].ph.Id, chain[i + 1].ph.Id))
+                    throw new PlacementRefusedException($"elbow-connect {key}#{i}->{i + 1} failed.");
+                elbowOk++;
             }
         }
         doc.Regenerate();
-        log.Add($"JOINTS: {elbowOk}/{elbowTry} placeholder elbows connected");
+        log.Add($"JOINTS: {elbowOk}/{phs.Count - chains.Count} placeholder elbows connected");
 
         // convert to real ducts + fittings
         var phIds = TK.MarkerPlaceholders(doc).Select(d => d.Id).ToList();
-        ICollection<ElementId> outIds;
-        try { outIds = MechanicalUtils.ConvertDuctPlaceholders(doc, phIds); }
-        catch (Exception ex) { throw new InvalidOperationException($"ConvertDuctPlaceholders failed ({phIds.Count} placeholders): {ex.Message}"); }
+        var outIds = MechanicalUtils.ConvertDuctPlaceholders(doc, phIds);
         doc.Regenerate();
         int ducts = 0, fits = 0;
         foreach (var id in outIds)
@@ -120,6 +117,8 @@ internal static class Draft
             if (e is Duct) ducts++; else fits++;
         }
         doc.Regenerate();
+        if (ducts == 0 || TK.MarkerPlaceholders(doc).Count != 0 || TK.MarkerRealDucts(doc).Count != ducts)
+            throw new PlacementRefusedException("Revit did not replace the draft with tagged ducts.");
         log.Add($"CONVERT: in={phIds.Count} out={outIds.Count} (ducts={ducts} fittings={fits})");
 
         // takeoffs: when the branch chain start sits exactly ON a trunk leg centerline,
@@ -137,22 +136,22 @@ internal static class Draft
             .Select(x => (x.d, a: x.ln.GetEndPoint(0), b: x.ln.GetEndPoint(1)))
             .ToList();
         int takeoffs = 0, converted = 0, branchCount = 0;
-        foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.Points.Count > 0))
+        foreach (var p in s.Paths.Where(p => p.Kind == "branch"))
         {
             branchCount++;
-            var start = new XYZ(p.Points[0][0], p.Points[0][1], p.ZFt);
+            if (!chains.TryGetValue(p.Key, out var branch))
+                throw new PlacementRefusedException($"takeoff {p.Key}: the branch has no drafted members.");
+            var start = branch[0].a;   // the live (possibly dragged) branch start, not the solved point
             var tap = fittings.FirstOrDefault(f => f.c.DistanceTo(start) < 0.8);
             if (tap.e != null) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.e.Id.Value()})"); continue; }
             var host = reals.FirstOrDefault(r => DistToSeg(start, r.a, r.b) < 0.1
                 && Math.Abs(r.a.Z - r.b.Z) < 0.05
                 && !(r.a.DistanceTo(start) < 0.15 || r.b.DistanceTo(start) < 0.15));
             var mine = reals.FirstOrDefault(r => (r.a.DistanceTo(start) < 0.5 || r.b.DistanceTo(start) < 0.5) && r.d != host.d);
-            if (host.d == null) { log.Add($"  takeoff skipped ({p.Key}): no trunk duct under ({start.X:F1},{start.Y:F1})"); continue; }
-            if (mine.d == null) { log.Add($"  takeoff skipped ({p.Key}): no branch duct starting at ({start.X:F1},{start.Y:F1})"); continue; }
-            var bc = NearestConnector(mine.d, start);
-            if (bc == null) { log.Add($"  takeoff skipped ({p.Key}): branch connector not found"); continue; }
-            try { var fi = doc.Create.NewTakeoffFitting(bc, host.d); TK.Tag(fi); takeoffs++; }
-            catch (Exception ex) { log.Add($"  takeoff FAILED ({p.Key}): {Short(ex)}"); }
+            if (host.d == null || mine.d == null || NearestConnector(mine.d, start) is not { } bc)
+                throw new PlacementRefusedException($"takeoff {p.Key}: missing trunk or branch connection at ({start.X:F2},{start.Y:F2},{start.Z:F2}).");
+            TK.Tag(doc.Create.NewTakeoffFitting(bc, host.d));
+            takeoffs++;
         }
         doc.Regenerate();
         log.Add($"TAKEOFFS: {converted + takeoffs}/{branchCount} ({converted} taps from conversion, {takeoffs} takeoff fittings)");
@@ -160,11 +159,10 @@ internal static class Draft
         // terminal connections (only when the terminal connector is free)
         foreach (var p in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0))
         {
-            var term = doc.GetElement(p.TerminalId.ToElementId()) as FamilyInstance;
-            var tc = TerminalConnector(term);
-            if (tc == null) { log.Add($"  connect {p.Key}: terminal connector not found"); continue; }
-            if (tc.IsConnected) { log.Add($"  connect {p.Key}: terminal already connected -> near-connect (duct ends {Setback * 12:F1} in short)"); continue; }
+            var tc = DraftIdentity.Target(doc, p);
+            if (p.Occupied) { log.Add($"  connect {p.Key}: terminal already connected -> near-connect (duct ends {Setback * 12:F1} in short)"); continue; }
             if (!p.Connect) { log.Add($"  connect {p.Key}: connect=false (drop ends near terminal)"); continue; }
+            if (tc.IsConnected) continue; // conversion may already have made the joint; verified below
             reals = TK.MarkerRealDucts(doc)
                 .Select(d => (d, ln: (d.Location as LocationCurve)?.Curve as Line))
                 .Where(x => x.ln != null)
@@ -176,11 +174,22 @@ internal static class Draft
                 .OrderBy(x => x.c.Origin.DistanceTo(tc.Origin))
                 .FirstOrDefault();
             if (end.c == null || end.c.Origin.DistanceTo(tc.Origin) > 0.5)
-            { log.Add($"  connect {p.Key}: no free duct end near terminal connector"); continue; }
-            try { end.c.ConnectTo(tc); log.Add($"  connect {p.Key}: CONNECTED"); }
-            catch (Exception ex) { log.Add($"  connect {p.Key}: failed ({Short(ex)})"); }
+                throw new PlacementRefusedException($"connect {p.Key}: no free duct end near the selected connector.");
+            end.c.ConnectTo(tc);
+            log.Add($"  connect {p.Key}: CONNECTED");
         }
         doc.Regenerate();
+        // Joint truth is the connectors after Regenerate, never a failure message processed later
+        // at the outer commit: each requested terminal must hold exactly its own duct end, both ways.
+        foreach (var path in s.Paths.Where(p => p.Kind == "branch" && p.TerminalId != 0))
+        {
+            var terminal = DraftIdentity.Target(doc, path);
+            var attached = terminal.AllRefs.Cast<Connector>().Any(c => c.Owner is Duct d && TK.IsMine(d)
+                && c.ConnectorType == ConnectorType.End && c.IsConnectedTo(terminal) && terminal.IsConnectedTo(c)
+                && c.Origin.DistanceTo(terminal.Origin) < 1e-5);
+            if (attached != (path.Connect && !path.Occupied) || terminal.IsConnected != (path.Occupied || path.Connect))
+                throw new PlacementRefusedException($"connect {path.Key}: actual terminal connection disagrees with the draft.");
+        }
         return log;
     }
 

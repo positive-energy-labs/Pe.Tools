@@ -10,7 +10,9 @@ namespace Pe.Revit.Placement;
 /// The escape hatch is Verbs() for interactive nudging when intent JSON is the wrong tool.
 ///
 /// All report-returning methods return the full text (nothing is written to a console).
-/// State (last_solve.json) lives under <c>stateDir</c>; images go to caller-provided out dirs.
+/// The draft is the tagged members in the model, bound to their solve record (DraftIdentity); no file
+/// carries solve authority. Solve, Commit and SolveAndCommitIfClean each own one undo unit, so a
+/// failure leaves the exact prior draft whether the script catches it or not.
 /// The constructor level is AUTHORITATIVE — a mismatching intent.level warns and is ignored.
 /// </summary>
 public sealed class DuctPlacer
@@ -19,16 +21,16 @@ public sealed class DuctPlacer
     readonly Level _level;
     readonly ElementId _planViewId;   // may be null if none resolvable
     readonly ElementId _isoViewId;    // may be null if none resolvable
-    readonly string _stateDir;
+    readonly string _imageDir;
 
     /// <param name="doc">Active Revit document.</param>
     /// <param name="level">Level name or ElementId string (authoritative).</param>
     /// <param name="planViewId">Floor plan view id; auto-resolved from the level when null.</param>
     /// <param name="isoViewId">3D/iso view id; auto-resolved when null.</param>
-    /// <param name="stateDir">Where last_solve.json lives. Defaults to
-    /// <c>&lt;product state&gt;\placement\&lt;sanitized doc title&gt;</c> (created on demand; the one runtime root, so
-    /// PE_TOOLS_PRODUCT_HOME moves it).</param>
-    public DuctPlacer(Document doc, string level, long? planViewId = null, long? isoViewId = null, string stateDir = null)
+    /// <param name="imageDir">Default folder for exported images. Defaults to
+    /// <c>&lt;product state&gt;\placement\&lt;sanitized doc title&gt;\img</c> (created on export; the one runtime root,
+    /// so PE_TOOLS_PRODUCT_HOME moves it).</param>
+    public DuctPlacer(Document doc, string level, long? planViewId = null, long? isoViewId = null, string? imageDir = null)
     {
         _doc = doc ?? throw new ArgumentNullException(nameof(doc));
         if (string.IsNullOrWhiteSpace(level)) throw new ArgumentException("level is required (name or ElementId string).", nameof(level));
@@ -37,15 +39,14 @@ public sealed class DuctPlacer
         _planViewId = planViewId is { } pv ? pv.ToElementId() : ResolvePlanView(doc, _level);
         _isoViewId = isoViewId is { } iv ? iv.ToElementId() : ResolveIsoView(doc);
 
-        if (string.IsNullOrWhiteSpace(stateDir))
+        if (string.IsNullOrWhiteSpace(imageDir))
         {
             var title = Sanitize(doc.Title);
-            stateDir = Path.Combine(
+            imageDir = Path.Combine(
                 ProductRuntimeLayout.Current.State.ResolveModuleStatePath("placement"),
-                string.IsNullOrEmpty(title) ? "untitled" : title);
+                string.IsNullOrEmpty(title) ? "untitled" : title, "img");
         }
-        _stateDir = stateDir;
-        Directory.CreateDirectory(_stateDir);
+        _imageDir = imageDir!;
     }
 
     // ---------- Scout: read-only recon (terminals + connectors, equipment, existing duct band) ----------
@@ -148,7 +149,7 @@ public sealed class DuctPlacer
 
         if (_planViewId != null)
         {
-            var png = RevitViewImageExporter.ExportPng(_doc, _planViewId, Path.Combine(_stateDir, "img"), $"scout_{Sanitize(_level.Name)}");
+            var png = RevitViewImageExporter.ExportPng(_doc, _planViewId, _imageDir, $"scout_{Sanitize(_level.Name)}");
             W($"PNG {png}");
         }
         else W("PNG skipped: no floor plan view resolved for this level (pass planViewId to enable).");
@@ -210,7 +211,11 @@ public sealed class DuctPlacer
     }
 
     // ---------- Solve: parse intent STRING -> route -> draft placeholders -> report + diff ----------
-    public string Solve(string intentJson)
+    // Old-draft deletion, routing, drafting and the identity write share one owned unit: a refused
+    // solve, caught or escaped, leaves the previous draft intact.
+    public string Solve(string intentJson) => SolveDraft(intentJson).Report;
+
+    private (SolveDto Solve, string Report) SolveDraft(string intentJson)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var sb = new StringBuilder();
@@ -220,35 +225,37 @@ public sealed class DuctPlacer
         var it = TK.ParseIntent(_doc, intentJson, _level);
         foreach (var w in it.Warnings) Say("WARN " + w);
 
-        var prev = TK.ReadLastSolve(_stateDir);
-        int deleted = TK.DeleteMarked(_doc);
-        Say($"CLEAR: {deleted} prior {TK.Marker} elements removed (each solve re-materializes from scratch)");
+        var dto = DraftUnit.Run(_doc, "Placement solve", () =>
+        {
+            var prev = DraftIdentity.Read(_doc);
+            int deleted = TK.DeleteMarked(_doc);
+            Say($"CLEAR: {deleted} prior {TK.Marker} elements removed (each solve re-materializes from scratch)");
 
-        var dto = Engine.Solve(_doc, it, Say);          // throws with named-blocker refusal on trunk fail
-        foreach (var line in Draft.Materialize(_doc, dto)) Say(line);
-        Report.Scan(_doc, dto, Say);                    // always checks ALL groups + links; avoid only steered the router
-        Report.EndpointGaps(_doc, dto, Say);            // declared-element endpoints must be physically reached
-        foreach (var line in TK.Diff(prev, dto)) Say(line);
-        Say(Report.Verdict(dto, false));
-
-        dto.Report = R;
-        TK.WriteLastSolve(_stateDir, dto);
+            var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
+            foreach (var line in Draft.Materialize(_doc, solved)) Say(line);
+            Report.Scan(_doc, solved, Say);                 // always checks ALL groups + links; avoid only steered the router
+            Report.EndpointGaps(_doc, solved, Say);         // declared-element endpoints must be physically reached
+            foreach (var line in TK.Diff(prev, solved)) Say(line);
+            Say(Report.Verdict(solved, false));
+            solved.Report = R;
+            DraftIdentity.Record(_doc, solved);
+            return solved;
+        });
         Say($"SOLVED in {sw.ElapsedMilliseconds} ms. Draft = placeholder ducts (draggable). Next: ExportPlan() to see it, refine the intent + re-solve, or Commit().");
-        return sb.ToString();
+        return (dto, sb.ToString());
     }
 
     // ---------- Commit: convert the marked placeholder draft -> real connected ducts + fittings ----------
-    public string Commit()
+    // Converts inside its own unit and verifies every joint from connectors; any refusal or exception
+    // rolls the unit back to the exact draft and propagates as PlacementRefusedException.
+    public string Commit() => DraftUnit.Run(_doc, "Placement commit", ConvertDraft);
+
+    private string ConvertDraft()
     {
         var sb = new StringBuilder();
         void W(string s) => sb.AppendLine(s);
 
-        var s = TK.ReadLastSolve(_stateDir);
-        if (s == null) throw new InvalidOperationException("no last_solve.json in the state dir — call Solve() (or a verbs session) first: declare -> solve -> draft -> commit");
-        // The state dir outlives sessions: without a live draft in the model, this DTO is a relic
-        // of an earlier session and committing it re-materializes stale geometry.
-        if (TK.MarkerElements(_doc).Count == 0)
-            throw new InvalidOperationException($"stale state: solve '{s.IntentName}' ({s.SolvedAt}) has no {TK.Marker} draft in the model — that solve belongs to an earlier session. Re-run Solve() with your intent first.");
+        var s = DraftIdentity.Require(_doc, _level);
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
         foreach (var line in Draft.CommitConvert(_doc, s)) W(line);
@@ -258,7 +265,7 @@ public sealed class DuctPlacer
         Report.Scan(_doc, s, W);
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
-        TK.WriteLastSolve(_stateDir, s);   // keep collision fields current for the next DIFF
+        DraftIdentity.Record(_doc, s);   // the converted increment keeps its record for the next DIFF
 
         var mine = TK.MarkerElements(_doc);
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");
@@ -309,21 +316,26 @@ public sealed class DuctPlacer
     }
 
     // ---------- solve + commit in one call (the thin-first-commit fast path) ----------
-    // Solves the intent; when the draft is fully clean (no hard collisions, no self hits) it
-    // commits and keeps the increment in the same call and appends the plan-export path.
-    // Dirty or refused solves leave the draft for iteration exactly like Solve().
+    // Solves the intent (its own unit); when the draft is fully clean it converts and keeps the
+    // increment in a second owned unit. Any conversion failure rolls that unit back and reports
+    // NOT COMMITTED with the draft retained: zero fittings, no Keep. Refused solves throw like Solve().
     public string SolveAndCommitIfClean(string intentJson)
     {
-        var sb = new StringBuilder();
-        sb.Append(Solve(intentJson));   // throws with the named-blocker refusal on trunk fail
-        var dto = TK.ReadLastSolve(_stateDir);
-        if (dto == null || dto.Collisions != 0 || dto.SelfHits != 0)
+        var (dto, report) = SolveDraft(intentJson);
+        var sb = new StringBuilder(report);
+        if (dto.Incomplete != null || dto.Collisions != 0 || dto.SelfHits != 0)
         {
-            sb.AppendLine($"NOT COMMITTED: draft has HARD {dto?.Collisions ?? -1} / self-overlaps {dto?.SelfHits ?? -1}. Fix the named blocker in the intent and re-run.");
+            sb.AppendLine($"NOT COMMITTED: draft has HARD {dto.Collisions} / self-overlaps {dto.SelfHits}{(dto.Incomplete != null ? " / incomplete" : "")}. Fix the named blocker in the intent and re-run.");
             return sb.ToString();
         }
-        sb.Append(Commit());
-        sb.AppendLine(Keep());
+        try
+        {
+            sb.Append(DraftUnit.Run(_doc, "Placement commit and keep", () => ConvertDraft() + Keep() + Environment.NewLine));
+        }
+        catch (Exception failure)
+        {
+            return sb.AppendLine($"NOT COMMITTED: {failure.GetType().FullName}: {failure.Message} Draft retained.").ToString();
+        }
         try { sb.AppendLine("PLAN " + ExportPlan()); } catch (Exception ex) { sb.AppendLine("PLAN export skipped: " + ex.Message); }
         return sb.ToString();
     }
@@ -333,14 +345,14 @@ public sealed class DuctPlacer
     {
         if (_planViewId == null)
             throw new InvalidOperationException("no floor plan view resolved for this level — pass planViewId to the constructor.");
-        return RevitViewImageExporter.ExportPng(_doc, _planViewId, outDir ?? Path.Combine(_stateDir, "img"), baseName, 3500);
+        return RevitViewImageExporter.ExportPng(_doc, _planViewId, outDir ?? _imageDir, baseName, 3500);
     }
 
     public string ExportIso(string outDir = null, string baseName = "placement")
     {
         if (_isoViewId == null)
             throw new InvalidOperationException("no 3D/iso view resolved — pass isoViewId to the constructor.");
-        return RevitViewImageExporter.ExportPng(_doc, _isoViewId, outDir ?? Path.Combine(_stateDir, "img"), baseName, 3000);
+        return RevitViewImageExporter.ExportPng(_doc, _isoViewId, outDir ?? _imageDir, baseName, 3000);
     }
 
     // ---------- fluent escape hatch ----------
@@ -353,7 +365,7 @@ public sealed class DuctPlacer
         var sys = TK.ResolveSystem(_doc, system);
         var tt = TK.ResolveDuctType(_doc, trunkType);
         var bt = TK.ResolveDuctType(_doc, branchType);
-        return new VerbRoute(_doc, _stateDir, _level, sys, tt, bt, name, size, elevationFt, clearanceIn);
+        return new VerbRoute(_doc, _level, sys, tt, bt, name, size, elevationFt, clearanceIn);
     }
 
     // ---------- helpers ----------

@@ -1,0 +1,225 @@
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.DB.Structure;
+using Newtonsoft.Json;
+using Pe.Revit.Extensions.FamDocument;
+using Pe.Revit.Placement;
+using Pe.Revit.Scripting.Execution;
+using Pe.Shared.HostContracts.Scripting;
+using System.IO;
+
+namespace Pe.Revit.Tests;
+
+/// <summary>One disposable mechanical project per test (or a reopened copy of its own fixture). Readbacks come
+/// from the model: tags, marks, live lines and connector references, never from a Placement report.</summary>
+internal sealed class PlacementFixture : IDisposable {
+    internal const string DraftTag = "PEA-TK-PLACE", KeptTag = "PEA-TK-DONE";
+    internal readonly Document Doc;
+    internal readonly Level Level;
+    internal readonly string DirectoryPath;
+    internal readonly DuctPlacer Placer;
+    private readonly UIApplication _ui;
+    private readonly string _rect, _round;
+    internal double Z => Level.ProjectElevation + 9;
+    /// <summary>The solve record bound to the draft in the model (DraftIdentity), or null.</summary>
+    internal SolveDto? Record => DraftIdentity.Read(Doc);
+    internal Duct[] Placeholders => Ducts(BuiltInCategory.OST_PlaceHolderDucts, DraftTag);
+    internal Duct[] Real => Ducts(BuiltInCategory.OST_DuctCurves, DraftTag);
+    internal Element[] Fittings => new FilteredElementCollector(Doc).OfCategory(BuiltInCategory.OST_DuctFitting)
+        .WhereElementIsNotElementType().ToArray();
+
+    internal PlacementFixture(UIApplication ui, string? root = null, string? reopen = null) {
+        _ui = ui;
+        var app = ui.Application;
+        RevitTestFailureGuard.EnsureInstalled(app);
+        DirectoryPath = root ?? RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("placement");
+        Doc = reopen == null ? app.NewProjectDocument(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            $@"Autodesk\RVT {app.VersionNumber}\Templates\English-Imperial\Mechanical-Default.rte"))
+            : app.OpenDocumentFile(reopen);
+        try {
+            Level = All<Level>().OrderBy(l => l.ProjectElevation).First();
+            _rect = TypeName(ConnectorProfileType.Rectangular);
+            _round = TypeName(ConnectorProfileType.Round);
+            Placer = new DuctPlacer(Doc, Level.Id.Value().ToString(), imageDir: Path.Combine(DirectoryPath, "img"));
+            Console.WriteLine($"[model] {Doc.PathName} {Doc.Title} level={Level.Name} z={Z} types={_rect}, {_round}");
+        } catch { Doc.Close(false); throw; }
+    }
+
+    public void Dispose() => Assert.That(Doc.Close(false), Is.True);
+    private IEnumerable<T> All<T>() where T : Element => new FilteredElementCollector(Doc).OfClass(typeof(T)).Cast<T>();
+    private string TypeName(ConnectorProfileType shape) => All<DuctType>()
+        .Where(t => t.Shape == shape && t.RoutingPreferenceManager.GetNumberOfRules(RoutingPreferenceRuleGroupType.Elbows) > 0)
+        .OrderByDescending(t => t.Name.Contains("Tap")).First().Id.Value().ToString();
+    internal static string? Tag(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString();
+    internal static string? Mark(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+    internal Duct[] Ducts(BuiltInCategory category, string tag) => new FilteredElementCollector(Doc)
+        .OfCategory(category).WhereElementIsNotElementType().OfType<Duct>().Where(d => Tag(d) == tag).ToArray();
+    internal static Line LineOf(Duct duct) => (Line)((LocationCurve)duct.Location).Curve;
+
+    /// <summary>Every MEP element and every tagged element: UniqueId, category, tag, mark and live endpoints.</summary>
+    internal string[] Snapshot() {
+        var rows = new FilteredElementCollector(Doc).WhereElementIsNotElementType()
+            .Where(e => e is MEPCurve or FamilyInstance || Tag(e) is DraftTag or KeptTag)
+            .Select(e => $"{e.UniqueId} {e.Category?.Name} {Tag(e)} {Mark(e)} " +
+                (e.Location is LocationCurve lc ? $"{lc.Curve.GetEndPoint(0)} -> {lc.Curve.GetEndPoint(1)}" : ""))
+            .OrderBy(x => x).ToArray();
+        Console.WriteLine("[readback] " + string.Join("\n", rows));
+        return rows;
+    }
+
+    internal string Intent(double y = 0, long[]? terminals = null, bool connect = true, object? constraints = null,
+        string name = "local", double elevation = 9, string system = "Supply Air", double[]? from = null, double[]? to = null) =>
+        JsonConvert.SerializeObject(new {
+            name, system,
+            trunk = new { ductType = _rect, size = "12x8", elevationFt = elevation, from = from ?? [0d, y], to = to ?? [20d, y] },
+            branches = new { ductType = _round, connect, terminals = terminals ?? [], sizeIn = 8 },
+            constraints = constraints ?? new { clearanceIn = 2 }
+        });
+
+    internal VerbRoute Verbs() => Placer.Verbs(trunkType: _rect, branchType: _round);
+    internal string Solve(string intent) => Write(() => Placer.Solve(intent));
+
+    internal string Write(Func<string> action) {
+        using var tx = new Transaction(Doc, "Placement disposable proof");
+        Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
+        var result = action();
+        Console.WriteLine(result);
+        Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+        return result;
+    }
+
+    internal void Edit(Action action) => Write(() => { action(); return ""; });
+
+    /// <summary>Runs a Pea script the way Pea does (WriteTransaction), with `placer` bound to this fixture's level.</summary>
+    internal ExecuteRevitScriptData Script(string action) {
+        var script = $$"""
+            using Pe.Revit.Placement;
+            var placer = new DuctPlacer(doc!, "{{Level.Id.Value()}}");
+            {{action}}
+            """;
+        var request = new ExecuteRevitScriptRequest(script, PermissionMode: ScriptPermissionMode.WriteTransaction);
+        var result = RevitScriptExecutionService.CreateDefault(() => _ui).Execute(Doc, request, Guid.NewGuid().ToString("N"));
+        Console.WriteLine($"[script] {result.Status} {result.Output}\n" +
+            string.Join("\n", result.Diagnostics.Select(d => d.Message)) +
+            $"\n[changes] {result.Changes?.Summary} undo={result.Changes?.Undo} kept={result.Changes?.Kept}" +
+            $"\n[failures] {string.Join("; ", (result.Failures ?? []).Select(f => $"{f.Severity} {f.Outcome} {f.Message}"))}");
+        return result;
+    }
+
+    /// <summary>A C# string literal for an intent JSON (JSON string escapes are valid C# escapes).</summary>
+    internal static string Literal(string json) => JsonConvert.SerializeObject(json);
+
+    internal Pipe CrossPipe(double y, double z, double halfLength = 2, double x = 10) {
+        var pipe = Pipe.Create(Doc, All<PipingSystemType>().First(t => t.SystemClassification == MEPSystemClassification.DomesticColdWater).Id,
+            All<PipeType>().First().Id, Level.Id, new XYZ(x, y - halfLength, z), new XYZ(x, y + halfLength, z));
+        pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).Set(2d / 12);
+        return pipe;
+    }
+
+    internal Pipe RiserPipe(double x, double y, double z0, double z1) {
+        var pipe = Pipe.Create(Doc, All<PipingSystemType>().First(t => t.SystemClassification == MEPSystemClassification.DomesticColdWater).Id,
+            All<PipeType>().First().Id, Level.Id, new XYZ(x, y, z0), new XYZ(x, y, z1));
+        pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).Set(2d / 12);
+        return pipe;
+    }
+
+    /// <summary>A one-port 1 ft box terminal whose round 8 in connector sits exactly at (x, 10, Z - 3), facing up.</summary>
+    internal long Terminal(double x = 10, DuctSystemType system = DuctSystemType.SupplyAir) {
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(_ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementTerminal");
+        Family loaded;
+        try {
+            using (var tx = new Transaction(family, "Single port air terminal")) {
+                tx.Start();
+                var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
+                XYZ[] corners = [new(-0.5, -0.5, 0), new(0.5, -0.5, 0), new(0.5, 0.5, 0), new(-0.5, 0.5, 0)];
+                var profile = new CurveArray();
+                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var loops = new CurveArrArray();
+                loops.Append(profile);
+                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1);
+                family.Regenerate();
+                var face = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>()
+                    .SelectMany(s => s.Faces.OfType<PlanarFace>()).Single(p => p.FaceNormal.Z > 0.99);
+                var duct = ConnectorElement.CreateDuctConnector(family, system, ConnectorProfileType.Round, face.Reference);
+                duct.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER).Set(8d / 12);
+                duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM).Set((int)FlowDirectionType.In);
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            loaded = family.LoadFamily(Doc, new DefaultFamilyLoadOptions());
+        } finally { family.Close(false); }
+        long id = 0;
+        var at = new XYZ(x, 10, Z - 3);
+        Edit(() => {
+            var symbol = (FamilySymbol)Doc.GetElement(loaded.GetFamilySymbolIds().Single());
+            if (!symbol.IsActive) symbol.Activate();
+            var fi = Doc.Create.NewFamilyInstance(at, symbol, Level, StructuralType.NonStructural);
+            Doc.Regenerate();
+            id = fi.Id.Value();
+            ElementTransformUtils.MoveElement(Doc, fi.Id, at - Port(id).Origin);
+        });
+        var port = Port(id);
+        Console.WriteLine($"[terminal] {id} {port.Owner.UniqueId} {port.Origin} {port.CoordinateSystem.BasisZ} radius={port.Radius}");
+        Assert.That(port.Origin.DistanceTo(at), Is.LessThan(1e-5));
+        Assert.That(port.CoordinateSystem.BasisZ.DotProduct(XYZ.BasisZ), Is.GreaterThan(0.99));
+        Assert.That(port.IsConnected, Is.False);
+        return id;
+    }
+
+    internal Connector Port(long id) => ((FamilyInstance)Doc.GetElement(id.ToElementId())).MEPModel.ConnectorManager
+        .Connectors.Cast<Connector>().Single(p => p.Domain == Domain.DomainHvac && p.ConnectorType == ConnectorType.End);
+
+    internal static Connector[] Ports(Element e) {
+        var manager = e is Duct duct ? duct.ConnectorManager : ((FamilyInstance)e).MEPModel.ConnectorManager;
+        return manager.Connectors.Cast<Connector>().Where(c => c.Domain == Domain.DomainHvac
+            && c.ConnectorType is ConnectorType.End or ConnectorType.Curve).ToArray();
+    }
+
+    /// <summary>The physical peer of a connected connector, proven from both sides at one point.</summary>
+    internal static Connector Peer(Connector port) {
+        Assert.That(port.IsConnected, Is.True, $"open {port.Owner.UniqueId}/{port.Id} at {port.Origin}");
+        var peer = port.AllRefs.Cast<Connector>().Single(c => c.Owner.Id != port.Owner.Id
+            && c.ConnectorType is ConnectorType.End or ConnectorType.Curve && c.IsConnectedTo(port));
+        Console.WriteLine($"[pair] {port.Owner.UniqueId}/{port.Id} {port.Origin} <-> {peer.Owner.UniqueId}/{peer.Id} {peer.Origin}");
+        Assert.That(port.IsConnectedTo(peer) && peer.IsConnected, Is.True);
+        Assert.That(peer.AllRefs.Cast<Connector>().Any(c => c.Owner.Id == port.Owner.Id && c.Id == port.Id), Is.True);
+        Assert.That(peer.Origin.DistanceTo(port.Origin), Is.LessThan(1e-5));
+        return peer;
+    }
+
+    internal static Connector Other(Connector entry) => Ports(entry.Owner).Single(c => c.Id != entry.Id);
+
+    /// <summary>Walks from the terminal through every duct and fitting until the rectangular trunk; returns the tap's UniqueId.
+    /// Each fixture branch stays in the plane x = <paramref name="x" />.</summary>
+    internal string CheckBranch(long id, double x) {
+        var port = Port(id);
+        var through = new HashSet<string>();
+        var branchDucts = new List<Duct>();
+        while (true) {
+            var entry = Peer(port);
+            var e = entry.Owner;
+            Assert.That(through.Add(e.UniqueId), Is.True, "connector loop");
+            if (e is Duct d) {
+                Assert.That(Tag(d), Is.EqualTo(DraftTag));
+                Assert.That(d.IsPlaceholder, Is.False);
+                var line = LineOf(d);
+                if (d.DuctType.Shape == ConnectorProfileType.Rectangular) {
+                    Assert.That(branchDucts, Is.Not.Empty);
+                    Assert.That(port.Owner.Category.Id.Value(), Is.EqualTo((long)BuiltInCategory.OST_DuctFitting));
+                    Assert.That(Peer(Other(port)).Owner.Id, Is.EqualTo(branchDucts.Last().Id));
+                    Assert.That(Math.Abs(line.Direction.X), Is.EqualTo(1).Within(1e-5));
+                    Assert.That(line.Distance(entry.Origin), Is.LessThan(1e-5));
+                    Assert.That(entry.Origin.X, Is.EqualTo(x).Within(1e-5));
+                    return port.Owner.UniqueId;
+                }
+                Assert.That(entry.Shape, Is.EqualTo(ConnectorProfileType.Round));
+                foreach (var i in new[] { 0, 1 })
+                    Assert.That(line.GetEndPoint(i).X, Is.EqualTo(x).Within(1e-5), "duct belongs to another branch");
+                branchDucts.Add(d);
+            } else {
+                Assert.That(e.Category.Id.Value(), Is.EqualTo((long)BuiltInCategory.OST_DuctFitting));
+            }
+            port = Other(entry);
+        }
+    }
+}

@@ -53,7 +53,7 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
 
 3. ITERATE or VERIFY. Refused or dirty: edit ONE lever in the intent (elevation first) and re-run script 2 as-is. Committed: read_image the exported plan once to confirm, then report. That is the whole loop.
 
-A failed solve rolls back and the previous draft survives. Commit converts the placeholders that are IN THE MODEL (user hand-drags honored) into real ducts, elbows, takeoffs, and terminal connects, then rechecks collisions. Keep() retags the committed increment PEA-TK-DONE so the next Solve does not delete it. Cleanup deletes every PEA-TK-PLACE element (kept ones stay): new DuctPlacer(doc, "L3").Cleanup();
+Solve, Commit, and SolveAndCommitIfClean each own their undo unit. A refused call throws PlacementRefusedException after rolling its own work back, so the previous draft survives exactly whether your script catches the exception or not. Commit converts the placeholders that are IN THE MODEL (user hand-drags honored) into real ducts, elbows, takeoffs, and terminal connects, verifies every joint from the connectors, then rechecks; any failure leaves zero fittings and the draft intact. A converted draft stays replaceable by the next Solve until Keep(); a second Commit refuses. Keep() retags the committed increment PEA-TK-DONE so the next Solve does not delete it. Cleanup deletes every PEA-TK-PLACE element (kept ones stay): new DuctPlacer(doc, "L3").Cleanup();
 
 Bias to a thin first commit: get ONE collision-free draft committed rather than perfecting elevations and clearances first. Refine after the user sees something real. A clean rough-in beats a perfect un-committed plan, and it fits the time you have in one turn.
 
