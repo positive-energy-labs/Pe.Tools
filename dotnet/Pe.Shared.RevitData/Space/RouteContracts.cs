@@ -45,7 +45,9 @@ public sealed record RouteOption(double[][] Polyline, double LengthFt, RouteVerd
     string? Reason, int? Index, SubjectExclusion? Obstacle, int? KeepOutIndex);
 
 /// <summary>Only Certified paths cleared the specified sweep and bend envelopes on this observation.
-/// Recheck any edit, including changes to the document, before using a path.</summary>
+/// Recheck any edit, including changes to the document, before using a path. When the search is boxed in
+/// and finds no candidate, the lone Advisory option is an obstacle-blind diagnostic proposal that the same
+/// verification still judged, not a searched candidate that was rejected.</summary>
 public sealed record RouteAnswer(
     SpatialEvidence Evidence,
     IReadOnlyList<RouteOption> Certified,
