@@ -152,11 +152,12 @@ export const fansCalcData = fanCalcSchema.extend({
 });
 export const fansReadResponse = statelessReadResponse(fansCalcData);
 
-const pricingReads = ["ducts.snapshot.walk", "ducts.tables"] as const;
+const rosterReads = ["ducts.snapshot.roster", "revit.context.document-changes"] as const;
+const pricingReads = [...rosterReads, "ducts.snapshot.walk", "ducts.tables"] as const;
 export const overview = contract("fans.pressures", {
   input: ductsRosterRequestSchema.pick({ target: true }),
   data: ductsRosterResponseSchema,
-  uses: ["ducts.snapshot.roster", ...pricingReads],
+  uses: pricingReads,
   keyedBy: { rows: { kind: "UniqueId", sub: "port" } },
 });
 export const calcDetail = contract(CALC_DETAIL_READ, {
@@ -172,12 +173,7 @@ export const calcBreakdown = contract(CALC_BREAKDOWN_READ, {
 export const calc = contract(CALC_READ, {
   input: fansReadArgs,
   data: fansCalcData,
-  uses: [
-    "ducts.snapshot.roster",
-    "ducts.snapshot.walk",
-    "ducts.tables",
-    "revit.catalog.field-options",
-  ],
+  uses: [...pricingReads, "revit.catalog.field-options"],
   keyedBy: {
     rows: { kind: "UniqueId", sub: "port" },
     "fans.rows": { kind: "UniqueId", sub: "port" },
@@ -187,7 +183,7 @@ export const calc = contract(CALC_READ, {
 export const fanRoster = contract("fans.roster", {
   input: ductsRosterRequestSchema,
   data: ductsRosterResponseSchema,
-  uses: ["ducts.snapshot.roster"],
+  uses: rosterReads,
 });
 /** Pure fan pricing over the caller's acquired network; the system projection never imports its engine. */
 export const networkCalcs = contract("fans.network-calcs", {
