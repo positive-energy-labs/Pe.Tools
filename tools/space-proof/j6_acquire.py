@@ -907,7 +907,7 @@ def run_live(args: argparse.Namespace) -> int:
         accept_state = json.loads((accept_root / "run.json").read_text(encoding="utf8"))
         doc_open = json.loads((accept_root / "ev" / "doc-open-0.json").read_text(encoding="utf8"))
         doc_info = doc_open["result"]["document"]
-        primary_session_id = str(accept_state["session"])
+        primary_session_id = str(accept_state["sessions"][0])
         primary_doc_key = str(doc_info["key"])
         primary_open_id = str(doc_info["openId"])
         primary_doc_path = str(doc_info.get("path") or model_path)
