@@ -23,10 +23,12 @@ function Assert-GateInstalledClosure([string]$Release = 'candidate') {
         }
     } finally {$archive.Dispose()}
     Check 'Archive covers host and Pea payloads' (@($expected | Where-Object path -eq 'bin/host/Pe.Host.exe').Count -eq 1 -and @($expected | Where-Object path -eq 'bin/pea/pea.exe').Count -eq 1) $expected.Count
-    if (@($archiveManifest.payloads | Where-Object name -eq 'runtime').Count) {
-        foreach($file in 'bin/runtime/node.exe','bin/t3/dist/bin.mjs','bin/t3/dist/client/index.html','bin/host/pe-plugin.mjs','bin/pea/main.mjs') {
-            Check "Archive covers $file" (@($expected | Where-Object path -eq $file).Count -eq 1) $expected.Count
-        }
+    # Each release declares its own required files, including its particular layout of p3.
+    $required = @($archiveManifest.release.smokePaths | Where-Object { $_ -like 'app/bin/*' })
+    Check 'Release declares installed smoke paths' ($required.Count -gt 0) $required.Count
+    foreach($pathInApp in $required) {
+        $file = $pathInApp.Substring(4)
+        Check "Archive covers $file" (@($expected | Where-Object path -eq $file).Count -eq 1) $expected.Count
     }
     $expected | ConvertTo-Json -Depth 4 | Set-Content "$run\$Release-payload-hashes.json"
     if ($Release -eq 'previous') {return}

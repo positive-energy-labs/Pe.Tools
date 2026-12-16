@@ -2,7 +2,7 @@
   "product": "Pe.Tools",
   "vendor": "Positive Energy",
   "releases": "positive-energy-labs/Pe.Tools",
-  "version": "0.7.42",
+  "version": "0.7.43",
   "sdk": {
     "feed": null,
     "tsPackage": "ts/packages/host-contracts/package.json",
@@ -26,7 +26,7 @@
       "app/bin/host/pdfium.dll",
       "app/bin/host/web/client/index.html",
       "app/bin/host/pods/snowdon-ducts/pod.json",
-      "app/bin/host/src/Pe.Tools.slnx",
+      "app/bin/host/src.tar.gz",
       "app/bin/host/src-manifest.json",
       "app/bin/pea/pea.exe",
       "app/bin/pea/main.mjs",
@@ -34,8 +34,8 @@
       "app/bin/pea/pdfium.dll",
       "app/bin/runtime/node.exe",
       "app/bin/t3/dist/bin.mjs",
-      "app/bin/t3/dist/client/index.html",
-      "app/bin/t3/resource-monitor/t3-resource-monitor.exe"
+      "app/bin/t3/dist/archive-cache.mts",
+      "app/bin/t3/runtime.tar.gz"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],

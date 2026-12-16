@@ -387,9 +387,9 @@ An unpublished candidate cannot pass the GitHub-only predecessor check. Publishi
 No Revit or Autodesk login is permitted in this Sandbox lane.
 
 `CreateBundleModule` owns the Pe.App year staging used by both transports.
-`CreateInstallerModule` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to relay a show request to the running server's Tray. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
+`CreateInstallerModule` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to show Tray. On a cold start that same launcher owns the service until shutdown because manual updaters check its PID. Subsequent shortcuts relay the request and exit. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
 
-`pack` needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`; `T3CODE_PE_ARCHIVE` + `T3CODE_PE_ARCHIVE_SHA256` (and repository variables in the installer candidate workflow) act as explicit overrides only. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. The staging script verifies tar entries before extracting and copies the fork's built client and server, the resource monitor and the locked dependency closure selected by the fork's bundler.
+`pack` needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Pin the default HTTPS URL and SHA-256 on the `t3` payload in `product.payloads.json`. Use `T3CODE_PE_ARCHIVE` and `T3CODE_PE_ARCHIVE_SHA256` together for an explicit override. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. Staging verifies the archive digest, extracts a disposable copy to check the runtime files, and ships the archive intact.
 
 The SDK bundle target publishes the Revit year matrix once for both transports. `pe-revit install package` and `pe-revit msi` consume the checked manifest and the same staged bytes. Pe.Tools signs the MSI and refreshes the MSI hash in the SDK receipt.
 
@@ -503,7 +503,9 @@ Installed Pea ships at a fixed path; the installer lays it and MSI replaces it i
     pdfium.dll
 ```
 
-Installed Host runs the fork's `bin/t3/dist/bin.mjs` and loads `bin/host/pe-plugin.mjs` in that process. T3 owns provider setup and launches the user's signed-in provider CLI. A `pea.dev.txt` marker from `pe-revit dev link` routes the SDK CLI shim to the checkout. `pea --installed` selects the Pea payload at its fixed path.
+The installed launcher starts Node at `bin/t3/dist/bin.mjs`. On first use this bootstrap verifies `bin/t3/runtime.tar.gz` and extracts it to `cache/t3-runtime/<sha256>`. Node runs the fork's original entry point from that tree in the same process and loads `bin/host/pe-plugin.mjs`. T3 owns provider setup. A `pea.dev.txt` marker from `pe-revit dev link` routes the SDK CLI shim to the checkout. `pea --installed` selects the Pea payload at its fixed path.
+
+The first unfiltered `pe_find` verifies the build commit and extracts `bin/host/src.tar.gz` into `cache/src/<sha256>`. Both caches publish a completed directory by renaming it. Older directories remain available to processes that still use them.
 
 Private `ts` packages are source-exported for development. Their Vite+ package configs use explicit `pack.entry` values so `vp pack` can still produce artifacts without mutating package exports back to `dist`; keep installed payload bundling as the artifact boundary instead of adding parallel `main` / `main-installed` source entrypoints.
 

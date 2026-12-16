@@ -11,6 +11,8 @@ restated here.
 
 ## Decided
 
+- 2026-12-16, p3 `5b2977eb99` in the dev browser. History reopened a conversation at 440 px. Search and Settings opened. Opus 5.5 found both Chadds models and asked which to open. After confirmation and a dev host restart, it used the controlled Revit 2025 session, opened the cloud model and navigated the same window to `/fans`, MUAS-1 port 2. The worksheet showed eight blockers. Pea correctly left required ESP unknown. The SDK reported no modified documents at close. Evidence under `.artifacts/runs/release43/` in `pea-drive.json` and `revit-doc.txt`. This run needed follow-up messages.
+
 - 2026-12-15, owner: Pea keeps every capability of its harness (shell, files, web, the harness's own subagents) and the person's own provider setup; Pe adds no provider home and changes no provider settings.
 - 2026-12-15, owner (seam contract): `registerAgent` on the T3 plugin host is Pe's only door into p3, called once per process before any provider session. It names everything Pea-specific: the instructions and `peaDroppedT3Tools` (`ts/apps/host/src/plugin.ts`), the T3 tools Pea does not get; every other T3 tool, including delegation and any tool T3 adds later, stays. p3 holds no Pea list; its MCP server hides and refuses the dropped tools and refuses to start on a name it lacks. T3's own guidance still reaches Pea beside Pea's instructions, and T3's instruction files stay as upstream wrote them: p3's `t3pe` code turns off T3's switches for dropped tools (pull-request linking, browser, devices, theme) and removes any remaining guidance line that names only dropped tools (`packages/provider-core/src/server/t3pe/droppedTools.ts`). No settings patching, CSS-by-label hiding or environment side channels.
 - 2026-12-15, owner: a working folder is not a Pea concept. Each conversation starts in its own T3 No project folder, `<T3 base dir>/scratch/<date>-<words>-<id>`, which T3 refuses inside a Git checkout. Mine is retired as a workspace (it stays a content tier); `PE_TOOLS_MINE_HOME` and `agent-directory.ts` are deleted.
@@ -310,6 +312,7 @@ restated here.
 
 ## Owed
 
+- Check layering and lag when resizing the pane or zooming. Keep standalone T3 usable.
 - 2026-12-15, skill projections still land under `state/Agent`, which is no longer any conversation's start folder; Pea reaches skills through `pe_find`.
 
 - 2026-12-02, the Runs reading carries one activity row per chat with no bound; about 2,500 chats exceed the 2 MiB shell frame (`buildRuns`, `ts/apps/host/src/pe-services.ts`). The unread replies beside them are bounded (one per chat, at most 200).

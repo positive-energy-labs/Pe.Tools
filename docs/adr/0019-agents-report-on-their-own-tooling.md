@@ -12,7 +12,7 @@ Pea works on coworkers' machines with tools we wrote. Its friction (a tool that 
 2. Agent feedback content leaves the machine automatically while users are coworkers. Reopen this item before outside users.
 3. Aggregation is a miner, not event clustering. A shipped scheduled task reads this machine's settled threads and receipts through `route:threads.history` and files at most three findings through `pe_feedback`. Aggregation across machines is a second tier over PostHog, owned by maintainers.
 4. The host scheduler is clock-only, interval or fixed time, after T3 Code's shape: a fresh thread per run, no overlap, a ten-minute grace for a missed fixed time. A volume gate runs inside the run: below its count of Revit-touching receipts (native kind, verdict not missing, running or rejected) the run is recorded skipped and no thread starts. A shipped task's definition comes from the build; only its enabled flag and run state persist.
-5. The installer ships every tracked file at the build commit, extracted once beside the host (`app/bin/host/src`, `src-manifest.json`). Release staging refuses a dirty checkout. `pe_find`'s map names `source: {root, sha, dirty}`. A full sha plus a repo-relative path and line maps onto a checkout.
+5. The installer ships tracked source at the build commit in `app/bin/host/src.tar.gz` with the commit and archive digest in `src-manifest.json`. Release staging refuses a dirty checkout. The first unfiltered `pe_find` extracts the archive into `cache/src/<sha256>` and reports `source: {root, sha, dirty}`. A full sha plus a repo-relative path and line maps onto a checkout.
 
 ## Consequences
 

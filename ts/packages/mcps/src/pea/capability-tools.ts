@@ -150,7 +150,7 @@ export const peFind = createTool({
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
         sources: catalog.sources,
-        source: peSourceTree(),
+        source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(offered),
         hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",

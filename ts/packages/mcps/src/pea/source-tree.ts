@@ -3,12 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
+import { extractArchiveOnce } from "../shared/archive-cache.ts";
 
 declare const __PE_SOURCE_COMMIT__: string;
 
 export type PeSourceTree = { root: string; sha: string; dirty: boolean };
 
-export function peSourceTree(): PeSourceTree {
+export async function peSourceTree(): Promise<PeSourceTree> {
   const owner = resolveLaneAndRoot();
   if (owner.lane === "dev") {
     const root = owner.sourceRoot!;
@@ -20,19 +21,40 @@ export function peSourceTree(): PeSourceTree {
       dirty: git(root, ["status", "--porcelain", "--untracked-files=normal"]).length > 0,
     };
   }
+  return installedSourceTree(
+    owner.installedRoot!,
+    typeof __PE_SOURCE_COMMIT__ === "undefined" ? "" : __PE_SOURCE_COMMIT__,
+  );
+}
 
-  const host = join(owner.installedRoot!, productInstallLayout["VersionedApp:host"]);
-  const root = join(dirname(host), "src");
-  const manifestPath = join(dirname(host), "src-manifest.json");
-  if (!existsSync(root) || !existsSync(manifestPath))
-    throw new Error(`Installed Pe.Tools source is incomplete beside '${host}'.`);
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { commit?: unknown };
+/** Installed Hosts ship tracked source as one archive; first use extracts it under the install root. */
+export async function installedSourceTree(
+  installedRoot: string,
+  builtCommit: string,
+): Promise<PeSourceTree> {
+  const host = dirname(join(installedRoot, productInstallLayout["VersionedApp:host"]));
+  const manifestPath = join(host, "src-manifest.json");
+  if (!existsSync(manifestPath))
+    throw new Error(`Installed Pe.Tools source manifest is missing beside '${host}'.`);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    commit?: unknown;
+    sha256?: unknown;
+  };
   const sha = typeof manifest.commit === "string" ? manifest.commit : "";
-  const built = typeof __PE_SOURCE_COMMIT__ === "undefined" ? "" : __PE_SOURCE_COMMIT__;
-  if (!/^[0-9a-f]{40}$/.test(sha) || sha !== built)
+  if (!/^[0-9a-f]{40}$/.test(sha) || sha !== builtCommit)
     throw new Error(
-      `Installed Pe.Tools source commit '${sha || "missing"}' does not match '${built || "missing"}'.`,
+      `Installed Pe.Tools source commit '${sha || "missing"}' does not match '${builtCommit || "missing"}'.`,
     );
+  if (typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256))
+    throw new Error(
+      `Installed Pe.Tools source manifest at '${manifestPath}' has no archive SHA-256.`,
+    );
+  const root = await extractArchiveOnce(
+    join(host, "src.tar.gz"),
+    manifest.sha256,
+    join(installedRoot, "cache", "src"),
+    ["Pe.Tools.slnx"],
+  );
   return { root, sha, dirty: false };
 }
 
