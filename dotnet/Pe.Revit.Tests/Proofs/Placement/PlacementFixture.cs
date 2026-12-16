@@ -163,9 +163,44 @@ internal sealed class PlacementFixture : IDisposable {
         using var solid = GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ, max.Z - min.Z);
         var shape = DirectShape.CreateElement(Doc, new ElementId(BuiltInCategory.OST_GenericModel));
         shape.SetShape([solid]);
+        // A new DirectShape has no bounds until the open transaction regenerates (mk-cut-5: read before this, null).
+        Doc.Regenerate();
         var box = shape.get_BoundingBox(null);
+        Assert.That(box, Is.Not.Null, $"DirectShape {shape.Id.Value()} has no bounds after regeneration");
         Console.WriteLine($"[box] {shape.Id.Value()} {box.Min} -> {box.Max}");
         return shape;
+    }
+
+    /// <summary>Reloads <paramref name="family" /> over itself with one more solid: a collar box around every form,
+    /// nested instance and connector it holds, <paramref name="by" /> ft past them on every side. Every placed
+    /// instance (at any axis-aligned rotation) then reaches that far past its stock body on every face.</summary>
+    internal void Collar(Family family, double by) {
+        Assert.That(family.IsEditable, Is.True, $"family '{family.Name}' cannot be edited");
+        var edit = Doc.EditFamily(family);
+        try {
+            using (var tx = new Transaction(edit, "Collar past every face")) {
+                Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
+                var points = new FilteredElementCollector(edit).WhereElementIsNotElementType()
+                    .Where(e => e is GenericForm or FamilyInstance).Select(e => e.get_BoundingBox(null)).Where(b => b != null)
+                    .SelectMany(b => new[] { b.Min, b.Max })
+                    .Concat(new FilteredElementCollector(edit).OfClass(typeof(ConnectorElement)).Cast<ConnectorElement>().Select(c => c.Origin))
+                    .ToList();
+                Assert.That(points, Is.Not.Empty, $"family '{family.Name}' has no forms or connectors to collar");
+                XYZ lo = new(points.Min(p => p.X) - by, points.Min(p => p.Y) - by, points.Min(p => p.Z) - by),
+                    hi = new(points.Max(p => p.X) + by, points.Max(p => p.Y) + by, points.Max(p => p.Z) + by);
+                Console.WriteLine($"[collar] '{family.Name}' family frame {lo} -> {hi}");
+                var plane = SketchPlane.Create(edit, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, lo.Z)));
+                XYZ[] corners = [new(lo.X, lo.Y, lo.Z), new(hi.X, lo.Y, lo.Z), new(hi.X, hi.Y, lo.Z), new(lo.X, hi.Y, lo.Z)];
+                var profile = new CurveArray();
+                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var loops = new CurveArrArray();
+                loops.Append(profile);
+                edit.FamilyCreate.NewExtrusion(true, loops, plane, hi.Z - lo.Z);
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            // DefaultFamilyLoadOptions answers OnFamilyFound with overwrite = true: the loaded family is replaced.
+            edit.LoadFamily(Doc, new DefaultFamilyLoadOptions());
+        } finally { edit.Close(false); }
     }
 
     /// <summary>A one-port 1 ft box terminal whose round 8 in connector sits exactly at (x, 10, Z - 3), facing up.</summary>

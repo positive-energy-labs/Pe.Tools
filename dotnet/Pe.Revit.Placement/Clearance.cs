@@ -204,22 +204,12 @@ internal sealed class Clearance {
         }
     }
 
-    // A fitting's real bounds as one straight check body: run along its longer plan axis, its other two extents as
-    // the width (horizontal) and height (Z), so Pe.Space reserves exactly that box plus clearance.
+    // A fitting's real bounds as one straight check body (CorridorRouter.BodyRun), so Pe.Space reserves exactly that
+    // box plus clearance. Fittings only reaches here with a box thicker than 2e-6 ft on every axis (Covered takes
+    // thinner ones), so the run's dimensions, leads and distinct ports always satisfy CorridorRouter.
     private RouteOption? Body(BoundingBoxXYZ bb, IReadOnlyList<SubjectExclusion> self) {
-        double[] min = [bb.Min.X, bb.Min.Y, bb.Min.Z], max = [bb.Max.X, bb.Max.Y, bb.Max.Z];
-        var run = max[0] - min[0] >= max[1] - min[1] ? 0 : 1;
-        var across = 1 - run;
-        double[] centre = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-        double[] a = centre.ToArray(), b = centre.ToArray(), along = new double[3], back = new double[3];
-        a[run] = min[run];
-        b[run] = max[run];
-        along[run] = 1;
-        back[run] = -1;
-        // Both leads together just fit the body's own length, so the whole box is one straight run.
-        var lead = (max[run] - min[run]) / 2 * (1 - 1e-9);
-        var request = Request(new RoutePort(a, along, lead), new RoutePort(b, back, lead),
-            max[across] - min[across], max[2] - min[2], check: [a, b]);
+        var (from, to, width, height) = CorridorRouter.BodyRun([bb.Min.X, bb.Min.Y, bb.Min.Z], [bb.Max.X, bb.Max.Y, bb.Max.Z]);
+        var request = Request(from, to, width, height, check: [from.Point, to.Point]);
         var answer = Route(request, self);
         return answer.Certified.Concat(answer.Advisory).FirstOrDefault();
     }

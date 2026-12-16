@@ -658,6 +658,34 @@ public sealed class SpaceRouteTests {
         return faces.Select(t => Triangle3.FromPacked(Pack(t.A), Pack(t.B), Pack(t.C), t.Prim)).ToArray();
     }
 
+    // Placement's converted-fitting check (Clearance.Fittings): a fitting's real bounds become one straight run whose
+    // reserved body is exactly that box, along its longer plan axis. Only clearance-deep bodies past a face block it,
+    // and the fitting's own acquired body blocks unless it is named self.
+    [TestCase(10, 9.5, 5.6, 11.2, 10.3, 6.2, 0)]
+    [TestCase(10, 9, 5.6, 10.8, 11, 6.3, 1)]
+    public void AFittingBodyRunReservesExactlyItsBoundsPlusClearance(double x0, double y0, double z0, double x1, double y1,
+        double z1, int run) {
+        double[] min = [x0, y0, z0], max = [x1, y1, z1];
+        var (from, to, width, height) = CorridorRouter.BodyRun(min, max);
+        Assert.That(from.Direction[run], Is.EqualTo(1), "the run follows the longer plan axis");
+        Assert.That((width, height), Is.EqualTo((max[1 - run] - min[1 - run], max[2] - min[2])));
+        var request = Corridor with { From = from, To = to, WidthFt = width, HeightFt = height,
+            CheckPolyline = [from.Point, to.Point] };
+        var body = new CorridorRouter(request).Envelope(request.CheckPolyline!).Single();
+        Assert.That(body.Bend, Is.False);
+        Assert.That(body.Box, Is.EqualTo((double[])[..min, ..max]).Within(1e-12), "the reserved body is the fitting's box");
+        var (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        Assert.That(Capture(request: request).Solve(request).Certified, Has.Count.EqualTo(1));
+        Blocked(Capture(new(cx, cy, z1 + .05, cx + .1, cy + .1, z1 + .1), request: request).Solve(request));
+        Blocked(Capture(new(x1 + .1, cy, z0, x1 + .15, cy + .1, z1), request: request).Solve(request));
+        Assert.That(Capture(new(cx, cy, z1 + .2, cx + .1, cy + .1, z1 + .3), request: request).Solve(request).Certified,
+            Has.Count.EqualTo(1), "a body beyond the clearance leaves the fitting clear");
+        var own = Capture(new(x0 + .01, y0 + .01, z0 + .01, x1 - .01, y1 - .01, z1 - .01), request: request);
+        Blocked(own.Solve(request));
+        Assert.That(own.Solve(request, new SubjectExclusion("doc", Host, "body-7")).Certified, Has.Count.EqualTo(1),
+            "the fitting itself is left out only as self");
+    }
+
     [Test]
     public void CompletePackedSlabsAndVerifiedEmptyCoverageCanCertify() {
         var read = Capture();

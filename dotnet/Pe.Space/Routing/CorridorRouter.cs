@@ -84,6 +84,23 @@ public sealed partial class CorridorRouter {
             points.Max(p => p[0]) + xy, points.Max(p => p[1]) + xy, points.Max(p => p[2]) + z];
     }
 
+    /// <summary>A placed body's real bounds (a converted fitting's, say) as one straight check run: along its longer
+    /// plan axis, its other plan extent as the width and its Z extent as the height. Both leads together just fit its
+    /// length, so the run is one straight body and <see cref="Envelope" /> of <c>[From.Point, To.Point]</c> reserves
+    /// exactly <paramref name="min" />..<paramref name="max" />. Check it with that two-point CheckPolyline.</summary>
+    public static (RoutePort From, RoutePort To, double WidthFt, double HeightFt) BodyRun(double[] min, double[] max) {
+        var run = max[0] - min[0] >= max[1] - min[1] ? 0 : 1;
+        var across = 1 - run;
+        double[] centre = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+        double[] a = centre.ToArray(), b = centre.ToArray(), along = new double[3], back = new double[3];
+        a[run] = min[run];
+        b[run] = max[run];
+        along[run] = 1;
+        back[run] = -1;
+        var lead = (max[run] - min[run]) / 2 * (1 - 1e-9);
+        return (new(a, along, lead), new(b, back, lead), max[across] - min[across], max[2] - min[2]);
+    }
+
     private static bool Valid(double x) => Math.Abs(x) <= 1e7;
     private static int Axis(Vec3 d) =>
         d.X != 0 && d.Y == 0 && d.Z == 0 ? 0 : d.Y != 0 && d.X == 0 && d.Z == 0 ? 1 :
