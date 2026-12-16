@@ -214,8 +214,11 @@ internal sealed class Partition {
 
     /// <summary>One scene element capture, whole and source-local through session memory when the read may use it: a
     ///     session hit is placed, a miss is captured once in its own frame, recorded and placed. Placed host-frame geometry
-    ///     carries its <see cref="SessionAcquisition.CapturedGeometry.Local" /> capture for staging.</summary>
-    internal SessionAcquisition.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit, out bool cachedInSession) {
+    ///     carries its <see cref="SessionAcquisition.CapturedGeometry.Local" /> capture for staging. A completed capture's
+    ///     key joins <paramref name="prefix" /> whether or not session memory kept it; a capture stopped by a scene limit
+    ///     spends no slice budget when retried, so it does not.</summary>
+    internal SessionAcquisition.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols,
+        SessionAcquisition.ReplayPrefix prefix, out bool hit, out bool cachedInSession) {
         hit = false;
         cachedInSession = false;
         var key = SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves: false);
@@ -226,6 +229,7 @@ internal sealed class Partition {
             local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
             cachedInSession = SessionAcquisition.Record(this.SessionScope, key, local);
         }
+        prefix.Whole(this.SessionScope, key);
         // The key already read UniqueId (with VersionGuid) once; a warm hit reads nothing else from the element twice.
         var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, key.UniqueId);
         this.Captured.Add(new CapturedElement(element.Id.Value(), key.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
@@ -240,6 +244,7 @@ internal sealed class Partition {
         Aabb crop,
         SceneBudget budget,
         Ingest.SymbolMeshes? symbols,
+        SessionAcquisition.ReplayPrefix prefix,
         out bool hit,
         out bool cachedInSession
     ) {
@@ -258,6 +263,7 @@ internal sealed class Partition {
             captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(this.Placement, element.UniqueId, rows.Count));
             cachedInSession = SessionAcquisition.RecordCroppedPicture(key, captured);
         }
+        prefix.Cropped(key);
         // Cropped: in the picture, never replayable offline (no whole source-local capture).
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, captured.Acquisition));
         return captured;

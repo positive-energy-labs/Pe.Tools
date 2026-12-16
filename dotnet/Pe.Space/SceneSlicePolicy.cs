@@ -21,14 +21,18 @@ internal static class SceneSlicePolicy {
         double? sliceMaxMilliseconds,
         int acquiredInSlice,
         int cachedInSlice,
-        double uncachedWorkMilliseconds
+        double uncachedWorkMilliseconds,
+        Func<bool> prefixRetained
     ) {
         var elementExceeded = sliceMaxElements is { } maxEl && acquiredInSlice >= maxEl;
         var timeExceeded = sliceMaxMilliseconds is { } maxMs && uncachedWorkMilliseconds >= maxMs;
         if (!elementExceeded && !timeExceeded) return SceneSliceStopKind.Continue;
-        // Resumable progress requires >= 1 newly acquired element retained in session memory so the next
-        // identical call skips it via session hit; otherwise repeating the same request cannot advance.
-        return cachedInSlice > 0
+        // The identical next call starts again at candidate 0, so resuming needs >= 1 newly cached element AND every
+        // processed prefix element still retained: then the prefix replays as free warm hits and the call strictly
+        // advances. Survival of the newest insertion alone is not enough (Astra B8): the cap can evict an earlier prefix
+        // element, and the retry re-acquires it, evicts the next and oscillates forever. The prefix is checked only here,
+        // once per stop, never per candidate.
+        return cachedInSlice > 0 && prefixRetained()
             ? SceneSliceStopKind.ResumableLimit
             : SceneSliceStopKind.TerminalExhausted;
     }
@@ -81,15 +85,17 @@ internal sealed class SceneSliceClock(int? sliceMaxElements, double? sliceMaxMil
         if (this._contextStarted) this._uncachedWorkTicks += Math.Max(0, elapsedTicks);
     }
 
-    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock.</summary>
-    internal SceneSliceStopKind Evaluate() {
+    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock.
+    ///     <paramref name="prefixRetained" /> answers whether session memory still holds every element processed so far.</summary>
+    internal SceneSliceStopKind Evaluate(Func<bool> prefixRetained) {
         this._contextStarted = true;
         return SceneSlicePolicy.Evaluate(
             this.SliceMaxElements,
             this.SliceMaxMilliseconds,
             this.AcquiredInSlice,
             this.CachedInSlice,
-            this.UncachedWorkMilliseconds);
+            this.UncachedWorkMilliseconds,
+            prefixRetained);
     }
 
     /// <summary>Ends the hold; idempotent. Returns the full-call hold in milliseconds, or null when no hold was open.</summary>

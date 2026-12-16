@@ -109,6 +109,8 @@ public static class Scene {
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
         var sessionHits = 0;
+        // Every element this call reads, in order; a resumable stop requires all of it still in session memory.
+        var prefix = new SessionAcquisition.ReplayPrefix();
         SessionAcquisition.CapturedGeometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
             SessionAcquisition.CapturedGeometry captured;
             // Only an uncached read spends sliceMaxMilliseconds; a warm session hit is replay and spends nothing.
@@ -119,11 +121,11 @@ public static class Scene {
                 // strictly separate picture-only cache (never replayable offline) so bounded slices still advance.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
                 if (whole && partition.CanUseSession) {
-                    captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit, out var cached);
+                    captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached);
                     if (hit) sessionHits++;
                     else budget.RecordSliceMiss(started, cached);
                 } else if (!whole && region is { } cropBox && partition.CanUseSession) {
-                    captured = partition.CaptureCroppedPicture(element, cropBox, budget, oriented.Meshes, out var hit, out var cached);
+                    captured = partition.CaptureCroppedPicture(element, cropBox, budget, oriented.Meshes, prefix, out var hit, out var cached);
                     if (hit) sessionHits++;
                     else budget.RecordSliceMiss(started, cached);
                 } else {
@@ -132,6 +134,7 @@ public static class Scene {
                     var read = new GeometryRead();
                     Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
                         includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes, ledger: partition.Ledger);
+                    prefix.Unsessioned();
                     budget.RecordSliceMiss(started, cachedInSession: false);
                     captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
                     // Cropped or unsessioned: in the picture, never replayable offline (no whole source-local capture).
@@ -303,7 +306,7 @@ public static class Scene {
                         var element = read.Kept[idx];
                         budget.Check();
                         if (partition.Kind == SourceKind.Host && ids.Contains(element.Id.Value())) continue;
-                        if (overview && budget.EvaluateSliceStop() is var overviewStop and not SceneSliceStopKind.Continue) {
+                        if (overview && budget.EvaluateSliceStop(prefix) is var overviewStop and not SceneSliceStopKind.Continue) {
                             sliceStopped = true;
                             limit ??= SceneSlicePolicy.LimitReason(overviewStop);
                             deferred += read.Kept.Count - idx;
@@ -325,6 +328,7 @@ public static class Scene {
                             // Overview has no session cache: every element is an uncached read that spends the slice.
                             var started = SceneBudget.Timestamp();
                             Primitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), false);
+                            prefix.Unsessioned();
                             budget.RecordSliceMiss(started, cachedInSession: false);
                             continue;
                         }
@@ -333,7 +337,7 @@ public static class Scene {
                 }
                 candidates = candidates.OrderBy(row => row.Distance).ToList();
                 for (var i = 0; i < candidates.Count; i++) {
-                    if (budget.EvaluateSliceStop() is var sliceStop and not SceneSliceStopKind.Continue) {
+                    if (budget.EvaluateSliceStop(prefix) is var sliceStop and not SceneSliceStopKind.Continue) {
                         deferred += candidates.Count - i;
                         limit ??= SceneSlicePolicy.LimitReason(sliceStop);
                         foreach (var rest in candidates.Skip(i)) {

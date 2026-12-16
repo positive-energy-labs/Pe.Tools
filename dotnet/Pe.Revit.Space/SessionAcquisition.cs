@@ -36,6 +36,24 @@ internal static class SessionAcquisition {
         string VersionGuid
     );
 
+    /// <summary>
+    ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
+    ///     the identical next call to replay that whole prefix as warm hits. Collected as elements are captured and checked
+    ///     only when a slice is about to promise <c>slice-budget</c> (<see cref="SceneSlicePolicy" />).
+    /// </summary>
+    internal sealed class ReplayPrefix {
+        private readonly List<(SourceScope Scope, ObservationKey Key)> _whole = [];
+        private readonly List<CroppedPictureKey> _cropped = [];
+        private bool _unsessioned;
+
+        internal void Whole(SourceScope scope, ObservationKey key) => this._whole.Add((scope, key));
+        internal void Cropped(CroppedPictureKey key) => this._cropped.Add(key);
+        /// <summary>An element read outside session memory: the next call re-reads it and spends slice budget again.</summary>
+        internal void Unsessioned() => this._unsessioned = true;
+        /// <summary>True only when every prefix element is live in session memory right now.</summary>
+        internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._whole, this._cropped);
+    }
+
     internal sealed record LocalGeometry(
         PrimRow[] Rows,
         Tri[] Triangles,
@@ -112,6 +130,15 @@ internal static class SessionAcquisition {
             }
             Geometries.Evict();
             return Geometries.Contains((scope, key));
+        }
+    }
+
+    internal static bool ArePrefixKeysRetained(
+        IReadOnlyList<(SourceScope Scope, ObservationKey Key)> whole,
+        IReadOnlyList<CroppedPictureKey> cropped
+    ) {
+        lock (Sync) {
+            return Geometries.ContainsAll(whole) && CroppedPictures.ContainsAll(cropped);
         }
     }
 

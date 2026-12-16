@@ -38,8 +38,9 @@ internal sealed class SceneBudget(
     internal void RecordSliceMiss(long startedAt, bool cachedInSession) =>
         this.Slice.RecordMiss(Stopwatch.GetTimestamp() - startedAt, cachedInSession);
 
-    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock.</summary>
-    internal SceneSliceStopKind EvaluateSliceStop() => this.Slice.Evaluate();
+    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock. A resumable stop
+    ///     also requires <paramref name="prefix" /> to be wholly retained in session memory.</summary>
+    internal SceneSliceStopKind EvaluateSliceStop(SessionAcquisition.ReplayPrefix prefix) => this.Slice.Evaluate(prefix.Retained);
 
     internal readonly struct ApiHoldScope(SceneBudget owner) : IDisposable {
         public void Dispose() => owner.Slice.EndHold(Stopwatch.GetTimestamp());
