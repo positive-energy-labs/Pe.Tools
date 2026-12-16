@@ -1,344 +1,4 @@
-namespace Pe.Revit.Space;
-
-/// <summary>
-///     Flat binary tree over one partition's triangles. Median split on the centroid of the widest
-///     axis, up to 8 triangles per leaf. Two queries: closest triangle to a segment within a radius,
-///     and box overlap. No library.
-///     ponytail: build is O(n log n) with a full sort per node and the whole tree is rebuilt on any
-///     patch. Refit or a partial rebuild is the upgrade when a patch costs more than the question.
-/// </summary>
-internal sealed class Bvh {
-    /// <summary>
-    ///     32 bytes: six floats of box and two ints. The vertices are already float, so the box
-    ///     bounds are exactly representable and the pack loses nothing. <c>Count</c> above zero
-    ///     means a leaf of that many entries at <c>Start</c>; otherwise the right child sits at
-    ///     <c>-Count</c> and the left child is the next node.
-    /// </summary>
-    private struct Node {
-        public float MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
-        public int Start;
-        public int Count;
-    }
-
-    private const int LeafMax = 8;
-
-    private readonly Tri[] _tris;
-    private readonly int[] _order;
-    private readonly Node[] _nodes;
-    private readonly int _used;
-
-    private Bvh(Tri[] tris, int[] order, Node[] nodes, int used) {
-        this._tris = tris;
-        this._order = order;
-        this._nodes = nodes;
-        this._used = used;
-    }
-
-    public static Bvh Build(Tri[] tris) {
-        var n = tris.Length;
-        var order = new int[n];
-        for (var i = 0; i < n; i++) order[i] = i;
-        if (n == 0) return new Bvh(tris, order, [], 0);
-
-        var centroids = new Vector3[n];
-        for (var i = 0; i < n; i++) centroids[i] = (tris[i].A + tris[i].B + tris[i].C) / 3f;
-
-        // A median split only recurses above LeafMax, so every leaf holds at least LeafMax/2
-        // triangles: leaves <= n/4 and total nodes <= n/2. Sized exactly, never resized.
-        var nodes = new Node[Math.Max(16, (n / 2) + 16)];
-        var used = 0;
-        Split(tris, centroids, order, 0, n, nodes, ref used);
-        return new Bvh(tris, order, nodes, used);
-    }
-
-    private static int Split(
-        Tri[] tris,
-        Vector3[] centroids,
-        int[] order,
-        int start,
-        int count,
-        Node[] nodes,
-        ref int used
-    ) {
-        var self = used++;
-
-        var mn = new Vector3(float.MaxValue);
-        var mx = new Vector3(float.MinValue);
-        for (var i = start; i < start + count; i++) {
-            var t = tris[order[i]];
-            mn = Vector3.Min(mn, Vector3.Min(t.A, Vector3.Min(t.B, t.C)));
-            mx = Vector3.Max(mx, Vector3.Max(t.A, Vector3.Max(t.B, t.C)));
-        }
-
-        nodes[self] = new Node {
-            MinX = mn.X, MinY = mn.Y, MinZ = mn.Z,
-            MaxX = mx.X, MaxY = mx.Y, MaxZ = mx.Z,
-            Start = start,
-            Count = count,
-        };
-        if (count <= LeafMax) return self;
-
-        // Widest centroid axis, median split. Degenerate spreads fall back to a positional half.
-        var cmn = new Vector3(float.MaxValue);
-        var cmx = new Vector3(float.MinValue);
-        for (var i = start; i < start + count; i++) {
-            cmn = Vector3.Min(cmn, centroids[order[i]]);
-            cmx = Vector3.Max(cmx, centroids[order[i]]);
-        }
-
-        var d = cmx - cmn;
-        var axis = d.X >= d.Y && d.X >= d.Z ? 0 : d.Y >= d.Z ? 1 : 2;
-
-        var slice = new int[count];
-        Array.Copy(order, start, slice, 0, count);
-        var keys = new float[count];
-        for (var i = 0; i < count; i++) {
-            var c = centroids[slice[i]];
-            keys[i] = axis == 0 ? c.X : axis == 1 ? c.Y : c.Z;
-        }
-
-        Array.Sort(keys, slice);
-        Array.Copy(slice, 0, order, start, count);
-
-        var half = count / 2;
-        _ = Split(tris, centroids, order, start, half, nodes, ref used);
-        var right = Split(tris, centroids, order, start + half, count - half, nodes, ref used);
-        // A right child is never the root and never the node after its parent, so -right is always
-        // at most -2 and can never be mistaken for a leaf count.
-        nodes[self].Count = -right;
-        return self;
-    }
-
-    /// <summary>
-    ///     Nearest triangle to the segment p0..p1 whose distance is under <paramref name="radius" />.
-    ///     Returns -1 when nothing is inside the radius. Distances are exact segment-to-triangle,
-    ///     computed in double from the float store. acceptPrim gates on the PrimRow index; filtering
-    ///     there rather than after the answer is what keeps a filtered-out nearest element from
-    ///     turning into a false CLEAR.
-    /// </summary>
-    public int ClosestToSegment(
-        XYZ p0,
-        XYZ p1,
-        double radius,
-        Func<int, bool>? acceptPrim,
-        out double distance,
-        out XYZ closest,
-        out int examined
-    ) {
-        distance = radius;
-        closest = p0;
-        examined = 0;
-        var best = -1;
-        if (this._used == 0) return -1;
-
-        double sx0 = Math.Min(p0.X, p1.X), sy0 = Math.Min(p0.Y, p1.Y), sz0 = Math.Min(p0.Z, p1.Z);
-        double sx1 = Math.Max(p0.X, p1.X), sy1 = Math.Max(p0.Y, p1.Y), sz1 = Math.Max(p0.Z, p1.Z);
-
-        var stack = new Stack<int>();
-        stack.Push(0);
-        while (stack.Count > 0) {
-            var i = stack.Pop();
-            ref var node = ref this._nodes[i];
-            var r = distance;
-            if (node.MaxX < sx0 - r || node.MinX > sx1 + r
-                || node.MaxY < sy0 - r || node.MinY > sy1 + r
-                || node.MaxZ < sz0 - r || node.MinZ > sz1 + r) continue;
-
-            if (node.Count > 0) {
-                for (var k = node.Start; k < node.Start + node.Count; k++) {
-                    var ti = this._order[k];
-                    var t = this._tris[ti];
-                    if (acceptPrim is not null && !acceptPrim(t.Prim)) continue;
-                    examined++;
-                    var dist = Geom.SegmentTriangle(p0, p1, t, out var cp);
-                    if (dist >= distance) continue;
-                    distance = dist;
-                    closest = cp;
-                    best = ti;
-                }
-
-                continue;
-            }
-
-            stack.Push(i + 1);
-            stack.Push(-node.Count);
-        }
-
-        if (best < 0) distance = radius;
-        return best;
-    }
-
-    /// <summary>
-    ///     Nearest triangle to an oriented box, by signed box distance, under
-    ///     <paramref name="cap" />. Returns -1 when nothing is closer than the cap.
-    ///     Nodes are pruned against the box's world bounds grown by the best distance so far, which
-    ///     is valid because the world AABB contains the box: a triangle within d of the box is
-    ///     within d of its AABB. Once the best is negative the growth is zero and only nodes that
-    ///     actually overlap the box survive.
-    /// </summary>
-    public int ClosestToBox(
-        in Obb box,
-        double cap,
-        Func<int, bool>? acceptPrim,
-        out double distance,
-        out XYZ closest,
-        out int examined
-    ) {
-        distance = cap;
-        closest = box.Centre;
-        examined = 0;
-        var best = -1;
-        if (this._used == 0) return -1;
-
-        var wb = box.WorldBounds();
-        var stack = new Stack<int>();
-        stack.Push(0);
-        while (stack.Count > 0) {
-            var i = stack.Pop();
-            ref var node = ref this._nodes[i];
-            var grow = Math.Max(distance, 0.0);
-            if (node.MaxX < wb.MinX - grow || node.MinX > wb.MaxX + grow
-                || node.MaxY < wb.MinY - grow || node.MinY > wb.MaxY + grow
-                || node.MaxZ < wb.MinZ - grow || node.MinZ > wb.MaxZ + grow) continue;
-
-            if (node.Count > 0) {
-                for (var k = node.Start; k < node.Start + node.Count; k++) {
-                    var ti = this._order[k];
-                    var t = this._tris[ti];
-                    if (acceptPrim is not null && !acceptPrim(t.Prim)) continue;
-                    examined++;
-                    var d = Geom.BoxTriangle(box, t, distance, out var cp);
-                    if (d >= distance) continue;
-                    distance = d;
-                    closest = cp;
-                    best = ti;
-                }
-
-                continue;
-            }
-
-            stack.Push(i + 1);
-            stack.Push(-node.Count);
-        }
-
-        if (best < 0) distance = cap;
-        return best;
-    }
-
-    /// <summary>
-    ///     The first triangle a ray meets, exactly. Moller-Trumbore per candidate through the same
-    ///     routine SegmentTriangle's pierce case uses, so nothing new is trusted here.
-    ///     <paramref name="direction" /> need not be a unit vector; <paramref name="distance" /> comes
-    ///     back in feet along it. False when nothing is hit inside maxDistance.
-    ///     ponytail: nodes are pruned against the whole ray segment's bounds, not shortened as the
-    ///     best hit comes in. A headroom probe is a 200 ft segment through one storey, so the tree
-    ///     already rejects almost everything; shorten it when a probe gets asked a thousand times.
-    /// </summary>
-    public bool FirstHitAlongRay(
-        XYZ origin,
-        XYZ direction,
-        double maxDistance,
-        Func<Tri, bool>? wants,
-        out double distance,
-        out int triangle
-    ) {
-        distance = double.PositiveInfinity;
-        triangle = -1;
-        if (this._used == 0) return false;
-
-        var len = direction.GetLength();
-        if (len < 1e-12 || maxDistance <= 0) return false;
-        var unit = direction.Normalize();
-        var end = new XYZ(
-            origin.X + (unit.X * maxDistance),
-            origin.Y + (unit.Y * maxDistance),
-            origin.Z + (unit.Z * maxDistance));
-
-        double sx0 = Math.Min(origin.X, end.X), sy0 = Math.Min(origin.Y, end.Y), sz0 = Math.Min(origin.Z, end.Z);
-        double sx1 = Math.Max(origin.X, end.X), sy1 = Math.Max(origin.Y, end.Y), sz1 = Math.Max(origin.Z, end.Z);
-
-        var best = double.PositiveInfinity;
-        var stack = new Stack<int>();
-        stack.Push(0);
-        while (stack.Count > 0) {
-            var i = stack.Pop();
-            ref var node = ref this._nodes[i];
-            if (node.MaxX < sx0 || node.MinX > sx1
-                || node.MaxY < sy0 || node.MinY > sy1
-                || node.MaxZ < sz0 || node.MinZ > sz1) continue;
-
-            if (node.Count > 0) {
-                for (var k = node.Start; k < node.Start + node.Count; k++) {
-                    var ti = this._order[k];
-                    var t = this._tris[ti];
-                    if (wants is not null && !wants(t)) continue;
-                    if (!Geom.Pierces(origin, end, t, out var s, out _)) continue;
-                    var d = s * maxDistance;
-                    if (d >= best) continue;
-                    best = d;
-                    triangle = ti;
-                }
-
-                continue;
-            }
-
-            stack.Push(i + 1);
-            stack.Push(-node.Count);
-        }
-
-        if (triangle < 0) return false;
-        distance = best;
-        return true;
-    }
-
-    public Tri Triangle(int i) => this._tris[i];
-
-    /// <summary>Conservative triangle-to-surface gate. The centroid ball encloses the whole
-    /// candidate triangle, so a crossing interior cannot be lost. Retained geometry can extend
-    /// at most radius + twice that triangle's centroid radius from the exact focus surface.</summary>
-    internal bool Within(Tri triangle, double radius) {
-        var centre = (triangle.A + triangle.B + triangle.C) / 3f;
-        var reach = Math.Max(Vector3.Distance(centre, triangle.A), Math.Max(Vector3.Distance(centre, triangle.B), Vector3.Distance(centre, triangle.C)));
-        // Float input rounding can only broaden this gate, never reject boundary contact.
-        var cap = radius + reach + Math.Max(1, Math.Max(Math.Abs(centre.X), Math.Max(Math.Abs(centre.Y), Math.Abs(centre.Z)))) * Math.Pow(2, -21);
-        var box = Aabb.Empty.Include(centre);
-        // Median splits halve an int-sized triangle count. At most 32 nodes can be pending
-        // on this depth-first path, including the root; LeafMax=8 tightens that bound to 29.
-        Span<int> stack = stackalloc int[32];
-        var pending = 0;
-        if (this._used > 0) stack[pending++] = 0;
-        while (pending > 0) {
-            var i = stack[--pending];
-            var node = this._nodes[i];
-            if (box.DistanceSquared(new Aabb(node.MinX, node.MinY, node.MinZ, node.MaxX, node.MaxY, node.MaxZ)) > cap * cap) continue;
-            if (node.Count <= 0) { stack[pending++] = i + 1; stack[pending++] = -node.Count; continue; }
-            for (var k = node.Start; k < node.Start + node.Count; k++) {
-                var other = this._tris[this._order[k]];
-                if (Geom.PointTriangle(centre, other) <= cap) return true;
-            }
-        }
-        return false;
-    }
-
-
-    /// <summary>Nodes through maxDepth inclusive, post-order with the root last.</summary>
-    public List<BvhNode> Walk(int maxDepth) {
-        if (maxDepth < 0) throw new ArgumentOutOfRangeException(nameof(maxDepth));
-        var nodes = new List<BvhNode>();
-        if (this._used == 0) return nodes;
-        _ = Visit(0, 0);
-        return nodes;
-
-        int Visit(int i, int depth) {
-            var node = this._nodes[i];
-            var triangles = node.Count > 0 ? node.Count : Visit(i + 1, depth + 1) + Visit(-node.Count, depth + 1);
-            if (depth <= maxDepth)
-                nodes.Add(new BvhNode(i, depth, node.Count > 0, triangles,
-                    [node.MinX, node.MinY, node.MinZ, node.MaxX, node.MaxY, node.MaxZ]));
-            return triangles;
-        }
-    }
-}
+namespace Pe.Space;
 
 /// <summary>
 ///     The swept profile as it really is: an oriented box of the segment's length, the profile's
@@ -350,8 +10,8 @@ internal sealed class Bvh {
 ///         rolled about its own run is not modelled at all.
 ///     </para>
 /// </summary>
-internal readonly struct Obb {
-    private Obb(XYZ centre, XYZ along, XYZ across, XYZ up, double hu, double hv, double hw) {
+public readonly struct Obb {
+    private Obb(Vec3 centre, Vec3 along, Vec3 across, Vec3 up, double hu, double hv, double hw) {
         this.Centre = centre;
         this.Along = along;
         this.Across = across;
@@ -361,42 +21,42 @@ internal readonly struct Obb {
         this.HalfHeight = hw;
     }
 
-    public XYZ Centre { get; }
-    public XYZ Along { get; }
-    public XYZ Across { get; }
-    public XYZ Up { get; }
+    public Vec3 Centre { get; }
+    public Vec3 Along { get; }
+    public Vec3 Across { get; }
+    public Vec3 Up { get; }
     public double HalfLength { get; }
     public double HalfWidth { get; }
     public double HalfHeight { get; }
 
-    public static Obb FromSegment(XYZ p0, XYZ p1, double widthFt, double heightFt) {
+    public static Obb FromSegment(Vec3 p0, Vec3 p1, double widthFt, double heightFt) {
         var d = p1 - p0;
-        var len = d.GetLength();
-        var along = len > 1e-9 ? d.Normalize() : XYZ.BasisX;
-        var across = along.CrossProduct(XYZ.BasisZ);
+        var len = d.Length;
+        var along = len > 1e-9 ? d.Normalized() : Vec3.UnitX;
+        var across = along.Cross(Vec3.UnitZ);
         // A vertical run has no horizontal perpendicular from z; fall back to a stable one.
-        across = across.GetLength() > 1e-9 ? across.Normalize() : XYZ.BasisX.CrossProduct(along).Normalize();
-        var up = across.CrossProduct(along).Normalize();
+        across = across.Length > 1e-9 ? across.Normalized() : Vec3.UnitX.Cross(along).Normalized();
+        var up = across.Cross(along).Normalized();
         return new Obb(
-            new XYZ((p0.X + p1.X) / 2.0, (p0.Y + p1.Y) / 2.0, (p0.Z + p1.Z) / 2.0),
+            new Vec3((p0.X + p1.X) / 2.0, (p0.Y + p1.Y) / 2.0, (p0.Z + p1.Z) / 2.0),
             along, across, up, len / 2.0, widthFt / 2.0, heightFt / 2.0);
     }
 
     /// <summary>Box frame coordinates of a world point: the box is [-h, h] on each axis here.</summary>
-    public void ToLocal(Vector3 p, out double x, out double y, out double z) {
+    public void ToLocal(Vec3 p, out double x, out double y, out double z) {
         double dx = p.X - this.Centre.X, dy = p.Y - this.Centre.Y, dz = p.Z - this.Centre.Z;
         x = (dx * this.Along.X) + (dy * this.Along.Y) + (dz * this.Along.Z);
         y = (dx * this.Across.X) + (dy * this.Across.Y) + (dz * this.Across.Z);
         z = (dx * this.Up.X) + (dy * this.Up.Y) + (dz * this.Up.Z);
     }
 
-    public XYZ ToWorld(double x, double y, double z) => new(
+    public Vec3 ToWorld(double x, double y, double z) => new(
         this.Centre.X + (x * this.Along.X) + (y * this.Across.X) + (z * this.Up.X),
         this.Centre.Y + (x * this.Along.Y) + (y * this.Across.Y) + (z * this.Up.Y),
         this.Centre.Z + (x * this.Along.Z) + (y * this.Across.Z) + (z * this.Up.Z));
 
     /// <summary>The eight corners of the box grown by <paramref name="d" /> on each axis: everything within d of it lies inside.</summary>
-    public XYZ[] Corners(double d) {
+    public Vec3[] Corners(double d) {
         var box = this;
         return [.. from x in new[] { -1, 1 } from y in new[] { -1, 1 } from z in new[] { -1, 1 }
             select box.ToWorld(x * (box.HalfLength + d), y * (box.HalfWidth + d), z * (box.HalfHeight + d))];
@@ -417,15 +77,15 @@ internal readonly struct Obb {
 }
 
 /// <summary>
-///     Exact segment-to-triangle distance, in double, from the float triangle store. The four cases
+///     Exact segment-to-triangle distance, in double, from the input vertices. The four cases
 ///     are: the segment pierces the triangle, an endpoint is closest to the face, the segment is
 ///     closest to an edge, or an edge endpoint is closest to the segment. The last is folded into
 ///     the third by the segment-segment test.
 /// </summary>
-internal static class Geom {
-    internal static double PointTriangle(Vector3 p, Tri t) => PointTriangleCoordinates(p.X, p.Y, p.Z,
+public static class Geom {
+    public static double PointTriangle(Vec3 p, Triangle3 t) => PointTriangle(p.X, p.Y, p.Z,
         t.A.X, t.A.Y, t.A.Z, t.B.X, t.B.Y, t.B.Z, t.C.X, t.C.Y, t.C.Z, out _);
-    public static double SegmentTriangle(XYZ p0, XYZ p1, Tri t, out XYZ closest) {
+    public static double SegmentTriangle(Vec3 p0, Vec3 p1, Triangle3 t, out Vec3 closest) {
         double ax = t.A.X, ay = t.A.Y, az = t.A.Z;
         double bx = t.B.X, by = t.B.Y, bz = t.B.Z;
         double cx = t.C.X, cy = t.C.Y, cz = t.C.Z;
@@ -446,10 +106,10 @@ internal static class Geom {
     }
 
     private static void Edge(
-        XYZ p0, XYZ p1,
+        Vec3 p0, Vec3 p1,
         double ux, double uy, double uz,
         double vx, double vy, double vz,
-        ref double best, ref XYZ closest
+        ref double best, ref Vec3 closest
     ) {
         var d = SegmentSegment(p0.X, p0.Y, p0.Z, p1.X, p1.Y, p1.Z, ux, uy, uz, vx, vy, vz, out var q);
         if (d >= best) return;
@@ -457,20 +117,19 @@ internal static class Geom {
         closest = q;
     }
 
-    // Moller-Trumbore, restricted to the parameter range of the segment.
     /// <summary>Moller-Trumbore against one triangle, restricted to the segment. <paramref name="s" />
     /// is the hit parameter along p0..p1, so a ray reads its distance as s times the segment length.
     /// This is the same routine the pierce case of SegmentTriangle has always used.</summary>
-    public static bool Pierces(XYZ p0, XYZ p1, Tri t, out double s, out XYZ at) => Pierces(
+    public static bool Pierces(Vec3 p0, Vec3 p1, Triangle3 t, out double s, out Vec3 at) => Pierces(
         p0, p1, t.A.X, t.A.Y, t.A.Z, t.B.X, t.B.Y, t.B.Z, t.C.X, t.C.Y, t.C.Z, out s, out at);
 
     private static bool Pierces(
-        XYZ p0, XYZ p1,
+        Vec3 p0, Vec3 p1,
         double ax, double ay, double az,
         double bx, double by, double bz,
         double cx, double cy, double cz,
         out double s,
-        out XYZ at
+        out Vec3 at
     ) {
         at = p0;
         s = 0.0;
@@ -489,30 +148,17 @@ internal static class Geom {
         if (v < 0.0 || u + v > 1.0) return false;
         s = inv * ((e2x * qx) + (e2y * qy) + (e2z * qz));
         if (s is < 0.0 or > 1.0) return false;
-        at = new XYZ(p0.X + (s * dx), p0.Y + (s * dy), p0.Z + (s * dz));
+        at = new Vec3(p0.X + (s * dx), p0.Y + (s * dy), p0.Z + (s * dz));
         return true;
     }
 
-    // Revit witnesses belong at the API boundary; proximity queries need only the numeric distance.
+    // Ericson, Real-Time Collision Detection, closest point on a triangle to a point.
     private static double PointTriangle(
         double px, double py, double pz,
         double ax, double ay, double az,
         double bx, double by, double bz,
         double cx, double cy, double cz,
-        out XYZ closest
-    ) {
-        var distance = PointTriangleCoordinates(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz, out var point);
-        closest = new XYZ(point.X, point.Y, point.Z);
-        return distance;
-    }
-
-    // Ericson, Real-Time Collision Detection, closest point on a triangle to a point.
-    private static double PointTriangleCoordinates(
-        double px, double py, double pz,
-        double ax, double ay, double az,
-        double bx, double by, double bz,
-        double cx, double cy, double cz,
-        out (double X, double Y, double Z) closest
+        out Vec3 closest
     ) {
         double abx = bx - ax, aby = by - ay, abz = bz - az;
         double acx = cx - ax, acy = cy - ay, acz = cz - az;
@@ -557,8 +203,8 @@ internal static class Geom {
             out closest);
     }
 
-    private static double Done(double px, double py, double pz, double qx, double qy, double qz, out (double X, double Y, double Z) closest) {
-        closest = (qx, qy, qz);
+    private static double Done(double px, double py, double pz, double qx, double qy, double qz, out Vec3 closest) {
+        closest = new Vec3(qx, qy, qz);
         double dx = px - qx, dy = py - qy, dz = pz - qz;
         return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
     }
@@ -567,7 +213,7 @@ internal static class Geom {
     private static double SegmentSegment(
         double p1x, double p1y, double p1z, double q1x, double q1y, double q1z,
         double p2x, double p2y, double p2z, double q2x, double q2y, double q2z,
-        out XYZ onSecond
+        out Vec3 onSecond
     ) {
         double dx1 = q1x - p1x, dy1 = q1y - p1y, dz1 = q1z - p1z;
         double dx2 = q2x - p2x, dy2 = q2y - p2y, dz2 = q2z - p2z;
@@ -593,7 +239,7 @@ internal static class Geom {
 
         var c1x = p1x + (dx1 * s); var c1y = p1y + (dy1 * s); var c1z = p1z + (dz1 * s);
         var c2x = p2x + (dx2 * t); var c2y = p2y + (dy2 * t); var c2z = p2z + (dz2 * t);
-        onSecond = new XYZ(c2x, c2y, c2z);
+        onSecond = new Vec3(c2x, c2y, c2z);
         double ddx = c1x - c2x, ddy = c1y - c2y, ddz = c1z - c2z;
         return Math.Sqrt((ddx * ddx) + (ddy * ddy) + (ddz * ddz));
     }
@@ -611,12 +257,8 @@ internal static class Geom {
     ///     triangle, or an edge against an edge, and all three are tested.
     ///     <paramref name="cap" /> lets a cheap axis-aligned bound throw a far triangle out before
     ///     any of that runs; a value returned at or above the cap carries no closest point.
-    ///     ponytail: the exact pass allocates about 44 XYZ per surviving candidate through the
-    ///     existing PointTriangle and SegmentSegment routines. A sweep examines hundreds of
-    ///     triangles, not millions, so that is not worth paying down; rewrite both to structs if a
-    ///     battery ever says it is.
     /// </summary>
-    public static double BoxTriangle(in Obb box, Tri t, double cap, out XYZ closest) {
+    public static double BoxTriangle(in Obb box, Triangle3 t, double cap, out Vec3 closest) {
         closest = box.Centre;
         box.ToLocal(t.A, out var ax, out var ay, out var az);
         box.ToLocal(t.B, out var bx, out var by, out var bz);

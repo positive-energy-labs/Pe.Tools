@@ -1,5 +1,6 @@
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
+using Pe.Space;
 using System.IO;
 
 namespace Pe.Revit.Tests;
