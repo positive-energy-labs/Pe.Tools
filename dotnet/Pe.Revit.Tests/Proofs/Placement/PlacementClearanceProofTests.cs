@@ -251,16 +251,20 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"BRANCH {id} CLEAR"));
         var branch = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{id}#")).OrderBy(Index).ToArray();
         Assert.That(branch, Has.Length.EqualTo(4), "off the trunk face, up, over the terminal and down onto it");
-        var solved = branch.Select(LineOf).ToArray();
-        Assert.That(solved[^1].GetEndPoint(1).DistanceTo(port), Is.LessThan(1e-6), "the draft lands on the connector");
-        var start = solved[0].GetEndPoint(0);
-        var over = solved[^1].GetEndPoint(0).Z;
+        // A refused Commit rolls back the conversion that deleted the placeholders, and Revit invalidates every CLR
+        // handle to them across that undo. Hold only ids and plain endpoints; Drag resolves the restored placeholders
+        // by those exact ids, which also proves the rollback restored the same elements.
+        var branchIds = branch.Select(d => d.Id).ToArray();
+        var solved = branch.Select(LineOf).Select(l => (A: l.GetEndPoint(0), B: l.GetEndPoint(1))).ToArray();
+        Assert.That(solved[^1].B.DistanceTo(port), Is.LessThan(1e-6), "the draft lands on the connector");
+        var start = solved[0].A;
+        var over = solved[^1].A.Z;
         Assert.That(over, Is.GreaterThan(port.Z), "the solved route comes down onto the connector");
         // Through the lower body at the trunk's elevation (the terminal spans Z - 2 to Z + 2), past it, back over it.
-        XYZ[] crossing = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), solved[^1].GetEndPoint(0), port];
+        XYZ[] crossing = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), solved[^1].A, port];
         void Drag(Func<int, (XYZ A, XYZ B)> line) => f.Edit(() => {
-            for (var i = 0; i < branch.Length; i++)
-                ((LocationCurve)branch[i].Location).Curve = Line.CreateBound(line(i).A, line(i).B);
+            for (var i = 0; i < branchIds.Length; i++)
+                ((LocationCurve)f.Doc.GetElement(branchIds[i]).Location).Curve = Line.CreateBound(line(i).A, line(i).B);
         });
         Drag(i => (crossing[i], crossing[i + 1]));
         var before = f.Snapshot();
@@ -271,7 +275,7 @@ public sealed class PlacementClearanceProofTests {
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings.Where(e => Tag(e) == DraftTag), Is.Empty, "zero partial fittings");
         Assert.That(f.Port(id).IsConnected, Is.False);
-        Drag(i => (solved[i].GetEndPoint(0), solved[i].GetEndPoint(1)));
+        Drag(i => solved[i]);
         Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."), "the terminal is exempt on its final approach");
         Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
     }
