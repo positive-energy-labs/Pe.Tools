@@ -6,8 +6,14 @@
  * `ContentId`, put the bytes in the durable `BlobStore` (bytes before references), then ONE authority
  * transaction commits the occurrence row (`kv` `sync_occ`, insert-if-absent) with its document index and
  * a `document-sync` host fact. Only after the commit does the host delete the spool files: it is the
- * only deleter. A crash anywhere re-imports exactly once on the next scan. A capture that never
- * finished is recorded as failed, never skipped, and a missing or unverifiable blob is a dated gap.
+ * only deleter. A crash anywhere re-imports exactly once on the next scan; a missing or unverifiable
+ * blob is a dated gap.
+ *
+ * The host never decides that a capture was lost. An occurrence without its capture waits, however
+ * long the capture takes: only Revit can tell a slow capture from a dead writer, so a later Revit
+ * writes the failed outcome when the occurrence's writer process is provably gone (C#
+ * `SyncSpool.SettleAbandoned`). A wall-clock deadline here once recorded slow captures as lost and
+ * orphaned the late files.
  */
 import { documentBasisSchema, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import {
@@ -36,8 +42,6 @@ import {
 const { kv, hostFact } = peDbSchema;
 const NS_RECORD = "sync_occ";
 const NS_DOCUMENT = "sync_occ_doc";
-/** An occurrence whose capture is still absent this long after the sync was written never finished. */
-export const CAPTURE_DEADLINE_MS = 15 * 60 * 1000;
 
 const gapSchema = z.strictObject({
   fromRevision: z.int().nullable().default(null),
@@ -55,6 +59,8 @@ const spoolOccurrenceSchema = z.strictObject({
   status: z.enum(["succeeded", "cancelled", "failed"]),
   synchronizer: z.string().nullable().default(null),
   gaps: z.array(gapSchema),
+  /** The Revit process that owes this occurrence its capture (C# `SyncWriter`). */
+  writer: z.strictObject({ pid: z.int().positive(), startedAt: z.iso.datetime({ offset: true }) }),
 });
 const outcomeSchema = z.enum(["captured", "no-change", "skipped", "failed", "unworkshared"]);
 const spoolCaptureSchema = z.strictObject({
@@ -75,7 +81,7 @@ const spoolCaptureSchema = z.strictObject({
 });
 type SpoolCapture = z.output<typeof spoolCaptureSchema>;
 
-export const syncOccurrenceSchema = z.strictObject({
+const syncOccurrenceSchema = z.strictObject({
   id: z.uuid(),
   document: documentKeySchema,
   /** ISO-8601 UTC instant the sync finished, as Revit stamped it. Display only; join by id or basis. */
@@ -122,7 +128,7 @@ const readJson = async (path: string): Promise<unknown> => {
 
 export interface ImportReport {
   readonly imported: ReadonlyArray<string>;
-  /** Occurrences whose capture has not landed yet; the next scan looks again. */
+  /** Occurrences whose capture has not landed yet, however old; the next scan looks again. */
   readonly waiting: ReadonlyArray<string>;
   readonly rejected: ReadonlyArray<{ readonly file: string; readonly reason: string }>;
 }
@@ -188,6 +194,22 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
   const imported: string[] = [];
   const waiting: string[] = [];
   const rejected: Array<{ file: string; reason: string }> = [];
+  const committed = (id: string) =>
+    authority
+      .read((db) => recordOf(db, id) !== undefined)
+      .pipe(
+        Effect.mapError(() => refused("sync.spool", 503, "Sync occurrences could not be read")),
+      );
+  // The occurrence file goes first: a host killed mid-delete leaves only capture files, swept below.
+  const forget = (id: string) =>
+    io("Sync spool files could not be removed", async () => {
+      await rm(join(root, `${id}.sync.json`), { force: true });
+      await Promise.all(
+        [`${id}.capture.json`, `${id}.digest.json.gz`].map((f) =>
+          rm(join(root, f), { force: true }),
+        ),
+      );
+    });
   for (const name of names.filter((n) => n.endsWith(".sync.json")).sort()) {
     const parsed = spoolOccurrenceSchema.safeParse(
       yield* io("Sync occurrence could not be read", () => readJson(join(root, name))),
@@ -202,36 +224,31 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
     const occurrence = parsed.data;
     const id = occurrence.id;
     const files = {
-      occurrence: join(root, name),
       capture: join(root, `${id}.capture.json`),
       digest: join(root, `${id}.digest.json.gz`),
     };
+    // Delivered again after a commit (a host killed before deleting it): only forget it.
+    if (yield* committed(id)) {
+      yield* forget(id);
+      imported.push(id);
+      continue;
+    }
     const now = yield* Clock.currentTimeMillis;
     const rawCapture = yield* io("Sync capture could not be read", () => readJson(files.capture));
-    let capture: SpoolCapture;
     if (rawCapture === undefined) {
-      if (now - Date.parse(occurrence.at) < CAPTURE_DEADLINE_MS) {
-        waiting.push(id);
-        continue;
-      }
-      capture = spoolCaptureSchema.parse({
-        schema: "pe.sync-capture/1",
-        id,
-        outcome: "failed",
-        reason: "The capture never finished: Revit stopped before writing its outcome.",
-      });
-    } else {
-      const decoded = spoolCaptureSchema.safeParse(rawCapture);
-      capture =
-        decoded.success && decoded.data.id === id
-          ? decoded.data
-          : spoolCaptureSchema.parse({
-              schema: "pe.sync-capture/1",
-              id,
-              outcome: "failed",
-              reason: "The capture outcome file is unreadable.",
-            });
+      waiting.push(id);
+      continue;
     }
+    const decoded = spoolCaptureSchema.safeParse(rawCapture);
+    const capture: SpoolCapture =
+      decoded.success && decoded.data.id === id
+        ? decoded.data
+        : spoolCaptureSchema.parse({
+            schema: "pe.sync-capture/1",
+            id,
+            outcome: "failed",
+            reason: "The capture outcome file is unreadable.",
+          });
     const bytes = capture.sha256
       ? yield* io("Sync digest could not be read", () =>
           readFile(files.digest).then(
@@ -302,10 +319,17 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
       );
     hooks.afterCommit?.(id);
     // Committed (now or by an earlier scan): only now may the spool forget it.
-    yield* io("Sync spool files could not be removed", () =>
-      Promise.all(Object.values(files).map((path) => rm(path, { force: true }))),
-    );
+    yield* forget(id);
     imported.push(id);
+  }
+  // Capture files whose occurrence file is gone. Revit always writes the occurrence first and only
+  // the host deletes it, so these belong to a committed sync; anything else is left for the operator.
+  const occurrences = new Set(names.filter((n) => n.endsWith(".sync.json")));
+  for (const name of names.filter((n) => /\.(capture\.json|digest\.json\.gz)$/.test(n)).sort()) {
+    const id = name.slice(0, name.indexOf("."));
+    if (occurrences.has(`${id}.sync.json`)) continue;
+    if (yield* committed(id)) yield* forget(id);
+    else rejected.push({ file: name, reason: "no occurrence file and no committed sync" });
   }
   return { imported, waiting, rejected };
 });
@@ -365,7 +389,7 @@ export const listSyncOccurrences = Effect.fn("SyncHandoff.list")(function* (docu
     );
 });
 
-export const getSyncOccurrence = Effect.fn("SyncHandoff.get")(function* (id: string) {
+const getSyncOccurrence = Effect.fn("SyncHandoff.get")(function* (id: string) {
   const authority = yield* AuthorityDb;
   return yield* authority
     .read((db) => Option.fromUndefinedOr(recordOf(db, id)))
@@ -394,7 +418,7 @@ export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
 });
 
 /** A side of a compare that has no verified capture: dated by its own sync, never replaced by another. */
-export interface SyncCompareGap {
+interface SyncCompareGap {
   readonly occurrenceId: string;
   readonly at: string | null;
   readonly reason: string;

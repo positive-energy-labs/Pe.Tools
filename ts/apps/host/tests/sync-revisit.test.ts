@@ -2,8 +2,9 @@
  * J5 · Revisit a sync, end to end on a real desktop host (real `pe.db`, CAS, HTTP and MCP doors, the
  * real built `Pe.Space.Runner`) over a scripted Revit transport that counts every exchange.
  *
- * 1. Three syncs are spooled while the host is down; the host imports them. A fourth, whose capture
- *    never finished, is spooled while both are down and appears after the next boot as a gap row.
+ * 1. Three syncs are spooled while the host is down; the host imports them. A fourth, whose Revit
+ *    died before its capture (settled as failed by the next Revit), appears after the next boot as a
+ *    gap row.
  * 2. Live: a Space capture is taken at each sync's exact After basis through the real staging handoff.
  * 3. Revit closed, host restarted: the Timeline (MCP `pe_read`) shows the three syncs, each joined to
  *    exactly its own observation; `document.sync.compare` names the moved wall; and a new question
@@ -189,6 +190,7 @@ function spoolSync(stateDir: string, revision: number, at: string, wallX: number
       status: "succeeded",
       synchronizer: "kait",
       gaps: [],
+      writer: { pid: 4242, startedAt: "2026-12-16T08:00:00.000Z" },
       schema: "pe.sync-occurrence/1",
     }),
   );
@@ -267,10 +269,19 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
       await live.close();
     }
 
-    // Host down again; Revit's last sync before it closed spooled one more, which then failed to capture.
+    // Host down again; Revit's last sync spooled one more and Revit died before its capture. The next
+    // Revit found that writer process gone and settled the capture as failed (C# `SettleAbandoned`).
     const last = spoolSync(stateDir, 10, at(7), 0);
-    rmSync(join(stateDir, "cache", "sync-spool", `${last}.capture.json`));
     rmSync(join(stateDir, "cache", "sync-spool", `${last}.digest.json.gz`));
+    writeFileSync(
+      join(stateDir, "cache", "sync-spool", `${last}.capture.json`),
+      JSON.stringify({
+        id: last,
+        outcome: "failed",
+        reason: "Revit process 4242 exited before writing this sync's capture.",
+        schema: "pe.sync-capture/1",
+      }),
+    );
 
     // 3. Revit closed, host restarted over the same pe.db and CAS: only the boot scan can import it.
     const offline = await bootSpaceHost({
