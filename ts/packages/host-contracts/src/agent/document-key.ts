@@ -43,10 +43,9 @@ export const documentMarkSchema = z.strictObject({
   key: documentKeySchema,
   /**
    * The SDK basis source (the model the bytes descend from). With key, fence and revision it is the
-   * exact SDK `DocumentBasis` a reading can ask `ChangesSince` about. The roster row may omit it; a
-   * mark without it can still gate mutation (exact equality) but can never seed reuse.
+   * exact SDK `DocumentBasis` a reading can ask `ChangesSince` about.
    */
-  source: documentKeySchema.optional(),
+  source: documentKeySchema,
   fence: openFenceSchema,
   changeRevision: z.int().nonnegative(),
   connection: z.string().min(1),

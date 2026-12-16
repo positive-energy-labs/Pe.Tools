@@ -625,7 +625,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   const changedDocs: FleetDocument[] = [];
                   for (const row of frame.documents) {
                     const act = decodeDocumentActTarget(row.key, row.fence);
-                    if (!act) continue;
+                    const source = documentKeySchema.safeParse(row.source);
+                    if (!act || !source.success) continue;
                     const isFamily = row.isFamily ?? row.isFamilyDocument;
                     const homeCacheKey = projectHomeKey(act);
                     if (row.projectHome !== undefined) {
@@ -639,14 +640,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       : entry.projectHomes.get(homeCacheKey)?.path;
                     const address = decodeDocumentAddress(row);
                     const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
-                    const source = documentKeySchema.safeParse(row.source);
                     const doc: FleetDocument = {
                       sessionId,
                       act,
                       title: row.title,
                       isActive: row.isActive,
                       changeRevision: row.changeRevision,
-                      ...(source.success ? { source: source.data } : {}),
+                      source: source.data,
                       ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
                       ...(address !== null || row.address !== undefined || row.path !== undefined
                         ? { address }

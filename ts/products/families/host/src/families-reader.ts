@@ -2,11 +2,9 @@ import { Clock, Context, Effect, Layer, Semaphore } from "effect";
 import { z } from "zod";
 import {
   canonicalRouteInput,
-  documentChangeSpanSchema,
   type AppliedFilter,
   type DocumentKey,
   type DocumentActTarget,
-  type DocumentMark,
   type FamiliesObservation,
   type OpenFence,
   sameOpenFence,
@@ -23,12 +21,12 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import {
   documentMarkOf,
-  sameDocumentMark,
   HeavyReadCache,
   RevitFleet,
   type FleetDocument,
   type FleetRoster,
 } from "@pe/host-core";
+import { CHANGED, readRelevance } from "./families-relevance.ts";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
@@ -155,35 +153,6 @@ const PHASE_KEYS = {
   NonNullable<RevitMatrixLoadedFamilies.Req.Request["phase"]>,
   keyof Phases
 >;
-const CHANGED = "The project changed during the Families read. Read again.";
-type DocumentBasis = z.output<typeof documentChangeSpanSchema>["before"];
-
-/** The exact SDK basis a mark names, or none when the roster did not supply its source. */
-const markBasis = (mark: DocumentMark): DocumentBasis | undefined =>
-  mark.source === undefined
-    ? undefined
-    : { key: mark.key, source: mark.source, fence: mark.fence, revision: mark.changeRevision };
-
-/** A complete reading of this document, filter and opening whose mark names an exact SDK basis. */
-function reusableBasis(
-  prior: FamiliesObservation | null,
-  document: DocumentKey,
-  filter: AppliedFilter,
-  fence: OpenFence | undefined,
-): { prior: FamiliesObservation; since: DocumentBasis } | undefined {
-  if (
-    !prior?.documentMark ||
-    prior.document !== document ||
-    prior.progress?.state !== "complete" ||
-    prior.result.page?.isTruncated ||
-    !fence ||
-    !sameOpenFence(prior.documentMark.fence, fence) ||
-    canonicalRouteInput(prior.filter) !== canonicalRouteInput(filter)
-  )
-    return undefined;
-  const since = markBasis(prior.documentMark);
-  return since && { prior, since };
-}
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 type Reader = {
@@ -256,7 +225,7 @@ async function readFamiliesProgressively(
   const phases: Phases = { check: 0, prepare: 0, extract: 0, matrix: 0 };
   const currentRow = async () =>
     ports.documentRow(await runEffect(fleet.roster), document, home.fence, home.session);
-  // Revision moves are judged by Revit (`settle`). Around each call the host only requires the same
+  // Revision moves are judged by Revit (`readRelevance`). Around each call the host only requires the same
   // opening on the same connection, so an unrelated edit no longer aborts a long read.
   const requireOpening = async () => {
     const row = await currentRow();
@@ -308,35 +277,6 @@ async function readFamiliesProgressively(
       active.delete(requestId);
     }
   };
-  /** Revit's verdict on every SDK change since `since`, stamped with the basis it reached. */
-  const check = async (since: DocumentBasis) => {
-    const answer = (await invoke(home, { filter, phase: "Check", since })).relevance;
-    if (!answer) throw Error("The connected Revit does not answer Families relevance checks.");
-    return { ...answer, span: documentChangeSpanSchema.parse(answer.span) };
-  };
-  const markAt = (basis: DocumentBasis): DocumentMark => ({
-    key: basis.key,
-    source: basis.source,
-    fence: basis.fence,
-    changeRevision: basis.revision,
-    connection: base.documentMark!.connection,
-  });
-  /**
-   * The read is current only if nothing since `since` touched family data; it then stamps the basis
-   * Revit reached. Authored, Counts and Unknown still refuse. A mark without an SDK source cannot be
-   * checked, so it keeps the exact revision comparison.
-   */
-  const settle = async (since: DocumentBasis | undefined) => {
-    if (!since) {
-      const row = await currentRow();
-      if (!row || !sameDocumentMark(base.documentMark, documentMarkOf(row))) throw Error(CHANGED);
-      return undefined;
-    }
-    const answer = await check(since);
-    if (answer.verdict !== "Unaffected") throw Error(CHANGED);
-    base.documentMark = markAt(answer.span.after);
-    return answer.span.after;
-  };
   const complete = (count: number) => ({
     runId: readId,
     state: "complete" as const,
@@ -373,50 +313,24 @@ async function readFamiliesProgressively(
       throw Error("The admitted Families document opening changed.");
     home = { session: row.sessionId, ...row.act };
     base.documentMark = documentMarkOf(row);
-    const started = markBasis(base.documentMark);
-    const reusable = reusableBasis(await store.latestFamilies(work), document, filter, home.fence);
-    if (reusable) {
-      const { prior, since } = reusable;
-      const relevance = await check(since);
-      // Unaffected copies the prior records; Counts re-collects project values over them. Either way the
-      // reading is a new observation that names the prior one, stamped at the basis Revit reached.
-      if (relevance.verdict === "Unaffected" || relevance.verdict === "Counts") {
-        const counts = relevance.verdict === "Counts";
-        if (counts) await publish("reading", "Collecting project values");
-        const result: Matrix = counts
-          ? await invoke(home, {
-              filter,
-              budget: {
-                maxEntries: Math.max(1, prior.result.families.length),
-                maxSamplesPerEntry: 1000,
-              },
-              snapshots: prior.result.families,
-              includeTempPlacement: false,
-            })
-          : prior.result;
-        // Counts ran a native Matrix after the Check: settle anything that landed meanwhile.
-        const through = counts
-          ? ((await settle(relevance.span.after)) ?? relevance.span.after)
-          : relevance.span.after;
-        base.documentMark = markAt(through);
-        if (!result.page?.isTruncated) {
-          const saved = await store.saveFamilies({
-            ...base,
-            result,
-            progress: complete(result.families.length),
-            reuse: {
-              from: prior.id,
-              through: { before: since, after: through },
-              verdict: relevance.verdict,
-            },
-            phases,
-          });
-          await store.clearFamiliesProgress(document, filter);
-          return saved;
-        }
-        // New families entered the scope past the prior budget: read in full.
-        base.documentMark = documentMarkOf(row);
-      }
+    const relevance = readRelevance({
+      document,
+      filter,
+      fence: row.act.fence,
+      invoke: (input) => invoke(home, input),
+      mark: { get: () => base.documentMark!, set: (mark) => (base.documentMark = mark) },
+      recounting: () => publish("reading", "Collecting project values"),
+    });
+    const reused = await relevance.reuse(await store.latestFamilies(work));
+    if (reused) {
+      const saved = await store.saveFamilies({
+        ...base,
+        ...reused,
+        progress: complete(reused.result.families.length),
+        phases,
+      });
+      await store.clearFamiliesProgress(document, filter);
+      return saved;
     }
     const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
@@ -578,7 +492,7 @@ async function readFamiliesProgressively(
       await publish("cancelled", "Cancelled");
       return latest!;
     }
-    await settle(started);
+    await relevance.settle();
     const saved = await store.saveFamilies({
       ...base,
       result: final,

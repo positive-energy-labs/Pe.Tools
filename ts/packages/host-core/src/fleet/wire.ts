@@ -88,7 +88,7 @@ const sseDocumentWireSchema = Schema.Struct({
   title: Schema.String,
   isActive: Schema.Boolean,
   changeRevision: Schema.Int,
-  source: Schema.optional(Schema.String),
+  source: Schema.String,
   isFamily: Schema.optional(Schema.Boolean),
   isFamilyDocument: Schema.optional(Schema.Boolean),
   path: optionalNullableString,

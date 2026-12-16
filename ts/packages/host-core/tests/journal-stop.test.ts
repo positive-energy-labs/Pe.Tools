@@ -1084,6 +1084,7 @@ describe("journal + Stop on two in-process hosts", () => {
                 {
                   openId: docFence.openId,
                   key: DOC,
+                  source: DOC,
                   fence: docFence,
                   title: "Model.rvt",
                   isActive: true,
@@ -1331,6 +1332,7 @@ describe("journal + Stop on two in-process hosts", () => {
                 {
                   openId: docFence.openId,
                   key: validDoc,
+                  source: validDoc,
                   fence: docFence,
                   title: "Model.rvt",
                   isActive: true,

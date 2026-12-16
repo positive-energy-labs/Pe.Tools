@@ -138,6 +138,7 @@ const makeFakeRevitTransport = (
       {
         openId: DOC_FENCE.openId,
         key: DOC_KEY,
+        source: DOC_KEY,
         fence: DOC_FENCE,
         title: "Hospital.rvt",
         path: "/models/Hospital.rvt",
@@ -148,6 +149,7 @@ const makeFakeRevitTransport = (
       {
         openId: FAM_FENCE.openId,
         key: FAM_KEY,
+        source: FAM_KEY,
         fence: FAM_FENCE,
         title: "AirTerminal.rfa",
         path: "/families/AirTerminal.rfa",
@@ -188,6 +190,28 @@ const makeFakeRevitTransport = (
                         types: [{ typeName: "24x24" }],
                       },
                     ],
+                  },
+                }),
+              ),
+            };
+          }
+          if (opKey === "revit.matrix.loaded-families" && body.body?.phase === "Check") {
+            // This fake Revit records no edits: every relevance Check finds nothing since its basis.
+            const since = body.body.since;
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: {
+                    families: [],
+                    issues: [],
+                    relevance: {
+                      verdict: "Unaffected",
+                      familyIds: [],
+                      span: { before: since, after: since },
+                    },
                   },
                 }),
               ),
@@ -1193,6 +1217,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         {
           sessionId: SESSION_ID,
           act: { key: DOC_KEY, fence: DOC_FENCE },
+          source: DOC_KEY,
           title: "Hospital.rvt",
           path: "/models/Hospital.rvt",
           isActive: true,
@@ -1203,6 +1228,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         {
           sessionId: SESSION_ID,
           act: { key: FAM_KEY, fence: FAM_FENCE },
+          source: FAM_KEY,
           title: "AirTerminal.rfa",
           path: "/families/AirTerminal.rfa",
           isActive: false,

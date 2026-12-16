@@ -81,6 +81,7 @@ const sseSnapshot = (
     documents: docs.map((d) => ({
       openId: d.openId,
       key: d.key,
+      source: d.key,
       fence: { incarnationId, openId: d.openId, keyEpoch: d.keyEpoch ?? 1 },
       title: d.title,
       isActive: d.isActive,
@@ -410,6 +411,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             connection: expect.any(String),
             sessionId: "s1",
             act: makeAct(DOC_KEY_1, "inc-1", "open-1", 1),
+            source: DOC_KEY_1,
             title: "Hospital.rvt",
             isActive: true,
             changeRevision: 1,
@@ -2190,6 +2192,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const row = {
           openId: opening.fence.openId,
           key: opening.key,
+          source: opening.key,
           title: "Clinic.rvt",
           isActive: true,
           changeRevision: 7,

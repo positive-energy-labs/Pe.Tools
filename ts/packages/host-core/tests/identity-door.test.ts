@@ -78,6 +78,7 @@ const snapshot = (seq: number, changeRevision: number, event?: string, keyEpoch 
       {
         openId: FENCE.openId,
         key: DOC,
+        source: DOC,
         fence: { ...FENCE, keyEpoch },
         title: "Hospital.rvt",
         isActive: true,

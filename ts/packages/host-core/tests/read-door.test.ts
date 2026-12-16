@@ -931,6 +931,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               {
                 openId: fence.openId,
                 key: DOC_A,
+                source: DOC_A,
                 fence,
                 title: doc.title,
                 isActive: doc.isActive,

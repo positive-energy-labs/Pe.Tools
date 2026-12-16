@@ -165,6 +165,7 @@ const sseSnapshot = (
       {
         openId: FENCE.openId,
         key: DOC,
+        source: DOC,
         fence: { ...FENCE, keyEpoch: options?.keyEpoch ?? FENCE.keyEpoch },
         title: options?.title ?? "Hospital.rvt",
         isActive: true,

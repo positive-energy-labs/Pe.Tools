@@ -151,6 +151,7 @@ const makeTestTransportLayer = async (opts: {
         documents: opts.documents.map((d, idx) => ({
           openId: d.act.fence.openId,
           key: d.act.key,
+          source: d.act.key,
           fence: d.act.fence,
           title: d.title,
           path: `/models/${d.title}`,
@@ -204,6 +205,7 @@ const makeRoster = (): FleetRoster => ({
     {
       sessionId: "revit-2b",
       act: DOC_ACT,
+      source: DOC_ACT.key,
       title: "Phase2b.rvt",
       isActive: true,
       changeRevision: 4,

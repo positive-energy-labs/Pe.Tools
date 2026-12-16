@@ -225,6 +225,7 @@ async function bootHost(options: {
             {
               openId: fence.openId,
               key: DOC_KEY,
+              source: DOC_KEY,
               fence,
               title: "Hospital.rvt",
               path: "/models/Hospital.rvt",

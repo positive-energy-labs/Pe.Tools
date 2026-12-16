@@ -218,6 +218,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
             {
               openId: docFence.openId,
               key: docKey,
+              source: docKey,
               fence: docFence,
               title: "ReadOnly.rvt",
               path: "/models/ReadOnly.rvt",
