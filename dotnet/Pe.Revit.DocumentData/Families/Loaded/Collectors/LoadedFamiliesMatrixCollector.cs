@@ -39,7 +39,7 @@ public static class LoadedFamiliesMatrixCollector {
         // outside any transaction — EditFamily throws inside one.
         var extractStopwatch = Stopwatch.StartNew();
         onProgress?.Invoke($"Family matrix extracting family-doc truth for {catalogFamilies.Count} families.");
-        var snapshotRecords = new Dictionary<long, FamilySnapshotRecord>();
+        var snapshotRecords = new Dictionary<long, AuthoredFamilySnapshot>();
         var snapshotCacheHits = 0;
         foreach (var familyId in selectedFamilyIds) {
             cancellationToken.ThrowIfCancellationRequested();

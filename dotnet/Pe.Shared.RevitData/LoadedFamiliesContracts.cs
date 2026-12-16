@@ -55,12 +55,12 @@ public record LoadedFamiliesMatrixRequest(
     // unplaced types, at the cost of a rollback transaction on the document. Disable for a read-only pass.
     bool IncludeTempPlacement = true,
     // Progressive-read steps the host drives (Prepare, then Extract per FamilyId, then Matrix over the
-    // supplied Snapshots). A direct caller omits all three and gets the whole matrix. Check answers what the
-    // edits since the Since basis mean for family data, without reading any family. Snapshots are authored
-    // records from Prepare or Extract, never a Matrix's own output: its records are project-side (mk-j3-1).
+    // supplied AuthoredFamilySnapshot records). A direct caller omits all three and gets the whole matrix.
+    // Check answers what the edits since the Since basis mean for family data, without reading any family.
+    // Type-enforced split: Snapshots accepts authored snapshots only, never Matrix output FamilySnapshotRecords.
     LoadedFamiliesReadPhase Phase = LoadedFamiliesReadPhase.Matrix,
     long? FamilyId = null,
-    IReadOnlyList<Families.FamilySnapshotRecord>? Snapshots = null,
+    IReadOnlyList<Families.AuthoredFamilySnapshot>? Snapshots = null,
     DocumentBasisRef? Since = null
 );
 
@@ -152,7 +152,8 @@ public record LoadedFamiliesCatalogData(
 
 // The matrix speaks the canonical family record language (FamilySnapshotContracts): one parameter list
 // where excluded entries carry ExcludedReason, `scope` replaces the old `presence`, and per-type values
-// live in ValuesPerType. UIs and agents consume FamilySnapshotRecord directly.
+// live in ValuesPerType. Families holds project-enriched Matrix output (FamilySnapshotRecord); Prepare and
+// Extract populate AuthoredSnapshots (AuthoredFamilySnapshot) and leave Families empty.
 public record LoadedFamiliesMatrixData(
     List<Families.FamilySnapshotRecord> Families,
     List<RevitDataIssue> Issues,
@@ -160,5 +161,6 @@ public record LoadedFamiliesMatrixData(
     LoadedFamiliesReadSource? Source = null,
     double? ElapsedMs = null,
     bool? CacheHit = null,
-    LoadedFamiliesRelevance? Relevance = null
+    LoadedFamiliesRelevance? Relevance = null,
+    List<Families.AuthoredFamilySnapshot>? AuthoredSnapshots = null
 );

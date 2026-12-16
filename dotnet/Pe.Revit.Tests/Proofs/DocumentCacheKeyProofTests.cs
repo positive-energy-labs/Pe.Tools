@@ -19,8 +19,8 @@ public sealed class DocumentCacheKeyProofTests {
         try {
             Run(uiApplication, DocumentCacheMaintenance.Wire, (document, reopened) => {
                 if (reopened) return DocShadow.For(document).TryGet(1, out _) ? 1 : 0;
-                DocShadow.For(document).Store(new FamilySnapshotRecord(1, "unique-1", "Family 1", "Mechanical Equipment",
-                    VersionGuid: null, TypeNames: [], Parameters: [], Issues: [], IsPartial: false));
+                DocShadow.For(document).Store(new AuthoredFamilySnapshot(1, "unique-1", "Family 1", "Mechanical Equipment",
+                    VersionGuid: null, TypeNames: [], AuthoredParameters: [], Issues: [], IsPartial: false));
                 return 1;
             }, "DocShadow family snapshot");
         } finally {

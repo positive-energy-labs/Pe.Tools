@@ -51,7 +51,7 @@ public sealed class FamilyProjectIdentityTests {
             Assert.That(baseline.Success, Is.True, baseline.Error);
             var snapshot = FamilySnapshotExtractor.ExtractFromProjectFamily(project, family);
             Assert.That(snapshot.IsPartial, Is.False);
-            var baselineValue = snapshot.Parameters.Single(p => p.Definition.Identity.Name == parameterName).ValuesPerType["Standard"];
+            var baselineValue = snapshot.AuthoredParameters.Single(p => p.Definition.Identity.Name == parameterName).ValuesPerType["Standard"];
 
             editor = application.OpenDocumentFile(path);
             using (var tx = new Transaction(editor, "Unsaved external editor change")) {
@@ -73,7 +73,7 @@ public sealed class FamilyProjectIdentityTests {
             Assert.That(capture.ModelJson, Is.EqualTo(baseline.ModelJson));
             var reread = FamilySnapshotExtractor.ExtractFromProjectFamily(project, family);
             Assert.That(reread.IsPartial, Is.False);
-            Assert.That(reread.Parameters.Single(p => p.Definition.Identity.Name == parameterName).ValuesPerType["Standard"], Is.EqualTo(baselineValue));
+            Assert.That(reread.AuthoredParameters.Single(p => p.Definition.Identity.Name == parameterName).ValuesPerType["Standard"], Is.EqualTo(baselineValue));
             var editorPlan = FamilyFoundryBridgeOps.PlanFamilies(patch, editor).Families.Single();
             Assert.That(editorPlan.Refusals, Is.Empty);
             Assert.That(editorPlan.Changes, Is.Empty, "Explicit family-document targeting must still read the editor's 7.");

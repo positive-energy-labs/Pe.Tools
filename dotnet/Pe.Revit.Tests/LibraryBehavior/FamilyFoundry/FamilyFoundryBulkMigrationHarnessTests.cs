@@ -433,7 +433,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 if (error is null) {
                     Assert.That(operation.LastReceipt?.Converged, Is.True);
                     var after = Pe.Revit.DocumentData.Families.Extraction.FamilySnapshotExtractor.ExtractFromProjectFamily(project, loaded);
-                    var exact = definitions.Count(definition => after.Parameters.Any(parameter =>
+                    var exact = definitions.Count(definition => after.AuthoredParameters.Any(parameter =>
                         parameter.Definition.Identity.Name == definition.Name &&
                         parameter.Definition.Identity.SharedGuid == definition.DownloadOptions.GetGuid().ToString()));
                     Assert.That(exact, Is.EqualTo(definitions.Count));
@@ -443,7 +443,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                     Assert.That(loaded.Id, Is.EqualTo(originalId));
                     Assert.That(loaded.UniqueId, Is.EqualTo(originalUniqueId));
                     var after = Pe.Revit.DocumentData.Families.Extraction.FamilySnapshotExtractor.ExtractFromProjectFamily(project, loaded);
-                    Assert.That(JToken.DeepEquals(JToken.FromObject(after.Parameters), JToken.FromObject(before.Parameters)), Is.True,
+                    Assert.That(JToken.DeepEquals(JToken.FromObject(after.AuthoredParameters), JToken.FromObject(before.AuthoredParameters)), Is.True,
                         "Rollback must preserve the complete parameter matrix.");
                 }
             } finally {
@@ -596,8 +596,8 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 var before = Pe.Revit.DocumentData.Families.Extraction.FamilySnapshotExtractor.ExtractFromProjectFamily(project, family);
                 // The immutable fixture holds the source alias (`Minimum Circuit Ampacity` = `Amperage`); migration creates PE_E___MCA.
                 var fantechMcaBefore = familyName == "Fantech - MUAH Heater"
-                    ? before.Parameters.SingleOrDefault(parameter => parameter.Definition.Identity.Name == "PE_E___MCA")
-                      ?? before.Parameters.Single(parameter => parameter.Definition.Identity.Name == "Minimum Circuit Ampacity")
+                    ? before.AuthoredParameters.SingleOrDefault(parameter => parameter.Definition.Identity.Name == "PE_E___MCA")
+                      ?? before.AuthoredParameters.Single(parameter => parameter.Definition.Identity.Name == "Minimum Circuit Ampacity")
                     : null;
                 var operation = new ReconcileFamily(familyName == pvfy ? pvfyPatch : scopedOverride.Families.Contains(familyName) ? scopedPatch : patch,
                     sharedSource: d => new FamilySharedParameterSource(d, definitions));
@@ -635,19 +635,19 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                     if (error is not null || operation.LastReceipt?.Converged != true) {
                         familyFailures.Add(error?.Message ?? "No committed converged receipt");
                         assertions["rollbackIdentityPreserved"] = loaded.Id == originalId && loaded.UniqueId == originalUniqueId;
-                        assertions["rollbackParameterMatrixPreserved"] = JToken.DeepEquals(JToken.FromObject(before.Parameters), JToken.FromObject(after.Parameters));
+                        assertions["rollbackParameterMatrixPreserved"] = JToken.DeepEquals(JToken.FromObject(before.AuthoredParameters), JToken.FromObject(after.AuthoredParameters));
                         if (assertions.Value<bool>("rollbackIdentityPreserved") != true) familyFailures.Add("failed migration changed project identity");
                         if (assertions.Value<bool>("rollbackParameterMatrixPreserved") != true) familyFailures.Add("failed migration changed the loaded parameter matrix");
                     } else {
                         assertions["completeParameterEvidence"] = before.Issues.Count == 0 && after.Issues.Count == 0;
                         if (assertions.Value<bool>("completeParameterEvidence") != true) familyFailures.Add("incomplete parameter evidence");
-                        var exact = definitions.Count(definition => after.Parameters.Any(parameter => parameter.Definition.Identity.Name == definition.Name &&
+                        var exact = definitions.Count(definition => after.AuthoredParameters.Any(parameter => parameter.Definition.Identity.Name == definition.Name &&
                             parameter.Definition.Identity.SharedGuid == definition.DownloadOptions.GetGuid().ToString()));
                         assertions["exactSharedIdentityCount"] = exact;
                         assertions["all38SharedIdentities"] = exact == definitions.Count;
                         if (exact != definitions.Count) familyFailures.Add($"exact shared identities: {exact}/{definitions.Count}");
                         if (fantechMcaBefore is not null) {
-                            var fantechMcaAfter = after.Parameters.Single(parameter => parameter.Definition.Identity.Name == "PE_E___MCA");
+                            var fantechMcaAfter = after.AuthoredParameters.Single(parameter => parameter.Definition.Identity.Name == "PE_E___MCA");
                             var valuesPreserved = fantechMcaBefore.ValuesPerType.Count == fantechMcaAfter.ValuesPerType.Count &&
                                 fantechMcaBefore.ValuesPerType.All(value => fantechMcaAfter.ValuesPerType.TryGetValue(value.Key, out var afterValue) && afterValue == value.Value);
                             assertions["fantechMcaSourceWasExactAlias"] = fantechMcaBefore.Formula == "Amperage";

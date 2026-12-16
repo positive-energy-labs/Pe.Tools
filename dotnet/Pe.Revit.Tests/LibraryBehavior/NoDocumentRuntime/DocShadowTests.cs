@@ -8,14 +8,14 @@ namespace Pe.Revit.Tests;
 
 [TestFixture]
 public sealed class DocShadowTests {
-    private static FamilySnapshotRecord Record(long familyId, bool isPartial = false) => new(
+    private static AuthoredFamilySnapshot Record(long familyId, bool isPartial = false) => new(
         familyId,
         $"unique-{familyId}",
         $"Family {familyId}",
         "Mechanical Equipment",
         VersionGuid: null,
         TypeNames: [],
-        Parameters: [],
+        AuthoredParameters: [],
         Issues: [],
         IsPartial: isPartial
     );

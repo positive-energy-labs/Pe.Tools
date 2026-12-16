@@ -125,7 +125,7 @@ public sealed class OneEditTwoDomainsProofTests {
     private static LoadedFamiliesMatrixData Progressive(Document doc, LoadedFamiliesFilter filter) {
         var shadow = DocShadow.For(doc);
         var records = doc.PrepareFamilyRead(filter, shadow).Source!.Families
-            .Select(f => doc.ReadLoadedFamilySnapshot(f.FamilyId, shadow).Families.Single()).ToList();
+            .Select(f => doc.ReadLoadedFamilySnapshot(f.FamilyId, shadow).AuthoredSnapshots!.Single()).ToList();
         return LoadedFamiliesMatrixCollector.Collect(doc, filter, budget: new RevitDataOutputBudget { MaxEntries = 100, MaxSamplesPerEntry = 1000 },
             includeTempPlacement: false, snapshotCache: doc.WithFamilySnapshots(records, shadow));
     }

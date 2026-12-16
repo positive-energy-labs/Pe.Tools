@@ -989,6 +989,14 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     placedInstanceCount: 0,
     types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
   }));
+  const authored = (selected: string[]) =>
+    selected.map((name) => ({
+      ...rowOf(name),
+      typeNames: ["Standard"],
+      authoredParameters: [],
+      issues: [],
+      isPartial: false,
+    }));
   const matrix = (selected: string[]) => ({
     issues: [],
     families: selected.map((name) => ({
@@ -1073,12 +1081,14 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
                   span: { before: args.since, after: args.since },
                 },
               }
-            : {
-                ...matrix(args.filter.familyNames),
-                ...(args.phase === "Prepare" && {
+            : args.phase === "Prepare"
+              ? {
+                  families: [],
+                  issues: [],
+                  authoredSnapshots: authored(args.filter.familyNames),
                   source: { families: catalog, revitVersion: "2026", version: "1" },
-                }),
-              };
+                }
+              : matrix(args.filter.familyNames);
       }
       return {
         status: 200,
@@ -1254,6 +1264,14 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
       placedInstanceCount: 0,
       types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
     }));
+    const authored = (selected: string[]) =>
+      selected.map((name) => ({
+        ...rowOf(name),
+        typeNames: ["Standard"],
+        authoredParameters: [],
+        issues: [],
+        isPartial: false,
+      }));
     const matrix = (selected: string[]) => ({
       issues: [],
       families: selected.map((name) => ({
@@ -1392,12 +1410,14 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
                     span: { before: args.since, after: basis() },
                   },
                 }
-              : {
-                  ...matrix(args.filter.familyNames),
-                  ...(args.phase === "Prepare" && {
+              : args.phase === "Prepare"
+                ? {
+                    families: [],
+                    issues: [],
+                    authoredSnapshots: authored(args.filter.familyNames),
                     source: { families: catalog, revitVersion: "2026", version: "1" },
-                  }),
-                };
+                  }
+                : matrix(args.filter.familyNames);
         return reply({ verdict: "ok", result });
       },
     });

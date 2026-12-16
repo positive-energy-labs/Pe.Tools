@@ -87,10 +87,11 @@ export function readRelevance(read: {
   /**
    * A complete prior reading of this document, filter and opening, copied when Revit judges every edit
    * since it Unaffected. Any other verdict leaves the full read to the caller. Counts is not recounted
-   * here: a reading's records are Matrix output (project-side parameters, instance parameters only of
-   * placed instances, the read's issues), never the authored records a Matrix takes as `snapshots`.
-   * The full read's Prepare serves the authored records Revit's in-session shadow kept (a Counts edit
-   * evicts none), so only shadow misses are extracted again.
+   * here: a reading's records are Matrix output (`FamilySnapshotRecord`: project-side parameters,
+   * instance parameters only of placed instances, the read's issues), a distinct type from the
+   * authored snapshots (`AuthoredFamilySnapshot`) a Matrix takes as `snapshots`. The full read's
+   * Prepare serves the authored snapshots Revit's in-session shadow kept (a Counts edit evicts none),
+   * so only shadow misses are extracted again.
    */
   const reuse = async (
     prior: FamiliesObservation | null,

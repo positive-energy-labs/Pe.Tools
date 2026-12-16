@@ -87,12 +87,12 @@ public sealed class FamilySnapshotExtractorParityTests {
             Assert.That(record.IsPartial, Is.False);
             Assert.That(record.Issues.Where(issue => issue.Severity == RevitDataIssueSeverity.Error), Is.Empty);
             Assert.That(record.TypeNames, Does.Contain("Parity Type A").And.Contain("Parity Type B"));
-            Assert.That(record.Parameters.Select(parameter => parameter.Definition.Identity.Name),
+            Assert.That(record.AuthoredParameters.Select(parameter => parameter.Definition.Identity.Name),
                 Is.SupersetOf(new[] { "Parity Length", "Parity Text", "Parity YesNo", "Parity Formula Length" }),
                 string.Join(" | ", record.Issues.Select(issue => issue.Message)));
 
             var comparedCells = 0;
-            foreach (var parameterSnapshot in record.Parameters) {
+            foreach (var parameterSnapshot in record.AuthoredParameters) {
                 foreach (var (typeName, extractedValue) in parameterSnapshot.ValuesPerType) {
                     var key = $"{parameterSnapshot.Definition.Identity.Name}|{typeName}";
                     Assert.That(groundTruth.ContainsKey(key), Is.True, $"Ground truth missing cell '{key}'.");
@@ -111,7 +111,7 @@ public sealed class FamilySnapshotExtractorParityTests {
 
             Assert.That(comparedCells, Is.GreaterThanOrEqualTo(8), "Expected at least 4 parameters × 2 types.");
 
-            var formulaSnapshot = record.Parameters.Single(parameter =>
+            var formulaSnapshot = record.AuthoredParameters.Single(parameter =>
                 parameter.Definition.Identity.Name == "Parity Formula Length");
             Assert.That(formulaSnapshot.Formula, Is.EqualTo("Parity Length * 2"));
             Assert.That(formulaSnapshot.FormulaState, Is.EqualTo(FormulaState.Present));
@@ -209,9 +209,9 @@ public sealed class FamilySnapshotExtractorParityTests {
 
             var captured = FamilySnapshotExtractor.ExtractFromFamilyDocument(familyDocument);
             Assert.That(captured.Issues.Where(issue => issue.Code == "FamilyParameterDescriptionReadFailed"), Is.Empty);
-            Assert.That(captured.Parameters.Single(parameter => parameter.Definition.Identity.Name == local.Definition.Name)
+            Assert.That(captured.AuthoredParameters.Single(parameter => parameter.Definition.Identity.Name == local.Definition.Name)
                 .Definition.Description, Is.EqualTo(localDescription));
-            Assert.That(captured.Parameters.Single(parameter => parameter.Definition.Identity.Name == shared.Definition.Name)
+            Assert.That(captured.AuthoredParameters.Single(parameter => parameter.Definition.Identity.Name == shared.Definition.Name)
                 .Definition.Description, Is.EqualTo(sharedDescription));
 
             JObject Probe(FamilyParameter parameter, string kind, string expectedDescription) {

@@ -30,6 +30,7 @@ import { CHANGED, readRelevance } from "./families-relevance.ts";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Family = Matrix["families"][number];
+type AuthoredSnapshot = NonNullable<Matrix["authoredSnapshots"]>[number];
 type Source = NonNullable<Matrix["source"]>;
 type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
@@ -217,7 +218,8 @@ async function readFamiliesProgressively(
   runs.set(readId, run);
   let home!: Target;
   const capturedAt = new Date(now()).toISOString();
-  const records = new Map<string, Family>();
+  const records = new Map<string, AuthoredSnapshot>();
+  const placed = new Map<string, number>();
   const base: Pick<
     ObservationInput,
     "work" | "document" | "documentTitle" | "filter" | "capturedAt" | "documentMark"
@@ -236,8 +238,13 @@ async function readFamiliesProgressively(
     workers = 1,
     message: string | undefined;
   let publication = Promise.resolve();
+  const previewFamily = ({ authoredParameters, ...record }: AuthoredSnapshot): Family => ({
+    ...record,
+    parameters: authoredParameters,
+    placedInstanceCount: placed.get(record.familyUniqueId) ?? 0,
+  });
   const result = (): Matrix => ({
-    families: [...records.values()],
+    families: [...records.values()].map(previewFamily),
     issues: [],
     page: { totalCount: total, returnedCount: records.size, isTruncated: false },
   });
@@ -335,13 +342,9 @@ async function readFamiliesProgressively(
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;
     total = source.families.length;
-    const placed = new Map(source.families.map((f) => [f.familyUniqueId, f.placedInstanceCount]));
-    const keep = (record: Family) =>
-      records.set(record.familyUniqueId, {
-        ...record,
-        placedInstanceCount: placed.get(record.familyUniqueId) ?? 0,
-      });
-    for (const record of prepared.families) keep(record);
+    for (const f of source.families) placed.set(f.familyUniqueId, f.placedInstanceCount);
+    for (const record of prepared.authoredSnapshots ?? [])
+      records.set(record.familyUniqueId, record);
     message = source.copyRefusal ?? undefined;
     await publish("reading", "Reading families");
     const pending = source.families
@@ -367,10 +370,10 @@ async function readFamiliesProgressively(
         message = `Worker unavailable; continuing here. ${detail(error)}`;
       },
       completed: async (item, data) => {
-        const record = data.families[0];
+        const record = data.authoredSnapshots?.[0];
         if (!record || record.familyUniqueId !== item.familyUniqueId)
           throw Error("The worker returned another family's record.");
-        keep(record);
+        records.set(record.familyUniqueId, record);
         if (!data.cacheHit && data.elapsedMs != null) {
           const sample = { ms: data.elapsedMs, types: item.typeCount };
           samples.push(sample);

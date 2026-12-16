@@ -18,7 +18,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     private DocumentBasis? _basis;
 
     private readonly object _sync = new();
-    private readonly Dictionary<long, FamilySnapshotRecord> _familySnapshots = new();
+    private readonly Dictionary<long, AuthoredFamilySnapshot> _familySnapshots = new();
     private readonly Dictionary<ProjectBrowserShadowKey, ProjectBrowserShadowEntry> _projectBrowserIndexes = new();
     private ParameterEvidencePrimitiveSet? _parameterEvidencePrimitives;
 
@@ -58,7 +58,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
 
     // ==================== IFamilySnapshotCache ====================
 
-    public bool TryGet(long familyId, out FamilySnapshotRecord record) {
+    public bool TryGet(long familyId, out AuthoredFamilySnapshot record) {
         lock (this._sync) {
 #pragma warning disable CS8601 // TryGetValue's false path leaves record default; callers gate on the bool.
             return this._familySnapshots.TryGetValue(familyId, out record);
@@ -66,7 +66,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         }
     }
 
-    public void Store(FamilySnapshotRecord record) {
+    public void Store(AuthoredFamilySnapshot record) {
         if (record.IsPartial)
             return;
 
@@ -75,7 +75,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     }
 
     /// <summary>Point-in-time copy of the cached family snapshots (for save-boundary persistence).</summary>
-    public IReadOnlyList<FamilySnapshotRecord> SnapshotFamilies() {
+    public IReadOnlyList<AuthoredFamilySnapshot> SnapshotFamilies() {
         lock (this._sync)
             return this._familySnapshots.Values.ToList();
     }

@@ -26,6 +26,32 @@ public sealed record FamilyParameterSnapshot(
     MeasuredDisplayUnit? DisplayUnit = null
 );
 
+/// <summary>
+///     Authored family-document truth extracted from a family's <c>.rfa</c> document (cached in
+///     <c>DocShadow</c>, persisted by <c>FamilySnapshotStore</c>, returned by <c>Prepare</c>/<c>Extract</c>,
+///     and accepted by <see cref="LoadedFamiliesMatrixRequest.Snapshots" />). Carries zero project-side
+///     decoration (<see cref="FamilySnapshotRecord" /> owns project counts, schedule membership, and
+///     project-resolved parameters). Naming the list <c>AuthoredParameters</c> also makes cross-assignment
+///     with <see cref="FamilySnapshotRecord" /> a compile-time error in structurally typed TypeScript.
+/// </summary>
+public sealed record AuthoredFamilySnapshot(
+    long FamilyId,
+    string FamilyUniqueId,
+    string FamilyName,
+    string? CategoryName,
+    // Element.VersionGuid, stamped only at save/sync boundaries (persistent-cache key; never an in-session freshness check).
+    string? VersionGuid,
+    IReadOnlyList<string> TypeNames,
+    IReadOnlyList<FamilyParameterSnapshot> AuthoredParameters,
+    IReadOnlyList<RevitDataIssue> Issues,
+    bool IsPartial
+);
+
+/// <summary>
+///     Project-enriched matrix reading output record produced by <c>LoadedFamiliesMatrixCollector</c>
+///     and returned in <see cref="LoadedFamiliesMatrixData.Families" />. Distinct from
+///     <see cref="AuthoredFamilySnapshot" /> so matrix output cannot be fed back as authored input.
+/// </summary>
 public sealed record FamilySnapshotRecord(
     long FamilyId,
     string FamilyUniqueId,
@@ -37,8 +63,7 @@ public sealed record FamilySnapshotRecord(
     IReadOnlyList<FamilyParameterSnapshot> Parameters,
     IReadOnlyList<RevitDataIssue> Issues,
     bool IsPartial,
-    // Matrix decoration; unset outside project-context collection.
-    int PlacedInstanceCount = 0,
+    int PlacedInstanceCount,
     IReadOnlyList<string>? ScheduleNames = null
 );
 /// <summary>
