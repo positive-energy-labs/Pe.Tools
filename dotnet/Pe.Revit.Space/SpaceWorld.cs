@@ -60,10 +60,8 @@ public static class SpaceWorld {
     }
 
     internal static SourceRevision Revision(Document document, string? version) {
-        var basis = PeDocumentIdentity.Observe(document);
-        var fence = basis.Fence;
-        return new(RevisionKind.Observed, basis.Revision, version, null,
-            new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch));
+        var wire = PeDocumentIdentity.Observe(document).ToWire();
+        return new(RevisionKind.Observed, wire.Revision, version, null, wire.Fence, wire);
     }
 }
 
@@ -79,6 +77,7 @@ public sealed class World {
     internal DocumentOpenFence HostFence { get; private set; } = new("", "", 0);
     internal SearchedRegion? SearchedRegion { get; set; }
     internal bool Reused { get; set; }
+    internal RegionRebase? Rebase { get; set; }
     internal IReadOnlyList<SourceObservation> Observations => this._observations;
     public GeometryCost? GeometryCost => this.Acquisition?.Report();
 
@@ -99,9 +98,9 @@ public sealed class World {
     internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
-        var hostBasis = PeDocumentIdentity.Observe(host);
+        var hostBasis = PeDocumentIdentity.Observe(host).ToWire();
         this.CurrentEpoch = hostBasis.Revision;
-        this.HostFence = new DocumentOpenFence(hostBasis.Fence.IncarnationId, hostBasis.Fence.OpenId, hostBasis.Fence.KeyEpoch);
+        this.HostFence = hostBasis.Fence;
         this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
         var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var source = 1;
@@ -131,13 +130,16 @@ public sealed class World {
         this.InitializeSources(host);
         this.AcquisitionRequested = true;
         var asked = this.AskedRegion(SessionAcquisition.WholeModelReach, curves: true);
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out var covered)) {
+        RegionRebase? rebase = null;
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out var covered, out rebase)) {
             this.Reused = true;
+            this.Rebase = rebase;
             this.SearchedRegion = covered;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
             this.BuiltUtc = DateTime.UtcNow;
             return;
         }
+        this.Rebase = rebase;
         var plans = this._partitions.Select(p => p.PlanAll()).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) plan.Source.Build(this.CurrentEpoch, plan.Source.Load(plan).Kept);
@@ -156,13 +158,16 @@ public sealed class World {
         this.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
         var scope = this.Scope!.Value;
         var asked = this.AskedRegion(scope, this.Curves);
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out var covered)) {
+        RegionRebase? rebase = null;
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out var covered, out rebase)) {
             this.Reused = true;
+            this.Rebase = rebase;
             this.SearchedRegion = covered;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
             this.BuiltUtc = DateTime.UtcNow;
             return;
         }
+        this.Rebase = rebase;
         // Plan every source and CAD ribbon reach before geometry acquisition.
         var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
@@ -248,7 +253,8 @@ public sealed class World {
             Resolve(seen, filter), sources, acquisition, gaps) {
             GeometryCost = this.GeometryCost,
             SearchedRegion = this.AcquisitionRequested ? this.SearchedRegion : null,
-            Reused = this.AcquisitionRequested && this.Reused
+            Reused = this.AcquisitionRequested && this.Reused,
+            Rebase = this.AcquisitionRequested ? this.Rebase : null
         };
     }
 

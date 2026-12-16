@@ -37,6 +37,8 @@ internal static class SessionAcquisition {
         ObservationKey? Key,
         SourceScope Scope,
         Acquisition Acquisition,
+        long ElementId,
+        string? Category,
         Aabb? HostBox
     );
 
@@ -56,7 +58,7 @@ internal static class SessionAcquisition {
 
     private static readonly object Sync = new();
     private static readonly Dictionary<(SourceScope Scope, ObservationKey Key), GeometryEntry> Geometries = new();
-    private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence, long Revision), List<RecordedRegion>> Regions = new();
+    private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
     private static long _retainedTriangles;
     private static long _sequence;
 
@@ -111,14 +113,13 @@ internal static class SessionAcquisition {
         bool wholeModel
     ) {
         lock (Sync) {
-            PruneOlderRevisionsForHostLocked(region.HostDocumentKey, region.Fence, region.Revision);
-            var key = (region.HostDocumentKey, region.Fence, region.Revision);
+            var key = (region.HostDocumentKey, region.Fence);
             if (!Regions.TryGetValue(key, out var list)) Regions[key] = list = [];
-            // Replace any previously recorded regions that this new search strictly subsumes (same sources & rules).
+            // Replace any previously recorded regions that this newer search strictly subsumes.
             var candidate = new RecordedRegion(region, sources, entries, wholeModel);
             list.RemoveAll(existing =>
-                SearchedRegionExtensions.SameSources(existing.Sources, sources)
-                && region.Gap(existing.Region) is null);
+                existing.Region.Revision <= region.Revision
+                && region.StaticGap(existing.Region) is null);
             list.Add(candidate);
             if (list.Count > MaxRegionsPerOpening) list.RemoveAt(0);
         }
@@ -129,49 +130,115 @@ internal static class SessionAcquisition {
         SearchedRegion asked,
         IReadOnlyList<XYZ[]>? reach,
         bool curves,
-        out SearchedRegion? covered
+        out SearchedRegion? covered,
+        out RegionRebase? rebase
     ) {
         RecordedRegion? match = null;
+        SearchedRegion? matchedRegion = null;
+        RegionRebase? matchedRebase = null;
         Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>? snapshot = null;
+        List<RecordedRegion>? rebasable = null;
 
         var reachBoxes = BuildReachFilterBoxes(asked.Reach, reach);
         var wholeModelAsk = asked.Reach == WholeModelReach;
+        var key = (asked.HostDocumentKey, asked.Fence);
 
         lock (Sync) {
-            var key = (asked.HostDocumentKey, asked.Fence, asked.Revision);
             if (Regions.TryGetValue(key, out var list)) {
                 for (var i = list.Count - 1; i >= 0; i--) {
                     var candidate = list[i];
-                    if (candidate.Region.Gap(asked) is not null) continue;
-                    if (!SearchedRegionExtensions.SameSources(candidate.Sources, world.Observations)) continue;
-
-                    var gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>();
-                    var complete = true;
-                    foreach (var entry in candidate.Entries) {
-                        if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
-                        if (entry.Key is not { } obsKey) continue;
-                        var lookupKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
-                        if (!Geometries.TryGetValue((entry.Scope, lookupKey), out var cached)
-                            && !Geometries.TryGetValue((entry.Scope, obsKey), out cached)) {
-                            complete = false;
+                    if (candidate.Region.StaticGap(asked) is not null) continue;
+                    if (candidate.Region.Revision == asked.Revision
+                        && SearchedRegionExtensions.SameSources(candidate.Sources, world.Observations)) {
+                        if (TryGatherLocked(candidate, reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                            match = candidate;
+                            matchedRegion = candidate.Region;
+                            snapshot = gathered;
                             break;
                         }
-                        cached.Sequence = ++_sequence;
-                        gathered[(entry.Scope, obsKey)] = cached.Geometry;
+                        continue;
                     }
-                    if (!complete) continue;
-                    match = candidate;
-                    snapshot = gathered;
-                    break;
+                    (rebasable ??= []).Add(candidate);
                 }
             }
         }
 
-        if (match is null || snapshot is null) {
+        if (match is null && rebasable is not null) {
+            foreach (var candidate in rebasable) {
+                var observed = candidate.Entries.Select(e => new ObservedRegionElement(
+                    e.Placement, e.Scope.DocumentKey, e.ElementId, e.Acquisition.SubjectUniqueId, e.Category, e.HostBox)).ToArray();
+                var deltas = CollectDeltas(world, candidate);
+                var result = candidate.Region.Rebase(candidate.Sources, observed, world.Observations, deltas);
+
+                if (result.Rebase.Kind == RegionRebaseKind.OutsideReach && result.Region is { } rebasedRegion) {
+                    lock (Sync) {
+                        if (TryGatherLocked(candidate, reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                            if (Regions.TryGetValue(key, out var list)) {
+                                var index = list.IndexOf(candidate);
+                                if (index >= 0) list[index] = candidate with { Region = rebasedRegion, Sources = world.Observations };
+                            }
+                            match = candidate;
+                            matchedRegion = rebasedRegion;
+                            matchedRebase = result.Rebase;
+                            snapshot = gathered;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+
+                if (matchedRebase is null
+                    || (matchedRebase.Kind == RegionRebaseKind.Gap && result.Rebase.Kind != RegionRebaseKind.Gap)) {
+                    matchedRebase = result.Rebase;
+                }
+                lock (Sync) {
+                    if (Regions.TryGetValue(key, out var list)) list.Remove(candidate);
+                }
+            }
+        }
+
+        if (match is null || matchedRegion is null || snapshot is null) {
             covered = null;
+            rebase = matchedRebase;
             return false;
         }
 
+        AdoptRegionIntoWorld(world, match, snapshot, reachBoxes, wholeModelAsk, curves);
+        covered = matchedRegion;
+        rebase = matchedRebase;
+        return true;
+    }
+
+    private static bool TryGatherLocked(
+        RecordedRegion candidate,
+        Aabb[] reachBoxes,
+        bool wholeModelAsk,
+        bool curves,
+        out Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> gathered
+    ) {
+        gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>();
+        foreach (var entry in candidate.Entries) {
+            if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
+            if (entry.Key is not { } obsKey) continue;
+            var lookupKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
+            if (!Geometries.TryGetValue((entry.Scope, lookupKey), out var cached)
+                && !Geometries.TryGetValue((entry.Scope, obsKey), out cached)) {
+                return false;
+            }
+            cached.Sequence = ++_sequence;
+            gathered[(entry.Scope, obsKey)] = cached.Geometry;
+        }
+        return true;
+    }
+
+    private static void AdoptRegionIntoWorld(
+        World world,
+        RecordedRegion match,
+        Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> snapshot,
+        Aabb[] reachBoxes,
+        bool wholeModelAsk,
+        bool curves
+    ) {
         var byPlacement = world.Partitions.ToDictionary(p => p.Placement);
         var sinks = world.Partitions.ToDictionary(p => p.Placement, _ => (Tris: new List<Tri>(), Rows: new List<PrimRow>(), Outcomes: new List<Acquisition>()));
 
@@ -212,9 +279,78 @@ internal static class SessionAcquisition {
             var bucket = sinks[partition.Placement];
             partition.AdoptReused(bucket.Tris.ToArray(), bucket.Rows.ToArray(), bucket.Outcomes);
         }
+    }
 
-        covered = match.Region;
-        return true;
+    private static SourceChangeDelta[] CollectDeltas(World world, RecordedRegion candidate) {
+        var partitionsByPlacement = world.Partitions.ToDictionary(p => p.Placement);
+        var currentByPlacement = world.Observations.ToDictionary(s => s.Placement);
+        var deltas = new List<SourceChangeDelta>(candidate.Sources.Count);
+
+        foreach (var prior in candidate.Sources) {
+            if (prior.Availability != SceneSourceState.Loaded) continue;
+            if (!partitionsByPlacement.TryGetValue(prior.Placement, out var partition)
+                || !currentByPlacement.TryGetValue(prior.Placement, out var current)
+                || prior.Revision.Basis is not { } priorBasis
+                || current.Revision.Basis is not { } currentBasis) {
+                deltas.Add(new SourceChangeDelta(prior.Placement, null, Complete: false, [], [], [],
+                    "Missing loaded source document or SDK basis."));
+                continue;
+            }
+
+            if (priorBasis == currentBasis) {
+                deltas.Add(new SourceChangeDelta(prior.Placement, new DocumentChangeSpan(priorBasis, currentBasis),
+                    Complete: true, [], [], []));
+                continue;
+            }
+
+            var interval = PeDocumentIdentity.ChangesSince(partition.Doc, priorBasis.ToSdk());
+            var afterBasis = PeDocumentIdentity.Observe(partition.Doc).ToWire();
+            var span = new DocumentChangeSpan(priorBasis, afterBasis);
+
+            if (!interval.Complete) {
+                deltas.Add(new SourceChangeDelta(prior.Placement, span, Complete: false, [], [], [],
+                    "SDK change interval is incomplete or exceeded history bounds."));
+                continue;
+            }
+
+            if (interval.Changes.Any(c => c.Kind is DocumentChangeKind.Synchronized or DocumentChangeKind.Closed)) {
+                deltas.Add(new SourceChangeDelta(prior.Placement, span, Complete: false, [], [], [],
+                    "Source document synchronized or closed during the interval."));
+                continue;
+            }
+
+            var addedIds = new HashSet<long>();
+            var modifiedIds = new HashSet<long>();
+            var deletedIds = new HashSet<long>();
+            foreach (var change in interval.Changes) {
+                foreach (var id in change.Added) addedIds.Add(id);
+                foreach (var id in change.Modified) modifiedIds.Add(id);
+                foreach (var id in change.Deleted) deletedIds.Add(id);
+            }
+
+            var added = ReadChangedBoxes(partition, addedIds, deletedIds);
+            var modified = ReadChangedBoxes(partition, modifiedIds, deletedIds);
+            deltas.Add(new SourceChangeDelta(prior.Placement, span, Complete: true, added, modified, deletedIds.ToArray()));
+        }
+
+        return deltas.ToArray();
+    }
+
+    private static ChangedElementBox[] ReadChangedBoxes(Partition partition, HashSet<long> ids, HashSet<long> deletedIds) {
+        if (ids.Count == 0) return [];
+        var result = new List<ChangedElementBox>(ids.Count);
+        foreach (var id in ids) {
+            var element = partition.Doc.GetElement(id.ToElementId());
+            if (element is null) {
+                if (deletedIds.Contains(id)) continue;
+                result.Add(new ChangedElementBox(id, null, null, null, Readable: false));
+                continue;
+            }
+            if (!Partition.IsObstacleCandidate(element)) continue;
+            result.Add(new ChangedElementBox(id, element.UniqueId, element.Category?.Name,
+                partition.SceneBounds(element), Readable: true));
+        }
+        return result.ToArray();
     }
 
     internal static LocalGeometry ToLocal(LinkedGeometryStore.Geometry geometry, Aabb? localBounds = null) {
@@ -281,9 +417,8 @@ internal static class SessionAcquisition {
     }
 
     internal static SourceScope ScopeOf(Document doc, long? revisionOverride = null) {
-        var basis = PeDocumentIdentity.Observe(doc);
-        var fence = new DocumentOpenFence(basis.Fence.IncarnationId, basis.Fence.OpenId, basis.Fence.KeyEpoch);
-        return new SourceScope(basis.Key.Value, fence, revisionOverride ?? basis.Revision, OpenWorksets(doc));
+        var wire = PeDocumentIdentity.Observe(doc).ToWire();
+        return new SourceScope(wire.Key, wire.Fence, revisionOverride ?? wire.Revision, OpenWorksets(doc));
     }
 
     internal static ObservationKey KeyOf(string sourceDocumentKey, Element element, bool includeCurves) {
@@ -368,11 +503,17 @@ internal static class SessionAcquisition {
     }
 
     private static void PruneOlderRevisionsForSourceLocked(SourceScope current) {
+        var referencedScopes = new HashSet<SourceScope>();
+        foreach (var list in Regions.Values)
+            foreach (var recorded in list)
+                foreach (var entry in recorded.Entries)
+                    if (entry.Key is not null) referencedScopes.Add(entry.Scope);
         List<(SourceScope Scope, ObservationKey Key)>? stale = null;
         foreach (var key in Geometries.Keys) {
             if (key.Scope.DocumentKey == current.DocumentKey
                 && key.Scope.Fence == current.Fence
-                && key.Scope.Revision < current.Revision) {
+                && key.Scope.Revision < current.Revision
+                && !referencedScopes.Contains(key.Scope)) {
                 (stale ??= []).Add(key);
             }
         }
@@ -381,16 +522,6 @@ internal static class SessionAcquisition {
             _retainedTriangles -= Geometries[key].Geometry.Triangles.Length;
             Geometries.Remove(key);
         }
-    }
-
-    private static void PruneOlderRevisionsForHostLocked(string hostKey, DocumentOpenFence fence, long currentRevision) {
-        List<(string HostDocumentKey, DocumentOpenFence Fence, long Revision)>? stale = null;
-        foreach (var key in Regions.Keys) {
-            if (key.HostDocumentKey == hostKey && key.Fence == fence && key.Revision < currentRevision)
-                (stale ??= []).Add(key);
-        }
-        if (stale is null) return;
-        foreach (var key in stale) Regions.Remove(key);
     }
 
     private static void RemoveDocumentLocked(string documentKey) {

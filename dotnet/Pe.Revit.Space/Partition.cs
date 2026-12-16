@@ -199,7 +199,8 @@ internal sealed class Partition {
         if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
         if (sessionKey is not null) {
             var entryKey = acquisition.Outcome == AcquisitionOutcome.Acquired && capturedRows.Length > 0 ? sessionKey : null;
-            this.SessionEntries.Add(new SessionAcquisition.RegionEntry(this.Placement, entryKey, sessionScope, acquisition, hostBox));
+            this.SessionEntries.Add(new SessionAcquisition.RegionEntry(
+                this.Placement, entryKey, sessionScope, acquisition, element.Id.Value(), element.Category?.Name, hostBox));
         }
         return added;
     }
@@ -445,6 +446,32 @@ internal sealed class Partition {
     ];
 
     private static readonly ElementFilter AnyTriangleless = new LogicalOrFilter(Triangleless.Select(e => e.Match).ToList());
+
+    private static readonly HashSet<long> TrianglelessCategoryIds = [
+        .. Enum.GetValues(typeof(BuiltInCategory)).Cast<BuiltInCategory>()
+            .Where(c => c.ToString().EndsWith("CenterLine", StringComparison.Ordinal)).Select(c => (long)c),
+        (long)BuiltInCategory.OST_SketchLines, (long)BuiltInCategory.OST_Lines,
+        (long)BuiltInCategory.OST_RailingRailPathExtensionLines, (long)BuiltInCategory.OST_RailingRailPathLines,
+        (long)BuiltInCategory.OST_CurtainGrids, (long)BuiltInCategory.OST_CurtainGridsWall,
+        (long)BuiltInCategory.OST_CurtainGridsRoof, (long)BuiltInCategory.OST_CurtainGridsSystem,
+        (long)BuiltInCategory.OST_CurtainGridsCurtaSystem,
+        (long)BuiltInCategory.OST_RoomSeparationLines, (long)BuiltInCategory.OST_MEPSpaceSeparationLines,
+        (long)BuiltInCategory.OST_Cameras, (long)BuiltInCategory.OST_Levels, (long)BuiltInCategory.OST_Grids,
+        (long)BuiltInCategory.OST_CLines, (long)BuiltInCategory.OST_ReferenceLines, (long)BuiltInCategory.OST_VolumeOfInterest,
+        (long)BuiltInCategory.OST_SectionBox, (long)BuiltInCategory.OST_Matchline, (long)BuiltInCategory.OST_Rooms,
+        (long)BuiltInCategory.OST_MEPSpaces, (long)BuiltInCategory.OST_Areas, (long)BuiltInCategory.OST_Views,
+        (long)BuiltInCategory.OST_Schedules, (long)BuiltInCategory.OST_Sheets, (long)BuiltInCategory.OST_DuctSystem,
+        (long)BuiltInCategory.OST_PipingSystem, (long)BuiltInCategory.OST_ElectricalCircuit, (long)BuiltInCategory.OST_SwitchSystem
+    ];
+
+    /// <summary>True when <paramref name="element" /> can produce Space obstacle geometry (same gate as <see cref="Plan" />
+    /// and <see cref="Ingest.Allowed" />). Excludes ElementTypes, link instances (checked via source observations), and
+    /// triangleless helper categories so non-geometry edits never create false rebase gaps.</summary>
+    internal static bool IsObstacleCandidate(Element element) =>
+        element is not ElementType and not RevitLinkInstance and not BasePoint and not InternalOrigin
+        && Ingest.Allowed(element)
+        && element.Category is { } category
+        && !TrianglelessCategoryIds.Contains(category.Id.Value());
 
     private static (string, ElementFilter) OfCategories(string name, params BuiltInCategory[] categories) =>
         (name, new ElementMulticategoryFilter(categories.Distinct().ToList()));
