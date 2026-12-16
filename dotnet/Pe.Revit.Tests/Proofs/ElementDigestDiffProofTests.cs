@@ -57,7 +57,7 @@ public sealed class ElementDigestDiffProofTests {
             Assert.That(ids.Distinct().Count(), Is.EqualTo(ids.Length), "Every sync attempt is its own occurrence.");
             Assert.That(ids.Select(id => Capture(id).Outcome), Is.EqualTo(new[] {
                 SyncOccurrences.Captured, SyncOccurrences.Captured, SyncOccurrences.Captured,
-                SyncOccurrences.NoChange, SyncOccurrences.Failed, SyncOccurrences.Captured
+                SyncOccurrences.NoChange, SyncOccurrences.Failed, SyncOccurrences.NoChange
             }));
             Assert.That(Occurrence(created).Gaps.Select(g => g.Reason), Is.EqualTo(new[] { "opening" }));
             Assert.That(Occurrence(created).Synchronizer, Is.EqualTo(app.Username));
@@ -66,6 +66,10 @@ public sealed class ElementDigestDiffProofTests {
             Assert.That(Occurrence(recovered).Gaps.Select(g => g.Reason), Does.Contain("capture-lost"),
                 "The failed capture leaves a named gap on the next occurrence.");
             Assert.That(Capture(same).ContentId, Is.EqualTo(Capture(moved).ContentId));
+            Assert.That(Capture(recovered).ContentId, Is.EqualTo(Capture(same).ContentId),
+                "The failed capture leaves the last retained inventory as the baseline.");
+            Assert.That(ElementVersionDigests.ContentId(Digest(recovered)), Is.EqualTo(Capture(recovered).ContentId),
+                "A no-change recovery still retains its own digest.");
             Assert.That(Capture(incoming).Scope, Is.EqualTo(ElementVersionDigests.PhysicalScope));
 
             var before = Digest(created).Rows.Single(r => r.UniqueId == wall.UniqueId);
