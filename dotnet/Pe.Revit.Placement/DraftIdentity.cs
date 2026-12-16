@@ -11,10 +11,12 @@ public sealed class PlacementRefusedException(string message, Exception? inner =
 
 /// <summary>
 ///     The draft is the tagged members in the model; this binds its solve record to them in the same
-///     undo unit. Identity is (document key, solve generation, level, ordered member UniqueIds + marks,
-///     target connector (UniqueId, connector id), connection intent). A drag changes geometry, not
-///     identity. Save As re-keys the document and a copied tag adds a member, so both break it.
-///     Derived report text is not bound, so a draft restored by Revit Undo still validates.
+///     undo unit. Identity is (document key, solve generation, level, ordered member UniqueIds + marks +
+///     live size + live system type, target connector (UniqueId, connector id), connection intent). A drag
+///     changes geometry, not identity; a resize or a System Type change does, because Clearance sizes every
+///     run from the solve and the system refusal reads the solve's system. Save As re-keys the document and a
+///     copied tag adds a member, so both break it. Derived report text is not bound, so a draft restored by
+///     Revit Undo still validates.
 /// </summary>
 internal static class DraftIdentity {
     private static readonly Guid SchemaId = new("7fb1fb54-f012-47f8-9601-e31913164b41");
@@ -80,12 +82,22 @@ internal static class DraftIdentity {
             Targets = s.Paths.Where(p => p.TerminalId != 0)
                 .Select(p => new { p.Key, Terminal = Identity(p.TerminalId), p.ConnectorId, p.Connect, p.Occupied }),
             Members = members.Select(d => new {
-                d.UniqueId, Mark = d.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(), d.IsPlaceholder
+                d.UniqueId, Mark = d.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(), d.IsPlaceholder,
+                Width = Length(d, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
+                Height = Length(d, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
+                Diameter = Length(d, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
+                System = d.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
+                    ? Identity(system.Value()) : null
             })
         };
         using var hash = SHA256.Create();
         return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(binding, TK.Json))));
     }
+
+    // A size reads the same however the member is dragged; any resize changes its rounded text. Round ducts have no
+    // width or height value and rectangular ducts no diameter, so a missing value binds as null on both sides.
+    private static string? Length(Duct d, BuiltInParameter size) =>
+        d.get_Parameter(size) is { HasValue: true } p ? p.AsDouble().ToString("F6", System.Globalization.CultureInfo.InvariantCulture) : null;
 
     private static Schema CreateSchema() {
         var builder = new SchemaBuilder(SchemaId);
@@ -99,19 +111,20 @@ internal static class DraftIdentity {
 }
 
 /// <summary>
-///     Every mutating Placement call owns one unit: a SubTransaction inside a caller's open transaction
-///     (WriteTransaction scripts), or its own Transaction otherwise (NoTransaction scripts). Any exception,
-///     including a refusal after conversion, rolls the unit back before it propagates, so a failure caught
-///     by the script leaves the same model as one that escapes it.
+///     Every mutating Placement call owns one unit: a SubTransaction inside the caller's open transaction
+///     (a WriteTransaction script, whose host transaction rejects errors and never shows a modal dialog).
+///     Placement never opens its own Transaction: one outside that host handling could resolve an error by
+///     deleting what was just verified, or block the external-event queue on a dialog. Any exception, including
+///     a refusal after conversion, rolls the unit back before it propagates, so the failing call leaves the same
+///     model whether the script catches it or not. An escaped exception then ends the script, and the host rolls
+///     back the whole script, including earlier calls.
 /// </summary>
 internal static class DraftUnit {
     internal static T Run<T>(Document doc, string name, Func<T> body) {
-        if (doc.IsModifiable) {
-            using var sub = new SubTransaction(doc);
-            return Own(name, sub.Start, sub.Commit, sub.RollBack, sub.GetStatus, body);
-        }
-        using var tx = new Transaction(doc, name);
-        return Own(name, tx.Start, tx.Commit, tx.RollBack, tx.GetStatus, body);
+        if (!doc.IsModifiable)
+            throw new PlacementRefusedException("Placement writes run in a WriteTransaction script.");
+        using var sub = new SubTransaction(doc);
+        return Own(name, sub.Start, sub.Commit, sub.RollBack, sub.GetStatus, body);
     }
 
     private static T Own<T>(string name, Func<TransactionStatus> start, Func<TransactionStatus> commit,

@@ -145,14 +145,10 @@ internal static class Draft
         log.Add($"CONVERT: in={phIds.Count} out={outIds.Count} (ducts={ducts} fittings={fits})");
 
         // takeoffs: when the branch chain start sits exactly ON a trunk leg centerline,
-        // ConvertDuctPlaceholders emits the tap fitting itself (proven live) — detect that first;
+        // ConvertDuctPlaceholders emits the tap fitting itself (proven live). Whether it did is read from the
+        // connectors (a physical chain from the branch end to a trunk duct), never from fitting positions;
         // NewTakeoffFitting is the fallback for gapped/hand-dragged junction geometry.
-        var fittings = TK.MarkerElements(doc)
-            .Where(e => e.Category != null && (BuiltInCategory)e.Category.Id.Value() == BuiltInCategory.OST_DuctFitting)
-            .Select(e => (e, bb: e.get_BoundingBox(null)))
-            .Where(x => x.bb != null)
-            .Select(x => (x.e, c: (x.bb.Min + x.bb.Max) / 2))
-            .ToList();
+        var trunk = TrunkDucts(doc, s, chains);
         var reals = TK.MarkerRealDucts(doc)
             .Select(d => (d, ln: (d.Location as LocationCurve)?.Curve as Line))
             .Where(x => x.ln != null)
@@ -165,8 +161,7 @@ internal static class Draft
             if (!chains.TryGetValue(p.Key, out var branch))
                 throw new PlacementRefusedException($"takeoff {p.Key}: the branch has no drafted members.");
             var start = branch[0].a;   // the live (possibly dragged) branch start, not the solved point
-            var tap = fittings.FirstOrDefault(f => f.c.DistanceTo(start) < 0.8);
-            if (tap.e != null) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.e.Id.Value()})"); continue; }
+            if (ChainToTrunk(doc, branch[^1].b, trunk) is { } tap) { converted++; log.Add($"  takeoff {p.Key}: tap emitted by conversion (fitting {tap.Id.Value()})"); continue; }
             var host = reals.FirstOrDefault(r => DistToSeg(start, r.a, r.b) < 0.1
                 && Math.Abs(r.a.Z - r.b.Z) < 0.05
                 && !(r.a.DistanceTo(start) < 0.15 || r.b.DistanceTo(start) < 0.15));
@@ -213,8 +208,55 @@ internal static class Draft
             if (attached != (path.Connect && !path.Occupied) || terminal.IsConnected != (path.Occupied || path.Connect))
                 throw new PlacementRefusedException($"connect {path.Key}: actual terminal connection disagrees with the draft.");
         }
+        // Every branch is one physical chain from its end duct through its elbows and its takeoff to a trunk duct.
+        foreach (var path in s.Paths.Where(p => p.Kind == "branch"))
+            if (ChainToTrunk(doc, chains[path.Key][^1].b, trunk) == null)
+                throw new PlacementRefusedException($"branch {path.Key}: no physical connector chain from its end to the trunk.");
         return log;
     }
+
+    // The converted trunk ducts: every tagged real duct lying on the live trunk centreline.
+    static HashSet<ElementId> TrunkDucts(Document doc, SolveDto s, Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>> chains)
+    {
+        var key = s.Paths.Single(p => p.Kind == "trunk").Key;
+        var trunk = chains.TryGetValue(key, out var pieces) ? pieces
+            : throw new PlacementRefusedException("the trunk has no drafted members.");
+        return TK.MarkerRealDucts(doc)
+            .Where(d => (d.Location as LocationCurve)?.Curve is Line ln && trunk.Any(t =>
+                DistToSeg(ln.GetEndPoint(0), t.a, t.b) < 1e-4 && DistToSeg(ln.GetEndPoint(1), t.a, t.b) < 1e-4))
+            .Select(d => d.Id).ToHashSet();
+    }
+
+    /// <summary>The fitting that joins the branch to a trunk duct, walking from the tagged real duct whose free or
+    /// terminal end sits at <paramref name="end" /> through physical connectors proven from both sides; null unless
+    /// every hop has exactly one way onward among the route's own elements and the walk reaches a trunk duct.</summary>
+    static Element? ChainToTrunk(Document doc, XYZ end, HashSet<ElementId> trunk)
+    {
+        var current = (Element?)TK.MarkerRealDucts(doc)
+            .Where(d => !trunk.Contains(d.Id) && NearestConnector(d, end) != null)
+            .OrderBy(d => NearestConnector(d, end).Origin.DistanceTo(end)).FirstOrDefault();
+        ElementId? previous = null;
+        for (var hops = 0; current != null && hops < 256; hops++)
+        {
+            var onward = Physical(current)
+                .SelectMany(c => c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != current.Id
+                    && r.ConnectorType is ConnectorType.End or ConnectorType.Curve
+                    && TK.IsMine(r.Owner) && c.IsConnectedTo(r) && r.IsConnectedTo(c)))
+                .Select(r => r.Owner).Where(o => o.Id != previous)
+                .GroupBy(o => o.Id).Select(g => g.First()).ToList();
+            if (onward.Any(o => trunk.Contains(o.Id)))
+                return current is Duct ? null : current;   // the trunk is met through a takeoff or tap fitting
+            if (onward.Count != 1) return null;
+            previous = current.Id;
+            current = onward[0];
+        }
+        return null;
+    }
+
+    static IEnumerable<Connector> Physical(Element e) =>
+        ((e as MEPCurve)?.ConnectorManager ?? (e as FamilyInstance)?.MEPModel?.ConnectorManager)?.Connectors.Cast<Connector>()
+            .Where(c => c.Domain == Domain.DomainHvac && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
+        ?? [];
 
     // Revit 2025 joins a Supply Air run to a Return Air terminal without throwing (J7 live run), so Commit refuses
     // the mismatch before anything mutates. The drafted system type is the run's classification: a free duct end
@@ -243,19 +285,21 @@ internal static class Draft
         _ => null,
     };
 
+    // Clearance sizes every run from the solve, so a size the draft cannot hold refuses instead of drafting another.
     static void SetSize(Duct d, PathDto p)
     {
         if (p.Shape == "rect")
         {
-            var w = d.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
-            var h = d.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
-            if (w != null && !w.IsReadOnly) w.Set(p.WidthIn / 12.0);
-            if (h != null && !h.IsReadOnly) h.Set(p.HeightIn / 12.0);
+            Size(d, BuiltInParameter.RBS_CURVE_WIDTH_PARAM, p.WidthIn / 12.0);
+            Size(d, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM, p.HeightIn / 12.0);
         }
-        else
+        else Size(d, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM, p.DiaIn / 12.0);
+
+        static void Size(Duct d, BuiltInParameter size, double ft)
         {
-            var dia = d.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
-            if (dia != null && !dia.IsReadOnly) dia.Set(p.DiaIn / 12.0);
+            var param = d.get_Parameter(size);
+            if (param == null || param.IsReadOnly || !param.Set(ft))
+                throw new PlacementRefusedException($"draft size: {size} is missing or read-only on placeholder {d.Id.Value()}.");
         }
     }
 

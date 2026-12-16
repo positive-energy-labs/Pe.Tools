@@ -73,16 +73,20 @@ internal static class Engine
         Say($"TRUNK CLEAR: len {route.LengthFt:F1} ft, {route.Polyline.Length - 2} bends; acquisition {trunk.AcquisitionMs:F0} ms, {trunk.Evidence.Acquisition.Count} elements read");
 
         var bodies = new CorridorRouter(trunkRequest).Envelope(route.Polyline);
+        // Accepted sibling branches are planned bodies for every branch after them, never self (Clearance.Check).
+        var siblings = new List<double[]>();
         foreach (var t in terms)
         {
             if (space.Terminal(t.c) is not { } end) { Say($"BRANCH {t.id} REFUSED: terminal connector is not axis-aligned — skipped"); continue; }
             if (TakeoffOn(route.Polyline, t.c.Origin, 2 * trunkSize + it.BranchDiaFt + it.ClearanceFt) is not { } tap
                 || space.Tap(bodies, tap.Centre, tap.Out) is not { } port)
             { Say($"BRANCH {t.id} REFUSED: no level trunk run is long enough for a takeoff clear of its elbows — skipped"); continue; }
-            var answer = space.Route(space.Request(port.Port, Clearance.Free(end.StandOff, end.Axis),
-                it.BranchDiaFt, it.BranchDiaFt, port.Planned));
+            var branchRequest = space.Request(port.Port, Clearance.Free(end.StandOff, end.Axis),
+                it.BranchDiaFt, it.BranchDiaFt, [..port.Planned, ..siblings]);
+            var answer = space.Route(branchRequest);
             var leg = answer.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
             if (leg == null) { Say($"BRANCH {t.id} REFUSED: {Refusal(space, answer, it.MaxBends)} — skipped (edit constraints and re-solve)"); continue; }
+            siblings.AddRange(new CorridorRouter(branchRequest).Envelope(leg.Polyline).Select(b => b.Box));
 
             // The draft starts on the trunk centreline (conversion emits the tap) and ends at the connector, or
             // short of it for an occupied terminal or connect=false.
