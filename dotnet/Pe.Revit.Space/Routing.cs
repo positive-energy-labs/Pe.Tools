@@ -29,12 +29,20 @@ public static class Routing {
 
     /// <summary>As <see cref="Route(World, RouteRequest, CancellationToken)" />, with <paramref name="self" /> the
     /// route's own placed members left out as obstacles after they are verified, and <paramref name="toTerminal" />
-    /// the terminal it lands on with its connector origin, an obstacle everywhere but behind its connector face on
-    /// its confirmed final approach. In-process only:
+    /// the terminal it lands on at <paramref name="terminalOrigin" /> (its connector origin), an obstacle everywhere
+    /// but behind its connector face on its confirmed final approach. In-process only:
     /// Placement's Clearance is the sole caller, and no wire request can carry either.</summary>
+    // No Pe.Space type crosses this signature: Pe.App and Pe.Revit.Tests carry separate Pe.Space.dll loads, so a
+    // Pe.Space parameter type here fails to bind from Placement (MissingMethodException). TerminalApproach is built here.
     internal static RouteAnswer Route(World world, RouteRequest request, IReadOnlyList<SubjectExclusion> self,
-        TerminalApproach? toTerminal, CancellationToken cancellation = default) =>
-        Route(world, new CorridorRouter(request, self, toTerminal), cancellation);
+        SubjectExclusion? toTerminal = null, double[]? terminalOrigin = null, CancellationToken cancellation = default) {
+        if (toTerminal is null && terminalOrigin is not null)
+            throw new ArgumentException("Terminal origin requires a mating terminal subject.", nameof(terminalOrigin));
+        TerminalApproach? approach = toTerminal is { } t
+            ? new(t, terminalOrigin ?? throw new ArgumentNullException(nameof(terminalOrigin)))
+            : null;
+        return Route(world, new CorridorRouter(request, self, approach), cancellation);
+    }
 
     private static RouteAnswer Route(World world, CorridorRouter router, CancellationToken cancellation) {
         var clock = Stopwatch.StartNew();
