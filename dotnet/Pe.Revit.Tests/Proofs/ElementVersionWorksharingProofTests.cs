@@ -58,6 +58,7 @@ public sealed class ElementVersionWorksharingProofTests {
         var application = uiApplication.Application;
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("version-reload-latest");
         Document? central = null, a = null, b = null;
+        var completed = false;
         var events = new List<(ElementId[] Added, ElementId[] Modified, ElementId[] Deleted)>();
         try {
             central = RevitFamilyFixtureHarness.CreateProjectDocument(application);
@@ -122,46 +123,9 @@ public sealed class ElementVersionWorksharingProofTests {
             Assert.That(events[0].Added, Is.Empty);
             Assert.That(events[0].Deleted, Is.Empty);
             Assert.That(events[0].Modified, Is.EqualTo(new[] { bWallId }));
+            completed = true;
         } finally {
-            RevitFamilyFixtureHarness.CloseDocument(a);
-            RevitFamilyFixtureHarness.CloseDocument(central);
-            if (b is null || !b.Equals(uiApplication.ActiveUIDocument?.Document)) {
-                RevitFamilyFixtureHarness.CloseDocument(b);
-                Directory.Delete(directory, true);
-            } else {
-                CloseActiveFixture(uiApplication, b, directory);
-            }
-        }
-    }
-
-    private static void CloseActiveFixture(UIApplication uiApplication, Document document, string directory) {
-        // ReloadLatest can activate the local. Revit runs its own Close after the test callback returns.
-        var application = uiApplication.Application;
-        var close = RevitCommandId.LookupPostableCommandId(PostableCommand.Close);
-        Assert.That(uiApplication.CanPostCommand(close), Is.True);
-        Assert.That(document.IsModified, Is.False, "The active fixture must close without a save prompt.");
-        int? closingId = null;
-        void Closing(object? sender, DocumentClosingEventArgs args) {
-            if (args.Document.Equals(document))
-                closingId = args.DocumentId;
-        }
-        void Closed(object? sender, DocumentClosedEventArgs args) {
-            if (args.DocumentId != closingId)
-                return;
-            Unsubscribe();
-            Directory.Delete(directory, true);
-        }
-        void Unsubscribe() {
-            application.DocumentClosing -= Closing;
-            application.DocumentClosed -= Closed;
-        }
-        application.DocumentClosing += Closing;
-        application.DocumentClosed += Closed;
-        try {
-            uiApplication.PostCommand(close);
-        } catch {
-            Unsubscribe();
-            throw;
+            RevitFamilyFixtureHarness.CloseWorksharingFixture(uiApplication, directory, completed, a, b, central);
         }
     }
 
