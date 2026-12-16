@@ -103,7 +103,6 @@ import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
 import { settingsSchemaPath } from "./settings-schema.ts";
 import { staticSpaLayer } from "./static-spa.ts";
-import { desktopSpaceWorkerLayer } from "./space-worker.ts";
 import { servedWebStamp } from "./build-stamp.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
@@ -851,9 +850,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const services = Layer.mergeAll(familiesReaderLayer, desktopSpaceWorkerLayer).pipe(
-    Layer.provideMerge(baseServices),
-  );
+  const services = familiesReaderLayer.pipe(Layer.provideMerge(baseServices));
   return { routes, services, inProc: inProcProxy };
 }
 
