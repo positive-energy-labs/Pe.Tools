@@ -200,6 +200,76 @@ public sealed class PlacementDraftProofTests {
         Survives("Cleanup");
     }
 
+    // B4 (mk-cut-b4-final): the Comments tag never selects a placeholder. A duct placeholder tagged by hand carries no
+    // Placement member stamp, so with no draft at all Cleanup and Solve leave it exactly as it was.
+    [Test]
+    public void A_manually_tagged_placeholder_without_a_draft_survives_Cleanup_and_Solve(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var untouched = Manual(f);
+        Assert.That(f.Record, Is.Null, "no draft record");
+        var removed = -1;
+        f.Edit(() => removed = f.Placer.Cleanup());
+        Assert.That(removed, Is.Zero, "nothing of Placement's to clean");
+        untouched("Cleanup");
+        Assert.That(f.Solve(f.Intent()), Does.Contain("TRUNK CLEAR").And.Contain("CLEAR: 0 recorded members"));
+        untouched("Solve");
+        Assert.That(f.Placeholders, Has.Length.GreaterThan(1), "the new draft sits beside the manual placeholder");
+        f.Edit(() => removed = f.Placer.Cleanup());
+        Assert.That(removed, Is.GreaterThan(0));
+        untouched("Cleanup of the draft");
+        Assert.That(f.Placeholders, Has.Length.EqualTo(1), "only the manual placeholder is left");
+    }
+
+    // B4: beside an active draft and a genuine Revit copy of one of its placeholders (not the record holder), Commit
+    // refuses the stale draft, and Solve replaces exactly the recorded members and that copy. The manually tagged
+    // placeholder is never a copy, so it survives every call untouched.
+    [Test]
+    public void A_manually_tagged_placeholder_survives_recovery_from_a_genuine_draft_copy(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var untouched = Manual(f, out var manual);
+        var id = f.Terminal();
+        f.Solve(f.Intent(terminals: [id]));
+        var drafted = f.Placeholders.Where(d => d.UniqueId != manual).OrderBy(d => d.UniqueId, StringComparer.Ordinal).ToArray();
+        Assert.That(drafted, Has.Length.GreaterThan(1));
+        var draftedIds = drafted.Select(d => d.UniqueId).ToArray();
+        var source = drafted.Last();   // the record sits on the first sorted member; copy another one
+        ElementId? copyId = null;
+        f.Edit(() => copyId = ElementTransformUtils.CopyElement(f.Doc, source.Id, new XYZ(0, 4, 0)).Single());
+        var copy = (Duct)f.Doc.GetElement(copyId);
+        var copyUid = copy.UniqueId;
+        Assert.That(copy.IsPlaceholder && Tag(copy) == DraftTag, Is.True, "a genuine copy of a draft placeholder");
+        var before = f.Snapshot();
+        var stale = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(stale!.Message, Does.StartWith("stale draft"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        untouched("the refused Commit");
+        Assert.That(f.Solve(f.Intent(terminals: [id])), Does.Contain($"CLEAR: {drafted.Length} recorded members")
+            .And.Contain("plus 1 copied draft placeholders"));
+        Assert.That(f.Doc.GetElement(copyUid), Is.Null, "the genuine copy is replaced");
+        Assert.That(draftedIds.Select(f.Doc.GetElement), Is.All.Null, "the recorded draft is replaced");
+        untouched("Solve");
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        untouched("Commit");
+        Assert.That(Peer(f.Port(id)).Owner, Is.Not.Null);
+    }
+
+    private static Action<string> Manual(PlacementFixture f) => Manual(f, out _);
+
+    // A hand-drawn, hand-tagged placeholder outside every fixture corridor, and the check that a call left it alone.
+    private static Action<string> Manual(PlacementFixture f, out string uid) {
+        Duct? made = null;
+        f.Edit(() => made = f.ManualPlaceholder(new XYZ(-5, -20, f.Z), new XYZ(5, -20, f.Z)));
+        var id = uid = made!.UniqueId;
+        var line = $"{LineOf(made).GetEndPoint(0)} -> {LineOf(made).GetEndPoint(1)}";
+        return call => {
+            var e = f.Doc.GetElement(id) as Duct;
+            Assert.That(e, Is.Not.Null, $"{call} deleted the manually tagged placeholder");
+            Assert.That(e!.IsPlaceholder, Is.True, $"{call} converted the manually tagged placeholder");
+            Assert.That(Tag(e), Is.EqualTo(DraftTag), $"{call} retagged the manually tagged placeholder");
+            Assert.That($"{LineOf(e).GetEndPoint(0)} -> {LineOf(e).GetEndPoint(1)}", Is.EqualTo(line), $"{call} moved it");
+        };
+    }
+
     // Drag changes geometry, not identity; a resize or a System Type change is a different draft (H3).
     [Test]
     public void Resizing_a_placeholder_after_Solve_makes_the_draft_stale(UIApplication ui) =>

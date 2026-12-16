@@ -23,17 +23,7 @@ internal static class TK
         ContractResolver = new CamelCasePropertyNamesContractResolver(),
     };
 
-    // ---------- marker tag (display/filter only; ownership is DraftIdentity's record) ----------
-    static ElementParameterFilter MineFilter()
-        => new ElementParameterFilter(ParameterFilterRuleFactory.CreateEqualsRule(
-            new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS), Marker));
-
-    // Tagged placeholders: the draft medium. A tagged placeholder outside the record is a copied draft piece,
-    // which breaks the draft's identity and is the only unrecorded element a new draft may replace.
-    public static List<Duct> MarkerPlaceholders(Document doc)
-        => new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_PlaceHolderDucts)
-            .WhereElementIsNotElementType().WherePasses(MineFilter()).OfType<Duct>().ToList();
-
+    // ---------- marker tag (a display label, never used to select elements: ownership is DraftIdentity's record and stamps) ----------
     public static void Tag(Element e, string mark = null)
     {
         var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);

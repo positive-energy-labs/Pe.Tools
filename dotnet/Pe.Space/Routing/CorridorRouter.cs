@@ -21,6 +21,7 @@ public sealed partial class CorridorRouter {
     private readonly Vec3[]? _edited;
     private readonly Aabb[] _keepOuts;
     private readonly HashSet<SubjectExclusion> _self;
+    private readonly SubjectExclusion? _toTerminal;
     private readonly int _limit;
     private readonly double _width, _height, _clearance, _cell;
     private double Size => Math.Max(this._width, this._height);
@@ -34,8 +35,11 @@ public sealed partial class CorridorRouter {
     /// <summary>In-process only (Placement's own Commit): <paramref name="selfMembers" /> are the route's own placed
     /// members (its draft or converted ducts and fittings). They are acquired and verified like every other element,
     /// then left out as obstacles; they never narrow the acquisition. No wire request can carry them, so a caller of
-    /// a public route op can never clear a path by naming a real obstacle as self.</summary>
-    internal CorridorRouter(RouteRequest request, IReadOnlyList<SubjectExclusion>? selfMembers) {
+    /// a public route op can never clear a path by naming a real obstacle as self.
+    /// <paramref name="toTerminal" /> is the body the route lands on at <c>To</c> (a branch's own air terminal). It is
+    /// never self: it stays an obstacle for every run and bend, exempt only on the confirmed final approach (Verify).</summary>
+    internal CorridorRouter(RouteRequest request, IReadOnlyList<SubjectExclusion>? selfMembers,
+        SubjectExclusion? toTerminal = null) {
         this.Corridor = Box(request.Corridor);
         this._width = request.WidthFt;
         this._height = request.HeightFt;
@@ -55,6 +59,9 @@ public sealed partial class CorridorRouter {
         this._waypoints = (request.Waypoints ?? []).Select(Point).ToArray();
         this._edited = request.CheckPolyline?.Select(Point).ToArray();
         this._self = new(selfMembers ?? []);
+        this._toTerminal = toTerminal;
+        if (toTerminal != null && this._self.Contains(toTerminal))
+            throw new ArgumentException("The terminal a route lands on is never one of its own members.");
 
         static Port Read(RoutePort port) {
             if (port is null || !Positive(port.LeadFt)) throw new ArgumentException("Each port needs a positive lead.");

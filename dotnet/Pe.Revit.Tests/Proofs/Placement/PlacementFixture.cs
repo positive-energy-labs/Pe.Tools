@@ -154,6 +154,14 @@ internal sealed class PlacementFixture : IDisposable {
         return wall;
     }
 
+    /// <summary>A duct placeholder someone drew and tagged by hand: the draft tag in its Comments, no Placement stamp.</summary>
+    internal Duct ManualPlaceholder(XYZ from, XYZ to) {
+        var system = All<MechanicalSystemType>().First(t => t.SystemClassification == MEPSystemClassification.SupplyAir);
+        var duct = Duct.CreatePlaceholder(Doc, system.Id, long.Parse(_rect).ToElementId(), Level.Id, from, to);
+        Assert.That(duct.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set(DraftTag), Is.True);
+        return duct;
+    }
+
     /// <summary>An axis-aligned solid box (a Generic Model DirectShape) between <paramref name="min" /> and
     /// <paramref name="max" />: an obstacle of any thinness Revit will accept.</summary>
     internal DirectShape Box(XYZ min, XYZ max) {
@@ -203,8 +211,9 @@ internal sealed class PlacementFixture : IDisposable {
         } finally { edit.Close(false); }
     }
 
-    /// <summary>A one-port 1 ft box terminal whose round 8 in connector sits exactly at (x, 10, Z - 3), facing up.</summary>
-    internal long Terminal(double x = 10, DuctSystemType system = DuctSystemType.SupplyAir) {
+    /// <summary>A one-port box terminal, 1 ft square and <paramref name="heightFt" /> tall, whose round 8 in connector
+    /// sits exactly at (x, 10, Z + <paramref name="topFt" />) on its top face, facing up.</summary>
+    internal long Terminal(double x = 10, DuctSystemType system = DuctSystemType.SupplyAir, double heightFt = 1, double topFt = -3) {
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(_ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementTerminal");
         Family loaded;
         try {
@@ -216,7 +225,7 @@ internal sealed class PlacementFixture : IDisposable {
                 for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
                 var loops = new CurveArrArray();
                 loops.Append(profile);
-                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1);
+                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, heightFt);
                 family.Regenerate();
                 var face = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>()
                     .SelectMany(s => s.Faces.OfType<PlanarFace>()).Single(p => p.FaceNormal.Z > 0.99);
@@ -228,7 +237,7 @@ internal sealed class PlacementFixture : IDisposable {
             loaded = family.LoadFamily(Doc, new DefaultFamilyLoadOptions());
         } finally { family.Close(false); }
         long id = 0;
-        var at = new XYZ(x, 10, Z - 3);
+        var at = new XYZ(x, 10, Z + topFt);
         Edit(() => {
             var symbol = (FamilySymbol)Doc.GetElement(loaded.GetFamilySymbolIds().Single());
             if (!symbol.IsActive) symbol.Activate();

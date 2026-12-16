@@ -6,7 +6,8 @@ namespace Pe.Revit.Placement;
 // Engine: intent -> Pe.Space routes -> PathDtos. CorridorRouter is the only clearance owner: it searches and
 // verifies every candidate over one shared acquisition of every element and link in the corridor. The trunk is
 // routed first; each branch then leaves the trunk's planned face (a keep-out it names as its connection, Trap 2)
-// and is searched all the way to its real end at the terminal, with only that terminal exempt (Clearance.Mating).
+// and is searched all the way to its real end at the terminal. That terminal (Clearance.Mating) stays an obstacle for
+// every searched run and bend; only the final approach onto its connector may meet it.
 // Only CLEAR routes are drafted.
 // Report: the route-grammar voice (per-path verdicts with named blockers, ENDPOINT gaps, VERDICT).
 internal static class Engine
@@ -89,7 +90,7 @@ internal static class Engine
             double[] finish = [o.X + outward[0] * near, o.Y + outward[1] * near, o.Z + outward[2] * near];
             var branchRequest = space.Request(port.Port, Clearance.Free(finish, outward),
                 it.BranchDiaFt, it.BranchDiaFt, [..port.Planned, ..siblings]);
-            var answer = space.Route(branchRequest, [Clearance.Mating(doc, t.c)]);
+            var answer = space.Route(branchRequest, [], Clearance.Mating(doc, t.c));
             var leg = answer.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
             if (leg == null) { Say($"BRANCH {t.id} REFUSED: {Refusal(space, answer, it.MaxBends)} — skipped (edit constraints and re-solve)"); continue; }
             siblings.AddRange(new CorridorRouter(branchRequest).Envelope(leg.Polyline).Select(b => b.Box));

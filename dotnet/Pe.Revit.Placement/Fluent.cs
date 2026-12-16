@@ -186,7 +186,7 @@ public sealed class VerbRoute
         {
             var prev = DraftIdentity.Read(Doc);
             var (owned, copies) = DraftIdentity.Clear(Doc);
-            W($"CLEAR: {owned} recorded members of the prior draft removed" + (copies > 0 ? $", plus {copies} copied {TK.Marker} placeholders" : ""));
+            W($"CLEAR: {owned.Count} recorded members of the prior draft removed" + (copies.Count > 0 ? $", plus {copies.Count} copied draft placeholders" : ""));
             Dto.Generation = Guid.Empty;
             var made = Draft.Materialize(Doc, Dto, W);
             Check(made);

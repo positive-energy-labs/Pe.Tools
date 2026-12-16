@@ -209,8 +209,8 @@ public sealed class DuctPlacer
 
         // Recheck inside this unit, against the obstacle world read after conversion: the live draft centrelines read
         // just before conversion, each to its terminal's connector, and every converted fitting's real bounds. Only
-        // this conversion's own members (re-ided by conversion, Trap 8) are self, plus each branch's mating terminal
-        // for its own leg. Joints are proven from connectors in CommitConvert.
+        // this conversion's own members (re-ided by conversion, Trap 8) are self; each branch's mating terminal is an
+        // obstacle met only by that branch's final approach. Joints are proven from connectors in CommitConvert.
         W("");
         W("POST-COMMIT CHECK (Space: live draft centrelines to each terminal connector and every converted fitting's bounds against the post-conversion model; this conversion's members are self):");
         var space = Clearance.For(_doc, s, live.Values);
@@ -245,14 +245,12 @@ public sealed class DuctPlacer
         return $"KEEP: {n} recorded elements retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
     }
 
-    // ---------- Cleanup: delete the recorded draft members (+ copied draft placeholders) and their emptied systems ----------
-    // Never anything outside the draft record, whatever its Comments tag says.
+    // ---------- Cleanup: delete the recorded draft members (+ genuine copies of them) and their emptied systems ----------
+    // Never anything outside the draft record and its member stamps, whatever its Comments tag says.
     public int Cleanup() => DraftUnit.Run(_doc, "Placement cleanup", () =>
     {
-        var els = DraftIdentity.Members(_doc);
         // remember systems our curves belong to, then delete
-        var sysIds = els.OfType<MEPCurve>().Select(m => m.MEPSystem?.Id).OfType<ElementId>().Distinct().ToList();
-        var ids = els.Select(e => e.Id).ToList();
+        var sysIds = DraftIdentity.Members(_doc).OfType<MEPCurve>().Select(m => m.MEPSystem?.Id).OfType<ElementId>().Distinct().ToList();
         var (owned, copies) = DraftIdentity.Clear(_doc);
         _doc.Regenerate();
 
@@ -262,15 +260,16 @@ public sealed class DuctPlacer
                 _doc.Delete(sid);
         _doc.Regenerate();
 
-        int remaining = ids.Count(id => _doc.GetElement(id) != null) + TK.MarkerPlaceholders(_doc).Count;
+        // Exactly the ids Clear deleted must be gone; nothing else is counted, whatever its tag.
+        int remaining = owned.Concat(copies).Count(id => _doc.GetElement(id) != null);
         if (remaining > 0)
             throw new PlacementRefusedException($"Cleanup left {remaining} draft members — investigate before continuing.");
-        return owned + copies;
+        return owned.Count + copies.Count;
     });
 
-    static string Cleared((int Owned, int Copies) cleared) =>
-        $"CLEAR: {cleared.Owned} recorded members of the prior draft removed" +
-        (cleared.Copies > 0 ? $", plus {cleared.Copies} copied {TK.Marker} placeholders" : "") +
+    static string Cleared((IReadOnlyList<ElementId> Owned, IReadOnlyList<ElementId> Copies) cleared) =>
+        $"CLEAR: {cleared.Owned.Count} recorded members of the prior draft removed" +
+        (cleared.Copies.Count > 0 ? $", plus {cleared.Copies.Count} copied draft placeholders" : "") +
         " (each solve re-materializes from scratch; nothing outside the draft record is touched)";
 
     // ---------- solve + commit in one call (the thin-first-commit fast path) ----------
