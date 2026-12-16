@@ -215,77 +215,51 @@ internal sealed class Partition {
     /// <summary>One scene element capture, whole and source-local through session memory when the read may use it: a
     ///     session hit is placed, a miss is captured once in its own frame, recorded and placed. Placed host-frame geometry
     ///     carries its <see cref="SessionAcquisition.CapturedGeometry.Local" /> capture for staging.</summary>
-    internal SessionAcquisition.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit) {
+    internal SessionAcquisition.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit, out bool cachedInSession) {
         hit = false;
+        cachedInSession = false;
         var key = SessionAcquisition.KeyOf(this.DocumentKey, element, includeCurves: false);
         if (SessionAcquisition.TryGet(this.SessionScope, key, out var local)) {
             hit = true;
             this.SessionHits++;
         } else {
             local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
-            SessionAcquisition.Record(this.SessionScope, key, local);
+            cachedInSession = SessionAcquisition.Record(this.SessionScope, key, local);
         }
         var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, element.UniqueId);
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
         return placed;
     }
 
-    /// <summary>Result of one bounded incremental acquisition slice on this partition.</summary>
-    internal sealed record SliceStepResult(
-        int ProcessedInSlice,
-        int AcquiredInSlice,
-        int SessionHitsInSlice,
-        int Remaining,
-        bool Complete,
-        bool BudgetLimited,
-        double SliceMilliseconds
-    );
-
-    /// <summary>
-    ///     Acquires planned elements into <see cref="SessionAcquisition" /> in one bounded, resumable, cancellable slice.
-    ///     Session hits spend zero slice budget so resuming after a slice stop skips already-acquired elements cleanly.
-    /// </summary>
-    internal SliceStepResult AcquireSlice(
-        IReadOnlyList<ElementId> orderedIds,
-        ref int cursor,
+    /// <summary>One cropped straddler capture for pictures only: cached separately in <see cref="SessionAcquisition" /> so
+    ///     bounded slices make forward progress without re-reading the same straddler, while leaving <c>Local = null</c>
+    ///     so offline replay never treats a cropped capture as a whole element.</summary>
+    internal SessionAcquisition.CapturedGeometry CaptureCroppedPicture(
+        Element element,
+        Aabb crop,
         SceneBudget budget,
-        Ingest.SymbolMeshes? symbols = null
+        Ingest.SymbolMeshes? symbols,
+        out bool hit,
+        out bool cachedInSession
     ) {
-        using var hold = budget.BeginApiHold();
-        var startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-        var processed = 0;
-        var acquired = 0;
-        var hits = 0;
-        var limited = false;
-        while (cursor < orderedIds.Count) {
-            budget.Check();
-            if (processed > 0 && budget.SliceExceeded()) {
-                limited = true;
-                break;
-            }
-            var element = this.Doc.GetElement(orderedIds[cursor]);
-            cursor++;
-            processed++;
-            if (element is null || !Ingest.Allowed(element)) continue;
-            if (this.CanUseSession) {
-                this.CaptureScene(element, budget, symbols, out var hit);
-                if (hit) hits++;
-                else {
-                    acquired++;
-                    budget.RecordSliceElement();
-                }
-            } else {
-                var rows = new List<PrimRow>();
-                var mesh = new List<Tri>();
-                var read = new GeometryRead();
-                Ingest.Element(element, this.Source, 0, mesh, this.Transform, rows, read,
-                    includeCurves: false, region: null, budget: budget, symbols: symbols, ledger: this.Ledger);
-                acquired++;
-                budget.RecordSliceElement();
-            }
+        hit = false;
+        cachedInSession = false;
+        var key = SessionAcquisition.CroppedKeyOf(this.SessionScope, this.Placement, this.Transform, crop, element);
+        if (SessionAcquisition.TryGetCroppedPicture(key, out var captured)) {
+            hit = true;
+            this.SessionHits++;
+        } else {
+            var rows = new List<PrimRow>();
+            var mesh = new List<Tri>();
+            var read = new GeometryRead();
+            Ingest.Element(element, this.Source, 0, mesh, this.Transform, rows, read,
+                includeCurves: false, region: crop, budget: budget, symbols: symbols, ledger: this.Ledger);
+            captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(this.Placement, element.UniqueId, rows.Count));
+            cachedInSession = SessionAcquisition.RecordCroppedPicture(key, captured);
         }
-        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
-        return new SliceStepResult(processed, acquired, hits, orderedIds.Count - cursor, cursor >= orderedIds.Count, limited, elapsedMs);
+        // Cropped: in the picture, never replayable offline (no whole source-local capture).
+        this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, captured.Acquisition));
+        return captured;
     }
 
     /// <summary>

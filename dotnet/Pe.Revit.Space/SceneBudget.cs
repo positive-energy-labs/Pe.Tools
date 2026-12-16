@@ -18,6 +18,7 @@ internal sealed class SceneBudget(
     private readonly long _start = PrivateBytes();
     private long _sliceStartTicks;
     private int _sliceAcquiredElements;
+    private int _sliceCachedElements;
 
     internal long PeakPrivateBytes { get; private set; }
     internal int NativeCalls { get; private set; }
@@ -29,25 +30,36 @@ internal sealed class SceneBudget(
     internal double LongestApiHoldMilliseconds { get; private set; }
     internal double CumulativeApiHoldMilliseconds { get; private set; }
     internal int SliceCount { get; private set; }
+    internal int SliceAcquiredElements => this._sliceAcquiredElements;
+    internal int SliceCachedElements => this._sliceCachedElements;
 
     internal ApiHoldScope BeginApiHold() {
         this.Check();
         this._sliceStartTicks = Stopwatch.GetTimestamp();
         this._sliceAcquiredElements = 0;
+        this._sliceCachedElements = 0;
         this.SliceCount++;
         return new ApiHoldScope(this, this._sliceStartTicks);
     }
 
-    internal void RecordSliceElement() => this._sliceAcquiredElements++;
-
-    internal bool SliceExceeded() {
-        if (this.SliceMaxElements is { } maxEl && this._sliceAcquiredElements >= maxEl) return true;
-        if (this.SliceMaxMilliseconds is { } maxMs && this._sliceStartTicks != 0) {
-            var elapsedMs = (Stopwatch.GetTimestamp() - this._sliceStartTicks) * (1000.0 / Stopwatch.Frequency);
-            if (elapsedMs >= maxMs) return true;
-        }
-        return false;
+    internal void RecordSliceElement(bool cachedInSession) {
+        this._sliceAcquiredElements++;
+        if (cachedInSession) this._sliceCachedElements++;
     }
+
+    internal SceneSliceStopKind EvaluateSliceStop() {
+        var elapsedMs = this._sliceStartTicks != 0
+            ? (Stopwatch.GetTimestamp() - this._sliceStartTicks) * (1000.0 / Stopwatch.Frequency)
+            : 0.0;
+        return SceneSlicePolicy.Evaluate(
+            this.SliceMaxElements,
+            this.SliceMaxMilliseconds,
+            this._sliceAcquiredElements,
+            this._sliceCachedElements,
+            elapsedMs);
+    }
+
+    internal bool SliceExceeded() => this.EvaluateSliceStop() != SceneSliceStopKind.Continue;
 
     private void CompleteApiHold(long startTicks) {
         var elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);

@@ -1,7 +1,6 @@
 using Pe.Revit.DocumentData.Families.Loaded.Collectors;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
-using Pe.Shared.RevitData.Space;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,11 +18,13 @@ public static class LoadedFamiliesRead {
                 cached.Add(record);
         // A worker opens a copy of the saved file: it cannot see unsaved memory, and SaveAs would change the
         // user's document identity. Cloud models stay here until a detached cloud open is proven (family ledger).
-        var refusal = SavedFileWorkerEligibility.Check(
-            document.IsModified,
-            document.IsModelInCloud,
-            document.PathName,
-            !string.IsNullOrEmpty(document.PathName) && File.Exists(document.PathName))?.Message;
+        var refusal = document.IsModified
+            ? "Reading unsaved changes in this instance."
+            : document.IsModelInCloud
+                ? "Reading the open cloud model in this instance."
+                : string.IsNullOrEmpty(document.PathName) || !File.Exists(document.PathName)
+                    ? "The document has no saved file to copy."
+                    : null;
         return new LoadedFamiliesMatrixData([], [], Source: new LoadedFamiliesReadSource(
             catalog.Select(f => new LoadedFamilyCatalogEntry(f.FamilyId, f.FamilyUniqueId, f.FamilyName,
                 f.CategoryName, f.Types.Count, f.PlacedInstanceCount, [])).ToList(),
