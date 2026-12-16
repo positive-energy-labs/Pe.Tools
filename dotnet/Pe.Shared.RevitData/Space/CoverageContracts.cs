@@ -147,6 +147,9 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     public RegionRebase? Rebase { get; init; }
     /// <summary>Immutable persisted observation id when this evidence came from a retained offline snapshot.</summary>
     public string? ObservationId { get; init; }
+    /// <summary>Private Revit-to-host handoff of this acquisition's replayable snapshot. The host ingests it, deletes the
+    ///     staging folder, strips this receipt and stamps <see cref="ObservationId" />; no caller ever sees it.</summary>
+    public SpaceStagingReceipt? Staging { get; init; }
 
     /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
@@ -162,6 +165,11 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
 /// <summary>Full scene evidence lives in PSC1. Both RPC evidence projections carry only these fixed counts and its reference.</summary>
 public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     SceneEvidenceSummary Summary, SceneArtifactReference Artifact) : IObserved {
+    /// <summary>Authority observation id the host stamped after ingesting <see cref="Staging" />; null when the scene searched no complete region.</summary>
+    public string? ObservationId { get; init; }
+    /// <summary>Private Revit-to-host handoff of the PSC1 bytes (always) and the replayable snapshot (when a complete region was
+    ///     searched). The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.</summary>
+    public SpaceStagingReceipt? Staging { get; init; }
     public static SceneEvidence From(SpatialEvidence evidence, SceneArtifactReference artifact) => new(
         evidence.DocumentKey, evidence.Revision, evidence.ObservedAt, evidence.Frame,
         new SceneEvidenceSummary(evidence.Resolved.AcquisitionRequested, evidence.Resolved.Representation,
@@ -191,18 +199,7 @@ public sealed record SceneSourceCounts(int Loaded, int Unloaded, int Unavailable
 public sealed record SceneAcquisitionCounts(int Acquired, int Empty, int Partial, int Failed, int Deferred, int Approximate, int OutsideScope);
 public sealed record SceneCoverageCounts(int SourceUnread, int PartialGeometry, int FailedGeometry, int Deferred, int Approximate);
 
-public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost) {
-    /// <summary>What this source's geometry pack served; null when the source read no pack.</summary>
-    public GeometryReuse? Reuse { get; init; }
-}
-/// <summary>One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
-///     (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
-///     hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-///     Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
-///     the pack, so this operation read nothing from it and wrote nothing to it.</summary>
-public sealed record GeometryReuse(int Hits, int Misses, int Appended, int Volatile, int Sampled, int Dead, int Mismatched, bool Discarded, bool Full, bool Held) {
-    public double TripwireMilliseconds { get; init; }
-}
+public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost);
 /// <summary>Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.</summary>
 public sealed record GeometryCost(int PlannedCount, double PlannedCost, IReadOnlyList<GeometrySourceCost> PerSource,
     int NewlyTessellatedCount, int CumulativeTessellatedCount);

@@ -4,8 +4,6 @@ using Newtonsoft.Json.Serialization;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
-using Pe.Shared.Product;
-using System.Security.Cryptography;
 using System.Text;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
@@ -17,44 +15,37 @@ internal static class SpaceSceneOps {
         // Scene.Write owns the region: admission for focus elements (each keeps its own context reach), the bounds only when no focus is named.
         if (request.Region is null && request.Bounds is null && request.ElementIds is not { Count: > 0 })
             throw new ArgumentException("Choose a region or explicit focus elements.");
-        var root = ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-scenes");
-        Directory.CreateDirectory(root);
-        var vertexTemp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".vertices");
+        // The PSC1 bytes and (when a complete region was searched) the replayable snapshot share one private staging;
+        // the host verifies and ingests them and serves the picture from its own store. Nothing here names a cache path.
+        using var staging = SpaceStaging.Begin();
+        var vertexTemp = staging.Scratch("vertices.tmp");
         try {
             SceneMetadata metadata;
-            using (var vertices = File.Create(vertexTemp)) metadata = Scene.Write(document.Value, request, vertices, cancellationToken);
-            using var input = File.OpenRead(vertexTemp);
-            return Publish(metadata, input, root);
+            using (var vertices = File.Create(vertexTemp)) metadata = Scene.Write(document.Value, request, vertices, cancellationToken, staging);
+            using (var input = File.OpenRead(vertexTemp)) {
+                var artifact = Publish(metadata, input, staging);
+                return artifact with { Evidence = artifact.Evidence with { Staging = staging.Complete() } };
+            }
         } finally {
             if (File.Exists(vertexTemp)) File.Delete(vertexTemp);
         }
     }
 
-    internal static SceneArtifact Publish(SceneMetadata metadata, Stream vertices, string root) {
-        Directory.CreateDirectory(root);
-        var temp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
-        try {
-            var json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(metadata, new JsonSerializerSettings {
-                ContractResolver = new CamelCasePropertyNamesContractResolver(),
-                Converters = [new StringEnumConverter()]
-            }));
-            using (var output = File.Create(temp)) {
-                using var writer = new BinaryWriter(output, Encoding.UTF8, true);
-                writer.Write(0x31435350); // PSC1, little endian.
-                writer.Write(json.Length);
-                writer.Write(json);
-                while (output.Position % 4 != 0) writer.Write((byte)0);
-                vertices.CopyTo(output);
-            }
-            string id;
-            using (var input = File.OpenRead(temp))
-            using (var sha = SHA256.Create()) id = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
-            var path = Path.Combine(root, id + ".bin");
-            if (!File.Exists(path)) File.Move(temp, path);
-            var reference = new SceneArtifactReference(id, $"/pe/space/scenes/{id}/artifact", new FileInfo(path).Length);
-            return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
-        } finally {
-            if (File.Exists(temp)) File.Delete(temp);
-        }
+    /// <summary>Encodes PSC1 (magic, metadata JSON length and bytes, 4-byte padding, vertices) into the staging.</summary>
+    internal static SceneArtifact Publish(SceneMetadata metadata, Stream vertices, SpaceStaging staging) {
+        var json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(metadata, new JsonSerializerSettings {
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Converters = [new StringEnumConverter()]
+        }));
+        var staged = staging.Scene(output => {
+            using var writer = new BinaryWriter(output, Encoding.UTF8, true);
+            writer.Write(0x31435350); // PSC1, little endian.
+            writer.Write(json.Length);
+            writer.Write(json);
+            while (output.Position % 4 != 0) writer.Write((byte)0);
+            vertices.CopyTo(output);
+        });
+        var reference = new SceneArtifactReference(staged.Sha256, $"/pe/space/scenes/{staged.Sha256}/artifact", staged.ByteLength);
+        return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
     }
 }

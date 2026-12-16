@@ -49,6 +49,54 @@ export const apsLogoutResultSchema = Schema.Struct({
   loggedOut: Schema.Boolean,
 });
 
+// --- Space (TS-owned dated replay) ---------------------------------------------------------
+
+const spaceBasisSchema = Schema.Struct({
+  key: Schema.String,
+  source: Schema.String,
+  fence: Schema.Struct({
+    incarnationId: Schema.String,
+    openId: Schema.String,
+    keyEpoch: Schema.Number,
+  }),
+  revision: Schema.Number,
+});
+
+/**
+ * `space.query` input. The document and dated selector live here, never in an outer live-session
+ * target: `observationId` is exact (never substituted), `basis` matches all four fields, otherwise
+ * the newest capture of `documentKey`. `question` is C# `SpaceReplayQuestion`; Pe.Space validates
+ * its body (`RouteRequest`, `SweepClearanceRequest`, `PointContainmentRequest`, `CorridorQueryRequest`).
+ */
+const spaceQueryRequestSchema = Schema.Struct({
+  documentKey: Schema.optional(Schema.String),
+  observationId: Schema.optional(Schema.String),
+  basis: Schema.optional(spaceBasisSchema),
+  question: Schema.Struct({
+    kind: Schema.Literals(["route", "clearance", "containment", "corridor"]),
+    route: Schema.optional(Schema.Unknown),
+    clearance: Schema.optional(Schema.Unknown),
+    containment: Schema.optional(Schema.Unknown),
+    corridor: Schema.optional(Schema.Unknown),
+  }),
+});
+
+const spaceQueryResultSchema = Schema.Struct({
+  status: Schema.Literals(["answered", "gap"]),
+  liveSession: Schema.Null,
+  provenance: Schema.NullOr(
+    Schema.Struct({
+      observationId: Schema.String,
+      observedAt: Schema.String,
+      basis: spaceBasisSchema,
+      ruleVersion: Schema.NullOr(Schema.String),
+      sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
+    }),
+  ),
+  gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  answer: Schema.Unknown,
+});
+
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
 export {
@@ -877,6 +925,17 @@ export const builtinLocalSchemas = {
     visibility: "ExpertOnly",
     responseTypeName: "BridgeSessionsListData",
     searchTerms: ["bridge", "sessions", "list", "connected", "revit"],
+  },
+  "space.query": {
+    request: spaceQueryRequestSchema,
+    response: spaceQueryResultSchema,
+    displayName: "Ask a Dated Space Question",
+    description:
+      "Answer a new route, clearance, containment or corridor question from a stored Space observation, with Revit open or closed. Select by observationId (exact), basis (exact opening and revision) or the newest capture of documentKey, all inside the input. Returns the observation's date, basis, rules and sources with liveSession null, and either the answer or a named gap (missing-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
+    costTier: "Bounded",
+    requestTypeName: "SpaceQueryRequest",
+    responseTypeName: "SpaceQueryResult",
+    searchTerms: ["space", "route", "clearance", "offline", "observation", "dated", "replay"],
   },
   "logs.tail": {
     request: hostLogsRequestSchema,

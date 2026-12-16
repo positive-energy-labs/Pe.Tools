@@ -7,12 +7,14 @@ namespace Pe.Revit.Space;
 /// Never decides clearance itself: every verdict is verified in <see cref="Pe.Space" /> against the exact
 /// acquisition evidence and a fresh live source observation on the same turn.</summary>
 public static class Routing {
-    public static RouteAnswer Route(Document document, RouteRequest request, CancellationToken cancellation = default) {
+    /// <param name="staging">When given, a route whose acquisition searched one complete region stages its replayable
+    ///     snapshot there and carries the receipt on its evidence for the host to ingest.</param>
+    public static RouteAnswer Route(Document document, RouteRequest request, CancellationToken cancellation = default, SpaceStaging? staging = null) {
         var clock = Stopwatch.StartNew();
         var router = new CorridorRouter(request);
         cancellation.ThrowIfCancellationRequested();
         var world = SpaceWorld.Prepare(document, router.Corridor);
-        return Solve(world, router, ObserveNow, clock, cancellation);
+        return Solve(world, router, ObserveNow, clock, cancellation, staging);
 
         IReadOnlyList<SourceObservation> ObserveNow() {
             var now = SpaceWorld.SceneSources(document);
@@ -39,13 +41,19 @@ public static class Routing {
         CorridorRouter router,
         Func<IReadOnlyList<SourceObservation>> observeNow,
         Stopwatch clock,
-        CancellationToken cancellation
+        CancellationToken cancellation,
+        SpaceStaging? staging = null
     ) {
         var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
         var sources = world.Partitions.Select(p => new RouteSource<Tri>(p.Source, p.Kind, p.Placement,
             p.DocumentKey, p.Prims, p.Tris)).ToArray();
         var acquisition = clock.Elapsed.TotalMilliseconds;
         var answer = router.Solve(evidence, sources, observeNow, cancellation);
+        // Staged from the acquisition's own world, not the corridor-scoped answer evidence.
+        if (staging is not null && SpaceSnapshot.From(world, evidence) is { } snapshot) {
+            staging.Snapshot(snapshot);
+            answer = answer with { Evidence = answer.Evidence with { Staging = staging.Complete() } };
+        }
         return answer with { AcquisitionMs = acquisition, TotalMs = clock.Elapsed.TotalMilliseconds };
     }
 }

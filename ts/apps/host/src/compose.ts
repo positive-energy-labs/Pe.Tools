@@ -11,6 +11,8 @@ import {
   hostCoreLayer,
   RevitTransport,
   RhvacRunner,
+  SpaceRunner,
+  SpaceStagingInbox,
   type CorePorts,
   type CoreServices,
   type HostCoreOptions,
@@ -18,6 +20,7 @@ import {
   type StepContribution,
 } from "@pe/host-core";
 import { Effect, Layer } from "effect";
+import { join } from "node:path";
 import {
   desktopBlobsRoot,
   desktopCacheDbPath,
@@ -33,7 +36,12 @@ import {
   desktopContentStoreLayer,
   type DesktopContentStoreOptions,
 } from "./local/content-store.ts";
-import { desktopContributionsLayer, desktopRhvacRunnerLayer } from "./local/contributions.ts";
+import {
+  desktopContributionsLayer,
+  desktopRhvacRunnerLayer,
+  desktopSpaceRunnerLayer,
+} from "./local/contributions.ts";
+import { desktopSpaceStagingLayer } from "./local/space-staging.ts";
 import {
   desktopPrincipalVerifierLayer,
   type DesktopPrincipalVerifierOptions,
@@ -48,7 +56,13 @@ import { verifyDesktopDocumentFence } from "./instances-actions.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 /** Desktop-only services provided beside the portable `CorePorts`. */
-type DesktopOnlyServices = DesktopBlobStore | PictureCaptureStore | DesktopHostConfig | RhvacRunner;
+type DesktopOnlyServices =
+  | DesktopBlobStore
+  | PictureCaptureStore
+  | DesktopHostConfig
+  | RhvacRunner
+  | SpaceRunner
+  | SpaceStagingInbox;
 
 /** Every bottom-layer service provided by `localPortsLayer`. */
 export type DesktopPorts = CorePorts | DesktopOnlyServices;
@@ -69,6 +83,8 @@ export interface LocalPortsOptions {
     readonly steps?: ReadonlyArray<StepContribution>;
   };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
+  readonly spaceRunner?: Layer.Layer<SpaceRunner>;
+  readonly spaceStaging?: Layer.Layer<SpaceStagingInbox>;
 }
 
 export interface DesktopHostOptions {
@@ -123,6 +139,10 @@ export function localPortsLayer(
       revitCliStepOptions: { verifyDocumentFence: verifyDesktopDocumentFence },
       ...options.contributions,
     }).pipe(Layer.provideMerge(rhvac)),
+    options.spaceRunner ?? desktopSpaceRunnerLayer({ config }),
+    // Revit writes here through `ProductRuntimeLayout.Cache` ("space-staging"); see space-staging.ts.
+    options.spaceStaging ??
+      desktopSpaceStagingLayer(join(config.rootPath, "cache", "space-staging")),
   );
 }
 

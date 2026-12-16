@@ -122,6 +122,15 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<GeometryChunkRef> Chunks
 );
 
+/// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
+public sealed record SpaceStagedFile(string Sha256, long ByteLength);
+
+/// <summary>Operation-scoped private handoff: files live under &lt;host state&gt;/cache/space-staging/&lt;Token&gt;/
+///     (<c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c>, <c>scene.psc1</c>). The host verifies lengths and digests, ingests via
+///     SpaceObservations.publish, deletes the folder, strips this receipt and stamps the authority observation id.
+///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
+public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
+
 /// <summary>Swept profile clearance check along an ordered polyline in host internal feet.</summary>
 public sealed record SweepClearanceRequest(
     double[][] Polyline,

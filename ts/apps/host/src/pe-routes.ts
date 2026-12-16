@@ -25,6 +25,7 @@ import {
   RunRegistry,
   writer,
   type RequestIdentityValue,
+  type VerifiedBlob,
   type Writer,
 } from "@pe/host-core";
 
@@ -43,9 +44,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
-import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
@@ -191,8 +190,8 @@ interface PeRoutesOptions {
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
   alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
-  /** The host's state root; scene artifacts are read from `<root>/cache/space-scenes`. */
-  stateRoot: string;
+  /** One PSC1 picture by digest, verified: retained capture first, then the disposable cache. */
+  readScene: (sha256: string) => Promise<VerifiedBlob>;
   /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
@@ -417,22 +416,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "space.scene-artifact": async ({ params }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
-      try {
-        const bytes = await readFile(join(options.stateRoot, "cache", "space-scenes", `${id}.bin`));
-        if (createHash("sha256").update(bytes).digest("hex") !== id)
-          return json({ error: "Scene artifact integrity failed" }, 409);
-        return new Response(bytes, {
-          headers: {
-            "content-type": "application/octet-stream",
-            "cache-control": "private, max-age=31536000, immutable",
-          },
-        });
-      } catch {
+      const scene = await options.readScene(id).catch(() => ({ kind: "missing" as const }));
+      if (scene.kind === "corrupt") return json({ error: "Scene artifact integrity failed" }, 409);
+      if (scene.kind === "missing")
         return json(
           { error: "Scene artifact unavailable; capture it again from its document" },
           404,
         );
-      }
+      return new Response(scene.bytes as Uint8Array<ArrayBuffer>, {
+        headers: {
+          "content-type": "application/octet-stream",
+          "cache-control": "private, max-age=31536000, immutable",
+        },
+      });
     },
 
     "places.get": () => {

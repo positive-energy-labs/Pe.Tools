@@ -99,3 +99,51 @@ export class SpaceRunner extends Context.Service<
       ),
   });
 }
+
+/* ── SpaceStagingInbox: private Revit → host handoff for Space captures ───────────────────── */
+/** One staged file as Revit's receipt names it (C# `SpaceStagedFile`). */
+export interface SpaceStagedFile {
+  readonly sha256: string;
+  readonly byteLength: number;
+}
+/** C# `SpaceStagingReceipt`: an operation-scoped folder token, never a path. */
+export interface SpaceStagingReceipt {
+  readonly token: string;
+  readonly snapshot: SpaceStagedFile | null;
+  readonly chunks: ReadonlyArray<SpaceStagedFile>;
+  readonly scene: SpaceStagedFile | null;
+}
+/** Every receipt file read and verified (length and SHA-256), in receipt order. */
+export interface StagedSpaceCapture {
+  readonly snapshot: Uint8Array | null;
+  readonly chunks: ReadonlyArray<Uint8Array>;
+  readonly scene: Uint8Array | null;
+}
+export class SpaceStagingError extends Schema.TaggedError<SpaceStagingError>()(
+  "SpaceStagingError",
+  {
+    /** `unavailable`: no shared staging folder here. `invalid`: missing, extra or mismatched bytes. */
+    code: Schema.Literals(["unavailable", "invalid"]),
+    message: Schema.String,
+  },
+) {}
+export class SpaceStagingInbox extends Context.Service<
+  SpaceStagingInbox,
+  {
+    /** Reads and verifies the token's files, then removes the folder whether or not they verified. */
+    readonly take: (
+      receipt: SpaceStagingReceipt,
+    ) => Effect.Effect<StagedSpaceCapture, SpaceStagingError>;
+  }
+>()("pe/SpaceStagingInbox") {
+  /** Cloud and Gate 3: no Revit on this machine shares a staging folder with the host. */
+  static readonly unavailable = Layer.succeed(SpaceStagingInbox, {
+    take: () =>
+      Effect.fail(
+        new SpaceStagingError({
+          code: "unavailable",
+          message: "Space staging is shared only between Revit and the desktop host.",
+        }),
+      ),
+  });
+}
