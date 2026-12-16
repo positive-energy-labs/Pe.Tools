@@ -158,7 +158,7 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(unseen.Advisory.Count > 0 || !string.IsNullOrEmpty(unseen.Refusal), Is.True);
             Assert.That(unseen.Evidence.SearchedRegion, Is.Not.Null);
             var askedFull = unseen.Evidence.SearchedRegion! with { Reach = new Aabb(1000, 1000, 0.5, 1040, 1030, 14.5) };
-            Assert.That(unseen.Evidence.SearchedRegion.Gap(askedFull), Is.EqualTo(RegionGap.OutsideReach));
+            Assert.That(unseen.Evidence.SearchedRegion.CoverageGap(askedFull), Is.EqualTo(RegionGap.OutsideReach));
 
             // 2. Unloaded link: missing link geometry must withhold clearance (UNKNOWN + SourceUnread omission).
             ((RevitLinkType)doc.GetElement(linkTypeId)).Unload(null);
@@ -227,6 +227,12 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(route2.Evidence.Reused, Is.True);
             Assert.That(route2.Evidence.GeometryCost!.PlannedCount, Is.Zero);
 
+            var subset = SpaceWorld.Prepare(doc, new Aabb(1002, 1002, 1, 1010, 1010, 9));
+            Assert.That(subset.Reused, Is.True);
+            Assert.That(subset.SearchedRegion!.Reach, Is.EqualTo(subset.Scope));
+            Assert.That(subset.Partitions.Single().Prims, Is.Empty);
+            Assert.That(subset.BuiltUtc, Is.EqualTo(route1.Evidence.ObservedAt));
+
             var sweep = Verbs.Sweep(doc, [new XYZ(1018, 1015, 7), new XYZ(1022, 1015, 7)], 1, 1, 0.5);
             Assert.That(sweep.Evidence.Reused, Is.True);
             Assert.That(sweep.Evidence.GeometryCost!.PlannedCount, Is.Zero);
@@ -252,7 +258,7 @@ public sealed class SpaceScopedVerbProofTests {
                 ElementTransformUtils.MoveElement(doc, obstacle.Id, new XYZ(0, 10, 0));
                 _ = tx.Commit();
             }
-            var revisionAfterEdit = SpaceWorld.Epoch(doc);
+            var revisionAfterEdit = PeDocumentIdentity.Observe(doc).Revision;
             Assert.That(revisionAfterEdit, Is.GreaterThan(revisionBeforeEdit));
 
             var routeAfter = Routing.Route(doc, corridorRequest);
@@ -330,11 +336,23 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(outsideRoute.Certified.Single().Polyline, Is.EqualTo(straight));
             Assert.That(outsideRoute.Evidence.Rebase, Is.Not.Null);
             Assert.That(outsideRoute.Evidence.Rebase!.Kind, Is.EqualTo(RegionRebaseKind.OutsideReach));
-            Assert.That(outsideRoute.Evidence.Rebase.ClearValid, Is.True);
-            Assert.That(outsideRoute.Evidence.Rebase.BlockedValid, Is.True);
             Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span,
                 Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, basisAfterOutside)));
             Assert.That(outsideRoute.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
+
+            Assert.That(outsideRoute.Evidence.ObservedAt, Is.EqualTo(initial.Evidence.ObservedAt));
+            var repeat = Routing.Route(doc, corridorRequest);
+            Assert.That(repeat.Evidence.Rebase!.Spans, Is.EqualTo(outsideRoute.Evidence.Rebase.Spans));
+            using (var tx = new Transaction(doc, "Second outside edit")) {
+                tx.Start();
+                _ = Box(doc, 2500, 2500, 0, 1, 1, 1);
+                tx.Commit();
+            }
+            var again = Routing.Route(doc, corridorRequest);
+            Assert.That(again.Evidence.Reused, Is.True);
+            Assert.That(again.Evidence.ObservedAt, Is.EqualTo(initial.Evidence.ObservedAt));
+            Assert.That(again.Evidence.Rebase!.Spans.Single().Span,
+                Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, PeDocumentIdentity.Observe(doc).ToWire())));
 
             // 2. Placing a FamilyInstance inside the empty route names the new obstacle, cites the exact SDK span, and withdraws/detours.
             FamilyInstance entrant;
@@ -354,11 +372,9 @@ public sealed class SpaceScopedVerbProofTests {
                 new SubjectExclusion(basisAfterEntrant.Key, new Pe.Shared.RevitData.Space.Placement(basisAfterEntrant.Key, null), entrant.UniqueId)));
             Assert.That(withdrawn.Evidence.Rebase, Is.Not.Null);
             Assert.That(withdrawn.Evidence.Rebase!.Kind, Is.EqualTo(RegionRebaseKind.Entrant));
-            Assert.That(withdrawn.Evidence.Rebase.ClearValid, Is.False);
-            Assert.That(withdrawn.Evidence.Rebase.BlockedValid, Is.False);
             Assert.That(withdrawn.Evidence.Rebase.Entrants.Any(e => e.UniqueId == entrant.UniqueId && e.ElementId == entrant.Id.Value()), Is.True);
             Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span,
-                Is.EqualTo(new DocumentChangeSpan(basisAfterOutside, basisAfterEntrant)));
+                Is.EqualTo(new DocumentChangeSpan(basisBeforeOutside, basisAfterEntrant)));
             Assert.That(withdrawn.Evidence.Rebase.Spans.Single().Span.After, Is.EqualTo(PeDocumentIdentity.Observe(doc).ToWire()));
 
             var detoured = Routing.Route(doc, corridorRequest);

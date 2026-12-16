@@ -5,71 +5,125 @@ using Pe.Space;
 namespace Pe.Shared.Portable.Tests;
 
 public sealed class SpaceRegionTests {
+    private static readonly double[] Identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     private static readonly Placement Host = new("doc", null);
     private static readonly DocumentOpenFence Fence = new("incarnation", "open-1", 0);
     private static readonly Resolved Rules = new([SourceKind.Host, SourceKind.RevitLink], ["Ducts", "Walls"],
         [PrimKind.Solid, PrimKind.Mesh], [], [new SubjectExclusion("doc", Host, "self")]);
-    private static readonly SearchedRegion Searched = new("doc", Fence, 9, new(0, 0, 0, 10, 10, 10), Rules, []);
+    private static readonly SearchedRegion Searched = new("doc", Fence, 9, new(0, 0, 0, 10, 10, 10), Rules, [], [ObservedSource(Host, Basis("doc", 9))]);
     private static SearchedRegion Asked(Aabb reach) => Searched with { Reach = reach };
 
     [Test]
+    public void OpeningAWorksetInvalidatesEvenAnEmptyRegion() {
+        var now = Searched with { Sources = [Searched.Sources.Single() with { OpenWorksets = "1,2" }] };
+        Assert.That(Searched.CoverageGap(now), Is.Not.Null);
+        Assert.That(Searched.Rebase([], now.Sources, []).Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
+    }
+
+    [Test]
+    public void ChangedLinkVersionWithoutAnEditSpanCannotRenewAnEmptyRegion() {
+        var link = ObservedSource(new Placement("doc", "link"), Basis("link-doc", 1));
+        var linked = Searched with { Sources = [..Searched.Sources, link] };
+        var changed = link with { Revision = link.Revision with { Version = "reloaded" } };
+        var now = linked with { Sources = [..Searched.Sources, changed] };
+        Assert.That(linked.CoverageGap(now), Is.Not.Null);
+        Assert.That(linked.Rebase([], now.Sources, []).Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
+    }
+
+    [TestCase(ChangeSubject.Level, RegionRebaseKind.Gap)]
+    [TestCase(ChangeSubject.ElementType, RegionRebaseKind.Gap)]
+    [TestCase(ChangeSubject.Import, RegionRebaseKind.Entrant)]
+    public void EditedDependenciesCanAffectGeometryBeyondTheirNativeBox(ChangeSubject subject, RegionRebaseKind expected) {
+        var curves = Searched with { Rules = Rules with { Kinds = [PrimKind.Curve2D] } };
+        var after = Basis("doc", 10);
+        var delta = new SourceChangeDelta(Host, new(Basis("doc", 9), after), true, [],
+            [new(42, "edited", null, new(1, 1, -8, 2, 2, -7), true, subject)], []);
+        var result = curves.Rebase([], [ObservedSource(Host, after)], [delta]);
+        Assert.That(result.Rebase.Kind, Is.EqualTo(expected));
+        Assert.That(result.Region, Is.Null);
+    }
+
+    [Test]
+    public void PartialCaptureCannotUseTheSurvivingSolidToLocateTheFailedOne() {
+        var surviving = new Aabb(1, 1, 1, 2, 2, 2);
+        var failed = new Aabb(7, 7, 7, 8, 8, 8);
+        var partial = Searched with { Omissions = [new(Host, "compound", CoverageReason.PartialGeometry, surviving)] };
+        Assert.That(partial.CoverageGap(Asked(failed)), Is.EqualTo(RegionGap.Omitted));
+    }
+
+    [Test]
+    public void DisjointFocusCubesDoNotCoverTheMiddleOfTheirCrop() {
+        static double[] Cube(int start) => (from x in new[] { start, start + 1 }
+            from y in new[] { 0, 1 } from z in new[] { 0, 1 } from v in new[] { x, y, z } select (double)v).ToArray();
+        var crop = new Aabb(0, 0, 0, 101, 1, 1);
+        var scene = Searched with { Reach = crop, Rules = Rules with { Scope = crop, Reach = [Cube(0), Cube(100)] } };
+        Assert.That(scene.CoverageGap(Asked(new(50, 0, 0, 51, 1, 1))), Is.EqualTo(RegionGap.OutsideReach));
+    }
+
+    [Test]
+    public void VerticalProbeHasTwoDistinctCornersAndNoAreaOutsideItsColumn() {
+        var column = new Aabb(1, 2, 0, 1, 2, 10);
+        var corners = Enumerable.Repeat(new double[] { 1, 2, 0, 1, 2, 10 }, 4).SelectMany(p => p).ToArray();
+        var probe = Searched with { Reach = column, Rules = Rules with { Scope = column, Reach = [corners] } };
+        Assert.That(probe.CoverageGap(probe), Is.Null);
+        Assert.That(probe.CoverageGap(Asked(column.Expand(1))), Is.EqualTo(RegionGap.OutsideReach));
+    }
+
+    [Test]
     public void ARegionAnswersOnlyNarrowerQuestionsInsideItsOwnReach() {
-        Assert.That(Searched.Gap(Searched), Is.Null);
+        Assert.That(Searched.CoverageGap(Searched), Is.Null);
         var narrower = Asked(new(2, 2, 2, 8, 8, 8)) with {
             Rules = Rules with { Sources = [SourceKind.Host], Categories = ["walls"], Kinds = [PrimKind.Solid],
                 Exclusions = [..Rules.Exclusions, new SubjectExclusion("doc", Host, "other")] }
         };
-        Assert.That(Searched.Gap(narrower), Is.Null);
+        Assert.That(Searched.CoverageGap(narrower), Is.Null);
 
-        Assert.That(Searched.Gap(Searched with { HostDocumentKey = "other" }), Is.EqualTo(RegionGap.OtherDocument));
-        Assert.That(Searched.Gap(Searched with { Fence = Fence with { OpenId = "open-2" } }), Is.EqualTo(RegionGap.OtherOpening));
-        Assert.That(Searched.Gap(Searched with { Revision = 10 }), Is.EqualTo(RegionGap.IncompleteInterval));
-        Assert.That(Searched.StaticGap(Searched with { Revision = 10 }), Is.Null);
-        Assert.That(Searched.Gap(Asked(new(2, 2, 2, 10.001, 8, 8))), Is.EqualTo(RegionGap.OutsideReach));
+        Assert.That(Searched.CoverageGap(Searched with { HostDocumentKey = "other" }), Is.EqualTo(RegionGap.OtherDocument));
+        Assert.That(Searched.CoverageGap(Searched with { Fence = Fence with { OpenId = "open-2" } }), Is.EqualTo(RegionGap.OtherOpening));
+        Assert.That(Searched.CoverageGap(Searched with { Revision = 10 }), Is.EqualTo(RegionGap.IncompleteInterval));
+        Assert.That(Searched.CoverageGap(Asked(new(2, 2, 2, 10.001, 8, 8))), Is.EqualTo(RegionGap.OutsideReach));
         foreach (var broader in new[] {
             Rules with { Categories = ["Ducts", "Walls", "Beams"] },
             Rules with { Exclusions = [] },
             Rules with { Representation = "link-boxes" },
             Rules with { Kinds = [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D] }
-        }) Assert.That(Searched.Gap(Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
+        }) Assert.That(Searched.CoverageGap(Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
     }
 
     [Test]
     public void AnOmissionWithheldOnlyWhereItCouldBeOrEverywhereWhenItsExtentIsUnknown() {
         var located = Searched with { Omissions = [new(Host, "pipe", CoverageReason.FailedGeometry, new(8, 8, 8, 9, 9, 9))] };
-        Assert.That(located.Gap(Asked(new(0, 0, 0, 5, 5, 5))), Is.Null);
-        Assert.That(located.Gap(Asked(new(0, 0, 0, 8.5, 8.5, 8.5))), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(located.CoverageGap(Asked(new(0, 0, 0, 5, 5, 5))), Is.Null);
+        Assert.That(located.CoverageGap(Asked(new(0, 0, 0, 8.5, 8.5, 8.5))), Is.EqualTo(RegionGap.Omitted));
         var unread = Searched with { Omissions = [new(new("doc", "link"), null, CoverageReason.SourceUnread)] };
-        Assert.That(unread.Gap(Asked(new(0, 0, 0, 1, 1, 1))), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(unread.CoverageGap(Asked(new(0, 0, 0, 1, 1, 1))), Is.EqualTo(RegionGap.Omitted));
     }
 
     [Test]
     public void UnrestrictedCategoryAcquisitionServesNarrowerQuestionsAndSameSourcesDetectsDrift() {
         var unrestricted = Searched with { Rules = Rules with { Categories = [], Exclusions = [] } };
-        Assert.That(unrestricted.Gap(unrestricted), Is.Null);
-        Assert.That(unrestricted.Gap(unrestricted with { Rules = unrestricted.Rules with { Categories = ["Walls"] } }), Is.Null);
-        Assert.That(Searched.Gap(Searched with { Rules = Rules with { Categories = [] } }), Is.EqualTo(RegionGap.BroaderRules));
+        Assert.That(unrestricted.CoverageGap(unrestricted), Is.Null);
+        Assert.That(unrestricted.CoverageGap(unrestricted with { Rules = unrestricted.Rules with { Categories = ["Walls"] } }), Is.Null);
+        Assert.That(Searched.CoverageGap(Searched with { Rules = Rules with { Categories = [] } }), Is.EqualTo(RegionGap.BroaderRules));
 
         var link = new Placement("doc", "link-1");
-        var hostObs = new SourceObservation(Host, "doc", new(RevisionKind.Observed, 9, null, null, Fence),
-            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], SceneSourceState.Loaded);
-        var linkObs = new SourceObservation(link, "link-doc", new(RevisionKind.Observed, 1, null, null, Fence),
-            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1], SceneSourceState.Loaded);
-        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [linkObs, hostObs]), Is.True);
+        var hostObs = Searched.Sources.Single();
+        var linkObs = ObservedSource(link, Basis("link-doc", 1),
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1]);
+        Assert.That(SourceObservations.SameSources([hostObs, linkObs], [linkObs, hostObs]), Is.True);
         var moved = linkObs.ToHost.ToArray();
         moved[12] = 12;
-        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { ToHost = moved }]), Is.False);
-        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { Availability = SceneSourceState.Unloaded }]), Is.False);
-        Assert.That(SearchedRegionExtensions.SameSources([hostObs, linkObs], [hostObs, linkObs with { Revision = linkObs.Revision with { ChangeRevision = 2 } }]), Is.False);
+        Assert.That(SourceObservations.SameSources([hostObs, linkObs], [hostObs, linkObs with { ToHost = moved }]), Is.False);
+        Assert.That(SourceObservations.SameSources([hostObs, linkObs], [hostObs, linkObs with { Availability = SceneSourceState.Unloaded }]), Is.False);
+        Assert.That(SourceObservations.SameSources([hostObs, linkObs], [hostObs, linkObs with { Revision = linkObs.Revision with { ChangeRevision = 2 } }]), Is.False);
     }
 
-    private static readonly double[] Identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     private static DocumentBasisRef Basis(string key, long revision, string? source = null, DocumentOpenFence? fence = null) =>
         new(key, source ?? $"{key}:source", fence ?? Fence, revision);
     private static SourceObservation ObservedSource(Placement placement, DocumentBasisRef basis, double[]? toHost = null,
         SceneSourceState state = SceneSourceState.Loaded) =>
         new(placement, basis.Key, new(RevisionKind.Observed, basis.Revision, null, null, basis.Fence, basis),
-            toHost ?? Identity, state);
+            toHost ?? Identity, state, "1");
 
     [Test]
     public void RebaseOutsideReachKeepsRegionValidAtNewBasisAndCitesDocumentChangeSpan() {
@@ -82,19 +136,14 @@ public sealed class SpaceRegionTests {
             Modified: [new ChangedElementBox(202, "far-mod", "Walls", new(-20, -20, 0, -15, -15, 3), Readable: true)],
             Deleted: [999]);
 
-        var result = Searched.Rebase([ObservedSource(Host, before)], observed, [ObservedSource(Host, after)], [delta]);
+        var result = Searched.Rebase(observed, [ObservedSource(Host, after)], [delta]);
 
         Assert.That(result.Rebase.Kind, Is.EqualTo(RegionRebaseKind.OutsideReach));
-        Assert.That(result.Rebase.ClearValid, Is.True);
-        Assert.That(result.Rebase.BlockedValid, Is.True);
-        Assert.That(result.Rebase.Keeps(RouteVerdict.Clear), Is.True);
-        Assert.That(result.Rebase.Keeps(RouteVerdict.Blocked), Is.True);
-        Assert.That(result.Rebase.Keeps(RouteVerdict.Unknown), Is.False);
         Assert.That(result.Rebase.Gap, Is.Null);
         Assert.That(result.Rebase.Spans.Single(), Is.EqualTo(new SourceRebaseSpan(Host, span)));
         Assert.That(result.Region, Is.Not.Null);
         Assert.That(result.Region!.Revision, Is.EqualTo(10));
-        Assert.That(result.Region.Gap(Searched with { Revision = 10 }), Is.Null);
+        Assert.That(result.Region.CoverageGap(Searched with { Revision = 10, Sources = [ObservedSource(Host, after)] }), Is.Null);
     }
 
     [Test]
@@ -108,14 +157,10 @@ public sealed class SpaceRegionTests {
             Modified: [],
             Deleted: []);
 
-        var addedResult = Searched.Rebase([ObservedSource(Host, before)], [], [ObservedSource(Host, after)], [addedDelta]);
+        var addedResult = Searched.Rebase([], [ObservedSource(Host, after)], [addedDelta]);
 
         Assert.That(addedResult.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Entrant));
         Assert.That(addedResult.Region, Is.Null);
-        Assert.That(addedResult.Rebase.ClearValid, Is.False);
-        Assert.That(addedResult.Rebase.BlockedValid, Is.False);
-        Assert.That(addedResult.Rebase.Keeps(RouteVerdict.Clear), Is.False);
-        Assert.That(addedResult.Rebase.Keeps(RouteVerdict.Blocked), Is.False);
         Assert.That(addedResult.Rebase.Entrants.Single(), Is.EqualTo(
             new RegionRebaseSubject(Host, "doc", "equip-1", 301, "Ducts", entrantBox)));
         Assert.That(addedResult.Rebase.Reason, Does.Contain("equip-1"));
@@ -128,15 +173,14 @@ public sealed class SpaceRegionTests {
             Modified: [new ChangedElementBox(302, "moved-in", "Walls", new(9, 9, 9, 12, 12, 12), Readable: true)],
             Deleted: [101]);
 
-        var movedInResult = Searched.Rebase([ObservedSource(Host, before)], priorObserved, [ObservedSource(Host, after)], [movedInDelta]);
+        var movedInResult = Searched.Rebase(priorObserved, [ObservedSource(Host, after)], [movedInDelta]);
         Assert.That(movedInResult.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Entrant));
-        Assert.That(movedInResult.Rebase.ClearValid, Is.False);
         Assert.That(movedInResult.Rebase.Entrants.Select(e => e.UniqueId), Is.EqualTo(new[] { "moved-in" }));
         Assert.That(movedInResult.Rebase.Departures.Select(d => d.UniqueId), Is.EqualTo(new[] { "old-wall" }));
     }
 
     [Test]
-    public void RebaseDepartureKeepsClearValidAndStalesBlockedForDeletedAndMovedOutObservedIds() {
+    public void RebaseDepartureNamesDeletedAndMovedOutObservedIds() {
         var before = Basis("doc", 9);
         var after = Basis("doc", 10);
         var span = new DocumentChangeSpan(before, after);
@@ -148,14 +192,10 @@ public sealed class SpaceRegionTests {
 
         // 1. Deleted observed element (cannot be resolved in Revit later; named via region's observed id map).
         var deletedDelta = new SourceChangeDelta(Host, span, Complete: true, Added: [], Modified: [], Deleted: [101]);
-        var deletedResult = Searched.Rebase([ObservedSource(Host, before)], observed, [ObservedSource(Host, after)], [deletedDelta]);
+        var deletedResult = Searched.Rebase(observed, [ObservedSource(Host, after)], [deletedDelta]);
 
         Assert.That(deletedResult.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Departure));
         Assert.That(deletedResult.Region, Is.Null);
-        Assert.That(deletedResult.Rebase.ClearValid, Is.True);
-        Assert.That(deletedResult.Rebase.BlockedValid, Is.False);
-        Assert.That(deletedResult.Rebase.Keeps(RouteVerdict.Clear), Is.True);
-        Assert.That(deletedResult.Rebase.Keeps(RouteVerdict.Blocked), Is.False);
         Assert.That(deletedResult.Rebase.Departures.Single(), Is.EqualTo(
             new RegionRebaseSubject(Host, "doc", "deleted-obstacle", 101, "Ducts", priorBox)));
         Assert.That(deletedResult.Rebase.Spans.Single().Span, Is.EqualTo(span));
@@ -164,12 +204,26 @@ public sealed class SpaceRegionTests {
         var movedOutDelta = new SourceChangeDelta(Host, span, Complete: true, Added: [],
             Modified: [new ChangedElementBox(102, "moved-obstacle", "Walls", new(50, 50, 50, 52, 52, 52), Readable: true)],
             Deleted: []);
-        var movedOutResult = Searched.Rebase([ObservedSource(Host, before)], observed, [ObservedSource(Host, after)], [movedOutDelta]);
+        var movedOutResult = Searched.Rebase(observed, [ObservedSource(Host, after)], [movedOutDelta]);
 
         Assert.That(movedOutResult.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Departure));
-        Assert.That(movedOutResult.Rebase.ClearValid, Is.True);
-        Assert.That(movedOutResult.Rebase.BlockedValid, Is.False);
         Assert.That(movedOutResult.Rebase.Departures.Single().UniqueId, Is.EqualTo("moved-obstacle"));
+    }
+
+    [Test]
+    public void OpaqueRollbackWithNoIdsForcesAGapWhileASaveCanAdvance() {
+        var after = Basis("doc", 10);
+        var saved = new SourceChangeDelta(Host, new(Basis("doc", 9), after), true, [], [], []);
+        var rollback = saved with { Complete = false, GapReason = "An edit named no elements." };
+        RegionRebaseResult Check(SourceChangeDelta delta) =>
+            Searched.Rebase([], [ObservedSource(Host, after)], [delta]);
+
+        Assert.That(Check(saved).Rebase.Kind, Is.EqualTo(RegionRebaseKind.OutsideReach));
+        var result = Check(rollback);
+        Assert.That(result.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
+        Assert.That(result.Rebase.Gap, Is.EqualTo(RegionGap.IncompleteInterval));
+        Assert.That(result.Rebase.Reason, Is.EqualTo(rollback.GapReason));
+        Assert.That(result.Region, Is.Null);
     }
 
     [Test]
@@ -177,35 +231,30 @@ public sealed class SpaceRegionTests {
         var before = Basis("doc", 9);
         var after = Basis("doc", 10);
         var span = new DocumentChangeSpan(before, after);
-        var priorSources = new[] { ObservedSource(Host, before) };
         var currentSources = new[] { ObservedSource(Host, after) };
 
         var cases = new[] {
             // Incomplete SDK interval
-            Searched.Rebase(priorSources, [], currentSources,
+            Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: false, [], [], [], "history overflow")]),
             // Missing delta for edited source
-            Searched.Rebase(priorSources, [], currentSources, []),
+            Searched.Rebase([], currentSources, []),
             // Unreadable added element
-            Searched.Rebase(priorSources, [], currentSources,
+            Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: true,
                     [new ChangedElementBox(401, null, null, null, Readable: false)], [], [])]),
             // Readable model element with missing bounds
-            Searched.Rebase(priorSources, [], currentSources,
+            Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, span, Complete: true,
                     [new ChangedElementBox(402, "no-box", "Ducts", null, Readable: true)], [], [])]),
             // Mismatched span basis
-            Searched.Rebase(priorSources, [], currentSources,
+            Searched.Rebase([], currentSources,
                 [new SourceChangeDelta(Host, new DocumentChangeSpan(Basis("doc", 8), after), Complete: true, [], [], [])])
         };
 
         foreach (var result in cases) {
             Assert.That(result.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
             Assert.That(result.Rebase.Gap, Is.EqualTo(RegionGap.IncompleteInterval));
-            Assert.That(result.Rebase.ClearValid, Is.False);
-            Assert.That(result.Rebase.BlockedValid, Is.False);
-            Assert.That(result.Rebase.Keeps(RouteVerdict.Clear), Is.False);
-            Assert.That(result.Rebase.Keeps(RouteVerdict.Blocked), Is.False);
             Assert.That(result.Region, Is.Null);
         }
 
@@ -213,8 +262,8 @@ public sealed class SpaceRegionTests {
         var link = new Placement("doc", "link-1");
         var linkBefore = Basis("link-doc", 1);
         var linkAfter = Basis("link-doc", 2);
-        var linkGap = Searched.Rebase(
-            [ObservedSource(Host, before), ObservedSource(link, linkBefore)],
+        var linked = Searched with { Sources = [ObservedSource(Host, before), ObservedSource(link, linkBefore)] };
+        var linkGap = linked.Rebase(
             [],
             [ObservedSource(Host, before), ObservedSource(link, linkAfter)],
             [new SourceChangeDelta(link, new DocumentChangeSpan(linkBefore, linkAfter), Complete: false, [], [], [])]);

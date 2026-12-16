@@ -34,6 +34,10 @@ public sealed class SpaceRollbackEpochProofTests {
             }
             document.SaveAs(Path.Combine(directory, "host.rvt"));
             var before = Read();
+            var uid = subject.UniqueId;
+            var corridor = new RouteRequest([-3, -6, -2, 4, 7, 3],
+                new([0.5, -5, 0.5], [0, 1, 0], 1), new([0.5, 6, 0.5], [0, -1, 0], 1),
+                0.5, 0.5, 0.1, 0.5, 1, CheckPolyline: [[0.5, -5, 0.5], [0.5, 6, 0.5]]);
             using (var group = new TransactionGroup(document, "Restore geometry witness")) {
                 group.Start();
                 var basis = PeDocumentIdentity.Observe(document);
@@ -46,6 +50,10 @@ public sealed class SpaceRollbackEpochProofTests {
                 Assert.That(moved.Fence, Is.EqualTo(basis.Fence));
                 Assert.That(moved.Revision, Is.GreaterThan(basis.Revision));
                 Assert.That(Read(), Is.Not.EqualTo(before));
+                var clear = Routing.Route(document, corridor);
+                Assert.That(clear.Certified.Single().Verdict, Is.EqualTo(RouteVerdict.Clear));
+                Assert.That(clear.Evidence.SearchedRegion, Is.Not.Null);
+                Assert.That(Routing.Route(document, corridor).Evidence.Reused, Is.True);
                 group.RollBack();
                 Assert.That(changedIds, Is.Zero, "Fixture must exercise Revit's empty rollback delta.");
                 var restored = PeDocumentIdentity.Observe(document);
@@ -53,6 +61,22 @@ public sealed class SpaceRollbackEpochProofTests {
                 Assert.That(restored, Is.EqualTo(tracker.Track(document).Basis));
                 Assert.That(restored.Revision, Is.GreaterThan(moved.Revision),
                     "Dropping the empty rollback event leaves the moved capture's revision current.");
+            }
+            var rechecked = Routing.Route(document, corridor);
+            Assert.That(rechecked.Evidence.Reused, Is.False);
+            Assert.That(rechecked.Evidence.Rebase?.Kind, Is.EqualTo(RegionRebaseKind.Gap));
+            Assert.That(rechecked.Certified, Is.Empty);
+            var blocked = rechecked.Advisory.Single();
+            Assert.That(blocked.Verdict, Is.EqualTo(RouteVerdict.Blocked));
+            Assert.That(blocked.Obstacle?.SubjectUniqueId, Is.EqualTo(uid));
+            // An open transaction bypasses both session reuse and the saved host pack.
+            using (var fresh = new Transaction(document, "Independent corridor read")) {
+                fresh.Start();
+                var cold = Routing.Route(document, corridor);
+                Assert.That(cold.Evidence.Reused, Is.False);
+                Assert.That(cold.Advisory.Single().Verdict, Is.EqualTo(blocked.Verdict));
+                Assert.That(cold.Advisory.Single().Obstacle, Is.EqualTo(blocked.Obstacle));
+                fresh.RollBack();
             }
             Assert.That(Read(), Is.EqualTo(before), "The restored capture must contain the original native geometry.");
             Assert.That(document.IsModified, Is.False);

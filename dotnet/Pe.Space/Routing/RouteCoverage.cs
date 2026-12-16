@@ -10,18 +10,24 @@ public sealed partial class CorridorRouter {
     private string? ReadObstacles<T>(SpatialEvidence evidence, IReadOnlyList<RouteSource<T>> sources,
         List<Obstacle> obstacles, CancellationToken cancellation) where T : struct, ITriangle {
         if (evidence.Revision is not { } revision || string.IsNullOrWhiteSpace(evidence.DocumentKey)
-            || evidence.Sources.SingleOrDefault(s => s.Placement.LinkUniqueId is null)?.Revision.Opening is not { } opening)
-            return "Missing document observation.";
-        try { evidence.RequireBasis(evidence.DocumentKey, revision, opening); }
+            || evidence.SearchedRegion is not { } region)
+            return "Missing document or searched region.";
+        try { evidence.RequireBasis(evidence.DocumentKey, revision, region.Fence); }
         catch (InvalidOperationException error) { return error.Message; }
         var gate = evidence.Resolved;
+        // Resolved categories describe the rows found. The search must have admitted every category.
+        var asked = new SearchedRegion(evidence.DocumentKey, region.Fence, revision, this.Corridor,
+            gate with { Categories = [] }, [], evidence.Sources);
+        if (region.Reach != this.Corridor || region.Rules.Scope != this.Corridor || region.Omissions.Count != 0
+            || region.CoverageGap(asked) is not null)
+            return "No complete matching corridor search.";
         var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);
         var uncertain = evidence.Coverage.Count != 0 || evidence.Sources.Any(s => s.Availability != SceneSourceState.Loaded)
             || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != "native-mesh"
             || !gate.Kinds.Contains(PrimKind.Solid) || !gate.Kinds.Contains(PrimKind.Mesh)
             || !categories.SetEquals(sources.SelectMany(s => s.Rows).Select(row => row.Category))
             || !new HashSet<SourceKind>(gate.Sources).SetEquals(sources.Select(s => s.Kind))
-            || gate.Scope != this.Corridor || gate.Reach is not { Count: 1 } || !this.FullReach(gate.Reach[0])
+            || gate.Scope != this.Corridor || !gate.CoversBox(this.Corridor)
             ? "Incomplete or untrusted corridor coverage." : null;
         var missing = new HashSet<SubjectExclusion>();
         var seen = new HashSet<SubjectExclusion>();
@@ -90,18 +96,6 @@ public sealed partial class CorridorRouter {
         }
         if (placements.Count != 0 || missing.Count != 0) return "Missing source or acquired element.";
         return uncertain;
-    }
-
-    private bool FullReach(IReadOnlyList<double> vertices) {
-        if (vertices.Count != 24) return false;
-        var b = this.Corridor;
-        var corners = new HashSet<Vec3>();
-        for (var i = 0; i < vertices.Count; i += 3) {
-            var p = new Vec3(vertices[i], vertices[i + 1], vertices[i + 2]);
-            if ((p.X != b.MinX && p.X != b.MaxX) || (p.Y != b.MinY && p.Y != b.MaxY)
-                || (p.Z != b.MinZ && p.Z != b.MaxZ) || !corners.Add(p)) return false;
-        }
-        return true;
     }
 
     private static bool RigidFrame(SourceObservation source) {

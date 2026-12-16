@@ -14,10 +14,10 @@ MAGIC = 0x31435350  # "PSC1" little-endian
 # C# owns this contract (Scene.cs, SceneContracts.cs); scene-format-consumers.guard.test.ts keeps these in step.
 FORMAT = "space-scene-v6"
 REPRESENTATIONS = ("mesh", "oriented-box", "run")
-FRAMES = ("bounds", "symbol", "triangles", "link")
+FRAMES = ("bounds", "symbol", "link")
 # Frames that do not follow the element: world bounds, or a link's source bounds through the link transform.
 # A square footprint in one of these is the signature of a rotated object drawn as an envelope (the 45 degree wing).
-# symbol and triangles frames follow the element, so a square footprint there is a square thing.
+# symbol frames follow the element, so a square footprint there is a square thing.
 ENVELOPE_FRAMES = ("bounds", "link")
 EQUAL_XY_FT = 0.01
 NOISE = (("center line", "MEP centre-line helper, not geometry"), ("centerline", "MEP centre-line helper, not geometry"),

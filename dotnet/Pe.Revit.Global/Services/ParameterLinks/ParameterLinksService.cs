@@ -30,14 +30,14 @@ public sealed class ParameterLinksService {
             document => this._storage.Read(document).Profile);
         UpdaterRegistry.RegisterUpdater(this._updater, true);
         documents.Opened += this.OnDocumentOpened;
-        documents.Changed += this.OnDocumentChanged;
+        documents.Observed += this.OnDocumentChanged;
         Log.Information("Parameter Links: service initialized");
     }
 
     public void Shutdown() {
         if (this._documents != null) {
             this._documents.Opened -= this.OnDocumentOpened;
-            this._documents.Changed -= this.OnDocumentChanged;
+            this._documents.Observed -= this.OnDocumentChanged;
         }
         this._documents = null;
 
@@ -135,11 +135,13 @@ public sealed class ParameterLinksService {
         }
     }
 
-    private void OnDocumentChanged(TrackedDocument tracked, Autodesk.Revit.DB.Events.DocumentChangedEventArgs e) {
+    private void OnDocumentChanged(TrackedDocument tracked, DocumentChange change) {
+        if (change.Kind != DocumentChangeKind.Edit || !change.Complete || DocumentSandbox.RollbackScopeActive
+            || DocumentSandbox.IsSandboxTransaction(change.Transactions)) return;
         try {
             var document = tracked.Resolve();
             if (document.IsFamilyDocument ||
-                !e.GetModifiedElementIds().Contains(document.ProjectInformation.Id))
+                !change.Modified.Contains(document.ProjectInformation.Id.Value()))
                 return;
 
             var read = this._storage.Read(document);

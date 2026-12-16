@@ -17,6 +17,8 @@ public sealed record ObservedRegionElement(
     Aabb? HostBox
 );
 
+public enum ChangeSubject { Obstacle, Level, ElementType, Import }
+
 /// <summary>One element touched in a source's SDK change interval (added or modified),
 /// with its current host-frame bounding box when still present in the source document.</summary>
 public sealed record ChangedElementBox(
@@ -24,7 +26,8 @@ public sealed record ChangedElementBox(
     string? UniqueId,
     string? Category,
     Aabb? CurrentHostBox,
-    bool Readable
+    bool Readable,
+    ChangeSubject Subject = ChangeSubject.Obstacle
 );
 
 /// <summary>Pure portable projection of SDK <c>PeDocumentIdentity.ChangesSince</c> for one source opening.</summary>
@@ -44,67 +47,61 @@ public sealed record SourceChangeDelta(
 public sealed record RegionRebaseResult(RegionRebase Rebase, SearchedRegion? Region);
 
 public static class SearchedRegionExtensions {
-    /// <summary>Null when <paramref name="searched" /> alone proves complete coverage for <paramref name="asked" />;
-    /// otherwise the first gap. A different revision without a rebase is an <see cref="RegionGap.IncompleteInterval" />.
-    /// Rules may only narrow: the question may look at fewer sources, categories and kinds, and exclude more.
-    /// Empty <c>searched.Rules.Categories</c> means all categories were acquired without restriction.</summary>
-    public static RegionGap? Gap(this SearchedRegion searched, SearchedRegion asked) {
+    /// <summary>A stale observation may be rechecked, but only a null result authorizes a hit.</summary>
+    public static RegionGap? CoverageGap(this SearchedRegion searched, SearchedRegion asked) {
         if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
         if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
-        if (asked.Revision != searched.Revision) return RegionGap.IncompleteInterval;
-        return searched.CoverageGap(asked);
+        if (!searched.Reach.Contains(asked.Reach) || !searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
+        if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
+        if (searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
+                || o.Box is not { } box || box.Overlaps(asked.Reach))) return RegionGap.Omitted;
+        if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
+            return RegionGap.IncompleteInterval;
+        return null;
     }
 
-    /// <summary>Null when <paramref name="searched" /> covers <paramref name="asked" /> on document, opening, reach,
-    /// rules, and omissions, ignoring revision so callers can test whether rebasing across revisions is worthwhile.</summary>
-    public static RegionGap? StaticGap(this SearchedRegion searched, SearchedRegion asked) {
-        if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
-        if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
-        return searched.CoverageGap(asked);
-    }
+    private static bool HasBasis(this SearchedRegion region) =>
+        SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence)
+        && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);
 
-    /// <summary>Whether a prior route verdict survives this rebase: CLEAR holds across OutsideReach and Departure;
-    /// BLOCKED/advisory holds across OutsideReach only; UNKNOWN never becomes valid.</summary>
-    public static bool Keeps(this RegionRebase rebase, RouteVerdict verdict) => verdict switch {
-        RouteVerdict.Clear => rebase.ClearValid,
-        RouteVerdict.Blocked => rebase.BlockedValid,
-        _ => false
-    };
+    /// <summary>One axis-aligned search must witness all eight corners. A null reach denotes the whole model.</summary>
+    public static bool CoversBox(this Resolved rules, Aabb box) {
+        if (rules.Reach is null) return rules.Scope is null;
+        if (rules.Scope != box || rules.Reach.Count != 1 || rules.Reach[0] is not { Count: 24 } vertices) return false;
+        var corners = new HashSet<Vec3>();
+        for (var i = 0; i < vertices.Count; i += 3) {
+            var p = new Vec3(vertices[i], vertices[i + 1], vertices[i + 2]);
+            if ((p.X != box.MinX && p.X != box.MaxX) || (p.Y != box.MinY && p.Y != box.MaxY)
+                || (p.Z != box.MinZ && p.Z != box.MaxZ)) return false;
+            corners.Add(p);
+        }
+        // Vertical probes and planar slices repeat corners on each zero-width axis.
+        return corners.Count == (box.MinX == box.MaxX ? 1 : 2) * (box.MinY == box.MaxY ? 1 : 2)
+            * (box.MinZ == box.MaxZ ? 1 : 2);
+    }
 
     /// <summary>Rebase <paramref name="searched" /> across the SDK change intervals for every contributing source opening.
     /// Any incomplete, unreadable, or missing interval produces an explicit <see cref="RegionRebaseKind.Gap" />,
     /// never a false CLEAR.</summary>
     public static RegionRebaseResult Rebase(
         this SearchedRegion searched,
-        IReadOnlyList<SourceObservation> priorSources,
         IReadOnlyList<ObservedRegionElement> observed,
         IReadOnlyList<SourceObservation> currentSources,
         IReadOnlyList<SourceChangeDelta> deltas
     ) {
         var spans = new List<SourceRebaseSpan>();
 
-        var priorHost = priorSources.SingleOrDefault(s => s.Placement.LinkUniqueId is null && s.Availability == SceneSourceState.Loaded);
-        var currentHost = currentSources.SingleOrDefault(s => s.Placement.LinkUniqueId is null && s.Availability == SceneSourceState.Loaded);
-        if (priorHost is null || currentHost is null || currentHost.DocumentKey != searched.HostDocumentKey)
-            return GapResult(RegionGap.OtherDocument, "Host document changed or is missing.", spans);
-        if (currentHost.Revision.Opening != searched.Fence || priorHost.Revision.Opening != searched.Fence)
-            return GapResult(RegionGap.OtherOpening, "Host document opening fence changed.", spans);
-        if (priorHost.Revision.Basis is { } hostBefore && hostBefore.Revision != searched.Revision)
-            return GapResult(RegionGap.IncompleteInterval, "Prior host basis revision does not match searched region.", spans);
-        if (priorSources.Count != currentSources.Count)
-            return GapResult(RegionGap.IncompleteInterval, "Contributing source set changed.", spans);
+        var currentHost = currentSources.FirstOrDefault(s => s.Placement.LinkUniqueId is null);
+        if (currentHost?.Revision.ChangeRevision is not { } revision || !searched.HasBasis()
+            || !SourceObservations.HasBasis(currentSources, searched.HostDocumentKey, revision, searched.Fence)
+            || searched.Sources.Count != currentSources.Count)
+            return GapResult(RegionGap.IncompleteInterval, "Missing, duplicate or inconsistent source basis.", spans);
 
-        var currentByPlacement = new Dictionary<Placement, SourceObservation>(currentSources.Count);
-        foreach (var source in currentSources) {
-            if (currentByPlacement.ContainsKey(source.Placement))
-                return GapResult(RegionGap.IncompleteInterval, "Duplicate source placement in current observation.", spans);
-            currentByPlacement.Add(source.Placement, source);
-        }
-
+        var currentByPlacement = currentSources.ToDictionary(s => s.Placement);
         var deltaByPlacement = new Dictionary<Placement, SourceChangeDelta>(deltas.Count);
         foreach (var delta in deltas) {
-            if (deltaByPlacement.ContainsKey(delta.Placement))
-                return GapResult(RegionGap.IncompleteInterval, "Duplicate change delta for a source placement.", spans);
+            if (!currentByPlacement.ContainsKey(delta.Placement) || deltaByPlacement.ContainsKey(delta.Placement))
+                return GapResult(RegionGap.IncompleteInterval, "Unknown or duplicate source change delta.", spans);
             deltaByPlacement.Add(delta.Placement, delta);
         }
 
@@ -118,57 +115,55 @@ public static class SearchedRegionExtensions {
         var departures = new List<RegionRebaseSubject>();
         var departureKeys = new HashSet<(Placement, long)>();
 
-        foreach (var prior in priorSources) {
+        foreach (var prior in searched.Sources) {
             if (!currentByPlacement.TryGetValue(prior.Placement, out var current))
                 return GapResult(RegionGap.IncompleteInterval, "A source placement disappeared.", spans);
-            if (prior.Availability != current.Availability)
-                return GapResult(RegionGap.IncompleteInterval, "Source availability changed.", spans);
+            if (prior.Availability != current.Availability || prior.OpenWorksets != current.OpenWorksets)
+                return GapResult(RegionGap.IncompleteInterval, "Source availability or open worksets changed.", spans);
             if (!prior.ToHost.SequenceEqual(current.ToHost))
                 return GapResult(RegionGap.IncompleteInterval, "Source placement transform changed.", spans);
-            if (prior.DocumentKey != current.DocumentKey)
-                return GapResult(RegionGap.OtherDocument, "Source document key changed.", spans);
-            if (prior.Availability != SceneSourceState.Loaded)
-                continue;
 
             var priorBasis = prior.Revision.Basis;
             var currentBasis = current.Revision.Basis;
-            if (priorBasis is null || currentBasis is null || string.IsNullOrEmpty(current.DocumentKey))
+            if (priorBasis is null || currentBasis is null)
                 return GapResult(RegionGap.IncompleteInterval, "Missing SDK DocumentBasis for loaded source.", spans);
             if (priorBasis.Key != currentBasis.Key)
                 return GapResult(RegionGap.OtherDocument, "Source document key changed.", spans);
             if (priorBasis.Source != currentBasis.Source || priorBasis.Fence != currentBasis.Fence)
                 return GapResult(RegionGap.OtherOpening, "Source opening fence changed.", spans);
 
+            if (priorBasis == currentBasis && prior.Revision.Version != current.Revision.Version)
+                return GapResult(RegionGap.IncompleteInterval, "Source version changed without an SDK revision.", spans);
+
             var expectedSpan = new DocumentChangeSpan(priorBasis, currentBasis);
             spans.Add(new SourceRebaseSpan(prior.Placement, expectedSpan));
 
-            var hasDelta = deltaByPlacement.TryGetValue(prior.Placement, out var delta);
-            if (priorBasis == currentBasis) {
-                if (!hasDelta) continue;
-                if (!delta!.Complete)
-                    return GapResult(RegionGap.IncompleteInterval, delta.GapReason ?? "Incomplete SDK change interval.", spans);
-                if (delta.Span is not null && delta.Span != expectedSpan)
-                    return GapResult(RegionGap.IncompleteInterval, "SDK change span does not match source basis.", spans);
-            } else {
-                if (!hasDelta)
-                    return GapResult(RegionGap.IncompleteInterval, "Missing SDK change interval for edited source.", spans);
-                if (!delta!.Complete)
-                    return GapResult(RegionGap.IncompleteInterval, delta.GapReason ?? "Incomplete SDK change interval.", spans);
-                if (delta.Span != expectedSpan)
-                    return GapResult(RegionGap.IncompleteInterval, "SDK change span does not match source basis.", spans);
+            if (!deltaByPlacement.TryGetValue(prior.Placement, out var delta)) {
+                if (priorBasis == currentBasis) continue;
+                return GapResult(RegionGap.IncompleteInterval, "Missing SDK change interval for edited source.", spans);
             }
+            if (!delta.Complete)
+                return GapResult(RegionGap.IncompleteInterval, delta.GapReason ?? "Incomplete SDK change interval.", spans);
+            if (delta.Span != expectedSpan)
+                return GapResult(RegionGap.IncompleteInterval, "SDK change span does not match source basis.", spans);
 
-            var docKey = current.DocumentKey;
+            var curves = searched.Rules.Kinds.Contains(PrimKind.Curve2D);
+            // Deleted ids have no class left to inspect. A deleted level can change every CAD ribbon.
+            if ((curves && delta.Deleted.Count != 0) || delta.Added.Concat(delta.Modified).Any(e =>
+                    e.Subject == ChangeSubject.ElementType || curves && e.Subject == ChangeSubject.Level))
+                return GapResult(RegionGap.IncompleteInterval, "A geometry dependency may have changed.", spans);
+            var docKey = currentBasis.Key;
             var deletedSet = delta.Deleted.Count > 0 ? new HashSet<long>(delta.Deleted) : null;
 
             foreach (var added in delta.Added) {
+                if (added.Subject == ChangeSubject.Level) continue;
                 if (!added.Readable) {
                     if (deletedSet is not null && deletedSet.Contains(added.ElementId)) continue;
                     return GapResult(RegionGap.IncompleteInterval, $"Added element {added.ElementId} could not be read.", spans);
                 }
                 if (IsExcludedByRules(searched.Rules, docKey, prior.Placement, added.UniqueId, added.Category))
                     continue;
-                if (added.CurrentHostBox is not { } box)
+                if (added.BoundsFor(searched.Reach, curves) is not { } box)
                     return GapResult(RegionGap.IncompleteInterval, $"Added element {added.ElementId} has unreadable bounds.", spans);
                 if (box.Overlaps(searched.Reach) && entrantKeys.Add((prior.Placement, added.ElementId)))
                     entrants.Add(new RegionRebaseSubject(prior.Placement, docKey, added.UniqueId ?? added.ElementId.ToString(),
@@ -176,6 +171,7 @@ public static class SearchedRegionExtensions {
             }
 
             foreach (var modified in delta.Modified) {
+                if (modified.Subject == ChangeSubject.Level) continue;
                 if (!modified.Readable) {
                     if (deletedSet is not null && deletedSet.Contains(modified.ElementId)) continue;
                     return GapResult(RegionGap.IncompleteInterval, $"Modified element {modified.ElementId} could not be read.", spans);
@@ -185,7 +181,7 @@ public static class SearchedRegionExtensions {
                 var category = modified.Category ?? priorObs?.Category;
                 if (!wasObserved && IsExcludedByRules(searched.Rules, docKey, prior.Placement, uniqueId, category))
                     continue;
-                if (modified.CurrentHostBox is not { } newBox)
+                if (modified.BoundsFor(searched.Reach, curves) is not { } newBox)
                     return GapResult(RegionGap.IncompleteInterval, $"Modified element {modified.ElementId} has unreadable bounds.", spans);
 
                 if (newBox.Overlaps(searched.Reach)) {
@@ -219,8 +215,6 @@ public static class SearchedRegionExtensions {
                     spans,
                     entrants,
                     departures,
-                    ClearValid: false,
-                    BlockedValid: false,
                     Gap: null,
                     Reason: DescribeEntrants(entrants)),
                 Region: null);
@@ -233,39 +227,30 @@ public static class SearchedRegionExtensions {
                     spans,
                     entrants,
                     departures,
-                    ClearValid: true,
-                    BlockedValid: false,
                     Gap: null,
                     Reason: DescribeDepartures(departures)),
                 Region: null);
         }
 
-        var rebased = searched with { Revision = currentHost.Revision.Basis!.Revision };
+        var rebased = searched with { Revision = revision, Sources = currentSources };
         return new RegionRebaseResult(
             new RegionRebase(
                 RegionRebaseKind.OutsideReach,
                 spans,
                 entrants,
                 departures,
-                ClearValid: true,
-                BlockedValid: true,
                 Gap: null,
                 Reason: "All edits in the interval lie outside searched reach."),
             Region: rebased);
     }
 
-    /// <summary>True when both source lists represent the exact same placements, documents, revisions,
-    /// openings, availability states, and source-to-host transforms.</summary>
-    public static bool SameSources(IReadOnlyList<SourceObservation> left, IReadOnlyList<SourceObservation> right) =>
-        left.Count == right.Count
-        && left.All(s => right.Any(o => o.Placement == s.Placement && o.DocumentKey == s.DocumentKey
-            && o.Revision == s.Revision && o.Availability == s.Availability && o.ToHost.SequenceEqual(s.ToHost)));
+    // A flat import can produce a ribbon up to the level above it. Use the same upward
+    // extent as the acquisition planner even when the native box is below the question.
+    public static Aabb ImportReach(this Aabb native, Aabb scope) =>
+        native with { MaxZ = Math.Max(native.MaxZ, scope.MaxZ) };
 
-    private static RegionGap? CoverageGap(this SearchedRegion searched, SearchedRegion asked) {
-        if (!searched.Reach.Contains(asked.Reach)) return RegionGap.OutsideReach;
-        if (!Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
-        return searched.Omissions.Any(o => o.Box is not { } box || box.Overlaps(asked.Reach)) ? RegionGap.Omitted : null;
-    }
+    private static Aabb? BoundsFor(this ChangedElementBox edit, Aabb scope, bool curves) =>
+        curves && edit.Subject == ChangeSubject.Import ? edit.CurrentHostBox?.ImportReach(scope) : edit.CurrentHostBox;
 
     private static bool IsExcludedByRules(Resolved rules, string docKey, Placement placement, string? uniqueId, string? category) {
         if (uniqueId is not null && rules.Exclusions.Any(e =>
@@ -283,8 +268,6 @@ public static class SearchedRegionExtensions {
             spans,
             [],
             [],
-            ClearValid: false,
-            BlockedValid: false,
             Gap: gap,
             Reason: reason), null);
 
@@ -297,7 +280,7 @@ public static class SearchedRegionExtensions {
     private static string DescribeDepartures(IReadOnlyList<RegionRebaseSubject> departures) {
         var names = string.Join(", ", departures.Take(3).Select(FormatSubject));
         var extra = departures.Count > 3 ? $" (+{departures.Count - 3} more)" : "";
-        return $"Observed element departed searched region: {names}{extra}; CLEAR remains valid, BLOCKED/advisory is stale.";
+        return $"Observed element departed searched region: {names}{extra}.";
     }
 
     private static string FormatSubject(RegionRebaseSubject subject) =>

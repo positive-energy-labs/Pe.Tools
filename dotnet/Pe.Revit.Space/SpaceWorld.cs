@@ -24,7 +24,7 @@ public static class SpaceWorld {
     /// <summary>Explicit whole-model geometry door for scripts and Pods. Cold Chadds costs 220 s and +9.4 GiB;
     /// native geometry remains until document close. Prefer scoped reads for smaller questions.</summary>
     public static World Prepare(Document document) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document));
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.BuildAll(document);
         LinkedGeometryStore.Prune();
         return world;
@@ -40,28 +40,21 @@ public static class SpaceWorld {
     ///     2.75 M triangles, and no default question asks for Curve2D.
     /// </summary>
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document), scope, curves);
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
         LinkedGeometryStore.Prune();
         return world;
     }
 
     internal static World SceneSources(Document document) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document));
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value);
         world.InitializeSources(document);
         return world;
     }
 
-    public static long Epoch(Document document) => PeDocumentIdentity.Observe(document).Revision;
-
     internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) {
         var basis = PeDocumentIdentity.Observe(document);
         return new(new(basis.Key, basis.Fence), basis.Revision);
-    }
-
-    internal static SourceRevision Revision(Document document, string? version) {
-        var wire = PeDocumentIdentity.Observe(document).ToWire();
-        return new(RevisionKind.Observed, wire.Revision, version, null, wire.Fence, wire);
     }
 }
 
@@ -81,8 +74,8 @@ public sealed class World {
     internal IReadOnlyList<SourceObservation> Observations => this._observations;
     public GeometryCost? GeometryCost => this.Acquisition?.Report();
 
-    internal World(string hostKey, long epoch, Aabb? scope = null, bool curves = true) {
-        this.HostDocumentKey = hostKey; this.CurrentEpoch = epoch; this.Scope = scope; this.Curves = curves;
+    internal World(string hostKey, Aabb? scope = null, bool curves = true) {
+        this.HostDocumentKey = hostKey; this.Scope = scope; this.Curves = curves;
     }
     public string HostDocumentKey { get; }
     /// <summary>The host-frame box this world was read for; null when it holds the whole model.</summary>
@@ -90,7 +83,7 @@ public sealed class World {
     /// <summary>Whether CAD imports were read as Curve2D ribbons. A whole-model world always reads them.</summary>
     public bool Curves { get; }
     public long CurrentEpoch { get; private set; }
-    public DateTime BuiltUtc { get; private set; }
+    public DateTime BuiltUtc { get; internal set; }
     internal IReadOnlyList<Partition> Partitions => this._partitions;
     internal Document HostDocument => this._partitions[0].Doc;
     private readonly List<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> _unread = [];
@@ -98,10 +91,10 @@ public sealed class World {
     internal IReadOnlyList<(long LinkInstanceId, string UniqueId, string Name, SceneSourceState State, Transform Transform)> Unread => this._unread;
 
     internal void InitializeSources(Document host) {
-        var hostBasis = PeDocumentIdentity.Observe(host).ToWire();
-        this.CurrentEpoch = hostBasis.Revision;
-        this.HostFence = hostBasis.Fence;
-        this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
+        var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host));
+        this._partitions.Add(primary);
+        this.CurrentEpoch = primary.SessionScope.Basis.Revision;
+        this.HostFence = primary.SessionScope.Basis.Fence;
         var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
         var source = 1;
         foreach (var link in links) {
@@ -120,9 +113,9 @@ public sealed class World {
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
-            SpaceWorld.Revision(p.Doc, Version(p.Doc)), Matrix(p.Transform), SceneSourceState.Loaded))
+            Revision(p.SessionScope.Basis, Version(p.Doc)), Matrix(p.Transform), SceneSourceState.Loaded, p.SessionScope.Worksets))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
-                new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
+                new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State, ""))).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
 
@@ -131,12 +124,10 @@ public sealed class World {
         this.AcquisitionRequested = true;
         var asked = this.AskedRegion(SessionAcquisition.WholeModelReach, curves: true);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out var covered, out rebase)) {
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
-            this.SearchedRegion = covered;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
-            this.BuiltUtc = DateTime.UtcNow;
             return;
         }
         this.Rebase = rebase;
@@ -148,7 +139,7 @@ public sealed class World {
         this.SearchedRegion = recorded;
         if (!host.IsModifiable) {
             var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-            SessionAcquisition.RecordRegion(recorded, this._observations, entries, wholeModel: true);
+            SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
         }
     }
 
@@ -159,12 +150,10 @@ public sealed class World {
         var scope = this.Scope!.Value;
         var asked = this.AskedRegion(scope, this.Curves);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out var covered, out rebase)) {
+        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
-            this.SearchedRegion = covered;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
-            this.BuiltUtc = DateTime.UtcNow;
             return;
         }
         this.Rebase = rebase;
@@ -177,12 +166,12 @@ public sealed class World {
             partition.Build(this.CurrentEpoch, partition.Load(plan).Kept, this.Curves);
         }
         this.BuiltUtc = DateTime.UtcNow;
-        if (SessionAcquisition.ReachCoversScope(reach, scope)) {
+        if (asked.Rules.CoversBox(scope)) {
             var recorded = asked with { Omissions = this.OmissionsFor(this._partitions) };
             this.SearchedRegion = recorded;
             if (!host.IsModifiable) {
                 var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-                SessionAcquisition.RecordRegion(recorded, this._observations, entries, wholeModel: false);
+                SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
             }
         }
     }
@@ -202,7 +191,7 @@ public sealed class World {
             this.Reach,
             this.Representation,
             this.AcquisitionRequested),
-        []);
+        [], this._observations);
 
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
         var list = new List<Omission>();
@@ -219,7 +208,8 @@ public sealed class World {
                     _ => (CoverageReason?)null
                 };
                 if (reason is { } gapReason)
-                    list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason, partition.KnownBox(acq.SubjectUniqueId)));
+                    list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
+                        gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
         return list.Distinct().ToArray();
     }
@@ -257,6 +247,9 @@ public sealed class World {
             Rebase = this.AcquisitionRequested ? this.Rebase : null
         };
     }
+
+    private static SourceRevision Revision(DocumentBasisRef basis, string? version) =>
+        new(RevisionKind.Observed, basis.Revision, version, null, basis.Fence, basis);
 
     private static string? Version(Document document) {
         try { using var version = Document.GetDocumentVersion(document); return version.VersionGUID == Guid.Empty ? null : version.VersionGUID.ToString("D"); }
