@@ -1,6 +1,6 @@
 import { Suspense, useMemo, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { routeAddress, type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
+import { type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { DUCTS_DETAIL_LIMIT } from "@pe/ducts-contract/duct-systems/ducts-read";
@@ -82,12 +82,7 @@ function useDuctSystemsScreen(
     () => openSet(page.system, (system) => patch({ system }), { max: DUCTS_DETAIL_LIMIT }),
     [page.system, patch],
   );
-  const pose = picturePose(
-    page,
-    selected,
-    (change) => patch(routeAddress("duct-systems").schema.partial().parse(change)),
-    select,
-  );
+  const pose = picturePose(page, selected, patch, select);
   const onSelect = (id: string) => void select(id ? [id] : []);
   const fanScope = page.fan ?? null;
 
@@ -165,7 +160,7 @@ function useDuctSystemsScreen(
     selected: selected,
     onSelect: onSelect,
     onPose: pose.setPage,
-    onQuery: (change) => void patch(routeAddress("duct-systems").schema.partial().parse(change)),
+    onQuery: (change) => void patch(change),
   };
 
   const attention = useDuctAttention(pricing.data?.network ?? network.data ?? undefined, selected);
