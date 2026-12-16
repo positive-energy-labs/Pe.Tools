@@ -15,6 +15,7 @@ import { HttpRouter } from "effect/http";
 import { z } from "zod";
 import { stateScope } from "./desktop-config.ts";
 import type { Receipt, HostFacts } from "./host-facts.ts";
+import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { readLines } from "./run-files.ts";
 import { bindShellInventory } from "./session-inventory.ts";
@@ -398,7 +399,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
   };
   const machineSpec = {
-    sources: machineSources(journal, fleet, update, config),
+    sources: machineSources(journal, fleet, update, config, (yield* HostLifecycle).handle),
     options: {
       yearsState: hostState().directory("host", config.serviceName),
       shellPublication: () => {

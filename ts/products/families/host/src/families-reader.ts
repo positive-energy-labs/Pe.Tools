@@ -372,7 +372,7 @@ async function readFamiliesProgressively(
               window: "headless",
               links: "allow",
               requestId: crypto.randomUUID(),
-              deadline: new Date(now() + 240_000).toISOString(),
+              deadline: "4m",
             }),
           );
           const openId = opened.document?.openId;

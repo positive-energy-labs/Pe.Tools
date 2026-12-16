@@ -48,7 +48,8 @@ import {
   processWhose,
   type Acquisition,
 } from "./acquisition.ts";
-import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import type { HostLifecycle } from "./host-lifecycle.ts";
 import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { hostRedirectionTrust } from "./redirection-trust.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
@@ -1137,7 +1138,8 @@ export function machineSources(
   journal: ActionJournal["Service"],
   fleet: RevitFleet["Service"] | undefined,
   update: MachineSources["update"],
-  config: DesktopHostConfigValue = resolveDesktopHostConfig(),
+  config: DesktopHostConfigValue,
+  claim: HostLifecycle["Service"]["handle"],
 ): MachineSources {
   return {
     actions: () =>
@@ -1152,6 +1154,8 @@ export function machineSources(
         ),
       ),
     host: Effect.fn("machine.host")(function* () {
+      // The first census starts before onListening. Only this leg needs the published claim.
+      yield* Deferred.await(claim);
       const file = yield* attempt(() =>
         serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
       );
@@ -1271,7 +1275,7 @@ export function machineSources(
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(
         config,
-        doctorArgv({ deadline: new Date(Date.now() + 5_000).toISOString() }),
+        doctorArgv({ deadline: "5s" }),
         [0, 1, 3],
       );
       if (result.partial.some((check) => check.startsWith("revit-installs")))
