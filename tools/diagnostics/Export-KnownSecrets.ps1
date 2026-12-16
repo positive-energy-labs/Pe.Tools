@@ -170,6 +170,15 @@ function Get-CodexConfig([string]$text, [switch]$IncludeArrayTables) {
 function Read-DiagnosticHomes([string]$state, [string]$fixture) {
   $path = Resolve-DiagnosticPath (Join-Path $state 'diagnostics-homes.json') @($state)
   if (!$path) { return }
+  # Only the pre-PeaServer host maintained this inventory. A leftover file can
+  # still name valid directories after an upgrade, regardless of its timestamp.
+  $product = Split-Path -Parent $state
+  $stamp = Resolve-DiagnosticPath (Join-Path $product 'product.payloads.json') @($product)
+  if (!$stamp) { return }
+  try { $release = Read-DiagnosticJson $stamp 'installed product' } catch { return }
+  $version = $null
+  if ($release.product -cne 'Pe.Tools' -or ![version]::TryParse([string]$release.version, [ref]$version) -or
+      $version -ge [version]'0.7.42') { return }
   $manifest = Read-DiagnosticJson $path 'diagnostics homes'
   if ($manifest.schemaVersion -ne 2) { return }
   foreach ($property in 'firm','codex','claude','claudeConfigFiles') {
