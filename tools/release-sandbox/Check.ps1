@@ -116,6 +116,7 @@ try {
     '@{ result = @{ state = ''ok''; received = $args } } | ConvertTo-Json -Depth 5' | Set-Content $fakeSdk
     $fake = Invoke-GateSdk (Join-Path $PSHOME 'powershell.exe') @('-NoProfile', '-File', $fakeSdk, '--installed', 'value with spaces') 'fake-sdk'
     if ($fake.result.state -ne 'ok' -or $fake.result.received[0] -ne '--installed' -or $fake.result.received[1] -ne 'value with spaces' -or $fake.result.received[2] -ne '--json') { throw 'SDK invocation argv or JSON boundary broke.' }
+    if (@(Get-Content "$run\commands.jsonl" | ConvertFrom-Json).name -ne 'fake-sdk') { throw 'SDK command record was not appended as one JSON line.' }
     foreach ($script in Get-ChildItem $PSScriptRoot -Filter '*.ps1') {
         $tokens = $null; $errors = $null
         [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
@@ -232,31 +233,53 @@ try {
     if (!$refused) { throw 'Final drain allowed a product-owned visible console.' }
     $request = '11111111-2222-3333-4444-555555555555'; $planId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
     $rawDirectory = Join-Path $scratch 'raw-receipts'; New-Item -ItemType Directory $rawDirectory | Out-Null
+    if ($null -ne (Read-GateUpdateStart $rawDirectory $request $planId)) { throw 'Absent started receipt was observed.' }
     $startedPath = Join-Path $rawDirectory ($request + '.123-456.started.json')
-    @{ requestId = $request; key = 'update.apply'; body = @{ requestId = $request; planId = $planId; receiptPath = $startedPath; legs = @(); state = 'running' } } | ConvertTo-Json -Depth 6 | Set-Content $startedPath
-    '{"name":"install","status":"started"}' | Set-Content ($startedPath + '.legs.jsonl')
-    $raw = Read-GateUpdateReceipt $rawDirectory $request $planId "$scratch\raw-observation"
-    if ($raw.state -ne 'running' -or (Test-Path "$scratch\absent-installed-cli.exe")) { throw 'Missing CLI observation fixture broke.' }
-    '{"name":"install","status":"ok","exitCode":0}' | Add-Content ($startedPath + '.legs.jsonl')
-    '{"name":"done","status":"ok"}' | Add-Content ($startedPath + '.legs.jsonl')
-    $raw = Read-GateUpdateReceipt $rawDirectory $request $planId "$scratch\raw-terminal"; AssertTerminal $raw
-    $timingFile = $startedPath + '.timings.json'
-    $oldTimings = @{ requestId = $request; timings = @() } | ConvertTo-Json -Compress
-    $wrongRequest = @{ requestId = $planId; timings = @(); installerActions = @() } | ConvertTo-Json -Compress
-    foreach ($timing in '{"requestId":', $oldTimings, $wrongRequest) {
-        [IO.File]::WriteAllText($timingFile, $timing)
-        $output = Join-Path $scratch ('bad-timing-' + [guid]::NewGuid())
-        AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
-        if (Test-Path (Join-Path $output 'timings.json')) { throw 'Malformed, old or foreign timing file was archived.' }
+    @{ requestId = $request; key = 'update.apply' } | ConvertTo-Json | Set-Content $startedPath
+    if ($null -ne (Read-GateUpdateStart $rawDirectory $request $planId)) { throw 'Observed a handoff before body publication.' }
+    $stubIdentity = @{ pid = $PID; processStartUtc = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o') }
+    @{ requestId = $request; key = 'update.apply'; body = @{ requestId = $request; planId = $planId; receiptPath = $startedPath; legs = @(); state = 'running'; stub = $stubIdentity } } | ConvertTo-Json -Depth 6 | Set-Content $startedPath
+    $journal = New-Item -ItemType Directory ($startedPath + '.legs'); '{"name":"done","status":"ok"}' | Set-Content "$journal\0000000001.json"
+    'msi log' | Set-Content ($startedPath + '.msi.log')
+    $held = [IO.File]::Open($startedPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    try { $started = Read-GateUpdateStart $rawDirectory $request $planId } finally { $held.Dispose() }
+    if ($started.body.stub.pid -ne $PID -or !(Test-GateProcessAlive $started.body.stub)) { throw 'Live stub identity was not observed.' }
+    $reused = @{ pid = $PID; processStartUtc = [datetime]::UtcNow.AddMinutes(-10).ToString('o') }
+    $exited = Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command exit 0' -PassThru -WindowStyle Hidden
+    $exitedIdentity = @{ pid = $exited.Id; processStartUtc = $exited.StartTime.ToUniversalTime().ToString('o') }; $exited.WaitForExit()
+    if ((Test-GateProcessAlive $reused) -or (Test-GateProcessAlive $exitedIdentity)) { throw 'Reused PID or exited stub treated as the live stub.' }
+    Save-GateUpdateReceipt $rawDirectory $request "$scratch\raw-receipt"
+    foreach ($kept in ($request + '.123-456.started.json'), ($request + '.123-456.started.json.legs\0000000001.json'), ($request + '.123-456.started.json.msi.log')) {
+        if (!(Test-Path "$scratch\raw-receipt\$kept")) { throw "Raw receipt group omitted $kept." }
     }
-    $validTimings = @{ requestId = $request; timings = @(); installerActions = @(@{ name = 'InstallFiles'; durationMs = 10 }) } | ConvertTo-Json -Depth 4
-    [IO.File]::WriteAllText($timingFile, $validTimings)
-    $output = Join-Path $scratch 'valid-timings'
-    AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
-    if ([IO.File]::ReadAllText((Join-Path $output 'timings.json')) -ne $validTimings) { throw 'Current timing record was not archived intact.' }
     $refused = $false
-    try { Read-GateUpdateReceipt $rawDirectory $request 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' "$scratch\wrong-plan" | Out-Null } catch { $refused = $true }
+    try { Save-GateUpdateReceipt $rawDirectory $planId "$scratch\no-receipt" } catch { $refused = $true }
+    if (!$refused) { throw 'Raw receipt group without a started receipt accepted.' }
+    function New-UpdateResult {
+        [pscustomobject]@{ exitCode = 0; diagnostics = @(); result = [pscustomobject]@{ state = 'ok'; requestId = $request; response = [pscustomobject]@{ requestId = $request; key = 'update.apply'; verdict = 'ok'; result = [pscustomobject]@{ state = 'ok'; requestId = $request; planId = $planId; timingsStatus = 'none'; outcome = [pscustomobject]@{ installation = 'ok'; restoration = 'none'; successor = 'ok' }; legs = @(@{ name = 'install'; status = 'ok'; exitCode = 0 }, @{ name = 'done'; status = 'ok' }) } } } }
+    }
+    if (!(Test-GateUpdateResult (New-UpdateResult) $request $planId)) { throw 'Successful SDK update result refused.' }
+    $breaks = @(
+        { param($e) $e.result.response.result.outcome.successor = 'failed' },
+        { param($e) $e.result.response.result.timingsStatus = 'failed' },
+        { param($e) $e.result.response.result.timingsStatus = 'published' },
+        { param($e) $e.exitCode = 1 }, { param($e) $e.diagnostics = @(@{ code = 'update.recovery-incomplete' }) }, { param($e) $e.result.state = 'failed' },
+        { param($e) $e.result.requestId = $planId }, { param($e) $e.result.response.requestId = $planId }, { param($e) $e.result.response.key = 'op.other' },
+        { param($e) $e.result.response.verdict = 'abandoned' }, { param($e) $e.result.response.result.planId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' },
+        { param($e) $e.result.response.result.requestId = $planId }, { param($e) $e.result.response.result.outcome.installation = 'none' },
+        { param($e) $e.result.response.result.state = 'running' }, { param($e) $e.result.response.result.legs = @(@{ name = 'handoff'; status = 'ok' }) },
+        { param($e) $e.result.response.result.legs += @{ name = 'successor'; status = 'warning' } })
+    foreach ($break in $breaks) {
+        $envelope = New-UpdateResult; & $break $envelope
+        if (Test-GateUpdateResult $envelope $request $planId) { throw "Unsuccessful SDK update result accepted: $break" }
+    }
+    $refused = $false
+    try { Read-GateUpdateStart $rawDirectory $request 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' | Out-Null } catch { $refused = $true }
     if (!$refused) { throw 'Wrong plan accepted by raw receipt observer.' }
+    'x' | Set-Content (Join-Path $rawDirectory ($request + '.789-0.started.json'))
+    $refused = $false
+    try { Read-GateUpdateStart $rawDirectory $request $planId | Out-Null } catch { $refused = $true }
+    if (!$refused) { throw 'Ambiguous started receipt accepted.' }
     $xml = [xml](Get-Content $wsb -Raw)
     $maps = @($xml.Configuration.MappedFolders.MappedFolder)
     if ($maps.Count -ne 2 -or $maps[0].ReadOnly -ne 'true' -or $maps[1].ReadOnly -ne 'false' -or $maps[0].SandboxFolder -ne 'C:\GateInput' -or $maps[1].SandboxFolder -ne 'C:\GateEvidence' -or $xml.Configuration.ClipboardRedirection -ne 'Disable') { throw 'Unsafe Sandbox mappings.' }

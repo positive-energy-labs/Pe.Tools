@@ -63,76 +63,82 @@ function resolveUpdateSpawn(
 }
 
 /** Detached apply must outlive this host's kill-on-close job. */
-const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
-  return new Promise((resolve, reject) => {
-    let launch: ReturnType<typeof peRevitLauncher>;
-    let child: ReturnType<typeof spawnHostChild>;
-    try {
-      launch = peRevitLauncher();
-      const target = resolveUpdateSpawn(launch, verbArgs, detached);
-      child = spawnHostChild(
-        "Revit SDK updater",
-        target.command,
-        target.args,
-        {
-          cwd: launch.cwd,
-          env: launch.env,
-          detached: target.detached,
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-        (cause) => reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
-      );
-    } catch (cause) {
-      reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
-      return;
-    }
-    const { stdout: output, stderr: errors } = child;
-    if (!output || !errors) {
-      child.kill();
-      reject(new UpdateLaunchFailure("Tools could not capture the updater output."));
-      return;
-    }
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const settle = (envelope: () => Parameters<typeof resolve>[0]) => {
-      if (settled) return;
+export function createUpdateRunner(
+  resolveLaunch: () => ReturnType<typeof peRevitLauncher> = peRevitLauncher,
+  resolveTarget: typeof resolveUpdateSpawn = resolveUpdateSpawn,
+): UpdateRunner {
+  return (verbArgs, detached = false) =>
+    new Promise((resolve, reject) => {
+      let launch: ReturnType<typeof peRevitLauncher>;
+      let child: ReturnType<typeof spawnHostChild>;
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
       try {
-        const value = envelope();
-        settled = true;
-        resolve(value);
-      } catch (error) {
-        if (!detached) reject(error);
+        launch = resolveLaunch();
+        const target = resolveTarget(launch, verbArgs, detached);
+        child = spawnHostChild(
+          "Revit SDK updater",
+          target.command,
+          target.args,
+          {
+            cwd: launch.cwd,
+            env: launch.env,
+            detached: target.detached,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+          (cause) =>
+            reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+        );
+      } catch (cause) {
+        reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
+        return;
       }
-    };
-    const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
-    output.on("data", (chunk) => {
-      stdout += chunk;
-      // A detached apply hands off to the installer stub, which inherits this pipe and then waits for
-      // THIS host to exit (`--wait-pid`). Waiting for the pipe to close here deadlocks both until the
-      // stub gives up (install refused: "Processes still running after 120 seconds"). Resolve on the
-      // envelope the CLI prints at handoff; the pipe closes whenever the stub finishes.
-      if (detached) settle(() => parsePeRevitEnvelope(stdout, verbArgs, launch));
-    });
-    errors.on("data", (chunk) => {
-      stderr = (stderr + chunk).slice(-4096);
-    });
-    child.on("error", (error) => {
-      reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause: error }));
-    });
-    child.on(detached ? "exit" : "close", () => {
-      clearTimeout(readTimeout);
-      if (settled) return;
-      try {
-        settled = true;
-        resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
-      } catch (error) {
-        reject(withStderr(error, stderr));
+      const { stdout: output, stderr: errors } = child;
+      if (!output || !errors) {
+        child.kill();
+        reject(new UpdateLaunchFailure("Tools could not capture the updater output."));
+        return;
       }
+      const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
+      output.on("data", (chunk) => {
+        if (settled) return;
+        stdout += chunk;
+        if (!detached) return;
+        try {
+          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
+          settled = true;
+        } catch {
+          // Wait for remaining chunks or child exit.
+        }
+      });
+      errors.on("data", (chunk) => {
+        stderr = (stderr + chunk).slice(-4096);
+      });
+      child.on("error", (cause) => {
+        clearTimeout(readTimeout);
+        reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause }));
+      });
+      child.on(detached ? "exit" : "close", () => {
+        clearTimeout(readTimeout);
+        if (detached) {
+          // The installer inherits the pipes and waits for this host to exit. Release
+          // them when the CLI exits. Closing earlier can break its final writes.
+          output.destroy();
+          errors.destroy();
+        }
+        if (settled) return;
+        try {
+          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
+        } catch (error) {
+          reject(withStderr(error, stderr));
+        }
+      });
     });
-  });
-};
+}
+
+const updateVerb = createUpdateRunner();
 
 const automaticOffKind = stateKind({
   schema: z.string(),

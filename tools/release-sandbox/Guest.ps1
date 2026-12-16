@@ -13,7 +13,7 @@ $run=$Output;New-Item -ItemType Directory $run -Force | Out-Null;Start-Transcrip
 . "$inputRoot\InstalledClosure.ps1"
 . "$inputRoot\VcRuntime.ps1"
 $hookStarted=$false
-function Check($name,[bool]$passed,$detail) {@{name=$name;passed=$passed;detail=$detail;atUtc=[datetime]::UtcNow.ToString('o')} | ConvertTo-Json -Depth 20 -Compress | Add-Content "$run\checks.jsonl";if (!$passed){throw $name}}
+function Check($name,[bool]$passed,$detail) {@{name=$name;passed=$passed;detail=$detail;atUtc=[datetime]::UtcNow.ToString('o')} | ConvertTo-Json -Depth 20 -Compress | Add-GateLine "$run\checks.jsonl";if (!$passed){throw $name}}
 function NoRevit {Check 'No Revit' (@(Get-Process Revit -ErrorAction SilentlyContinue).Count -eq 0) ''}
 function Observe($name) {$deadline=[datetime]::UtcNow.AddSeconds(90);do {try {& "$inputRoot\Observe.ps1" -InstallRoot $root -Output "$run\$name.json";return (Get-Content "$run\$name.json" -Raw | ConvertFrom-Json)} catch {$lastError=$_.Exception.Message};Start-Sleep -Seconds 1} while([datetime]::UtcNow -lt $deadline);throw "Observer readiness timeout: $lastError"}
 function Show-InstalledTray($name) {
@@ -87,7 +87,6 @@ try {
     $requestId=$binding.requestId;$admittedPlanId=$binding.planId
     $terminal=Wait-GateUpdate $requestId $admittedPlanId
     $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
-    Copy-Item $terminal.receiptPath "$run\raw-started.json";Copy-Item ($terminal.receiptPath+'.legs.jsonl') "$run\raw-legs.jsonl"
     $work=Join-Path $env:TEMP ('Pe.Revit.Sdk\update\'+$requestId);Copy-Item $work "$run\sdk-work" -Recurse
     $stub=Get-Content "$run\sdk-work\update.ps1" -Raw
     $waitLine=[regex]::Match($stub,'(?m)^\$waitPids = @\(([^)]*)\)').Groups[1].Value

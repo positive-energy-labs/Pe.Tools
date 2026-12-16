@@ -1,7 +1,9 @@
+# Add-Content opens for read too, which Sandbox mapped folders refuse ("Stream was not readable").
+function Add-GateLine([string]$Path, [Parameter(ValueFromPipeline)][string]$Line) { process { [IO.File]::AppendAllText($Path, $Line + [Environment]::NewLine) } }
 function Invoke-GateSdk($exe, $arguments, $name) {
     & $exe @arguments --json > "$run\$name.json" 2> "$run\$name.stderr.txt"
     $code = $LASTEXITCODE
-    @{ name = $name; argv = $arguments; executable = $exe; sha256 = (Get-FileHash $exe).Hash; exitCode = $code } | ConvertTo-Json -Compress | Add-Content "$run\commands.jsonl"
+    @{ name = $name; argv = $arguments; executable = $exe; sha256 = (Get-FileHash $exe).Hash; exitCode = $code } | ConvertTo-Json -Compress | Add-GateLine "$run\commands.jsonl"
     return Get-Content "$run\$name.json" -Raw | ConvertFrom-Json
 }
 function AssertCandidate($plan, $config, [long]$candidateLength) {
@@ -29,7 +31,7 @@ function Invoke-GateMcpRead([string]$BaseUrl, [string]$Output) {
         $request | Set-Content "$Output\$name.request.json"
         $response = Invoke-WebRequest "$BaseUrl/pe/mcp" -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body $request -TimeoutSec 30
         $response.Content | Set-Content "$Output\$name.response.json"
-        @{ method = 'POST'; url = "$BaseUrl/pe/mcp"; headers = $headers; status = $response.StatusCode } | ConvertTo-Json -Depth 5 -Compress | Add-Content "$Output\mcp-http.jsonl"
+        @{ method = 'POST'; url = "$BaseUrl/pe/mcp"; headers = $headers; status = $response.StatusCode } | ConvertTo-Json -Depth 5 -Compress | Add-GateLine "$Output\mcp-http.jsonl"
         return $response
     }
     try {

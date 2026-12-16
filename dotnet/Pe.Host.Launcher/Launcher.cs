@@ -58,7 +58,16 @@ internal static class Launcher {
     // Launch an independent child outside this launcher's Job Object while inheriting caller stdio pipes.
     internal static int RunBreakaway(string executable, string[] arguments) {
         var commandLine = new StringBuilder(BuildCommandLine(executable, arguments));
-        var startup = new StartupInfo { Size = Marshal.SizeOf(typeof(StartupInfo)) };
+        // CREATE_NO_WINDOW can leave inherited handles open without assigning them
+        // to the updater's standard streams. The host needs its handoff response.
+        const int StartfUseStdHandles = 0x00000100;
+        var startup = new StartupInfo {
+            Size = Marshal.SizeOf(typeof(StartupInfo)),
+            Flags = StartfUseStdHandles,
+            StdInput = GetStdHandle(-10),
+            StdOutput = GetStdHandle(-11),
+            StdError = GetStdHandle(-12),
+        };
         if (!CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, true, BreakawayCreationFlags,
             IntPtr.Zero, null, ref startup, out var process))
             throw new Win32Exception();
@@ -92,6 +101,8 @@ internal static class Launcher {
         string applicationName, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
         bool inheritHandles, uint creationFlags, IntPtr environment, string currentDirectory,
         ref StartupInfo startupInfo, out ProcessInformation processInformation);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]

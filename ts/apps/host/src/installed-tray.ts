@@ -75,7 +75,7 @@ export async function startInstalledTray(
       () => {
         recovery = undefined;
         if (!stopping)
-          void launch().catch((error) => {
+          void launch(false).catch((error) => {
             console.warn(`pe-host tray recovery: ${String(error)}`);
             recover();
           });
@@ -83,11 +83,11 @@ export async function startInstalledTray(
       1_000 * 2 ** retries++,
     );
   };
-  const launch = async () => {
+  const launch = async (showOnStart: boolean) => {
     const child = spawnHostChild(
       "Tray",
       trayExecutable(config),
-      installedTrayArguments(handle.serviceFile, show, recoveryRequestId, config),
+      installedTrayArguments(handle.serviceFile, showOnStart, recoveryRequestId, config),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
     const exited = new Promise<void>((resolve) => {
@@ -105,7 +105,7 @@ export async function startInstalledTray(
     });
   };
   try {
-    await launch();
+    await launch(show);
   } catch (error) {
     stopping = true;
     if (recovery) clearTimeout(recovery);

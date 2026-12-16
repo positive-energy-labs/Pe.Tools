@@ -4,29 +4,36 @@ using System.Text.Json;
 namespace Pe.Host.Tray;
 
 internal static class InstalledTray {
-    internal static async Task<int> ActivateAsync(string root, bool open) {
+    internal static async Task<int> ActivateAsync(string root, bool open, string mutexName) {
         var host = Path.Combine(root, "bin", "host", "Pe.Host.exe");
-        var installed = ReadRunningService(root, host);
-        using var launcher = installed is null
-            ? Process.Start(new ProcessStartInfo(host) {
-                UseShellExecute = false, CreateNoWindow = true,
-            }) ?? throw new IOException("Pe.Host.exe did not start.")
-            : null;
+        Process? launcher = null;
         var waiting = Stopwatch.StartNew();
-        while (waiting.Elapsed < TimeSpan.FromSeconds(60)) {
-            if (installed is { } running) {
-                var (launch, service) = running;
-                if (open) return await PwaLauncher.LaunchWindowAsync(service.Origin + "/");
-                // The claim can appear before Node's tray begins accepting show requests.
-                if (await TraySingleton.RequestShowAsync(launch, null)) return 0;
-            } else if (launcher is { HasExited: true, ExitCode: not 0 }) return 1;
-            await Task.Delay(100);
-            installed = ReadRunningService(root, host);
-        }
-        return 1;
+        try {
+            while (waiting.Elapsed < TimeSpan.FromSeconds(60)) {
+                if (ReadRunningService(root, host) is { } running) {
+                    if (open) return await PwaLauncher.LaunchWindowAsync(running.Service.Origin + "/");
+                    if (await TraySingleton.RequestShowAsync(running.Launch, null)) return 0;
+                } else if (!OwnerPresent(mutexName)) {
+                    if (launcher is { HasExited: true }) return 1;
+                    // The previous owner may have been shutting down. A concurrent start
+                    // still has to win the launcher's mutex before it can start Node.
+                    launcher ??= Process.Start(new ProcessStartInfo(host) {
+                        UseShellExecute = false, CreateNoWindow = true,
+                    }) ?? throw new IOException("Pe.Host.exe did not start.");
+                }
+                await Task.Delay(100);
+            }
+            return 1;
+        } finally { launcher?.Dispose(); }
     }
 
-    private static (TrayLaunch, ServiceRecord)? ReadRunningService(string root, string host) {
+    private static bool OwnerPresent(string mutexName) {
+        if (!Mutex.TryOpenExisting(mutexName, out var owner)) return false;
+        owner.Dispose();
+        return true;
+    }
+
+    private static (TrayLaunch Launch, ServiceRecord Service)? ReadRunningService(string root, string host) {
         try {
             var path = Path.Combine(root, "state", "service", "host.json");
             using var json = JsonDocument.Parse(File.ReadAllText(path));

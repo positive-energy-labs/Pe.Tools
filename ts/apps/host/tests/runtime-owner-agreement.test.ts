@@ -67,6 +67,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
     lane: "dev",
     sourceRoot: checkoutRoot,
     rootPath: expectedSourceRoot,
+    processId: process.pid,
   });
   expect(runtimeRoot()).toBe(expectedSourceRoot);
   writeFatalEvidence("process.uncaught", new Error("source-dev-probe"));
@@ -87,7 +88,7 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
     rootPath: installed,
     sourceRoot: null,
     serviceName: "host",
-    processId: process.pid,
+    processId: process.ppid,
     executablePath: join(installed, productInstallLayout["VersionedApp:host"]),
   });
   expect(runtimeRoot()).toBe(installed);

@@ -73,22 +73,32 @@ function Wait-GateAutomaticAdmission {
     return [pscustomobject]@{requestId=$requestId;planId=$admittedPlanId}
 }
 function Wait-GateUpdate([string]$RequestId,[string]$PlanId) {
-    $deadline=[datetime]::UtcNow.AddMinutes(10);$index=0
+    $deadline=[datetime]::UtcNow.AddMinutes(10);$stub=$null
     $directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\sessions\receipts\_update'
     do {
         NoRevit
-        $raw=Read-GateUpdateReceipt $directory $RequestId $PlanId "$run\raw-receipts\$index"
-        if ($raw -and $raw.state -eq 'failed') {throw 'Actual updater receipt contains a failed/refused/warning leg'}
-        if ($raw -and $raw.state -eq 'ok') {
-            AssertTerminal $raw
-            if (!(Test-Path $cli)) {throw 'Updater declared done without installed CLI'}
-            $poll=Invoke-GateSdk $cli @('--installed','op','result',$RequestId) ('receipt-'+$index)
-            $terminal=$poll.result.response.result
-            AssertTerminal $terminal
-            Check 'Exact installed SDK terminal request and plan' ($terminal.requestId -eq $RequestId -and $terminal.planId -eq $PlanId -and $poll.result.requestId -eq $RequestId -and $poll.result.response.requestId -eq $RequestId) $terminal
-            return $terminal
+        if (!$stub) {
+            $started=Read-GateUpdateStart $directory $RequestId $PlanId
+            if ($started.body.stub) {
+                $stub=$started.body.stub
+                $stub|ConvertTo-Json|Set-Content "$run\update-stub.json"
+            } elseif ($started -and [IO.File]::Exists(($started.body.receiptPath -replace '\.started\.json$','.terminal.json'))) {
+                Save-GateUpdateReceipt $directory $RequestId "$run\raw-receipt"
+                Invoke-GateSdk $cli @('--installed','op','result',$RequestId) 'update-result-without-handoff'|Out-Null
+                throw 'Update ended before installer handoff'
+            }
         }
-        $index++;Start-Sleep -Seconds 2
+        # The stub seals done before it exits. Until then the installer owns the journal and MSI log.
+        if ($stub -and !(Test-GateProcessAlive $stub)) {
+            Save-GateUpdateReceipt $directory $RequestId "$run\raw-receipt"
+            if (!(Test-Path $cli)) {throw 'Updater exited without installed CLI'}
+            $poll=Invoke-GateSdk $cli @('--installed','op','result',$RequestId) 'update-result'
+            Check 'Exact installed SDK successful terminal request and plan' (Test-GateUpdateResult $poll $RequestId $PlanId) $poll.result
+            return $poll.result.response.result
+        }
+        Start-Sleep -Seconds 2
     } while([datetime]::UtcNow -lt $deadline)
-    throw 'Actual update receipt did not reach terminal in ten minutes; no retry'
+    # No stub means no installer started, so the installed SDK can say why without contention.
+    if (!$stub -and (Test-Path $cli)) {Invoke-GateSdk $cli @('--installed','op','result',$RequestId) 'update-result-without-handoff'|Out-Null}
+    throw 'Actual update stub did not exit in ten minutes; no retry'
 }

@@ -40,7 +40,7 @@ internal static class LauncherFixture {
         if (name == "Pe.Host.exe") return Pe.Launcher.Host.Main(args);
         if (name == "pea.exe") return Pe.Launcher.Pea.Main(args);
         try {
-            return Pe.Host.Tray.InstalledTray.ActivateAsync(args[3], args[4] == "--open-installed").GetAwaiter().GetResult();
+            return Pe.Host.Tray.InstalledTray.ActivateAsync(args[3], args[4] == "--open-installed", args[5]).GetAwaiter().GetResult();
         } catch (Exception error) {
             Console.Error.WriteLine(error.Message);
             return 1;

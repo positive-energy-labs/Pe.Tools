@@ -15,45 +15,49 @@ namespace Pe.Launcher;
 
 internal static class Host {
     internal static int Main(string[] args) => Launcher.Run(() => {
-        if (args.Length == 1 && args[0] is "--show-tray" or "--open") {
-            using var tray = Launcher.Start(TrayCommand(args[0]));
-            return Launcher.WaitForExit(tray);
-        }
         if (args.Length >= 1 && args[0] == "--breakaway") {
             if (args.Length < 2) throw new InvalidOperationException("Expected an executable after --breakaway.");
             return Launcher.RunBreakaway(args[1], args.Skip(2).ToArray());
         }
-        if (args.Length != 0) throw new InvalidOperationException("Expected --show-tray, --open, or --breakaway.");
+        var showTray = args.Length == 1 && args[0] == "--show-tray";
+        var open = args.Length == 1 && args[0] == "--open";
+        if (args.Length != 0 && !showTray && !open) throw new InvalidOperationException("Expected --show-tray, --open, or --breakaway.");
 
         var root = Path.GetFullPath(Path.Combine(Launcher.Bin, ".."));
         using var sha = SHA256.Create();
         var rootKey = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToUpperInvariant())))
             .Replace('/', '_');
-        // Login and open requests can arrive before Node publishes its service receipt.
-        using var owner = new Mutex(false, "Global\\PeTools.Host." + rootKey);
-        try {
-            if (!owner.WaitOne(0)) return 0;
-        } catch (AbandonedMutexException) { }
-        try {
-            return Serve(root);
-        } finally {
-            owner.ReleaseMutex();
+        var mutexName = "Global\\PeTools.Host." + rootKey;
+        if (!open) {
+            // Drop the contender's handle before activation. The relay can then detect an
+            // owner that exits between this check and publication of its service receipt.
+            using var owner = new Mutex(false, mutexName);
+            bool acquired;
+            try { acquired = owner.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (acquired) {
+                // Manual updaters track the first Pe.Host.exe they start with --show-tray.
+                try { return Serve(root, showTray); }
+                finally { owner.ReleaseMutex(); }
+            }
+            if (!showTray) return 0;
         }
+        using var tray = Launcher.Start(Launcher.Command(
+            Path.Combine(Launcher.AppDirectory, "tray", "Pe.Host.Tray.exe"),
+            "--lane", "installed", "--root", root, open ? "--open-installed" : "--show-installed", mutexName));
+        return Launcher.WaitForExit(tray);
     });
 
-    private static int Serve(string root) {
+    private static int Serve(string root, bool showTray) {
         var port = ResolvePort(HostPort(root));
         using var lifetime = new ChildLifetime(allowBreakaway: true);
-        using var node = Launcher.Start(ServerCommand(Launcher.Bin, Launcher.AppDirectory, root, port));
+        var command = ServerCommand(Launcher.Bin, Launcher.AppDirectory, root, port);
+        command.EnvironmentVariables["PE_TOOLS_SHOW_TRAY"] = showTray ? "1" : "0";
+        using var node = Launcher.Start(command);
         lifetime.Bind(node);
         using (var stdin = node.StandardInput) WriteBootstrap(stdin, port);
         return Launcher.WaitForExit(node);
     }
-
-    internal static ProcessStartInfo TrayCommand(string option) => Launcher.Command(
-        Path.Combine(Launcher.AppDirectory, "tray", "Pe.Host.Tray.exe"),
-        "--lane", "installed", "--root", Path.GetFullPath(Path.Combine(Launcher.Bin, "..")),
-        option == "--open" ? "--open-installed" : "--show-installed");
 
     internal static ProcessStartInfo ServerCommand(string bin, string host, string root, int port) {
         // The former sidecar owns state/t3. Windows folds case, so state/T3 would open its databases.

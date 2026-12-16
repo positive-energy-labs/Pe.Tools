@@ -471,7 +471,12 @@ export default async function registerPePlugin(
       },
       startTray: updates
         ? (claimed) =>
-            startInstalledTray(claimed, false, updates.recovering?.requestId, updates.requestId)
+            startInstalledTray(
+              claimed,
+              process.env.PE_TOOLS_SHOW_TRAY === "1",
+              updates.recovering?.requestId,
+              updates.requestId,
+            )
         : undefined,
       requestShutdown: () => {
         if (process.connected && process.env.PE_DEV_SUPERVISED === "1") process.send?.("retired");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { connect } from "node:net";
@@ -61,7 +61,7 @@ test("the launcher selects a free port beside an exclusive IPv4 wildcard listene
 });
 
 test(
-  "installed --open starts once, waits for the receipt, and reuses the live server",
+  "cold --show-tray owns the server while concurrent opens wait for its receipt",
   {
     skip: process.platform !== "linux",
     timeout: 60_000,
@@ -82,6 +82,16 @@ test(
     const ready = join(root, "publish-receipt");
     const foreign = createServer((_req, res) => res.end("existing listener"));
     const launches = [];
+    function stopLaunches() {
+      for (const { pid } of launches) {
+        if (pid === undefined) continue;
+        try {
+          process.kill(-pid);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+    }
     const open = async (option) => {
       const child = spawn(host, [option], {
         env: { ...process.env, PE_FIXTURE_WINDOW_LOG: windowLog, PE_FIXTURE_JOB_LOG: jobLog },
@@ -95,7 +105,7 @@ test(
     };
     const serverPids = async () =>
       (await readFile(serverLog, "utf8")).trim().split("\n").filter(Boolean).map(Number);
-    let coldOpens = [];
+    let ownerExit;
     try {
       foreign.listen(0, "127.0.0.1");
       await once(foreign, "listening");
@@ -148,8 +158,8 @@ test(
       assert.equal(token, "");
       assert.deepEqual(process.argv.slice(-2), ["--bootstrap-fd", "0"]);
       assert(![...process.argv, ...Object.entries(process.env).flat()].some(value => value.includes(secret)));
-      const pid = process.pid;
-      await appendFile(${JSON.stringify(serverLog)}, pid + "\\n");
+      const pid = process.ppid;
+      await appendFile(${JSON.stringify(serverLog)}, process.pid + "\\n");
       for (let attempt = 0; ; attempt++) {
         if (await access(${JSON.stringify(ready)}).then(() => true, () => false)) break;
         if (attempt === 150) throw Error("No fixture readiness signal");
@@ -177,24 +187,30 @@ test(
       );
 
       // Cold tray activation starts the host; concurrent opens must reuse it.
-      coldOpens = [open("--show-tray")];
-      for (const launch of coldOpens) void launch.catch(() => {});
+      ownerExit = open("--show-tray");
+      void ownerExit.catch(() => {});
       for (let attempt = 0; (await serverPids()).length === 0 && attempt < 30; attempt++)
         await pause(100);
       assert.equal((await serverPids()).length, 1, "cold --show-tray must start one Node");
-      coldOpens.push(open("--open"), open("--open"));
+      const coldOpens = [open("--open"), open("--open"), open("--show-tray")];
       assert.deepEqual(await openedWindows(), [], "wait for the live service receipt");
       writeFileSync(ready, "");
       assert.deepEqual(await Promise.all(coldOpens), [0, 0, 0]);
       const { port, pid } = JSON.parse(await readFile(claimPath, "utf8"));
+      assert.equal(pid, launches[0].pid);
       const url = `http://127.0.0.1:${port}/`;
       assert.deepEqual(await openedWindows(), [url, url]);
       assert.equal(await open("--open"), 0);
       assert.deepEqual(await openedWindows(), [url, url, url]);
-      assert.deepEqual(await serverPids(), [pid], "warm --open must reuse the live Node");
+      const workers = await serverPids();
+      assert.equal(workers.length, 1, "warm --open must reuse the live Node");
       const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
       assert.equal(recordedJobs[0], "Pe.Host.exe:True", "Host must enable explicit breakaway only");
-      assert.equal(recordedJobs[1], `bind:${pid}`, "Host must bind the Node server PID to its job");
+      assert.equal(
+        recordedJobs[1],
+        `bind:${workers[0]}`,
+        "Host must bind the Node server PID to its job",
+      );
       const probe = JSON.parse(
         execFileSync(host, ["--probe-launcher-flags"], { encoding: "utf8" }),
       );
@@ -217,6 +233,7 @@ test(
       const [badCode] = await once(badBreakaway, "exit");
       assert.equal(badCode, 1, "--breakaway without an executable must exit 1");
       assert.equal((await fetch(url)).ok, true);
+      assert.equal(await ownerExit, 0);
       assert.equal(
         await (await fetch(`http://127.0.0.1:${preferredPort}`)).text(),
         "existing listener",
@@ -224,15 +241,8 @@ test(
     } finally {
       foreign.closeAllConnections();
       foreign.close();
-      for (const { pid } of launches) {
-        if (pid === undefined) continue;
-        try {
-          process.kill(-pid);
-        } catch (error) {
-          if (error.code !== "ESRCH") throw error;
-        }
-      }
-      await Promise.allSettled(coldOpens);
+      stopLaunches();
+      await Promise.allSettled([ownerExit]);
       rmSync(root, { force: true, recursive: true });
     }
   },
@@ -360,6 +370,21 @@ test(
     }
     const host = publish("Pe.Host.Launcher", "Pe.Host.exe", "bin/host");
     const pea = publish("Pea.Launcher", "pea.exe", "bin/pea");
+    // The SDK returns its handoff on stdout. Check both pipes with the same
+    // hidden window and ignored stdin that the installed host uses.
+    const handoff = spawnSync(
+      host,
+      [
+        "--breakaway",
+        process.execPath,
+        "-e",
+        "console.log('handed off'); console.error('diagnostic')",
+      ],
+      { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 10_000 },
+    );
+    assert.equal(handoff.status, 0, handoff.error?.message);
+    assert.equal(handoff.stdout.trim(), "handed off");
+    assert.equal(handoff.stderr.trim(), "diagnostic");
     const tray = join(root, "bin/host/tray/Pe.Host.Tray.exe");
     const source = artifact(
       "TrayProbe.cs",
@@ -369,16 +394,17 @@ test(
     const csc = join(process.env.SystemRoot, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
     execFileSync(csc, ["/nologo", "/target:winexe", `/out:${tray}`, source]);
 
-    // Both entry points must work before Node or any service file exists in the fixture.
-    for (const [option, command] of [
-      ["--show-tray", "--show-installed"],
-      ["--open", "--open-installed"],
-    ]) {
-      const args = execFileSync(host, [option], { encoding: "utf8", windowsHide: true }).split(
-        "\n",
-      );
-      assert.deepEqual(args, ["--lane", "installed", "--root", root, command]);
-    }
+    const open = execFileSync(host, ["--open"], { encoding: "utf8", windowsHide: true });
+    const ownerMutex = open.split("\n").at(-1);
+    assert.match(ownerMutex, /^Global\\PeTools\.Host\./);
+    assert.deepEqual(open.split("\n"), [
+      "--lane",
+      "installed",
+      "--root",
+      root,
+      "--open-installed",
+      ownerMutex,
+    ]);
 
     mkdirSync(join(root, "bin/runtime"));
     copyFileSync(process.execPath, join(root, "bin/runtime/node.exe"));
@@ -425,6 +451,7 @@ test(
       console.log(JSON.stringify({
         pid: process.pid, port: server.address().port, argv: process.argv.slice(2), bootstrap,
         web: process.env.PE_TOOLS_WEB_DIST, plugin: process.env.T3CODE_PLUGIN_ENTRY,
+        showTray: process.env.PE_TOOLS_SHOW_TRAY,
         secretOk: /^[0-9a-f]{64}$/.test(secret), legacyTokenEmpty: token === "",
         leaked: [...process.argv, ...Object.entries(process.env).flat()].some(value => value.includes(secret)),
         secretEnv: Object.keys(process.env).some(name => /bootstrap.*(token|secret)/i.test(name)),
@@ -435,63 +462,83 @@ test(
     }
   `,
     );
-    child = spawn(host, { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
-    exited = once(child, "exit");
-    const lines = createInterface({ input: child.stdout });
-    const [line] = await Promise.race([
-      once(lines, "line"),
-      exited.then(([code]) => {
-        throw Error(`Host exited early (${code})`);
-      }),
-    ]);
-    const server = JSON.parse(line);
-    assert.notEqual(server.port, preferredPort);
-    assert.equal(
-      await (await fetch(`http://127.0.0.1:${preferredPort}`)).text(),
-      "existing listener",
-    );
-    assert.deepEqual(server.argv, [
-      "serve",
-      "--mode",
-      "desktop",
-      "--port",
-      String(server.port),
-      "--host",
-      "127.0.0.1",
-      "--base-dir",
-      join(root, "state/PeaServer"),
-      "--bootstrap-fd",
-      "0",
-    ]);
-    assert.deepEqual(server.bootstrap, {
-      mode: "desktop",
-      noBrowser: true,
-      host: "127.0.0.1",
-      port: server.port,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    });
-    assert.equal(server.web, join(root, "bin/host/web/client"));
-    assert.equal(server.plugin, join(root, "bin/host/pe-plugin.mjs"));
-    assert.equal(
-      server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
-      true,
-    );
-    // Both shipped updaters require the receipt PID to match the newly launched entry
-    // before they probe health. The worker must still serve that port and release its lock.
-    const { discoverService } = await import("@pe/revit-client/pe-service");
-    const receipt = await discoverService(root, "host", { verifyOwner: true });
-    assert.equal(receipt?.pid, child.pid);
-    assert.notEqual(receipt.pid, server.pid);
-    assert.equal(receipt.executablePath, host);
-    assert.equal(receipt.port, server.port);
-    const headers = { "X-Pe-Service-Token": receipt.token() };
-    const base = `http://127.0.0.1:${receipt.port}`;
-    assert.equal((await fetch(base + receipt.health, { headers })).status, 200);
-    assert.equal((await fetch(base + "/admin/shutdown", { method: "POST", headers })).ok, true);
-    assert.deepEqual(await exited, [0, null]);
-    await assert.rejects(readFile(join(root, "state/service/host.json")), { code: "ENOENT" });
-    assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
+    for (const args of [[], ["--show-tray"]]) {
+      child = spawn(host, args, {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "inherit"],
+        env: { ...process.env, PE_TOOLS_SHOW_TRAY: "1" },
+      });
+      exited = once(child, "exit");
+      const lines = createInterface({ input: child.stdout });
+      const [line] = await Promise.race([
+        once(lines, "line"),
+        exited.then(([code]) => {
+          throw Error(`Host exited early (${code})`);
+        }),
+      ]);
+      const server = JSON.parse(line);
+      assert.equal(server.showTray, args.length ? "1" : "0");
+      assert.notEqual(server.port, preferredPort);
+      const warm = execFileSync(host, ["--show-tray"], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 5_000,
+      });
+      assert.deepEqual(warm.split("\n"), [
+        "--lane",
+        "installed",
+        "--root",
+        root,
+        "--show-installed",
+        ownerMutex,
+      ]);
+      assert.equal(
+        await (await fetch(`http://127.0.0.1:${preferredPort}`)).text(),
+        "existing listener",
+      );
+      assert.deepEqual(server.argv, [
+        "serve",
+        "--mode",
+        "desktop",
+        "--port",
+        String(server.port),
+        "--host",
+        "127.0.0.1",
+        "--base-dir",
+        join(root, "state/PeaServer"),
+        "--bootstrap-fd",
+        "0",
+      ]);
+      assert.deepEqual(server.bootstrap, {
+        mode: "desktop",
+        noBrowser: true,
+        host: "127.0.0.1",
+        port: server.port,
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+      });
+      assert.equal(server.web, join(root, "bin/host/web/client"));
+      assert.equal(server.plugin, join(root, "bin/host/pe-plugin.mjs"));
+      assert.equal(
+        server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
+        true,
+      );
+      // Both shipped updaters require the receipt PID to match the newly launched entry
+      // before they probe health. The worker must still serve that port and release its lock.
+      const { discoverService } = await import("@pe/revit-client/pe-service");
+      const receipt = await discoverService(root, "host", { verifyOwner: true });
+      assert.equal(receipt?.pid, child.pid);
+      assert.notEqual(receipt.pid, server.pid);
+      assert.equal(receipt.executablePath, host);
+      assert.equal(receipt.port, server.port);
+      const headers = { "X-Pe-Service-Token": receipt.token() };
+      const base = `http://127.0.0.1:${receipt.port}`;
+      assert.equal((await fetch(base + receipt.health, { headers })).status, 200);
+      assert.equal((await fetch(base + "/admin/shutdown", { method: "POST", headers })).ok, true);
+      assert.deepEqual(await exited, [0, null]);
+      await assert.rejects(readFile(join(root, "state/service/host.json")), { code: "ENOENT" });
+      assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
+    }
 
     // P34 Windows straggler witness: force-killing Pe.Host.exe kills Node and any normal grandchild
     // (provider CLI, MCP, PTY shell, resource-monitor) while an explicit --breakaway child survives.
@@ -507,15 +554,21 @@ test(
         stdio: "ignore",
         windowsHide: true,
       });
+      // Observe the actual breakaway target. Node kills its own non-detached
+      // children on exit on Windows, independently of the Pe.Host job.
       const escaped = spawn(
         ${JSON.stringify(host)},
-        ["--breakaway", process.execPath, "-e", "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true }); console.log(c.pid); c.unref(); process.exit(0);"],
+        ["--breakaway", process.execPath, "-e", "console.log(process.pid); setInterval(() => {}, 60000)"],
         { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
       );
-      let escapedOut = "";
-      for await (const chunk of escaped.stdout) escapedOut += chunk;
-      const escapedPid = Number(escapedOut.trim());
-      console.log(JSON.stringify({ serverPid: process.pid, grandchildPid: normalGrandchild.pid, escapedPid }));
+      const { createInterface } = await import("node:readline");
+      const { once } = await import("node:events");
+      const lines = createInterface({ input: escaped.stdout });
+      const [line] = await Promise.race([
+        once(lines, "line"),
+        once(escaped, "close").then(() => { throw Error("Breakaway process exited before reporting its PID"); }),
+      ]);
+      console.log(JSON.stringify({ serverPid: process.pid, grandchildPid: normalGrandchild.pid, escapedPid: Number(line) }));
       setInterval(() => {}, 60000);
       `,
     );
@@ -532,6 +585,7 @@ test(
       ]);
       const { serverPid, grandchildPid, escapedPid: detachedPid } = JSON.parse(pidsLine);
       escapedPid = detachedPid;
+      assert.ok(escapedPid > 0, pidsLine);
       assert.doesNotThrow(() => process.kill(grandchildPid, 0));
       assert.doesNotThrow(() => process.kill(escapedPid, 0));
       killChild.kill();
