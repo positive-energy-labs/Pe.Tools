@@ -177,6 +177,7 @@ test("Nested project Work, ribbon and Pod writes follow the open model and undo 
               {
                 openId: session,
                 key,
+                source: key,
                 fence,
                 title: "Model",
                 isActive: true,

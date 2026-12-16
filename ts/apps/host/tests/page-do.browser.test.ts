@@ -231,6 +231,7 @@ test("real-p3 Chromium: <pe-do> op mutation sends 1 page.act and 0 page.call, op
           {
             openId: DOC_FENCE.openId,
             key: DOC_KEY,
+            source: DOC_KEY,
             fence: DOC_FENCE,
             title: "Hospital.rvt",
             path: "/models/Hospital.rvt",

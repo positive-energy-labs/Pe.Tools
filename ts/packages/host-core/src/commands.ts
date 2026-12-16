@@ -149,7 +149,7 @@ export function documentMarkOf(doc: S.FleetDocument): A.DocumentMark {
     throw refuse("document.stale", "The connection to Revit was lost. Read again before applying.");
   return {
     ...doc.act,
-    ...(doc.source !== undefined ? { source: doc.source } : {}),
+    source: doc.source,
     changeRevision: doc.changeRevision,
     connection: doc.connection,
   };

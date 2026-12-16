@@ -217,6 +217,7 @@ export const bootHost = (
       {
         sessionId: SESSION,
         act: { key: DOC, fence },
+        source: DOC,
         title: "Model",
         isActive: true,
         connection: crypto.randomUUID(),

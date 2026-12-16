@@ -20,6 +20,7 @@ test("an SDK reference binds the label and incarnation, a bridge binds only its 
   const fence = { incarnationId: "instance", openId: "opening", keyEpoch: 1 };
   const row = {
     act: { key, fence },
+    source: key,
     sessionId: "bridge",
     title: "A",
     isActive: true,

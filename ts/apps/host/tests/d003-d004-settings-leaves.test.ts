@@ -147,6 +147,7 @@ const makeFakeRevitTransport = (options: {
       {
         openId: DOC_FENCE.openId,
         key: DOC_KEY,
+        source: DOC_KEY,
         fence: DOC_FENCE,
         title: "Hospital.rvt",
         path: "C:/models/Hospital.rvt",
@@ -1060,12 +1061,24 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       }
       if (key === "revit.matrix.loaded-families") {
         if (!args.phase && !args.snapshots) cachedAtReadback = (await latest())?.id ?? null;
-        result = {
-          ...matrix(args.filter.familyNames),
-          ...(args.phase === "Prepare" && {
-            source: { families: catalog, revitVersion: "2026", version: "1" },
-          }),
-        };
+        // This fake Revit records no edits: every relevance Check finds nothing since its basis.
+        result =
+          args.phase === "Check"
+            ? {
+                families: [],
+                issues: [],
+                relevance: {
+                  verdict: "Unaffected",
+                  familyIds: [],
+                  span: { before: args.since, after: args.since },
+                },
+              }
+            : {
+                ...matrix(args.filter.familyNames),
+                ...(args.phase === "Prepare" && {
+                  source: { families: catalog, revitVersion: "2026", version: "1" },
+                }),
+              };
       }
       return {
         status: 200,
@@ -1550,6 +1563,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
           documents: [
             {
               key: DOC_KEY,
+              source: DOC_KEY,
               openId: fence.openId,
               fence,
               title: "Hospital.rvt",
@@ -2024,6 +2038,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         documents: [
           {
             key: DOC_KEY,
+            source: DOC_KEY,
             openId: DOC_FENCE.openId,
             fence: { ...DOC_FENCE, keyEpoch: epoch },
             title: "Hospital.rvt",
