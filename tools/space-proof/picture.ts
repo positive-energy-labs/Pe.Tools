@@ -184,8 +184,11 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   }
   const box = last!.canvas!;
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  // Chromium reads `button` on a move as a held button (pointermove buttons 1 even with buttons 0),
+  // and Scene3D's pointerMove treats a held move as a drag, never a hover. A hover holds nothing.
   const mouse = (type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number, buttons = 0) =>
-    page.send("Input.dispatchMouseEvent", { type, x, y, buttons, button: "left", clickCount: 1 });
+    page.send("Input.dispatchMouseEvent", { type, x, y, buttons, clickCount: 1,
+      button: type === "mouseMoved" && !buttons ? "none" : "left" });
   if (step === "orbit") {
     await mouse("mousePressed", x, y, 1);
     for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + i * 16, y + i * 4, 1);
