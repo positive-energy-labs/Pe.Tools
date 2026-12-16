@@ -12,8 +12,8 @@ namespace Pe.Revit.Placement;
 internal static class TK
 {
     public const string Marker = "PEA-TK-PLACE";
-    // Kept increments: retagged on Keep() so the next Solve's DeleteMarked leaves them, and the
-    // obstacle index treats them as ordinary existing ducts (it only excludes the live Marker).
+    // Kept increments: retagged on Keep() so the next Solve's DeleteMarked leaves them, and Space
+    // reads them as ordinary existing ducts (only the live Marker's members are the route's own).
     public const string DoneMarker = "PEA-TK-DONE";
 
     public static readonly JsonSerializerSettings Json = new JsonSerializerSettings
@@ -64,7 +64,7 @@ internal static class TK
     }
 
     // Graduate the current committed increment: retag Marker -> DoneMarker so subsequent
-    // Solve()/Cleanup() calls leave it alone and the collision index sees it as existing duct.
+    // Solve()/Cleanup() calls leave it alone and Pe.Space treats it as an existing duct (an obstacle, not self).
     public static int KeepMarked(Document doc)
     {
         var els = MarkerElements(doc);
@@ -119,11 +119,9 @@ internal static class TK
 
             if (root.TryGetValue("branches", out var branchesToken) && branchesToken is JObject br)
             {
-                WarnUnknown(it, br, "branches", "ductType", "sizeIn", "elevationFt", "stubFt", "terminals", "connect");
+                WarnUnknown(it, br, "branches", "ductType", "sizeIn", "terminals", "connect");
                 it.BranchType = ResolveDuctType(doc, Str(br, "ductType") ?? "Round Duct: Taps");
                 it.BranchDiaFt = (Num(br, "sizeIn") ?? 8.0) / 12.0;
-                it.BranchElevFt = Num(br, "elevationFt") ?? double.NaN;
-                it.StubFt = Num(br, "stubFt") ?? 1.5;
                 it.Connect = Bool(br, "connect") ?? true;
                 if (br.TryGetValue("terminals", out var terminalsToken) && terminalsToken is JArray terms)
                     foreach (var value in terms) it.Terminals.Add(value.Value<long>());
@@ -132,18 +130,7 @@ internal static class TK
 
             if (root.TryGetValue("constraints", out var constraintsToken) && constraintsToken is JObject cs)
             {
-                WarnUnknown(it, cs, "constraints", "avoid", "clearanceIn", "maxBends", "gridFt", "keepOut");
-                if (cs.TryGetValue("avoid", out var avoidToken) && avoidToken is JArray av)
-                {
-                    it.Avoid.Clear();
-                    foreach (var value in av)
-                    {
-                        var g = value.Value<string>() ?? "";
-                        if (!Intent.KnownGroups.Contains(g, StringComparer.OrdinalIgnoreCase))
-                            it.Warnings.Add($"constraints.avoid: unknown group '{g}' ignored (valid: {string.Join(",", Intent.KnownGroups)})");
-                        else it.Avoid.Add(g.ToLowerInvariant());
-                    }
-                }
+                WarnUnknown(it, cs, "constraints", "clearanceIn", "maxBends", "gridFt", "keepOut");
                 it.ClearanceFt = (Num(cs, "clearanceIn") ?? 2.0) / 12.0;
                 it.MaxBends = (int)(Num(cs, "maxBends") ?? 8);
                 it.GridFt = Num(cs, "gridFt") ?? 0.5;
@@ -274,22 +261,17 @@ internal static class TK
             if (Math.Abs(p.LengthFt - o.LengthFt) > 0.05) bits.Add($"len {o.LengthFt:F1}->{p.LengthFt:F1} ({p.LengthFt - o.LengthFt:+0.0;-0.0} ft)");
             if (p.Bends != o.Bends) bits.Add($"bends {o.Bends}->{p.Bends}");
             if (Math.Abs(p.ZFt - o.ZFt) > 0.01) bits.Add($"z {o.ZFt:F2}->{p.ZFt:F2} ({p.ZFt - o.ZFt:+0.00;-0.00} ft)");
-            if (Math.Abs(p.MinClearIn - o.MinClearIn) > 0.3) bits.Add($"minClear {o.MinClearIn:F1}->{p.MinClearIn:F1} in");
-            if (p.Collisions != o.Collisions) bits.Add($"collisions {o.Collisions}->{p.Collisions}");
+            if (p.Verdict != o.Verdict) bits.Add($"verdict {o.Verdict}->{p.Verdict}");
             yield return $"  {p.Key}: {(bits.Count == 0 ? "unchanged" : string.Join(", ", bits))}";
         }
         foreach (var o in prev.Paths.Where(o => cur.Paths.All(p => p.Key != o.Key)))
             yield return $"  {o.Key}: REMOVED";
-        if (prev.Collisions != cur.Collisions)
-            yield return $"  total collisions {prev.Collisions}->{cur.Collisions}";
     }
 }
 
 // Parsed intent, with resolved Revit objects. All lengths in feet.
 internal sealed class Intent
 {
-    public static readonly string[] KnownGroups = { "mep", "walls", "structure", "equipment", "terminals" };
-
     public string Name = "unnamed";
     public Level Level;
     public MechanicalSystemType System;
@@ -300,20 +282,14 @@ internal sealed class Intent
     public long? FromElementId, ToElementId;   // set when from/to was declared as {"element": id}
     public DuctType BranchType;
     public double BranchDiaFt = 8.0 / 12;
-    public double BranchElevFt = double.NaN; // centerline above level; NaN = trunk elevation
-    public double StubFt = 1.5;
     public List<long> Terminals = new List<long>();
     public bool Connect = true;
-    public HashSet<string> Avoid = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "mep", "walls", "structure", "equipment", "terminals" };
     public double ClearanceFt = 2.0 / 12;
     public int MaxBends = 8;
-    public double GridFt = 0.5;
+    public double GridFt = 0.5;              // Space search cell
     public List<double[]> KeepOut = new List<double[]>();     // x0,y0,x1,y1
     public List<string> KeepOutNames = new List<string>();
     public List<string> Warnings = new List<string>();
-
-    public double BranchZRel => double.IsNaN(BranchElevFt) ? TrunkElevFt : BranchElevFt;
 }
 
 // ---------- solve result DTOs (bound to the draft in extensible storage; Commit reads this) ----------
@@ -329,15 +305,11 @@ public sealed class SolveDto
     public long SystemTypeId { get; set; }
     public double GridFt { get; set; }
     public double ClearanceIn { get; set; }
-    public List<string> Avoid { get; set; } = new List<string>();
     public List<double[]> KeepOut { get; set; } = new List<double[]>();   // x0,y0,x1,y1
     public List<string> KeepOutNames { get; set; } = new List<string>();
     public List<PathDto> Paths { get; set; } = new List<PathDto>();
     public long? FromElementId { get; set; }   // trunk endpoints declared as {"element": id}
     public long? ToElementId { get; set; }
-    public int Collisions { get; set; }
-    public int Exempted { get; set; }
-    public int SelfHits { get; set; }
     public List<string> Report { get; set; } = new List<string>();
 }
 
@@ -352,12 +324,12 @@ public sealed class PathDto
     public double DiaIn { get; set; }
     public double ZFt { get; set; }            // absolute centerline z
     public List<double[]> Points { get; set; } = new List<double[]>(); // XY waypoints
-    public List<double[]> Points3 { get; set; } // verbs mode: [x,y,z] polyline (overrides Points for geometry)
+    public List<double[]> Points3 { get; set; } // [x,y,z] centreline polyline (overrides Points for geometry)
     public double LengthFt { get; set; }
     public int Bends { get; set; }
-    public double MinClearIn { get; set; }
-    public string Pinch { get; set; } = "";
-    public int Collisions { get; set; }
+    public string Verdict { get; set; } = "";  // Space verdict: CLEAR | BLOCKED | UNKNOWN
+    public string? Reason { get; set; }
+    public string? Blocker { get; set; }
     // branch extras
     public long TerminalId { get; set; }
     public int ConnectorId { get; set; }       // the solve's chosen target connector on TerminalId

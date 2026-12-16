@@ -1,9 +1,9 @@
 namespace Pe.Revit.Placement;
 
-// VerbRoute — the fluent escape hatch (from mep-route's VSession, cut to 6 verbs). Same probe voice
-// (Report.Scan), same draft medium (placeholders via Draft.Materialize), same marker, same draft
-// identity — so DuctPlacer.Commit() converts a verbs draft exactly like an intent draft. No search
-// here: you place legs, the report tells you what they hit.
+// VerbRoute — the fluent escape hatch (from mep-route's VSession, cut to 6 verbs). Same clearance
+// owner (Pe.Space CheckPolyline through Clearance), same draft medium (placeholders via
+// Draft.Materialize), same marker, same draft identity — so DuctPlacer.Commit() converts a verbs
+// draft exactly like an intent draft. No search here: you place legs, Space says what they meet.
 //
 // Config injected by DuctPlacer: the resolved level/system/duct-types replace the pod's hardcoded
 // "L4"/"Supply Air" defaults.
@@ -33,7 +33,6 @@ public sealed class VerbRoute
             IntentName = name, Source = "verbs",
             LevelId = level.Id.Value(), LevelElev = level.ProjectElevation, SystemTypeId = system.Id.Value(),
             ClearanceIn = clearanceIn,
-            Avoid = new List<string> { "mep", "walls", "structure", "equipment", "terminals" },
         };
         Z = level.ProjectElevation + elevationFt;
         Trunk = new PathDto
@@ -155,15 +154,23 @@ public sealed class VerbRoute
         return this;
     }
 
-    /// Verb 5 — probe everything staged against the full model + links. Mutates nothing. Returns the report.
+    /// Verb 5 — check everything staged against the full model + links. Mutates nothing. Returns the report.
+    /// The current draft's members are the route's own: the verbs Commit would replace them.
     public string Preview()
     {
         Seal();
         W("");
-        W($"PREVIEW '{Dto.IntentName}' — probing staged route (nothing placed)");
-        Report.Scan(Doc, Dto, W);
+        W($"PREVIEW '{Dto.IntentName}' — checking staged route (nothing placed)");
+        Check();
         W(Report.Verdict(Dto, false));
         return Buf.ToString();
+    }
+
+    void Check()
+    {
+        if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return; }
+        var staged = Dto.Paths.ToDictionary(p => p.Key, Draft.Polyline);
+        Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc)), W);
     }
 
     /// Verb 6 — replace the marked draft with this session's placeholders, bound to their solve record
@@ -181,7 +188,7 @@ public sealed class VerbRoute
             W($"CLEAR: {deleted} prior {TK.Marker} elements removed");
             Dto.Generation = Guid.Empty;
             foreach (var line in Draft.Materialize(Doc, Dto)) W(line);
-            Report.Scan(Doc, Dto, W);
+            Check();
             foreach (var line in TK.Diff(prev, Dto)) W(line);
             Dto.Report = new List<string> { $"verbs session '{Dto.IntentName}'" };
             DraftIdentity.Record(Doc, Dto);

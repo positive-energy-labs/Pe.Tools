@@ -434,6 +434,80 @@ public sealed class SpaceRouteTests {
         Assert.That(answer.Advisory.Single().Obstacle, Is.EqualTo(new SubjectExclusion("link-doc", placed, "body-7")));
     }
 
+    [Test]
+    public void SelfMembersLeaveTheRouteOutWithoutNarrowingTheAcquisition() {
+        var mine = new SubjectExclusion("doc", Host, "body-7");
+        var read = Capture(LeadBox);
+        var edit = Corridor with { CheckPolyline = Straight };
+        Blocked(read.Solve(edit));
+        Assert.That(read.Solve(edit with { SelfMembers = [mine] }).Certified.Single().Polyline, Is.EqualTo(Straight));
+        // Identity is qualified by placement: the same id through another placement is not the route.
+        Blocked(read.Solve(edit with { SelfMembers = [mine with { Placement = new("doc", "other") }] }));
+        // Naming some other real element as self leaves the real obstacle blocking.
+        var other = read.Solve(edit with { SelfMembers = [new SubjectExclusion("doc", Host, "body-2")] });
+        Blocked(other);
+        Assert.That(other.Advisory.Single().Obstacle, Is.EqualTo(mine));
+        // An acquisition that left anything out stays untrusted, even when it left out the route itself.
+        var filtered = read with { Evidence = read.Evidence with {
+            Resolved = read.Evidence.Resolved with { Exclusions = [mine] } } };
+        Unknown(filtered.Solve(edit with { SelfMembers = [mine] }));
+        // A self member is still acquired honestly: its lost triangles withdraw every CLEAR.
+        Unknown((read with { Source = read.Source with { Triangles = read.Source.Triangles[..^1] } })
+            .Solve(edit with { SelfMembers = [mine] }));
+    }
+
+    private static readonly double[] Trunk = [4, 2.5, 5.5, 28, 3.5, 6.5];
+    private static readonly RouteRequest Branch = new([0, 0, .5, 32, 20, 11.5],
+        new([16, 3.5, 6], [0, 1, 0], 1, ConnectionKeepOut: 0), new([16, 15, 6], [0, -1, 0], 1), .5, .5, .167, .25, 1,
+        KeepOuts: [Trunk]);
+
+    [Test]
+    public void BranchLeavesItsPlannedTrunkFaceWithoutFalseClearOrFalseBlock() {
+        var read = Capture(request: Branch);
+        double[][] straight = [Branch.From.Point, Branch.To.Point];
+        Assert.That(read.Solve(Branch).Certified.Single().Polyline, Is.EqualTo(straight));
+        Assert.That(read.Solve(Branch with { CheckPolyline = straight }).Certified, Has.Count.EqualTo(1));
+        // Without the named face the trunk's own keep-out blocks the port it feeds.
+        var unnamed = read.Solve(Branch with { From = Branch.From with { ConnectionKeepOut = null }, CheckPolyline = straight });
+        Blocked(unnamed);
+        Assert.That(unnamed.Advisory.Single().KeepOutIndex, Is.Zero);
+        // The exemption needs exact flush contact at the outward face, never near it or inside it.
+        foreach (var y in new[] { 3.6, 3.4 }) {
+            var off = Branch with { From = Branch.From with { Point = [16, y, 6] } };
+            Unknown(read.Solve(off with { CheckPolyline = [off.From.Point, off.To.Point] }));
+        }
+        Unknown(read.Solve(Branch with { From = Branch.From with { ConnectionKeepOut = 1 }, CheckPolyline = straight }));
+        // Only the first straight run is exempt: a branch that turns back through its trunk is blocked.
+        var back = Branch with { To = new([8, .8, 6], [0, 1, 0], 1) };
+        var crossing = read.Solve(back with { CheckPolyline = [back.From.Point, [16, 8, 6], [8, 8, 6], back.To.Point] });
+        Blocked(crossing);
+        Assert.That(crossing.Advisory.Single().KeepOutIndex, Is.Zero);
+        // Another planned trunk segment beside the branch is not exempt.
+        var beside = read.Solve(Branch with { KeepOuts = [Trunk, [16.3, 5, 5.5, 17, 6, 6.5]], CheckPolyline = straight });
+        Blocked(beside);
+        Assert.That(beside.Advisory.Single().KeepOutIndex, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void DiagonalHandDragIsUnknownWithANamedReason() {
+        var read = Capture();
+        var answer = read.Solve(Corridor with { CheckPolyline = [Corridor.From.Point, [16, 12, 6], Corridor.To.Point] });
+        Unknown(answer);
+        Assert.That(answer.Advisory.Single().Reason, Does.StartWith("Non-orthogonal run"));
+        Assert.That(answer.Advisory.Single().Index, Is.Zero);
+    }
+
+    [Test]
+    public void EnvelopeIsTheVerifiedBodiesIncludingTheElbowBox() {
+        var router = new CorridorRouter(Corridor);
+        var bodies = router.Envelope(Offset);
+        Assert.That(bodies.Count(b => b.Bend), Is.EqualTo(4));
+        Assert.That(bodies.Count(b => !b.Bend), Is.EqualTo(5));
+        // The bend box at (7,10,6) reserves two outside sizes around the vertex.
+        Assert.That(bodies.First(b => b.Bend).Box, Is.EqualTo(new double[] { 5, 8, 4, 9, 12, 8 }));
+        Assert.That(bodies.First().Box, Is.EqualTo(new double[] { 2, 9.5, 5.5, 7, 10.5, 6.5 }));
+    }
+
     private static Triangle3[] Packed(Triangle3[] faces) {
         static Vector3 Pack(Vec3 v) => new((float)v.X, (float)v.Y, (float)v.Z);
         return faces.Select(t => Triangle3.FromPacked(Pack(t.A), Pack(t.B), Pack(t.C), t.Prim)).ToArray();

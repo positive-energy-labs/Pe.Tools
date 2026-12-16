@@ -1,6 +1,6 @@
 # mep-placement ledger
 
-Give Pea a real *ability*: draft collision-free duct/pipe placement from a plain-language ask, then refine with the user. The deliverable is a skill + an opinionated placement abstraction, not just code. Ported to `dotnet/Pe.Revit.Placement` (Engine, Router, DuctPlacer, Obstacles, DraftWriter, Fluent) + the bundled `place-mep-ducts` skill.
+Give Pea a real *ability*: draft collision-free duct/pipe placement from a plain-language ask, then refine with the user. The deliverable is a skill + an opinionated placement abstraction, not just code. Ported to `dotnet/Pe.Revit.Placement` (Engine, Clearance, DuctPlacer, DraftIdentity, DraftWriter, Fluent) + the bundled `place-mep-ducts` skill.
 
 ## Decided
 
@@ -18,6 +18,7 @@ Give Pea a real *ability*: draft collision-free duct/pipe placement from a plain
 - 2026-07-06 — Reproduce, don't improvise: grade against a real BFS'd terminal→equipment network deleted locally (never synced), so fidelity and collisions have ground truth.
 - 2026-07-06 — `read_image` is load-bearing and proven end-to-end in the live gateway path; visual self-verification is a default operator habit.
 - 2026-10-26, kaitpw, routing muse (three sibling threads consulted): a route Draft is Work, not a separate store. The order: the user sketches and the solver refines; then the user and Pea edit the Draft together on a plan-first drafting surface. Commit goes through pending changes, with a check after the write against a baseline: no new or worse clashes. Two laws hold. A clear centreline is not a buildable duct assembly, because Revit routing preferences choose the fittings at conversion (`DraftWriter.cs`). Elements a view hides are still obstacles.
+- 2026-12-16 — J7 Space cutover: `Pe.Space` `CorridorRouter` is the only clearance owner for Solve, verbs drafts and the converted route (`Clearance.cs` is Placement's one door to it). The lattice router, the bbox obstacle index with its link-by-filename discipline, `avoid`, `MapProbe`, the HIT/PASS/NEAR grammar and `last_solve.json` are gone; reports say CLEAR / BLOCKED / UNKNOWN with a named blocker, and only CLEAR is drafted or committed. Every Solve, Commit and SolveAndCommitIfClean owns its undo unit and binds the draft to its solve record in the model (`DraftIdentity`), so a refusal, caught or not, leaves the exact prior draft. Commit rechecks the live converted ducts (the route's own members excluded as self) and every real elbow against its reserved bend box. Native proofs: `dotnet/Pe.Revit.Tests/Proofs/Placement/`.
 
 ## Tried & rejected
 

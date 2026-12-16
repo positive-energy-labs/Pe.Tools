@@ -60,6 +60,40 @@ internal static class Draft
         return log;
     }
 
+    // ---------- the live draft: each chain's exact centreline, read from the placeholders in the model ----------
+    public static Dictionary<string, double[][]> Live(Document doc) => Chains(doc).ToDictionary(c => c.Key,
+        c => new[] { Xyz(c.Value[0].a) }.Concat(c.Value.Select(x => Xyz(x.b))).ToArray());
+
+    // The whole drafted chain of a staged or solved path, in Materialize's piece order.
+    public static double[][] Polyline(PathDto p)
+    {
+        var points = p.Points3 is { Count: > 1 } ? p.Points3.ToList() : p.Points.Select(q => new[] { q[0], q[1], p.ZFt }).ToList();
+        if (p.Riser != null && Math.Abs(p.Riser.Z1 - p.Riser.Z0) > 0.05)
+            points.AddRange(new[] { new[] { p.Riser.X, p.Riser.Y, p.Riser.Z0 }, new[] { p.Riser.X, p.Riser.Y, p.Riser.Z1 } });
+        if (p.Stub != null) points.AddRange(new[] { p.Stub.From, p.Stub.To });
+        return points.Where((q, i) => i == 0 || Math.Abs(q[0] - points[i - 1][0]) + Math.Abs(q[1] - points[i - 1][1]) + Math.Abs(q[2] - points[i - 1][2]) > 1e-9).ToArray();
+    }
+
+    static double[] Xyz(XYZ p) => new[] { p.X, p.Y, p.Z };
+
+    static Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>> Chains(Document doc)
+    {
+        var chains = new Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>>();
+        foreach (var ph in TK.MarkerPlaceholders(doc))
+        {
+            if (ph.Location is not LocationCurve lc || lc.Curve is not Line ln)
+                throw new PlacementRefusedException($"Cannot read the live line of placeholder {ph.Id.Value()}.");
+            var mark = ph.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() ?? "";
+            var hash = mark.IndexOf('#');
+            string key = hash > 0 ? mark.Substring(0, hash) : mark;
+            int idx = hash > 0 && int.TryParse(mark.Substring(hash + 1), out var i) ? i : 0;
+            if (!chains.TryGetValue(key, out var list)) chains[key] = list = new List<(int, Duct, XYZ, XYZ)>();
+            list.Add((idx, ph, ln.GetEndPoint(0), ln.GetEndPoint(1)));
+        }
+        foreach (var k in chains.Keys.ToList()) chains[k] = chains[k].OrderBy(x => x.idx).ToList();
+        return chains;
+    }
+
     // ---------- COMMIT: current marked placeholders -> connected real ducts + fittings ----------
     public static List<string> CommitConvert(Document doc, SolveDto s)
     {
@@ -70,19 +104,7 @@ internal static class Draft
         var phs = TK.MarkerPlaceholders(doc);
         if (phs.Count == 0)
             throw new PlacementRefusedException("no marked placeholder draft in the model — call Solve() (or run a verbs session) first");
-        var chains = new Dictionary<string, List<(int idx, Duct ph, XYZ a, XYZ b)>>();
-        foreach (var ph in phs)
-        {
-            if (ph.Location is not LocationCurve lc || lc.Curve is not Line ln)
-                throw new PlacementRefusedException($"Cannot read the live line of placeholder {ph.Id.Value()}.");
-            var mark = ph.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() ?? "";
-            var hash = mark.IndexOf('#');
-            string key = hash > 0 ? mark[..hash] : mark;
-            int idx = hash > 0 && int.TryParse(mark[(hash + 1)..], out var i) ? i : 0;
-            if (!chains.TryGetValue(key, out var list)) chains[key] = list = new List<(int, Duct, XYZ, XYZ)>();
-            list.Add((idx, ph, ln.GetEndPoint(0), ln.GetEndPoint(1)));
-        }
-        foreach (var k in chains.Keys.ToList()) chains[k] = chains[k].OrderBy(x => x.idx).ToList();
+        var chains = Chains(doc);
         log.Add($"COMMIT: {phs.Count} placeholders in {chains.Count} chains [{string.Join(", ", chains.Keys)}]");
 
         // elbow-connect consecutive pieces (ConvertDuctPlaceholders then emits the elbow fittings)

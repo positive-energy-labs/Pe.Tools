@@ -10,9 +10,9 @@ description: Lay out ductwork in Revit - rough in a supply, return, or exhaust t
 
 # Lay Out MEP Ducts: DECLARE -> SOLVE -> DRAFT -> DIFF -> COMMIT
 
-You do not hand-draw ducts. You DECLARE intent as JSON; the Pe.Revit.Placement library routes collision-aware paths on a lattice and DRAFTS native placeholder ducts (visible; the user can drag them); you read the report and a plan image, refine the intent, re-SOLVE and read the DIFF; when it is clean you COMMIT real connected ducts and fittings. Use these five words with the user and repeat them when reporting.
+You do not hand-draw ducts. You DECLARE intent as JSON; the Pe.Revit.Placement library routes each path with Pe.Space (clearance against every element and loaded link in the corridor) and DRAFTS native placeholder ducts (visible; the user can drag them); you read the report and a plan image, refine the intent, re-SOLVE and read the DIFF; when it is clean you COMMIT real connected ducts and fittings. Use these five words with the user and repeat them when reporting.
 
-Pe.Revit.Placement is an explicit-reference library already available in the scripting environment. Drive it from short scripts via pe_do key=op:scripting.execute - one tiny script per step. Solve, Commit, and Cleanup need permissionMode WriteTransaction; Scout, MapProbe, and ExportPlan are read-only. Every method returns its full report as text: WriteLine it and read it.
+Pe.Revit.Placement is an explicit-reference library already available in the scripting environment. Drive it from short scripts via pe_do key=op:scripting.execute - one tiny script per step. Solve, Commit, and Cleanup need permissionMode WriteTransaction; Scout and ExportPlan are read-only. Every method returns its full report as text: WriteLine it and read it.
 
     using Pe.Revit.Placement;
     var place = new DuctPlacer(doc, "L3");   // level name or id; plan and 3D views auto-resolve
@@ -37,7 +37,7 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
     using Pe.Revit.Placement;
     WriteLine(new DuctPlacer(doc, "L3").Scout());
 
-2. PLACE - one WriteTransaction script that declares the intent inline, probes, solves, and auto-commits when clean. This template is the whole step; fill in the intent and go:
+2. PLACE - one WriteTransaction script that declares the intent inline, solves, and auto-commits when clean. This template is the whole step; fill in the intent and go:
 
     using Pe.Revit.Placement;
     string intent = """
@@ -46,7 +46,6 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
       "branches": { "sizeIn": 6, "terminals": [6085577, 6612609], "connect": true } }
     """;
     var place = new DuctPlacer(doc, "L3");
-    WriteLine(place.MapProbe(intent));
     WriteLine(place.SolveAndCommitIfClean(intent));
     // Clean draft -> committed + kept + plan exported, one call. Dirty or refused -> the report
     // names the blocker and the draft stays; edit ONE intent lever and re-run this script.
@@ -74,12 +73,10 @@ Commit is a checkpoint, not a finale. On multi-part work (trunk plus branches, s
       "branches": {
         "ductType": "Round Duct: Taps",
         "sizeIn": 8,
-        "stubFt": 1.5,
         "terminals": [1441161, 1442230],
         "connect": true
       },
       "constraints": {
-        "avoid": ["mep", "walls", "structure", "equipment", "terminals"],
         "clearanceIn": 2,
         "maxBends": 8,
         "gridFt": 0.5,
@@ -91,24 +88,24 @@ trunk.elevationFt is CENTERLINE feet above the level; match Scout's duct-band li
 
 ## Reading the report (route grammar)
 
-- HIT with an obstacle z-span is a hard collision, named blocker with id and box. Each HIT carries a computed fix line - elevationFt values you can paste, or an avoid or keepOut edit. Values are approximate (bbox math): re-solve to confirm, do not argue with them.
-- PASS is a wall penetration while walls is deliberately out of avoid - a human decision; flag it.
-- NEAR is clear but within 12 in (TIGHT if under clearanceIn). Watch, do not chase.
-- CLEAR, or a VERDICT of clear to commit, means proceed.
-- The scan ALWAYS checks every obstacle group PLUS linked models (structure, architecture), regardless of avoid; avoid only steers the router. The report never lies by omission - trust it over your own guess about clearance, and never claim no collisions from a host-only check.
-- ENDPOINT GAP means the trunk does not physically reach an element you declared as from or to - the run is unfinished no matter how clean the collision lines read. Apply its fix line (elevationFt or a Verbs riser) before calling anything connected; gap OK (stub range) is the done state.
-- TRUNK REFUSED names the binding constraint and the blockers. Fix cheapest-first: trunk.elevationFt (z is the lever - most collisions are elevation problems, and a HIT repeating along the run means change z, never jog), then add the named group to avoid or a keepOut, then move endpoints to lanes MapProbe shows free, then maxBends, and only last clearanceIn.
-- DIFF lines (z 41.17 to 40.17, collisions 1 to 0, len +1.8 ft) are the steering feedback - quote them when asking the user for a decision.
+- Every path line ends CLEAR, BLOCKED, or UNKNOWN. Only CLEAR is proven clearance.
+- BLOCKED: the body, an elbow's reserved bend box, or its clearance hits something. The line names the reason and the blocker (category and element id, a linked element, a keepOut by name, or the planned trunk). Move the run off it: trunk.elevationFt first, then a keepOut or endpoints.
+- UNKNOWN: Space could not prove clearance - a hand-dragged diagonal run (drag it square or re-solve), separation within coordinate precision, or a link it cannot read in full (unloaded or nested). Never call UNKNOWN clear.
+- Every element and every loaded link in the corridor is an obstacle; there is no avoid list. Kept increments are obstacles too. The report never lies by omission - trust it over your own guess about clearance.
+- ENDPOINT GAP means the trunk does not physically reach an element you declared as from or to - the run is unfinished no matter how clean the verdicts read. Apply its fix line (elevationFt or a Verbs riser) before calling anything connected; gap OK (stub range) is the done state.
+- TRUNK REFUSED (Solve) names the verdict, reason, and blocker of the best rejected route; nothing is drafted and the previous draft stays. A refused branch is skipped and the draft is marked incomplete, so it will not auto-commit. Fix cheapest-first: trunk.elevationFt (z is the lever - most conflicts are elevation problems), then a keepOut, then endpoints, then maxBends, and only last clearanceIn.
+- Commit rechecks the converted ducts as they stand in the model (hand drags included) and every real elbow against its reserved bend box; any BLOCKED or UNKNOWN refuses with COMMIT REFUSED and rolls back to the draft.
+- DIFF lines (z 41.17->40.17, verdict BLOCKED->CLEAR, len +1.8 ft) are the steering feedback - quote them when asking the user for a decision.
 
 ## Verbs escape hatch
 
-For interactive nudging or diagnosing a single leg, use the fluent session (StartAt, Toward, RiseTo, BranchTo, then Preview or Commit) from new DuctPlacer(doc, level).Verbs(). Same probe voice, same marker, same draft medium. Prefer intent JSON for anything past a couple of legs - routine refinement is data edits.
+For interactive nudging or diagnosing a single leg, use the fluent session (StartAt, Toward, RiseTo, BranchTo, then Preview or Commit) from new DuctPlacer(doc, level).Verbs(). Same verdict voice, same marker, same draft medium. Prefer intent JSON for anything past a couple of legs - routine refinement is data edits.
 
 ## Hard rules
 
 - Only elements with Comments = PEA-TK-PLACE are yours. Never modify or delete anything else.
-- Solve, Commit, and Cleanup run WriteTransaction; Scout, MapProbe, and ExportPlan are read-only.
-- read_image the exported plan ONCE after a commit to confirm before reporting success. Never read images during recon or between solve iterations - the report and MapProbe are the truth; images are the final visual check.
+- Solve, Commit, and Cleanup run WriteTransaction; Scout and ExportPlan are read-only.
+- read_image the exported plan ONCE after a commit to confirm before reporting success. Never read images during recon or between solve iterations - the report is the truth; images are the final visual check.
 - On a Revit-busy error: wait, retry a few times, never stack concurrent runs.
 `,
     },

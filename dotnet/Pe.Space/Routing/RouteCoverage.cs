@@ -84,6 +84,9 @@ public sealed partial class CorridorRouter {
                 if (packed && source.Kind != SourceKind.Host)
                     magnitude = (2 * Math.Sqrt(3) * magnitude + translation) * 1.00001;
                 var error = Math.Max(1, magnitude) * (packed ? 1.0 / (1 << 23) : 1e-14);
+                // The route's own members were read and accounted for above, like every element.
+                // They are not obstacles to themselves, and their solidity decides nothing here.
+                if (this._self.Contains(subject)) continue;
                 obstacles.Add(new(bounds, subject, null, error));
                 if (uncertain != null) continue;
                 if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null

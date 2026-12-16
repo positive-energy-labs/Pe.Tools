@@ -153,60 +153,7 @@ public sealed class DuctPlacer
             W($"PNG {png}");
         }
         else W("PNG skipped: no floor plan view resolved for this level (pass planViewId to enable).");
-        W("NEXT: write your intent JSON, then call MapProbe() BEFORE trusting any endpoint.");
-        return sb.ToString();
-    }
-
-    // ---------- MapProbe: ASCII occupancy map of the trunk band ----------
-    public string MapProbe(string intentJson)
-    {
-        var sb = new StringBuilder();
-        void W(string s) => sb.AppendLine(s);
-
-        var it = TK.ParseIntent(_doc, intentJson, _level);
-        foreach (var w in it.Warnings) W("WARN " + w);
-        double lvlZ = it.Level.ProjectElevation;
-        double zT = lvlZ + it.TrunkElevFt;
-        double z0 = zT - it.TrunkHFt / 2, z1 = zT + it.TrunkHFt / 2;
-
-        var termPts = new List<double[]>();
-        foreach (var tid in it.Terminals)
-        {
-            var fi = _doc.GetElement(tid.ToElementId()) as FamilyInstance;
-            var c = fi == null ? null : Draft.TerminalConnector(fi);
-            if (c != null) termPts.Add(new[] { c.Origin.X, c.Origin.Y });
-        }
-
-        var xs = new List<double> { it.FromX, it.ToX };
-        var ys = new List<double> { it.FromY, it.ToY };
-        foreach (var t in termPts) { xs.Add(t[0]); ys.Add(t[1]); }
-        double x0 = Math.Floor(xs.Min() - 12), x1 = Math.Ceiling(xs.Max() + 12);
-        double y0 = Math.Floor(ys.Min() - 12), y1 = Math.Ceiling(ys.Max() + 12);
-        double cell = (x1 - x0) > 140 ? 2.0 : 1.0;
-        int nx = (int)((x1 - x0) / cell) + 1, ny = (int)((y1 - y0) / cell) + 1;
-
-        var ix = ObstacleIndex.Build(_doc, x0, y0, x1, y1, z0 - 1, z1 + 1);
-        Func<string, bool> hard = g => g == "walls" || g == "structure";
-        Func<string, bool> all = g => g == "walls" || g == "structure" || g == "mep" || g == "equipment";
-        var occH = ix.Occupancy(x0, y0, nx, ny, cell, it.TrunkWFt / 2, z0, z1, it.ClearanceFt, hard);
-        var occA = ix.Occupancy(x0, y0, nx, ny, cell, it.TrunkWFt / 2, z0, z1, it.ClearanceFt, all);
-
-        W($"MAP z=[{z0:F2},{z1:F2}] region x[{x0},{x1}] y[{y0},{y1}] cell={cell}ft  '#'=walls/struct 'm'=mep/equip ','=soft '.'=free  A=from B=to T=terminal");
-        for (int j = ny - 1; j >= 0; j--)
-        {
-            var row = new char[nx];
-            for (int i = 0; i < nx; i++)
-            {
-                double px = x0 + i * cell, py = y0 + j * cell;
-                char ch = occH[i, j] == 2 ? '#' : occA[i, j] == 2 ? 'm' : occH[i, j] == 1 ? ',' : '.';
-                if (Math.Abs(px - it.FromX) < cell / 2 && Math.Abs(py - it.FromY) < cell / 2) ch = 'A';
-                else if (Math.Abs(px - it.ToX) < cell / 2 && Math.Abs(py - it.ToY) < cell / 2) ch = 'B';
-                else if (termPts.Any(t => Math.Abs(px - t[0]) < cell / 2 && Math.Abs(py - t[1]) < cell / 2)) ch = 'T';
-                row[i] = ch;
-            }
-            W($"y{y0 + j * cell,5:F0} {new string(row)}");
-        }
-        W($"      x from {x0} to {x1} (each char = {cell} ft). A and B must sit in '.' lanes that connect; T must be reachable from the lane.");
+        W("NEXT: write your intent JSON and Solve() it; every route is checked by Space against all elements and loaded links.");
         return sb.ToString();
     }
 
@@ -232,8 +179,7 @@ public sealed class DuctPlacer
             Say($"CLEAR: {deleted} prior {TK.Marker} elements removed (each solve re-materializes from scratch)");
 
             var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
-            foreach (var line in Draft.Materialize(_doc, solved)) Say(line);
-            Report.Scan(_doc, solved, Say);                 // always checks ALL groups + links; avoid only steered the router
+            foreach (var line in Draft.Materialize(_doc, solved)) Say(line);   // only CLEAR routes are drafted
             Report.EndpointGaps(_doc, solved, Say);         // declared-element endpoints must be physically reached
             foreach (var line in TK.Diff(prev, solved)) Say(line);
             Say(Report.Verdict(solved, false));
@@ -258,11 +204,21 @@ public sealed class DuctPlacer
         var s = DraftIdentity.Require(_doc, _level);
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
+        var live = Draft.Live(_doc);   // the dragged draft as it stands, never the solved points
         foreach (var line in Draft.CommitConvert(_doc, s)) W(line);
 
+        // Recheck what was just built, inside this unit: the converted centrelines against every element and
+        // loaded link except the route's own members, recomputed after conversion re-ided them (Trap 8).
         W("");
-        W("POST-COMMIT CHECK (real geometry vs full index; marked elements excluded from the index):");
-        Report.Scan(_doc, s, W);
+        W("POST-COMMIT CHECK (Space, live converted geometry; this route's members are self):");
+        var space = Clearance.For(_doc, s, live.Values);
+        Report.Apply(space.Check(s, live, Clearance.Self(_doc)), W);
+        var elbow = space.ElbowOutsideEnvelope(s, live, TK.MarkerElements(_doc)
+            .Where(e => e.Category?.Id.Value() == (long)BuiltInCategory.OST_DuctFitting));
+        var open = s.Paths.Where(p => p.Verdict != "CLEAR").Select(p => $"{p.Key} {p.Verdict}").ToList();
+        if (elbow != null) open.Add("UNKNOWN: " + elbow);
+        if (open.Count > 0)
+            throw new PlacementRefusedException($"COMMIT REFUSED ({string.Join("; ", open)}): conversion rolled back. Draft retained.\n{sb}");
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
         DraftIdentity.Record(_doc, s);   // the converted increment keeps its record for the next DIFF
@@ -323,9 +279,9 @@ public sealed class DuctPlacer
     {
         var (dto, report) = SolveDraft(intentJson);
         var sb = new StringBuilder(report);
-        if (dto.Incomplete != null || dto.Collisions != 0 || dto.SelfHits != 0)
+        if (dto.Incomplete != null)
         {
-            sb.AppendLine($"NOT COMMITTED: draft has HARD {dto.Collisions} / self-overlaps {dto.SelfHits}{(dto.Incomplete != null ? " / incomplete" : "")}. Fix the named blocker in the intent and re-run.");
+            sb.AppendLine($"NOT COMMITTED: {dto.Incomplete} Draft retained.");
             return sb.ToString();
         }
         try

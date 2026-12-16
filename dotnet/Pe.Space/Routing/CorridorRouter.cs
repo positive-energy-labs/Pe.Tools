@@ -10,14 +10,17 @@ public sealed record RouteSource<T>(int Index, SourceKind Kind, Placement Placem
 /// <summary>One bounded question, in host internal feet. Both search and manual edits terminate
 /// in the same continuous check. Results describe only this read, never authority for a write.</summary>
 public sealed partial class CorridorRouter {
-    private readonly record struct Port(Vec3 Point, Vec3 Direction, double Lead, SubjectExclusion? Connection) {
+    private readonly record struct Port(Vec3 Point, Vec3 Direction, double Lead, SubjectExclusion? Connection, int? KeepOut) {
         public Vec3 Exit(double setback) => this.Point + this.Direction * (this.Lead + setback);
+        // Contact itself is proven once in Verify; this names which body the first or last run may leave.
+        public bool Leaves(Obstacle o) => o.Subject is { } id ? id == this.Connection : o.KeepOut == this.KeepOut && this.KeepOut != null;
     }
 
     private readonly Port _from, _to;
     private readonly Vec3[] _waypoints;
     private readonly Vec3[]? _edited;
     private readonly Aabb[] _keepOuts;
+    private readonly HashSet<SubjectExclusion> _self;
     private readonly int _limit;
     private readonly double _width, _height, _clearance, _cell;
     private double Size => Math.Max(this._width, this._height);
@@ -45,13 +48,16 @@ public sealed partial class CorridorRouter {
         this._keepOuts = (request.KeepOuts ?? []).Select(Box).ToArray();
         this._waypoints = (request.Waypoints ?? []).Select(Point).ToArray();
         this._edited = request.CheckPolyline?.Select(Point).ToArray();
+        this._self = new(request.SelfMembers ?? []);
 
         static Port Read(RoutePort port) {
             if (port is null || !Positive(port.LeadFt)) throw new ArgumentException("Each port needs a positive lead.");
             var direction = Point(port.Direction);
             if (Axis(direction) < 0 || direction.Length != 1)
                 throw new ArgumentException("Direction must be a signed unit X, Y or Z axis.");
-            return new(Point(port.Point), direction, port.LeadFt, port.Connection);
+            if (port.Connection != null && port.ConnectionKeepOut != null)
+                throw new ArgumentException("A port leaves either a placed subject or a planned keep-out, not both.");
+            return new(Point(port.Point), direction, port.LeadFt, port.Connection, port.ConnectionKeepOut);
         }
         static Vec3 Point(double[] p) => p is { Length: 3 } && p.All(Valid) ? Vec3.Of(p)
             : throw new ArgumentException("Expected a finite point in host internal feet.");

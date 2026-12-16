@@ -1,0 +1,125 @@
+using Autodesk.Revit.DB.Plumbing;
+using Pe.Revit.Placement;
+using Pe.Shared.HostContracts.Scripting;
+using System.IO;
+using static Pe.Revit.Tests.PlacementFixture;
+
+namespace Pe.Revit.Tests;
+
+/// <summary>
+///     Space cutover (J7): Pe.Space alone decides clearance for Solve, verbs drafts and the converted route. Each
+///     proof places the obstacle in the model and reads the verdict, the refusal and the surviving geometry back
+///     from the model; nothing is asserted from a Placement-owned clash list.
+/// </summary>
+public sealed class PlacementClearanceProofTests {
+    // An obstacle that arrives after the solve and sits on the dragged trunk must refuse Commit; the drag stays.
+    [Test]
+    public void A_late_obstacle_on_a_dragged_trunk_refuses_Commit_and_retains_the_draft(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        f.Edit(() => ElementTransformUtils.MoveElements(f.Doc, f.Placeholders.Select(d => d.Id).ToList(), new XYZ(0, 3, 0)));
+        Pipe? pipe = null;
+        f.Edit(() => pipe = f.CrossPipe(3, f.Z));
+        var before = f.Snapshot();
+        var result = f.Script("""try { WriteLine(placer.Commit()); } catch (PlacementRefusedException ex) { WriteLine("caught: " + ex.Message); }""");
+        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded));
+        Assert.That(result.Output, Does.Contain("caught: COMMIT REFUSED").And.Contain("BLOCKED").And.Contain(pipe!.Id.Value().ToString()));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the dragged draft survives the refused conversion");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty, "zero partial fittings");
+        f.Edit(() => f.Doc.Delete(pipe!.Id));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        Assert.That(f.Real.Select(d => LineOf(d).GetEndPoint(0).Y), Is.All.EqualTo(3).Within(1e-5), "the drag, not the solve, was built");
+    }
+
+    // Two straight sweeps miss the outer quadrant of a corner; Space reserves the whole bend box and the real elbow
+    // Revit builds there must lie inside it.
+    [Test]
+    public void The_reserved_bend_box_blocks_a_corner_obstacle_and_covers_the_real_elbow(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        Pipe? riser = null;
+        f.Edit(() => riser = f.RiserPipe(11.2, -1.2, f.Z - 3, f.Z + 3));
+        var draft = f.Verbs().StartAt(0, 0).Toward(10, 0).Toward(10, 10).Commit();
+        Assert.That(draft, Does.Contain("BLOCKED: Bend").And.Contain(riser!.Id.Value().ToString()));
+        var before = f.Snapshot();
+        var refused = Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(refused!.Message, Does.StartWith("COMMIT REFUSED").And.Contain("BLOCKED"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Fittings, Is.Empty);
+        f.Edit(() => f.Doc.Delete(riser.Id));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED.").And.Not.Contain("reserved bend envelope"));
+        var elbow = f.Fittings.Single(e => Tag(e) == DraftTag);
+        var box = elbow.get_BoundingBox(null);
+        Console.WriteLine($"[elbow] {elbow.Id.Value()} {box.Min} -> {box.Max}");
+        Assert.That(box.Max.X > 10.5 + 1e-3 || box.Min.Y < -0.5 - 1e-3, Is.True,
+            "the elbow reaches past the straight runs, so only the bend box could have checked it");
+    }
+
+    [Test]
+    public void Each_branch_joins_its_own_trunk_tap_through_real_connectors(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var near = f.Terminal(10);
+        var far = f.Terminal(15);
+        var report = f.Solve(f.Intent(terminals: [near, far]));
+        Assert.That(report, Does.Not.Contain("BLOCKED").And.Not.Contain("UNKNOWN"));
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        var taps = new[] { f.CheckBranch(near, 10), f.CheckBranch(far, 15) };
+        Assert.That(taps.Distinct().Count(), Is.EqualTo(2), "each branch has its own takeoff");
+    }
+
+    // The retired filename heuristic read only pipes from a link named "Plumbing". A wall in that link, rotated and
+    // moved into the trunk's path by the link instance, is still an obstacle in host coordinates.
+    [Test]
+    public void A_wall_in_a_misleadingly_named_transformed_link_is_an_obstacle(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var path = Path.Combine(f.DirectoryPath, "Plumbing-Fixtures.rvt");
+        var linked = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        try {
+            using (var tx = new Transaction(linked, "Wall along X")) {
+                tx.Start();
+                var level = new FilteredElementCollector(linked).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).First();
+                var type = new FilteredElementCollector(linked).OfClass(typeof(WallType)).Cast<WallType>().First(t => t.Kind == WallKind.Basic);
+                Wall.Create(linked, Line.CreateBound(new XYZ(-6, 0, level.Elevation), new XYZ(6, 0, level.Elevation)),
+                    type.Id, level.Id, 30, 0, false, false);
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            linked.SaveAs(path);
+        } finally { linked.Close(false); }
+        f.Edit(() => {
+            using var options = new RevitLinkOptions(false);
+            using var model = ModelPathUtils.ConvertUserVisiblePathToModelPath(path);
+            var instance = RevitLinkInstance.Create(f.Doc, RevitLinkType.Create(f.Doc, model, options).ElementId);
+            ElementTransformUtils.RotateElement(f.Doc, instance.Id, Line.CreateBound(XYZ.Zero, XYZ.BasisZ), Math.PI / 2);
+            ElementTransformUtils.MoveElement(f.Doc, instance.Id, new XYZ(10, 0, 0));
+        });
+        var straight = f.Verbs().StartAt(0, 0).Toward(20, 0).Commit();
+        Assert.That(straight, Does.Not.Contain("| CLEAR"), "a straight run through the linked wall is never clear");
+        Assert.That(straight, Does.Contain("BLOCKED").Or.Contain("UNKNOWN"));
+        var before = f.Snapshot();
+        Assert.Throws<PlacementRefusedException>(() => f.Write(f.Placer.Commit));
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Real, Is.Empty);
+    }
+
+    // Keep graduates the run out of the draft: the next solve must treat it as an existing duct.
+    [Test]
+    public void A_kept_run_is_an_obstacle_for_the_next_route(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        f.Solve(f.Intent());
+        Assert.That(f.Write(f.Placer.Commit), Does.Contain("COMMITTED."));
+        f.Write(f.Placer.Keep);
+        var kept = f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single();
+        var straight = f.Verbs().StartAt(10, -6).Toward(10, 6).Commit();
+        Assert.That(straight, Does.Contain("BLOCKED").And.Contain(kept.Id.Value().ToString()));
+        var report = f.Solve(f.Intent(name: "crossing", from: [10d, -6d], to: [10d, 6d]));
+        Assert.That(report, Does.Contain("| CLEAR"));
+        var box = kept.get_BoundingBox(null);
+        Assert.That(f.Placeholders.Where(d => Crosses(LineOf(d), box)).Select(d => d.UniqueId), Is.Empty,
+            "the new draft detours around the kept run");
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag).Single().UniqueId, Is.EqualTo(kept.UniqueId));
+    }
+
+    private static bool Crosses(Line line, BoundingBoxXYZ box) => Enumerable.Range(0, 401)
+        .Select(i => line.Evaluate(i / 400d, true))
+        .Any(p => p.X > box.Min.X && p.X < box.Max.X && p.Y > box.Min.Y && p.Y < box.Max.Y && p.Z > box.Min.Z && p.Z < box.Max.Z);
+}
