@@ -1,10 +1,12 @@
+import { readdirSync, unlinkSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
-import { BlobError, BlobStore, type BlobRef, type Sha256 } from "@pe/host-core";
+import { BlobError, BlobStore, CacheBlobStore, type BlobRef, type Sha256 } from "@pe/host-core";
 import { CasError, createCasStore } from "@pe/host-internal/cas";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 
-type BlobOp = "put" | "get" | "stat" | "stream";
+type BlobOp = "put" | "get" | "stat" | "stream" | "remove";
 
 function toBlobError(op: BlobOp, sha256: string | null, error: unknown): BlobError {
   if (error instanceof BlobError) return error;
@@ -106,4 +108,74 @@ export function desktopBlobStoreLayer(rootDir: string): Layer.Layer<BlobStore | 
     const store = makeDesktopBlobStore(rootDir);
     return Context.make(BlobStore, store).pipe(Context.add(DesktopBlobStore, store));
   });
+}
+
+const isMissing = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+
+/**
+ * The disposable byte pool under `cache.db`, rooted apart from the authority CAS so no unlink here
+ * can reach a retained byte (same digest or not). `sweep` unlinks every byte `keep` does not name:
+ * the shell runs it once at open, before any write, so a reset or a crashed reclaim leaves nothing.
+ */
+export function makeDesktopCacheBlobStore(rootDir: string) {
+  const cas = createCasStore(rootDir);
+  const shardsRoot = join(rootDir, "blobs", "sha256");
+  const put = Effect.fn("DesktopCacheBlobStore.put")(function* (bytes: Uint8Array) {
+    const result = yield* Effect.tryPromise({
+      try: () => cas.putBytesAsync(bytes, { sync: false }),
+      catch: (error) => toBlobError("put", null, error),
+    });
+    return { sha256: result.sha256 as Sha256, sizeBytes: result.sizeBytes } satisfies BlobRef;
+  });
+  const get = (sha256: Sha256) =>
+    Effect.try({
+      try: () => {
+        const buf = cas.getBytes(sha256, { verify: true });
+        return buf === null
+          ? Option.none<Uint8Array>()
+          : Option.some(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+      },
+      catch: (error) => toBlobError("get", sha256, error),
+    });
+  const stat = (sha256: Sha256) =>
+    Effect.try({
+      try: () => {
+        const info = cas.stat(sha256);
+        return info === null
+          ? Option.none<BlobRef>()
+          : Option.some<BlobRef>({ sha256, sizeBytes: info.sizeBytes });
+      },
+      catch: (error) => toBlobError("stat", sha256, error),
+    });
+  // Synchronous on purpose: reclamation checks its in-flight set and unlinks with no yield between.
+  const remove = (sha256: Sha256) =>
+    Effect.try({
+      try: () => {
+        try {
+          unlinkSync(cas.pathOf(sha256));
+        } catch (error) {
+          if (!isMissing(error)) throw error;
+        }
+      },
+      catch: (error) => toBlobError("remove", sha256, error),
+    });
+  const sweep = (keep: (sha256: string) => boolean): number => {
+    let removed = 0;
+    let shards: string[];
+    try {
+      shards = readdirSync(shardsRoot);
+    } catch (error) {
+      if (isMissing(error)) return 0;
+      throw error;
+    }
+    for (const shard of shards)
+      for (const name of readdirSync(join(shardsRoot, shard))) {
+        if (!/^[0-9a-f]{64}$/.test(name) || keep(name)) continue;
+        unlinkSync(join(shardsRoot, shard, name));
+        removed += 1;
+      }
+    return removed;
+  };
+  return { ...CacheBlobStore.of({ put, get, stat, remove }), sweep };
 }

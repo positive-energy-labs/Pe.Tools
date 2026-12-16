@@ -1,0 +1,525 @@
+/**
+ * Immutable Space observations (model-knowledge J4 offline store). The host owns them in authority:
+ * `historyKv` rows name a canonical manifest held in the durable `BlobStore`, and the manifest names
+ * every retained input byte. Bytes land before references: a failed or cancelled publication can
+ * leave unreferenced bytes, never a row that names missing or partial input. The disposable
+ * `HeavyReadCache` (`HEAVY_READ_KINDS.spaceScene`) never feeds this store.
+ *
+ * Portable: no Node module. One canonical basis spelling (`documentBasisSchema`, C# `DocumentBasisRef`).
+ */
+import {
+  canonicalRouteInput,
+  documentBasisSchema,
+  documentKeySchema,
+  openFenceSchema,
+  type DocumentBasisRef,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
+import { and, desc, eq, gt, lt } from "drizzle-orm";
+import { Clock, Context, Effect, Layer, Option } from "effect";
+import { z } from "zod";
+import { historyKv } from "../history/schema.ts";
+import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
+import { Refused } from "../services.ts";
+
+export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
+
+const NS_RECORD = "space_obs";
+const NS_DOCUMENT = "space_obs_doc";
+const NS_BASIS = "space_obs_basis";
+const NS_CURRENT = "space_obs_current";
+
+const sha256Schema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .transform((value) => value as Sha256);
+const blobRefSchema = z.strictObject({ sha256: sha256Schema, sizeBytes: z.int().nonnegative() });
+/** ISO-8601 UTC exactly as `Date#toISOString` spells it, so stored dates sort as text. */
+const instantSchema = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value, {
+    message: "observedAt must be a canonical ISO-8601 UTC instant",
+  });
+const placementSchema = z.strictObject({
+  hostDocumentKey: documentKeySchema,
+  linkUniqueId: z.string().min(1).nullable(),
+});
+const sourceSchema = z.strictObject({
+  placement: placementSchema,
+  /** Present exactly when the source was loaded and read; the full SDK basis it was read at. */
+  basis: documentBasisSchema.nullable(),
+  availability: z.enum(["loaded", "unloaded", "unavailable"]),
+  toHost: z.array(z.number().refine(Number.isFinite)).length(16),
+  openWorksets: z.string(),
+});
+const chunkSchema = blobRefSchema.extend({
+  sourceDocumentKey: documentKeySchema,
+  uniqueId: z.string().min(1),
+  versionGuid: z.string().min(1),
+  representation: z.enum(["native-mesh", "native-curves"]),
+});
+/** C# `SearchedRegion`: core pins its opening; reach, rules and omissions stay exactly as captured. */
+const regionSchema = z.looseObject({
+  hostDocumentKey: documentKeySchema,
+  fence: openFenceSchema,
+  revision: z.int().nonnegative(),
+  reach: z.unknown(),
+  rules: z.unknown(),
+  omissions: z.array(z.unknown()),
+});
+
+const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);
+
+/**
+ * Everything one capture claims. Its canonical bytes' SHA-256 is the observation ID, so the ID binds
+ * host and source bases, regions, rules, omissions, chunk digests, placements, time and versions.
+ */
+export const spaceObservationManifestSchema = z
+  .strictObject({
+    schema: z.literal(SPACE_OBSERVATION_SCHEMA),
+    inputSchema: z.string().min(1),
+    ruleVersion: z.string().min(1),
+    observedAt: instantSchema,
+    host: documentBasisSchema,
+    sources: z.array(sourceSchema).min(1),
+    regions: z.array(regionSchema),
+    chunks: z.array(chunkSchema),
+    /** Promised PSC1 scene bytes; null when the capture has no picture. */
+    scene: blobRefSchema.nullable(),
+  })
+  .superRefine((m, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    const placements = m.sources.map((s) => canonicalRouteInput(s.placement));
+    if (new Set(placements).size !== placements.length) issue("each placement appears once");
+    const hosts = m.sources.filter((s) => s.placement.linkUniqueId === null);
+    if (hosts.length !== 1 || !sameJson(hosts[0]!.basis, m.host))
+      issue("exactly one host source, read at the host basis");
+    for (const s of m.sources) {
+      if (s.placement.hostDocumentKey !== m.host.key) issue("every placement is in the host");
+      if ((s.availability === "loaded") !== (s.basis !== null))
+        issue("a source has a basis exactly when it was loaded");
+    }
+    // Never mosaic revisions: every searched region was searched in this host opening and revision.
+    for (const r of m.regions)
+      if (
+        r.hostDocumentKey !== m.host.key ||
+        !sameJson(r.fence, m.host.fence) ||
+        r.revision !== m.host.revision
+      )
+        issue("every region was searched at the host basis");
+    const loaded = new Set(m.sources.flatMap((s) => (s.basis ? [s.basis.key] : [])));
+    const versions = new Set<string>();
+    const sizes = new Map<string, number>();
+    for (const c of m.chunks) {
+      if (!loaded.has(c.sourceDocumentKey)) issue("every chunk belongs to a loaded source");
+      const version = canonicalRouteInput([
+        c.sourceDocumentKey,
+        c.uniqueId,
+        c.versionGuid,
+        c.representation,
+      ]);
+      if (versions.has(version)) issue("each element version is stored once");
+      versions.add(version);
+      if ((sizes.get(c.sha256) ?? c.sizeBytes) !== c.sizeBytes) issue("one digest, one size");
+      sizes.set(c.sha256, c.sizeBytes);
+    }
+  });
+export type SpaceObservationManifest = z.output<typeof spaceObservationManifestSchema>;
+export type SpaceObservationChunk = SpaceObservationManifest["chunks"][number];
+
+const recordSchema = z.strictObject({
+  observationId: sha256Schema,
+  document: documentKeySchema,
+  host: documentBasisSchema,
+  observedAt: instantSchema,
+  /** `current`: the opening was still current when the row committed. `dated`: evidence of a past opening. */
+  standing: z.enum(["current", "dated"]),
+  manifestSizeBytes: z.int().nonnegative(),
+  committedMs: z.int().nonnegative(),
+});
+export type SpaceObservationRecord = z.output<typeof recordSchema>;
+
+/** One retained input byte that cannot be served, dated by the capture that cited it. */
+export interface SpaceObservationGap {
+  readonly role: "manifest" | "chunk" | "scene";
+  readonly sha256: Sha256;
+  readonly reason: "missing" | "corrupt";
+  readonly observedAt: string;
+}
+export type VerifiedBlob =
+  | { readonly kind: "verified"; readonly bytes: Uint8Array }
+  | { readonly kind: "missing" }
+  | { readonly kind: "corrupt" };
+/** Every byte verified (size and SHA-256), or no bytes at all: a gap never carries a partial set. */
+export type VerifiedSpaceObservation =
+  | {
+      readonly kind: "verified";
+      readonly record: SpaceObservationRecord;
+      readonly manifest: SpaceObservationManifest;
+      readonly chunks: ReadonlyArray<{
+        readonly chunk: SpaceObservationChunk;
+        readonly bytes: Uint8Array;
+      }>;
+      readonly scene: Uint8Array | null;
+    }
+  | {
+      readonly kind: "gap";
+      readonly record: SpaceObservationRecord;
+      readonly gaps: ReadonlyArray<SpaceObservationGap>;
+    };
+
+/** Bytes for one capture: every distinct chunk payload once, plus the promised PSC1 scene. */
+export interface SpaceCapture {
+  readonly manifest: unknown;
+  readonly chunks: ReadonlyArray<Uint8Array>;
+  readonly scene: Uint8Array | null;
+}
+/**
+ * `dated` keeps a coherent capture as evidence of its own opening. `current` also asks, inside the
+ * commit transaction, whether the opening is still current (`stillCurrent`, synchronous) and whether
+ * a newer capture of the document is already current; if not, `onStale` refuses or keeps it dated.
+ */
+export type PublishStanding =
+  | { readonly standing: "dated" }
+  | {
+      readonly standing: "current";
+      readonly stillCurrent: (host: DocumentBasisRef) => boolean;
+      readonly onStale: "refuse" | "dated";
+    };
+export interface Published {
+  readonly record: SpaceObservationRecord;
+  /** False when this exact observation was already stored: nothing was overwritten. */
+  readonly created: boolean;
+}
+
+export class SpaceObservations extends Context.Service<
+  SpaceObservations,
+  {
+    readonly publish: (
+      capture: SpaceCapture,
+      standing: PublishStanding,
+    ) => Effect.Effect<Published, Refused>;
+    /** Exact: a miss is `None`, never another observation. */
+    readonly getById: (
+      observationId: string,
+    ) => Effect.Effect<Option.Option<SpaceObservationRecord>, Refused>;
+    /** The newest capture of the document by observed time, whatever its standing. */
+    readonly getLatestForDocument: (
+      document: DocumentKey,
+    ) => Effect.Effect<Option.Option<SpaceObservationRecord>, Refused>;
+    /** Newest first. */
+    readonly listForDocument: (
+      document: DocumentKey,
+    ) => Effect.Effect<ReadonlyArray<SpaceObservationRecord>, Refused>;
+    /** Every capture taken at exactly this host basis (all four fields), newest first. Never by time. */
+    readonly getByBasis: (
+      basis: DocumentBasisRef,
+    ) => Effect.Effect<ReadonlyArray<SpaceObservationRecord>, Refused>;
+    readonly readVerifiedObservation: (
+      observationId: string,
+    ) => Effect.Effect<Option.Option<VerifiedSpaceObservation>, Refused>;
+    readonly readVerifiedBlob: (
+      sha256: Sha256,
+      expectedSizeBytes?: number,
+    ) => Effect.Effect<VerifiedBlob, Refused>;
+  }
+>()("pe/SpaceObservations") {}
+
+const refused = (problem: string, status: number, message: string) =>
+  new Refused({ problem, status, message });
+const unavailable = (message: string) => () => refused("space.unavailable", 503, message);
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+/** Index keys are `<JSON string>|<suffix>`; `}` sorts right after `|`, closing the prefix range. */
+const prefixRange = (head: string) =>
+  and(gt(historyKv.key, `${head}|`), lt(historyKv.key, `${head}}`));
+const docHead = (document: DocumentKey) => JSON.stringify(document);
+/** All four basis fields, positionally: the exact-basis index key. Never a time, never a subset. */
+const basisHead = (basis: DocumentBasisRef) =>
+  JSON.stringify([
+    basis.key,
+    basis.source,
+    basis.fence.incarnationId,
+    basis.fence.openId,
+    basis.fence.keyEpoch,
+    basis.revision,
+  ]);
+
+const readKv = (db: CoreDb, ns: string, key: string) =>
+  db
+    .select({ value: historyKv.value })
+    .from(historyKv)
+    .where(and(eq(historyKv.ns, ns), eq(historyKv.key, key)))
+    .get()?.value;
+const recordOf = (db: CoreDb, id: string): SpaceObservationRecord | undefined => {
+  const value = readKv(db, NS_RECORD, id);
+  return value === undefined ? undefined : recordSchema.parse(JSON.parse(value));
+};
+const idsUnder = (db: CoreDb, ns: string, head: string) =>
+  db
+    .select({ value: historyKv.value })
+    .from(historyKv)
+    .where(and(eq(historyKv.ns, ns), prefixRange(head)))
+    .orderBy(desc(historyKv.key))
+    .all()
+    .map((row) => row.value);
+/** Index rows are only written beside their record, so a missing record here is a corrupt store. */
+const recordsOf = (db: CoreDb, ids: ReadonlyArray<string>) =>
+  ids.map((id) => {
+    const record = recordOf(db, id);
+    if (!record) throw new Error(`Space observation index names absent record ${id}`);
+    return record;
+  });
+
+export const makeSpaceObservations: Effect.Effect<
+  SpaceObservations["Service"],
+  never,
+  AuthorityDb | BlobStore
+> = Effect.gen(function* () {
+  const authority = yield* AuthorityDb;
+  const blobs = yield* BlobStore;
+
+  /** A store-shape failure (an index naming an absent record) is a refusal, never a defect. */
+  const read = <A>(label: string, f: (db: CoreDb) => A): Effect.Effect<A, Refused> =>
+    authority
+      .read((db) => {
+        try {
+          return { ok: true as const, value: f(db) };
+        } catch (cause) {
+          return { ok: false as const, cause: String(cause) };
+        }
+      })
+      .pipe(
+        Effect.mapError(unavailable(label)),
+        Effect.flatMap((result) =>
+          result.ok
+            ? Effect.succeed(result.value)
+            : Effect.fail(refused("space.corrupt", 500, `${label}: ${result.cause}`)),
+        ),
+      );
+
+  const readVerifiedBlob = (sha256: Sha256, expectedSizeBytes?: number) =>
+    blobs.get(sha256).pipe(
+      Effect.map(
+        (found): VerifiedBlob =>
+          Option.isNone(found)
+            ? { kind: "missing" }
+            : expectedSizeBytes !== undefined && found.value.byteLength !== expectedSizeBytes
+              ? { kind: "corrupt" }
+              : { kind: "verified", bytes: found.value },
+      ),
+      Effect.catchIf(
+        (error) => error.code === "corrupt",
+        () => Effect.succeed<VerifiedBlob>({ kind: "corrupt" }),
+      ),
+      Effect.mapError(unavailable(`Space observation blob ${sha256} could not be read`)),
+    );
+
+  const fenceOf = authority.fence.pipe(
+    Effect.mapError(unavailable("Authority fence could not be read")),
+  );
+
+  const publish = Effect.fn("SpaceObservations.publish")(function* (
+    capture: SpaceCapture,
+    standing: PublishStanding,
+  ): Effect.fn.Return<Published, Refused> {
+    const before = yield* fenceOf;
+    if (!before.open) return yield* refused("space.fenced", 409, before.reason);
+    const parsed = spaceObservationManifestSchema.safeParse(capture.manifest);
+    if (!parsed.success) return yield* refused("space.invalid", 400, z.prettifyError(parsed.error));
+    const manifest = parsed.data;
+
+    // Lengths first (cheap, before any write); digests are the store's own hash of what landed.
+    const expected = new Map(manifest.chunks.map((c) => [c.sha256 as string, c.sizeBytes]));
+    const lengths = (sizes: Iterable<number>) => [...sizes].sort((a, b) => a - b).join(",");
+    if (lengths(expected.values()) !== lengths(capture.chunks.map((b) => b.byteLength)))
+      return yield* refused("space.invalid", 400, "Chunk bytes do not match the manifest lengths");
+    if ((manifest.scene === null) !== (capture.scene === null))
+      return yield* refused("space.invalid", 400, "Scene bytes do not match the manifest promise");
+    if (manifest.scene && capture.scene!.byteLength !== manifest.scene.sizeBytes)
+      return yield* refused("space.invalid", 400, "Scene bytes do not match the manifest length");
+
+    const put = (bytes: Uint8Array) =>
+      blobs
+        .put(bytes, true)
+        .pipe(Effect.mapError(unavailable("Space observation bytes could not be stored")));
+    const landed = yield* Effect.forEach(capture.chunks, put, { concurrency: 4 });
+    const supplied = new Set<string>();
+    for (const ref of landed) {
+      if (expected.get(ref.sha256) !== ref.sizeBytes || supplied.has(ref.sha256))
+        return yield* refused("space.invalid", 400, `Chunk ${ref.sha256} is not in the manifest`);
+      supplied.add(ref.sha256);
+    }
+    if (manifest.scene) {
+      const scene = yield* put(capture.scene!);
+      if (scene.sha256 !== manifest.scene.sha256)
+        return yield* refused("space.invalid", 400, "Scene bytes do not match the manifest digest");
+    }
+    const manifestRef = yield* put(textEncoder.encode(canonicalRouteInput(manifest)));
+    const observationId = manifestRef.sha256;
+
+    // Every await is behind us. Fence, then one synchronous transaction with nothing between.
+    const after = yield* fenceOf;
+    if (!after.open || after.discardedAt !== before.discardedAt)
+      return yield* refused(
+        "space.fenced",
+        409,
+        after.open ? "Authority was reset during publication" : after.reason,
+      );
+    const committedMs = yield* Clock.currentTimeMillis;
+    const document = manifest.host.key;
+    const outcome = yield* authority
+      .tx("space.observation.publish", (tx): Published | "stale" => {
+        const existing = recordOf(tx, observationId);
+        if (existing) return { record: existing, created: false };
+        let kept: SpaceObservationRecord["standing"] = "dated";
+        if (standing.standing === "current") {
+          const currentId = readKv(tx, NS_CURRENT, docHead(document));
+          const current = currentId === undefined ? undefined : recordOf(tx, currentId);
+          const newer =
+            current !== undefined &&
+            (current.observedAt > manifest.observedAt ||
+              (sameJson(current.host.fence, manifest.host.fence) &&
+                current.host.revision > manifest.host.revision));
+          if (!newer && standing.stillCurrent(manifest.host)) kept = "current";
+          else if (standing.onStale === "refuse") return "stale";
+        }
+        const record: SpaceObservationRecord = {
+          observationId,
+          document,
+          host: manifest.host,
+          observedAt: manifest.observedAt,
+          standing: kept,
+          manifestSizeBytes: manifestRef.sizeBytes,
+          committedMs,
+        };
+        const rows = [
+          { ns: NS_RECORD, key: observationId, value: JSON.stringify(record) },
+          {
+            ns: NS_DOCUMENT,
+            key: `${docHead(document)}|${manifest.observedAt}|${observationId}`,
+            value: observationId,
+          },
+          {
+            ns: NS_BASIS,
+            key: `${basisHead(manifest.host)}|${manifest.observedAt}|${observationId}`,
+            value: observationId,
+          },
+        ];
+        tx.insert(historyKv).values(rows).returning({ key: historyKv.key }).all();
+        if (kept === "current")
+          tx.insert(historyKv)
+            .values({ ns: NS_CURRENT, key: docHead(document), value: observationId })
+            .onConflictDoUpdate({
+              target: [historyKv.ns, historyKv.key],
+              set: { value: observationId },
+            })
+            .returning({ key: historyKv.key })
+            .all();
+        return { record, created: true };
+      })
+      .pipe(Effect.mapError(unavailable("Space observation could not be committed")));
+    if (outcome === "stale")
+      return yield* refused(
+        "space.stale",
+        409,
+        "The opening changed or a newer capture is current; this capture cannot be stamped current",
+      );
+    return outcome;
+  });
+
+  const getById = (observationId: string) =>
+    read("Space observation lookup failed", (db) =>
+      Option.fromUndefinedOr(recordOf(db, observationId)),
+    );
+
+  const listForDocument = (document: DocumentKey) =>
+    read("Space observation list failed", (db) =>
+      recordsOf(db, idsUnder(db, NS_DOCUMENT, docHead(document))),
+    );
+
+  const getLatestForDocument = (document: DocumentKey) =>
+    read("Space observation lookup failed", (db) => {
+      const [id] = idsUnder(db, NS_DOCUMENT, docHead(document));
+      return Option.fromUndefinedOr(id === undefined ? undefined : recordOf(db, id));
+    });
+
+  const getByBasis = (basis: DocumentBasisRef) =>
+    read("Space observation lookup failed", (db) =>
+      recordsOf(db, idsUnder(db, NS_BASIS, basisHead(basis))),
+    );
+
+  const readVerifiedObservation = Effect.fn("SpaceObservations.readVerifiedObservation")(function* (
+    observationId: string,
+  ): Effect.fn.Return<Option.Option<VerifiedSpaceObservation>, Refused> {
+    const found = yield* getById(observationId);
+    if (Option.isNone(found)) return Option.none();
+    const record = found.value;
+    const gap = (
+      role: SpaceObservationGap["role"],
+      sha256: Sha256,
+      reason: SpaceObservationGap["reason"],
+    ): SpaceObservationGap => ({ role, sha256, reason, observedAt: record.observedAt });
+
+    const manifestBlob = yield* readVerifiedBlob(record.observationId, record.manifestSizeBytes);
+    if (manifestBlob.kind !== "verified")
+      return Option.some({
+        kind: "gap",
+        record,
+        gaps: [gap("manifest", record.observationId, manifestBlob.kind)],
+      });
+    const decoded = spaceObservationManifestSchema.safeParse(
+      yield* Effect.try({
+        try: () => JSON.parse(textDecoder.decode(manifestBlob.bytes)) as unknown,
+        catch: () => undefined,
+      }).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+    if (!decoded.success || !sameJson(decoded.data.host, record.host))
+      return Option.some({
+        kind: "gap",
+        record,
+        gaps: [gap("manifest", record.observationId, "corrupt")],
+      });
+    const manifest = decoded.data;
+
+    const distinct = [...new Map(manifest.chunks.map((c) => [c.sha256, c.sizeBytes]))];
+    const bytes = new Map<string, Uint8Array>();
+    const gaps: SpaceObservationGap[] = [];
+    for (const [sha, size] of distinct) {
+      const blob = yield* readVerifiedBlob(sha, size);
+      if (blob.kind === "verified") bytes.set(sha, blob.bytes);
+      else gaps.push(gap("chunk", sha, blob.kind));
+    }
+    let scene: Uint8Array | null = null;
+    if (manifest.scene) {
+      const blob = yield* readVerifiedBlob(manifest.scene.sha256, manifest.scene.sizeBytes);
+      if (blob.kind === "verified") scene = blob.bytes;
+      else gaps.push(gap("scene", manifest.scene.sha256, blob.kind));
+    }
+    if (gaps.length) return Option.some({ kind: "gap", record, gaps });
+    return Option.some({
+      kind: "verified",
+      record,
+      manifest,
+      chunks: manifest.chunks.map((chunk) => ({ chunk, bytes: bytes.get(chunk.sha256)! })),
+      scene,
+    });
+  });
+
+  return SpaceObservations.of({
+    publish,
+    getById,
+    getLatestForDocument,
+    listForDocument,
+    getByBasis,
+    readVerifiedObservation,
+    readVerifiedBlob: (sha256, expectedSizeBytes) => readVerifiedBlob(sha256, expectedSizeBytes),
+  });
+});
+
+/** `SpaceObservations` over `AuthorityDb` and the durable `BlobStore`. */
+export const spaceObservationsLayer: Layer.Layer<
+  SpaceObservations,
+  never,
+  AuthorityDb | BlobStore
+> = Layer.effect(SpaceObservations, makeSpaceObservations);

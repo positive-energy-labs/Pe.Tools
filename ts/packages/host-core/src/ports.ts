@@ -69,7 +69,7 @@ export interface BlobRef {
   readonly sizeBytes: number;
 }
 export class BlobError extends Schema.TaggedError<BlobError>()("BlobError", {
-  op: Schema.Literals(["put", "get", "stat", "stream"]),
+  op: Schema.Literals(["put", "get", "stat", "stream", "remove"]),
   sha256: Schema.NullOr(Schema.String),
   code: Schema.Literals(["corrupt", "too-large", "unavailable"]),
   cause,
@@ -86,6 +86,23 @@ export class BlobStore extends Context.Service<
     readonly stream: (sha256: Sha256) => Stream.Stream<Uint8Array, BlobError>;
   }
 >()("pe/BlobStore") {}
+
+/**
+ * The disposable byte pool under `CacheDb`: physically separate from `BlobStore`, so reclaiming a
+ * cache byte can never unlink a retained authority byte, even one with the same SHA-256. Nothing in
+ * `AuthorityDb` names a byte here. Writes are never synced; reads verify like `BlobStore`.
+ */
+export class CacheBlobStore extends Context.Service<
+  CacheBlobStore,
+  {
+    readonly put: (bytes: Uint8Array) => Effect.Effect<BlobRef, BlobError>;
+    /** Verified on read: a hash mismatch is `corrupt`, never returned bytes. Missing is `None`. */
+    readonly get: (sha256: Sha256) => Effect.Effect<Option.Option<Uint8Array>, BlobError>;
+    readonly stat: (sha256: Sha256) => Effect.Effect<Option.Option<BlobRef>, BlobError>;
+    /** Unlink one disposable byte; absent is success. Only `HeavyReadCache` reclamation calls it. */
+    readonly remove: (sha256: Sha256) => Effect.Effect<void, BlobError>;
+  }
+>()("pe/CacheBlobStore") {}
 
 /* ── 3. ContentStore: person-authored files by logical address ────────────────────────────── */
 export type HomeTier = "user" | "project" | "firm";

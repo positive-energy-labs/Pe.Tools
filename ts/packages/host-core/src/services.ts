@@ -363,8 +363,16 @@ export class HeavyReadCache extends Context.Service<
       codec: CacheCodec<A>,
     ) => Effect.Effect<Option.Option<Cached<A> & { readonly digest: Sha256 }>>;
     readonly invalidateScope: (scope: string, kind?: string) => Effect.Effect<number>;
+    /** Enforce the byte and age limits now: drops the oldest entries and unlinks their disposable
+     *  bytes (`CacheBlobStore`), never an authority byte. `put` runs it after every write. */
+    readonly reclaim: Effect.Effect<CacheReclaimed>;
   }
 >()("pe/HeavyReadCache") {}
+export interface CacheReclaimed {
+  readonly rows: number;
+  readonly blobs: number;
+  readonly bytes: number;
+}
 export interface HistoryPoint {
   readonly id: string;
   readonly document: DocumentKey;

@@ -3,18 +3,25 @@ import {
   documentChangeSpanSchema,
   sameOpenFence,
   type AppliedFilter,
+  type DocumentBasisRef,
   type DocumentKey,
   type DocumentMark,
   type FamiliesObservation,
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
-import type { z } from "zod";
 
 type Matrix = RevitMatrixLoadedFamilies.Res.Response;
 type Request = RevitMatrixLoadedFamilies.Req.Request;
-type DocumentBasis = z.output<typeof documentChangeSpanSchema>["before"];
 type Reuse = NonNullable<FamiliesObservation["reuse"]>;
+
+/** The exact SDK basis a mark names: the key `ChangesSince` matches. */
+const basisOf = (mark: DocumentMark): DocumentBasisRef => ({
+  key: mark.key,
+  source: mark.source,
+  fence: mark.fence,
+  revision: mark.changeRevision,
+});
 
 export const CHANGED = "The project changed during the Families read. Read again.";
 
@@ -35,14 +42,6 @@ const completeReading = (result: Matrix): boolean =>
     (family) => !family.isPartial && !family.issues.some((issue) => issue.severity === "Error"),
   );
 
-/** The exact SDK basis a mark names: the key `ChangesSince` matches. */
-const basisOf = (mark: DocumentMark): DocumentBasis => ({
-  key: mark.key,
-  source: mark.source,
-  fence: mark.fence,
-  revision: mark.changeRevision,
-});
-
 /**
  * One read's relevance owner. Revit judges every SDK edit since a basis (`Check`); this decides what
  * the read does with the verdict: copy a prior reading, or refuse a read that an edit overtook. The
@@ -59,7 +58,7 @@ export function readRelevance(read: {
 }) {
   const { document, filter, fence, invoke, mark } = read;
   const startMark = mark.get();
-  const markAt = (basis: DocumentBasis): DocumentMark => ({
+  const markAt = (basis: DocumentBasisRef): DocumentMark => ({
     key: basis.key,
     source: basis.source,
     fence: basis.fence,
@@ -68,7 +67,7 @@ export function readRelevance(read: {
   });
 
   /** Revit's verdict on every SDK change since `since`, stamped with the basis it reached. */
-  const check = async (since: DocumentBasis) => {
+  const check = async (since: DocumentBasisRef) => {
     const answer = (await invoke({ filter, phase: "Check", since })).relevance;
     if (!answer) throw Error("The connected Revit does not answer Families relevance checks.");
     return { ...answer, span: documentChangeSpanSchema.parse(answer.span) };
@@ -78,7 +77,7 @@ export function readRelevance(read: {
    * The read is current only if nothing since `since` touched family data; the mark then moves to
    * the basis Revit reached. Authored, Counts and Unknown refuse.
    */
-  const settle = async (since: DocumentBasis = basisOf(startMark)) => {
+  const settle = async (since: DocumentBasisRef = basisOf(startMark)) => {
     const answer = await check(since);
     if (answer.verdict !== "Unaffected") throw Error(CHANGED);
     mark.set(markAt(answer.span.after));

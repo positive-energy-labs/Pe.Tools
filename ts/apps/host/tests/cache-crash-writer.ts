@@ -1,10 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CacheDb, sha256Hex } from "@pe/host-core";
+import { CacheBlobStore, CacheDb, sha256Hex } from "@pe/host-core";
 import { makeHeavyReadCache } from "@pe/host-core/cache";
 import { Effect, Layer } from "effect";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
-import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { makeScheduleHeavyStore } from "../src/heavy-read-stores.ts";
 import { scheduleReadingSchema } from "../src/reads/schedule-data.ts";
 
@@ -24,7 +23,7 @@ export function withStore<A>(
   run: (store: ReturnType<typeof makeScheduleHeavyStore>) => Promise<A>,
   interrupt = false,
 ) {
-  const db = desktopCacheDbLayer(join(root, "cache.db"));
+  const db = desktopCacheDbLayer(join(root, "cache.db"), root);
   const writer = Layer.effect(
     CacheDb,
     Effect.map(CacheDb, (inner) =>
@@ -42,14 +41,21 @@ export function withStore<A>(
           }),
       }),
     ),
-  ).pipe(Layer.provide(db));
+  ).pipe(
+    Layer.provide(db),
+    Layer.merge(
+      Layer.effect(
+        CacheBlobStore,
+        Effect.map(CacheBlobStore, (pool) => pool),
+      ),
+    ),
+    Layer.provide(db),
+  );
   // effect-edge: island, phase 5
   return Effect.runPromise(
     makeHeavyReadCache.pipe(
       Effect.flatMap((cache) => Effect.promise(() => run(makeScheduleHeavyStore(cache)))),
-      Effect.provide(
-        Layer.merge(interrupt ? writer : db, desktopBlobStoreLayer(join(root, "blobs"))),
-      ),
+      Effect.provide(interrupt ? writer : db),
     ),
   );
 }

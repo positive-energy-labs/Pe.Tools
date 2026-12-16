@@ -32,10 +32,12 @@ import {
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
+import { spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import {
   AuthorityDb,
   ContentStore,
   type BlobStore,
+  type CacheBlobStore,
   type CacheDb,
   type HostConfig,
   type HostContributions,
@@ -73,6 +75,7 @@ export { resolveRoster, dispatchRead } from "./fleet/revit-read.ts";
 export type CorePorts =
   | AuthorityDb
   | CacheDb
+  | CacheBlobStore
   | BlobStore
   | ContentStore
   | RevitTransport
@@ -95,6 +98,7 @@ export type CoreServices =
   | WorkRoutes
   | HeavyReadCache
   | CheckpointHistory
+  | SpaceObservations
   | ReadDoor
   | FactClock
   | HomesService
@@ -236,6 +240,7 @@ export function hostCoreLayer(
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
+    spaceObservationsLayer,
   ).pipe(Layer.provideMerge(workRoutesLayer));
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),

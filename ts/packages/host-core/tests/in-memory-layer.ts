@@ -12,6 +12,7 @@ import {
   AuthorityDb,
   BlobError,
   BlobStore,
+  CacheBlobStore,
   CacheDb,
   ContentError,
   ContentStore,
@@ -209,6 +210,10 @@ export interface InMemoryHostControls {
     /** Overwrite stored bytes under `sha256` with mismatched bytes to test corruption detection. */
     readonly corrupt: (sha256: Sha256, bytes: Uint8Array) => void;
   };
+  /** The same, in the disposable `CacheBlobStore` pool. */
+  readonly cacheBlobs: {
+    readonly corrupt: (sha256: Sha256, bytes: Uint8Array) => void;
+  };
   readonly content: {
     readonly registerPointer: (
       pointer: string,
@@ -240,6 +245,7 @@ export interface InMemoryTestLayerOptions {
 export type InMemoryHostServices =
   | AuthorityDb
   | CacheDb
+  | CacheBlobStore
   | BlobStore
   | ContentStore
   | RevitTransport
@@ -408,6 +414,39 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             return Effect.succeed(Stream.make(new Uint8Array(stored)));
           }),
         ),
+    });
+  });
+
+  /* ── 3b. MemCacheBlobStore: the disposable pool, a separate per-build Map ── */
+  let latestCachePool: Map<Sha256, Uint8Array> | undefined;
+  const cacheBlobLayer = Layer.sync(CacheBlobStore, () => {
+    const pool = new Map<Sha256, Uint8Array>();
+    latestCachePool = pool;
+    return CacheBlobStore.of({
+      put: (bytes) =>
+        Effect.sync((): BlobRef => {
+          const snapshot = new Uint8Array(bytes);
+          const sha256 = sha256Hex(snapshot);
+          if (pool.get(sha256) === undefined || sha256Hex(pool.get(sha256)!) !== sha256)
+            pool.set(sha256, snapshot);
+          return { sha256, sizeBytes: snapshot.byteLength };
+        }),
+      get: (sha256) =>
+        Effect.suspend(() => {
+          const stored = pool.get(sha256);
+          if (!stored) return Effect.succeed(Option.none<Uint8Array>());
+          if (sha256Hex(stored) !== sha256)
+            return Effect.fail(new BlobError({ op: "get", sha256, code: "corrupt" }));
+          return Effect.succeed(Option.some(new Uint8Array(stored)));
+        }),
+      stat: (sha256) =>
+        Effect.sync(() => {
+          const stored = pool.get(sha256);
+          return stored
+            ? Option.some<BlobRef>({ sha256, sizeBytes: stored.byteLength })
+            : Option.none<BlobRef>();
+        }),
+      remove: (sha256) => Effect.sync(() => void pool.delete(sha256)),
     });
   });
 
@@ -861,6 +900,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     authorityLayer,
     cacheLayer,
     blobLayer,
+    cacheBlobLayer,
     contentLayer,
     revitLayer,
     principalLayer,
@@ -882,6 +922,11 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
     blobs: {
       corrupt: (sha256, bytes) => {
         latestBlobMap?.set(sha256, new Uint8Array(bytes));
+      },
+    },
+    cacheBlobs: {
+      corrupt: (sha256, bytes) => {
+        latestCachePool?.set(sha256, new Uint8Array(bytes));
       },
     },
     content: {

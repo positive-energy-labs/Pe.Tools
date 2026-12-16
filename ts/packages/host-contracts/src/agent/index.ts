@@ -67,6 +67,7 @@ export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 
 export {
   documentActTargetSchema,
+  documentBasisSchema,
   documentChangeSpanSchema,
   documentKeyCodec,
   documentKeySchema,
@@ -75,6 +76,7 @@ export {
   openFenceSchema,
   unsaved,
   type DocumentActTarget,
+  type DocumentBasisRef,
   type DocumentKey,
   type DocumentLineageEvent,
   type OpenFence,
