@@ -10,6 +10,7 @@ import {
   BridgeWireRoutes,
 } from "@pe/host-contracts/pe-revit-contract";
 import {
+  Clock,
   Context,
   Deferred,
   Duration,
@@ -59,6 +60,7 @@ import {
 
 const DEFAULT_POLL_DELAY: Duration.Input = "250 millis";
 const DEFAULT_MAX_SETTLEMENT_POLLS = 240;
+const DEFAULT_MAX_LIVE_WAIT: Duration.Input = "10 minutes";
 const DEFAULT_CANCEL_RETRY_TIMEOUT: Duration.Input = "1 second";
 
 export interface RevitFleetLimitsConfig {
@@ -67,7 +69,10 @@ export interface RevitFleetLimitsConfig {
   readonly reconnectDelay: Duration.Input;
   readonly eventBuffer: number;
   readonly pollDelay?: Duration.Input;
+  /** Consecutive polls without a live answer (transport lost, `abandoned`, post-dispatch `timed-out`, unresolved codes) before settling `unknown`. */
   readonly maxSettlementPolls?: number;
+  /** How long Revit may keep answering `started`/`running` for one attempt before settling `unknown`. */
+  readonly maxLiveWait?: Duration.Input;
   readonly cancelRetryTimeout?: Duration.Input;
 }
 
@@ -80,6 +85,7 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
     eventBuffer: 256,
     pollDelay: DEFAULT_POLL_DELAY,
     maxSettlementPolls: DEFAULT_MAX_SETTLEMENT_POLLS,
+    maxLiveWait: DEFAULT_MAX_LIVE_WAIT,
     cancelRetryTimeout: DEFAULT_CANCEL_RETRY_TIMEOUT,
   }),
 });
@@ -305,6 +311,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const pollDelay = limits.pollDelay ?? DEFAULT_POLL_DELAY;
       const maxPolls = limits.maxSettlementPolls ?? DEFAULT_MAX_SETTLEMENT_POLLS;
+      const maxLiveWait = Duration.fromInputUnsafe(limits.maxLiveWait ?? DEFAULT_MAX_LIVE_WAIT);
       const deliveryWindow = Duration.times(Duration.fromInputUnsafe(pollDelay), maxPolls + 1);
       const cancelRetryTimeout = limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT;
       const postCancelNeedsRetry = Effect.fn("RevitFleet.postCancel")(function* (
@@ -357,7 +364,11 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         let method: "POST" | "GET" = "POST";
         let admitted = false;
         let reposted = false;
+        // Two bounds: `polls` counts consecutive answers that prove no progress (transport lost,
+        // `abandoned`, unresolved codes) and resets on every live `started`/`running` frame;
+        // `liveSince` caps how long a live, uncancelled attempt may keep the slot.
         let polls = 0;
+        let liveSince: number | null = null;
 
         while (true) {
           if (entry.closed || sessions.get(attempt.sessionId) !== entry) {
@@ -483,6 +494,22 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           // Rule 1: Hold the per-session serial slot until final outcome (or bounded settlement end).
           if (classified.awaitsSettlement) {
             admitted = true;
+            const live =
+              (frame.verdict === "started" || frame.verdict === "running") &&
+              !(yield* Deferred.isDone(active.cancelRequested));
+            if (live) {
+              const now = yield* Clock.currentTimeMillis;
+              liveSince ??= now;
+              if (now - liveSince >= Duration.toMillis(maxLiveWait)) {
+                return unknownDispatched(
+                  true,
+                  `Revit was still running this attempt after ${Duration.format(maxLiveWait)}; inspect opState to recover.`,
+                );
+              }
+              polls = 0;
+              yield* Effect.sleep(pollDelay);
+              continue;
+            }
             if (polls >= maxPolls) {
               return unknownDispatched(
                 true,
