@@ -267,6 +267,16 @@ def make_dir_link(link, target):
         os.symlink(target, link, target_is_directory=True)
 
 
+class SdkSourceDisplayTests(unittest.TestCase):
+    def test_token_is_usable_but_never_shown(self):
+        sentinel = "SENTINEL-NOT-A-TOKEN-81"  # inert test string, not a credential
+        src = workstation.SdkSource(kind="github", detail="x", token=sentinel)
+        self.assertEqual(src.token, sentinel)
+        for shown in (repr(src), str(src), f"{src}", f"{src!r}", "%s" % (src,)):
+            self.assertNotIn(sentinel, shown)
+            self.assertIn("github", shown)
+
+
 class CloneWiringTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
