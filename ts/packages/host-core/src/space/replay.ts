@@ -178,6 +178,7 @@ export interface SpaceQueryInput {
 export type SpaceQueryGapKind =
   | "missing-observation"
   | "other-document"
+  | "other-basis"
   | "missing-chunk"
   | "corrupt-chunk"
   | "corrupt-observation"
@@ -226,19 +227,35 @@ const runnerRefusal = (error: SpaceRunnerError) =>
     error.stderr ? `${error.message} ${error.stderr.trim()}` : error.message,
   );
 
+/** The fields of a requested basis that differ from an observation's own; key first. */
+const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =>
+  [
+    asked.key !== own.key && "key",
+    asked.source !== own.source && "source",
+    (asked.fence.incarnationId !== own.fence.incarnationId ||
+      asked.fence.openId !== own.fence.openId ||
+      asked.fence.keyEpoch !== own.fence.keyEpoch) &&
+      "fence",
+    asked.revision !== own.revision && "revision",
+  ].filter((field): field is string => field !== false);
+
 const select = Effect.fn("Space.select")(function* (input: SpaceQueryInput) {
   const observations = yield* SpaceObservations;
+  if (
+    input.basis !== undefined &&
+    input.documentKey !== undefined &&
+    input.documentKey !== input.basis.key
+  )
+    return yield* refused(
+      "read.invalid",
+      400,
+      "documentKey and basis.key name different documents",
+    );
   if (input.observationId !== undefined) {
     // Exact: a miss is a gap, never another capture of the same document.
     return yield* observations.getById(input.observationId);
   }
   if (input.basis !== undefined) {
-    if (input.documentKey !== undefined && input.documentKey !== input.basis.key)
-      return yield* refused(
-        "read.invalid",
-        400,
-        "documentKey and basis.key name different documents",
-      );
     const [newest] = yield* observations.getByBasis(input.basis);
     return Option.fromUndefinedOr(newest);
   }
@@ -270,6 +287,14 @@ export const querySpace = Effect.fn("Space.query")(function* (input: SpaceQueryI
     return gapResult(provenanceOf(record, null), {
       kind: "other-document",
       reason: `Observation ${record.observationId} is of another document.`,
+    });
+  // An exact ID never overrides a basis: every one of its four fields is the observation's own.
+  const conflicts = input.basis ? basisConflicts(input.basis, record.host) : [];
+  if (conflicts.length > 0)
+    return gapResult(provenanceOf(record, null), {
+      kind: conflicts[0] === "key" ? "other-document" : "other-basis",
+      reason: `Observation ${record.observationId} was taken at another basis (${conflicts.join(", ")}).`,
+      fields: conflicts,
     });
 
   const verified = yield* (yield* SpaceObservations).readVerifiedObservation(record.observationId);
