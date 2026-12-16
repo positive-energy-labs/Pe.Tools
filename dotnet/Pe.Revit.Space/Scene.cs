@@ -41,7 +41,12 @@ public static class Scene {
         var context = request.FocusOnly ? SceneContextRepresentation.None : request.ContextRepresentation;
         if (context == SceneContextRepresentation.Meshes && ids.Count == 0 && request.Bounds is null)
             throw new ArgumentException("meshes context requires elementIds or explicit bounds.");
-        var budget = new SceneBudget(request.MaxTriangles, cancellationToken);
+        if (request.SliceMaxElements is <= 0)
+            throw new ArgumentException("sliceMaxElements must be positive.");
+        if (request.SliceMaxMilliseconds is { } sliceMs && (!Finite(sliceMs) || sliceMs <= 0))
+            throw new ArgumentException("sliceMaxMilliseconds must be a finite positive number.");
+        var budget = new SceneBudget(request.MaxTriangles, cancellationToken, request.SliceMaxElements, request.SliceMaxMilliseconds);
+        var apiHold = budget.BeginApiHold();
         // Where native time goes, per phase (MAP step 3 cost split): levels, focus, reach, bounds, runs, family-frames,
         // link-boxes, meshes. Stopwatch reads only; no behaviour depends on them.
         var phases = new Dictionary<string, double>();
@@ -71,8 +76,8 @@ public static class Scene {
         var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, Union);
         var plannedReach = Reach(plannedMembers, request.ContextPaddingFt, out var plannedDetached);
         if (request.Bounds is { } explicitPlan) plannedReach = [Corners(explicitPlan)];
-        var plans = world.Partitions.Select(p => context == SceneContextRepresentation.None
-            ? ReachPlan.Empty(p) : p.Plan(plannedReach, Corners(plannedBound))).ToList();
+        var plans = Timed("plan", () => world.Partitions.Select(p => context == SceneContextRepresentation.None
+            ? ReachPlan.Empty(p) : p.Plan(plannedReach, Corners(plannedBound))).ToList());
         var hostPlan = plans[0];
         var hostIds = hostPlan.Keep.Concat(ids.Select(id => id.ToElementId()).Where(id => document.GetElement(id) is not null)).Distinct().ToArray();
         plans[0] = hostPlan with { Keep = hostIds, Counted = hostPlan.Counted + hostIds.Length - hostPlan.Keep.Count };
@@ -119,12 +124,14 @@ public static class Scene {
                 if (whole && partition.CanUseSession) {
                     captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit);
                     if (hit) sessionHits++;
+                    else budget.RecordSliceElement();
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
                     var read = new GeometryRead();
                     Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
-                        includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
+                        includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes, ledger: partition.Ledger);
+                    budget.RecordSliceElement();
                     captured = new SessionAcquisition.CapturedGeometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
                     // Cropped or unsessioned: in the picture, never replayable offline (no whole source-local capture).
                     partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, captured.Acquisition));
@@ -161,7 +168,7 @@ public static class Scene {
                     continue;
                 }
                 if (bounds is { } frameBounds && (overview || request.ContextRepresentation != SceneContextRepresentation.Meshes)) {
-                    var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, world.Partitions[0].Transform);
+                    var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, world.Partitions[0].Transform, world.Partitions[0].DocumentKey);
                     if (frame is not null) {
                         frames.Add((element, frameBounds, frame));
                         focusBounds = Union(focusBounds, frameBounds);
@@ -262,7 +269,7 @@ public static class Scene {
                     return;
                 }
                 try {
-                    var box = knownBox ?? (run is null ? overview ? OverviewBox(bounds) : Timed("family-frames", () => oriented.Family(element, partition.Transform)) : null);
+                    var box = knownBox ?? (run is null ? overview ? OverviewBox(bounds) : Timed("family-frames", () => oriented.Family(element, partition.Transform, partition.DocumentKey)) : null);
                     if (overview && run is null && knownBox is null) unavailable.Add(new SceneUnavailableElement(element.Id.Value(), element.UniqueId, element.Category?.Name, "Overview uses bounding box; native geometry is not acquired."));
                     if (!isFocus && run is null && box is null && context == SceneContextRepresentation.LinkBoxes
                         && partition.Kind != SourceKind.Host)
@@ -301,16 +308,34 @@ public static class Scene {
             foreach (var row in runs) Primitive(row.Source, row.Element, row.Bounds, row.Run, true);
             if (context != SceneContextRepresentation.None) {
                 var candidates = new List<(Partition Source, long Id, Aabb Bounds, double Distance)>();
-                foreach (var plan in plans) {
+                var sliceStopped = false;
+                for (var planIndex = 0; planIndex < plans.Count; planIndex++) {
+                    var plan = plans[planIndex];
                     var partition = plan.Source;
                     budget.Check();
+                    if (sliceStopped) {
+                        deferred += plan.Keep.Count;
+                        continue;
+                    }
                     var read = Timed("reach", () => partition.Load(plan,
                         context == SceneContextRepresentation.LinkBoxes));
                     reads[partition] = (read, 0, 0);
                     broad += read.Counted;
-                    foreach (var element in read.Kept) {
+                    for (var idx = 0; idx < read.Kept.Count; idx++) {
+                        var element = read.Kept[idx];
                         budget.Check();
                         if (partition.Kind == SourceKind.Host && ids.Contains(element.Id.Value())) continue;
+                        if ((overview || context == SceneContextRepresentation.LinkBoxes) && idx > 0 && budget.SliceExceeded()) {
+                            sliceStopped = true;
+                            limit ??= "slice-budget";
+                            deferred += read.Kept.Count - idx;
+                            for (var rem = idx; rem < read.Kept.Count; rem++) {
+                                var skippedEl = read.Kept[rem];
+                                Cut(partition);
+                                partition.Outcomes.Add(new Acquisition(partition.Placement, skippedEl.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                            }
+                            break;
+                        }
                         var box = Timed("bounds", () => partition.SceneBounds(element));
                         if (box is null) {
                             omitted++; limit ??= "missing-bounds"; Cut(partition);
@@ -329,6 +354,15 @@ public static class Scene {
                 }
                 candidates = candidates.OrderBy(row => row.Distance).ToList();
                 for (var i = 0; i < candidates.Count; i++) {
+                    if (i > 0 && budget.SliceExceeded()) {
+                        deferred += candidates.Count - i; limit ??= "slice-budget";
+                        foreach (var rest in candidates.Skip(i)) {
+                            Cut(rest.Source);
+                            var subject = rest.Source.Doc.GetElement(rest.Id.ToElementId());
+                            if (subject is not null) rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, subject.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                        }
+                        break;
+                    }
                     if (triangles >= request.MaxTriangles) {
                         deferred += candidates.Count - i; limit ??= "output-budget";
                         foreach (var rest in candidates.Skip(i)) {
@@ -380,6 +414,10 @@ public static class Scene {
             }
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
             if (staging is not null && SpaceSnapshot.From(world, evidence) is { } snapshot) staging.Snapshot(snapshot);
+            apiHold.Dispose();
+            phases["ledger"] = world.Partitions.Sum(p => p.LedgerMilliseconds);
+            var basisValidations = world.Partitions.Count(p => p.HasValidatedBasis);
+            var ledgerTouches = world.Partitions.Sum(p => p.LedgerTouches);
             return new SceneMetadata("space-scene-v6", evidence, crop ?? writtenBounds,
                 triangles, elements, ids.ToList(), omitted, evidence.Sources.Select(source => {
                     var p = world.Partitions.SingleOrDefault(p => p.Placement == source.Placement);
@@ -394,9 +432,12 @@ public static class Scene {
                 }).ToList(), context == SceneContextRepresentation.None ? "focus" : "context", unavailable,
                 new SceneWork(broad, extracted, extractedTriangles, clock.Elapsed.TotalMilliseconds,
                     budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
-                    budget.GeometryCalls - focusGeometryCalls, phases),
+                    budget.GeometryCalls - focusGeometryCalls, phases,
+                    budget.LongestApiHoldMilliseconds, budget.CumulativeApiHoldMilliseconds, budget.SliceCount,
+                    basisValidations, ledgerTouches),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
+            apiHold.Dispose();
             oriented.Meshes.Entries.Clear();
         }
     }

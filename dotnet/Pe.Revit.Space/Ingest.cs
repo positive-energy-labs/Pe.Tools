@@ -60,23 +60,24 @@ internal static class Ingest {
     ///     layer, so a filter can name a layer and a Handle can report one. Returns the row count.
     /// </summary>
     public static int Element(Element e, int source, int firstPrim, List<Tri> sink, Transform xf, List<PrimRow> rows, GeometryRead read,
-        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, bool coarse = false, SymbolMeshes? symbols = null) {
+        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, bool coarse = false, SymbolMeshes? symbols = null,
+        GeometryLedger.SourceLedger? ledger = null) {
         var added = 0;
-        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, coarse, symbols, read);
+        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, coarse, symbols, read, ledger);
         if (solid is not null) {
             rows.Add(solid);
             added++;
         }
 
-        if (includeCurves && e is ImportInstance ii) added += Ribbons(ii, source, firstPrim + added, sink, xf, rows, read);
+        if (includeCurves && e is ImportInstance ii) added += Ribbons(ii, source, firstPrim + added, sink, xf, rows, read, ledger);
         return added;
     }
 
     /// <summary>The solid and mesh half: one row, or null when the element tessellates to nothing.</summary>
-    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, bool coarse, SymbolMeshes? symbols, GeometryRead miss) {
+    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, bool coarse, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
         var start = sink.Count;
         var sawSolid = false;
-        Read(e, coarse ? CoarseOpts : Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss);
+        Read(e, coarse ? CoarseOpts : Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss, ledger);
         var box = TriangleBounds(sink, start);
         var body = sink.Count > start ? ElementBounds(e, xf) : null;
         // A cuff is a solid too. Retry when it spans less than half the body's longest axis;
@@ -84,7 +85,7 @@ internal static class Ingest {
         if (!coarse && (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5)) {
             var fine = new List<Tri>();
             var fineSolid = false;
-            Read(e, FineOpts, xf, prim, fine, ref fineSolid, region, budget, symbols, miss);
+            Read(e, FineOpts, xf, prim, fine, ref fineSolid, region, budget, symbols, miss, ledger);
             var fineBox = TriangleBounds(fine, 0);
             if (fine.Count > 0 && (sink.Count == start || body is { } full && full.CoverageBy(fineBox) > full.CoverageBy(box))) {
                 sink.RemoveRange(start, sink.Count - start);
@@ -107,7 +108,7 @@ internal static class Ingest {
             HeightRole: HeightRoles.Of(e.Category?.Id.Value(), e is ImportInstance));
     }
 
-    private static void Read(Element e, Options o, Transform xf, int prim, List<Tri> sink, ref bool sawSolid, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss) {
+    private static void Read(Element e, Options o, Transform xf, int prim, List<Tri> sink, ref bool sawSolid, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
         GeometryElement? ge;
         budget?.Geometry();
         try {
@@ -123,14 +124,16 @@ internal static class Ingest {
             budget?.AfterNative();
             // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
             if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, region, false, budget, symbols,
-                symbols is null ? "" : PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
+                symbols is null ? "" : ledger?.DocumentKey ?? PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
         catch (OperationCanceledException) { throw; }
         catch {
             miss.Failed = true;
             miss.Reason = AcquisitionReason.GeometryRead;
         } finally {
-            if (sink.Count > before || (budget?.NativeTriangles ?? 0) > nativeBefore) GeometryLedger.Touch(e);
+            if (sink.Count > before || (budget?.NativeTriangles ?? 0) > nativeBefore) {
+                (ledger ?? GeometryLedger.BeginSource(PeDocumentIdentity.Observe(e.Document).ToWire())).Touch(e.Id.Value());
+            }
         }
     }
 
@@ -300,7 +303,8 @@ internal static class Ingest {
         List<Tri> sink,
         Transform xf,
         List<PrimRow> rows,
-        GeometryRead read
+        GeometryRead read,
+        GeometryLedger.SourceLedger? ledger = null
     ) {
         if (ii.ViewSpecific) return 0;
 
@@ -310,7 +314,7 @@ internal static class Ingest {
         var captured = new List<CapturedCurve>();
         var failures = new List<CurveCaptureFailure>();
         var doc = ii.Document;
-        ReadCurves(ii, captured, failures);
+        ReadCurves(ii, captured, failures, ledger);
         if (failures.Count > 0) { read.Failed = true; read.Reason = AcquisitionReason.GeometryRead; }
         var byLayer = captured.GroupBy(c => c.Layer, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(c => c.Points).ToList(), StringComparer.OrdinalIgnoreCase);
@@ -407,7 +411,8 @@ internal static class Ingest {
     internal static void ReadCurves(
         ImportInstance import,
         List<CapturedCurve> curves,
-        List<CurveCaptureFailure> failures
+        List<CurveCaptureFailure> failures,
+        GeometryLedger.SourceLedger? ledger = null
     ) {
         GeometryElement? geometry;
         try {
@@ -421,7 +426,7 @@ internal static class Ingest {
             return;
         }
         using (geometry) Curves(import.Document, geometry, curves, failures, [], 0);
-        if (curves.Count > 0) GeometryLedger.Touch(import);
+        if (curves.Count > 0) (ledger ?? GeometryLedger.BeginSource(PeDocumentIdentity.Observe(import.Document).ToWire())).Touch(import.Id.Value());
     }
 
     internal static void Curves(

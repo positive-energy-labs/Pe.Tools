@@ -30,7 +30,7 @@ internal sealed class Oriented(SceneBudget budget) {
         return new SceneOrientedBox(V(center), V(x), V(y), V(z), V(half), SceneBoxFrame.Link);
     }
 
-    internal SceneOrientedBox? Family(Element element, Transform sourceToHost) {
+    internal SceneOrientedBox? Family(Element element, Transform sourceToHost, string? documentKey = null) {
         // IFC DirectShapes have identity symbol frames with already-positioned geometry. A symbol box
         // there would merely rotate the document AABB. Only a real family frame establishes orientation.
         if (element is not FamilyInstance family || family.HasModifiedGeometry()) return null;
@@ -47,7 +47,7 @@ internal sealed class Oriented(SceneBudget budget) {
             using var total = family.GetTotalTransform();
             if (!placement.AlmostEqual(total)) return null;
             using var symbolId = instance.GetSymbolGeometryId();
-            var key = (PeDocumentIdentity.KeyOf(element.Document).Value, symbolId.AsUniqueIdentifier());
+            var key = (documentKey ?? PeDocumentIdentity.KeyOf(element.Document).Value, symbolId.AsUniqueIdentifier());
             if (!this._boxes.TryGetValue(key, out var local)) {
                 budget.Native();
                 using var symbol = instance.GetSymbolGeometry();

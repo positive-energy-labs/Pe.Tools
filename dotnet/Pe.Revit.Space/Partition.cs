@@ -8,6 +8,7 @@ internal sealed class Partition {
     private int[] _start = [0];
     private readonly long? _hostRevisionOverride;
     private SessionAcquisition.SourceScope? _sessionScope;
+    private GeometryLedger.SourceLedger? _ledger;
 
     /// <param name="hostRevision">The host revision this operation observed; session memory is scoped to exactly it.</param>
     public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, long? hostRevision = null, string? linkInstanceUniqueId = null) {
@@ -39,8 +40,13 @@ internal sealed class Partition {
     internal List<CapturedElement> Captured { get; } = [];
     internal int SessionHits { get; private set; }
     internal bool CanUseSession => !this.Doc.IsModifiable;
+    internal bool HasValidatedBasis => this._sessionScope is not null;
     internal SessionAcquisition.SourceScope SessionScope =>
         this._sessionScope ??= SessionAcquisition.ScopeOf(this.Doc, this._hostRevisionOverride);
+    internal GeometryLedger.SourceLedger Ledger =>
+        this._ledger ??= GeometryLedger.BeginSource(this.SessionScope.Basis);
+    internal int LedgerTouches => this._ledger?.Touches ?? 0;
+    internal double LedgerMilliseconds => this._ledger?.Milliseconds ?? 0;
     internal bool Wants(Filter filter, PrimRow row) => filter.Wants(row, this.DocumentKey, this.Placement);
     internal Aabb? KnownBox(string uniqueId) => this.KnownBounds.TryGetValue(uniqueId, out var box) ? box : null;
 
@@ -128,7 +134,7 @@ internal sealed class Partition {
         }
         var read = new GeometryRead();
         var startRow = rows.Count;
-        var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region);
+        var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region, ledger: this.Ledger);
         var outcome = read.Finish(this.Placement, element.UniqueId, count);
         this.Outcomes.Add(outcome);
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, outcome));
@@ -146,7 +152,7 @@ internal sealed class Partition {
         var triangles = new List<Tri>();
         var rows = new List<PrimRow>();
         var read = new GeometryRead();
-        Ingest.Element(element, 0, 0, triangles, Transform.Identity, rows, read, includeCurves, region: null, budget: budget, symbols: symbols);
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, rows, read, includeCurves, region: null, budget: budget, symbols: symbols, ledger: this.Ledger);
         var outcome = read.Finish(this.Placement, element.UniqueId, rows.Count);
         return new SessionAcquisition.LocalGeometry(rows.ToArray(), triangles.ToArray(), outcome.Outcome, outcome.Reason);
     }
@@ -222,6 +228,64 @@ internal sealed class Partition {
         var placed = SessionAcquisition.PlaceForScene(local, this.Source, this.Placement, this.Transform, element.UniqueId);
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, key, local, placed.Acquisition));
         return placed;
+    }
+
+    /// <summary>Result of one bounded incremental acquisition slice on this partition.</summary>
+    internal sealed record SliceStepResult(
+        int ProcessedInSlice,
+        int AcquiredInSlice,
+        int SessionHitsInSlice,
+        int Remaining,
+        bool Complete,
+        bool BudgetLimited,
+        double SliceMilliseconds
+    );
+
+    /// <summary>
+    ///     Acquires planned elements into <see cref="SessionAcquisition" /> in one bounded, resumable, cancellable slice.
+    ///     Session hits spend zero slice budget so resuming after a slice stop skips already-acquired elements cleanly.
+    /// </summary>
+    internal SliceStepResult AcquireSlice(
+        IReadOnlyList<ElementId> orderedIds,
+        ref int cursor,
+        SceneBudget budget,
+        Ingest.SymbolMeshes? symbols = null
+    ) {
+        using var hold = budget.BeginApiHold();
+        var startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        var processed = 0;
+        var acquired = 0;
+        var hits = 0;
+        var limited = false;
+        while (cursor < orderedIds.Count) {
+            budget.Check();
+            if (processed > 0 && budget.SliceExceeded()) {
+                limited = true;
+                break;
+            }
+            var element = this.Doc.GetElement(orderedIds[cursor]);
+            cursor++;
+            processed++;
+            if (element is null || !Ingest.Allowed(element)) continue;
+            if (this.CanUseSession) {
+                this.CaptureScene(element, budget, symbols, out var hit);
+                if (hit) hits++;
+                else {
+                    acquired++;
+                    budget.RecordSliceElement();
+                }
+            } else {
+                var rows = new List<PrimRow>();
+                var mesh = new List<Tri>();
+                var read = new GeometryRead();
+                Ingest.Element(element, this.Source, 0, mesh, this.Transform, rows, read,
+                    includeCurves: false, region: null, budget: budget, symbols: symbols, ledger: this.Ledger);
+                acquired++;
+                budget.RecordSliceElement();
+            }
+        }
+        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        return new SliceStepResult(processed, acquired, hits, orderedIds.Count - cursor, cursor >= orderedIds.Count, limited, elapsedMs);
     }
 
     /// <summary>
