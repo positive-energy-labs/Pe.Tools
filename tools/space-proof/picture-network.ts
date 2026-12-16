@@ -33,11 +33,15 @@ export function hitIds(hit: string): number[] {
   return Array.isArray(refs) ? refs.flatMap((r: { elementId?: unknown }) => typeof r?.elementId === "number" ? [r.elementId] : []) : [];
 }
 /** Null when the readout names what was clicked; else why not. A NaN anywhere is a misread pick. */
-export function pickedIdentity(readout: Readout | null, hit: readonly number[]): string | null {
+export function pickedIdentity(readout: Readout | null, hit: readonly number[], issue?: string | null): string | null {
   if (!readout) return "no selection readout";
   if (/\bNaN\b/.test([readout.text, readout.loss, readout.members].join(" "))) return `readout reads NaN: ${readout.text.slice(0, 160)}`;
   const named = readout.loss != null ? [Number(readout.loss)] : readout.members?.split(",").filter(Boolean).map(Number) ?? [];
   if (!named.length) return `readout names no element: ${readout.text.slice(0, 160)}`;
+  if (issue) {
+    return readout.subject === issue ? null
+      : `readout names subject ${readout.subject ?? "none"}, not the clicked issue ${issue}`;
+  }
   return named.some(id => hit.includes(id)) ? null
     : `readout names ${readout.subject ?? "element"} [${named.slice(0, 8).join(",")}], not the clicked hit [${hit.join(",")}]`;
 }
