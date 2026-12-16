@@ -1,117 +1,325 @@
-// Same-camera /ducts pictures of one opened system under each context representation, in owned headless Chromium
-// through @pe/browser (never a preview tab: it fires no requestAnimationFrame). Read-only against the native session.
-// usage (node >= 22, from anywhere): node tools/space-proof/picture.ts <origin> <target.json> <system> <outDir> [reps]
-//   target.json  {"kind":"open","ref":{"session":"<bridge session>","openId":"<openId>"}}
-//   reps         comma list from link-boxes,triangle-boxes,oriented,meshes (default link-boxes,triangle-boxes,oriented)
-// Each representation gets a fresh navigation at the same viewport size; the picture fits the camera to the focus
-// instances only (scene/framing.ts framingPoints), so the camera is the same whatever context is drawn. Writes
-// <outDir>/<system>-<rep>.png and <outDir>/<system>-pictures.json (URL, canvas size, overlay text, timings).
+// Read-only /duct-systems journey (formerly /ducts). PowerShell, from the verification checkout.
+// $models is the main checkout's .artifacts/revit/detached; $walden is the absolute Walden 2192
+// .rvt path. $first and $second are two distinct populated names from that opening's native roster.
+// Run one case per job. Independently census placements before the journey, read back after it,
+// and always run python tools/acceptance.py teardown <run> in the job's finally block.
+// Chadds: require Global IFC a3643175-9ff5-4f73-baca-db291ec038b8-00906e89.
+// python tools/acceptance.py setup mk-ch --web --year 2025 --all-addins --model "$models/MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt"
+// python tools/acceptance.py run mk-ch -- node tools/space-proof/picture.ts journey mk-ch "SA 7" "EX 7"
+// Cleremont: require six placements including four rotated.
+// python tools/acceptance.py setup mk-cl --web --year 2025 --all-addins --model "$models/MEP_Brodie_Cleremont_Ross_R25_local_20261028.rvt"
+// python tools/acceptance.py run mk-cl -- node tools/space-proof/picture.ts journey mk-cl "SA 19" "SA 2"
+// Walden: expect incomplete coverage.
+// python tools/acceptance.py setup mk-wa --web --year 2026 --detach --model "$walden"
+// python tools/acceptance.py run mk-wa -- node tools/space-proof/picture.ts journey mk-wa "$first" "$second"
+// journey <run> <system> <other> [comma-separated steps]  (one copied model, ev/picture/)
+// single|journey <origin> <target.json> <system> <outDir> [other] [steps]   target: {kind:"document",key:string}
+// compare <before-pictures.json> <after-pictures.json>   Positive deltas mean slower/more.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { openBrowser } from "../../ts/packages/browser/src/index.ts";
+import { setTimeout as poll } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { openBrowser, type BrowserPage } from "../../ts/packages/browser/src/index.ts";
+import { createRequire } from "node:module";
+import { record } from "./picture-network.ts";
 
-const [origin, targetFile, system, outDir, repsArg] = process.argv.slice(2);
-if (!origin || !targetFile || !system || !outDir) throw Error("usage: picture.ts <origin> <target.json> <system> <outDir> [reps]");
-// The UI offers only the default and full meshes (comparison buttons withheld); other representations render from artifacts.
-const reps = (repsArg ?? "link-boxes").split(",");
-// The picture's comparison control (scene/picture/picture.tsx): the advisory label per representation, and the
-// button that reaches it from the interim default. Meshes go through "Read detailed context".
-const LABEL: Record<string, string> = {
-  "link-boxes": "Link-frame envelopes",
-  "triangle-boxes": "Building envelopes",
-  oriented: "Simplified context",
-  meshes: "Detailed context",
+declare global { interface Window { proofFrame: number } }
+const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+const [command, source, ...args] = process.argv.slice(2);
+if (!source || !["compare", "single", "journey"].includes(command!)) throw Error("Expected compare, single or journey and arguments (see picture.ts)");
+if (command === "compare") {
+  const [a, b] = await Promise.all([json(source), json(args[0]!)]);
+  if (!a.workload || !isDeepStrictEqual(a.workload, b.workload)) throw Error("Mismatched workloads");
+  for (const r of [a, b]) {
+    if (!r.complete || !r.steps.every((step: { settledMs: number }) => Number.isFinite(step.settledMs)) || !isDeepStrictEqual(r.workload.steps, r.steps.map((s: { name: string }) => s.name)))
+      throw Error("Incomplete journey");
+  }
+  console.table(a.workload.steps.map((name: string, i: number) => {
+    const x = a.steps[i], y = b.steps[i];
+    return { name, beforeMs: x.settledMs, afterMs: y.settledMs, deltaMs: y.settledMs - x.settledMs,
+      before: x.network.count, after: y.network.count, delta: y.network.count - x.network.count,
+      pictureDelta: y.network.pictureCount - x.network.pictureCount };
+  }));
+  process.exit(0);
+}
+
+const direct = /^https?:/.test(source);
+const root = direct ? "" : resolve(import.meta.dirname, "../../.artifacts/accept", source);
+const run = direct ? null : await json(resolve(root, "run.json"));
+if (!direct && (typeof run.web !== "string" || run.host?.port !== run.t3Port ||
+    run.home !== process.env.PE_TOOLS_PRODUCT_HOME || run.docs.length !== 1))
+  throw Error("Use acceptance.py run with the matching single-model --web setup");
+const origin = new URL(direct ? source : run.web).origin;
+const target = direct ? await json(args.shift()!) :
+  { kind: "document", key: (await json(resolve(root, "ev/doc-open-0.json"))).result.document.key };
+const system = args.shift()!;
+const out = direct ? args.shift()! : resolve(root, "ev/picture");
+const other = args.shift();
+const sequence = ["overview", "detailed", "radius", "orbit", "cut", "pick", "switch", "return"];
+const steps = command === "single" ? ["overview"] : args.shift()?.split(",") ?? sequence;
+if (target.kind !== "document" || typeof target.key !== "string" || !target.key || !system || !out ||
+    args.length || steps[0] !== "overview" || !isDeepStrictEqual(steps, sequence.filter(s => steps.includes(s))) ||
+    (steps.includes("switch") && (!other || system === other)) || (steps.includes("return") && !steps.includes("switch")))
+  throw Error("Expected document target, system, output and ordered subset starting with overview; switch needs a second system");
+const viewport = { width: 2560, height: 1440 };
+const workload = { target, system, other, steps, viewport };
+// The tool lives outside the TS workspace. Resolve its public exports from the workspace.
+const workspace = createRequire(new URL("../../ts/package.json", import.meta.url));
+const { routeAddress, subjectCode } = workspace("@pe/host-contracts/agent");
+const url = origin + routeAddress("duct-systems").link({
+  system: { kind: "ids", ids: [subjectCode({ keyKind: "system-name", key: system })] },
+}, { target: target.key });
+const stem = system.replaceAll(/[^\w.-]/g, "_");
+const timeout = Number(process.env.PICTURE_TIMEOUT_MS ?? 300_000);
+if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid PICTURE_TIMEOUT_MS");
+const receipt = { workload, url, commit: run?.commit, complete: false, steps: [] as unknown[] };
+await mkdir(out, { recursive: true });
+
+// apps/web/src/routes/duct-systems.tsx:44,208,255 + packages/ui/src/pane/pane.tsx:32,88.
+// scene/picture/picture.tsx:813-815,874,911,1003-1008; scene/renderer.ts:223-229;
+// scene/scene3d.tsx:445-465,644-648; web-kernel/src/revit/element-target.ts:18.
+// scene/section-controls.tsx:77,93,149; scene/picture/detail.tsx:23; ui/src/write/button.tsx:48-50,86.
+// scene/readout.tsx:52; scene/minimap.tsx:173-174; frame/line-slots.tsx:157-164,286.
+// products/ducts/web/src/duct-systems/screen/screen.tsx:337,811,821,839,846; ui/src/list/scroll.tsx:15 + list.tsx:74,137,188-190,215 + screen/bar.tsx:340, screen/screen.tsx:543.
+// ui/src/overlay/floater.tsx:97-104 folds this body behind a native popover trigger.
+const sel = {
+  context: '[aria-label="section and context"]',
+  pane: '[data-teach="e-picture"]', canvas: '[data-model-picture] canvas[aria-label^="3D model."]',
+  radius: 'input[aria-label="Nearby radius in feet"]', cut: 'button[aria-label="Plane cut"]',
+  detailed: 'button[aria-label="Read detailed"]', clear: 'button[aria-label="Clear systems"]',
+  scroll: '[data-teach="e-systems"] [data-scroll]', rows: '[aria-label="systems"] [role="option"]',
 };
-const PATH: Record<string, string[]> = {
-  "link-boxes": [],
-  "triangle-boxes": ["Use building envelopes"],
-  oriented: ["Use building geometry"],
-  meshes: ["Read detailed context"],
-};
-const target = JSON.parse(await readFile(targetFile, "utf8"));
-const url = `${origin}/ducts?target=${encodeURIComponent(JSON.stringify(target))}&system=${encodeURIComponent(JSON.stringify([system]))}`;
-const size = { width: 2560, height: 1440 };
-await mkdir(outDir, { recursive: true });
-const stem = system.replaceAll(" ", "");
-const receipts: unknown[] = [];
-const browser = await openBrowser({ mode: "headless" });
-try {
-  for (const rep of reps) {
-    const started = Date.now();
-    const page = await browser.page({ url: "about:blank" });
-    // Every host call the page makes, so a re-capture loop names its trigger (Chadds SA 7 triangle-boxes, 2026-10-31).
-    const calls: unknown[] = [];
-    const t0 = Date.now();
-    await page.send("Network.enable", {});
-    const unsubscribe = page.subscribe((event) => {
-      const e = event as { method?: string; params?: { request?: { url?: string; postData?: string; headers?: Record<string, string> }; requestId?: string; response?: { status?: number; url?: string } } };
-      const url = e.params?.request?.url ?? e.params?.response?.url ?? "";
-      if (!/\/call|\/captures|\/events|space-scenes/.test(url)) return;
-      if (e.method === "Network.requestWillBeSent")
-        calls.push({ t: (Date.now() - t0) / 1000, id: e.params?.requestId, url, body: (e.params?.request?.postData ?? "").slice(0, 600) });
-      else if (e.method === "Network.responseReceived")
-        calls.push({ t: (Date.now() - t0) / 1000, id: e.params?.requestId, status: e.params?.response?.status });
-    });
-    try {
-      await page.send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1, mobile: false });
-      // Pane sizes are the product's own persisted widths (workbench pe.toolsWidth, ducts proto-e-sidebar): set once,
-      // the same for every representation, so the picture pane is wide and the camera (fit to focus and aspect) is equal.
-      await page.send("Page.navigate", { url: `${origin}/` });
-      await new Promise((r) => setTimeout(r, 3000));
-      await page.evaluate(() => {
-        localStorage.setItem("pe.toolsWidth", "2300");
-        localStorage.setItem("proto-e-sidebar", "280");
-        return true;
-      });
-      await page.send("Page.navigate", { url });
-      const settle = async (label: string, timeoutMs: number) => {
-        const until = Date.now() + timeoutMs;
-        let last: unknown = null;
-        while (Date.now() < until) {
-          // Short evaluates only: never wait inside one.
-          last = await page.evaluate((want: string) => {
-            // The advisory names the drawn representation (model.tsx); a busy control means a read is in flight.
-            const text = document.body?.textContent ?? "";
-            // The advisory and controls live in the folded "scene completeness" floater: open it once.
-            const fold = document.querySelector<HTMLButtonElement>('button[aria-label="scene completeness"]');
-            if (fold && !text.includes(want) && fold.getAttribute("aria-expanded") !== "true") fold.click();
-            const canvas = document.querySelector("canvas");
-            const pending = !!document.querySelector("[data-scene-pending]");
-            const busy = !!document.querySelector('button[aria-busy="true"]');
-            const pane = document.querySelector('[data-pane-id="e-picture"]')?.getBoundingClientRect();
-            const clip = pane ? { x: pane.x, y: pane.y, width: pane.width, height: pane.height } : null;
-            return { ready: !!canvas && !pending && !busy && text.includes(want), text: text.slice(0, 400), pending, busy, clip, href: location.href };
-          }, label);
-          if ((last as { ready: boolean }).ready) return last;
-          await new Promise((r) => setTimeout(r, 1000));
+function observe(s: typeof sel, name: string, key: string) {
+  const pane = document.querySelector<HTMLElement>(s.pane);
+  const c = pane?.querySelector<HTMLCanvasElement>(s.canvas);
+  const rect = (el?: Element | null) => {
+    if (!el?.checkVisibility()) return null;
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return width && height ? { x, y, width, height } : null;
+  };
+  const text = pane?.checkVisibility() ? pane.innerText : document.body?.innerText ?? "";
+  const selected = [...document.querySelectorAll(s.rows)].filter(r => r.getAttribute("aria-selected") === "true");
+  const controls = pane?.querySelector<HTMLElement>(s.context)?.innerText ?? "";
+  const failure = (text + "\n" + controls).match(/\b(loading|refreshing|error|failed|no meshes|no snapshot|section refused)\b|(?:scene|context):.*/i)?.[0]
+    ?? pane?.querySelector('[data-outcome="error"], [data-scene-pending] > p, [data-model-picture] canvas + p')?.textContent;
+  return { href: location.href, clip: rect(pane), canvas: c?.width && c.height ? rect(c) : null,
+    frame: window.proofFrame ?? 0,
+    bound: [...document.querySelectorAll("[data-bound-document]")].some(el => el.getAttribute("data-bound-document") === key && el.querySelector("[data-list-trigger]")?.checkVisibility()),
+    selected: selected.length === 1 && selected[0]!.id.endsWith(encodeURIComponent(name)) && selected[0]!.querySelector(".pe-title")?.firstElementChild?.textContent === name,
+    busy: !!document.querySelector('[data-scene-pending], [aria-busy="true"]'),
+    mode: controls.includes("Detailed context") ? "meshes" : controls.includes("Overview") ? "overview" : null,
+    radius: pane?.querySelector<HTMLInputElement>(s.radius)?.value ?? null,
+    north: pane?.querySelector('[data-orbit-look="N"]')?.getAttribute("transform") ?? null,
+    cut: pane?.querySelector(s.cut)?.getAttribute("aria-pressed") === "true",
+    picked: !!pane?.querySelector('[data-picture-readout="selection"]'),
+    failure: failure ?? null, controls, text: text.slice(0, 700) };
+}
+
+async function act(page: BrowserPage, step: string, name: string, last: ReturnType<typeof observe> | null) {
+  const click = async (selector: string) => {
+    const ok = await page.evaluate((q: string) => {
+      const el = document.querySelector<HTMLElement>(q);
+      if (!el?.checkVisibility() || el.getAttribute("aria-disabled") === "true") return false;
+      el.click();
+      return true;
+    }, selector);
+    if (!ok) throw Error(`Missing or disabled control: ${selector}`);
+  };
+  const input = async (selector: string, value: string) => {
+    const ok = await page.evaluate((q: string, v: string) => {
+      const el = document.querySelector<HTMLInputElement>(q);
+      if (!el?.checkVisibility()) return false;
+      el.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.blur();
+      return true;
+    }, selector, value);
+    if (!ok) throw Error(`Missing control: ${selector}`);
+  };
+  if (step === "overview") return page.send("Page.navigate", { url });
+  if (["detailed", "radius", "cut"].includes(step)) {
+    const trigger = await page.evaluate((q: string) => {
+      const body = document.querySelector(q);
+      if (!body || body.matches(":popover-open")) return "";
+      const button = `button[commandfor="${CSS.escape(body.id)}"]`;
+      return document.querySelector(button)?.checkVisibility() ? button : "";
+    }, sel.context);
+    if (trigger) await click(trigger);
+    if (step === "radius") await input(sel.radius, "12");
+    else await click(step === "detailed" ? sel.detailed : sel.cut);
+    if (trigger) await page.evaluate((q: string) => {
+      const body = document.querySelector<HTMLElement>(q);
+      if (body?.matches(":popover-open")) body.hidePopover();
+      return true;
+    }, sel.context);
+    return;
+  }
+
+  if (step === "switch" || step === "return") {
+    await click(sel.clear);
+    for (let i = 0; ; i++) {
+      if (await page.evaluate(() => document.querySelector('[data-teach="e-systems"]')?.textContent?.includes(" / 0 open") ?? false)) break;
+      if (i === 100) throw Error("Clear systems did not take effect");
+      await poll(100);
+    }
+    // Scroll the virtual list. Filtering writes another Place patch and changes the workload.
+    for (let i = 0; i < 200; i++) {
+      if (await page.evaluate((q: string, n: string, scroll: string, first: boolean) => {
+        const rows = [...document.querySelectorAll<HTMLElement>(q)];
+        const row = rows.find(r => r.id.endsWith(encodeURIComponent(n)) && r.querySelector(".pe-title")?.firstElementChild?.textContent === n);
+        if (!row) {
+          const scroller = document.querySelector<HTMLElement>(scroll);
+          if (scroller) scroller.scrollTop = first ? 0 : scroller.scrollTop + scroller.clientHeight;
+          return false;
         }
-        throw Error(`${system} ${rep}: not settled on "${label}" within ${timeoutMs} ms: ${JSON.stringify(last)}`);
-      };
-      await settle(LABEL["link-boxes"]!, 300_000);
-      for (const button of PATH[rep] ?? []) {
-        const clicked = await page.evaluate((name: string) => {
-          const b = document.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`);
-          b?.click();
-          return !!b;
-        }, button);
-        if (!clicked) throw Error(`${system} ${rep}: no "${button}" button`);
-        await new Promise((r) => setTimeout(r, 1500));
+        if (rows.some(r => r.getAttribute("aria-selected") === "true")) return false;
+        row.scrollIntoView({ block: "nearest" });
+        row.click();
+        return true;
+      }, sel.rows, name, sel.scroll, i === 0)) return;
+      await poll(100);
+    }
+    throw Error(`Missing system row: ${name}`);
+  }
+  const box = last!.canvas!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const mouse = (type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number, buttons = 0) =>
+    page.send("Input.dispatchMouseEvent", { type, x, y, buttons, button: "left", clickCount: 1 });
+  if (step === "orbit") {
+    await mouse("mousePressed", x, y, 1);
+    for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + i * 16, y + i * 4, 1);
+    return mouse("mouseReleased", x + 128, y + 32);
+  }
+  // Probe the renderer's real hover hit before clicking, never the surrounding furniture.
+  for (let i = 0; i < 300; i++) {
+    const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
+    const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
+    await mouse("mouseMoved", px, py);
+    const frame = await page.evaluate(() => window.proofFrame);
+    for (let j = 0; j < 20; j++) {
+      await poll(16);
+      const hit = await page.evaluate((q: string, x: number, y: number, f: number) => {
+        if (window.proofFrame <= f) return null;
+        const el = document.elementFromPoint(x, y);
+        return el?.matches(q) && !el.hasAttribute("data-issue") && el.getAttribute("data-revit-ids") || "";
+      }, sel.canvas, px, py, frame);
+      if (hit === null) continue;
+      if (hit) {
+        await mouse("mousePressed", px, py, 1);
+        await mouse("mouseReleased", px, py);
+        return { px, py, hit };
       }
-      const state = await settle(LABEL[rep]!, 240_000); // cold triangle-boxes 79 s, meshes 64 s on Chadds SA 7 (10-28)
-      await new Promise((r) => setTimeout(r, 2000)); // let the last frame paint
-      const clip = (state as { clip: { x: number; y: number; width: number; height: number } | null }).clip;
-      const shot = (await page.send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) })) as { data: string };
-      const file = resolve(outDir, `${stem}-${rep}.png`);
-      await writeFile(file, Buffer.from(shot.data, "base64"));
-      receipts.push({ system, rep, file, url, viewport: size, state, seconds: (Date.now() - started) / 1000 });
-      console.log(`${system} ${rep}: ${file} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
-    } finally {
-      unsubscribe();
-      await writeFile(resolve(outDir, `${stem}-${rep}-calls.json`), JSON.stringify(calls, null, 1));
-      await page.close();
+      break;
     }
   }
-} finally {
-  await writeFile(resolve(outDir, `${stem}-pictures.json`), JSON.stringify(receipts, null, 1));
-  await browser.close();
+  throw Error("No pickable host element under the probe points");
 }
+
+// Inspect compositor output, since the renderer (renderer.ts:211,746) discards its WebGL
+// buffer after submitting each frame. Ignore labels and overlays by hit-testing the sample.
+async function painted(page: BrowserPage, data: string, clip: { x: number; y: number }) {
+  await page.evaluate((png: string) => {
+    const w = window as Window & { proofPixels?: OffscreenCanvasRenderingContext2D | null };
+    delete w.proofPixels;
+    const bytes = Uint8Array.fromBase64(png);
+    void createImageBitmap(new Blob([bytes])).then(image => {
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      ctx?.drawImage(image, 0, 0);
+      image.close();
+      w.proofPixels = ctx;
+    }, () => { w.proofPixels = null; });
+    return true;
+  }, data);
+  for (let i = 0; i < 50; i++) {
+    const result = await page.evaluate((selector: string, x: number, y: number) => {
+      const ctx = (window as Window & { proofPixels?: OffscreenCanvasRenderingContext2D | null }).proofPixels;
+      if (ctx === undefined) return null;
+      if (!ctx) return false;
+      const { width, height } = ctx.canvas;
+      const pixels = new Uint32Array(ctx.getImageData(0, 0, width, height).data.buffer);
+      const colors = new Set<number>();
+      for (let j = 10; j < height - 10; j += 12)
+        for (let k = 10; k < width - 10; k += 12) {
+          const color = pixels[j * width + k]!;
+          if (!colors.has(color) && document.elementFromPoint(x + k, y + j)?.matches(selector)) colors.add(color);
+          if (colors.size >= 3) return true;
+        }
+      return false;
+    }, sel.canvas, clip.x, clip.y);
+    if (result !== null) return result;
+    await poll(20);
+  }
+  throw Error("Screenshot decode did not finish");
+}
+
+const browser = await openBrowser({ mode: "headless", viewport });
+try {
+  const page = await browser.page({ url: "about:blank" });
+  await page.send("Page.enable");
+  await page.send("Network.enable", { maxPostDataSize: 16 << 20, maxResourceBufferSize: 64 << 20, maxTotalBufferSize: 128 << 20 });
+  await page.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: "window.proofFrame=0; requestAnimationFrame(function tick(){window.proofFrame++;requestAnimationFrame(tick)})",
+  });
+  const net = record(page, target.key);
+  let name = system, mode = "overview", radius = 10;
+  let last: ReturnType<typeof observe> | null = null;
+  try {
+    for (const step of steps) {
+      const start = performance.now(), from = net.calls.length;
+      const previousNorth: string | null = last?.north ?? null;
+      if (step === "detailed") mode = "meshes";
+      if (step === "radius") radius = 12;
+      if (step === "switch" || step === "return") {
+        name = step === "switch" ? other! : system;
+        mode = "overview";
+      }
+      const file = resolve(out, `${stem}-${step}.png`);
+      let action: unknown, failure: string | undefined, settledMs: number | undefined, stable = "", frame = 0;
+      try {
+        action = await act(page, step, name, last);
+        while (true) {
+          await poll(100);
+          last = await page.evaluate(observe, sel, name, target.key);
+          const proof = net.proof(name, mode, radius);
+          if (!["overview", "switch", "return"].includes(step) && !last.selected && !last.busy &&
+              last.text.includes("Choose a system to see its picture."))
+            throw Error(`not settled: lost selected system: ${JSON.stringify(last)}`);
+          if (performance.now() - start > timeout)
+            throw Error(`not settled within ${timeout} ms: ${JSON.stringify({ last, proof })}`);
+          const changed = step === "orbit" ? last.north && last.north !== previousNorth :
+            step === "cut" ? last.cut : step === "pick" ? last.picked : true;
+          if (!changed || !last.bound || !last.selected || last.busy || last.failure || !last.canvas ||
+              !last.clip || last.mode !== mode || last.radius !== String(radius) || !proof.ready) {
+            stable = "";
+            continue;
+          }
+          const key = JSON.stringify([last.clip, last.canvas, last.north, net.calls.length, proof.requests]);
+          if (stable !== key) { stable = key; frame = last.frame; continue; }
+          if (last.frame < frame + 4) continue;
+          const readyMs = Math.round(performance.now() - start);
+          const { data } = await page.send("Page.captureScreenshot", { format: "png", clip: { ...last.clip, scale: 1 } });
+          if (!await painted(page, data, last.clip)) throw Error("not settled: blank model canvas");
+          const after = await page.evaluate(observe, sel, name, target.key);
+          if (!isDeepStrictEqual({ ...after, frame: last.frame }, last) || !net.proof(name, mode, radius).ready ||
+              key !== JSON.stringify([after.clip, after.canvas, after.north, net.calls.length, proof.requests])) continue;
+          await writeFile(file, Buffer.from(data, "base64"));
+          settledMs = readyMs;
+          break;
+        }
+      } catch (error) {
+        failure = String(error);
+        throw Error(`${name} ${step}: ${failure}`);
+      } finally {
+        const ms = Math.round(performance.now() - start);
+        const network = net.slice(from);
+        receipt.steps.push({ name: step, system: name, action: action ?? step, ms, settledMs, file: failure ? null : file, failure,
+          last, proof: net.proof(name, mode, radius), network });
+        receipt.complete = !failure && step === steps.at(-1);
+        await writeFile(resolve(out, stem + "-pictures.json"), JSON.stringify(receipt, null, 2));
+        console.log(`${name} ${step} ${failure ? "FAILED" : file} (${ms} ms, ${network.count} requests, ${network.duplicates.length} possible repeats)`);
+      }
+    }
+  } finally { net.stop(); await page.close(); }
+} finally { await browser.close(); }

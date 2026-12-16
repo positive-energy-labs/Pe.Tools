@@ -564,10 +564,10 @@ def run_model(name, args, out: Path, fixture, results):
                     print(f"  extra {system} {rep}: {row.get('revitMs')} ms, +{row['deltaMiB']} MiB", flush=True)
             if args.pictures:  # after every timed read and early post-script, so browser reads never land in a measured delta
                 tf = ev / "target.json"
-                tf.write_text(json.dumps(model.get("target")), encoding="utf8")
+                tf.write_text(json.dumps({"kind": "document", "key": s.doc}), encoding="utf8")
                 for system in group:
                     t = time.monotonic()
-                    r = subprocess.run(["node", str(HERE / "picture.ts"), args.pictures, str(tf), system, str(out / "pictures" / name), args.picture_reps],
+                    r = subprocess.run(["node", str(HERE / "picture.ts"), "single", args.pictures, str(tf), system, str(out / "pictures" / name)],
                                        capture_output=True, text=True, timeout=3600)
                     (ev / f"pictures-{system.replace(' ', '')}.log").write_text(r.stdout + r.stderr, encoding="utf8")
                     model.setdefault("pictures", {})[system] = {"exit": r.returncode, "wallS": round(time.monotonic() - t, 1), "tail": (r.stdout + r.stderr)[-1500:]}
@@ -669,8 +669,7 @@ def main():
     r.add_argument("--plan", action="store_true")
     r.add_argument("--post-script", action="append", default=[], help="read-only .cs template run per artifact after the frames pass; __METADATA__ = decoded PSC1 metadata json path (repeatable)")
     r.add_argument("--pre-script", action="append", default=[], help="read-only .cs script run once per process before the first scene read (repeatable)")
-    r.add_argument("--pictures", help="web origin serving this checkout's built /ducts (vp preview, borrowed host = this checkout): same-camera pictures per system after the reads")
-    r.add_argument("--picture-reps", default="link-boxes")
+    r.add_argument("--pictures", help="web origin serving this checkout's built /duct-systems (vp preview, borrowed host = this checkout): Overview pictures per system after the reads")
     r.add_argument("--late-script", action="append", default=[], help="like --post-script, but after the pictures (use for the witness: it materializes every element)")
     r.add_argument("--systems", help="comma list: only these of the model's systems")
     r.add_argument("--late-skip", default="", help="comma list of systems whose late scripts are skipped (already witnessed on the same product)")
