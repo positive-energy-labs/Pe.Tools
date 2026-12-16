@@ -7,7 +7,10 @@ type Call = {
   body: string; signature: string; duplicateOf?: string; document?: string; operation?: string;
   system?: string; mode?: string; radius?: number; artifact?: string; members?: number;
   status?: number; mime?: string; bytes?: number; encodedBytes?: number; error?: string;
-  response?: string;
+  response?: string; headers?: Record<string, string>;
+  /** A scene artifact's own `sources[]` and `evidence.sources` (PSC1 metadata): which placements
+   * the picture read, so a receipt shows the links it covered, not only the census. */
+  sources?: unknown; evidenceSources?: unknown;
 };
 type Wire = {
   requestId: string; type?: string;
@@ -18,6 +21,44 @@ type Wire = {
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const scene = "revit.detail.space-scene";
 const network = "ducts.network";
+
+/** A picked readout's identity (scene/readout.tsx, ducts screen/picture.tsx): the element it names
+ * (`data-pe-loss`) or the subject and its members (`data-picture-subject`, `data-picture-members`). */
+export type Readout = { text: string; loss: string | null; subject: string | null; members: string | null };
+/** The element ids a hit carries: `data-revit-ids` ("1,2") or `data-revit-refs` (JSON refs). */
+export function hitIds(hit: string): number[] {
+  if (!hit) return [];
+  if (/^\d+(,\d+)*$/.test(hit)) return hit.split(",").map(Number);
+  const refs: unknown = JSON.parse(hit);
+  return Array.isArray(refs) ? refs.flatMap((r: { elementId?: unknown }) => typeof r?.elementId === "number" ? [r.elementId] : []) : [];
+}
+/** Null when the readout names what was clicked; else why not. A NaN anywhere is a misread pick. */
+export function pickedIdentity(readout: Readout | null, hit: readonly number[]): string | null {
+  if (!readout) return "no selection readout";
+  if (/\bNaN\b/.test([readout.text, readout.loss, readout.members].join(" "))) return `readout reads NaN: ${readout.text.slice(0, 160)}`;
+  const named = readout.loss != null ? [Number(readout.loss)] : readout.members?.split(",").filter(Boolean).map(Number) ?? [];
+  if (!named.length) return `readout names no element: ${readout.text.slice(0, 160)}`;
+  return named.some(id => hit.includes(id)) ? null
+    : `readout names ${readout.subject ?? "element"} [${named.slice(0, 8).join(",")}], not the clicked hit [${hit.join(",")}]`;
+}
+
+// PSC1: "PSC1", u32 metadata length, metadata JSON (scene/psc1.ts). Read the header only.
+async function psc1Metadata(url: string, headers: Record<string, string>) {
+  const response = await fetch(url, { headers, cache: "no-store" });
+  if (!response.ok || !response.body) throw Error(`artifact header HTTP ${response.status}`);
+  const reader = response.body.getReader();
+  let bytes = new Uint8Array(0);
+  try {
+    while (true) {
+      const length = bytes.length >= 8 ? new DataView(bytes.buffer).getUint32(4, true) : Infinity;
+      if (bytes.length >= 8 + length) return JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length)));
+      const { done, value } = await reader.read();
+      if (done) throw Error("truncated artifact metadata");
+      const next = new Uint8Array(bytes.length + value.length);
+      next.set(bytes); next.set(value, bytes.length); bytes = next;
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}
 
 // use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-data.ts:110-123,
 // scene/artifact.ts:7. Record all HTTP, including streams and boot failures. Only picture work
@@ -32,6 +73,14 @@ export function record(page: BrowserPage, target: string) {
   async function inspect(c: Call) {
     inspecting.add(c);
     try {
+      if (c.operation === "artifact") {
+        const meta = await psc1Metadata(c.url, c.headers ?? {});
+        c.sources = (meta.sources ?? []).map((s: Record<string, unknown>) => ({ placement: s.placement, documentKey: s.documentKey,
+          linkInstanceId: s.linkInstanceId, state: s.state, name: s.name }));
+        c.evidenceSources = (meta.evidence?.sources ?? []).map((o: Record<string, unknown>) => ({ placement: o.placement,
+          documentKey: o.documentKey, revision: o.revision, availability: o.availability }));
+        return;
+      }
       const { body, base64Encoded } = await page.send("Network.getResponseBody", { requestId: c.requestId });
       const result = JSON.parse(base64Encoded ? Buffer.from(body, "base64").toString() : body);
       if (c.operation === scene) {
@@ -68,7 +117,10 @@ export function record(page: BrowserPage, target: string) {
       active.set(requestId, c);
       calls.push(c);
       const path = new URL(r.url).pathname;
-      if (path.endsWith("/artifact") && path.includes("/space/scenes/")) c.operation = "artifact";
+      if (path.endsWith("/artifact") && path.includes("/space/scenes/")) {
+        c.operation = "artifact";
+        c.headers = r.headers;
+      }
       if (!body || !/\/(call|reads\/value)$/.test(path)) return;
       try {
         const data = JSON.parse(body);
@@ -99,7 +151,7 @@ export function record(page: BrowserPage, target: string) {
     c.encodedBytes = p.encodedDataLength;
     if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || !c.bytes)
       c.error = p.errorText || `HTTP ${c.status}, ${c.bytes ?? 0} bytes`;
-    else if (c.document === target && (c.operation === scene ||
+    else if (c.operation === "artifact" || c.document === target && (c.operation === scene ||
       (c.system && (c.operation === network || c.operation === "ducts.pricing")))) void inspect(c);
   });
   const pictureCall = (c: Call) => c.operation === "artifact" || c.operation === scene ||
@@ -122,8 +174,18 @@ export function record(page: BrowserPage, target: string) {
     const requests = calls.slice(from);
     const duplicates = requests.filter(c => c.duplicateOf).map(c => c.requestId);
     const picture = requests.filter(pictureCall);
-    const recaptures = picture.filter(c => c.duplicateOf).map(c => c.requestId);
-    return { count: requests.length, pictureCount: picture.length, recaptures, duplicates, inFlight: [...active.keys()], requests };
+    // A repeat is one of three things, never one count: a native scene recapture (a completed scene
+    // call repeating an earlier request), an aborted call, or a Ducts re-read (checkpoint-j1 §1).
+    const idsOf = (keep: (c: Call) => boolean) => picture.filter(keep).map(c => c.requestId);
+    const failed = (c: Call) => !!c.error;
+    const sceneRecaptures = idsOf(c => c.operation === scene && !!c.duplicateOf && !failed(c));
+    const artifactRefetches = idsOf(c => c.operation === "artifact" && !!c.duplicateOf && !failed(c));
+    const ductsRereads = idsOf(c => !!c.operation?.startsWith("ducts.") && !!c.duplicateOf && !failed(c));
+    const aborted = idsOf(failed);
+    const scenes = picture.filter(c => c.operation === "artifact" && c.sources).map(c => ({ requestId: c.requestId,
+      artifact: new URL(c.url).pathname.split("/").at(-2), sources: c.sources, evidenceSources: c.evidenceSources }));
+    return { count: requests.length, pictureCount: picture.length, sceneRecaptures, artifactRefetches, ductsRereads,
+      aborted, scenes, duplicates, inFlight: [...active.keys()], requests };
   }
   return { calls, proof, slice, stop };
 }
