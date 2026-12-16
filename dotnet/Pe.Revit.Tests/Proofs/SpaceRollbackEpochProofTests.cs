@@ -9,7 +9,7 @@ namespace Pe.Revit.Tests;
 /// <summary>A group rollback can restore geometry with no changed ids; the production filter must admit it.</summary>
 public sealed class SpaceRollbackEpochProofTests {
     [Test]
-    public void ProductionTrackerAdvancesEpochAfterEmptyGroupRollback(UIApplication uiApplication) {
+    public void ProductionTrackerAdvancesRevisionAfterEmptyGroupRollback(UIApplication uiApplication) {
         using var tracker = new DocumentTracker(uiApplication);
         DocumentCacheMaintenance.Wire(tracker);
         SpaceWorld.Wire(tracker);
@@ -36,19 +36,23 @@ public sealed class SpaceRollbackEpochProofTests {
             var before = Read();
             using (var group = new TransactionGroup(document, "Restore geometry witness")) {
                 group.Start();
-                var epoch = SpaceWorld.Epoch(document);
+                var basis = PeDocumentIdentity.Observe(document);
                 using (var transaction = new Transaction(document, "Move rollback witness")) {
                     transaction.Start();
                     ElementTransformUtils.MoveElement(document, subject.Id, new XYZ(10, 0, 0));
                     transaction.Commit();
                 }
-                Assert.That(SpaceWorld.Epoch(document), Is.GreaterThan(epoch));
+                var moved = PeDocumentIdentity.Observe(document);
+                Assert.That(moved.Fence, Is.EqualTo(basis.Fence));
+                Assert.That(moved.Revision, Is.GreaterThan(basis.Revision));
                 Assert.That(Read(), Is.Not.EqualTo(before));
-                var movedEpoch = SpaceWorld.Epoch(document);
                 group.RollBack();
                 Assert.That(changedIds, Is.Zero, "Fixture must exercise Revit's empty rollback delta.");
-                Assert.That(SpaceWorld.Epoch(document), Is.GreaterThan(movedEpoch),
-                    "Dropping the empty rollback event leaves the moved capture's epoch current.");
+                var restored = PeDocumentIdentity.Observe(document);
+                Assert.That(restored.Fence, Is.EqualTo(moved.Fence));
+                Assert.That(restored, Is.EqualTo(tracker.Track(document).Basis));
+                Assert.That(restored.Revision, Is.GreaterThan(moved.Revision),
+                    "Dropping the empty rollback event leaves the moved capture's revision current.");
             }
             Assert.That(Read(), Is.EqualTo(before), "The restored capture must contain the original native geometry.");
             Assert.That(document.IsModified, Is.False);

@@ -190,6 +190,9 @@ internal static class ProductOpDispatcher {
             new DocumentActTarget(new DocumentKey(target.Key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
         if (document is null)
             throw DocumentActRefused(refusal ?? "stale-fence");
+        // The reviewed revision can already be stale while its SSE update is still in flight.
+        if (target.ChangeRevision is { } reviewed && PeDocumentIdentity.Observe(document).Revision != reviewed)
+            throw DocumentActRefused("stale-fence", "The reviewed document changed. Read and plan again.");
         if (op.Key == "document.temporary.release") {
             var release = JsonConvert.DeserializeObject<TemporaryDocumentReleaseRequest>(body, SdkOperations.Json);
             target.RequireMatch(release?.ExpectedFence);

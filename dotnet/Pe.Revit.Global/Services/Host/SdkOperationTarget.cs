@@ -6,6 +6,8 @@ using Pe.Shared.RevitData.Families;
 namespace Pe.Revit.Global.Services.Host;
 
 internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
+    internal long? ChangeRevision { get; init; }
+
     internal static SdkOperationTarget? Parse(string? json, bool required) {
         if (json is null) {
             if (!required) return null;
@@ -19,7 +21,12 @@ internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
                 ReadId(fence["incarnationId"]) is { } incarnationId && ReadId(fence["openId"]) is { } openId &&
                 fence["keyEpoch"] is { Type: JTokenType.Integer } epoch &&
                 int.TryParse(epoch.ToString(Formatting.None), out var keyEpoch) && keyEpoch >= 0)
-                return new(key, new(incarnationId, openId, keyEpoch));
+            {
+                var act = new SdkOperationTarget(key, new(incarnationId, openId, keyEpoch));
+                if (target["changeRevision"] is not { } revision) return act;
+                if (revision.Type == JTokenType.Integer && long.TryParse(revision.ToString(), out var value) && value >= 0)
+                    return act with { ChangeRevision = value };
+            }
         } catch (JsonException) {
             // A malformed target has no usable execution fence.
         }
