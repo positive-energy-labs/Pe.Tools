@@ -104,7 +104,13 @@ export interface Attempt {
   readonly sessionId: string;
   readonly key: string;
   readonly body: unknown;
+  /** The basis a write must find: its sealed review, or the basis the previous step of its command returned. */
   readonly reviewed?: DocumentMark;
+  /**
+   * A chained step only: the revision its predecessor started from. A roster between it and
+   * `reviewed.changeRevision` is still delivering the predecessor's own edits.
+   */
+  readonly reviewedSince?: number;
   readonly target: DocumentActTarget | null;
   /** Derived command provenance forwarded on `/op` for `Internal == true` ops (`null` for direct `/call`; `RevitRead.native` forwards its caller's `via`). */
   readonly via: string | null;

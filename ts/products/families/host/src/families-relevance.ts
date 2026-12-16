@@ -18,6 +18,23 @@ type Reuse = NonNullable<FamiliesObservation["reuse"]>;
 
 export const CHANGED = "The project changed during the Families read. Read again.";
 
+/**
+ * Every way `LoadedFamiliesMatrixCollector` says a reading holds less than the project: a truncated
+ * page, truncated child collections, an error issue, or a family it could only read in part. Such a
+ * reading is shown, never copied forward: a retry must read again.
+ */
+const completeReading = (result: Matrix): boolean =>
+  !result.page?.isTruncated &&
+  !result.issues.some(
+    (issue) =>
+      issue.severity === "Error" ||
+      issue.code === "LoadedFamiliesMatrixTruncated" ||
+      issue.code === "LoadedFamiliesMatrixSamplesTruncated",
+  ) &&
+  result.families.every(
+    (family) => !family.isPartial && !family.issues.some((issue) => issue.severity === "Error"),
+  );
+
 /** The exact SDK basis a mark names: the key `ChangesSince` matches. */
 const basisOf = (mark: DocumentMark): DocumentBasis => ({
   key: mark.key,
@@ -83,7 +100,7 @@ export function readRelevance(read: {
       !prior?.documentMark ||
       prior.document !== document ||
       prior.progress?.state !== "complete" ||
-      prior.result.page?.isTruncated ||
+      !completeReading(prior.result) ||
       !sameOpenFence(prior.documentMark.fence, fence) ||
       canonicalRouteInput(prior.filter) !== canonicalRouteInput(filter)
     )

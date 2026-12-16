@@ -68,7 +68,7 @@ import {
 } from "@pe/rooms-contract/takeoffs";
 import { bindHostOrigin } from "@pe/runtime/context";
 import { eq } from "drizzle-orm";
-import { Context, Deferred, Effect, Layer, Option, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Queue, Schema, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { assert, describe, expect, test } from "vite-plus/test";
 import { snapshot as ductSnapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
@@ -1233,6 +1233,279 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     await host.close();
   }
 });
+
+// A batch Apply is one native step per family. Revit advances the SDK revision on each write, so the
+// second step can only carry the basis the first step returned: its own earlier write is no foreign
+// edit, whether the host roster lags it or has already delivered it; an edit after it still is.
+for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as const)
+  test(`Families batch Apply chains each step on the basis the previous one returned (${mode})`, async () => {
+    const names = ["Supply Diffuser", "Transfer Grille"];
+    const category = "Air Terminals";
+    const idOf = (name: string) => names.indexOf(name) + 1;
+    const rowOf = (name: string) => ({
+      familyId: idOf(name),
+      familyUniqueId: `family-${idOf(name)}`,
+      familyName: name,
+      categoryName: category,
+    });
+    const catalog = names.map((name) => ({
+      ...rowOf(name),
+      typeCount: 1,
+      placedInstanceCount: 0,
+      types: [{ typeId: idOf(name) + 10, typeName: "Standard" }],
+    }));
+    const matrix = (selected: string[]) => ({
+      issues: [],
+      families: selected.map((name) => ({
+        ...rowOf(name),
+        typeNames: ["Standard"],
+        parameters: [],
+        issues: [],
+        isPartial: false,
+        placedInstanceCount: 0,
+      })),
+    });
+    // The Revit side: one SDK revision, advanced by every committed write.
+    let revision = 1;
+    let seq = 0;
+    const basis = () => ({ key: DOC_KEY, source: DOC_KEY, fence: DOC_FENCE, revision });
+    const frame = (event?: string) =>
+      JSON.stringify({
+        ...(event ? { event } : {}),
+        incarnationId: DOC_FENCE.incarnationId,
+        seq: seq++,
+        documents: [
+          {
+            openId: DOC_FENCE.openId,
+            key: DOC_KEY,
+            source: DOC_KEY,
+            fence: DOC_FENCE,
+            title: "Hospital.rvt",
+            path: "C:/models/Hospital.rvt",
+            isActive: true,
+            isFamilyDocument: false,
+            changeRevision: revision,
+            projectHome: null,
+          },
+        ],
+      });
+    const events = await settle(Queue.unbounded<string>());
+    const inventory = Stream.concat(Stream.make(frame()), Stream.fromQueue(events));
+    const deliver = async () => {
+      await settle(Queue.offer(events, frame("DocumentChanged")));
+      for (let i = 0; i < 200; i++) {
+        const roster = await settle(Context.get(host.serviceContext, RevitFleet).roster);
+        if (roster.documents[0]?.changeRevision === revision) return;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      throw Error("The roster never delivered the edit.");
+    };
+    const applied: { names: string[]; reviewed: number; refused: boolean }[] = [];
+    const host: Awaited<ReturnType<typeof bootLiveHost>> = await bootLiveHost({
+      revit: true,
+      inventory,
+      exchangeHandler: async (_session, request) => {
+        const { key, requestId, target, request: input, body } = JSON.parse(request.body!);
+        const args = input ?? body;
+        const reply = (fields: Record<string, unknown>) => ({
+          status: 200,
+          body: encoder.encode(JSON.stringify({ key, requestId, ranOn: target, ...fields })),
+        });
+        let result: unknown = {};
+        if (key === "revit.catalog.loaded-families")
+          result = {
+            summary: {
+              totalFamilies: 2,
+              placedFamilies: 0,
+              unplacedFamilies: 2,
+              totalTypes: 2,
+              totalPlacedInstances: 0,
+              truncated: false,
+            },
+            issues: [],
+            families: catalog,
+          };
+        if (key === "families.plan")
+          result = {
+            diagnostics: [],
+            families: args.familyNames.map((name: string) => ({
+              familyId: idOf(name),
+              familyName: name,
+              planHash: sha256Hex(name),
+              changes: [
+                {
+                  section: "types",
+                  key: "Standard.Mark",
+                  kind: "Set",
+                  before: "old",
+                  after: "new",
+                },
+              ],
+              runEffects: [],
+              refusals: [],
+              warnings: [],
+            })),
+          };
+        if (key === "families.apply") {
+          const selected = Object.values(args.familyNames) as string[];
+          // ProductOpDispatcher.ResolveSdkDocument: the reviewed basis must be the current one.
+          const stale = target.changeRevision !== revision || target.source !== DOC_KEY;
+          applied.push({ names: selected, reviewed: target.changeRevision, refused: stale });
+          if (stale)
+            return reply({
+              verdict: "refused",
+              code: "stale-fence",
+              detail: "The reviewed document changed. Read and plan again.",
+              touched: { kind: "none" },
+            });
+          revision++;
+          // Observed in the API turn the step finished in (ReviewedStepBasis).
+          const evidence = { documentKey: DOC_KEY, revision, after: basis() };
+          if (mode.startsWith("foreign")) revision++; // someone edits right after the step
+          if (mode.endsWith("delivered")) await deliver();
+          return reply({
+            verdict: "ok",
+            touched: { kind: "wrote", transactions: ["apply"], added: 0, modified: 1, deleted: 0 },
+            evidence,
+            result: {
+              diagnostics: [],
+              receipts: selected.map((name) => ({
+                familyId: idOf(name),
+                familyName: name,
+                success: true,
+                converged: true,
+                residue: [],
+                errors: [],
+              })),
+            },
+          });
+        }
+        if (key === "revit.matrix.loaded-families")
+          result =
+            args.phase === "Check"
+              ? {
+                  families: [],
+                  issues: [],
+                  relevance: {
+                    verdict: "Unaffected",
+                    familyIds: [],
+                    span: { before: args.since, after: basis() },
+                  },
+                }
+              : {
+                  ...matrix(args.filter.familyNames),
+                  ...(args.phase === "Prepare" && {
+                    source: { families: catalog, revitVersion: "2026", version: "1" },
+                  }),
+                };
+        return reply({ verdict: "ok", result });
+      },
+    });
+    const token = mintContext({ kind: "human", via: "cli" });
+    try {
+      const client = commandClient(host, token);
+      const work = bindWork("families", DOC_KEY);
+      const cells = names.map((familyName) =>
+        familyCellKey({ familyName, typeName: "Standard", parameter: "Mark" }),
+      );
+      const by = await settle(
+        writer(localWriter()).pipe(Effect.provideContext(host.serviceContext)),
+      );
+      const seeded = await settle(
+        Context.get(host.serviceContext, WorkWrite).put(
+          work,
+          {
+            doc: familiesRouteState.schema.parse({
+              scope: {
+                edit: {
+                  value: {
+                    categoryNames: [category],
+                    familyNames: names,
+                    placementScope: "AllLoaded",
+                  },
+                  by: "human",
+                },
+              },
+              cells: Object.fromEntries(
+                cells.map((cell) => [
+                  cell,
+                  { edit: { value: { value: "new", storageType: "String" }, by: "human" } },
+                ]),
+              ),
+            }),
+            expectedRevision: 0,
+          },
+          by,
+        ),
+      );
+      const reading = await client.execute("families.read", {
+        work: { key: work, revision: seeded.revision },
+        readId: randomUUID(),
+      });
+      expect(reading).toMatchObject({ state: "succeeded" });
+      assert("result" in reading);
+      const { envelope } = familiesObservationSummarySchema.parse(reading.result);
+      assert(envelope);
+      const input = { work: { key: work, revision: envelope.revision } };
+      expect(await client.execute("families.apply.preview", input)).toMatchObject({
+        state: "succeeded",
+      });
+      const apply = await client.execute("families.apply", input);
+      const store = makeFamiliesHeavyStore(Context.get(host.serviceContext, HeavyReadCache));
+      const after = familiesRouteState.schema.parse(
+        (
+          await settle(
+            Context.get(host.serviceContext, WorkRead)
+              .get(work)
+              .pipe(Effect.provide(FeedDepsNoopLayer)),
+          )
+        ).doc,
+      );
+      if (mode.startsWith("foreign")) {
+        // Step 1 landed and retired; step 2 met the foreign edit and changed nothing: Revit refused
+        // it, or the host did before sending once its roster showed the edit.
+        expect(applied).toEqual([
+          { names: [names[0]], reviewed: 1, refused: false },
+          ...(mode === "foreign" ? [{ names: [names[1]], reviewed: 2, refused: true }] : []),
+        ]);
+        expect(apply).toMatchObject({ retirements: [{ paths: [["cells", cells[0], "edit"]] }] });
+        expect(apply.state).not.toBe("succeeded");
+        expect(after.cells[cells[0]!]?.edit).toBeUndefined();
+        expect(after.cells[cells[1]!]?.edit?.value.value).toBe("new");
+        return;
+      }
+      expect(applied).toEqual([
+        { names: [names[0]], reviewed: 1, refused: false },
+        { names: [names[1]], reviewed: 2, refused: false },
+      ]);
+      expect(apply).toMatchObject({
+        state: "succeeded",
+        retirements: [
+          {
+            paths: [
+              ["cells", cells[0], "edit"],
+              ["cells", cells[1], "edit"],
+            ],
+          },
+        ],
+        result: {
+          results: [
+            { readback: { id: expect.any(String) } },
+            { readback: { id: expect.any(String) } },
+          ],
+        },
+      });
+      expect(after.cells[cells[0]!]?.edit).toBeUndefined();
+      expect(after.cells[cells[1]!]?.edit).toBeUndefined();
+      // Leaf 1's readback keeps the reviewed capture time, so leaf 2 reads back too.
+      expect(await store.latestFamilies(work)).toMatchObject({
+        readback: { verifiedFamilies: names.map((name) => ({ name })) },
+      });
+    } finally {
+      retireContext(token);
+      await host.close();
+    }
+  });
 
 test("Family reading refuses malformed input and a valid evaluation with no staged profile edits", async () => {
   const token = mintContext({ kind: "human", via: "cli" });

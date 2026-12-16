@@ -1,6 +1,7 @@
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.Global.Services.Host;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Tests;
@@ -102,4 +103,46 @@ public sealed class DocShadowTests {
         shadow.Apply(change, _ => throw new InvalidOperationException());
         Assert.That(shadow.CachedFamilyCount, Is.Zero);
     }
+
+    [Test]
+    public void Unlisted_kind_keeps_authored_records() {
+        var shadow = new DocShadow();
+        shadow.Store(Record(1));
+
+        // A level rename, material or units holder: project values move, the family document does not.
+        shadow.Apply(Delta(modified: [7]), _ => DeltaImpact.Unlisted);
+
+        Assert.That(shadow.TryGet(1, out _), Is.True);
+    }
+}
+
+/// <summary>The verdict rule over a synthetic SDK interval: opacity first, then the element table's impacts.</summary>
+[TestFixture]
+public sealed class FamiliesRelevanceClassifyTests {
+    private static readonly DocumentBasis Since = new(new("file"), new("central"), new("session", "open", 0), 1);
+    private static readonly DocumentBasis After = Since with { Revision = 2 };
+
+    private static LoadedFamiliesRelevance Classify(DocumentChange change, Func<long, DeltaImpact> classify) =>
+        FamiliesRelevance.Classify(new DocumentInterval(true, [change]), Since, After, classify);
+
+    private static DocumentChange Edit(params long[] modified) =>
+        new(Since, After, DocumentChangeKind.Edit, null, "TransactionCommitted", [], [], modified, [], true);
+
+    [Test]
+    public void Geometry_only_edit_is_unaffected() =>
+        Assert.That(Classify(Edit(42), _ => DeltaImpact.None).Verdict, Is.EqualTo(FamiliesRelevanceVerdict.Unaffected));
+
+    [Test]
+    public void Unlisted_kind_is_never_unaffected() =>
+        Assert.That(Classify(Edit(42), _ => DeltaImpact.Unlisted).Verdict, Is.EqualTo(FamiliesRelevanceVerdict.Counts));
+
+    [Test]
+    public void Edit_naming_no_elements_is_unknown() =>
+        Assert.That(Classify(Edit(), _ => throw new InvalidOperationException()).Verdict,
+            Is.EqualTo(FamiliesRelevanceVerdict.Unknown));
+
+    [Test]
+    public void Save_moves_the_revision_without_content() =>
+        Assert.That(Classify(Edit() with { Kind = DocumentChangeKind.Saved }, _ => throw new InvalidOperationException()).Verdict,
+            Is.EqualTo(FamiliesRelevanceVerdict.Unaffected));
 }

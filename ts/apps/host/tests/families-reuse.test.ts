@@ -69,6 +69,8 @@ class Model {
   /** Authored records Extract stored; an authored edit evicts its family, an unknown one clears all. */
   readonly shadow = new Set<number>();
   duringExtract: (() => void) | undefined;
+  /** What the next final Matrix leaves incomplete, as `LoadedFamiliesMatrixCollector` reports it. */
+  incomplete: "samples" | "family" | undefined;
 
   edit(verdict: Verdict, familyIds: number[] = []) {
     this.revision++;
@@ -152,17 +154,32 @@ class Model {
         // The final Matrix decorates the supplied authored records with project values and, like the
         // real collector (`LoadedFamiliesFormulaCollector.Supplement`), carries each record's issues into
         // its own: its output is no authored record, and feeding it back adds the issue again.
+        const incomplete = this.incomplete;
+        this.incomplete = undefined;
         const families = (input.snapshots ?? []).map((record) => ({
           ...record,
           issues: [
             ...record.issues,
             { code: "ProjectValuesCollected", severity: "Info", message: record.familyName },
+            ...(incomplete === "family" && record.familyId === 1
+              ? [{ code: "ProjectValuesFailed", severity: "Error", message: record.familyName }]
+              : []),
           ],
+          isPartial: incomplete === "family" && record.familyId === 1,
           placedInstanceCount: this.placed.get(record.familyId)!,
         }));
         return {
           families,
-          issues: [],
+          issues:
+            incomplete === "samples"
+              ? [
+                  {
+                    code: "LoadedFamiliesMatrixSamplesTruncated",
+                    severity: "Warning",
+                    message: "child collections were truncated",
+                  },
+                ]
+              : [],
           page: { totalCount: families.length, returnedCount: families.length, isTruncated: false },
         } as Matrix;
       }
@@ -320,4 +337,20 @@ describe("Families reader reuses a prior reading by Revit's relevance verdict", 
       expect(refused.progress).toMatchObject({ state: "failed", message: CHANGED });
     }),
   );
+
+  for (const incomplete of ["samples", "family"] as const)
+    effectTest(`a reading with ${incomplete} incompleteness is read again, never copied`, () =>
+      Effect.gen(function* () {
+        const { model, phases, read } = yield* harness;
+        model.incomplete = incomplete;
+        const partial = yield* read();
+        expect(partial.progress?.state).toBe("complete");
+
+        model.edit("Unaffected"); // a wall moved
+        const second = yield* read();
+        expect(second.reuse).toBeUndefined();
+        expect(phases).toEqual(["Prepare", "Matrix", "Check"]);
+        expect(second.result.families.every((family) => !family.isPartial)).toBe(true);
+      }),
+    );
 });

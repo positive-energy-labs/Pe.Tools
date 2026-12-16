@@ -121,6 +121,18 @@ public sealed class LoadedFamiliesReadTests {
                 (authored, prior, basis) = (freshAuthored, fresh, after);
             }
 
+            // An edit whose elements Revit may or may not list: it must never read as Unaffected, and a Counts
+            // reading must still equal a fresh one.
+            void Refreshes(string edit, Action act) {
+                act();
+                var check = FamiliesRelevance.Check(project, basis);
+                var fresh = FreshRead(project, filter);
+                Assert.That(check.Verdict, Is.Not.EqualTo(FamiliesRelevanceVerdict.Unaffected), $"{edit}: {check.Reason}");
+                if (check.Verdict == FamiliesRelevanceVerdict.Counts)
+                    Assert.That(JsonConvert.SerializeObject(Matrix(project, filter, authored)), Is.EqualTo(JsonConvert.SerializeObject(fresh)), edit);
+                (authored, prior, basis) = (ReadAuthored(project, filter), fresh, PeDocumentIdentity.Observe(project));
+            }
+
             Step("place an instance in empty space", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "place",
                 () => placed = project.Create.NewFamilyInstance(new XYZ(100, 100, 0), Symbol(first), level, StructuralType.NonStructural)));
             Step("retype the instance to the other family", FamiliesRelevanceVerdict.Counts, [],
@@ -128,8 +140,32 @@ public sealed class LoadedFamiliesReadTests {
             Step("edit a type parameter", FamiliesRelevanceVerdict.Authored, [first.Id.Value()], () => Edit(project, "type parameter",
                 () => Symbol(first).get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION).Set("relevance")));
             Step("delete the instance", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "delete", () => project.Delete(placed.Id)));
-            Step("move nothing a family reads", FamiliesRelevanceVerdict.Unaffected, [],
+            // Unaffected is earned by kind (FamiliesRelevance.ClassifyElement): project values a matrix can read
+            // (project info, level and material names, display units) refresh; a wall move does not.
+            Wall wall = null!;
+            void Settle(Action act) {
+                act();
+                (authored, prior, basis) = (ReadAuthored(project, filter), FreshRead(project, filter), PeDocumentIdentity.Observe(project));
+            }
+            Settle(() => Edit(project, "wall", () => wall = Wall.Create(project,
+                Line.CreateBound(new XYZ(200, 0, 0), new XYZ(220, 0, 0)), level.Id, false)));
+            Step("move a wall no family hosts", FamiliesRelevanceVerdict.Unaffected, [],
+                () => Edit(project, "move wall", () => ElementTransformUtils.MoveElement(project, wall.Id, new XYZ(0, 5, 0))));
+            Step("rename the project", FamiliesRelevanceVerdict.Counts, [],
                 () => Edit(project, "project name", () => project.ProjectInformation.Name = "relevance"));
+            Step("rename a level", FamiliesRelevanceVerdict.Counts, [],
+                () => Edit(project, "level name", () => level.Name = "Relevance Level"));
+            Material material = null!;
+            Settle(() => Edit(project, "material", () => material = (Material)project.GetElement(Material.Create(project, "Relevance Material"))));
+            Step("rename a material", FamiliesRelevanceVerdict.Counts, [],
+                () => Edit(project, "material name", () => material.Name = "Relevance Material Renamed"));
+            var units = project.GetUnits();
+            var length = units.GetFormatOptions(SpecTypeId.Length);
+            var nextUnit = length.GetUnitTypeId() == UnitTypeId.Millimeters ? UnitTypeId.Feet : UnitTypeId.Millimeters;
+            Refreshes("change project length units", () => Edit(project, "units", () => {
+                units.SetFormatOptions(SpecTypeId.Length, new FormatOptions(nextUnit));
+                project.SetUnits(units);
+            }));
 
             // An empty group rollback either moves nothing (an empty span, unaffected) or names no elements
             // (unknown). It is never read as a family or count change.

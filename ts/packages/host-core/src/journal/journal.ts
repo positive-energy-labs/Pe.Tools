@@ -38,6 +38,7 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
+import { documentChangeSpanSchema, sameOpenFence } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { productPathNames } from "@pe/host-contracts/contracts";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
@@ -330,6 +331,47 @@ const parseDraft = (json: string): Draft => {
   // Historical receipts can still carry retirement metadata from before token authority.
   if (draft.boundRetirement?.mode !== "tokens") delete draft.boundRetirement;
   return draft;
+};
+
+/**
+ * The basis the next reviewed step of a command must find. The first carries the sealed review; each
+ * later one chains on the basis its predecessor reported reaching in the API turn it finished in
+ * (`ReviewedStepBasis`), so the command's own write is no foreign edit and any edit after it is.
+ * A predecessor that reported nothing (refused, failed, unknown, still running, or finished late)
+ * leaves the chain where it was: if it wrote, Revit refuses the next step. Never the latest roster.
+ */
+const chainedReview = (
+  db: CoreDb,
+  commandId: string,
+  steps: ReadonlyArray<Step>,
+  sealed: DocumentMark,
+): { readonly reviewed: DocumentMark; readonly since?: number } => {
+  const onOpening = new Set(
+    db
+      .select({ id: opAttempt.id, openFence: opAttempt.openFence })
+      .from(opAttempt)
+      .where(eq(opAttempt.commandId, commandId))
+      .all()
+      .filter((row) => row.openFence && sameOpenFence(JSON.parse(row.openFence), sealed.fence))
+      .map((row) => row.id),
+  );
+  let chain: { reviewed: DocumentMark; since?: number } = { reviewed: sealed };
+  for (const step of steps) {
+    if (!onOpening.has(step.id) || step.state !== "succeeded") continue;
+    const after = documentChangeSpanSchema.shape.after.safeParse(step.nativeEvidence?.after).data;
+    const { reviewed } = chain;
+    if (
+      after &&
+      after.key === reviewed.key &&
+      sameOpenFence(after.fence, reviewed.fence) &&
+      after.revision >= reviewed.changeRevision
+    )
+      chain = {
+        reviewed: { ...reviewed, source: after.source, changeRevision: after.revision },
+        since: reviewed.changeRevision,
+      };
+  }
+  return chain;
 };
 
 const load = (db: CoreDb, id: string) => {
@@ -1056,6 +1098,7 @@ export const makeJournal = () =>
     interface Begun {
       readonly step: Step;
       readonly reviewed?: DocumentMark;
+      readonly reviewedSince?: number;
       readonly intentSha: Sha256;
       readonly act: DocumentActTarget | null;
       /** Derived command provenance forwarded on `/op` (`null` suppresses `via`). */
@@ -1084,6 +1127,7 @@ export const makeJournal = () =>
                 body: step.input,
                 target: begun.act,
                 reviewed: begun.reviewed,
+                ...(begun.reviewedSince !== undefined && { reviewedSince: begun.reviewedSince }),
                 via: begun.commandVia,
               });
         const fiber = yield* Effect.forkChild(
@@ -1182,6 +1226,10 @@ export const makeJournal = () =>
                 message: `Action ${id} is no longer running; it takes no more steps`,
                 status: 409,
               });
+            const sealed = spec.act
+              ? row.draft.consumes.find((item) => item.kind === "document-mark")?.probe
+              : undefined;
+            const chain = sealed && chainedReview(tx, id, row.draft.steps, sealed);
             const stepId = spec.requestId ?? crypto.randomUUID();
             if (row.draft.steps.some((s) => s.id === stepId))
               return new Refused({
@@ -1248,9 +1296,8 @@ export const makeJournal = () =>
                   act: spec.act,
                   commandVia,
                   route,
-                  reviewed: spec.act
-                    ? row.draft.consumes.find((item) => item.kind === "document-mark")?.probe
-                    : undefined,
+                  reviewed: chain?.reviewed,
+                  ...(chain?.since !== undefined && { reviewedSince: chain.since }),
                 };
           })
           .pipe(Effect.mapError(storage));
