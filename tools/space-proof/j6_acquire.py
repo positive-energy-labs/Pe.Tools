@@ -265,6 +265,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             str(CHECKOUT / "tools" / "acceptance.py"),
             "setup",
             args.run_id,
+            "--web",
             "--year",
             "2025",
             "--all-addins",
