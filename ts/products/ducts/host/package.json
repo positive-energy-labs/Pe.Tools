@@ -13,7 +13,8 @@
     "./product/fans": "./src/fans/product.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit"
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test"
   },
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",
