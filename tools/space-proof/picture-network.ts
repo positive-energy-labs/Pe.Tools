@@ -39,7 +39,7 @@ export function pickedIdentity(readout: Readout | null, hit: readonly number[], 
   const named = readout.loss != null ? [Number(readout.loss)] : readout.members?.split(",").filter(Boolean).map(Number) ?? [];
   if (!named.length) return `readout names no element: ${readout.text.slice(0, 160)}`;
   if (issue) {
-    return readout.subject === issue ? null
+    return readout.subject === issue || readout.subject === `issue:${issue}` ? null
       : `readout names subject ${readout.subject ?? "none"}, not the clicked issue ${issue}`;
   }
   return named.some(id => hit.includes(id)) ? null
