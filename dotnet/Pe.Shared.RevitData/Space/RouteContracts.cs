@@ -15,9 +15,8 @@ public sealed record RoutePort(double[] Point, double[] Direction, double LeadFt
 /// without roll. A vertical start reserves the larger dimension on both axes throughout.
 /// Answers reuse a covering shared acquisition for the same opening, revision, sources and
 /// placements when valid, and acquire missing reach honestly; every verdict is stamped with
-/// the exact evidence of the acquisition used. SelfMembers are the route's own placed members
-/// (its draft or converted ducts and fittings): they are acquired and verified like every other
-/// element, then left out as obstacles. They never narrow the acquisition itself.</summary>
+/// the exact evidence of the acquisition used. Every acquired element is an obstacle: no wire
+/// request can name a real element as the route's own.</summary>
 public sealed record RouteRequest(
     double[] Corridor,
     RoutePort From,
@@ -29,8 +28,7 @@ public sealed record RouteRequest(
     int MaxOptions,
     double[][]? KeepOuts = null,
     double[][]? Waypoints = null,
-    double[][]? CheckPolyline = null,
-    IReadOnlyList<SubjectExclusion>? SelfMembers = null
+    double[][]? CheckPolyline = null
 );
 
 /// <summary>BLOCKED: the reserved envelope meets a keep-out, the route itself, or an obstacle's bounding box; not proof of physical contact.

@@ -9,4 +9,9 @@
         <ProjectReference Include="../Pe.Shared.RevitData/Pe.Shared.RevitData.csproj" />
         <Using Include="Pe.Shared.RevitData.Space" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- The route's own members (self) are an in-process seam, never a wire field (CorridorRouter). -->
+        <InternalsVisibleTo Include="Pe.Revit.Space" />
+        <InternalsVisibleTo Include="Pe.Shared.Portable.Tests" />
+    </ItemGroup>
 </Project>

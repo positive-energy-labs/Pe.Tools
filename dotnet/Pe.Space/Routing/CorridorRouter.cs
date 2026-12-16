@@ -29,7 +29,13 @@ public sealed partial class CorridorRouter {
     private double Elbow => 2 * this.Size;
     public Aabb Corridor { get; }
 
-    public CorridorRouter(RouteRequest request) {
+    public CorridorRouter(RouteRequest request) : this(request, null) { }
+
+    /// <summary>In-process only (Placement's own Commit): <paramref name="selfMembers" /> are the route's own placed
+    /// members (its draft or converted ducts and fittings). They are acquired and verified like every other element,
+    /// then left out as obstacles; they never narrow the acquisition. No wire request can carry them, so a caller of
+    /// a public route op can never clear a path by naming a real obstacle as self.</summary>
+    internal CorridorRouter(RouteRequest request, IReadOnlyList<SubjectExclusion>? selfMembers) {
         this.Corridor = Box(request.Corridor);
         this._width = request.WidthFt;
         this._height = request.HeightFt;
@@ -48,7 +54,7 @@ public sealed partial class CorridorRouter {
         this._keepOuts = (request.KeepOuts ?? []).Select(Box).ToArray();
         this._waypoints = (request.Waypoints ?? []).Select(Point).ToArray();
         this._edited = request.CheckPolyline?.Select(Point).ToArray();
-        this._self = new(request.SelfMembers ?? []);
+        this._self = new(selfMembers ?? []);
 
         static Port Read(RoutePort port) {
             if (port is null || !Positive(port.LeadFt)) throw new ArgumentException("Each port needs a positive lead.");

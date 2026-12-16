@@ -29,6 +29,10 @@ public sealed class SpaceRouteTests {
         public RouteAnswer Solve(RouteRequest request, Func<IReadOnlyList<SourceObservation>>? now = null) =>
             new CorridorRouter(request).Solve(this.Evidence, [this.Source], now ?? (() => this.Evidence.Sources));
 
+        // The in-process seam Placement's Commit uses; no wire request can name self members.
+        public RouteAnswer Solve(RouteRequest request, params SubjectExclusion[] self) =>
+            new CorridorRouter(request, self).Solve(this.Evidence, [this.Source], () => this.Evidence.Sources);
+
         public Read WithoutBodies() => new(
             this.Evidence with { Acquisition = [], Resolved = this.Evidence.Resolved with { Categories = [] } },
             this.Source with { Rows = [], Triangles = [] });
@@ -442,20 +446,30 @@ public sealed class SpaceRouteTests {
         var read = Capture(LeadBox);
         var edit = Corridor with { CheckPolyline = Straight };
         Blocked(read.Solve(edit));
-        Assert.That(read.Solve(edit with { SelfMembers = [mine] }).Certified.Single().Polyline, Is.EqualTo(Straight));
+        Assert.That(read.Solve(edit, mine).Certified.Single().Polyline, Is.EqualTo(Straight));
         // Identity is qualified by placement: the same id through another placement is not the route.
-        Blocked(read.Solve(edit with { SelfMembers = [mine with { Placement = new("doc", "other") }] }));
+        Blocked(read.Solve(edit, mine with { Placement = new("doc", "other") }));
         // Naming some other real element as self leaves the real obstacle blocking.
-        var other = read.Solve(edit with { SelfMembers = [new SubjectExclusion("doc", Host, "body-2")] });
+        var other = read.Solve(edit, new SubjectExclusion("doc", Host, "body-2"));
         Blocked(other);
         Assert.That(other.Advisory.Single().Obstacle, Is.EqualTo(mine));
         // An acquisition that left anything out stays untrusted, even when it left out the route itself.
         var filtered = read with { Evidence = read.Evidence with {
             Resolved = read.Evidence.Resolved with { Exclusions = [mine] } } };
-        Unknown(filtered.Solve(edit with { SelfMembers = [mine] }));
+        Unknown(filtered.Solve(edit, mine));
         // A self member is still acquired honestly: its lost triangles withdraw every CLEAR.
-        Unknown((read with { Source = read.Source with { Triangles = read.Source.Triangles[..^1] } })
-            .Solve(edit with { SelfMembers = [mine] }));
+        Unknown((read with { Source = read.Source with { Triangles = read.Source.Triangles[..^1] } }).Solve(edit, mine));
+    }
+
+    // The live route op and offline replay bind RouteRequest straight from the wire, so a self set there would let any
+    // caller clear a path by naming a real obstacle. Self members are an in-process constructor argument only.
+    [Test]
+    public void NoWireRouteRequestCanNameSelfMembers() {
+        Assert.That(typeof(RouteRequest).GetProperties().Where(p => p.PropertyType.IsAssignableTo(typeof(IEnumerable<SubjectExclusion>)))
+            .Select(p => p.Name), Is.Empty);
+        Assert.That(typeof(RouteRequest).GetProperty("SelfMembers"), Is.Null);
+        Assert.That(typeof(CorridorRouter).GetConstructors().Select(c => c.GetParameters().Length), Is.EqualTo(new[] { 1 }),
+            "the only public constructor takes the wire request alone");
     }
 
     private static readonly double[] Trunk = [4, 2.5, 5.5, 28, 3.5, 6.5];
@@ -488,6 +502,30 @@ public sealed class SpaceRouteTests {
         var beside = read.Solve(Branch with { KeepOuts = [Trunk, [16.3, 5, 5.5, 17, 6, 6.5]], CheckPolyline = straight });
         Blocked(beside);
         Assert.That(beside.Advisory.Single().KeepOutIndex, Is.EqualTo(1));
+    }
+
+    // Placement plans every accepted sibling branch's envelope after the trunk's (Engine.Solve, Clearance.Check). The
+    // port leaves only its tapped trunk run, so a sibling that shares the tap point or runs 0.5 ft beside it blocks.
+    [Test]
+    public void ASiblingBranchEnvelopeBlocksTheNextBranchEvenAtItsTrunkFace() {
+        var read = Capture(request: Branch);
+        double[][] first = [Branch.From.Point, Branch.To.Point];
+        var sibling = new CorridorRouter(Branch with { CheckPolyline = first }).Envelope(first).Select(b => b.Box).ToArray();
+        Assert.That(read.Solve(Branch with { CheckPolyline = first }).Certified, Has.Count.EqualTo(1));
+        foreach (var x in new[] { 16, 16.5 }) {
+            var next = Branch with {
+                From = Branch.From with { Point = [x, 3.5, 6] }, To = Branch.To with { Point = [x, 15, 6] },
+                KeepOuts = [Trunk, ..sibling]
+            };
+            double[][] straight = [next.From.Point, next.To.Point];
+            // Without the sibling planned, the trunk alone clears it: the false CLEAR this rule removes.
+            Assert.That(read.Solve(next with { KeepOuts = [Trunk], CheckPolyline = straight }).Certified, Has.Count.EqualTo(1));
+            var checkedNext = read.Solve(next with { CheckPolyline = straight });
+            Blocked(checkedNext);
+            Assert.That(checkedNext.Advisory.Single().KeepOutIndex, Is.EqualTo(1), $"branch at x={x} meets its sibling");
+            Assert.That(read.Solve(next).Certified.Select(o => o.Polyline), Has.None.EqualTo(straight),
+                $"search never certifies the run through its sibling at x={x}");
+        }
     }
 
     [Test]
