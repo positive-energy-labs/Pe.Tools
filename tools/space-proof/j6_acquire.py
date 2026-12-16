@@ -34,6 +34,8 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[1]
 FIXTURE_PATH = HERE / "fixture.json"
+PEA_CWD = CHECKOUT / "ts" / "apps" / "pea"
+PEA_ARGV = ["node", "--import", "jiti/register", "src/main.ts"]
 DEFAULT_MODEL_NAME = "MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt"
 REQUIRED_IFC_PLACEMENT = "a3643175-9ff5-4f73-baca-db291ec038b8-00906e89"
 DEFAULT_SYSTEM = "SA 7"
@@ -424,7 +426,7 @@ def probe_foreground_loop(
                 "run",
                 run_id,
                 "--",
-                "pea",
+                *PEA_ARGV,
                 "host",
                 "call",
                 "--key",
@@ -434,6 +436,7 @@ def probe_foreground_loop(
                 "--request-file",
                 str(empty_req),
             ],
+            cwd=PEA_CWD,
             env=env,
             timeout=120,
         )
@@ -490,7 +493,7 @@ def run_incremental_scene(
                     "run",
                     run_id,
                     "--",
-                    "pea",
+                    *PEA_ARGV,
                     "host",
                     "call",
                     "--key",
@@ -502,6 +505,7 @@ def run_incremental_scene(
                     "--verbosity",
                     "full",
                 ],
+                cwd=PEA_CWD,
                 env=env,
                 timeout=900,
             )
@@ -632,7 +636,7 @@ def run_live(args: argparse.Namespace) -> int:
                 "run",
                 args.run_id,
                 "--",
-                "pea",
+                *PEA_ARGV,
                 "script",
                 "execute",
                 "--file",
@@ -643,6 +647,7 @@ def run_live(args: argparse.Namespace) -> int:
                 primary_doc_key,
                 "--json",
             ],
+            cwd=PEA_CWD,
             env=env,
             timeout=300,
         )
@@ -763,10 +768,11 @@ def run_live(args: argparse.Namespace) -> int:
                         [
                             sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
                             "run", args.run_id, "--",
-                            "pea", "script", "execute", "--file", str(ul_file),
+                            *PEA_ARGV, "script", "execute", "--file", str(ul_file),
                             "--permission-mode", "NoTransaction",
                             "--document-key", worker_doc_key, "--json",
                         ],
+                        cwd=PEA_CWD,
                         env=env,
                         timeout=180,
                     )
@@ -777,10 +783,11 @@ def run_live(args: argparse.Namespace) -> int:
                     [
                         sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
                         "run", args.run_id, "--",
-                        "pea", "script", "execute", "--file", str(fp_file),
+                        *PEA_ARGV, "script", "execute", "--file", str(fp_file),
                         "--permission-mode", "NoTransaction",
                         "--document-key", worker_doc_key or "", "--json",
                     ],
+                    cwd=PEA_CWD,
                     env=env,
                     timeout=300,
                 )
@@ -830,10 +837,11 @@ def run_live(args: argparse.Namespace) -> int:
                         [
                             sys.executable, str(CHECKOUT / "tools" / "acceptance.py"),
                             "run", args.run_id, "--",
-                            "pea", "script", "execute", "--file", str(ed_file),
+                            *PEA_ARGV, "script", "execute", "--file", str(ed_file),
                             "--permission-mode", "AllowWrite",
                             "--document-key", primary_doc_key, "--json",
                         ],
+                        cwd=PEA_CWD,
                         env=env,
                         timeout=180,
                     )
