@@ -254,9 +254,11 @@ $manifest = @{
   claude = @($baselineManifest.claude | ForEach-Object { New-Location $_ })
   claudeConfigFiles = @(New-Location $managed)
 }
+Put (Join-Path $product 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.41"}'
 Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
 $engineLogs = Join-Path $state 'PeaServer\userdata\logs'
-Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"stallMs":5315}'
+Put (Join-Path $product 'logs\tray.log.txt') 'WebView2 startup failed at runtime discovery'
+Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"delayMaxMs":5315}'
 Put (Join-Path $engineLogs 'relay-client.ndjson.1') '{"message":"synthetic transport warning"}'
 Put (Join-Path $engineLogs 'review-transcript.jsonl') ('unexpected synthetic transcript ' + $probes['explicit-engine'])
 Put (Join-Path $engineLogs 'server.trace.ndjson') 'unexpected synthetic trace'
@@ -389,7 +391,8 @@ foreach ($test in @(
   @{ path = 'state\service\host.json.123.revit.json'; text = '2026-12-02T01:02:03Z' },
   @{ path = "state\service\host.json.$request.renderer.json"; text = '"status":"ready"' },
   @{ path = 'state\browser\fixture-session\worker-error.txt'; text = 'safe worker detail' },
-  @{ path = 'state\t3\logs\event-loop-stalls.ndjson'; text = '5315' },
+  @{ path = 'state\PeaServer\userdata\logs\event-loop-stalls.ndjson'; text = '5315' },
+  @{ path = 'product\logs\tray.log.txt'; text = 'WebView2 startup failed at runtime discovery' },
   @{ path = 'state\browser\fixture-session\lifecycle-timeline.jsonl'; text = 'ready' }
 )) {
   if (!([IO.File]::ReadAllText((Join-Path $expanded $test.path)).Contains($test.text))) {
@@ -444,7 +447,8 @@ try {
     '^(?:update-receipts/dir/[a-f0-9.-]+\.started\.json\.(?:legs\.jsonl|timings\.json)|installer/update/[a-f0-9.-]+\.started\.json\.msi\.log\.tail)$',
     '^update-receipts/dir/[a-f0-9.-]+\.started\.json\.legs/000000000[12]\.json$',
     '^state/service/host\.json\.(?:123\.revit|[a-f0-9-]{36}\.renderer)\.json$',
-    '^state/t3/logs/event-loop-stalls\.ndjson$',
+    '^state/PeaServer/userdata/logs/event-loop-stalls\.ndjson$',
+    '^product/logs/tray\.log\.txt$',
     '^config/\d{3}-(?:settings\.json|managed-settings\.json|config\.toml|pea-mcp\.json)\.summary\.json$'
   ) -join '|'
   foreach ($entry in $publishedZip.Entries) {
@@ -580,19 +584,34 @@ foreach ($invalidPath in 'C:\', 'C:\test\..', '\\example.invalid\export') {
 }
 
 # A new install has no manifest, even if the host has already written logs.
-foreach ($scenario in 'clean','retired') {
+foreach ($scenario in 'clean','retired','upgraded') {
   $cleanRoot = Join-Path $Root $scenario
+  $cleanProduct = Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools'
   if ($scenario -eq 'retired') {
+    Put (Join-Path $cleanProduct 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.41"}'
     Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\state\diagnostics-homes.json') '{"schemaVersion":1}'
+  } elseif ($scenario -eq 'upgraded') {
+    Put (Join-Path $cleanProduct 'product.payloads.json') '{"product":"Pe.Tools","version":"0.7.42"}'
+    # These old paths still exist but are outside this installation. Never consult them.
+    Put (Join-Path $cleanProduct 'state\diagnostics-homes.json') ($manifest | ConvertTo-Json -Depth 8)
   }
+  Put (Join-Path $cleanProduct "state\service\host.json.$request.renderer.json") '{"status":"failed","detail":"do-not-copy"}'
   $cleanDestination = Join-Path $cleanRoot 'published'
   Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\logs\host.log') 'uncatalogued provider text'
+  Put (Join-Path $cleanRoot 'local\Positive Energy\Pe.Tools\state\PeaServer\userdata\logs\event-loop-stalls.ndjson') (@(
+    '{"delayMaxMs":1234,"detail":"do-not-copy"}', '{"delayMaxMs":12.5}', '{"delayMaxMs":"do-not-copy"}', 'partial'
+  ) -join [Environment]::NewLine)
   $cleanOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exporter -FixtureRoot $cleanRoot -Destination $cleanDestination
   if ($LASTEXITCODE -ne 0 -or !($cleanOutput -match '^DONE:')) { throw "Limited export failed for $scenario." }
+  $summary = Get-Content (Join-Path $cleanDestination '*.SUMMARY.md') -Raw
+  if ($summary -notmatch 'Valid samples 2. Peak delay in ms 1234' -or $summary -match 'do-not-copy' -or
+      $summary -notmatch 'Tray startup observations. Ready 0. Failed 1.') {
+    throw "Limited export lost the PeaServer timing summary or copied raw text for $scenario."
+  }
   $cleanArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $cleanDestination -Filter '*.zip').FullName)
   try {
     $names = @($cleanArchive.Entries.FullName -replace '\\','/')
-    if ($names -match 'host\.log' -or !($names -match 'product/logs/withheld-') -or $names -notcontains 'SUMMARY.md') {
+    if ($names -match 'host\.log|event-loop-stalls' -or !($names -match 'product/logs/withheld-') -or $names -notcontains 'SUMMARY.md') {
       throw 'Clean export failed to withhold unverified logs or publish its summary.'
     }
   } finally { $cleanArchive.Dispose() }
@@ -617,7 +636,7 @@ $staleArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $
 try {
   Assert-ArchiveWindows $staleArchive $windows
   $names = @($staleArchive.Entries | ForEach-Object { $_.FullName -replace '\\','/' })
-  foreach ($pattern in 'product/logs/withheld-', 'state/t3/logs/withheld-', 'state/browser/fixture-session/withheld-',
+  foreach ($pattern in 'product/logs/withheld-', 'state/PeaServer/userdata/logs/withheld-', 'state/browser/fixture-session/withheld-',
       'installer/update/withheld-', 'state/install.json', 'state/captures/blobs/', 'config/') {
     if (!($names -match [regex]::Escape($pattern))) { throw "Expected stale-manifest evidence was missing for $pattern." }
   }

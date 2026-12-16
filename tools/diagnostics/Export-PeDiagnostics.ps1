@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Collects everything useful for debugging Pe.Tools on this machine into one redacted zip on the firm drive.
+  Exports selected Pe.Tools diagnostics to a redacted ZIP and a summary.
 
 .DESCRIPTION
   Collects named evidence without requesting the host, opening browsers, or walking state trees.
@@ -197,6 +197,12 @@ function Export-NamedText([string]$source, [string]$relative, [string]$names, [l
         !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
       $index++
       if ($LogKind -and !$credentialInventory.verified) {
+        if ($relative -eq 'state\service' -and $item.Name -match '\.renderer\.json$' -and $item.Length -le 16KB) {
+          try {
+            $status = ([IO.File]::ReadAllText($item.FullName) | ConvertFrom-Json -ErrorAction Stop).status
+            if ($status -is [string] -and $status -cin 'ready','failed') { $renderers[$status]++ }
+          } catch { } # Partial observations have no reliable status.
+        }
         $target = Protect-ExportPath (Join-Path $stage (Join-Path $relative ("withheld-{0}-{1:D3}.txt" -f $LogKind, $index)))
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         [IO.File]::WriteAllText($target, "withheld: credential inventory could not be verified for $LogKind`r`n")
@@ -228,11 +234,33 @@ function Export-Screenshots([string]$source, [string]$relative, [string]$names) 
 }
 
 # These locations and names are the archive's evidence boundary. Never traverse a profile or engine home.
-Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'Pea and host logs'
+Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?|tray\.log\.txt)$' -LogKind 'Pea and host logs'
 # The relay log is excluded because raw Cloudflare connector output can contain URL credentials.
-Export-NamedText (Join-Path $state 'PeaServer\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
+$serverLogs = Join-Path $state 'PeaServer\userdata\logs'
+Export-NamedText $serverLogs 'state\PeaServer\userdata\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'PeaServer logs'
+# Fresh installs lack a provider inventory. Keep useful timing evidence without copying free text.
+if (!$credentialInventory.verified) {
+  $stalls = Join-Path $serverLogs 'event-loop-stalls.ndjson'
+  if ((Resolve-DiagnosticPath $stalls $collectionRoots) -ieq $stalls -and (Get-Item -LiteralPath $stalls).LastWriteTime -ge $since) {
+    $count = 0
+    $peak = 0
+    foreach ($line in Get-Content -LiteralPath $stalls -Tail 1000 -Encoding UTF8) {
+      try { $delay = (ConvertFrom-Json -InputObject $line -ErrorAction Stop).delayMaxMs } catch { continue }
+      if ($delay -isnot [long] -and $delay -isnot [int] -and $delay -isnot [double] -and $delay -isnot [decimal]) { continue }
+      if ($delay -ge 0 -and $delay -le [int]::MaxValue) {
+        $count++
+        $peak = [Math]::Max([double]$peak, [double]$delay)
+      }
+    }
+    Note "PeaServer stall log, last 1000 lines. Valid samples $count. Peak delay in ms $peak."
+  }
+}
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
+$renderers = @{ ready = 0; failed = 0 }
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host\.json\.(?:[0-9]+\.(?:unpack|revit)|[a-f0-9-]{36}\.renderer)\.json$' -LogKind 'host startup observations'
+if ($renderers.ready + $renderers.failed) {
+  Note "Tray startup observations. Ready $($renderers.ready). Failed $($renderers.failed)."
+}
 Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
 Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
 Export-NamedText (Join-Path $state 'install') 'state\install' '^(?:receipt|install)\.json$'
@@ -281,7 +309,7 @@ Note ("collected in {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
 $summary = @(
   '# Pe.Tools diagnostics',
   "- Exported: $($started.ToString('s')) local, last $Days days",
-  '- Evidence includes Pea and host logs, installer and browser records, configuration shapes, and screenshots.',
+  '- Includes available update records, configuration summaries and screenshots. Raw logs require a verified provider inventory.',
   '- Unknown secrets in log text are detected best-effort. Screenshots may show information visible on screen.',
   '', '## Export log', '', (Get-Content -LiteralPath $log -Raw)
 ) -join [Environment]::NewLine
@@ -294,7 +322,11 @@ if ((Test-Known "$name.zip") -or (Test-Known "$name.SUMMARY.md")) { throw 'A pub
 $zipBytes = (Get-Item -LiteralPath $zip).Length
 
 if (!$Destination) {
-  if ($credentialInventory.verified -and $manifest.firm.status -ceq 'present' -and (Test-Path -LiteralPath $manifest.firm.path -PathType Container)) { $Destination = Join-Path $manifest.firm.path 'Diagnostics' }
+  # The shared Pod lives under the firm home even when the host has never written a homes manifest.
+  if ($PSScriptRoot -match '\\Pods\\pe-diagnostics\\tools$') {
+    $Destination = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))) 'Diagnostics'
+  }
+  elseif ($credentialInventory.verified -and $manifest.firm.status -ceq 'present' -and (Test-Path -LiteralPath $manifest.firm.path -PathType Container)) { $Destination = Join-Path $manifest.firm.path 'Diagnostics' }
   else { $Destination = Join-Path $user 'Desktop' }
 }
 [IO.Directory]::CreateDirectory($Destination) | Out-Null
