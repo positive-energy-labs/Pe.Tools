@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -7,14 +8,62 @@ internal sealed class SceneLimitException(string reason) : Exception(reason) {
     internal string Reason { get; } = reason;
 }
 
-/// <summary>Stops further acquisition after a native mesh reveals its triangle count; not a native allocation cap.</summary>
-internal sealed class SceneBudget(int maxTriangles, CancellationToken cancellationToken = default) {
+/// <summary>Stops further acquisition after a native mesh reveals its triangle count or a slice exhausts its API-thread budget; not a native allocation cap.</summary>
+internal sealed class SceneBudget(
+    int maxTriangles,
+    CancellationToken cancellationToken = default,
+    int? sliceMaxElements = null,
+    double? sliceMaxMilliseconds = null
+) {
     private readonly long _start = PrivateBytes();
+    private long _sliceStartTicks;
+    private int _sliceAcquiredElements;
+
     internal long PeakPrivateBytes { get; private set; }
     internal int NativeCalls { get; private set; }
     internal int GeometryCalls { get; private set; }
     internal int NativeTriangles { get; private set; }
     internal int PeakRetainedTriangles { get; private set; }
+    internal int? SliceMaxElements { get; } = sliceMaxElements;
+    internal double? SliceMaxMilliseconds { get; } = sliceMaxMilliseconds;
+    internal double LongestApiHoldMilliseconds { get; private set; }
+    internal double CumulativeApiHoldMilliseconds { get; private set; }
+    internal int SliceCount { get; private set; }
+
+    internal ApiHoldScope BeginApiHold() {
+        this.Check();
+        this._sliceStartTicks = Stopwatch.GetTimestamp();
+        this._sliceAcquiredElements = 0;
+        this.SliceCount++;
+        return new ApiHoldScope(this, this._sliceStartTicks);
+    }
+
+    internal void RecordSliceElement() => this._sliceAcquiredElements++;
+
+    internal bool SliceExceeded() {
+        if (this.SliceMaxElements is { } maxEl && this._sliceAcquiredElements >= maxEl) return true;
+        if (this.SliceMaxMilliseconds is { } maxMs && this._sliceStartTicks != 0) {
+            var elapsedMs = (Stopwatch.GetTimestamp() - this._sliceStartTicks) * (1000.0 / Stopwatch.Frequency);
+            if (elapsedMs >= maxMs) return true;
+        }
+        return false;
+    }
+
+    private void CompleteApiHold(long startTicks) {
+        var elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+        if (elapsedMs > this.LongestApiHoldMilliseconds) this.LongestApiHoldMilliseconds = elapsedMs;
+        this.CumulativeApiHoldMilliseconds += elapsedMs;
+        this._sliceStartTicks = 0;
+    }
+
+    internal struct ApiHoldScope(SceneBudget owner, long startTicks) : IDisposable {
+        private bool _disposed;
+        public void Dispose() {
+            if (this._disposed) return;
+            this._disposed = true;
+            owner.CompleteApiHold(startTicks);
+        }
+    }
 
     internal void Check() => cancellationToken.ThrowIfCancellationRequested();
     internal void Native() { this.Check(); this.Observe(); this.NativeCalls++; }

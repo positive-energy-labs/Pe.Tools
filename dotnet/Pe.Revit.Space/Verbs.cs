@@ -68,7 +68,7 @@ public static class Verbs {
 
                 var curves = new List<Ingest.CapturedCurve>();
                 var importFailures = new List<CurveCaptureFailure>();
-                Ingest.ReadCurves(import, curves, importFailures);
+                Ingest.ReadCurves(import, curves, importFailures, partition.Ledger);
                 var importHandle = partition.HandleFor(eligible[0]);
                 failures.AddRange(importFailures.Select(f => f with { Handle = importHandle }));
                 candidates += curves.Count;
