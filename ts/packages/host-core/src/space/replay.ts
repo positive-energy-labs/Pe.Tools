@@ -23,7 +23,6 @@ import {
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { isPsc1, readPsc1Header } from "./psc1.ts";
-import { RehearsalOutcomes } from "../rehearsal/store.ts";
 import type { Proposals } from "../selection/proposals.ts";
 import {
   OBSERVED,
@@ -401,24 +400,21 @@ export const redraw = Effect.fn("Space.redraw")(function* (
   let label = observedLabel("saved", null);
   let proposals: Proposals | null = null;
   if (alternative && "run" in alternative) {
-    // A rehearsed picture re-draws over its run's own region; the run's row is immutable, so it
-    // re-draws only while that run is still kept, of this revision and confirmed.
-    const run = yield* (yield* RehearsalOutcomes).get(alternative.run);
-    if (
-      Option.isNone(run) ||
-      run.value.state !== "confirmed" ||
-      run.value.observationId !== records[0].observationId ||
-      run.value.alternative.id !== alternative.id ||
-      run.value.alternative.revision !== alternative.revision
-    )
-      return null;
-    label = {
-      intent: "analysis",
-      point: null,
-      origin: "rehearsed",
-      alternative,
-      laterEvidence: [],
-    };
+    // A rehearsed picture re-draws only while the one resolver still admits its run's region.
+    const { run, recipeSha256: _, ...ref } = alternative;
+    const again = yield* (yield* DesignSelectionResolver)
+      .evidence({
+        document: records[0].document,
+        selection: {
+          target: { kind: "alternative", ...ref, rehearsal: run },
+          intent: "analysis",
+          origin: OBSERVED,
+        },
+        observationId: records[0].observationId,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(again) || again.value.kind !== "resolved") return null;
+    label = again.value.label;
   } else if (alternative) {
     const design = yield* (yield* DesignSelectionResolver)
       .proposals(alternative, records[0].document)

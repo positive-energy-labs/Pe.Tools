@@ -347,6 +347,27 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       return answered.json;
     };
     const rehearsedAnswer = await askRehearsed();
+    // A rehearsed picture of the trial duct: kept with its run, re-drawn only through it.
+    const trialPicture = {
+      kind: "scene",
+      scene: {
+        focus: [
+          {
+            documentKey: DOC,
+            placement: { hostDocumentKey: DOC, linkUniqueId: null },
+            subjectUniqueId: TRIAL_DUCT,
+          },
+        ],
+        contextPaddingFt: 4,
+        contextRepresentation: "meshes",
+      },
+    };
+    const picture = await call("space.query", { ...ofRun(ran.json.run), question: trialPicture });
+    expect(picture.status, picture.text).toBe(200);
+    expect([picture.json.status, picture.json.selection.origin]).toEqual(["answered", "rehearsed"]);
+    const digest = picture.json.answer.artifact.id as string;
+    const pictureBytes = (await host.get(`/pe/space/scenes/${digest}/artifact`, human)).bytes;
+    expect(sha(pictureBytes)).toBe(digest);
 
     const checkBars = async () => {
       // (a) Observed lookups never return the trial capture: live, by basis, by exact ID, at a point.
@@ -396,10 +417,17 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     // ── Restart over the same pe.db and CAS: the same rows, the same bars. ──
     const rowsBefore = rehearsalRows(host.stateDir);
     await host.close();
+    // The disposable picture cache goes too: the rehearsed picture must re-draw from its run.
+    rmSync(join(host.stateDir, "disposable"), { recursive: true });
+    for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
+      rmSync(join(host.stateDir, name), { force: true });
     host = await boot();
     expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
     await checkBars();
     expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
+    const redrawn = await host.get(`/pe/space/scenes/${digest}/artifact`, human);
+    expect(redrawn.status).toBe(200);
+    expect(Buffer.from(redrawn.bytes).equals(Buffer.from(pictureBytes))).toBe(true);
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });
