@@ -1,20 +1,23 @@
 /**
  * A native rehearsal's outcome as the host keeps it (ADR 0075, J9). Revit runs a recipe, reads the
  * changed region and named systems, rolls back and proves restoration; the host keeps what it
- * learned, bound to the design alternative revision whose recipe ran. Only a `confirmed` run with
+ * learned, bound to the design alternative revision it rehearsed. Only a `confirmed` run with
  * certain restoration answers as "checked in Revit"; uncertain restoration is an `incident`.
+ *
+ * Recipe identity is Revit's: `recipeSha256` is the digest native computed from the recipe it
+ * actually ran, never one a caller asserted. The host cannot recompute it, so it binds it instead:
+ * an alternative revision's first recorded run pins the revision's recipe, and a later run of
+ * another recipe on that revision is refused (edit the alternative: a new revision, a new recipe).
  *
  * Portable: no Node module.
  */
-import { canonicalRouteInput, documentKeySchema } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
-import { workInputRefSchema, type WorkInputRef } from "../selection/schema.ts";
-import { sha256Hex } from "../sha256.ts";
+import { workInputRefSchema } from "../selection/schema.ts";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
-export const REHEARSAL_RECIPE_SCHEMA = "pe.rehearsal-recipe/1";
 
 /** The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`). */
 export type RehearsalOutcome = OpResponseOf<"rehearsal.run">;
@@ -40,8 +43,9 @@ export const rehearsalRunSchema = z.strictObject({
   run: z.uuid(),
   document: documentKeySchema,
   alternative: alternativeRefSchema,
+  /** Native's digest of the recipe it ran; one per alternative revision (the first run pins it). */
   recipeSha256: sha256Schema,
-  /** The materialized Work the recipe was built from, by exact content. */
+  /** The alternative revision's Work, by exact content, as it stood when the run was kept. */
   inputs: z.array(workInputRefSchema),
   /** Null when the gate refused before choosing a method. */
   method: z
@@ -84,34 +88,4 @@ export const standingOf = (
       }.`,
     };
   return { state: "confirmed", reason };
-};
-
-/** The Work content one alternative revision holds, as its rehearsal recipe names it. */
-export interface RecipeSource {
-  readonly document: string;
-  readonly revision: number;
-  readonly work: ReadonlyArray<{
-    readonly key: WorkInputRef["key"];
-    readonly sha256: string;
-    readonly sizeBytes: number;
-  }>;
-}
-
-/**
- * The recipe of one alternative revision: its specified edits, by exact Work content. Its SHA-256 is
- * the identity a run must echo; editing the recipe makes a new revision with another digest, so an
- * old run can never stand as the new revision's rehearsal. `inputs` names the same content with the
- * alternative revision as its Work revision (alternative Work has no live revision of its own).
- */
-export const rehearsalRecipeOf = (source: RecipeSource) => {
-  const work = source.work
-    .map((w) => ({ key: w.key, sha256: w.sha256, sizeBytes: w.sizeBytes }))
-    .toSorted((a, b) => {
-      const x = canonicalRouteInput(a.key);
-      const y = canonicalRouteInput(b.key);
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
-  const recipe = { schema: REHEARSAL_RECIPE_SCHEMA, document: source.document, work };
-  const inputs: WorkInputRef[] = work.map((w) => ({ ...w, revision: source.revision }));
-  return { recipe, recipeSha256: sha256Hex(canonicalRouteInput(recipe)), inputs };
 };

@@ -5,8 +5,10 @@
  * the real one, and every row goes through its real owner.
  *
  * - Store: bytes before references, one row per run, uncertain restoration is an incident that
- *   never answers, the newest confirmed run of the revision's own recipe answers.
- * - Recipe edit: a new alternative revision leaves old runs only as the old revision's history.
+ *   never answers, the newest confirmed run of the revision answers.
+ * - Recipe identity is native's digest: the revision's first kept run pins it, another recipe on
+ *   that revision is refused (staged bytes dropped); an edited alternative is a new revision with no
+ *   rehearsal, and old runs stay the old revision's history.
  * - Bars: observed lookups (basis, model state, exact ID, point) never return the trial capture;
  *   a write naming a trial UniqueId or the trial observation ID is refused before any row; History
  *   never keeps a rehearsed answer and a later seal never counts the capture. All across restart.
@@ -31,7 +33,7 @@ import { DesignAlternatives, type AlternativeView } from "../src/history/index.t
 import {
   ingestRehearsalOutcome,
   RehearsalOutcomes,
-  revisionRecipe,
+  revisionInputs,
 } from "../src/rehearsal/index.ts";
 import { DesignSelectionResolver } from "../src/selection/index.ts";
 import { NO_INPUTS, OBSERVED } from "../src/selection/schema.ts";
@@ -265,15 +267,17 @@ effectTest(
           ),
         ),
       );
-      const recipe1 = yield* run(revisionRecipe(DOC, { id: a1.alternativeId, revision: 1 }));
+      // Native digests of the recipe Revit ran: the host never computes or asserts one.
+      const RECIPE_A = sha256Hex("native recipe: assign F1 450 cfm");
+      const RECIPE_B = sha256Hex("native recipe: assign F1 520 cfm");
+      const inputs1 = yield* run(revisionInputs(DOC, { id: a1.alternativeId, revision: 1 }));
+      expect(inputs1).toEqual([expect.objectContaining({ key: fans, revision: 1 })]);
       const store = yield* run(RehearsalOutcomes);
       const observations = yield* run(SpaceObservations);
 
       // ── A confirmed rehearsal of A@1 with its changed region: bytes before the row. ──
       const region = staging.stage(7);
-      const r1 = yield* run(
-        ingestRehearsalOutcome(DOC, outcome(a1, recipe1.recipeSha256, { region })),
-      );
+      const r1 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A, { region })));
       expect(staging.pending()).toBe(0);
       expect(r1).toMatchObject({ state: "confirmed", claimed: "confirmed", method: "in-place" });
       expect(r1.observationId).toMatch(/^[0-9a-f]{64}$/);
@@ -281,13 +285,12 @@ effectTest(
       expect(trial.origin).toEqual({
         kind: "rehearsal",
         run: r1.run,
-        recipeSha256: recipe1.recipeSha256,
-        inputs: recipe1.inputs,
+        recipeSha256: RECIPE_A,
+        inputs: inputs1,
       });
-      expect(
-        (yield* store.ofRevision({ id: a1.alternativeId, revision: 1 }, recipe1.recipeSha256))
-          .rehearsal?.run,
-      ).toBe(r1.run);
+      expect((yield* store.ofRevision({ id: a1.alternativeId, revision: 1 })).rehearsal?.run).toBe(
+        r1.run,
+      );
 
       // A run never names a capture that is not stored, or one that is not its own trial evidence.
       const { seq: _s, recordedMs: _m, ...r1Record } = r1;
@@ -307,7 +310,7 @@ effectTest(
       const r2 = yield* run(
         ingestRehearsalOutcome(
           DOC,
-          outcome(a1, recipe1.recipeSha256, {
+          outcome(a1, RECIPE_A, {
             restoration: {
               revisionBefore: 7,
               revisionAfter: 11,
@@ -323,20 +326,17 @@ effectTest(
       );
       expect(r2).toMatchObject({ state: "incident", claimed: "confirmed" });
       expect(r2.reason).toContain("still-borrowed 977365");
-      const afterIncident = yield* store.ofRevision(
-        { id: a1.alternativeId, revision: 1 },
-        recipe1.recipeSha256,
-      );
+      const afterIncident = yield* store.ofRevision({ id: a1.alternativeId, revision: 1 });
+      expect(afterIncident.recipeSha256).toBe(RECIPE_A);
       expect(afterIncident.rehearsal?.run).toBe(r1.run);
       expect(afterIncident.runs.map((r) => [r.run, r.state])).toEqual([
         [r2.run, "incident"],
         [r1.run, "confirmed"],
       ]);
-      const r3 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, recipe1.recipeSha256)));
-      expect(
-        (yield* store.ofRevision({ id: a1.alternativeId, revision: 1 }, recipe1.recipeSha256))
-          .rehearsal?.run,
-      ).toBe(r3.run);
+      const r3 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A)));
+      expect((yield* store.ofRevision({ id: a1.alternativeId, revision: 1 })).rehearsal?.run).toBe(
+        r3.run,
+      );
 
       // ── Edit the recipe: A@2 has no rehearsal; A@1's runs stay its own history. ──
       const a2 = yield* run(
@@ -348,21 +348,26 @@ effectTest(
           ),
         ),
       );
-      const recipe2 = yield* run(revisionRecipe(DOC, { id: a2.alternativeId, revision: 2 }));
-      expect(recipe2.recipeSha256).not.toBe(recipe1.recipeSha256);
-      const atA2 = yield* store.ofRevision(
-        { id: a2.alternativeId, revision: 2 },
-        recipe2.recipeSha256,
-      );
-      expect([atA2.rehearsal, atA2.runs]).toEqual([null, []]);
-      // An outcome naming A@2 that ran A@1's recipe is not A@2's rehearsal; its staged bytes are dropped.
+      const atA2 = yield* store.ofRevision({ id: a2.alternativeId, revision: 2 });
+      expect([atA2.recipeSha256, atA2.rehearsal, atA2.runs]).toEqual([null, null, []]);
+      // Another recipe run against A@1 is not A@1's rehearsal: refused, its staged bytes dropped,
+      // nothing stored. The same recipe on the edited revision A@2 is that revision's own.
       const stale = staging.stage(9);
+      const strays = yield* observations.committedThrough;
       expect(
         yield* Effect.flip(
-          run(ingestRehearsalOutcome(DOC, outcome(a2, recipe1.recipeSha256, { region: stale }))),
+          run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_B, { region: stale }))),
         ),
       ).toMatchObject({ problem: "rehearsal.recipe-mismatch", status: 409 });
       expect(staging.pending()).toBe(0);
+      expect(yield* observations.committedThrough).toBe(strays);
+      const onA2 = yield* run(ingestRehearsalOutcome(DOC, outcome(a2, RECIPE_B)));
+      expect((yield* store.ofRevision({ id: a2.alternativeId, revision: 2 })).rehearsal?.run).toBe(
+        onA2.run,
+      );
+      expect((yield* store.ofRevision({ id: a1.alternativeId, revision: 1 })).rehearsal?.run).toBe(
+        r3.run,
+      );
 
       // A run that changed nothing reads the observed model state itself (same `basisId`): its capture
       // is still trial evidence. A rehearsed answer offered to History is never kept, so the next seal,
@@ -370,7 +375,7 @@ effectTest(
       const noop = yield* run(
         ingestRehearsalOutcome(
           DOC,
-          outcome(a1, recipe1.recipeSha256, {
+          outcome(a1, RECIPE_A, {
             state: "cancelled",
             region: staging.stage(BASIS.revision),
             createdUniqueIds: [],
@@ -470,17 +475,12 @@ effectTest(
       yield* run(checkBars);
 
       // ── Restart over the same pe.db and blobs: everything above, identically. ──
-      const before = yield* store.ofRevision(
-        { id: a1.alternativeId, revision: 1 },
-        recipe1.recipeSha256,
-      );
+      const before = yield* store.ofRevision({ id: a1.alternativeId, revision: 1 });
       yield* host.stop;
       host = yield* boot(durable, staging);
       run = on(host);
       const reopened = yield* run(RehearsalOutcomes);
-      expect(
-        yield* reopened.ofRevision({ id: a1.alternativeId, revision: 1 }, recipe1.recipeSha256),
-      ).toEqual(before);
+      expect(yield* reopened.ofRevision({ id: a1.alternativeId, revision: 1 })).toEqual(before);
       expect(Option.getOrThrow(yield* reopened.get(r2.run)).state).toBe("incident");
       yield* run(
         Effect.gen(function* () {

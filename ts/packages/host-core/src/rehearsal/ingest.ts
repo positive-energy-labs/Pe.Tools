@@ -1,6 +1,6 @@
 /**
- * One native rehearsal outcome in (ADR 0075, J9): bound to the alternative revision whose recipe it
- * ran, its changed region published as `origin: rehearsal` evidence, then the run recorded. Bytes
+ * One native rehearsal outcome in (ADR 0075, J9): bound to the alternative revision it rehearsed
+ * (whose recipe its first kept run pinned), its changed region published as `origin: rehearsal` evidence, then the run recorded. Bytes
  * before references: the region capture is stored before the run row names it.
  *
  * Portable: no Node module.
@@ -12,8 +12,9 @@ import { SpaceStagingInbox } from "../contributions.ts";
 import { DesignAlternatives } from "../history/alternatives.ts";
 import { Refused } from "../services.ts";
 import { publishStagedCapture, stagingReceiptSchema } from "../space/replay.ts";
-import { decodeRehearsalOutcome, rehearsalRecipeOf, standingOf } from "./outcome.ts";
-import { RehearsalOutcomes } from "./store.ts";
+import type { WorkInputRef } from "../selection/schema.ts";
+import { decodeRehearsalOutcome, standingOf } from "./outcome.ts";
+import { recipeConflict, RehearsalOutcomes } from "./store.ts";
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -25,10 +26,11 @@ const discardRegion = Effect.fn("Rehearsal.discardRegion")(function* (region: un
 });
 
 /**
- * The recipe one alternative revision names, refused by name when the revision is not of
- * `document`. The rehearsal dispatch sends exactly this recipe; ingest checks the echo.
+ * The Work one alternative revision holds, by exact content (its Work revision is the alternative
+ * revision: alternative Work has no live revision of its own), refused by name when the revision is
+ * not of `document`.
  */
-export const revisionRecipe = Effect.fn("Rehearsal.revisionRecipe")(function* (
+export const revisionInputs = Effect.fn("Rehearsal.revisionInputs")(function* (
   document: DocumentKey,
   alternative: { readonly id: string; readonly revision: number },
 ) {
@@ -39,7 +41,14 @@ export const revisionRecipe = Effect.fn("Rehearsal.revisionRecipe")(function* (
       409,
       `Alternative ${alternative.id} is of another document.`,
     );
-  return rehearsalRecipeOf({ document, revision: view.revision, work: view.work });
+  return view.work.map(
+    (w): WorkInputRef => ({
+      key: w.key,
+      sha256: w.sha256,
+      sizeBytes: w.sizeBytes,
+      revision: view.revision,
+    }),
+  );
 });
 
 export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
@@ -71,16 +80,19 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal ${outcome.run} ran on another document.`,
     );
   }
-  const recipe = yield* revisionRecipe(document, alternative).pipe(
+  const store = yield* RehearsalOutcomes;
+  const inputs = yield* revisionInputs(document, alternative).pipe(
     Effect.tapError(() => discardRegion(outcome.region)),
   );
-  if (outcome.recipeSha256 !== recipe.recipeSha256) {
+  // Checked again inside `record`'s transaction; checked here so another recipe's region is never
+  // stored at all.
+  const mismatch = recipeConflict((yield* store.ofRevision(alternative)).recipeSha256, {
+    ...outcome,
+    alternative,
+  });
+  if (mismatch) {
     yield* discardRegion(outcome.region);
-    return yield* refused(
-      "rehearsal.recipe-mismatch",
-      409,
-      `Rehearsal ${outcome.run} ran recipe ${outcome.recipeSha256}, not alternative ${alternative.id} revision ${alternative.revision}'s ${recipe.recipeSha256}.`,
-    );
+    return yield* mismatch;
   }
   const observationId =
     outcome.region == null
@@ -89,15 +101,15 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
           kind: "rehearsal",
           run: outcome.run,
           recipeSha256: outcome.recipeSha256,
-          inputs: recipe.inputs,
+          inputs,
         });
   const { state, reason } = standingOf(outcome);
-  return yield* (yield* RehearsalOutcomes).record({
+  return yield* store.record({
     run: outcome.run,
     document,
     alternative,
     recipeSha256: outcome.recipeSha256,
-    inputs: recipe.inputs,
+    inputs,
     method: outcome.method ?? null,
     state,
     claimed: outcome.state,

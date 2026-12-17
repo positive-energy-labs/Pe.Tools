@@ -6,8 +6,10 @@
  * - Bytes before references: a row names its region capture only once that capture is stored, with
  *   `origin: rehearsal` of this exact run and recipe. `SpaceObservations` never indexes it for real
  *   lookups, so observed reality cannot reach it by basis, model state or point.
- * - An alternative revision's rehearsal is its newest `confirmed` run whose recipe is that
- *   revision's own. Older runs and incidents stay readable as history, never as the answer.
+ * - An alternative revision's recipe is pinned by its first recorded run (native's digest of the
+ *   recipe it ran); a run of another recipe on that revision is refused `rehearsal.recipe-mismatch`.
+ *   The revision's rehearsal is its newest `confirmed` run; older runs and incidents stay readable
+ *   as history, never as the answer. An edited recipe is a new revision with its own runs.
  * - The trial index is the one write bar: `trialNamedIn` runs inside the journal's admission
  *   transaction, so no write or act naming a rehearsal-created UniqueId or a rehearsal observation
  *   ID is ever admitted (`rehearsal.not-reality`), across restarts.
@@ -28,6 +30,7 @@ const NS_RUN = "rehearsal_run";
 const NS_ALT = "rehearsal_alt";
 const NS_TRIAL = "rehearsal_trial";
 const NS_SEQ = "rehearsal_seq";
+const NS_PIN = "rehearsal_pin";
 const SEQ_KEY = "record";
 
 /** A run as recorded, before the store stamps its order. */
@@ -36,8 +39,9 @@ export type RehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs">;
 /** Every run of one alternative revision, newest first, and the one that answers for it. */
 export interface RevisionRehearsals {
   readonly alternative: RehearsalAlternative;
-  readonly recipeSha256: string;
-  /** The newest `confirmed` run of this revision's recipe; null when none has earned it. */
+  /** The revision's pinned recipe; null before any run of it was kept. */
+  readonly recipeSha256: string | null;
+  /** The newest `confirmed` run of this revision; null when none has earned it. */
   readonly rehearsal: RehearsalRun | null;
   readonly runs: ReadonlyArray<RehearsalRun>;
 }
@@ -48,10 +52,8 @@ export class RehearsalOutcomes extends Context.Service<
     /** Durable once returned; an identical re-record answers the stored row, never a second one. */
     readonly record: (run: RehearsalRecord) => Effect.Effect<RehearsalRun, Refused>;
     readonly get: (run: string) => Effect.Effect<Option.Option<RehearsalRun>, Refused>;
-    /** `recipeSha256` is the revision's own recipe (`rehearsalRecipeOf`), computed by the caller. */
     readonly ofRevision: (
       alternative: RehearsalAlternative,
-      recipeSha256: string,
     ) => Effect.Effect<RevisionRehearsals, Refused>;
   }
 >()("pe/RehearsalOutcomes") {}
@@ -60,8 +62,25 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 const unavailable = (message: string) => () => refused("rehearsal.unavailable", 503, message);
 
-const altHead = (alternative: RehearsalAlternative) =>
-  `${alternative.id}\0${padSeq(alternative.revision)}\0`;
+const altKey = (alternative: RehearsalAlternative) =>
+  `${alternative.id}\0${padSeq(alternative.revision)}`;
+const altHead = (alternative: RehearsalAlternative) => `${altKey(alternative)}\0`;
+/** The revision's recipe and the message refusing another, shared by the pre-check and the tx. */
+export const recipeConflict = (
+  pinned: string | null,
+  run: {
+    readonly run: string;
+    readonly recipeSha256: string;
+    readonly alternative: RehearsalAlternative;
+  },
+) =>
+  pinned === null || pinned === run.recipeSha256
+    ? null
+    : refused(
+        "rehearsal.recipe-mismatch",
+        409,
+        `Rehearsal ${run.run} ran recipe ${run.recipeSha256}; alternative ${run.alternative.id} revision ${run.alternative.revision} is pinned to recipe ${pinned}. Edit the alternative to rehearse another recipe.`,
+      );
 const runOf = (db: CoreDb, run: string) => {
   const value = readKv(db, NS_RUN, run);
   return value === undefined ? undefined : rehearsalRunSchema.parse(JSON.parse(value));
@@ -169,6 +188,9 @@ export const makeRehearsalOutcomes = Effect.gen(function* () {
           return sameRecord(run, existing)
             ? { kind: "stored" as const, row: existing }
             : { kind: "conflict" as const };
+        const pinned = readKv(tx, NS_PIN, altKey(run.alternative)) ?? null;
+        const mismatch = recipeConflict(pinned, run);
+        if (mismatch) return { kind: "mismatch" as const, refusal: mismatch };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
         const row: RehearsalRun = { ...valid.data, seq };
         const trial = [...run.createdUniqueIds, ...(run.observationId ? [run.observationId] : [])];
@@ -176,6 +198,9 @@ export const makeRehearsalOutcomes = Effect.gen(function* () {
           .values([
             { ns: NS_RUN, key: run.run, value: JSON.stringify(row) },
             { ns: NS_ALT, key: `${altHead(run.alternative)}${padSeq(seq)}`, value: run.run },
+            ...(pinned === null
+              ? [{ ns: NS_PIN, key: altKey(run.alternative), value: run.recipeSha256 }]
+              : []),
           ])
           .returning({ key: historyKv.key })
           .all();
@@ -197,6 +222,7 @@ export const makeRehearsalOutcomes = Effect.gen(function* () {
         return { kind: "stored" as const, row };
       })
       .pipe(Effect.mapError(unavailable("Rehearsal outcome could not be committed")));
+    if (result.kind === "mismatch") return yield* result.refusal;
     if (result.kind === "conflict")
       return yield* refused(
         "rehearsal.conflict",
@@ -209,7 +235,7 @@ export const makeRehearsalOutcomes = Effect.gen(function* () {
   const get = (run: string) =>
     read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(runOf(db, run)));
 
-  const ofRevision = (alternative: RehearsalAlternative, recipeSha256: string) =>
+  const ofRevision = (alternative: RehearsalAlternative) =>
     read("Rehearsal lookup failed", (db): RevisionRehearsals => {
       const head = altHead(alternative);
       const runs = db
@@ -228,8 +254,8 @@ export const makeRehearsalOutcomes = Effect.gen(function* () {
           const row = runOf(db, value);
           return row ? [row] : [];
         });
-      const rehearsal =
-        runs.find((r) => r.state === "confirmed" && r.recipeSha256 === recipeSha256) ?? null;
+      const recipeSha256 = readKv(db, NS_PIN, altKey(alternative)) ?? null;
+      const rehearsal = runs.find((r) => r.state === "confirmed") ?? null;
       return { alternative, recipeSha256, rehearsal, runs };
     });
 

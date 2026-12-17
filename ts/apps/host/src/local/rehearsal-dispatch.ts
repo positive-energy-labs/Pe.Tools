@@ -2,8 +2,10 @@
  * The host's one rehearsal dispatch (ADR 0075, J9): every `rehearsal.run` the host sends goes here,
  * so every outcome it learns is bound and kept by one owner.
  *
- * The host binds the run before Revit sees it: the run id, the alternative revision's own recipe
- * digest and the offer of a detached worker. The person's open document runs it in place when the
+ * The host binds the run before Revit sees it: the run id, a checked alternative revision of this
+ * document and the offer of a detached worker. It never asserts the recipe digest: Revit computes
+ * it from the recipe it runs (and refuses a caller's that differs); ingest holds the revision to
+ * the recipe its first kept run pinned. The person's open document runs it in place when the
  * native legality gate admits that; when the gate routes it to a detached worker, the same request
  * runs in the supervised worker on a detached copy of the saved model. Either outcome is ingested
  * (region published as `origin: rehearsal`, then the run row), and the public answer carries no
@@ -13,7 +15,7 @@ import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
-import { ingestRehearsalOutcome, revisionRecipe } from "@pe/host-core/rehearsal";
+import { ingestRehearsalOutcome, revisionInputs } from "@pe/host-core/rehearsal";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -60,7 +62,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const parsed = nativeRequestSchema(REHEARSAL_KEY).safeParse(request);
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
-  const { alternative, recipeSha256, run } = parsed.data;
+  const { alternative, run } = parsed.data;
   if (!alternative)
     return yield* refused(
       "rehearsal.unbound",
@@ -69,19 +71,8 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
     );
   if (run != null && !z.uuid().safeParse(run).success)
     return yield* refused("read.invalid", 400, "A rehearsal run id is a UUID the host can key.");
-  const recipe = yield* revisionRecipe(target.key, alternative);
-  if (recipeSha256 != null && recipeSha256 !== recipe.recipeSha256)
-    return yield* refused(
-      "rehearsal.recipe-mismatch",
-      409,
-      `Alternative ${alternative.id} revision ${alternative.revision}'s recipe is ${recipe.recipeSha256}, not ${recipeSha256}.`,
-    );
-  const bound = {
-    ...parsed.data,
-    run: run ?? crypto.randomUUID(),
-    recipeSha256: recipe.recipeSha256,
-    workerAvailable: true,
-  };
+  yield* revisionInputs(target.key, alternative);
+  const bound = { ...parsed.data, run: run ?? crypto.randomUUID(), workerAvailable: true };
   const answer = yield* (yield* RevitRead)
     .native(REHEARSAL_KEY, { via: null, request: bound, target })
     .pipe(Effect.provide(FeedDepsNoopLayer));
