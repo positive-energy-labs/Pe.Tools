@@ -1,7 +1,7 @@
 // J5 · One picture: open a dated picture, orbit, cut, pick a crossing, hide the obstruction (view
 // state only), pin it, restart host and browser, reopen the pin identically, then lose the scene
 // bytes and see the gap named. Real host (checkout or `--built` p3), real headless Chromium, trusted
-// CDP input; the observation is seeded through the host's own Space ingest (`apps/host/tests/j5-seed.ts`).
+// CDP input; the observation is seeded through the host's own Space ingest (`apps/host/scripts/j5-seed.ts`).
 //   J5_SCENE=<chadds-rv7.psc1> J5_OUT=<dir> node --import jiti/register tests/e2e/j5-picture.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -52,7 +52,7 @@ const hostDir = new URL("../../apps/host/", import.meta.url);
 
 /* ── Seed: one retained observation, through the host's ingest ─────────────────────────────── */
 const seed = JSON.parse(
-  execFileSync(process.execPath, ["--import", "jiti/register", "tests/j5-seed.ts", SCENE], {
+  execFileSync(process.execPath, ["--import", "jiti/register", "scripts/j5-seed.ts", SCENE], {
     cwd: fileURLToPath(hostDir),
     env,
     encoding: "utf8",
@@ -151,14 +151,21 @@ const read = async (page: BrowserPage) =>
   JSON.parse(
     await page.evaluate((): string => {
       // The frame mounts a route the manifest does not name twice (Pea dock and the sheet under
-      // the desk); drive only the copy a person sees: the one whose canvas is hit at its centre.
+      // the desk); drive only the copy a person sees: the one a hit-test over its canvas (or, with
+      // no picture drawn, over itself) lands in.
       const roots = [...document.querySelectorAll("[data-crossing]")];
-      // (or, with no picture drawn, the copy itself is hit at its centre)
       const seen = (r: Element) => {
         const c = (r.querySelector("canvas") ?? r).getBoundingClientRect();
-        return (
-          c.width > 0 &&
-          r.contains(document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2))
+        if (!c.width || !c.height) return false;
+        // Any of five points: a hover readout may sit over one of them, never over all.
+        return [
+          [0.5, 0.5],
+          [0.1, 0.1],
+          [0.9, 0.1],
+          [0.1, 0.9],
+          [0.9, 0.9],
+        ].some(([u, v]) =>
+          r.contains(document.elementFromPoint(c.x + c.width * u!, c.y + c.height * v!)),
         );
       };
       const root = roots.find(seen) ?? null;
@@ -262,13 +269,9 @@ const sceneMeta = JSON.parse(
   elements: { handle: { uniqueId: string; linkInstanceUniqueId: string | null }; bounds: Box }[];
 };
 const middle = (b: Box) => [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2];
-/**
- * Canvas points over `box` through the picture's own projection (`viewportProject`, the one
- * `Scene3D` draws with): its centre, then a 3x3 grid inside its projected extent.
- */
-function aim(s: Crossing, box: Box): [number, number][] {
-  const c = s.canvas!;
-  const project = viewportProject(s.camera, sceneMeta.bounds, c);
+type Project = (point: readonly number[]) => [number, number] | null;
+/** The canvas rectangle a box covers on screen, or null when it is behind the camera. */
+function extent(project: Project, box: Box) {
   const corners = [0, 1, 2, 3, 4, 5, 6, 7]
     .map((i) =>
       project([
@@ -278,15 +281,31 @@ function aim(s: Crossing, box: Box): [number, number][] {
       ]),
     )
     .filter((p): p is [number, number] => !!p);
+  if (!corners.length) return null;
+  const xs = corners.map((p) => p[0]);
+  const ys = corners.map((p) => p[1]);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+}
+/**
+ * Canvas points over `box` through the picture's own projection (`viewportProject`, the one
+ * `Scene3D` draws with): its centre, then a 3x3 grid inside its projected extent; none where
+ * `covered` (another box drawn over it) sits on screen.
+ */
+function aim(s: Crossing, box: Box, covered?: Box): [number, number][] {
+  const c = s.canvas!;
+  const project = viewportProject(s.camera, sceneMeta.bounds, c);
+  const on = extent(project, box);
   const centre = project(middle(box));
-  if (!centre || !corners.length) return [];
-  const [x0, x1] = [Math.min(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[0]))];
-  const [y0, y1] = [Math.min(...corners.map((p) => p[1])), Math.max(...corners.map((p) => p[1]))];
+  if (!centre || !on) return [];
+  const over = covered ? extent(project, covered) : null;
   const grid = [0.3, 0.5, 0.7].flatMap((u) =>
-    [0.3, 0.5, 0.7].map((v) => [x0 + (x1 - x0) * u, y0 + (y1 - y0) * v] as [number, number]),
+    [0.3, 0.5, 0.7].map(
+      (v) => [on.x0 + (on.x1 - on.x0) * u, on.y0 + (on.y1 - on.y0) * v] as [number, number],
+    ),
   );
   return [centre, ...grid]
     .filter(([x, y]) => x > 2 && y > 2 && x < c.width - 2 && y < c.height - 2)
+    .filter(([x, y]) => !over || x < over.x0 || x > over.x1 || y < over.y0 || y > over.y1)
     .map(([x, y]) => [c.x + x, c.y + y]);
 }
 /**
@@ -298,9 +317,10 @@ async function pick(
   boxes: Box[],
   accept: (s: Crossing) => boolean,
   redo?: () => Promise<unknown>,
+  covered?: Box,
 ) {
   for (const box of boxes)
-    for (const [x, y] of aim(await read(page), box)) {
+    for (const [x, y] of aim(await read(page), box, covered)) {
       const before = await read(page);
       await clickAt(page, x, y);
       await new Promise((r) => setTimeout(r, 80));
@@ -407,6 +427,7 @@ try {
       await press(page, { role: "button", name: "Clear picks", within: SEEN });
       await pickSubject();
     },
+    rv7.bounds,
   );
   assert.equal(s.subject, RV7);
   const measured = s.measurement as {

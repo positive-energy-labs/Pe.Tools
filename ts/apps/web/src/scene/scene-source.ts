@@ -52,7 +52,7 @@ export type SceneAsk =
       readonly request: LiveSceneRequest;
     };
 /** Which scene answered, and for a live capture the observation the host ingested it as. */
-export type SceneReceipt = { readonly id: string; readonly observationId: string | null };
+type SceneReceipt = { readonly id: string; readonly observationId: string | null };
 type Decoded = { metadata: Psc1Metadata; positions: Float32Array; meshes: SceneMeshes };
 type Snapshot =
   | { state: "pending" }

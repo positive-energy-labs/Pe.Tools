@@ -1,5 +1,5 @@
 // J5 seed (driven by tests/e2e/j5-picture.ts): one retained Chadds East Garage observation, ingested by the host's own Space ingest.
-//   PE_LANE=dev PE_HOST_RUNTIME_ROOT=<state> node --import jiti/register apps/host/tests/j5-seed.ts <scene.psc1>
+//   PE_LANE=dev PE_HOST_RUNTIME_ROOT=<state> node --import jiti/register apps/host/scripts/j5-seed.ts <scene.psc1>
 // Writes a private staging folder exactly as the C# `SpaceStaging` writer leaves it (snapshot.json +
 // scene.psc1 under <state>/cache/space-staging/<token>/) and hands the receipt to `ingestSpaceStaging`,
 // the function the `/call` route runs on every native Space answer: the desktop core verifies the
@@ -137,6 +137,7 @@ const answer = {
   },
 };
 try {
+  // effect-edge: process-main
   const ingested = (await Effect.runPromise(
     Effect.scoped(
       ingestSpaceStaging(answer).pipe(
