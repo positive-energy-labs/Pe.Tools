@@ -22,9 +22,8 @@ export {
   manifestOfSnapshot,
   querySpace,
   readSpaceProjection,
-  readSpaceScene,
   spaceProjectionId,
-  spaceSceneCacheKey,
   type SpaceProjection,
   type SpaceQueryInput,
 } from "./replay.ts";
+export { readSpaceScene, spaceSceneCacheKey } from "./scene-bytes.ts";

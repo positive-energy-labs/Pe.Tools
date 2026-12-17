@@ -14,15 +14,8 @@ import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
 import { basisConflicts, DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
-import {
-  drawsFocus,
-  isPsc1,
-  psc1Basis,
-  querySpace,
-  readPsc1Header,
-  readSpaceProjection,
-  spaceProjectionId,
-} from "./replay.ts";
+import { querySpace, readSpaceProjection, spaceProjectionId } from "./replay.ts";
+import { drawsFocus, isPsc1, psc1Basis, readPsc1Header } from "./scene-bytes.ts";
 
 const ns = "space_pin";
 const refuse = (message: string, status = 409) =>
