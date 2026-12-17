@@ -37,6 +37,8 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
+        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
         <None Include="Fixtures\Families\**\*.rfa" CopyToOutputDirectory="PreserveNewest" />
         <None Include="Fixtures\Projects\**\*.rvt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

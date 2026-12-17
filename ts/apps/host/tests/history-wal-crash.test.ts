@@ -91,11 +91,12 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
     const root = makeTempDir("pe-history-wal-bound-");
     const doc = docKey("wal-bound");
     const basePayload = "x".repeat(4096);
-    const argsPad = "a".repeat(2048);
-    // 2,000 points × ~2.5 KiB kv rows per transaction pushes >20 MiB of SQLite WAL frames across
-    // 40 evenly spaced samples so a missing WAL checkpointer genuinely exceeds WAL_BOUND_BYTES.
-    const totalPoints = 2_000;
-    const sampleEvery = 50;
+    // This proves the WAL bound, not per-ask cost (each ask is a synced commit; BACKLOG
+    // w4-history-ask-sync-cost). 400 points × ~16 KiB kv rows write ~60 MiB per stream through the
+    // WAL and leave a ~13 MiB pe.db, sampled 40 times (2,000 × 2 KiB measured ~180 MiB, 4× the time).
+    const argsPad = "a".repeat(16_384);
+    const totalPoints = 400;
+    const sampleEvery = 10;
     try {
       for (const stream of ["repeat", "distinct"] as const) {
         const dir = join(root, stream);

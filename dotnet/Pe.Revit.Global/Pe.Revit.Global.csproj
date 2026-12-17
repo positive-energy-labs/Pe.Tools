@@ -16,6 +16,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
+        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <!-- Revit Platform -->
         <PackageReference Include="ILRepack" Version="2.0.44">
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
