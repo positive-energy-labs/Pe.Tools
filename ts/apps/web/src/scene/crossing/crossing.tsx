@@ -210,7 +210,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     [section, meshes],
   );
   const layers = useMemo<Layer3D[] | undefined>(() => {
-    if (!path) return undefined;
+    if (!path) return look.layers.length ? look.layers : undefined;
     const station = pointAt(path, stationFt);
     const edges = path.slice(1).map((p, i) => [path[i]!, p] as [Point, Point]);
     const tick: [Point, Point] = [station, [station[0], station[1], station[2] + 0.5]];
@@ -220,8 +220,9 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         build: (group) => group.add(markLines([...edges, tick], inkOf("ink"), { weight: 2 })),
         frame: markFrame,
       },
+      ...look.layers,
     ];
-  }, [path, stationFt]);
+  }, [path, stationFt, look.layers]);
 
   const [pinning, setPinning] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
   const content: PinContent | null =
@@ -420,7 +421,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
             ? blocking
                 .map(
                   (o) =>
-                    `${obstructionKey(o)}${o.handle?.proposal ? ` (proposed: ${o.handle.proposal})` : ""}${distanceWords(o.distanceFt)}`,
+                    `${o.handle?.proposal ? `${o.subject.subjectUniqueId ? obstructionKey(o) : "added shape"} (proposed: ${o.handle.proposal})` : obstructionKey(o)}${distanceWords(o.distanceFt)}`,
                 )
                 .join(" / ")
             : measurement && measurement.by === "host"

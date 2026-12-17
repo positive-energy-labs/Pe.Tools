@@ -1,7 +1,10 @@
 // J8 seed (driven by tests/e2e/j8-alternative-web.ts): the real-host J8 world on disk, so a real
 // built host restarted over the same state answers Observed reality and two design alternatives
 // with no Revit at all.
-//   node --import jiti/register apps/host/scripts/j8-seed.ts <state-root>
+//   PE_TOOLS_PRODUCT_HOME=<root>/user-home PE_TOOLS_SHARED_ROOT=<root>/firm \
+//     node --import jiti/register apps/host/scripts/j8-seed.ts <root>
+// The state lands in the product home's own default state root (no PE_HOST_RUNTIME_ROOT), so the
+// real host and the Pea CLI, which finds its host's receipt there, both open it.
 // Boots the in-process desktop host the host J8 proof uses (`tests/space-host.ts`: real `pe.db`,
 // CAS, Release `Pe.Space.Runner`, a scripted Revit session with the document open), publishes the
 // observation through the host's own Space ingest, seals one History point (a point names the model
@@ -9,17 +12,22 @@
 // (`space-proposals` Work holding the J8 edits), and closes. Prints one JSON line:
 // { document, observationId, basis, point, alternatives: { A, B }, edits }.
 import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { DOC, FENCE, basis, duct, edits, fan, snapshot } from "../tests/j8-world.ts";
 import { bootSpaceHost } from "../tests/space-host.ts";
 import { stage } from "../tests/space-snapshot-fixtures.ts";
 
 const [stateRoot] = process.argv.slice(2);
-if (!stateRoot) throw Error("usage: j8-seed.ts <state-root>");
+if (!stateRoot || process.env.PE_HOST_RUNTIME_ROOT || !process.env.PE_TOOLS_PRODUCT_HOME)
+  throw Error("usage: PE_TOOLS_PRODUCT_HOME=<root>/user-home j8-seed.ts <root>");
+// The real host's own root for this product home, resolved before the seed host overrides it.
+const desktopRoot = resolveDesktopHostConfig().rootPath;
 const human = mintContext({ kind: "human", via: "local" });
 let pending: unknown = null;
 const host = await bootSpaceHost({
   stateRoot,
+  desktopRoot,
   doc: DOC,
   fence: FENCE,
   sessions: true,
@@ -50,6 +58,7 @@ try {
   });
   process.stdout.write(
     `${JSON.stringify({
+      stateDir: desktopRoot,
       document: DOC,
       observationId,
       basis,

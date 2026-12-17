@@ -483,7 +483,11 @@ export function Picture<L extends string, F extends string>({
   // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
   const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
   const own = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
-  const { paintOf, kinds } = useProposedLook(read.proposals, own, content.kinds);
+  const {
+    paintOf,
+    kinds,
+    layers: proposedLayers,
+  } = useProposedLook(read.proposals, own, content.kinds);
   const sectionSubject = useMemo(
     () =>
       meshes
@@ -566,11 +570,12 @@ export function Picture<L extends string, F extends string>({
   const pictureLayers = useMemo(
     () => [
       ...baseLayers,
+      ...proposedLayers,
       ...(editing && section?.kind === "cuts" && bounds && !draft?.refusal && !clip.refusal
         ? [cutCurtain(section.cuts, bounds.scene)]
         : []),
     ],
-    [baseLayers, editing, section, bounds, draft?.refusal, clip.refusal],
+    [baseLayers, proposedLayers, editing, section, bounds, draft?.refusal, clip.refusal],
   );
   const commitSection = (next: Section) => {
     setSectionDraft(undefined);
