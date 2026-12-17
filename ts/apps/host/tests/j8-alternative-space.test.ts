@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -151,10 +152,11 @@ async function start(stateRoot: string, sessions: boolean) {
     host,
     ask,
     post,
-    async capture() {
+    async capture(sceneBytes?: Uint8Array) {
       const staging = stage(host.stateDir, {
         snapshot,
         chunks: [fan.chunk.bytes, duct.chunk.bytes],
+        ...(sceneBytes ? { scene: sceneBytes } : {}),
       });
       pending = { evidence: { documentKey: DOC, staging: staging.receipt } };
       const res = await host.http(
@@ -195,8 +197,8 @@ const evict = (stateRoot: string, digest: string) => {
   for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
     rmSync(join(stateRoot, "state", name), { force: true });
 };
-const pin = (observationId: string, digest: string) => ({
-  selection: { basis, observationId },
+const pin = (side: string | { id: string; revision: number }, digest: string) => ({
+  selection: typeof side === "string" ? { basis, observationId: side } : { alternative: side },
   scene: digest,
   subject: "UniqueId:fan@doc-space-offline/east",
   path: cross(4).clearance.polyline,
@@ -260,14 +262,14 @@ test("An empty design stays proposed, rejects competing selectors, and an evicte
       verdict: "full-blocked",
       obstructions: [{ handle: { uniqueId: "fan", linkInstanceUniqueId: "east" } }],
     });
-    // An unchanged alternative draws the same bytes. Once both receipts exist the pin's
-    // digest alone cannot distinguish them. It must not silently select observed reality.
+    // The same bytes have two distinct receipts. Only the observed pin is admissible.
     const same = await h.ask({ alternative, question: scene });
     expect(JSON.stringify(same.answer)).toBe(JSON.stringify(picture.answer));
     expect(
-      (await h.post("/pe/space/pins", pin(observationId, same.answer.artifact.id), 409)).error
-        .details.problem,
+      (await h.post("/pe/space/pins", pin(alternative, same.answer.artifact.id), 409)).error.details
+        .problem,
     ).toBe("space.pin-alternative");
+    await h.post("/pe/space/pins", pin(observationId, same.answer.artifact.id));
     expect(h.host.wire.count()).toBe(0);
   } finally {
     await h.close();
@@ -280,6 +282,82 @@ const move = {
   subject: { placement: placement("east"), uniqueId: "fan" },
   delta: shift(10),
 };
+
+test.each(["projection", "retained scene"])(
+  "CE-HOST-1: the observed %s stays pinnable after a design draws identical bytes",
+  async (source) => {
+    const root = join(process.env.PE_TEST_HOME_ROOT!, randomUUID());
+    let h = await start(root, true);
+    try {
+      const observationId = await h.capture();
+      const question = { ...scene, scene: { ...scene.scene, contextPaddingFt: 5 } };
+      const observedFirst =
+        source === "projection" ? await h.ask({ observationId, question }) : null;
+      const id = await h.fork(await h.point());
+      const alternative = { id, revision: 1 };
+      await h.revise(id, 0, [
+        {
+          ...move,
+          subject: { ...move.subject, placement: placement("west") },
+          delta: shift(2),
+        },
+      ]);
+      const proposed = await h.ask({ alternative, question });
+      const observed = observedFirst ?? (await h.ask({ observationId, question }));
+      const digest = observed.answer.artifact.id;
+      expect(proposed.answer.artifact.id).toBe(digest);
+      const selected =
+        source === "retained scene" ? await h.capture(await h.artifact(digest)) : observationId;
+      if (source === "retained scene") expect(selected).not.toBe(observationId);
+      await h.close();
+      evict(root, digest);
+      // An identical crop must retain both receipts, in either insertion order.
+      const db = new DatabaseSync(h.host.dbPath, { readOnly: true });
+      try {
+        const receipts = db
+          .prepare("SELECT value FROM kv WHERE ns = 'space_picture_recipe' AND key LIKE ?")
+          .all(`${digest}|%`);
+        expect(receipts.map(({ value }) => JSON.parse(String(value)).alternative)).toEqual(
+          expect.arrayContaining([null, proposed.selection.alternative]),
+        );
+      } finally {
+        db.close();
+      }
+      h = await start(root, false);
+      expect(
+        (await h.post("/pe/space/pins", pin(alternative, digest), 409)).error.details.problem,
+      ).toBe("space.pin-alternative");
+      const body = pin(selected, digest);
+      await h.post(
+        "/pe/space/pins",
+        { ...body, selection: { ...body.selection, alternative } },
+        400,
+      );
+      const saved = await h.post("/pe/space/pins", body);
+      expect(saved.selection).toEqual(body.selection);
+      expect(saved.measurement.verdict).toBe("full-blocked");
+      expect(h.host.wire.count()).toBe(0);
+    } finally {
+      await h.close();
+    }
+  },
+  60_000,
+);
+
+test("CE-HOST-2: a move by 2^-24 feet has the same digest in Pe.Space and the host", async () => {
+  const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
+  try {
+    await h.capture();
+    const id = await h.fork(await h.point());
+    await h.revise(id, 0, [{ ...move, delta: shift(2 ** -24) }]);
+    const proposed = await h.ask({ alternative: { id, revision: 1 }, question: cross(4) });
+    expect(proposed.status).toBe("answered");
+    expect(proposed.answer.obstructions).toMatchObject([{ handle: { proposal: move.id } }]);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
 const replace = {
   id: "reroute-duct",
   kind: "replace",
@@ -302,6 +380,51 @@ const pipe = {
   },
 };
 const edits = [move, replace, pipe];
+
+test("A diagonal proposed pipe clears a nearby aisle and blocks it when moved across", async () => {
+  const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
+  try {
+    await h.capture();
+    const id = await h.fork(await h.point());
+    const from = [2, 5, 5];
+    const to = [28, 5, 5];
+    const question = {
+      kind: "route",
+      route: {
+        ...ROUTE,
+        corridor: [0, 0, 0, 40, 30, 12],
+        from: { ...ROUTE.from, point: from },
+        to: { ...ROUTE.to, point: to },
+        checkPolyline: [from, to],
+      },
+    };
+    const stagePipe = (revision: number, start: number[], end: number[]) =>
+      h.revise(id, revision, [
+        {
+          ...pipe,
+          shape: { ...pipe.shape, run: { ...pipe.shape.run, start, end } },
+        },
+      ]);
+    await stagePipe(0, [10, 20, 5], [15, 25, 5]);
+    const alternative = { id, revision: 1 };
+    const clear = await h.ask({ alternative, question });
+    expect(clear.answer.certified).toMatchObject([{ verdict: "CLEAR" }]);
+    for (const whole of [question, scene]) {
+      const invalid = await h.ask({
+        alternative,
+        question: { ...whole, proposalExclusions: [pipe.id] },
+      });
+      expect(invalid.gap.kind).toBe("unsupported-question");
+    }
+    await stagePipe(1, [10, 2, 3], [15, 8, 7]);
+    const crossing = await h.ask({ alternative: { id, revision: 2 }, question });
+    expect(crossing.answer.advisory).toMatchObject([
+      { verdict: "BLOCKED", obstacleProposal: pipe.id },
+    ]);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
 
 test("All other Space questions see the same removed duct and proposed box", async () => {
   const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
@@ -340,6 +463,40 @@ test("All other Space questions see the same removed duct and proposed box", asy
     ];
     const removed = await h.ask({ alternative, question: cross(8) });
     expect(removed.answer.verdict).toBe("full-clear");
+    const ductFocus = {
+      kind: "scene",
+      scene: {
+        ...scene.scene,
+        focus: [{ documentKey: DOC, placement: placement(null), subjectUniqueId: "duct" }],
+      },
+    };
+    expect(await h.ask({ alternative, question: ductFocus })).toMatchObject({
+      status: "gap",
+      gap: { kind: "omitted", proposal: "remove-duct" },
+    });
+    const bounded = await h.ask({
+      alternative,
+      question: {
+        ...ductFocus,
+        scene: {
+          ...ductFocus.scene,
+          bounds: { minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 10 },
+        },
+      },
+    });
+    expect(bounded.answer.artifact.scene.completeness.limitReason).toBe(
+      "focus-removed-by-proposal",
+    );
+    // The focus fan consumes all twelve triangles. The proposed box cannot quietly disappear.
+    const limited = await h.ask({
+      alternative,
+      question: { ...scene, scene: { ...scene.scene, maxTriangles: 12 } },
+    });
+    expect(limited).toMatchObject({
+      status: "gap",
+      gap: { kind: "omitted", proposal },
+      answer: null,
+    });
     expect(removed.selection).toMatchObject({
       origin: "proposed",
       alternative: { ...alternative, proposalsSha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
@@ -424,19 +581,25 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       alternative,
       question: {
         kind: "clearance",
+        proposalExclusions: [pipe.id],
         clearance: {
           polyline: [run.start, run.end],
           widthFt: run.profile.diameterFt,
           heightFt: run.profile.diameterFt,
           clearanceFt: 0,
-          filter: { proposalExclusions: [pipe.id] },
         },
       },
     });
+    expect(crossing.provenance.proposalExclusions).toEqual([pipe.id]);
     expect(crossing.answer).toMatchObject({
       verdict: "full-blocked",
       obstructions: [{ handle: { uniqueId: "duct", proposal: replace.id } }],
     });
+    const invalid = await h.ask({
+      alternative,
+      question: { ...question, proposalExclusions: ["unknown"] },
+    });
+    expect(invalid.gap).toMatchObject({ kind: "unsupported-question", proposal: "unknown" });
     const outside = await h.ask({ alternative, question: cross(200) });
     expect(outside).toMatchObject({
       status: "gap",
@@ -460,8 +623,12 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       }),
     );
     expect(
-      (await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.details.problem,
+      (await h.post("/pe/space/pins", pin(alternative, digest), 409)).error.details.problem,
     ).toBe("space.pin-alternative");
+    // Claiming observed reality cannot turn a proposed-only recipe into observed evidence.
+    expect(
+      (await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.details.problem,
+    ).toBe("space.pin");
 
     // Seal immediately after proposed reads: no intervening live lookup can repair a leak.
     const sealed = await h.point();
@@ -505,7 +672,7 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
     const restartedPicture = await h.ask({ alternative, question: scene });
     expect(JSON.stringify(restartedPicture.answer)).toBe(JSON.stringify(picture.answer));
     expect(
-      (await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.details.problem,
+      (await h.post("/pe/space/pins", pin(alternative, digest), 409)).error.details.problem,
     ).toBe("space.pin-alternative");
     const again = await h.ask(request);
     expect(again.selection).toEqual(proposed.selection);

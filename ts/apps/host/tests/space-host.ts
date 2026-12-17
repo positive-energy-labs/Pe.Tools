@@ -227,6 +227,7 @@ export async function bootSpaceHost(options: {
 
   return {
     stateDir,
+    dbPath,
     baseUrl,
     wire: { count: () => exchanged.length, keys: () => [...exchanged] } satisfies WireLog,
     http: async (

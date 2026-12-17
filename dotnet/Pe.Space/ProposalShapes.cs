@@ -1,10 +1,19 @@
 namespace Pe.Space;
 
-/// <summary>Tessellates parametric proposed shapes into one closed, outward-wound, convex solid in host feet. Every shared
-/// edge reuses the same vertex values, so <see cref="ClosedSolid.Classify{T}" /> and the router's convexity proof hold.</summary>
+/// <summary>Tessellates parametric proposed shapes into one closed, outward-wound, strictly convex solid in host feet. Every
+/// shared edge reuses the same vertex values, so <see cref="ClosedSolid.Classify{T}" /> holds. The router's convexity proof
+/// tests every vertex against every triangle in exact arithmetic, and the four corners of an oblique facet are never exactly
+/// coplanar once rounded to doubles, so a plain quad split fails it at random. Each planar facet is therefore pillowed: fanned
+/// around an apex lifted <see cref="Lift" /> outward from its centroid, which makes every support sign strictly negative at
+/// any orientation. The solid grows by at most that lift, which only ever makes a proposal more obstructive.</summary>
 internal static class ProposalShapes {
     /// <summary>Facets around a round run, matching <see cref="SceneRun.RadialSegments" />.</summary>
     internal const int RadialSegments = 32;
+
+    /// <summary>Pillow height: 2^-30 of the largest coordinate magnitude (about 2e-8 ft at 20 ft), some 10^4 times the
+    /// double rounding of any facet corner yet far below any modelled clearance.</summary>
+    private static double Lift(IEnumerable<Vec3[]> facets) =>
+        Math.Pow(2, -30) * Math.Max(1, facets.SelectMany(f => f).Max(v => Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z)))));
 
     /// <summary>Validates <paramref name="shape" /> without evidence; null when it is a well-formed closed shape.</summary>
     internal static string? Validate(SpaceProposalShape? shape) {
@@ -72,19 +81,15 @@ internal static class ProposalShapes {
         for (var i = 0; i < 8; i++)
             corner[i] = c + u * ((i & 1) == 0 ? -half.X : half.X) + v * ((i & 2) == 0 ? -half.Y : half.Y) + w * ((i & 4) == 0 ? -half.Z : half.Z);
         Vec3 P(int sx, int sy, int sz) => corner[(sx > 0 ? 1 : 0) | (sy > 0 ? 2 : 0) | (sz > 0 ? 4 : 0)];
-        var tris = new List<Triangle3>(12);
-        void Quad(Vec3 a, Vec3 b, Vec3 cc, Vec3 d) {
-            tris.Add(new Triangle3(a, b, cc));
-            tris.Add(new Triangle3(a, cc, d));
-        }
-        // Each quad winds counter-clockwise seen from outside: (b - a) x (c - a) points along the face normal.
-        Quad(P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1));
-        Quad(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1));
-        Quad(P(-1, 1, -1), P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1));
-        Quad(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1));
-        Quad(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1));
-        Quad(P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), P(1, -1, -1));
-        return tris.ToArray();
+        // Each facet winds counter-clockwise seen from outside.
+        return Pillowed([
+            [P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1)],
+            [P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1)],
+            [P(-1, 1, -1), P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1)],
+            [P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1)],
+            [P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1)],
+            [P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), P(1, -1, -1)]
+        ]);
     }
 
     private static Triangle3[] RoundRun(Vec3 start, Vec3 end, Vec3 along, double radius) {
@@ -101,15 +106,26 @@ internal static class ProposalShapes {
             s[k] = start + offset;
             e[k] = end + offset;
         }
-        var tris = new List<Triangle3>(4 * RadialSegments - 4);
-        for (var k = 0; k < RadialSegments; k++) {
-            var n = (k + 1) % RadialSegments;
-            tris.Add(new Triangle3(s[k], s[n], e[n]));
-            tris.Add(new Triangle3(s[k], e[n], e[k]));
-        }
-        for (var k = 1; k + 1 < RadialSegments; k++) {
-            tris.Add(new Triangle3(s[0], s[k + 1], s[k]));
-            tris.Add(new Triangle3(e[0], e[k], e[k + 1]));
+        // 32 side quads and two caps, each counter-clockwise seen from outside: 98 vertices, 192 triangles once pillowed.
+        var facets = Enumerable.Range(0, RadialSegments)
+            .Select(k => new[] { s[k], s[(k + 1) % RadialSegments], e[(k + 1) % RadialSegments], e[k] })
+            .Append(Enumerable.Reverse(s).ToArray())
+            .Append(e)
+            .ToArray();
+        return Pillowed(facets);
+    }
+
+    /// <summary>Fans every counter-clockwise planar facet around its centroid lifted <see cref="Lift" /> along the facet's
+    /// outward normal (Newell, taken about the centroid so far-from-origin facets keep their precision).</summary>
+    private static Triangle3[] Pillowed(IReadOnlyList<Vec3[]> facets) {
+        var lift = Lift(facets);
+        var tris = new List<Triangle3>(facets.Sum(f => f.Length));
+        foreach (var f in facets) {
+            var centroid = f.Aggregate(default(Vec3), (sum, v) => sum + v) * (1d / f.Length);
+            var normal = default(Vec3);
+            for (var i = 0; i < f.Length; i++) normal += (f[i] - centroid).Cross(f[(i + 1) % f.Length] - centroid);
+            var apex = centroid + normal.Normalized() * lift;
+            for (var i = 0; i < f.Length; i++) tris.Add(new Triangle3(apex, f[i], f[(i + 1) % f.Length]));
         }
         return tris.ToArray();
     }

@@ -73,7 +73,8 @@ public static partial class SpaceReplay {
         List<ReplayedSource> sources,
         List<Acquisition> acquisitions,
         Stopwatch clock,
-        CancellationToken cancellation
+        CancellationToken cancellation,
+        IReadOnlyList<string>? proposalExclusions = null
     ) {
         internal SpaceObservationSnapshot Snapshot { get; } = snapshot;
         internal SpaceReplayProvenance Provenance { get; } = provenance;
@@ -83,6 +84,10 @@ public static partial class SpaceReplay {
         internal List<Acquisition> Acquisitions { get; } = acquisitions;
         internal Stopwatch Clock { get; } = clock;
         internal CancellationToken Cancellation { get; } = cancellation;
+
+        /// <summary>The asked filter narrowed by the question's proposal exclusions, applied once per filtered question.</summary>
+        internal Filter Scoped(Filter filter) =>
+            proposalExclusions is null ? filter : filter with { ProposalExclusions = proposalExclusions };
 
         internal SpaceReplayResponse Gap(
             SpaceReplayGapKind kind,
@@ -147,8 +152,7 @@ public static partial class SpaceReplay {
                 scope,
                 reach,
                 detail,
-                AcquisitionRequested: true,
-                ProposalExclusions: filter.ProposalExclusions);
+                AcquisitionRequested: true);
         }
 
         internal SpatialEvidence BuildEvidence(Aabb askedReach, Resolved queryResolved, IReadOnlyList<Acquisition>? acquisitions = null) {

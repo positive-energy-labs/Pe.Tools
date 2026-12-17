@@ -267,7 +267,12 @@ public sealed record SceneReplayAnswer(
     IReadOnlyList<CoverageGap> Omissions
 );
 
-/// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
+/// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.
+/// <see cref="ProposalExclusions" /> names edits of <see cref="SpaceReplayRequest.Proposals" /> whose proposed geometry the
+/// question must not see (a proposed pipe swept along its own path otherwise clashes with itself). It applies to the filtered
+/// kinds (clearance, containment, corridor, census, slice, probe, sweep), is echoed on
+/// <see cref="SpaceReplayProvenance.ProposalExclusions" />, and lives on this replay-only question rather than the shared
+/// filter so live Revit ops never offer it.</summary>
 public sealed record SpaceReplayQuestion(
     SpaceReplayQuestionKind Kind,
     RouteRequest? Route = null,
@@ -278,7 +283,8 @@ public sealed record SpaceReplayQuestion(
     SliceRequest? Slice = null,
     ProbeRequest? Probe = null,
     SweepRequest? Sweep = null,
-    SceneReplayRequest? Scene = null
+    SceneReplayRequest? Scene = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 );
 
 /// <summary>Engine-emitted focus acquisition need: subjects the host must capture live, with padding and detail.</summary>
@@ -373,6 +379,8 @@ public sealed record SpaceReplayGap {
 
 /// <summary>Dated provenance preserved on every replay response, including gaps.</summary>
 /// <param name="ProposalsSha256">Echo of <see cref="SpaceProposals.Sha256" /> for the request's proposals; null without proposals.</param>
+/// <param name="ProposalExclusions">Echo of <see cref="SpaceReplayQuestion.ProposalExclusions" />: proposed edits whose geometry
+/// this answer did not see.</param>
 public sealed record SpaceReplayProvenance(
     string ObservationId,
     DateTime ObservedAt,
@@ -382,7 +390,8 @@ public sealed record SpaceReplayProvenance(
     string RuleVersion,
     int SchemaVersion,
     IReadOnlyList<SourceObservation> Sources,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? ProposalsSha256 = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? ProposalsSha256 = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 );
 
 /// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.

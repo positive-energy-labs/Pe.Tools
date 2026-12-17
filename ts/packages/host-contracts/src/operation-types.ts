@@ -90,6 +90,7 @@ const alternativeSelector = Schema.Struct({
   id: Schema.String.check(Schema.isUUID()),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
+const proposalExclusions = Schema.optional(Schema.Array(Schema.String));
 const spaceQueryRequestSchema = Schema.Struct({
   alternative: Schema.optional(
     Schema.Struct({
@@ -103,6 +104,7 @@ const spaceQueryRequestSchema = Schema.Struct({
   intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
   question: Schema.Struct({
     kind: spaceQuestionKindSchema,
+    proposalExclusions,
     route: Schema.optional(Schema.Unknown),
     clearance: Schema.optional(Schema.Unknown),
     containment: Schema.optional(Schema.Unknown),
@@ -149,6 +151,7 @@ const spaceQueryCommon = {
       basis: spaceBasisSchema,
       ruleVersion: Schema.NullOr(Schema.String),
       sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
+      proposalExclusions,
     }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
@@ -1056,7 +1059,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults every retained capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap with neededBox acquires exactly that box through revit.detail.space-scene (Expensive), once, then answers from the new capture; a box-less gap (such as a focus-element scene without bounds) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Add alternative.rehearsal (a run id from rehearsal.run) to read instead the region Revit captured inside that confirmed rehearsal of the same alternative revision, labelled origin rehearsed with the run; another alternative or revision, or a run that is not confirmed, is refused by name, and a question outside the captured region is an outside-reach gap. Omit basis and History headers. To exclude proposed geometry such as a pipe from its own clearance sweep, supply edit IDs in question.proposalExclusions (except for route and scene). Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults every retained capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap with neededBox acquires exactly that box through revit.detail.space-scene (Expensive), once, then answers from the new capture; a box-less gap (such as a focus-element scene without bounds) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
     // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
     costTier: "Expensive",
