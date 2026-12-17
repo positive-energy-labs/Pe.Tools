@@ -2,9 +2,11 @@
  * J4 · Close Revit (model-knowledge). Zero mocks: a real desktop host (real `pe.db`, real CAS, real
  * HTTP and MCP doors) over a scripted Revit transport, and the real built Linux `Pe.Space.Runner`.
  *
- * 1. Live: `revit.detail.space-scene` and `revit.detail.space-route` answers arrive with private
- *    staging receipts; Revit's staged files are the C# producer's exact bytes (PESG chunks, snapshot
- *    JSON, PSC1). The host verifies and publishes them before answering, then removes the folder.
+ * 1. Live: `revit.detail.space-scene` answers arrive with private staging receipts; Revit's staged
+ *    files are the C# producer's exact bytes (PESG chunks, snapshot JSON, PSC1). The host verifies
+ *    and publishes them before answering, then removes the folder. A live `space.query` (document
+ *    only) asks the engine first and acquires through `revit.detail.space-scene` only the extent
+ *    the engine proves missing, once; a pin's full verdict is the host's own clearance replay.
  * 2. Revit closes and the host restarts over the same `pe.db` and CAS.
  * 3. A new question through HTTP `/call` and MCP `pe_read` answers from the dated observation with
  *    zero Revit exchanges, identical to direct `Pe.Space.Replay`; boundary, unloaded link, missing
@@ -142,7 +144,18 @@ const beamRef = {
 const OCCUPIED: Aabb = { minX: 0, minY: -5, minZ: 0, maxX: 40, maxY: 25, maxZ: 14 };
 const EMPTY: Aabb = { minX: 100, minY: 0, minZ: 0, maxX: 140, maxY: 20, maxZ: 14 };
 const scenePsc1 = (() => {
-  const json = new TextEncoder().encode(JSON.stringify({ elements: [] }));
+  // The header binds the picture to its opening and draws the pinned beam as focus.
+  const json = new TextEncoder().encode(
+    JSON.stringify({
+      evidence: { documentKey: DOC, revision: 9 },
+      elements: [
+        {
+          focus: true,
+          handle: { uniqueId: "beam-shared", linkInstanceUniqueId: "inst-reflected" },
+        },
+      ],
+    }),
+  );
   const b = new Uint8Array(8 + json.byteLength + 12);
   b.set([0x50, 0x53, 0x43, 0x31]);
   new DataView(b.buffer).setInt32(4, json.byteLength, true);
@@ -189,6 +202,12 @@ const ROUTE = {
   clearanceFt: 0.167,
   cellFt: 0.25,
   maxOptions: 1,
+};
+const EMPTY_ROUTE = {
+  ...ROUTE,
+  corridor: [100, 0, 0.5, 132, 20, 11.5],
+  from: { ...ROUTE.from, point: [102, 10, 6] },
+  to: { ...ROUTE.to, point: [130, 10, 6] },
 };
 const withoutTimings = (value: unknown): unknown =>
   Array.isArray(value)
@@ -299,8 +318,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           selection: {
             basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
             observationId: occupiedId,
-            point: pointId,
-            intent: "saved",
           },
           scene: sha(scenePsc1),
           subject: "UniqueId:beam-shared@doc-space-offline/inst-reflected",
@@ -323,7 +340,49 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const pinned = await live.http("/pe/space/pins", pin, human);
         expect(pinned.status, pinned.text).toBe(200);
         savedPin = pinned.json;
-        expect(savedPin).toMatchObject(pin);
+        expect(savedPin).toMatchObject({
+          ...pin,
+          measurement: { ...pin.measurement, by: "caller" },
+        });
+        // A caller cannot assert a full verdict; the host derives one by replaying the pin's own path.
+        const asserted = await live.http(
+          "/pe/space/pins",
+          { ...pin, measurement: { valueFt: 1, method: "eye", verdict: "full-clear" } },
+          human,
+        );
+        expect(asserted.status).toBe(400);
+        const derive = {
+          derive: "clearance",
+          clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
+        };
+        const blocked = await live.http("/pe/space/pins", { ...pin, measurement: derive }, human);
+        expect(blocked.status, blocked.text).toBe(200);
+        expect(blocked.json.measurement).toMatchObject({
+          by: "host",
+          verdict: "full-blocked",
+          method: "clearance-replay",
+          witness: { uniqueId: "beam-shared", linkInstanceUniqueId: "inst-reflected" },
+        });
+        expect(blocked.json.measurement.valueFt).toBeLessThanOrEqual(0);
+        const clearPath = {
+          path: [
+            [2, 10, 6],
+            [10, 10, 6],
+          ],
+          stationFt: 1,
+        };
+        const clear = await live.http(
+          "/pe/space/pins",
+          { ...pin, ...clearPath, measurement: derive },
+          human,
+        );
+        expect(clear.status, clear.text).toBe(200);
+        expect(clear.json.measurement).toMatchObject({
+          by: "host",
+          verdict: "full-clear",
+          valueFt: null,
+          witness: null,
+        });
         expect(
           (
             await live.http("/pe/space/pins", pin, human, undefined, {
@@ -350,15 +409,30 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
             chunks: [],
           }),
         });
-        pendingReply = {
-          evidence: { documentKey: DOC, staging: empty.receipt },
-          certified: [],
-          advisory: [],
-        };
-        const routeAnswer = await call("revit.detail.space-route", ROUTE);
-        expect(routeAnswer.status, routeAnswer.text).toBe(200);
-        emptyId = routeAnswer.json.evidence.observationId;
+        pendingReply = { evidence: { documentKey: DOC, staging: empty.receipt } };
+        // A live ask (document only): the engine proves the retained capture misses this corridor,
+        // so the host acquires its declared extent once, then answers from the new capture.
+        const before = live.wire.keys().length;
+        const liveAsk = { documentKey: DOC, question: { kind: "route", route: EMPTY_ROUTE } };
+        const acquired = await call("space.query", liveAsk);
+        expect(acquired.status, acquired.text).toBe(200);
+        expect(live.wire.keys().slice(before)).toEqual(["revit.detail.space-scene"]);
+        expect(acquired.json).toMatchObject({
+          kind: "route",
+          status: "answered",
+          liveSession: null,
+        });
+        expect(acquired.json.answer.certified[0].verdict).toBe("CLEAR");
+        emptyId = acquired.json.provenance.observationId;
         expect(emptyId).not.toBe(occupiedId);
+        expect(existsSync(empty.folder)).toBe(false);
+        // Covered now: the same live ask never re-acquires.
+        const again = await call("space.query", liveAsk);
+        expect([again.json.status, again.json.provenance.observationId]).toEqual([
+          "answered",
+          emptyId,
+        ]);
+        expect(live.wire.keys().length - before).toBe(1);
 
         // A link left unloaded: the capture is retained, but cannot certify.
         const unloaded = stage(live.stateDir, {
@@ -372,12 +446,9 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
             chunks: [],
           }),
         });
-        pendingReply = {
-          evidence: { documentKey: DOC, staging: unloaded.receipt },
-          certified: [],
-          advisory: [],
-        };
-        sceneOnlyId = (await call("revit.detail.space-route", ROUTE)).json.evidence.observationId;
+        pendingReply = { evidence: { documentKey: DOC, staging: unloaded.receipt } };
+        sceneOnlyId = (await call("revit.detail.space-scene", { elementIds: [1] })).json.evidence
+          .observationId;
 
         // A tampered staged chunk (same length) refuses ingestion and still cleans its folder.
         const tampered = stage(live.stateDir, {
@@ -385,12 +456,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           chunks: [beam.chunk.bytes],
         });
         flipLastByte(join(tampered.folder, "chunks", `${beam.ref.sha256}.pesg`));
-        pendingReply = {
-          evidence: { documentKey: DOC, staging: tampered.receipt },
-          certified: [],
-          advisory: [],
-        };
-        const refusedIngest = await call("revit.detail.space-route", ROUTE);
+        pendingReply = { evidence: { documentKey: DOC, staging: tampered.receipt } };
+        const refusedIngest = await call("revit.detail.space-scene", { elementIds: [1] });
         expect(refusedIngest.status).toBe(502);
         expect(refusedIngest.text).toContain("does not match its receipt digest");
         expect(existsSync(tampered.folder)).toBe(false);
@@ -486,12 +553,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(insideGot.answer?.verdict ?? "UNKNOWN").not.toBe("OUTSIDE");
 
         // The empty region's own capture answers a route there CLEAR.
-        const emptyRoute = {
-          ...ROUTE,
-          corridor: [100, 0, 0.5, 132, 20, 11.5],
-          from: { ...ROUTE.from, point: [102, 10, 6] },
-          to: { ...ROUTE.to, point: [130, 10, 6] },
-        };
+        const emptyRoute = EMPTY_ROUTE;
         const emptyAnswer = await viaMcp({
           observationId: emptyId,
           documentKey: DOC,
@@ -642,17 +704,14 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "selection.document-mismatch",
         ]);
         // Live native reads and writes stay refused at a point; the header is never stripped.
-        for (const [key, request] of [
-          ["revit.detail.space-route", ROUTE],
-          ["revit.detail.space-scene", { elementIds: [1] }],
-        ] as const) {
+        for (const [key, request] of [["revit.detail.space-scene", { elementIds: [1] }]] as const) {
           const refused = await atPoint(key, request);
           expect([refused.status, refused.json?.error?.code]).toEqual([409, "history.read-only"]);
         }
         // Compare reads live, yet never opens a write or a live native read under a held point.
         const comparedNative = await offline.http(
           "/call",
-          { key: "revit.detail.space-route", request: ROUTE },
+          { key: "revit.detail.space-scene", request: { elementIds: [1] } },
           human,
           undefined,
           {
@@ -664,6 +723,16 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           409,
           "history.read-only",
         ]);
+        // Pin and picture reads are digest/UUID-addressed and read-only: a held point admits them.
+        const held = { "x-pe-history-point": pointId };
+        const pinAtPoint = await offline.get(`/pe/space/pins/${savedPin.id}`, human, held);
+        expect(pinAtPoint.status).toBe(200);
+        const sceneAtPoint = await offline.get(
+          `/pe/space/scenes/${sha(scenePsc1)}/artifact`,
+          human,
+          held,
+        );
+        expect(sceneAtPoint.status).toBe(200);
 
         flipLastByte(findBlob(join(offline.stateDir, "blobs"), beam.ref.sha256));
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });
@@ -715,7 +784,24 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
-        expect(wire.count() - settled, "space.query never asks a connected Revit").toBe(0);
+        // A live ask over covered evidence answers from it; Compare under a held point never acquires.
+        const covered = await viaHttp({
+          documentKey: DOC,
+          question: { kind: "route", route: emptyRoute },
+        });
+        expect([covered.status, covered.provenance.observationId]).toEqual(["answered", emptyId]);
+        const comparedLive = await offline.http(
+          "/call",
+          { key: "space.query", request: { documentKey: DOC, question: route } },
+          human,
+          undefined,
+          { "x-pe-history-point": pointId, "x-pe-history-compare": "now" },
+        );
+        expect([comparedLive.status, comparedLive.json?.error?.code]).toEqual([
+          400,
+          "read.invalid",
+        ]);
+        expect(wire.count() - settled, "covered or held asks never ask a connected Revit").toBe(0);
       } finally {
         await offline.close();
       }

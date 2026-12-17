@@ -252,8 +252,8 @@ export async function bootSpaceHost(options: {
       } catch {}
       return { status: res.status, text, json };
     },
-    get: async (path: string, who: Context_) => {
-      const res = await fetch(`${baseUrl}${path}`, { headers: headers(who) });
+    get: async (path: string, who: Context_, extra: Record<string, string> = {}) => {
+      const res = await fetch(`${baseUrl}${path}`, { headers: { ...headers(who), ...extra } });
       return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
     },
     mcp: async () => {
