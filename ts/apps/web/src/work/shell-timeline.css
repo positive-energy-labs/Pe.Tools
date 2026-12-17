@@ -37,7 +37,7 @@
   position: absolute;
   top: 0;
 }
-[data-timeline="mark"] > :is(a, span) {
+[data-timeline="mark"] > :is(a, span, button) {
   display: grid;
   inline-size: var(--spacing-row);
   block-size: var(--timeline-row);
@@ -46,7 +46,7 @@
   background: var(--page);
   border-radius: var(--radius);
 }
-[data-timeline="mark"] > :is(a, span):hover {
+[data-timeline="mark"] > :is(a, span, button):hover {
   background: var(--hover);
 }
 [data-timeline="mark"][data-crowded] svg {

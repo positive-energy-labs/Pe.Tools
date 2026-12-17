@@ -162,6 +162,31 @@ export const routeDeclarations = {
       },
     },
   },
+  compare: {
+    fields: {},
+    path: "/compare",
+    title: "Compare",
+    placePolicy: "none",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Compare",
+      icon: "Columns2",
+      category: "Inspect changes",
+      blurb: "Two sides of one document by actual Work values and measurements.",
+      aliases: ["compare", "decision", "alternative", "history point", "options"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Host; the History points and alternatives the address names",
+      surfaces: fullWindow,
+      panes: {
+        compare: {
+          title: "Compare",
+          purpose: "Compare a History point, an alternative revision or today, side by side",
+        },
+      },
+    },
+  },
   crossing: {
     fields: {},
     path: "/crossing",

@@ -82,7 +82,7 @@ export const designKey = (design: Design) =>
   design.kind === "proposed" ? designParam(design) : design.kind;
 
 /**
- * Select a design: write it to the address (a History point and comparison leave with it, since an
+ * Select a design: write it to the address (a History point leaves with it, since an
  * alternative is never read under a point). Observed reality clears the parameter.
  */
 export function useSelectDesign(router: AnyRouter, visit: () => Visit) {
@@ -93,7 +93,7 @@ export function useSelectDesign(router: AnyRouter, visit: () => Visit) {
         search: (previous) => ({
           ...previous,
           design: next.kind === "proposed" ? designParam(next) : undefined,
-          ...(next.kind === "proposed" ? { at: undefined, compare: undefined } : {}),
+          ...(next.kind === "proposed" ? { at: undefined } : {}),
         }),
       }),
     [router, visit],

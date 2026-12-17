@@ -1,10 +1,12 @@
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/host-contracts/agent";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Chip, Empty } from "@pe/ui/write";
-import { useAddressVisit, type Visit } from "#/route/url";
+import { commitAddress, useAddressVisit, type Visit } from "#/route/url";
+import { compareQuery, liveReturn } from "./decision";
 import {
   HistoryUnavailableError,
   historyRequest,
@@ -13,6 +15,7 @@ import {
   pointHref,
   type HistorySnapshot,
 } from "./history.ts";
+import { SidePanel } from "./side-panel";
 
 /** Minimal address port needed by HistoryBoundary / RecordedPoints (no shell dependency). */
 export interface HistoryAddressPort {
@@ -78,18 +81,17 @@ export function RecordedPoints({
   route,
   address,
   snapshot,
-  compare,
   onRestore,
 }: {
   document: DocumentKey | null;
   route: string;
   address: HistoryAddressPort;
   snapshot?: HistorySnapshot;
-  compare: boolean;
   /** Optional raw restore handler over `work.apply` `kind: "restore"` for migrated routes. */
   onRestore?: (snapshot: HistorySnapshot) => Promise<void>;
 }) {
   const visitAtPress = useAddressVisit();
+  const router = useRouter();
   const [loaded, setLoaded] = useState<HistoryReading | null>(null);
   const [captureFailure, setCaptureFailure] = useState<{
     document: DocumentKey;
@@ -155,7 +157,6 @@ export function RecordedPoints({
     const search = address.read();
     search.delete("at");
     search.delete("atInstance");
-    search.delete("compare");
     address.view(search, visit);
   };
   const points = lastHistoryList(reading);
@@ -205,7 +206,7 @@ export function RecordedPoints({
     captureProblem ??
     (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   return (
-    <div className="grid w-80 gap-1">
+    <div className="grid w-96 gap-1">
       {captureOff && <Chip>Capture off</Chip>}
       <div className="h-48">
         <List
@@ -251,23 +252,32 @@ export function RecordedPoints({
           })}
         />
       </div>
+      {document && (
+        <SidePanel
+          key={snapshot?.point.id ?? "live"}
+          document={document}
+          route={route}
+          snapshot={snapshot}
+        />
+      )}
       {snapshot ? (
         <div className="flex flex-wrap items-center gap-1">
-          <span data-tone="caution">
-            {compare ? "Now · comparing to" : "Recorded"}{" "}
-            {new Date(snapshot.point.at).toLocaleString()}
-          </span>
           <Button
             kind="quiet"
             label="Compare to now"
-            pressed={compare}
-            onPress={() => {
-              const visit = visitAtPress();
-              const search = address.read();
-              if (compare) search.delete("compare");
-              else search.set("compare", "now");
-              address.view(search, visit);
-            }}
+            onPress={() =>
+              void commitAddress(
+                visitAtPress(),
+                router,
+                "/compare",
+                compareQuery(
+                  snapshot.point.document,
+                  { kind: "point", pointId: snapshot.point.id },
+                  { kind: "live" },
+                  { from: liveReturn() },
+                ),
+              )
+            }
           />
           {onRestore && (
             <Button
