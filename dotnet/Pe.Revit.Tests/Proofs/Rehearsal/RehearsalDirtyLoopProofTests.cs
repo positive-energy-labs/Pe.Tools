@@ -32,11 +32,16 @@ public sealed class RehearsalDirtyLoopProofTests {
         PlacementFixture? f = null, reopened = null;
         try {
             f = p.Phase("model_open", () => new PlacementFixture(ui, root));
-            var doc = f.Doc;
             var terminal = f.Terminal();
-            doc.SaveAs(path);
-            var savedName = doc.ProjectInformation.Name;
+            f.Doc.SaveAs(path);
+            var savedName = f.Doc.ProjectInformation.Name;
+            // Close before hashing so Revit's exclusive file handle on dirty.rvt does not block Sha256,
+            // then reopen to start the dirty-model loop from the exact saved on-disk bytes.
+            f.Dispose();
+            f = null;
             var savedSha = Rehearse.Sha256(path);
+            f = p.Phase("model_open", () => new PlacementFixture(ui, root, path));
+            var doc = f.Doc;
             f.Edit(() => {
                 doc.ProjectInformation.Name = UserName;
                 var box = f.Box(new XYZ(-30, -30, 0), new XYZ(-28, -28, 2));
