@@ -26,15 +26,20 @@ Timeline → open a History point (?at=) → inspect the original answers
 
 Estimates cover hours, approximate production lines touched and net direction. Reprice after the experiments. J numbers identify real journeys. Paths include callers and shared contracts where they affect the answer.
 
-Wave: 0 lp/measure lp/rehearse-probe
+Wave: 0 lp/measure
 Estimate: lp/measure 4h 0L 0
-Estimate: lp/rehearse-probe 5h 0L 0
 
 **J0 · Establish the comparison.** In `tools/space-proof` drive real Chromium and Pea on the same pinned Chadds corridor, Cleremont rotated RVT placements and Walden missing links. Choose native witnesses before seeing product output. Verify actual response bodies, picked subjects and coordinates. Inject a refused probe, swapped scene and old route. The checker must reject all three even on exit zero. Price current owners and last callers before replacement.
 
 While Windows runs, trace Capture → `?at=` → Compare → Restore through `history-rail.tsx`, both read doors, `checkpoint-history.ts`, `call-route.ts` and `work-rows.ts`. Record a reading, change Work without rereading and capture again. Measure list, open and storage costs. Decide what stays, moves or dies before J2. Specify how saved answers, exact Work, retained evidence and trial identities are selected. Baseline failures here guide J4–10.
 
-**J1 · Determine where rehearsal works.** On disposable copies run the same Placement conversion and bespoke script. Compare regenerate then rollback, inner commit then group rollback, and a real build on another copy. Use only applicable arms. Observe `Pe.Revit.Scripting`, `Pe.Revit.Placement`, `Pe.Revit/Operations`, SDK `Documents` and `Pe.Revit.Tests/Proofs`.
+Wave: 1 lp/evidence lp/rehearse-probe
+Estimate: lp/evidence 6h 1900L +
+Estimate: lp/rehearse-probe 5h 0L 0
+
+**J1 · Determine where rehearsal works.** Land the experiment harness in Wave 1. The single Windows driver interleaves its runs with J2–7 across Waves 1–3. Only `lp/native` and dependent build checks wait for the results. Preserve conservative rollback invalidation until proven safe to narrow.
+
+On disposable copies run the same Placement conversion and bespoke script. Compare regenerate then rollback, inner commit then group rollback, and a real build on another copy. Use only applicable arms. Observe `Pe.Revit.Scripting`, `Pe.Revit.Placement`, `Pe.Revit/Operations`, SDK `Documents` and `Pe.Revit.Tests/Proofs`.
 
 | Experiment | Decision it controls |
 |---|---|
@@ -44,17 +49,11 @@ While Windows runs, trace Capture → `?at=` → Compare → Restore through `hi
 | Start dirty, edit twice, delete a draft, restore. Repeat 20 times. Check geometry, draft identity, ownership, cache reuse, latency and retained RAM. | A phantom obstacle, lost edit or unconfirmed rollback fails. Measure recovery after close. Preserve normal invalidation on uncertain edits. |
 | Compare three options on one warm detached worker against in-place attempts. Include startup, model opening, links, cancellation and memory after shutdown. | Use isolation where justified. Label the exact saved basis. If a faithful copy cannot be acquired, keep sketches available and decline native rehearsal. |
 
-Wave: 1 lp/evidence lp/ifc
-Estimate: lp/evidence 6h 1900L +
-Estimate: lp/ifc 4h 750L +
-
 **J2 · Grow coverage.** Acquire adjacent A and B, then ask across both. Remove a thin strip and expect a gap. Move a link, edit twice without saving and reopen. Reuse matching source-local bytes across placements. Compare with fresh extraction. Prioritize the requested area, yield between new chunks, cancel and resume without re-exporting the prefix. Observe SDK `Documents`, `dotnet/Pe.Shared.RevitData/Space`, `Pe.Revit.Space`, `ts/packages/host-core/src/space` and host blob storage.
 
 Land one host selection rule here, shared by J4–10. Resolve the document, live opening or History point, evidence set, exact Work revisions, optional alternative revision and observed or rehearsed origin. Reject a wrong document or trial passed as reality even with an exact observation ID. Observe `host-contracts/src/operation-types.ts`, `host-core/src/space/replay.ts` and both read doors.
 
 Bind immutable input references when evaluating a retained answer. At capture distinguish those inputs from current Work. Verify both J0 revisions survive undo pruning and cache eviction. Keep A, then acquire B. Reopening the point still shows A’s original omissions. Only separately labelled analysis may use B after proving compatible source revisions and transforms. Measure retained bytes and eviction in `host-core/src/history` and `host-core/src/cache` before choosing budgets.
-
-**J3 · Skip expensive IFC expansion.** Bind the actual Chadds file to its source revision, units and placement. Compare independent native surfaces and picks, including a deliberately offset placement, replacement and unsupported shapes. Only verified coverage may inform exploratory answers. Keep native acquisition for RVT, missing or unsupported inputs. Kill the adapter if real end-to-end benefit disappears. Observe `Pe.Space`, `Pe.Revit.Space/Partition.cs` and `ts/apps/host/src/local`.
 
 Wave: 2 lp/engine lp/picture
 Estimate: lp/engine 8h 3800L -
@@ -70,9 +69,14 @@ From a recorded point retrieve a saved result, ask a never-recorded section ques
 
 Pin a real crossing. After restart reopen its placed subject, path, station, section, camera, measurement and omissions in Chromium. Have Pea identify the same obstruction. Hide it locally and repeat the sweep. Visibility cannot change the answer. Keep sampled gaps distinct from the full clearance verdict. J8 and J10 reuse this pin.
 
-Wave: 3 lp/work lp/domains
+Wave: 3 lp/work lp/domains lp/ifc
 Estimate: lp/work 7h 2100L +
 Estimate: lp/domains 6h 2300L -
+Estimate: lp/ifc 4h 750L +
+
+**J3 · Decide whether to bypass IFC expansion after J5.** Reuse J5’s Chadds timings and memory measurements. If native IFC acquisition no longer causes material stalls or retained memory pressure, close J3 with the measured decision and zero adapter code. Otherwise compare Turbo’s direct reader on the same workload through the new engine and picture. Keep it only for a measured end-to-end benefit with verified coverage.
+
+Bind the file to its source revision, units and placement. Compare independent native surfaces and picks, including a deliberately offset placement, replacement and unsupported shapes. Keep native acquisition for RVT, missing or unsupported inputs. Observe `Pe.Space`, `Pe.Revit.Space/Partition.cs` and `ts/apps/host/src/local`. J6–9 can proceed independently.
 
 **J6 · Fork a decision.** Fork three named layouts from one checkpoint. Preserve fan and duct Work, schedule evidence, script content and pins through eviction, restart and undo pruning. Observe `host-core/src/history`, `host-core/src/journal`, `host-contracts/src/agent`, `pe-routes.ts`, `ScheduleContracts.cs` and `heavy-read-stores.ts`.
 
