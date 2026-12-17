@@ -340,8 +340,9 @@ def progress(steps: list[dict]) -> list[str]:
             p.append(f"progress regressed: step {steps[i].get('name')} frame {frames[i - 1]} -> {frames[i]}")
     held: dict[tuple, dict] = {}
     for s in steps:
-        scene = next((json.loads(c["response"]) for c in reversed(dig(s, "network.requests") or [])
-                      if c.get("operation") == "revit.detail.space-scene" and c.get("response")), None)
+        scene = next((body for c in reversed(dig(s, "network.requests") or [])
+                      if c.get("operation") in ("revit.detail.space-scene", "space.query") and c.get("response")
+                      for body in (json.loads(c["response"]),) if body.get("focus") is not None), None)
         if not scene:
             continue
         key = s.get("system")
