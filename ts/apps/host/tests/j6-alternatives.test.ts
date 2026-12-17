@@ -9,7 +9,11 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalTargetKey, type CanonicalTarget } from "@pe/host-contracts/agent";
+import {
+  canonicalTargetKey,
+  documentKeySchema,
+  type CanonicalTarget,
+} from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
@@ -42,6 +46,22 @@ const liveRows = (stateDir: string) => {
         "SELECT kind, revision, doc_json AS json FROM subject WHERE scope_key LIKE ? ORDER BY kind",
       )
       .all(`%${DOC}`) as { kind: string; revision: number; json: string }[];
+  } finally {
+    db.close();
+  }
+};
+/** Every alternative row and every live Work row: what a refused stage must leave byte-identical. */
+const durableRows = (stateDir: string) => {
+  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
+  try {
+    return {
+      kv: db
+        .prepare("SELECT ns, key, value FROM kv WHERE ns LIKE 'alternative%' ORDER BY ns, key")
+        .all(),
+      subject: db
+        .prepare("SELECT kind, scope_key, revision, doc_json FROM subject ORDER BY scope_key, kind")
+        .all(),
+    };
   } finally {
     db.close();
   }
@@ -262,6 +282,50 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       const again = await get(host, `/pe/alternatives/${sibling.alternativeId}`);
       expect({ ...again, latest: 0 }).toEqual({ ...sibling, latest: 0 });
     }
+  } finally {
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("J6 stage: a reading of one document never writes into another document's alternative", async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-j6-"));
+  const host = await boot(stateRoot);
+  const other = documentKeySchema.parse("doc-other-offline");
+  try {
+    const grid = await read(host, groupedSchedule.scheduleId);
+    const point = await post(host, "/pe/history", { kind: "captured", document: other });
+    const y = await post(host, "/pe/alternatives", {
+      document: other,
+      point: point.id,
+      name: "Other Y",
+    });
+    const before = durableRows(host.stateDir);
+
+    const { error } = await post(
+      host,
+      "/pe/targets/stage",
+      {
+        document: DOC,
+        cell: { reading: grid, row: 1, column: 1 },
+        value: "6.1 A",
+        into: { kind: "alternative", alternativeId: y.alternativeId, expectedRevision: 0 },
+      },
+      409,
+    );
+    expect(error.details).toMatchObject({ problem: "selection.document-mismatch", status: 409 });
+    // Refused before any write: no revision, no evidence, no Work row moved.
+    expect(durableRows(host.stateDir)).toEqual(before);
+    const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
+    expect(yAfter).toEqual(y);
+    expect(yAfter.latest).toBe(0);
+
+    // Adopting Y now carries nothing of DOC into the other document's live Work.
+    await post(host, `/pe/alternatives/${y.alternativeId}/adopt`, { expectedRevision: 0 });
+    const otherRows = durableRows(host.stateDir).subject.filter((row) =>
+      String((row as { scope_key: string }).scope_key).includes(other),
+    );
+    expect(JSON.stringify(otherRows)).not.toContain("type-svz24");
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });
