@@ -80,6 +80,8 @@ internal static class SessionAcquisition {
         Aabb? HostBox
     );
 
+    private readonly record struct Gathered(ObservationKey Key, LocalGeometry Local);
+
     internal sealed record RecordedRegion(
         SearchedRegion Region,
         IReadOnlyList<RegionEntry> Entries,
@@ -212,7 +214,7 @@ internal static class SessionAcquisition {
     ) {
         List<RecordedRegion>? matchedRegions = null;
         RegionRebase? matchedRebase = null;
-        Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>? snapshot = null;
+        Dictionary<(SourceScope Scope, ObservationKey Key), Gathered>? snapshot = null;
         List<RecordedRegion>? exactCompatible = null;
         List<RecordedRegion>? rebasable = null;
 
@@ -252,10 +254,12 @@ internal static class SessionAcquisition {
         if (matchedRegions is null && rebasable is not null) {
             var unionPool = new List<RecordedRegion>(exactCompatible ?? []);
             var unionBoxes = unionPool.Select(c => c.Region.Reach).ToList();
+            // A union member's OutsideReach stamp is reported only once the union gathers; a miss reports real reasons only.
+            RegionRebase? unionPendingRebase = null;
             foreach (var candidate in rebasable) {
                 var observed = candidate.Entries.Select(e => new ObservedRegionElement(
                     e.Placement, e.Scope.Basis.Key, e.ElementId, e.Acquisition.SubjectUniqueId, e.Category, e.HostBox)).ToArray();
-                var deltas = CollectDeltas(world, candidate);
+                var deltas = RegionDeltas.Collect(world, candidate.Region);
                 var result = candidate.Region.Rebase(observed, world.Observations, deltas);
 
                 if (result.Region is { } validated && validated.CompatibilityGapIgnoringReach(asked) is null) {
@@ -275,12 +279,12 @@ internal static class SessionAcquisition {
 
                     unionPool.Add(candidate);
                     unionBoxes.Add(validated.Reach);
-                    matchedRebase ??= result.Rebase;
+                    unionPendingRebase ??= result.Rebase;
                     if (BoxCoverage.IsCovered(unionBoxes, asked.Reach)) {
                         lock (Sync) {
                             if (TryGatherLocked(unionPool, reachBoxes, wholeModelAsk, curves, out var gathered)) {
                                 matchedRegions = unionPool;
-                                matchedRebase = result.Rebase;
+                                matchedRebase = unionPendingRebase;
                                 snapshot = gathered;
                                 break;
                             }
@@ -289,8 +293,8 @@ internal static class SessionAcquisition {
                     continue;
                 }
 
-                if (matchedRebase is null
-                    || (matchedRebase.Kind == RegionRebaseKind.Gap && result.Rebase.Kind != RegionRebaseKind.Gap)) {
+                if (result.Rebase.Kind != RegionRebaseKind.OutsideReach && (matchedRebase is null
+                    || (matchedRebase.Kind == RegionRebaseKind.Gap && result.Rebase.Kind != RegionRebaseKind.Gap))) {
                     matchedRebase = result.Rebase;
                 }
                 lock (Sync) {
@@ -316,20 +320,19 @@ internal static class SessionAcquisition {
         Aabb[] reachBoxes,
         bool wholeModelAsk,
         bool curves,
-        out Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> gathered
+        out Dictionary<(SourceScope Scope, ObservationKey Key), Gathered> gathered
     ) {
-        gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>();
+        gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), Gathered>();
         foreach (var candidate in candidates) {
             foreach (var entry in candidate.Entries) {
                 if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
                 if (entry.Key is not { } obsKey) continue;
                 if (gathered.ContainsKey((entry.Scope, obsKey))) continue;
-                var lookupKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
-                if (!Geometries.TryGet((entry.Scope, lookupKey), out var cached)
-                    && !Geometries.TryGet((entry.Scope, obsKey), out cached)) {
-                    return false;
-                }
-                gathered[(entry.Scope, obsKey)] = cached;
+                var meshKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
+                // Carry the key actually found, so a mesh-only capture never travels under a NativeCurves key.
+                if (Geometries.TryGet((entry.Scope, meshKey), out var cached)) gathered[(entry.Scope, obsKey)] = new(meshKey, cached);
+                else if (Geometries.TryGet((entry.Scope, obsKey), out cached)) gathered[(entry.Scope, obsKey)] = new(obsKey, cached);
+                else return false;
             }
         }
         return true;
@@ -338,7 +341,7 @@ internal static class SessionAcquisition {
     private static void AdoptRegionsIntoWorld(
         World world,
         IReadOnlyList<RecordedRegion> matches,
-        Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> snapshot,
+        Dictionary<(SourceScope Scope, ObservationKey Key), Gathered> snapshot,
         Aabb[] reachBoxes,
         bool wholeModelAsk,
         bool curves
@@ -358,7 +361,7 @@ internal static class SessionAcquisition {
                     bucket.Captured.Add(new CapturedElement(entry.ElementId, entry.Acquisition.SubjectUniqueId, entry.Category, null, null, entry.Acquisition));
                     continue;
                 }
-                var local = snapshot[(entry.Scope, obsKey)];
+                var (foundKey, local) = snapshot[(entry.Scope, obsKey)];
                 var placed = Place(local, partition.Source, partition.Transform, includeCurves: curves);
                 var added = 0;
                 var start = 0;
@@ -380,7 +383,7 @@ internal static class SessionAcquisition {
                         ? entry.Acquisition
                         : entry.Acquisition with { Outcome = AcquisitionOutcome.Empty, Reason = AcquisitionReason.None };
                     bucket.Outcomes.Add(outcome);
-                    bucket.Captured.Add(new CapturedElement(entry.ElementId, outcome.SubjectUniqueId, entry.Category, obsKey, local, outcome));
+                    bucket.Captured.Add(new CapturedElement(entry.ElementId, outcome.SubjectUniqueId, entry.Category, foundKey, local, outcome));
                 }
             }
         }
@@ -389,81 +392,6 @@ internal static class SessionAcquisition {
             var bucket = sinks[partition.Placement];
             partition.AdoptReused(bucket.Tris.ToArray(), bucket.Rows.ToArray(), bucket.Outcomes, bucket.Captured);
         }
-    }
-
-    private static SourceChangeDelta[] CollectDeltas(World world, RecordedRegion candidate) {
-        var partitionsByPlacement = world.Partitions.ToDictionary(p => p.Placement);
-        var currentByPlacement = world.Observations.ToDictionary(s => s.Placement);
-        var deltas = new List<SourceChangeDelta>(candidate.Region.Sources.Count);
-
-        foreach (var prior in candidate.Region.Sources) {
-            if (prior.Availability != SceneSourceState.Loaded) continue;
-            if (!partitionsByPlacement.TryGetValue(prior.Placement, out var partition)
-                || !currentByPlacement.TryGetValue(prior.Placement, out var current)
-                || prior.Revision.Basis is not { } priorBasis
-                || current.Revision.Basis is not { } currentBasis) {
-                deltas.Add(new SourceChangeDelta(prior.Placement, null, Complete: false, [], [], [],
-                    "Missing loaded source document or SDK basis."));
-                continue;
-            }
-
-            if (priorBasis == currentBasis) {
-                deltas.Add(new SourceChangeDelta(prior.Placement, new DocumentChangeSpan(priorBasis, currentBasis),
-                    Complete: true, [], [], []));
-                continue;
-            }
-
-            var interval = PeDocumentIdentity.ChangesSince(partition.Doc, priorBasis.ToSdk());
-            var afterSdk = PeDocumentIdentity.Observe(partition.Doc);
-            var span = new DocumentChangeSpan(priorBasis, afterSdk.ToWire());
-            var opacity = DocumentIntervalPolicy.CheckInterval(interval, priorBasis.ToSdk(), afterSdk);
-            if (opacity.IsOpaque) {
-                deltas.Add(new SourceChangeDelta(prior.Placement, span, Complete: false, [], [], [], opacity.Reason));
-                continue;
-            }
-
-            var addedIds = new HashSet<long>();
-            var modifiedIds = new HashSet<long>();
-            var deletedIds = new HashSet<long>();
-            foreach (var change in interval.Changes) {
-                foreach (var id in change.Added) addedIds.Add(id);
-                foreach (var id in change.Modified) modifiedIds.Add(id);
-                foreach (var id in change.Deleted) deletedIds.Add(id);
-            }
-
-            var added = ReadChangedBoxes(partition, addedIds, deletedIds);
-            var modified = ReadChangedBoxes(partition, modifiedIds, deletedIds);
-            deltas.Add(new SourceChangeDelta(prior.Placement, span, Complete: true, added, modified, deletedIds.ToArray()));
-        }
-
-        return deltas.ToArray();
-    }
-
-    private static ChangedElementBox[] ReadChangedBoxes(Partition partition, HashSet<long> ids, HashSet<long> deletedIds) {
-        if (ids.Count == 0) return [];
-        var result = new List<ChangedElementBox>(ids.Count);
-        foreach (var id in ids) {
-            var element = partition.Doc.GetElement(id.ToElementId());
-            if (element is null) {
-                if (deletedIds.Contains(id)) continue;
-                result.Add(new ChangedElementBox(id, null, null, null, Readable: false));
-                continue;
-            }
-            var subject = element switch {
-                Level => ChangeSubject.Level,
-                ElementType => ChangeSubject.ElementType,
-                ImportInstance => ChangeSubject.Import,
-                _ => ChangeSubject.Obstacle
-            };
-            if (subject is ChangeSubject.Level or ChangeSubject.ElementType) {
-                result.Add(new ChangedElementBox(id, element.UniqueId, null, null, true, subject));
-                continue;
-            }
-            if (!Partition.IsObstacleCandidate(element)) continue;
-            result.Add(new ChangedElementBox(id, element.UniqueId, element.Category?.Name,
-                partition.SceneBounds(element), true, subject));
-        }
-        return result.ToArray();
     }
 
     /// <summary>The one placement law for every Revit path (cold capture, warm session hit, scene): source-local rows and

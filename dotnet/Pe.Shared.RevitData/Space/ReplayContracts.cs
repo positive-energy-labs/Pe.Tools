@@ -110,8 +110,9 @@ public sealed record PlacedSourceSnapshot(
 
 /// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
 /// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.
-/// When composed from multiple compatible searched regions, <see cref="Regions" /> holds each exact constituent region while
-/// <see cref="Region" /> holds the primary/bounding region for backward-compatible wire consumers.</summary>
+/// When composed from multiple compatible searched regions, <see cref="Regions" /> is the sole coverage authority and holds
+/// each exact constituent region. <see cref="Region" /> is then only the shared identity/basis summary: its rules carry one
+/// reach box per constituent, so it never certifies coverage on its own (a reader that drops <see cref="Regions" /> gets a gap).</summary>
 public sealed record SpaceObservationSnapshot(
     int SchemaVersion,
     string ObservationId,

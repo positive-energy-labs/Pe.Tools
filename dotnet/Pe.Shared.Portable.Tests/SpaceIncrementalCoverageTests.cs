@@ -256,8 +256,8 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(outsideHull.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(outsideHull.Gap.RegionGap, Is.EqualTo(RegionGap.OutsideReach));
 
-        var uncovered = BoxCoverage.UncoveredBoxes([legA, legB], new Aabb(2, 1, 1, 30, 15, 9));
-        Assert.That(uncovered, Is.EqualTo(new[] { new Aabb(16, 10, 1, 30, 15, 9) }));
+        Assert.That(BoxCoverage.IsCovered([legA, legB], new Aabb(2, 1, 1, 30, 9, 9)), Is.True);
+        Assert.That(BoxCoverage.IsCovered([legA, legB], new Aabb(16, 10, 1, 30, 15, 9)), Is.False);
     }
 
     // -------------------------------------------------------------------------
@@ -270,27 +270,17 @@ public sealed class SpaceIncrementalCoverageTests {
     public void RemovingThinStripBetweenOrInsideAAndBYieldsOutsideReachAcrossStripWhileSubRegionsRemainAnswered(double stripWidthFt) {
         var reachA = new Aabb(0, 0, 0.5, 16, 20, 11.5);
         var reachB = new Aabb(16, 0, 0.5, 32, 20, 11.5);
-        var (snapA, _) = BuildSnapshot("obs-strip-A", reachA);
-        var (snapB, _) = BuildSnapshot("obs-strip-B", reachB);
-        var composed = SpaceReplay.Compose([snapA, snapB]).Snapshot!;
+        SpaceObservationSnapshot ComposePieces(params Aabb[] pieces) => SpaceReplay.Compose(
+            pieces.Select((piece, i) => BuildSnapshot($"obs-strip-{i}", piece).Snapshot).ToArray()).Snapshot!;
 
-        // 2a. Remove a thin strip centered right at the A|B boundary X = 16.
+        // 2a. A and B were searched, minus a thin strip centered right at the A|B boundary X = 16.
         var half = stripWidthFt * 0.5;
         var seamStrip = new Aabb(16.0 - half, 0, 0.5, 16.0 + half, 20, 11.5);
-        var strippedRegions = composed.Regions!.Subtract(seamStrip);
-        Assert.That(strippedRegions, Has.Count.EqualTo(2));
-
-        var uncovered = BoxCoverage.UncoveredBoxes(strippedRegions.Select(r => r.Reach).ToArray(), new Aabb(0, 0, 0.5, 32, 20, 11.5));
-        Assert.That(uncovered, Is.EqualTo(new[] { seamStrip }));
-
-        var strippedSnapshot = composed with {
-            Region = composed.Region with {
-                Rules = composed.Region.Rules with {
-                    Reach = strippedRegions.Select(r => (IReadOnlyList<double>)BoxCoverage.BoxCorners(r.Reach)).ToArray()
-                }
-            },
-            Regions = strippedRegions
-        };
+        var strippedSnapshot = ComposePieces(reachA with { MaxX = 16.0 - half }, reachB with { MinX = 16.0 + half });
+        Assert.That(strippedSnapshot.Regions, Has.Count.EqualTo(2));
+        var strippedBoxes = strippedSnapshot.Regions!.Select(r => r.Reach).ToArray();
+        Assert.That(BoxCoverage.IsCovered(strippedBoxes, seamStrip), Is.False);
+        Assert.That(BoxCoverage.IsCovered(strippedBoxes, new Aabb(0, 0, 0.5, 32, 20, 11.5)), Is.False);
 
         var emptyChunks = new Dictionary<string, byte[]>();
 
@@ -342,18 +332,8 @@ public sealed class SpaceIncrementalCoverageTests {
 
         // 2b. Remove a thin strip strictly INSIDE A (at X = 8): splits A into [0..8-half] and [8+half..16],
         //     while right-of-strip + B ([8+half..32]) STILL merges seamlessly across X = 16!
-        var interiorStrip = new Aabb(8.0 - half, 0, 0.5, 8.0 + half, 20, 11.5);
-        var interiorSplit = composed.Regions!.Subtract(interiorStrip);
-        Assert.That(interiorSplit, Has.Count.EqualTo(3));
-
-        var interiorSnapshot = composed with {
-            Region = composed.Region with {
-                Rules = composed.Region.Rules with {
-                    Reach = interiorSplit.Select(r => (IReadOnlyList<double>)BoxCoverage.BoxCorners(r.Reach)).ToArray()
-                }
-            },
-            Regions = interiorSplit
-        };
+        var interiorSnapshot = ComposePieces(reachA with { MaxX = 8.0 - half }, reachA with { MinX = 8.0 + half }, reachB);
+        Assert.That(interiorSnapshot.Regions, Has.Count.EqualTo(3));
 
         var acrossInteriorGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, interiorSnapshot,
@@ -537,36 +517,6 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(cache.TryGet(scopeNewEpoch, key, out _), Is.False, "Re-keyed fence epoch must not hit prior cache.");
         Assert.That(cache.TryGet(scopeWorksets, key, out _), Is.False, "Changed open worksets must not hit prior cache.");
 
-        // 4c. IncrementalAcquisitionRunner with SAME VersionGuid under rev 10 & reopened fence MUST re-acquire fresh geometry!
-        var checkpoint = new AcquisitionCheckpoint();
-        var acquisitions = 0;
-        LocalAcquisitionOutcome AcquireAt(Aabb box) {
-            acquisitions++;
-            var tris = Box(new(box.MinX, box.MinY, box.MinZ), new(box.MaxX, box.MaxY, box.MaxZ), 0);
-            var row = new PrimRow(0, 42, "duct-42", "Ducts", PrimKind.Solid, box, tris.Length);
-            return new LocalAcquisitionOutcome([row], tris, "Ducts", AcquisitionOutcome.Acquired, AcquisitionReason.None);
-        }
-
-        var candRev9 = new AcquisitionCandidate<Aabb>(0, 42, HostPlacement, scopeRev9, key, new Aabb(0, 0, 0, 2, 2, 2), true, new Aabb(0, 0, 0, 2, 2, 2));
-        var r1 = IncrementalAcquisitionPlanner.RunSlice([candRev9], null, null, checkpoint, cache, c => AcquireAt(c.Payload));
-        Assert.That(r1.PrefixReusedCount, Is.EqualTo(1), "Same exact scopeRev9 hits cache without re-reading.");
-        Assert.That(acquisitions, Is.Zero);
-
-        // Unsaved edit #1 moves geometry to [5..7] WITHOUT changing VersionGuid!
-        var candRev10 = candRev9 with { Scope = scopeRev10, Bounds = new Aabb(5, 0, 0, 7, 2, 2), Payload = new Aabb(5, 0, 0, 7, 2, 2) };
-        var r2 = IncrementalAcquisitionPlanner.RunSlice([candRev10], null, null, checkpoint, cache, c => AcquireAt(c.Payload));
-        Assert.That(r2.PrefixReusedCount, Is.Zero, "Revision advance with same VersionGuid MUST NOT reuse stale bytes.");
-        Assert.That(r2.NewlyAcquiredCount, Is.EqualTo(1));
-        Assert.That(acquisitions, Is.EqualTo(1));
-        Assert.That(r2.NewlyExportedChunks.Single().Ref.Sha256, Is.Not.EqualTo(staleChunk.Ref.Sha256));
-
-        // Reopen at rev 9 (new OpenId) with same VersionGuid MUST NOT reuse prior opening!
-        var candReopened = candRev9 with { Scope = scopeReopened };
-        var r3 = IncrementalAcquisitionPlanner.RunSlice([candReopened], null, null, checkpoint, cache, c => AcquireAt(c.Payload));
-        Assert.That(r3.PrefixReusedCount, Is.Zero, "New opening fence MUST NOT reuse prior opening bytes.");
-        Assert.That(r3.NewlyAcquiredCount, Is.EqualTo(1));
-        Assert.That(acquisitions, Is.EqualTo(2));
-
         // 4d. SearchedRegion.Rebase refuses reuse across reopen, opaque interval, or edited-inside-reach element.
         var (snapRev9, chunks9) = BuildSnapshot("obs-v9", new Aabb(0, 0, 0, 20, 20, 10), revision: 9);
         var reopenRebase = snapRev9.Region.Rebase([], [HostObs(revision: 9, fence: scopeReopened.Basis.Fence)], []);
@@ -598,148 +548,157 @@ public sealed class SpaceIncrementalCoverageTests {
     }
 
     // -------------------------------------------------------------------------
-    // Proof 5: Prioritized incremental acquisition + yield + cancel & resume
-    //          without re-reading or re-exporting the already-published prefix
+    // Proof 5: Prioritized acquisition order (Scene.cs) and source-local chunk
+    //          reuse across interrupted/resumed exports (SpaceSnapshot.cs)
     // -------------------------------------------------------------------------
 
+    private sealed record OrderedCandidate(int SourceIndex, long ElementId, Aabb Bounds, bool IsFocus = false);
+
     [Test]
-    public void PrioritizedAcquisitionAcquiresFocusFirstYieldsAndResumesAfterCancelWithoutReExportingPrefix() {
-        var hostScope = new SourceContentScope(Basis("host-doc", 9), "1");
+    public void OrderCandidatesRanksFocusThenNearestContextWithDeterministicTieBreak() {
         var focusBox = new Aabb(10, 10, 0, 20, 20, 10); // center (15, 15, 5)
         var focusIndex = new SceneFocusIndex([new Aabb(14, 14, 4, 16, 16, 6)]);
 
-        AcquisitionCandidate<Aabb> MakeCandidate(long id, Aabb box, bool isFocus = false, Placement? placement = null, SourceContentScope? scope = null, string? docKey = null) {
-            var dk = docKey ?? "host-doc";
-            return new(
-                SourceIndex: dk == "host-doc" ? 0 : 1,
-                ElementId: id,
-                Placement: placement ?? HostPlacement,
-                Scope: scope ?? hostScope,
-                Key: new ObservationKey(dk, $"el-{id}", $"v-{id}", RepresentationKind.NativeMesh),
-                Bounds: box,
-                IsFocus: isFocus,
-                Payload: box);
-        }
-
-        // Deliberately supply candidates in reverse/shuffled order: far context first, focus last!
+        // Deliberately supplied far context first, focus last.
         var candidates = new[] {
-            MakeCandidate(600, new Aabb(90, 90, 0, 92, 92, 2)),                // farthest context
-            MakeCandidate(500, new Aabb(35, 15, 0, 37, 17, 2)),                // mid context
-            MakeCandidate(400, new Aabb(22, 15, 0, 24, 17, 2)),                // near context (just outside focusBox)
-            MakeCandidate(300, new Aabb(18, 18, 4, 19, 19, 6)),                // inside focusBox (further from focus)
-            MakeCandidate(200, new Aabb(15, 15, 4, 16, 16, 6)),                // inside focusBox (touching focus)
-            MakeCandidate(100, new Aabb(14, 14, 4, 16, 16, 6), isFocus: true)  // explicit focus element
+            new OrderedCandidate(0, 600, new Aabb(90, 90, 0, 92, 92, 2)),            // farthest context
+            new OrderedCandidate(0, 500, new Aabb(35, 15, 0, 37, 17, 2)),            // mid context
+            new OrderedCandidate(0, 400, new Aabb(22, 15, 0, 24, 17, 2)),            // near context (just outside focusBox)
+            new OrderedCandidate(0, 300, new Aabb(18, 18, 4, 19, 19, 6)),            // inside focusBox (further from focus)
+            new OrderedCandidate(0, 200, new Aabb(15, 15, 4, 16, 16, 6)),            // inside focusBox (touching focus)
+            new OrderedCandidate(0, 100, new Aabb(14, 14, 4, 16, 16, 6), IsFocus: true) // explicit focus element
         };
 
-        // Verify deterministic prioritization with explicit focus index.
         var ordered = IncrementalAcquisitionPlanner.OrderCandidates(
             candidates, focusIndex, focusBox, c => c.Bounds, c => c.IsFocus, c => c.SourceIndex, c => c.ElementId);
-        Assert.That(ordered.Select(c => c.ElementId).ToArray(), Is.EqualTo(new long[] { 100, 200, 300, 400, 500, 600 }));
+        Assert.That(ordered.Select(c => c.ElementId), Is.EqualTo(new long[] { 100, 200, 300, 400, 500, 600 }));
 
-        // Verify bounds-only prioritization (empty SceneFocusIndex -> still prioritizes interior of focusBox nearest center (15,15,5)!).
-        // Both 100 and 200 contain (15,15,5) (distance 0), tie-broken deterministically by ElementId (100 < 200), then 300, then exterior context.
-        var orderedBoundsOnly = IncrementalAcquisitionPlanner.OrderCandidates(
+        // Bounds-only (empty focus index): interior elements nearest the area center first, ties by (source, element id).
+        var boundsOnly = IncrementalAcquisitionPlanner.OrderCandidates(
             candidates.Select(c => c with { IsFocus = false }).ToArray(),
             new SceneFocusIndex([]), focusBox, c => c.Bounds, c => c.IsFocus, c => c.SourceIndex, c => c.ElementId);
-        Assert.That(orderedBoundsOnly.Take(3).Select(c => c.ElementId).ToArray(), Is.EqualTo(new long[] { 100, 200, 300 }),
-            "Bounds-only request must still prioritize interior elements nearest center before surrounding context.");
-        Assert.That(orderedBoundsOnly.Skip(3).Select(c => c.ElementId).ToArray(), Is.EqualTo(new long[] { 400, 500, 600 }));
+        Assert.That(boundsOnly.Select(c => c.ElementId), Is.EqualTo(new long[] { 100, 200, 300, 400, 500, 600 }));
 
-        var checkpoint = new AcquisitionCheckpoint();
-        var chunkCache = new SourceLocalChunkCache();
-        var acquiredOrder = new List<long>();
-        var encodedOrder = new List<long>();
-        var nowTicks = 0L;
+        // Equal rank: lower source index, then lower element id, regardless of input order.
+        var tied = IncrementalAcquisitionPlanner.OrderCandidates(
+            new[] { new OrderedCandidate(1, 7, focusBox), new OrderedCandidate(0, 9, focusBox), new OrderedCandidate(0, 8, focusBox) },
+            null, null, c => c.Bounds, c => c.IsFocus, c => c.SourceIndex, c => c.ElementId);
+        Assert.That(tied.Select(c => (c.SourceIndex, c.ElementId)), Is.EqualTo(new[] { (0, 8L), (0, 9L), (1, 7L) }));
+    }
 
-        LocalAcquisitionOutcome Acquire(AcquisitionCandidate<Aabb> c) {
-            acquiredOrder.Add(c.ElementId);
-            nowTicks += 10_000;
-            var b = c.Payload;
-            var tris = Box(new(b.MinX, b.MinY, b.MinZ), new(b.MaxX, b.MaxY, b.MaxZ), 0);
-            var row = new PrimRow(0, c.ElementId, c.Key.UniqueId, "Ducts", PrimKind.Solid, b, tris.Length);
-            return new LocalAcquisitionOutcome([row], tris, "Ducts", AcquisitionOutcome.Acquired, AcquisitionReason.None);
-        }
-
-        EncodedGeometryChunk Encode(AcquisitionCandidate<Aabb> c, LocalAcquisitionOutcome local) {
-            encodedOrder.Add(c.ElementId);
-            return SpaceGeometryChunkCodec.Encode(c.Key, local.Category, local.Rows, local.Triangles, local.Precision);
-        }
-
-        // Slice 1: budget = 2 elements -> acquires focus (100) + nearest interior (200), then yields cleanly!
-        var slice1 = IncrementalAcquisitionPlanner.RunSlice(
-            candidates, focusIndex, focusBox, checkpoint, chunkCache, Acquire, Encode,
-            sliceMaxElements: 2,
-            timestampProvider: () => nowTicks,
-            ticksPerSecond: 10_000_000);
-
-        Assert.That(slice1.Status, Is.EqualTo(AcquisitionSliceStatus.Yielded));
-        Assert.That(slice1.LimitReason, Is.EqualTo("slice-budget"));
-        Assert.That(slice1.PrefixReusedCount, Is.Zero);
-        Assert.That(slice1.NewlyAcquiredCount, Is.EqualTo(2));
-        Assert.That(slice1.NewlyExportedChunkCount, Is.EqualTo(2));
-        Assert.That(slice1.RemainingCount, Is.EqualTo(4));
-        Assert.That(acquiredOrder, Is.EqualTo(new long[] { 100, 200 }));
-        Assert.That(encodedOrder, Is.EqualTo(new long[] { 100, 200 }));
-
-        // Slice 2: resume, then cancel mid-run right after acquiring candidate #3 (300)!
-        using var cts = new CancellationTokenSource();
-        var slice2 = IncrementalAcquisitionPlanner.RunSlice(
-            candidates, focusIndex, focusBox, checkpoint, chunkCache,
-            c => {
-                var res = Acquire(c);
-                if (c.ElementId == 300) cts.Cancel();
-                return res;
-            },
-            Encode,
-            cancellation: cts.Token,
-            timestampProvider: () => nowTicks,
-            ticksPerSecond: 10_000_000);
-
-        Assert.That(slice2.Status, Is.EqualTo(AcquisitionSliceStatus.Cancelled));
-        Assert.That(slice2.PrefixReusedCount, Is.EqualTo(2), "Prefix [100, 200] must be skipped as already published.");
-        Assert.That(slice2.NewlyAcquiredCount, Is.EqualTo(1));
-        Assert.That(slice2.NewlyExportedChunkCount, Is.EqualTo(1));
-        Assert.That(slice2.RemainingCount, Is.EqualTo(3));
-        Assert.That(checkpoint.PublishedChunks, Has.Count.EqualTo(3), "Cancelled run must preserve entire published prefix.");
-        Assert.That(acquiredOrder, Is.EqualTo(new long[] { 100, 200, 300 }), "Zero re-reads of Slice 1 prefix.");
-        Assert.That(encodedOrder, Is.EqualTo(new long[] { 100, 200, 300 }), "Zero re-exports of Slice 1 prefix.");
-
-        // Slice 3: resume after cancel and complete sub-region A!
-        var regionA = new Aabb(0, 0, 0, 50, 50, 10);
-        var slice3 = IncrementalAcquisitionPlanner.RunSlice(
-            candidates, focusIndex, focusBox, checkpoint, chunkCache, Acquire, Encode,
-            subRegionToComplete: regionA,
-            timestampProvider: () => nowTicks,
-            ticksPerSecond: 10_000_000);
-
-        Assert.That(slice3.Status, Is.EqualTo(AcquisitionSliceStatus.Completed));
-        Assert.That(slice3.PrefixReusedCount, Is.EqualTo(3), "All 3 previously published chunks must be reused.");
-        Assert.That(slice3.NewlyAcquiredCount, Is.EqualTo(3));
-        Assert.That(slice3.NewlyExportedChunkCount, Is.EqualTo(3));
-        Assert.That(slice3.RemainingCount, Is.Zero);
-        Assert.That(acquiredOrder, Is.EqualTo(new long[] { 100, 200, 300, 400, 500, 600 }),
-            "Every candidate acquired exactly once across yield + cancel + resume.");
-        Assert.That(encodedOrder, Is.EqualTo(new long[] { 100, 200, 300, 400, 500, 600 }),
-            "Every chunk exported exactly once across yield + cancel + resume (zero prefix re-exports).");
-
-        // Uncovered remainder planning for growing target A ∪ B returns ONLY B!
-        var targetAB = new Aabb(0, 0, 0, 100, 50, 10);
-        var remainder = checkpoint.UncoveredRemainder(targetAB);
-        Assert.That(remainder, Is.EqualTo(new[] { new Aabb(50, 0, 0, 100, 50, 10) }));
-
-        // Placing an already-published linked source element at a SECOND placement reuses its PESG bytes with zero re-export!
+    [Test]
+    public void SourceLocalChunkCacheKeepsExportedPrefixAcrossInterruptedResumeAndNeverHoldsFailedReads() {
+        var hostScope = new SourceContentScope(Basis("host-doc", 9), "1");
         var linkScope = new SourceContentScope(Basis("link-doc", 5, source: "link-doc:link"), "");
-        var linkCand1 = MakeCandidate(700, new Aabb(10, 10, 0, 12, 12, 2), placement: new("host-doc", "inst-A"), scope: linkScope, docKey: "link-doc");
-        var linkCand2 = MakeCandidate(700, new Aabb(60, 10, 0, 62, 12, 2), placement: new("host-doc", "inst-B"), scope: linkScope, docKey: "link-doc");
+        var cache = new SourceLocalChunkCache();
+        var encodes = new List<string>();
 
-        var linkSlice1 = IncrementalAcquisitionPlanner.RunSlice([linkCand1], null, null, checkpoint, chunkCache, Acquire, Encode);
-        Assert.That(linkSlice1.NewlyExportedChunkCount, Is.EqualTo(1));
+        // The SpaceSnapshot export protocol: a failed read gets no chunk; otherwise reuse the cached chunk or encode once.
+        (SourceContentScope Scope, ObservationKey Key, Aabb Box, bool Failed) Element(SourceContentScope scope, string doc, long id, bool failed = false) =>
+            (scope, new ObservationKey(doc, $"el-{id}", $"v-{id}", RepresentationKind.NativeMesh), new Aabb(id, 0, 0, id + 1, 1, 1), failed);
+        string? Export((SourceContentScope Scope, ObservationKey Key, Aabb Box, bool Failed) e) {
+            if (e.Failed) return null;
+            if (cache.TryGet(e.Scope, e.Key, out var cached)) return cached.Ref.Sha256;
+            encodes.Add(e.Key.UniqueId);
+            var chunk = EncodeSolidBox(e.Key.SourceDocumentKey, (long)e.Box.MinX, e.Key.UniqueId, e.Box, e.Key.VersionGuid);
+            Assert.That(cache.Put(e.Scope, e.Key, chunk), Is.True);
+            return chunk.Ref.Sha256;
+        }
 
-        var linkSlice2 = IncrementalAcquisitionPlanner.RunSlice([linkCand2], null, null, checkpoint, chunkCache, Acquire, Encode);
-        Assert.That(linkSlice2.PrefixReusedCount, Is.EqualTo(1));
-        Assert.That(linkSlice2.NewlyAcquiredCount, Is.Zero);
-        Assert.That(linkSlice2.NewlyExportedChunkCount, Is.Zero, "Second placement of same source-local element never re-exports chunk.");
-        Assert.That(linkSlice2.NewlyPlacedElements.Single().ChunkSha256, Is.EqualTo(linkSlice1.NewlyPlacedElements.Single().ChunkSha256));
+        var elements = new[] {
+            Element(hostScope, "host-doc", 1), Element(hostScope, "host-doc", 2), Element(hostScope, "host-doc", 3, failed: true),
+            Element(hostScope, "host-doc", 4), Element(linkScope, "link-doc", 5)
+        };
+
+        // Interrupted export: only the first two elements were written before cancel.
+        var firstPass = elements.Take(2).Select(Export).ToArray();
+        Assert.That(encodes, Is.EqualTo(new[] { "el-1", "el-2" }));
+
+        // Resumed export replays the whole list: the prefix comes from the cache, the rest encodes exactly once.
+        var resumed = elements.Select(Export).ToArray();
+        Assert.That(resumed.Take(2), Is.EqualTo(firstPass));
+        Assert.That(encodes, Is.EqualTo(new[] { "el-1", "el-2", "el-4", "el-5" }), "No prefix chunk is re-encoded.");
+        Assert.That(resumed[2], Is.Null);
+        Assert.That(cache.Contains(hostScope, elements[2].Key), Is.False, "A failed read never enters the chunk cache.");
+
+        // A second placement of the same linked element reuses its source-local bytes; a third pass encodes nothing.
+        Assert.That(Export(elements[4]), Is.EqualTo(resumed[4]));
+        Assert.That(elements.Select(Export), Is.EqualTo(resumed));
+        Assert.That(encodes, Has.Count.EqualTo(4));
+
+        // Invalid inputs never enter, and an advanced revision prunes the older one.
+        var invalid = new SourceContentScope(new DocumentBasisRef("", "", new DocumentOpenFence("", "", 0), 0), "");
+        Assert.That(cache.Put(invalid, elements[0].Key, EncodeSolidBox("host-doc", 1, "el-1", elements[0].Box)), Is.False);
+        Assert.That(cache.Put(hostScope, elements[0].Key, null!), Is.False);
+        var rev10 = new SourceContentScope(Basis("host-doc", 10), "1");
+        Assert.That(cache.Put(rev10, elements[0].Key, EncodeSolidBox("host-doc", 1, "el-1", elements[0].Box)), Is.True);
+        Assert.That(cache.Contains(hostScope, elements[1].Key), Is.False, "Older revision chunks are pruned once the source advances.");
+        Assert.That(cache.Contains(linkScope, elements[4].Key), Is.True, "Other sources are untouched.");
+    }
+
+    // -------------------------------------------------------------------------
+    // Compose: Regions is the sole coverage authority; disjoint rules refuse
+    // -------------------------------------------------------------------------
+
+    private static SpaceObservationSnapshot RuledSnapshot(string id, Aabb reach, string[] categories, string[] layers) {
+        var (snap, _) = BuildSnapshot(id, reach);
+        return snap with { Region = snap.Region with { Rules = snap.Region.Rules with { Categories = categories, Layers = layers } } };
+    }
+
+    private static SearchedRegion AskAllCategories(Aabb reach) => new("host-doc", OpenFence, 9, reach,
+        new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], "native-mesh", true),
+        [], [HostObs()]);
+
+    [Test]
+    public void ComposeRefusesDisjointCategoryRestrictionsInsteadOfWideningToUnrestricted() {
+        var ducts = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), ["Ducts"], []);
+        var pipes = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), ["Pipes"], []);
+        var refused = SpaceReplay.Compose([ducts, pipes]);
+        Assert.That(refused.Snapshot, Is.Null);
+        Assert.That(refused.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
+
+        // Overlapping restrictions keep the intersection; an unrestricted side never widens the restricted one.
+        var both = RuledSnapshot("C", new Aabb(10, 0, 0, 20, 10, 10), ["Pipes", "ducts"], []);
+        var all = RuledSnapshot("D", new Aabb(20, 0, 0, 30, 10, 10), [], []);
+        var composed = SpaceReplay.Compose([ducts, both, all]).Snapshot!;
+        Assert.That(composed.Region.Rules.Categories, Is.EqualTo(new[] { "Ducts" }));
+        Assert.That(composed.Region.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 29, 9, 9))), Is.Not.Null);
+        Assert.That(composed.Regions!.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 29, 9, 9))), Is.Not.Null);
+    }
+
+    [Test]
+    public void ComposeRefusesMismatchedLayerRestrictionsInsteadOfWideningToUnrestricted() {
+        var l1 = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), [], ["L1"]);
+        var l2 = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), [], ["L2"]);
+        var refused = SpaceReplay.Compose([l1, l2]);
+        Assert.That(refused.Snapshot, Is.Null);
+        Assert.That(refused.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
+
+        var unrestricted = RuledSnapshot("C", new Aabb(10, 0, 0, 20, 10, 10), [], []);
+        var composed = SpaceReplay.Compose([l1, unrestricted]).Snapshot!;
+        Assert.That(composed.Region.Rules.Layers, Is.EqualTo(new[] { "L1" }));
+    }
+
+    [Test]
+    public void ComposedSummaryRegionNeverCertifiesCoverageWhenRegionsAreDropped() {
+        var a = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), [], []);
+        var b = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), [], []);
+        var composed = SpaceReplay.Compose([a, b]).Snapshot!;
+        var asked = AskAllCategories(new Aabb(1, 1, 1, 19, 9, 9));
+
+        // Even when A and B tile their hull exactly with identical rules, only Regions may certify the union.
+        Assert.That(composed.Regions!.CoverageGap(asked), Is.Null);
+        Assert.That(composed.Region.Rules.CoversBox(composed.Region.Reach), Is.False);
+        Assert.That(composed.Region.CoverageGap(asked), Is.EqualTo(RegionGap.OutsideReach));
+
+        SpaceReplayResponse Corridor(SpaceObservationSnapshot snapshot) => SpaceReplay.Execute(
+            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot,
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([1, 1, 1, 19, 9, 9]))),
+            new Dictionary<string, byte[]>());
+        Assert.That(Corridor(composed).Status, Is.EqualTo(SpaceReplayStatus.Answered));
+        var regionOnly = Corridor(composed with { Regions = null });
+        Assert.That(regionOnly.Status, Is.EqualTo(SpaceReplayStatus.Gap));
+        Assert.That(regionOnly.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
     }
 
     // -------------------------------------------------------------------------
