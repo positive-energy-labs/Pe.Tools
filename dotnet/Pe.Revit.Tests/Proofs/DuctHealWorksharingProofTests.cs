@@ -5,15 +5,16 @@ using Pe.Shared.RevitData.Ducts;
 namespace Pe.Revit.Tests.Proofs;
 
 /// <summary>
-///     Documents what a `ducts.heal` preview leaves in central on a workshared model (D8 drive 2026-10-30: probe-sheet's
-///     cloud Chadds refused to close with "You still have elements editable" after previews only). The fixture is the
-///     pinned proof's ring, made a file-based central in a temp folder and opened as a new local that owns nothing; a
-///     cap preview then rolls back. The question is whether the rolled-back edit still borrowed the duct it touched.
+///     Documents how the single native rehearsal owner (<c>RehearsalRunner</c>) gates a <c>ducts.heal</c> preview
+///     on a workshared model (J1 arm 2 / D8 drive 2026-10-30). The fixture is the pinned proof's ring, made a
+///     file-based central in a temp folder and opened as a new local that owns nothing; a cap preview mutates an
+///     existing element, so the portable legality gate refuses it before opening any transaction and leaves zero
+///     elements borrowed.
 /// </summary>
 [TestFixture]
 public sealed class DuctHealWorksharingProofTests {
     [Test]
-    public void A_rolled_back_heal_preview_and_what_it_leaves_borrowed(UIApplication uiapp) {
+    public void A_workshared_heal_preview_refuses_before_opening_a_transaction_and_borrows_nothing(UIApplication uiapp) {
         var app = uiapp.Application;
         RevitTestFailureGuard.EnsureInstalled(app);
         var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"pe-heal-ws-{Guid.NewGuid():N}")).FullName;
@@ -34,7 +35,7 @@ public sealed class DuctHealWorksharingProofTests {
         try {
             // The central keeps its creator's worksets editable; give everything back so the local starts owning nothing.
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
-            var end =DuctHealPinnedProofTests.End(doc.GetElement(duct), new XYZ(10, 0, 10));
+            var end = DuctHealPinnedProofTests.End(doc.GetElement(duct), new XYZ(10, 0, 10));
             var before = WorksharingUtils.GetCheckoutStatus(doc, duct);
             var request = new DuctHealRequest([
                 new DuctHealGroup("ring", [new DuctHealItem("cap", DuctHealKind.Cap, DuctHealPinnedProofTests.Key(end), null)])
@@ -45,9 +46,11 @@ public sealed class DuctHealWorksharingProofTests {
             TestContext.Out.WriteLine($"duct {duct.Value()} checkout before {before}, after {after}; modified {doc.IsModified}");
             Assert.Multiple(() => {
                 Assert.That(before, Is.EqualTo(CheckoutStatus.NotOwned), "the fresh local must own nothing");
-                Assert.That(result.Items.Single().Outcome, Is.EqualTo("planned"), result.Items.Single().Reason);
-                // The finding: a preview that changes nothing must leave nothing borrowed.
-                Assert.That(after, Is.EqualTo(CheckoutStatus.NotOwned), "the rolled-back preview left the duct borrowed in central");
+                Assert.That(result.Outcome, Is.EqualTo("refused"));
+                Assert.That(result.Items.Single().Outcome, Is.EqualTo("refused"));
+                Assert.That(result.Items.Single().Reason, Does.Contain("workshared"));
+                Assert.That(after, Is.EqualTo(CheckoutStatus.NotOwned), "refused preview must leave zero elements borrowed");
+                Assert.That(doc.IsModified, Is.False);
             });
         } finally {
             Try(() => WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions()));
