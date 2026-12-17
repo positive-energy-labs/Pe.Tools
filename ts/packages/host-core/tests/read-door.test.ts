@@ -17,6 +17,7 @@ import { z } from "zod";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
+import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { spaceObservationsLayer } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
@@ -179,7 +180,11 @@ function makeTestReadHost(options: {
 
   // The real History, Space store and selection resolver over the same in-memory authority.
   const historyLayer = designSelectionResolverLayer.pipe(
-    Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+    Layer.provideMerge(
+      checkpointHistoryLayer.pipe(
+        Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+      ),
+    ),
     Layer.provideMerge(workRoutesLayer),
   );
 
