@@ -181,8 +181,14 @@ const peDbs = (root: string): string[] =>
   });
 
 /** Live picture → bytes → sealed point → 40 other pictures evict the disposable bytes. */
+const WIDE_REACH: Aabb = { minX: -20, minY: -25, minZ: -15, maxX: 60, maxY: 45, maxZ: 30 };
 const sealThenEvict = async (h: Host) => {
-  await h.capture({ snapshot: occupiedSnapshot(), chunks: [beam.chunk.bytes] });
+  const base = occupiedSnapshot();
+  const snapshot = {
+    ...base,
+    searchedBoxes: [{ ...base.searchedBoxes[0], box: WIDE_REACH }],
+  };
+  await h.capture({ snapshot, chunks: [beam.chunk.bytes] });
   const first = await h.ask({ documentKey: DOC, question: sceneQ(5) });
   expect(outcome(first)).toEqual([200, "answered", undefined]);
   const digest = first.answer.artifact.id as string;

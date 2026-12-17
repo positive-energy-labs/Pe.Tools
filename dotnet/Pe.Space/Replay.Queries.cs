@@ -307,6 +307,19 @@ public static partial class SpaceReplay {
         return ctx.Answered(corridor: answer);
     }
 
+    private static SpaceDetail DetailForSceneContext(SceneContextRepresentation context) =>
+        context == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
+
+    internal static IReadOnlyList<SubjectExclusion> DeduplicateFocus(IReadOnlyList<SubjectExclusion>? focus) {
+        if (focus is not { Count: > 0 }) return [];
+        var seen = new HashSet<(Placement Placement, string UniqueId)>();
+        var list = new List<SubjectExclusion>(focus.Count);
+        foreach (var f in focus) {
+            if (seen.Add((f.Placement, f.SubjectUniqueId))) list.Add(f);
+        }
+        return list;
+    }
+
     private static bool TryParseScene(SceneReplayRequest? req, out SceneReplayRequest? parsed, out string? error) {
         parsed = null;
         if (req is null) { error = "Scene question requires a SceneReplayRequest payload."; return false; }
@@ -328,12 +341,152 @@ public static partial class SpaceReplay {
         if (!TryParseScene(req, out var sceneReq, out var error))
             return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        var dedupFocus = DeduplicateFocus(sceneReq!.Focus);
+        var dedupReq = dedupFocus.Count == (sceneReq.Focus?.Count ?? 0)
+            ? sceneReq
+            : sceneReq with { Focus = dedupFocus };
+        var overview = dedupReq.ContextRepresentation == SceneContextRepresentation.Overview;
+        var contextMode = dedupReq.ContextRepresentation;
+        var requiredDetail = DetailForSceneContext(contextMode);
+        var effectivePadding = overview ? dedupReq.ContextPaddingFt : Math.Max(5.0, dedupReq.ContextPaddingFt);
+
+        // If every requested focus member was unresolved before reaching the engine and there are no bounds,
+        // refuse honestly with Omitted (no live retry can resolve client-dropped ids).
+        if (dedupFocus.Count == 0 && dedupReq.Bounds is null && dedupReq.UnresolvedElementIds is { Count: > 0 })
+            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                "No requested focus element could be resolved to a UniqueId.", RegionGap.Omitted);
+
+        // 1. Validate focus readings separately from context boxes: unrelated retained evidence NEVER answers for an unobserved focus.
+        var readingByKey = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
+        foreach (var fr in snapshot.FocusReadings ?? []) {
+            if (fr?.Subject is not null) readingByKey[(fr.Subject.Placement, fr.Subject.SubjectUniqueId)] = fr;
+        }
+        var elementByKey = new Dictionary<(Placement Placement, string UniqueId), (PlacedSourceSnapshot Source, PlacedElementRef Element)>();
+        foreach (var src in snapshot.Sources ?? []) {
+            foreach (var el in src.Elements ?? [])
+                elementByKey[(src.Placement, el.SubjectUniqueId)] = (src, el);
+        }
+        var frames = new Dictionary<Placement, Frame3>(snapshot.Basis.Sources.Count);
+        foreach (var srcObs in snapshot.Basis.Sources) {
+            if (Frame3.TryFromMatrix(srcObs.ToHost, out var f) && f.IsRigid)
+                frames[srcObs.Placement] = f;
+        }
+
+        Aabb? PlacedBoundsOf(PlacedSourceSnapshot src, PlacedElementRef el) {
+            if (el.Run is { } run) return run.Bounds();
+            if (el.OrientedBox is { } ob) return ob.Bounds();
+            if (el.HostBox is { } hb) return hb;
+            if (el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is { Length: > 0 } sha
+                && decodedChunks.TryGetValue(sha, out var decoded) && frames.TryGetValue(src.Placement, out var frame)) {
+                var placed = frame.PlaceRows(decoded.Rows, decoded.Triangles, src.SourceIndex,
+                    PlacementPrecision.PackedFloat32, includeCurves: false);
+                if (placed.Rows.Length > 0) {
+                    var b = Aabb.Empty;
+                    foreach (var row in placed.Rows) b = b.Union(row.Box);
+                    if (b.MinX <= b.MaxX) return b;
+                }
+            }
+            return null;
+        }
+
+        static bool SatisfiesFocusDetail(PlacedElementRef el, SceneContextRepresentation mode) => mode switch {
+            SceneContextRepresentation.Overview =>
+                el.Run is not null || el.OrientedBox is not null || el.HostBox is not null
+                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
+            SceneContextRepresentation.None =>
+                el.Run is not null || el.OrientedBox is { Frame: SceneBoxFrame.Symbol }
+                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial,
+            _ =>
+                el.Run is not null
+                || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
+        };
+
+        var unobservedFocus = new List<SubjectExclusion>();
+        var presentFocusBoxes = new List<Aabb>();
+        var confirmedAbsentCount = 0;
+
+        foreach (var focusSub in dedupFocus) {
+            var key = (focusSub.Placement, focusSub.SubjectUniqueId);
+            var hasReading = readingByKey.TryGetValue(key, out var reading) && reading.Subject.DocumentKey == focusSub.DocumentKey;
+            if (hasReading && reading!.Status == FocusReadingStatus.ConfirmedAbsent) {
+                confirmedAbsentCount++;
+                continue;
+            }
+            var hasElement = elementByKey.TryGetValue(key, out var entry)
+                && (string.IsNullOrEmpty(entry.Source.DocumentKey) || entry.Source.DocumentKey == focusSub.DocumentKey);
+            if (hasElement && SatisfiesFocusDetail(entry.Element, contextMode)) {
+                var elBounds = PlacedBoundsOf(entry.Source, entry.Element) ?? (hasReading ? reading!.Bounds : null);
+                if (elBounds is { } b) presentFocusBoxes.Add(b);
+                continue;
+            }
+            if (hasReading && reading!.Status == FocusReadingStatus.Present && overview && reading.Bounds is { } rb) {
+                presentFocusBoxes.Add(rb);
+                continue;
+            }
+            unobservedFocus.Add(focusSub);
+        }
+
+        if (unobservedFocus.Count > 0) {
+            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach,
+                $"Requested focus subject(s) have not been observed at the required detail ({contextMode}).",
+                RegionGap.OutsideReach,
+                neededFocus: new SpaceReplayNeededFocus(unobservedFocus, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
+                neededDetail: requiredDetail);
+        }
+
+        if (dedupFocus.Count > 0 && dedupReq.Bounds is null && confirmedAbsentCount == dedupFocus.Count) {
+            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                "All requested focus subjects were confirmed absent at this model state.", RegionGap.Omitted);
+        }
+
+        // 2. Validate context boxes through ONE SpaceCoverage.Cover gate:
+        //    None -> 0 boxes; Overview -> Outline | Mesh | MeshWithCurves; Meshes -> Mesh | MeshWithCurves.
+        var requiredBoxes = new List<Aabb>();
+        if (contextMode != SceneContextRepresentation.None) {
+            if (dedupReq.Bounds is { } explicitBounds) {
+                requiredBoxes.Add(explicitBounds);
+            } else {
+                foreach (var fb in presentFocusBoxes)
+                    requiredBoxes.Add(fb.Expand(effectivePadding));
+            }
+        }
+
+        var loadedKinds = (snapshot.Sources ?? [])
+            .Where(s => snapshot.Basis.Sources.Any(o => o.Placement == s.Placement && o.Availability == SceneSourceState.Loaded))
+            .Select(s => s.Kind)
+            .Distinct()
+            .ToArray();
+        var sceneRules = new SpaceCaptureRules(
+            loadedKinds.Length > 0 ? loadedKinds : [SourceKind.Host],
+            [],
+            [PrimKind.Solid, PrimKind.Mesh],
+            [],
+            [],
+            AcquisitionRequested: !overview);
+
+        var coverAsk = new CoverageAsk(
+            snapshot.Basis,
+            requiredBoxes.Count > 0 ? requiredBoxes[0] : Aabb.Empty,
+            requiredDetail,
+            sceneRules,
+            Boxes: requiredBoxes,
+            AllowDisclosedOmissions: true);
+        var covered = SpaceCoverage.Cover(snapshot.Basis, snapshot.SearchedBoxes, coverAsk);
+        if (!covered.IsCovered) {
+            return new SpaceReplayResponse(
+                SpaceReplayProtocol.SchemaVersion,
+                SpaceReplayStatus.Gap,
+                provenance,
+                covered.Gap,
+                ReplayMs: clock.Elapsed.TotalMilliseconds);
+        }
+
         SceneProjectionResult projected;
         using var vertices = new MemoryStream();
         try {
-            projected = SceneProjector.Project(snapshot, decodedChunks, sceneReq!, vertices, cancellation);
+            projected = SceneProjector.Project(snapshot, decodedChunks, dedupReq, covered.Covered!, vertices, cancellation);
         } catch (ArgumentException ex) {
-            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: sceneReq!.Bounds);
+            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         } catch (InvalidOperationException ex) {
             return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         }

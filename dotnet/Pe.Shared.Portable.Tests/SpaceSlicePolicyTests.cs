@@ -261,100 +261,28 @@ public sealed class SpaceSlicePolicyTests {
             [chunk.Ref.Sha256] = decoded!
         };
         var replayReq = new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: reach);
-
-        // Live path: Scene.Write passes exact DeferredCandidates = 2 and AcquisitionLimitReason = "slice-budget".
-        using var liveVerts = new MemoryStream();
-        var liveCtx = new SceneLiveProjectionContext(
-            RequestedElementIds: [],
-            DeferredCandidates: 2,
-            AcquisitionLimitedElements: 0,
-            AcquisitionLimitReason: SceneSlicePolicy.ResumableLimitReason);
-        var liveRes = SceneProjector.Project(snapshot, decodedMap, replayReq, liveVerts, live: liveCtx);
-
-        Assert.That(liveRes.Metadata.Elements, Has.Count.EqualTo(1));
-        Assert.That(liveRes.Metadata.OmittedElements, Is.Zero, "Deferred slice candidates must not be miscounted as omitted.");
-        Assert.That(liveRes.Metadata.Completeness.Complete, Is.False);
-        Assert.That(liveRes.Metadata.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
-        Assert.That(liveRes.Metadata.Completeness.LimitReason, Is.EqualTo("slice-budget"));
-        Assert.That(liveRes.Metadata.Completeness.DeferredCandidates, Is.EqualTo(2),
-            "Live projection must not double-count snapshot Deferred elements on top of live DeferredCandidates.");
-        Assert.That(liveRes.Metadata.Evidence.Coverage.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
-        Assert.That(liveRes.Truncated, Is.True);
-
-        // Offline path (live == null): counts both snapshot Deferred elements (with or without hostBox) honestly.
-        using var offlineVerts = new MemoryStream();
-        var offlineRes = SceneProjector.Project(snapshot, decodedMap, replayReq, offlineVerts, live: null);
-
-        Assert.That(offlineRes.Metadata.Elements, Has.Count.EqualTo(1));
-        Assert.That(offlineRes.Metadata.OmittedElements, Is.Zero);
-        Assert.That(offlineRes.Metadata.Completeness.Complete, Is.False);
-        Assert.That(offlineRes.Metadata.Completeness.DeferredCandidates, Is.EqualTo(2));
-        Assert.That(offlineRes.Metadata.Completeness.LimitReason, Is.EqualTo("acquisition-budget"));
-        Assert.That(offlineRes.Truncated, Is.True);
-    }
-
-    [Test]
-    public void SceneProjector_LiveProjection_CarriesNativeGeometryCostAndReusedWithoutSecondDerivation() {
-        var box = new Aabb(0, 0, 0, 2, 2, 2);
-        var reach = new Aabb(-1, -1, -1, 5, 5, 5);
-        var key = new ObservationKey("host-doc", "el-1", "v1", RepresentationKind.NativeMesh);
-        var chunk = SpaceGeometryChunkCodec.Encode(
-            key,
-            "Generic Models",
-            [new PrimRow(0, 101, "el-1", "Generic Models", PrimKind.Solid, box, 1)],
-            [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))],
-            GeometryCoordinatePrecision.Float32);
-        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _), Is.True);
-
-        var hostObs = new SourceObservation(
-            HostPlacement, "host-doc",
-            new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
-            Identity, SceneSourceState.Loaded, "1");
-        var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
-        var searched = new SearchedBox(
-            reach,
-            SpaceDetail.Mesh,
-            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
-            []);
-        var snapshot = new SpaceObservationSnapshot(
-            1, "obs-cost-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+        var cover = SpaceCoverage.Cover(
             basis,
             [searched],
-            [],
-            [
-                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
-                    new PlacedElementRef(101, "el-1", chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, box, "Generic Models")
-                ])
-            ],
-            [chunk.Ref]);
-        var decodedMap = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
-            [chunk.Ref.Sha256] = decoded!
-        };
-        var replayReq = new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: reach);
+            new CoverageAsk(
+                basis,
+                reach,
+                SpaceDetail.Mesh,
+                new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+                AllowDisclosedOmissions: true)).Covered!;
 
-        var coldCost = new GeometryCost(2, 2, [new GeometrySourceCost("Host", null, 2, 0, 2)], NewlyTessellatedCount: 2, CumulativeTessellatedCount: 2);
-        using (var coldVerts = new MemoryStream()) {
-            var cold = SceneProjector.Project(snapshot, decodedMap, replayReq, coldVerts, live: new SceneLiveProjectionContext(
-                GeometryCost: coldCost,
-                Reused: false));
-            Assert.That(cold.Metadata.Evidence.GeometryCost, Is.EqualTo(coldCost));
-            Assert.That(cold.Metadata.Evidence.Reused, Is.False);
-        }
+        // Single portable projection counts both snapshot Deferred elements (with or without hostBox) honestly.
+        using var offlineVerts = new MemoryStream();
+        var offlineRes = SceneProjector.Project(snapshot, decodedMap, replayReq, cover, offlineVerts);
 
-        var warmCost = new GeometryCost(2, 2, [new GeometrySourceCost("Host", null, 2, 0, 2)], NewlyTessellatedCount: 0, CumulativeTessellatedCount: 2);
-        using (var warmVerts = new MemoryStream()) {
-            var warm = SceneProjector.Project(snapshot, decodedMap, replayReq, warmVerts, live: new SceneLiveProjectionContext(
-                GeometryCost: warmCost,
-                Reused: true));
-            Assert.That(warm.Metadata.Evidence.GeometryCost, Is.EqualTo(warmCost));
-            Assert.That(warm.Metadata.Evidence.Reused, Is.True);
-        }
-
-        using (var offlineVerts = new MemoryStream()) {
-            var offline = SceneProjector.Project(snapshot, decodedMap, replayReq, offlineVerts, live: null);
-            Assert.That(offline.Metadata.Evidence.GeometryCost, Is.Null);
-            Assert.That(offline.Metadata.Evidence.Reused, Is.False);
-        }
+        Assert.That(offlineRes.Metadata.Elements, Has.Count.EqualTo(1));
+        Assert.That(offlineRes.Metadata.OmittedElements, Is.Zero, "Deferred slice candidates must not be miscounted as omitted.");
+        Assert.That(offlineRes.Metadata.Completeness.Complete, Is.False);
+        Assert.That(offlineRes.Metadata.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
+        Assert.That(offlineRes.Metadata.Completeness.DeferredCandidates, Is.EqualTo(2));
+        Assert.That(offlineRes.Metadata.Completeness.LimitReason, Is.EqualTo("acquisition-budget"));
+        Assert.That(offlineRes.Metadata.Evidence.Coverage.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
+        Assert.That(offlineRes.Truncated, Is.True);
     }
 
     [Test]
@@ -404,7 +332,17 @@ public sealed class SpaceSlicePolicyTests {
 
             using var verts = new MemoryStream();
             var sceneReq = new SceneReplayRequest([focus], 5, context, MaxTriangles: 100_000, Bounds: context == SceneContextRepresentation.None ? null : reach);
-            var projected = SceneProjector.Project(snapshot, decodedMap, sceneReq, verts);
+            var cover = SpaceCoverage.Cover(
+                basis,
+                searchedBoxes,
+                new CoverageAsk(
+                    basis,
+                    context == SceneContextRepresentation.None ? Aabb.Empty : reach,
+                    expectedDetail,
+                    new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], expectedDetail != SpaceDetail.Outline),
+                    Boxes: context == SceneContextRepresentation.None ? [] : [reach],
+                    AllowDisclosedOmissions: true)).Covered!;
+            var projected = SceneProjector.Project(snapshot, decodedMap, sceneReq, cover, verts);
             Assert.That(projected.Metadata.Evidence.Resolved.Detail, Is.EqualTo(expectedDetail),
                 $"SceneProjector must stamp ordered SpaceDetail for {context}.");
 
@@ -544,8 +482,17 @@ public sealed class SpaceSlicePolicyTests {
             4,
             SceneContextRepresentation.Meshes,
             MaxTriangles: 36);
+        var cover = SpaceCoverage.Cover(
+            basis,
+            [searched],
+            new CoverageAsk(
+                basis,
+                crop,
+                SpaceDetail.Mesh,
+                new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+                AllowDisclosedOmissions: true)).Covered!;
         using var verts = new MemoryStream();
-        var projected = SceneProjector.Project(snapshot, decodedMap, req, verts);
+        var projected = SceneProjector.Project(snapshot, decodedMap, req, cover, verts);
 
         Assert.That(projected.Metadata.Elements.Count, Is.EqualTo(3));
         Assert.That(projected.Metadata.OmittedElements, Is.Zero);

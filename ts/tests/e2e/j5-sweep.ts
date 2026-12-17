@@ -175,18 +175,19 @@ try {
     placement: { hostDocumentKey: seed.document, linkUniqueId: null },
     subjectUniqueId: uniqueId,
   });
-  const projected = await peaSession.ask({
+  const sceneAsk = {
     ...selection,
     question: {
-      kind: "scene",
+      kind: "scene" as const,
       scene: { focus: [focus("duct-a")], contextPaddingFt: 12, contextRepresentation: "meshes" },
     },
-  });
+  };
+  const projected = await peaSession.ask(sceneAsk);
   assert.equal(projected.status, "answered", JSON.stringify(projected.gap));
   const sceneId: string = projected.answer.artifact.id;
   verdict.scene = { id: sceneId, omissions: projected.answer.omissions };
   log(`engine scene ${sceneId}`);
-  const openUrl = `${started.origin}/crossing?scene=${sceneId}&selection=${encodeURIComponent(JSON.stringify(selection))}`;
+  const openUrl = `${started.origin}/crossing?ask=${encodeURIComponent(JSON.stringify(sceneAsk))}`;
   await page.send("Page.navigate", { url: openUrl });
   let s = await drawn(page);
   assert.equal(s.scene, sceneId);
@@ -213,15 +214,14 @@ try {
     page,
     sceneBounds,
     [seed.boxes["beam-b"]],
-    (now) =>
-      Array.isArray(now.path) && (now.measurement as { met?: string })?.met === "UniqueId:beam-b",
+    (now) => Array.isArray(now.path),
     async () => {
       await press(page, { role: "button", name: "Clear picks", within: SEEN });
       await pickDuct();
     },
   );
   const path = s.path as number[][];
-  log(`path ${JSON.stringify(path)} sample ${JSON.stringify(s.measurement)}`);
+  log(`path ${JSON.stringify(path)}`);
 
   /* ── 3. Sweep: the engine's answer, and Pea's for the same path ─────────────────────────── */
   const sweepOf = (n: number) =>

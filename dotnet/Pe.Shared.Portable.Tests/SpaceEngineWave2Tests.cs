@@ -328,7 +328,7 @@ public sealed class SpaceEngineWave2Tests {
             new Aabb(10, 10, 6, 14, 12, 8));
         var ctxWall = EncodeSolidBox("host-doc", 302, "wall-ctx", "Walls",
             new Aabb(11, 14, 0, 13, 15, 10));
-        var reach = new Aabb(0, 0, 0, 25, 25, 12);
+        var reach = new Aabb(0, 0, 0, 25, 25, 14);
         var sources = new[] { HostObs(), LinkObs("missing-link", Identity, SceneSourceState.Unloaded) };
 
         var (parityBasis, parityBoxes) = BoxFor(reach, sources);
@@ -350,14 +350,23 @@ public sealed class SpaceEngineWave2Tests {
         var focusSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-focus");
         var sceneReq = new SceneReplayRequest([focusSubject], 5.0, SceneContextRepresentation.Meshes, MaxTriangles: 100_000);
 
-        // Path A: direct SceneProjector + SceneEncoder (exact code path used by Pe.Revit.Space.Scene).
+        // Path A: direct SpaceCoverage.Cover + SceneProjector + SceneEncoder.
         var decoded = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
             [focusBeam.Ref.Sha256] = focusBeam.Decoded,
             [ctxWall.Ref.Sha256] = ctxWall.Decoded
         };
+        var cover = SpaceCoverage.Cover(
+            snapshot.Basis,
+            snapshot.SearchedBoxes,
+            new CoverageAsk(
+                snapshot.Basis,
+                new Aabb(5, 5, 1, 19, 17, 13),
+                SpaceDetail.Mesh,
+                new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+                AllowDisclosedOmissions: true)).Covered!;
         byte[] directBytes;
         using (var verts = new MemoryStream()) {
-            var directProjected = SceneProjector.Project(snapshot, decoded, sceneReq, verts);
+            var directProjected = SceneProjector.Project(snapshot, decoded, sceneReq, cover, verts);
             verts.Position = 0;
             using var psc1 = new MemoryStream();
             SceneEncoder.Write(directProjected.Metadata, verts, psc1);
@@ -436,11 +445,16 @@ public sealed class SpaceEngineWave2Tests {
         };
 
         var missingSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-absent");
+        // Snapshot with a ConfirmedAbsent FocusReading for beam-absent answers and discloses it honestly
+        // (while an unobserved focus with NO FocusReading returns Gap(OutsideReach, NeededFocus)).
+        var snapshotWithConfirmedAbsent = snapshot with {
+            FocusReadings = [new FocusReading(missingSubject, FocusReadingStatus.ConfirmedAbsent)]
+        };
         var truncSceneReq = new SceneReplayRequest(
             [new SubjectExclusion("host-doc", HostPlacement, "beam-present"), missingSubject],
             5.0, SceneContextRepresentation.Meshes, MaxTriangles: 14);
         var resp = SpaceReplay.Execute(
-            new SpaceReplayRequest(1, snapshot,
+            new SpaceReplayRequest(1, snapshotWithConfirmedAbsent,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: truncSceneReq)),
             chunks);
 
@@ -451,17 +465,25 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(resp.Scene.Omissions.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
         Assert.That(resp.Scene.Omissions.Any(g => g.SubjectUniqueId == "beam-absent" && g.Reason == CoverageReason.FailedGeometry), Is.True);
 
-        // Verify SceneProjector.Project directly reports DrawnFocus/MissingFocus/AllFocusDrawn/Truncated.
+        // Verify SceneProjector.Project directly stamps post-emission FocusOutcomes and Truncated.
+        var truncCover = SpaceCoverage.Cover(
+            snapshotWithConfirmedAbsent.Basis,
+            snapshotWithConfirmedAbsent.SearchedBoxes,
+            new CoverageAsk(
+                snapshotWithConfirmedAbsent.Basis,
+                new Aabb(0, 0, 0, 12, 12, 12),
+                SpaceDetail.Mesh,
+                new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+                AllowDisclosedOmissions: true)).Covered!;
         using var directVerts = new MemoryStream();
-        var directRes = SceneProjector.Project(snapshot,
+        var directRes = SceneProjector.Project(snapshotWithConfirmedAbsent,
             new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
                 [focusBeam.Ref.Sha256] = focusBeam.Decoded,
                 [ctxBox.Ref.Sha256] = ctxBox.Decoded
             },
-            truncSceneReq, directVerts);
-        Assert.That(directRes.AllFocusDrawn, Is.False);
-        Assert.That(directRes.MissingFocus.Select(m => m.SubjectUniqueId), Is.EqualTo(new[] { "beam-absent" }));
-        Assert.That(directRes.DrawnFocus.Select(d => d.SubjectUniqueId), Is.EqualTo(new[] { "beam-present" }));
+            truncSceneReq, truncCover, directVerts);
+        Assert.That(directRes.FocusOutcomes.Any(o => o.Subject.SubjectUniqueId == "beam-present" && o.Kind == FocusOutcomeKind.Drawn), Is.True);
+        Assert.That(directRes.FocusOutcomes.Any(o => o.Subject.SubjectUniqueId == "beam-absent" && o.Kind == FocusOutcomeKind.ConfirmedAbsent), Is.True);
         Assert.That(directRes.Truncated, Is.True);
         Assert.That(directRes.LimitReason, Is.EqualTo("output-budget"));
     }

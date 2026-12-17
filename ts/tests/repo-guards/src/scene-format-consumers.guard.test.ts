@@ -23,8 +23,8 @@ const pyTuple = (text: string, name: string) =>
   );
 
 it("scene consumers read the format and vocabulary the C# writer emits", () => {
-  const writer = "dotnet/Pe.Revit.Space/Scene.cs";
-  const format = one(read(writer), /new SceneMetadata\("(space-scene-v\d+)"/g, writer);
+  const writer = "dotnet/Pe.Space/SceneProjector.cs";
+  const format = one(read(writer), /public const string Format = "(space-scene-v\d+)"/g, writer);
   const contracts = read("dotnet/Pe.Shared.RevitData/Space/SceneContracts.cs");
   const pod = read("examples/pods/document-profiler/tools/scene_readability.py");
   const web = "ts/apps/web/src/scene/psc1.ts";

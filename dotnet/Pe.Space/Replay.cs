@@ -93,10 +93,12 @@ public static partial class SpaceReplay {
             all.AddRange(additional);
             var composed = Compose(all);
             if (composed.Snapshot is null) {
+                var composedId = SpaceGeometryChunkCodec.ComputeSha256Hex(
+                    Encoding.UTF8.GetBytes(string.Join("|", all.Select(s => s.ObservationId ?? string.Empty))));
                 return new SpaceReplayResponse(
                     SpaceReplayProtocol.SchemaVersion,
                     SpaceReplayStatus.Gap,
-                    BuildProvenance(snapshot),
+                    BuildProvenance(snapshot) with { ObservationId = composedId },
                     composed.Gap,
                     ReplayMs: clock.Elapsed.TotalMilliseconds);
             }
@@ -346,8 +348,10 @@ public static partial class SpaceReplay {
             SpaceReplayGapKind kind,
             string reason,
             RegionGap? regionGap = null,
-            Aabb? neededBox = null
-        ) => MakeGap(provenance, clock, kind, reason, regionGap, neededBox: neededBox);
+            Aabb? neededBox = null,
+            SpaceReplayNeededFocus? neededFocus = null,
+            SpaceDetail? neededDetail = null
+        ) => MakeGap(provenance, clock, kind, reason, regionGap, neededBox: neededBox, neededFocus: neededFocus, neededDetail: neededDetail);
 
         if (request.AdditionalSnapshots is { Count: > 0 })
             return Gap(SpaceReplayGapKind.InvalidSnapshot, "AdditionalSnapshots cannot be supplied without a primary observation snapshot.");
@@ -397,14 +401,32 @@ public static partial class SpaceReplay {
                 return TryParseProbe(question.Probe, out _, out _, out _, out var column, out _, out var probeErr)
                     ? NeedBox(column, "vertical probe column")
                     : Gap(SpaceReplayGapKind.UnsupportedQuestion, probeErr!);
-            case SpaceReplayQuestionKind.Scene:
+            case SpaceReplayQuestionKind.Scene: {
                 if (!TryParseScene(question.Scene, out var sceneReq, out var sceneErr))
                     return Gap(SpaceReplayGapKind.UnsupportedQuestion, sceneErr!);
-                return sceneReq!.Bounds is { } sceneBounds
-                    ? NeedBox(sceneBounds, "scene bounds")
-                    : Gap(SpaceReplayGapKind.OutsideReach,
-                        "No retained observation covers the requested focus elements; a focus-element scene cannot name a bounding box without evidence.",
-                        RegionGap.OutsideReach);
+                var detail = DetailForSceneContext(sceneReq!.ContextRepresentation);
+                var dedupFocus = DeduplicateFocus(sceneReq.Focus);
+                if (dedupFocus.Count == 0 && sceneReq.Bounds is null && sceneReq.UnresolvedElementIds is { Count: > 0 })
+                    return Gap(SpaceReplayGapKind.Omitted,
+                        "No requested focus element could be resolved to a UniqueId.",
+                        RegionGap.Omitted);
+                if (sceneReq.Bounds is { } sceneBounds) {
+                    var needFocus = dedupFocus.Count > 0
+                        ? new SpaceReplayNeededFocus(dedupFocus, sceneReq.ContextPaddingFt, sceneReq.ContextRepresentation, detail)
+                        : null;
+                    return Gap(SpaceReplayGapKind.OutsideReach,
+                        "No retained observation covers the requested scene bounds.",
+                        RegionGap.OutsideReach,
+                        neededBox: sceneBounds,
+                        neededFocus: needFocus,
+                        neededDetail: detail);
+                }
+                return Gap(SpaceReplayGapKind.OutsideReach,
+                    "No retained observation covers the requested focus elements; a focus-element scene needs focus capture first.",
+                    RegionGap.OutsideReach,
+                    neededFocus: new SpaceReplayNeededFocus(dedupFocus, sceneReq.ContextPaddingFt, sceneReq.ContextRepresentation, detail),
+                    neededDetail: detail);
+            }
             default:
                 return Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.");
         }

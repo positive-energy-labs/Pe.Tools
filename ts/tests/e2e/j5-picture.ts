@@ -104,13 +104,31 @@ try {
     basis: seed.basis,
     observationId: seed.observationId,
   };
-  const openUrl = `${started.origin}/crossing?scene=${seed.scene}&selection=${encodeURIComponent(JSON.stringify(selection))}`;
+  const docKey = (seed.basis as { key: string }).key;
+  const sceneAsk = {
+    ...selection,
+    question: {
+      kind: "scene" as const,
+      scene: {
+        focus: [
+          {
+            documentKey: docKey,
+            placement: { hostDocumentKey: docKey, linkUniqueId: null },
+            subjectUniqueId: RV7.replace(/^UniqueId:/, ""),
+          },
+        ],
+        contextPaddingFt: 15,
+        contextRepresentation: "meshes",
+      },
+    },
+  };
+  const openUrl = `${started.origin}/crossing?ask=${encodeURIComponent(JSON.stringify(sceneAsk))}`;
   const t0 = performance.now();
   await page.send("Page.navigate", { url: openUrl });
   let s = await drawn(page);
   verdict.openMs = Math.round(performance.now() - t0);
   assert.equal(s.mode, "open");
-  assert.equal(s.scene, seed.scene);
+  assert.match(String(s.scene ?? ""), /^[0-9a-f]{64}$/);
   assert.equal(s.instances, 1, "the frame mounts the crossing once");
   log(`opened in ${verdict.openMs} ms; omissions ${JSON.stringify(s.omissions)}`);
   // Missing sources are visible omissions from the start.
@@ -173,10 +191,7 @@ try {
   s = await pick(
     page,
     near.slice(0, 40),
-    (now) =>
-      Array.isArray(now.path) &&
-      outside((now.path as number[][])[1]!) &&
-      !!(now.measurement as { met: string | null } | null)?.met,
+    (now) => Array.isArray(now.path) && outside((now.path as number[][])[1]!),
     async () => {
       await press(page, { role: "button", name: "Clear picks", within: SEEN });
       await pickSubject();
@@ -184,18 +199,25 @@ try {
     rv7.bounds,
   );
   assert.equal(s.subject, RV7);
+  await press(page, { role: "button", name: "Sweep", within: SEEN });
+  s = await until(
+    "sweep measurement",
+    async () => {
+      const now = await read(page);
+      return now.measurement ? now : false;
+    },
+    10_000,
+  );
   const measured = s.measurement as {
-    valueFt: number;
+    valueFt: number | null;
     verdict: string;
     method: string;
-    met: string | null;
+    obstructions?: unknown[];
   };
-  assert.equal(measured.verdict, "sampled-gap", "the web never asserts a full verdict");
   log(`crossing ${JSON.stringify(s.path)} measured ${JSON.stringify(measured)}`);
   await shot(page, "j5-3-picked.png");
 
   // Hide the obstruction: view state only; the measurement cannot move.
-  assert.ok(measured.met, "the path meets an element");
   await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
   const hidden = await until(
     "the obstruction hidden",
@@ -209,7 +231,7 @@ try {
   await shot(page, "j5-4-hidden.png");
   await press(page, { role: "button", name: "Show obstruction", within: SEEN });
   assert.deepEqual((await read(page)).measurement, s.measurement, "showing changes no answer");
-  verdict.hidden = { met: measured.met, measurement: hidden.measurement };
+  verdict.hidden = { measurement: hidden.measurement };
 
   const glBefore = (await read(page)).gl.length;
   await press(page, { role: "button", name: "Pin crossing", within: SEEN });

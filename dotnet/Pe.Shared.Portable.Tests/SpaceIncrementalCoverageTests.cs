@@ -806,20 +806,32 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(gapResp.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(gapResp.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
-        // Projecting a scene over the composed disjoint snapshot NEVER claims SearchedRegion / SearchedReach!
-        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(solidA.Bytes, solidA.Ref, out var decA, out _), Is.True);
-        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(solidB.Bytes, solidB.Ref, out var decB, out _), Is.True);
-        var decodedMap = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
-            [solidA.Ref.Sha256] = decA!,
-            [solidB.Ref.Sha256] = decB!
-        };
-        using var verts = new MemoryStream();
-        var projected = SceneProjector.Project(composed, decodedMap,
-            new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: new Aabb(0, 0, 0, 30, 10, 10)),
-            verts);
-        Assert.That(projected.Metadata.Evidence.SearchedRegion, Is.Null,
-            "SceneProjector must never publish a hull or claim searched coverage for disjoint captures.");
-        Assert.That(projected.Metadata.Evidence.Summarize().Summary!.SearchedReach, Is.Null);
+        // Asking a scene across the unsearched gap [0..30] over disjoint [0..10] + [20..30] returns OutsideReach!
+        var sceneAcrossGap = SpaceReplay.Execute(
+            new SpaceReplayRequest(
+                SpaceReplayProtocol.SchemaVersion,
+                snapA,
+                new SpaceReplayQuestion(
+                    SpaceReplayQuestionKind.Scene,
+                    Scene: new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: new Aabb(0, 0, 0, 30, 10, 10))),
+                AdditionalSnapshots: [snapB]),
+            allChunks);
+        Assert.That(sceneAcrossGap.Status, Is.EqualTo(SpaceReplayStatus.Gap),
+            "Scene projection through SpaceCoverage.Cover must refuse unsearched gaps between disjoint captures.");
+        Assert.That(sceneAcrossGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+        Assert.That(sceneAcrossGap.Gap.NeededBox, Is.EqualTo(new Aabb(0, 0, 0, 30, 10, 10)));
+
+        // Asking a scene inside covered box A [0..10] succeeds and still never fabricates a hull SearchedRegion.
+        var sceneInsideA = SpaceReplay.Execute(
+            new SpaceReplayRequest(
+                SpaceReplayProtocol.SchemaVersion,
+                snapA,
+                new SpaceReplayQuestion(
+                    SpaceReplayQuestionKind.Scene,
+                    Scene: new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: new Aabb(0, 0, 0, 10, 10, 10))),
+                AdditionalSnapshots: [snapB]),
+            allChunks);
+        Assert.That(sceneInsideA.Status, Is.EqualTo(SpaceReplayStatus.Answered));
     }
 
     // -------------------------------------------------------------------------

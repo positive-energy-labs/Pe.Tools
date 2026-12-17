@@ -440,11 +440,14 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
     gap?: EvidenceGap | null;
     provenance?: { observationId?: unknown };
   } & Partial<Record<SpaceQueryInput["question"]["kind"], unknown>>;
-  // A set of one answers as itself; a composed set as Pe.Space's composition of exactly these IDs.
+  // Check status before strict composite-ID match so compose gaps return recoverable gaps, never 502.
   const ids = verified.map((o) => o.record.observationId);
-  if (response.provenance?.observationId !== (ids.length === 1 ? ids[0] : sha256Hex(ids.join("|"))))
+  const expectedId = ids.length === 1 ? ids[0] : sha256Hex(ids.join("|"));
+  const reportedId = response.provenance?.observationId;
+  const answered = response.status === "answered";
+  if (reportedId !== expectedId && (answered || reportedId !== ids[0]))
     return yield* refused("space.runner-invalid", 502, "Replay answered for other evidence");
-  if (response.status !== "answered")
+  if (!answered)
     return gapResult(
       kind,
       label,
@@ -452,20 +455,16 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
   const raw = response[kind] ?? null;
-  const common = {
+  const answer = kind === "scene" ? yield* publishProjection(records, ids, raw) : raw;
+  return {
+    kind,
     status: "answered",
     liveSession: null,
     provenance,
     gap: null,
     selection: label,
-  } as const;
-  return kind === "scene"
-    ? ({
-        ...common,
-        kind,
-        answer: yield* publishProjection(records, ids, raw),
-      } satisfies SpaceQueryResult)
-    : ({ ...common, kind, answer: raw } satisfies SpaceQueryResult);
+    answer,
+  } as SpaceQueryResult;
 });
 
 /**

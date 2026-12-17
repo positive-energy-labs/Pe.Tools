@@ -40,6 +40,21 @@ function createMeshPicker(
     c = new THREE.Vector3();
   const hit = new THREE.Vector3(),
     world = new THREE.Vector3();
+  const edge = new THREE.Vector3(),
+    normal = new THREE.Vector3(),
+    toWorld = new THREE.Matrix4();
+  /** The met triangle's world normal, turned to face the ray (the side the viewer sees). */
+  const facing = (matrix: THREE.Matrix4, direction: THREE.Vector3): [number, number, number] => {
+    toWorld.multiplyMatrices(batch.matrixWorld, matrix);
+    const [wa, wb, wc] = [a, b, c].map((v) => v.clone().applyMatrix4(toWorld)) as [
+      THREE.Vector3,
+      THREE.Vector3,
+      THREE.Vector3,
+    ];
+    normal.subVectors(wb, wa).cross(edge.subVectors(wc, wa)).normalize();
+    if (normal.dot(direction) > 0) normal.negate();
+    return normal.toArray();
+  };
   return (ray: THREE.Ray, clip?: (hit: Pick) => boolean): Pick | null => {
     local.copy(ray).applyMatrix4(inverse.copy(batch.matrixWorld).invert());
     let nearest = Infinity;
@@ -64,7 +79,11 @@ function createMeshPicker(
         world.copy(hit).applyMatrix4(matrix).applyMatrix4(batch.matrixWorld);
         const distance = ray.origin.distanceToSquared(world);
         if (nextRank === rank && distance >= nearest) continue;
-        const pick: Pick = { instance, point: world.toArray() };
+        const pick: Pick = {
+          instance,
+          point: world.toArray(),
+          normal: facing(matrix, ray.direction),
+        };
         if (clip && !clip(pick)) continue;
         rank = nextRank;
         nearest = distance;

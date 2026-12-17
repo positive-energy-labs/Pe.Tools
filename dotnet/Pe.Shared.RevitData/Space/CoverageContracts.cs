@@ -65,6 +65,32 @@ public sealed record SpaceCaptureRules(IReadOnlyList<SourceKind> Sources, IReadO
 /// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull).</summary>
 public sealed record SearchedBox(Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 
+/// <summary>Whether a requested focus subject was observed in the document at this basis, or confirmed absent.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum FocusReadingStatus {
+    [EnumMember(Value = "present")] Present,
+    [EnumMember(Value = "confirmed-absent")] ConfirmedAbsent
+}
+
+/// <summary>Per-subject focus reading recorded on an observation snapshot.</summary>
+public sealed record FocusReading(
+    SubjectExclusion Subject,
+    FocusReadingStatus Status,
+    Aabb? Bounds = null
+);
+
+/// <summary>Post-emission outcome of one requested focus subject after clipping and triangle budgeting.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum FocusOutcomeKind {
+    [EnumMember(Value = "drawn")] Drawn,
+    [EnumMember(Value = "cropped")] Cropped,
+    [EnumMember(Value = "confirmed-absent")] ConfirmedAbsent,
+    [EnumMember(Value = "failed")] Failed
+}
+
+/// <summary>Post-emission outcome for one requested focus subject, consumed by the SceneCompleteness finalizer.</summary>
+public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kind, string? Reason = null);
+
 public enum RepresentationKind {
     [EnumMember(Value = "native-mesh")] NativeMesh,
     [EnumMember(Value = "native-curves")] NativeCurves

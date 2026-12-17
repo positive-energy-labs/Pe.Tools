@@ -7,8 +7,8 @@ import { clipMeshes } from "#/scene/clip";
 import type { Psc1Metadata } from "#/scene/psc1";
 import {
   useSceneSource,
-  type LiveSceneRequest,
   type SceneAsk,
+  type SceneFocusRequest,
   type SourceRead,
 } from "#/scene/scene-source";
 
@@ -20,19 +20,26 @@ export type PictureScope = { document: string | null; focus: string; system: str
 type Kept = { scope: PictureScope; read: SourceRead };
 
 /**
- * The picture's scene as one Pe.Space scene question: its focus named by UniqueId in the document,
- * with the capture's padding and representation. Live, a wider padding is a reach the host extends
- * once; at a History point (`at`) the same question returns the scene saved before the point.
+ * The picture's scene as one Pe.Space scene question: forwards EVERY requested focus member
+ * (resolved UniqueIds in `focus`, unresolved element IDs in `unresolvedElementIds`) so the browser
+ * never silently drops a member before the engine sees it (`own-astra-web-focus-loss`).
+ * Live acquisition is owned exclusively by the host (`space.query`).
  */
-function sceneQuestion(
+export function sceneQuestion(
   document: DocumentKey,
   revision: string | number,
-  request: LiveSceneRequest,
+  request: SceneFocusRequest,
   elements: ElementIndex,
   point: string | null,
 ): SceneAsk | null {
-  const subjects = request.elementIds.flatMap((id) => elements.uniqueIdOf(id) ?? []);
-  if (!subjects.length) return null;
+  const subjects: string[] = [];
+  const unresolvedElementIds: number[] = [];
+  for (const id of request.elementIds) {
+    const uid = elements.uniqueIdOf(id);
+    if (uid) subjects.push(uid);
+    else unresolvedElementIds.push(id);
+  }
+  if (!subjects.length && !unresolvedElementIds.length) return null;
   const placement = { hostDocumentKey: document, linkUniqueId: null };
   return {
     kind: "query",
@@ -47,13 +54,13 @@ function sceneQuestion(
             placement,
             subjectUniqueId,
           })),
+          ...(unresolvedElementIds.length ? { unresolvedElementIds } : {}),
           contextPaddingFt: request.focusOnly ? 0 : request.contextPaddingFt,
           contextRepresentation: request.contextRepresentation,
           maxTriangles: request.maxTriangles,
         },
       },
     },
-    ...(point ? {} : { capture: { document, request } }),
   };
 }
 
@@ -67,7 +74,7 @@ export function usePictureScene(
   live: {
     document: DocumentKey | null;
     revision: string | number;
-    request: LiveSceneRequest | null;
+    request: SceneFocusRequest | null;
   },
   scope: PictureScope,
   refreshing: boolean,
