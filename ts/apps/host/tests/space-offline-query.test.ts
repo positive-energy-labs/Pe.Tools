@@ -249,6 +249,22 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           valueFt: null,
           obstructions: [],
         });
+        // Full-clear only over complete coverage: the same clear path with one deferred element in
+        // the pin's own omissions is not a proof of clearance, so the host stores a sample.
+        const deferred = { placement: { hostDocumentKey: DOC }, reason: "deferred", count: 1 };
+        const partial = await live.http(
+          "/pe/space/pins",
+          { ...pin, ...clearPath, measurement: derive, omissions: [deferred] },
+          human,
+        );
+        expect(partial.status, partial.text).toBe(200);
+        expect(partial.json.measurement).toMatchObject({
+          by: "host",
+          verdict: "sampled-gap",
+          method: "engine-sweep",
+          obstructions: [],
+        });
+        expect(partial.json.omissions).toEqual([deferred]);
         expect(
           (
             await live.http("/pe/space/pins", pin, human, undefined, {
