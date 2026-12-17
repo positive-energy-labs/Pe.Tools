@@ -43,6 +43,9 @@ import { settle } from "./effect-test.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 
 const SESSION = "revit-space-session";
+const REFUSED = Symbol("refused");
+/** A `reply` that Revit's bridge refuses before dispatch with its own wire code (e.g. a busy queue). */
+export const refusedReply = (code: string, detail: string) => ({ [REFUSED]: { code, detail } });
 const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
@@ -134,9 +137,16 @@ export async function bootSpaceHost(options: {
       key === "host.ops.catalog"
         ? { hostContractVersion: HOST_CONTRACT_VERSION, keys: ["host.ops.catalog"] }
         : (options.reply(key, body.body) ?? {});
+    const refusal = (result as { [REFUSED]?: { code: string; detail: string } })[REFUSED];
     return Effect.succeed({
-      status: 200,
-      body: encoder.encode(JSON.stringify({ requestId, key, verdict: "ok", result })),
+      status: refusal ? 409 : 200,
+      body: encoder.encode(
+        JSON.stringify(
+          refusal
+            ? { requestId, key, verdict: "refused", ...refusal }
+            : { requestId, key, verdict: "ok", result },
+        ),
+      ),
     });
   };
   const transport = Layer.succeed(
