@@ -15,6 +15,8 @@
 // journey <run> <system> <other> [comma-separated steps]  (one copied model, ev/picture/)
 // single|journey <origin> <target.json> <system> <outDir> [other] [steps]   target: {kind:"document",key:string}
 // compare <before-pictures.json> <after-pictures.json>   Positive deltas mean slower/more.
+// PICTURE_WITNESS=<host element id> makes `pick` click only that native witness (never an issue marker) and record
+// its scene row as the step's `subject`; tools/space-proof/j0_check.py prints the J0 commands that set it.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as poll } from "node:timers/promises";
@@ -74,7 +76,9 @@ const url = origin + routeAddress("duct-systems").link({
 const stem = system.replaceAll(/[^\w.-]/g, "_");
 const timeout = Number(process.env.PICTURE_TIMEOUT_MS ?? 300_000);
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid PICTURE_TIMEOUT_MS");
-const receipt = { workload, url, commit: run?.commit, complete: false, steps: [] as unknown[] };
+const witness = process.env.PICTURE_WITNESS ? Number(process.env.PICTURE_WITNESS) : null;
+if (witness !== null && !(Number.isSafeInteger(witness) && witness > 0)) throw Error("Invalid PICTURE_WITNESS");
+const receipt = { workload, url, commit: run?.commit, witness, startedUtc: new Date().toISOString(), complete: false, steps: [] as unknown[] };
 await mkdir(out, { recursive: true });
 
 // apps/web/src/routes/duct-systems.tsx:44,208,255 + packages/ui/src/pane/pane.tsx:32,88.
@@ -229,7 +233,9 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   const outcomes: Record<string, number> = {};
   const samples: Record<string, unknown> = {};
   let issueFallback: { px: number; py: number; hit: string; issue: string } | null = null;
-  for (let i = 0; i < 300; i++) {
+  // A named witness is the subject chosen natively before this drive; only a clean hit on it counts.
+  const probes = witness === null ? 300 : 3000;
+  for (let i = 0; i < probes; i++) {
     const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
     const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
     await mouse("mouseMoved", px, py);
@@ -256,12 +262,12 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
       probe.issue ? "issue marker" : captured ? "captured member" : refs ? "linked or uncaptured" : "no element";
     outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
     samples[outcome] ??= { px, py, ...probe };
-    if (outcome === "captured member") {
+    if (outcome === "captured member" && (witness === null || hitIds(probe!.ids ?? probe!.refs ?? "").includes(witness))) {
       await mouse("mousePressed", px, py, 1);
       await mouse("mouseReleased", px, py);
       return { px, py, hit: probe!.ids ?? probe!.refs, probes: i + 1, outcomes };
     }
-    if (outcome === "issue marker" && probe?.issue && hostRef && !issueFallback)
+    if (witness === null && outcome === "issue marker" && probe?.issue && hostRef && !issueFallback)
       issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)!, issue: probe.issue };
   }
   if (issueFallback) {
@@ -276,7 +282,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     await mouse("mouseReleased", px, py);
     return { px, py, hit, issue, kind: "issue-marker", probes: 300, outcomes };
   }
-  throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
+  throw Error(`No ${witness === null ? "captured member" : `hit on witness ${witness}`} under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
 
 // Inspect compositor output, since the renderer (renderer.ts:211,746) discards its WebGL
@@ -387,8 +393,9 @@ try {
       } finally {
         const ms = Math.round(performance.now() - start);
         const network = net.slice(from);
+        const hit = step === "pick" ? hitIds(String((action as { hit?: unknown } | undefined)?.hit ?? "")) : [];
         receipt.steps.push({ name: step, system: name, action: action ?? step, ms, settledMs, file: failure ? null : file, failure,
-          last, proof: net.proof(name, mode, radius), network });
+          last, proof: net.proof(name, mode, radius), network, ...(step === "pick" ? { subject: net.subject(hit) } : {}) });
         receipt.complete = !failure && step === steps.at(-1);
         await writeFile(resolve(out, stem + "-pictures.json"), JSON.stringify(receipt, null, 2));
         console.log(`${name} ${step} ${failure ? "FAILED" : file} (${ms} ms, ${network.count} requests, ${network.duplicates.length} possible repeats)`);

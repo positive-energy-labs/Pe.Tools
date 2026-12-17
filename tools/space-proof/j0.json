@@ -1,0 +1,32 @@
+{
+ "tolerance": {
+  "centerFt": 0.25,
+  "why": "Axis-aligned box centres in host internal feet. Product boxes may include host insulation and round-profile overdraw (<0.484% of radius), which grow the box about its centre; 0.25 ft (3 in) still rejects a neighbour, since a duct segment is longer than that."
+ },
+ "models": {
+  "chadds": {
+   "model": "MEP_Chadds_Clone_Aug_11_R25_local_20261028.rvt",
+   "setup": "--web --year 2025 --all-addins",
+   "system": "SA 7",
+   "other": "EX 7",
+   "placements": { "requireLoaded": ["a3643175-9ff5-4f73-baca-db291ec038b8-00906e89"] },
+   "witness": { "elementId": null, "rule": "longest Duct of the system by location-curve length, ties by lowest id" }
+  },
+  "cleremont": {
+   "model": "MEP_Brodie_Cleremont_Ross_R25_local_20261028.rvt",
+   "setup": "--web --year 2025 --all-addins",
+   "system": "SA 19",
+   "other": "SA 2",
+   "placements": { "minLinks": 6, "minRotated": 4 },
+   "witness": { "elementId": null, "rule": "longest Duct of the system by location-curve length, ties by lowest id" }
+  },
+  "walden": {
+   "model": "*Walden*2192*.rvt",
+   "setup": "--web --year 2026 --detach",
+   "system": null,
+   "other": null,
+   "placements": { "minUnloaded": 1 },
+   "witness": { "elementId": null, "rule": "longest Duct of the system by location-curve length, ties by lowest id" }
+  }
+ }
+}
