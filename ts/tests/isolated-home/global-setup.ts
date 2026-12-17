@@ -16,6 +16,9 @@ export default function isolateProductHome() {
   process.env.PE_TOOLS_PRODUCT_HOME = join(root, "product");
   delete process.env.PE_TOOLS_SHARED_ROOT;
   process.env.LOCALAPPDATA = join(root, "local");
+  // Linux machine-local state (the dev lane's T3 home, LOCALAPPDATA's twin); the only XDG root a
+  // product path reads.
+  process.env.XDG_STATE_HOME = join(root, "state");
   // SDK known-folder discovery needs exclusive roots, not LOCALAPPDATA alone.
   process.env.PE_SESSION_REGISTRY_ROOT = join(root, "sdk", "registry");
   process.env.PE_SESSION_FILES_ROOT = join(root, "sdk", "files");
