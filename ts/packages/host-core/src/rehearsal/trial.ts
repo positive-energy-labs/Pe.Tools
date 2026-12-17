@@ -3,9 +3,12 @@
  * host, and the one refusal real writes give a trial identity. The spelling and its schema are
  * host-contracts' (`trialIdentitySchema`); this module mints, re-spells and recognises it.
  *
- * - Out: every rehearsal answer the host gives names each created element as
- *   `trial:<run>:<uniqueId>` or `trial:<run>:#<elementId>`. Elements that already existed keep their
- *   real ids: they are real, and comparing against observed answers needs them.
+ * - In from Revit, once: `spelledOutcome` turns a native outcome into the host's spelling before
+ *   anything is stored, so the kept run row and every route that serves it name each created
+ *   element as `trial:<run>:<uniqueId>` or `trial:<run>:#<elementId>`. Elements that already
+ *   existed keep their real ids: they are real, and comparing against observed answers needs them.
+ *   The bare created set is the run row's one private column (`TrialElements`); only a rehearsed
+ *   Space answer's re-spelling (`rehearsedAnswer`, the one exit) reads it, and no route serves it.
  * - In: a real write (a journal step, a Work put) carrying a trial identity is refused
  *   `rehearsal.not-reality`. Rehearsal observation ids are not barred: reads already isolate them.
  *
@@ -13,16 +16,16 @@
  * `still-present` residue element (by that kind's meaning, the trial made it). A typed position is
  * re-spelled only where the record declares an ElementId or UniqueId (`RehearsalAnswer`; Handle and
  * RegionRebaseSubject in a Space answer), so a section number or connector index stays a number.
- * Every string of an answer goes through one text re-spelling: an exact created UniqueId, or an
- * exact word-bounded token equal to a created ElementId. Both sets are exact, so other numbers stay.
+ * Free text goes through one text re-spelling: an exact created UniqueId, or an exact word-bounded
+ * token equal to a created ElementId. Both sets are exact, so other numbers stay. In an outcome,
+ * free text is only the positions `host-answers.ts` classifies so (keys, digests and fences are
+ * identity, never touched); a Space answer has no such table, so every string of it is read.
  *
  * Threat model of the bar: it catches an accident, a trial identity copied from an answer into a
  * write, in any encoding the script runner itself reads (inline text, or Pod source bytes with any
  * byte-order mark `ScriptPodSourceNormalizer` honours). A script that deliberately builds an id
  * (concatenation, arithmetic, reading it back from Revit) is out of scope. Revit is the backstop:
  * rolled-back elements are gone, and Revit's reuse of a rolled-back ElementId is owed on Revit.
- *
- * The bare ids stay inside the host (the kept run row needs them to recognise its elements).
  *
  * Why a namespace and not a remembered list of bare ids: Revit may reuse a rolled-back ElementId,
  * and a UniqueId is the episode GUID plus that ElementId, so a remembered bare id could later name a
@@ -35,13 +38,12 @@ import {
   trialIdentitySchema,
   type TrialIdentity,
 } from "@pe/host-contracts/agent";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
+import { hostAnswerFreeText, type OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Effect, Option } from "effect";
 import { Refused } from "../services.ts";
-import type { RehearsalOutcome } from "./outcome.ts";
+import type { RehearsalAnswer, RehearsalOutcome, TrialElements } from "./outcome.ts";
 import { RehearsalOutcomes } from "./store.ts";
 
-type RehearsalAnswer = OpResponseOf<"rehearsal.run">;
 type SpaceQueryResult = OpResponseOf<"space.query">;
 
 /** The one spelling of a created element of `run`: its UniqueId, or its ElementId as `#<id>`. */
@@ -82,18 +84,21 @@ const podSourceText = (bytes: Uint8Array): string => {
 
 /**
  * Pod source a write carries, as text: every `bytesBase64` in a write is a captured Pod source
- * (`PodCapturedSourceData`: a script bundle's files, a composed source). Bytes that are not Base64
- * carry no text Revit would read.
+ * (`PodCapturedSourceData`: a script bundle's files, a composed source). The SDK binder
+ * (Newtonsoft) matches a member name ignoring case, and when one object holds two keys that
+ * differ only by case it keeps the last. The bar reads every such key, whatever its case and
+ * order, so the one the binder keeps is always read (the bar already refuses a trial identity in
+ * any string of a write). Bytes that are not Base64 carry no text Revit would read.
  */
-const podSources = (value: object): string[] => {
-  const bytes = (value as { readonly bytesBase64?: unknown }).bytesBase64;
-  if (typeof bytes !== "string") return [];
-  try {
-    return [podSourceText(Uint8Array.from(atob(bytes), (ch) => ch.charCodeAt(0)))];
-  } catch {
-    return [];
-  }
-};
+const podSources = (value: object): string[] =>
+  Object.entries(value).flatMap(([key, bytes]) => {
+    if (key.toUpperCase() !== "BYTESBASE64" || typeof bytes !== "string") return [];
+    try {
+      return [podSourceText(Uint8Array.from(atob(bytes), (ch) => ch.charCodeAt(0)))];
+    } catch {
+      return [];
+    }
+  });
 
 /**
  * The first trial identity anywhere in a value bound for a real write (any string or object key,
@@ -118,59 +123,52 @@ const trialIdentityIn = (value: unknown): string | null => {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What a kept run or a native outcome says about the elements its trial made. */
-interface CreatedEvidence {
-  readonly createdUniqueIds: ReadonlyArray<string>;
-  readonly createdElementIds: ReadonlyArray<number>;
-  readonly restoration: {
-    readonly residue: ReadonlyArray<{
-      readonly elementId: number;
-      readonly uniqueId?: string | null;
-      readonly kind: string;
-    }>;
-  };
-}
-
 /**
- * Every element `record`'s trial created, as Revit observed it: its created lists, `more` (a heal's
- * `created`), and each `still-present` residue element, which by that kind's own meaning the trial
- * created and rollback failed to remove. Never read off a UniqueId's spelling.
+ * Every element `outcome`'s trial created, as Revit observed it: its created lists, a heal's
+ * `created`, and each `still-present` residue element, which by that kind's own meaning the trial
+ * created and rollback failed to remove. Never read off a UniqueId's spelling. This is the run's
+ * private column (`TrialElements`): the store keeps it, and only the re-spelling here reads it.
  */
-const createdBy = (record: CreatedEvidence, more: ReadonlyArray<number> = []) => {
-  const surviving = record.restoration.residue.filter((r) => r.kind === "still-present");
+const createdBy = (outcome: RehearsalOutcome): TrialElements => {
+  const surviving = outcome.restoration.residue.filter((r) => r.kind === "still-present");
+  const healed = outcome.ductHeal?.groups.flatMap((g) => g.items.flatMap((i) => i.created)) ?? [];
   return {
     uniqueIds: [
-      ...record.createdUniqueIds,
-      ...surviving.flatMap((r) => (r.uniqueId ? [r.uniqueId] : [])),
-    ],
+      ...new Set([
+        ...outcome.createdUniqueIds,
+        ...surviving.flatMap((r) => (r.uniqueId ? [r.uniqueId] : [])),
+      ]),
+    ].filter((u) => u.length > 0),
     elementIds: [
-      ...record.createdElementIds,
-      ...more,
-      ...surviving.flatMap((r) => (r.elementId > 0 ? [r.elementId] : [])),
+      ...new Set([
+        ...outcome.createdElementIds,
+        ...healed,
+        ...surviving.flatMap((r) => (r.elementId > 0 ? [r.elementId] : [])),
+      ]),
     ],
   };
 };
 
 /**
- * One run's created elements, re-spelled at a typed position or in text. Text is re-spelled by
- * one function for every string of an answer: an exact created UniqueId (any case), or an exact,
- * word-bounded token equal to a created ElementId. Both sets are typed and exact, so an unrelated
- * number, or digits inside a longer token, stay as written. An identity already in its trial
- * spelling passes through whole, so re-spelling is idempotent.
+ * One run's created elements, re-spelled at a typed position or in free text. The text pass is
+ * one function: an exact created UniqueId (any case), or an exact, word-bounded token equal to a
+ * created ElementId. Both sets are typed and exact, so an unrelated number, or digits inside a
+ * longer token, stay as written. An identity already in its trial spelling passes through whole,
+ * so re-spelling is idempotent.
  */
-const spelling = (run: string, created: ReturnType<typeof createdBy>) => {
-  const uids = [...new Set(created.uniqueIds.filter((u) => u.length > 0))];
-  const ids = [...new Set(created.elementIds)];
-  const byUid = new Map(uids.map((u) => [u.toLowerCase(), trialIdentity(run, u)]));
-  const byElement = new Map(ids.map((id) => [id, trialIdentity(run, id)] as const));
+const spelling = (run: string, created: TrialElements) => {
+  const byUid = new Map(created.uniqueIds.map((u) => [u.toLowerCase(), trialIdentity(run, u)]));
+  const byElement = new Map(created.elementIds.map((id) => [id, trialIdentity(run, id)] as const));
   const named =
-    uids.length === 0 && ids.length === 0
+    byUid.size === 0 && byElement.size === 0
       ? null
       : new RegExp(
           [
             `(${TRIAL_IDENTITY_PATTERN})`,
-            ...(uids.length ? [`(${uids.map(escape).join("|")})`] : []),
-            ...(ids.length ? [`(?<![\\w.#-])(${ids.join("|")})(?![\\w-]|\\.\\d)`] : []),
+            ...(byUid.size ? [`(${created.uniqueIds.map(escape).join("|")})`] : []),
+            ...(byElement.size
+              ? [`(?<![\\w.#-])(${created.elementIds.join("|")})(?![\\w-]|\\.\\d)`]
+              : []),
           ].join("|"),
           "gi",
         );
@@ -202,19 +200,38 @@ const spelling = (run: string, created: ReturnType<typeof createdBy>) => {
 const defined = <T extends object>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
+/** `value` with `text` applied to the string at `path` (`*` is every array item); else unchanged. */
+const atText = (
+  value: unknown,
+  [head, ...rest]: ReadonlyArray<string>,
+  text: (s: string) => string,
+): unknown => {
+  if (head === undefined) return typeof value === "string" ? text(value) : value;
+  if (head === "*") return Array.isArray(value) ? value.map((v) => atText(v, rest, text)) : value;
+  return isRecord(value) && value[head] != null
+    ? { ...value, [head]: atText(value[head], rest, text) }
+    : value;
+};
+
 type NativeSystem = RehearsalOutcome["systems"][number];
 type AnswerSystem = RehearsalAnswer["systems"][number];
 
 /**
- * The host's `rehearsal.run` answer from the native outcome it kept: every typed ElementId and
- * UniqueId position of a created element in its trial spelling, free text by exact UniqueId, and
- * no region receipt. Section numbers (`criticalPath`, `number`) and connector indexes stay numbers.
+ * The native outcome in the host's spelling, once, as it comes in (`ingestRehearsalOutcome` stores
+ * only this): every created element at an element-id position in its trial spelling, each
+ * free-text position (`hostAnswerFreeText`, generated from the classification in
+ * `host-answers.ts`) through the text pass, identity strings untouched, and no region receipt.
+ * Section numbers (`criticalPath`, `number`) and connector indexes stay numbers. Beside it, the bare
+ * created set: the run's private column.
  */
-export const rehearsalAnswer = (run: string, outcome: RehearsalOutcome): RehearsalAnswer => {
+export const spelledOutcome = (
+  outcome: RehearsalOutcome,
+): { readonly answer: RehearsalAnswer; readonly created: TrialElements } => {
+  const run = outcome.run;
+  const created = createdBy(outcome);
+  const { element, pair, text } = spelling(run, created);
   const heal = outcome.ductHeal;
   const fan = outcome.ductAssignFan;
-  const createdByHeal = heal?.groups.flatMap((g) => g.items.flatMap((i) => i.created)) ?? [];
-  const { element, pair, text } = spelling(run, createdBy(outcome, createdByHeal));
   const system = (s: NativeSystem): AnswerSystem =>
     defined({
       ...s,
@@ -225,7 +242,7 @@ export const rehearsalAnswer = (run: string, outcome: RehearsalOutcome): Rehears
         elementIds: section.elementIds.map(element),
       })),
     });
-  const typed = defined({
+  const typed: RehearsalAnswer = defined({
     ...outcome,
     restoration: defined({
       ...outcome.restoration,
@@ -262,9 +279,11 @@ export const rehearsalAnswer = (run: string, outcome: RehearsalOutcome): Rehears
         after: fan.after && system(fan.after),
       }),
   });
-  // Every string of the answer through the one free-text re-spelling: a reason, a report, a detail
-  // or any field added later names a created element only in its trial spelling.
-  return inText(typed, text) as RehearsalAnswer;
+  const answer = hostAnswerFreeText["rehearsal.run"].reduce<unknown>(
+    (inner, path) => atText(inner, path, text),
+    typed,
+  ) as RehearsalAnswer;
+  return { answer, created };
 };
 
 /**
@@ -328,10 +347,10 @@ const inText = (value: unknown, text: (s: string) => string): unknown =>
  */
 const spaceAnswer = (
   run: string,
-  kept: CreatedEvidence,
+  kept: TrialElements,
   result: SpaceQueryResult,
 ): SpaceQueryResult => {
-  const { created, pair, text } = spelling(run, createdBy(kept));
+  const { created, pair, text } = spelling(run, kept);
   if (!created) return result;
   const identified = (record: Record<string, unknown>) =>
     typeof record.elementId === "number"
@@ -350,12 +369,12 @@ const spaceAnswer = (
   return inText({ ...result, answer }, text) as SpaceQueryResult;
 };
 
-/** A rehearsed Space answer for `run`, re-spelled from the run's kept created elements. */
+/** A rehearsed Space answer for `run`, re-spelled from the run's private created set. */
 export const rehearsedAnswer = Effect.fn("Rehearsal.answer")(function* (
   run: string,
   result: SpaceQueryResult,
 ) {
-  const kept = yield* (yield* RehearsalOutcomes).get(run);
+  const kept = yield* (yield* RehearsalOutcomes).trialElements(run);
   // The resolver admitted this run a moment ago; a run row is never deleted.
   if (Option.isNone(kept))
     return yield* new Refused({

@@ -4,6 +4,7 @@ import {
   hostAnswerRows,
   type RehearsalAnswer,
 } from "../generated/host-answers.generated.ts";
+export { hostAnswerFreeText } from "../generated/host-answers.generated.ts";
 import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,

@@ -2,17 +2,20 @@
  * J9 · the host's public `rehearsal.run` answer (`RehearsalAnswer`): created elements are re-spelled
  * at typed positions only, and the catalog row publishes a schema that answer satisfies.
  *
- * Pure: the answer is a function of the kept native outcome. The door, store and runner proofs are
+ * Pure: the answer is the native outcome as ingest spells it, once, before anything is stored. The door, store and runner proofs are
  * `j9-rehearsal-outcomes.test.ts` here and `apps/host/tests/j9-rehearsal.test.ts`.
  */
 import { generatedJsonSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import { expect, test } from "vite-plus/test";
-import { decodeRehearsalOutcome, rehearsalAnswer, trialIdentity } from "../src/rehearsal/index.ts";
-import { notReality } from "../src/rehearsal/trial.ts";
+import { decodeRehearsalOutcome, trialIdentity } from "../src/rehearsal/index.ts";
+import type { RehearsalOutcome } from "../src/rehearsal/outcome.ts";
+import { notReality, spelledOutcome } from "../src/rehearsal/trial.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
 
 const RUN = "0f3c8a52-6c41-4d8e-9f0b-7a2e1c5d9b10";
+/** The answer the run row keeps: the outcome spelled once, as ingest stores it. */
+const spelled = (outcome: RehearsalOutcome) => spelledOutcome(outcome).answer;
 /** Created inside the trial; Revit reports its ElementId beside it (`createdElementIds`). */
 const CREATED_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
 const CREATED = 900001;
@@ -80,12 +83,12 @@ const outcome = decodeRehearsalOutcome(
               {
                 key: "j1",
                 kind: "join",
-                how: `elbow ${CREATED_DUCT}`,
+                how: "elbow",
                 outcome: "healed",
                 reason: null,
                 created: [HEALED],
                 replaced: [REAL],
-                check: null,
+                check: `elbow joins ${CREATED_DUCT}`,
               },
             ],
             systemsBefore: [system(10163824)],
@@ -110,7 +113,7 @@ const outcome = decodeRehearsalOutcome(
 
 test("rehearsal.run answers created elements at typed positions only", () => {
   expect(outcome.success, outcome.error?.message).toBe(true);
-  const answer = rehearsalAnswer(RUN, outcome.data!);
+  const answer = spelled(outcome.data!);
   const created = trialIdentity(RUN, CREATED);
   const healed = trialIdentity(RUN, HEALED);
   const duct = trialIdentity(RUN, CREATED_DUCT);
@@ -132,7 +135,8 @@ test("rehearsal.run answers created elements at typed positions only", () => {
   ]);
   const group = answer.ductHeal!.groups[0]!;
   expect(group.items[0]).toMatchObject({
-    how: `elbow ${duct}`,
+    how: "elbow",
+    check: `elbow joins ${duct}`,
     created: [healed],
     replaced: [REAL],
   });
@@ -150,7 +154,7 @@ test("rehearsal.run answers created elements at typed positions only", () => {
 });
 
 test("the catalog's rehearsal.run row publishes RehearsalAnswer, which the native wire is not", () => {
-  const answer = rehearsalAnswer(RUN, outcome.data!);
+  const answer = spelled(outcome.data!);
   const row = builtinLocalCatalog.find((r) => r.key === "rehearsal.run")!;
   expect(row).toMatchObject({
     origin: "host-local",
@@ -188,12 +192,11 @@ const bare = (createdUniqueIds: string[], createdElementIds: number[], over = {}
 
 test("an ElementId is re-spelled because Revit named it created, never read off a UniqueId", () => {
   // The UniqueId's suffix spells 900001, but Revit created nothing with that ElementId: it stays real.
-  const unnamed = rehearsalAnswer(RUN, bare([CREATED_DUCT], [], { systems: [system(CREATED)] }));
+  const unnamed = spelled(bare([CREATED_DUCT], [], { systems: [system(CREATED)] }));
   expect(unnamed.systems[0]!.id).toBe(CREATED);
   expect(unnamed.systems[0]!.sections[0]!.elementIds).toEqual([REAL, CREATED]);
   // A 64-bit ElementId Revit named created is re-spelled like any other.
-  const wide = rehearsalAnswer(
-    RUN,
+  const wide = spelled(
     bare([CREATED_64_DUCT], [CREATED_64], {
       systems: [
         { ...system(10163824), sections: [{ ...system(0).sections[0], elementIds: [CREATED_64] }] },
@@ -213,8 +216,7 @@ test("a residue record's own UniqueId decides its ElementId; its text names the 
   };
   const base = bare([], []).restoration;
   // Not in `createdElementIds`, yet the record names the element by a created UniqueId.
-  const answer = rehearsalAnswer(
-    RUN,
+  const answer = spelled(
     bare([CREATED_64_DUCT], [], { restoration: { ...base, residue: [residue] } }),
   );
   const uid = trialIdentity(RUN, CREATED_64_DUCT);
@@ -231,7 +233,7 @@ test("a residue record's own UniqueId decides its ElementId; its text names the 
 });
 
 test("an answer omits what Revit omitted: no member is present and undefined", () => {
-  const answer = rehearsalAnswer(RUN, bare([CREATED_DUCT], [CREATED]));
+  const answer = spelled(bare([CREATED_DUCT], [CREATED]));
   const undefinedAt: string[] = [];
   const walk = (value: unknown, path: string) => {
     if (value === null || typeof value !== "object") return;
@@ -255,8 +257,7 @@ test("every free-text field re-spells exact created ElementId tokens; unrelated 
     `Not ours: 9000011, 90000, ${CREATED}.5, #${CREATED}.`,
     "COMMITTED.",
   ].join("\n");
-  const answer = rehearsalAnswer(
-    RUN,
+  const answer = spelled(
     bare([CREATED_DUCT], [CREATED, FITTING], {
       placementReport,
       reason: `Placed ${CREATED} and ${trialIdentity(RUN, FITTING)}.`,
@@ -277,11 +278,102 @@ test("every free-text field re-spells exact created ElementId tokens; unrelated 
   expect(answer.reason).toBe(`Placed ${created} and ${fitting}.`);
 });
 
+test("(K2) the text pass reads free text only: keys, labels and names keep their spelling", () => {
+  const PATH_ID = 1234567;
+  const documentKey = `file:project:C:\\Projects\\${PATH_ID}\\Tower.rvt`;
+  const answer = spelled(
+    bare([CREATED_DUCT], [CREATED, PATH_ID], {
+      documentKey,
+      systems: [{ ...system(10163824), name: `EX ${CREATED}` }],
+      placementReport: [
+        `duct length ${CREATED} mm`,
+        `ENDPOINT to -> #${CREATED} (Duct)`,
+        `ids ${CREATED}-${PATH_ID}`,
+        `already trial:${RUN}:#${CREATED} and TRIAL:${RUN.toUpperCase()}:${CREATED_DUCT.toUpperCase()}`,
+      ].join("\n"),
+      ductHeal: {
+        previewOnly: true,
+        counts: { planned: 1, healed: 1, refused: 0 },
+        groups: [
+          {
+            group: String(PATH_ID),
+            outcome: "healed",
+            reason: `group joined ${CREATED}`,
+            items: [
+              {
+                key: String(CREATED),
+                kind: "join",
+                how: "elbow",
+                outcome: "healed",
+                reason: null,
+                created: [],
+                replaced: [],
+                check: null,
+              },
+            ],
+            systemsBefore: [],
+            systemsAfter: [],
+          },
+        ],
+      },
+    }),
+  );
+  // Identity strings, never touched: the document key, Revit's system name, the caller's own keys.
+  expect(answer.documentKey).toBe(documentKey);
+  expect(answer.systems[0]!.name).toBe(`EX ${CREATED}`);
+  expect(answer.ductHeal!.groups[0]!.group).toBe(String(PATH_ID));
+  expect(answer.ductHeal!.groups[0]!.items[0]!.key).toBe(String(CREATED));
+  // Free text: exact tokens re-spelled; `#`-prefixed and ranged digits are other tokens.
+  expect(answer.ductHeal!.groups[0]!.reason).toBe(`group joined ${trialIdentity(RUN, CREATED)}`);
+  expect(answer.placementReport!.split("\n")).toEqual([
+    `duct length ${trialIdentity(RUN, CREATED)} mm`,
+    `ENDPOINT to -> #${CREATED} (Duct)`,
+    `ids ${CREATED}-${PATH_ID}`,
+    `already trial:${RUN}:#${CREATED} and TRIAL:${RUN.toUpperCase()}:${CREATED_DUCT.toUpperCase()}`,
+  ]);
+});
+
+test("the private created set is everything the trial made; the answer holds none of it bare", () => {
+  const { answer, created } = spelledOutcome(
+    bare([CREATED_DUCT], [CREATED], {
+      reason: `Placed ${CREATED}.`,
+      ductHeal: {
+        previewOnly: true,
+        counts: { planned: 1, healed: 1, refused: 0 },
+        groups: [
+          {
+            group: "g",
+            outcome: "healed",
+            reason: null,
+            items: [
+              {
+                key: "j1",
+                kind: "join",
+                how: "elbow",
+                outcome: "healed",
+                reason: null,
+                created: [HEALED],
+                replaced: [],
+                check: `joined ${HEALED}`,
+              },
+            ],
+            systemsBefore: [],
+            systemsAfter: [],
+          },
+        ],
+      },
+    }),
+  );
+  expect(created).toEqual({ uniqueIds: [CREATED_DUCT], elementIds: [CREATED, HEALED] });
+  const outside = JSON.stringify(answer).replace(/trial:[^"\s]+/g, "");
+  for (const bareId of [CREATED_DUCT, String(CREATED), String(HEALED)])
+    expect(outside).not.toContain(bareId);
+});
+
 test("a still-present residue element is created by its kind's own meaning, whatever the lists say", () => {
   const base = bare([], []).restoration;
   // A step created the duct, a later step threw, rollback left it: Revit's lists came back empty.
-  const answer = rehearsalAnswer(
-    RUN,
+  const answer = spelled(
     bare([], [], {
       reason: `Rehearsal restoration failed: still-present ${CREATED_DUCT} (${CREATED}).`,
       restoration: {
@@ -350,4 +442,39 @@ test("the reality bar reads Pod source bytes as Revit does: every byte-order mar
   expect(barred(`var id = "${CREATED_DUCT}";`)).toEqual(
     Object.fromEntries(names.map((name) => [name, null])),
   );
+});
+
+test("(B1) the reality bar reads a Pod source under any letter case of bytesBase64, in any order", () => {
+  const b64 = (text: string) => btoa(text);
+  const evil = b64(`var uid = "${trialIdentity(RUN, CREATED_DUCT)}";`);
+  const benign = b64('var uid = "real";');
+  const file = (entries: [string, string][]) => ({
+    sourcePath: "run.csx",
+    sourceBundle: { files: [{ path: "run.csx", ...Object.fromEntries(entries) }] },
+  });
+  // The SDK binder (Newtonsoft) matches `BytesBase64` to `bytesBase64` ignoring case, and keeps the
+  // last of two keys that differ only by case: the bar reads every one, so it reads that one.
+  const refusedFor = (entries: [string, string][]) => notReality(file(entries))?.problem ?? null;
+  expect(refusedFor([["BytesBase64", evil]])).toBe("rehearsal.not-reality");
+  expect(refusedFor([["BYTESBASE64", evil]])).toBe("rehearsal.not-reality");
+  expect(
+    refusedFor([
+      ["bytesBase64", benign],
+      ["BytesBase64", evil],
+    ]),
+  ).toBe("rehearsal.not-reality");
+  expect(
+    refusedFor([
+      ["BytesBase64", evil],
+      ["bytesBase64", benign],
+    ]),
+  ).toBe("rehearsal.not-reality");
+  // Benign under every case passes; a key that only resembles it is not a Pod source.
+  expect(
+    refusedFor([
+      ["bytesBase64", benign],
+      ["BytesBase64", benign],
+    ]),
+  ).toBeNull();
+  expect(refusedFor([["bytesBase64x", evil]])).toBeNull();
 });

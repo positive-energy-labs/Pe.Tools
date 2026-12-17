@@ -9,6 +9,8 @@
  * - The native rehearsal (`rehearsal.native-run`) has no public door; `rehearsal.run` answers
  *   `RehearsalAnswer` everywhere it is published, and through `/pe/do` with Revit's optionals omitted.
  * - A warm worker the SDK will not admit to starts cold; shutdown while busy lands at rest.
+ * - Lift3: an outcome is spelled once as it comes in, so a refusal built from the kept run is
+ *   spelled too (K1); the bar reads a Pod source under any letter case of its key (B1).
  */
 import { native } from "@pe/host-contracts/agent/handle";
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
@@ -579,6 +581,114 @@ test("J9 lift (N4): a surviving element a failed step left is a trial element th
     expect(ran.json.reason).toContain(uid);
     expect(outsideTrial(ran.json)).not.toContain(TRIAL_DUCT);
     expect(outsideTrial(ran.json)).not.toContain(String(TRIAL_ELEMENT));
+  } finally {
+    await close();
+  }
+}, 120_000);
+
+/* ── Spelled once, at the way in (lift3 counterexamples K1, B1) ─────────────────────────────── */
+
+const SLICE = {
+  kind: "slice",
+  slice: { region: { kind: "box", box: [0, 0, 0, 32, 20, 12] }, z0: 5.5, z1: 6.5, maxPieces: 50 },
+} as const;
+
+test("J9 lift3 (K1): a refusal built from a kept run names its created elements only in trial spelling", async () => {
+  const { state, alternative, call, close } = await bootLift("pe-lift3-k1-");
+  try {
+    const created = { uid: TRIAL_DUCT, id: TRIAL_ELEMENT };
+    const askAfter = async (over: Record<string, unknown>, name: string) => {
+      state.next = (req) => outcomeFor(req, created, over);
+      const alt = await alternative(name);
+      const ran = await call("rehearsal.run", { kind: "duct-heal", alternative: alt }, pea);
+      expect(ran.status, ran.text).toBe(200);
+      const asked = await call(
+        "space.query",
+        { alternative: { ...alt, rehearsal: ran.json.run }, question: SLICE },
+        pea,
+      );
+      return { ran, asked };
+    };
+    // (a) Revit claims confirmed, a created element is still present: the host demotes it, and its
+    // kept reason names the element.
+    const a = await askAfter(
+      {
+        restoration: {
+          opened: true,
+          revisionBefore: 5,
+          revisionAfter: 5,
+          opaque: true,
+          rollbackSucceeded: true,
+          confirmed: true,
+          residue: [
+            {
+              elementId: TRIAL_ELEMENT,
+              uniqueId: TRIAL_DUCT,
+              kind: "still-present",
+              detail: `Element ${TRIAL_DUCT} created during rehearsal still exists after rollback.`,
+            },
+          ],
+          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          reason: null,
+        },
+      },
+      "K1a",
+    );
+    // (b) Revit's own incident reason names a created ElementId.
+    const b = await askAfter(
+      {
+        state: "incident",
+        reason: `Rehearsal TransactionGroup.RollBack() threw InvalidOperationException: element ${TRIAL_ELEMENT} is locked.`,
+      },
+      "K1b",
+    );
+    for (const { ran, asked } of [a, b]) {
+      expect(ran.json.state).toBe("incident");
+      expect(asked.status, asked.text).toBe(409);
+      expect(asked.text).toContain("rehearsal.not-confirmed");
+      expect(outsideTrial(asked.json)).not.toContain(TRIAL_DUCT);
+      expect(outsideTrial(asked.json)).not.toContain(String(TRIAL_ELEMENT));
+    }
+    expect(a.asked.text).toContain(`still-present ${trialIdentity(a.ran.json.run, TRIAL_DUCT)}`);
+    expect(b.asked.text).toContain(
+      `element ${trialIdentity(b.ran.json.run, TRIAL_ELEMENT)} is locked`,
+    );
+  } finally {
+    await close();
+  }
+}, 120_000);
+
+test("J9 lift3 (B1): a Pod source under any case of bytesBase64, in any order, is refused before Revit", async () => {
+  const { host, state, alternative, call, close } = await bootLift("pe-lift3-b1-");
+  try {
+    state.next = (req) => outcomeFor(req, { uid: TRIAL_DUCT, id: TRIAL_ELEMENT });
+    const ran = await call("rehearsal.run", {
+      kind: "duct-heal",
+      alternative: await alternative("B1"),
+    });
+    expect(ran.status, ran.text).toBe(200);
+    const [handed] = ran.json.createdUniqueIds as string[];
+    const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+    const evil = b64(`var uid = "${handed}";`);
+    const benign = b64('var uid = "real";');
+    // The SDK binder matches `BytesBase64` ignoring case and keeps the last of two: every order.
+    // `/call` does not hold a read's input to the catalog schema (`/actions` does, and refuses the
+    // extra key), so the bar is what stops it here.
+    for (const file of [
+      { path: "run.csx", BytesBase64: evil },
+      { path: "run.csx", bytesBase64: benign, BytesBase64: evil },
+      { path: "run.csx", BytesBase64: evil, bytesBase64: benign },
+    ]) {
+      const wireBefore = host.wire.keys().length;
+      const sent = await call("scripting.execute", {
+        sourcePath: "run.csx",
+        sourceBundle: { files: [file] },
+        permissionMode: "ReadOnly",
+      });
+      expect(sent.status, sent.text).toBe(409);
+      expect(sent.text).toContain("rehearsal elements never address real writes");
+      expect(host.wire.keys().slice(wireBefore)).toEqual([]);
+    }
   } finally {
     await close();
   }

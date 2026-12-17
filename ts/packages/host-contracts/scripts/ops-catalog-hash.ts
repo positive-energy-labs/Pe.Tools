@@ -39,6 +39,7 @@ const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
 const GENERATOR_INPUTS = [
   GENERATOR,
   resolve(import.meta.dirname, "host-answers.ts"),
+  resolve(import.meta.dirname, "answer-positions.ts"),
   resolve(PACKAGE, "src/agent/trial-identity.ts"),
 ];
 const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands", "host-answers"].map(

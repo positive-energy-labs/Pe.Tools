@@ -12,6 +12,13 @@
  *
  * Positions are JSON Pointers into the native response schema, without the leading `#/`. A pointer
  * the native schema no longer holds fails the build: the host must decide the new shape.
+ *
+ * Every string position of the native answer is classified once (`answer-positions.ts` fails the
+ * build otherwise, so a field the native outcome gains fails closed until someone decides it):
+ * - element-id: `trial`, `elementOrTrial` and `uniqueIdOrTrial`, re-spelled by their type;
+ * - `identity`: never touched (keys, digests, fences, the caller's own names, closed labels);
+ * - `freeText`: words Revit wrote, the only strings the exact-token text pass reads.
+ * A closed `enum` string needs no class: it can never carry an element id.
  */
 export type HostAnswer = {
   /** The public host-local operation. */
@@ -28,7 +35,13 @@ export type HostAnswer = {
   readonly trial: readonly string[];
   /** A real ElementId, or a trial identity where the run created that element. */
   readonly elementOrTrial: readonly string[];
-  /** Never answered: the host keeps it. */
+  /** A real UniqueId, or a trial identity where the run created that element (string positions). */
+  readonly uniqueIdOrTrial: readonly string[];
+  /** A string never re-spelled: a key, digest, fence, the caller's own name or a closed label. */
+  readonly identity: readonly string[];
+  /** Words Revit wrote: the one text pass re-spells an exact created id token in them. */
+  readonly freeText: readonly string[];
+  /** Never answered: the host keeps it (its whole subtree). */
   readonly withheld: readonly string[];
 };
 
@@ -51,6 +64,42 @@ export const hostAnswers: readonly HostAnswer[] = [
       "definitions/RehearsalResidue/properties/elementId",
       "definitions/DuctAssignFanResult/properties/systemId",
       "definitions/DuctAssignFanResult/properties/unitId",
+    ],
+    uniqueIdOrTrial: ["definitions/RehearsalResidue/properties/uniqueId"],
+    identity: [
+      "properties/run",
+      "properties/recipeSha256",
+      "properties/documentKey",
+      "definitions/RehearsalAlternativeRef/properties/id",
+      "definitions/DocumentOpenFence/properties/incarnationId",
+      "definitions/DocumentOpenFence/properties/openId",
+      "definitions/RehearsalEpoch/properties/run",
+      "definitions/RehearsalEpoch/properties/documentKey",
+      "definitions/RehearsalEpoch/properties/observedAtUtc",
+      "definitions/RehearsalResidue/properties/kind",
+      "definitions/RehearsalRestoration/properties/checksPerformed/items",
+      // Revit's system label and classification; the heal request's own group and item keys.
+      "definitions/DuctSystem/properties/name",
+      "definitions/DuctSystem/properties/classification",
+      "definitions/DuctHealGroupOutcome/properties/group",
+      "definitions/DuctHealGroupOutcome/properties/outcome",
+      "definitions/DuctHealOutcome/properties/key",
+      "definitions/DuctHealOutcome/properties/kind",
+      "definitions/DuctHealOutcome/properties/how",
+      "definitions/DuctHealOutcome/properties/outcome",
+      "definitions/DuctAssignFanResult/properties/outcome",
+    ],
+    freeText: [
+      "properties/reason",
+      "properties/placementReport",
+      "definitions/RehearsalRoute/properties/detail",
+      "definitions/RehearsalRestoration/properties/reason",
+      "definitions/RehearsalResidue/properties/detail",
+      "definitions/DuctHealGroupOutcome/properties/reason",
+      "definitions/DuctHealOutcome/properties/reason",
+      "definitions/DuctHealOutcome/properties/check",
+      "definitions/DuctAssignFanResult/properties/reason",
+      "definitions/DuctAssignFanResult/properties/check",
     ],
     withheld: ["properties/region"],
   },

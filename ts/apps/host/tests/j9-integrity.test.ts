@@ -279,10 +279,15 @@ test(
       const kept = rehearsalRows(host.stateDir).find(
         (r) => r.ns === "rehearsal_run" && r.key === incidentRun,
       );
+      // The row is spelled once on the way in; the bare set is its private column beside it.
       expect(JSON.parse(kept!.value)).toMatchObject({
         state: "incident",
-        createdUniqueIds: [TRIAL_DUCT_2],
+        createdUniqueIds: [trialIdentity(incidentRun, TRIAL_DUCT_2)],
       });
+      const privateSet = rehearsalRows(host.stateDir).find(
+        (r) => r.ns === "rehearsal_created" && r.key === incidentRun,
+      );
+      expect(JSON.parse(privateSet!.value)).toEqual({ uniqueIds: [TRIAL_DUCT_2], elementIds: [] });
     }),
   120_000,
 );

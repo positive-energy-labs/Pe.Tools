@@ -2,7 +2,9 @@
  * `RehearsalOutcomes` (ADR 0075, J9): what native rehearsals learned, durable in pe.db `kv`.
  *
  * - One row per run id (the primary key refuses a second, different row for one run); an index per
- *   alternative revision in record order.
+ *   alternative revision in record order. The row is the outcome as ingest spelled it; the bare
+ *   created set is its one private column, its own row (`trialElements`), so nothing that reads or
+ *   serves a run row can carry it.
  * - The run first, its region after: a run is durable (its standing, its created elements) before
  *   any byte of its region is published, so a crash never loses an incident. The region attaches
  *   only to a `confirmed` run, only once the capture is stored with `origin: rehearsal` of this exact
@@ -30,13 +32,20 @@ import { padSeq } from "../history/answer-timeline.ts";
 import { AuthorityDb, type CoreDb, type Sync } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "../space/observations.ts";
-import { rehearsalRunSchema, type RehearsalAlternative, type RehearsalRun } from "./outcome.ts";
+import {
+  rehearsalRunSchema,
+  trialElementsSchema,
+  type RehearsalAlternative,
+  type RehearsalRun,
+  type TrialElements,
+} from "./outcome.ts";
 
 const NS_RUN = "rehearsal_run";
 const NS_ALT = "rehearsal_alt";
 const NS_REGION = "rehearsal_region";
 const NS_SEQ = "rehearsal_seq";
 const NS_PIN = "rehearsal_pin";
+const NS_CREATED = "rehearsal_created";
 const SEQ_KEY = "record";
 
 /** A run as recorded, before the store stamps its order; its region attaches afterwards. */
@@ -61,14 +70,22 @@ export interface RevisionRehearsals {
 export class RehearsalOutcomes extends Context.Service<
   RehearsalOutcomes,
   {
-    /** Durable once returned; an identical re-record answers the stored row, never a second one. */
-    readonly record: (run: RehearsalRecord) => Effect.Effect<RehearsalRecorded, Refused>;
+    /**
+     * Durable once returned, with its private created set; an identical re-record answers the
+     * stored row, never a second one.
+     */
+    readonly record: (
+      run: RehearsalRecord,
+      created: TrialElements,
+    ) => Effect.Effect<RehearsalRecorded, Refused>;
     /** Names a confirmed run's stored region capture; once, and only with that capture. */
     readonly attachRegion: (
       run: string,
       observationId: string,
     ) => Effect.Effect<RehearsalRun, Refused>;
     readonly get: (run: string) => Effect.Effect<Option.Option<RehearsalRun>, Refused>;
+    /** The run's private created set, bare: only `trial.ts` reads it, to re-spell an answer. */
+    readonly trialElements: (run: string) => Effect.Effect<Option.Option<TrialElements>, Refused>;
     readonly ofRevision: (
       alternative: RehearsalAlternative,
     ) => Effect.Effect<RevisionRehearsals, Refused>;
@@ -106,10 +123,22 @@ const runOf = (db: CoreDb, run: string): RehearsalRun | undefined => {
   const row = storedRunSchema.parse(JSON.parse(value));
   return { ...row, observationId: readKv(db, NS_REGION, run) ?? null };
 };
+const createdOf = (db: CoreDb, run: string): TrialElements | undefined => {
+  const value = readKv(db, NS_CREATED, run);
+  return value === undefined ? undefined : trialElementsSchema.parse(JSON.parse(value));
+};
 /** What a row claims, apart from when the store took it and the region attached later. */
-const sameRecord = (a: RehearsalRecord, b: RehearsalRun) => {
+const sameRecord = (
+  a: RehearsalRecord,
+  created: TrialElements,
+  b: RehearsalRun,
+  storedCreated: TrialElements | undefined,
+) => {
   const { seq: _, recordedMs: __, observationId: ___, ...stored } = b;
-  return canonicalRouteInput(a) === canonicalRouteInput(stored);
+  return (
+    canonicalRouteInput(a) === canonicalRouteInput(stored) &&
+    canonicalRouteInput(created) === canonicalRouteInput(storedCreated ?? null)
+  );
 };
 /** Another recipe's run on a pinned revision: kept as it stood, never confirmed for it. */
 const offRecipe = (run: RehearsalRecord, mismatch: Refused): RehearsalRecord =>
@@ -124,16 +153,18 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
 
   const record = Effect.fn("RehearsalOutcomes.record")(function* (
     run: RehearsalRecord,
+    created: TrialElements,
   ): Effect.fn.Return<RehearsalRecorded, Refused> {
     const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
     if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
     const recordedMs = yield* Clock.currentTimeMillis;
     const valid = storedRunSchema.safeParse({ ...run, seq: 1, recordedMs });
-    if (!valid.success)
+    const validCreated = trialElementsSchema.safeParse(created);
+    if (!valid.success || !validCreated.success)
       return yield* refused(
         "rehearsal.invalid",
         400,
-        `Rehearsal ${run.run}: ${valid.error.message}`,
+        `Rehearsal ${run.run}: ${(valid.error ?? validCreated.error)!.message}`,
       );
     const result = yield* authority
       .tx("rehearsal.record", (tx) => {
@@ -142,7 +173,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
         const kept = mismatch ? offRecipe(run, mismatch) : run;
         const existing = runOf(tx, run.run);
         if (existing)
-          return sameRecord(kept, existing)
+          return sameRecord(kept, created, existing, createdOf(tx, run.run))
             ? { kind: "stored" as const, row: existing, mismatch }
             : { kind: "conflict" as const };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
@@ -152,6 +183,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
         tx.insert(historyKv)
           .values([
             { ns: NS_RUN, key: run.run, value: JSON.stringify(row) },
+            { ns: NS_CREATED, key: run.run, value: JSON.stringify(validCreated.data) },
             { ns: NS_ALT, key: `${altHead(run.alternative)}${padSeq(seq)}`, value: run.run },
             ...(pins
               ? [{ ns: NS_PIN, key: altKey(run.alternative), value: run.recipeSha256 }]
@@ -223,6 +255,9 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
   const get = (run: string) =>
     read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(runOf(db, run)));
 
+  const trialElements = (run: string) =>
+    read("Rehearsal lookup failed", (db) => Option.fromUndefinedOr(createdOf(db, run)));
+
   const ofRevision = (alternative: RehearsalAlternative) =>
     read("Rehearsal lookup failed", (db): RevisionRehearsals => {
       const head = altHead(alternative);
@@ -247,7 +282,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
       return { alternative, recipeSha256, rehearsal, runs };
     });
 
-  return RehearsalOutcomes.of({ record, attachRegion, get, ofRevision });
+  return RehearsalOutcomes.of({ record, attachRegion, get, trialElements, ofRevision });
 });
 
 /** `RehearsalOutcomes` over `AuthorityDb`, binding regions through `SpaceObservations`. */

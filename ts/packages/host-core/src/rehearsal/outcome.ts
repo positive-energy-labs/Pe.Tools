@@ -12,9 +12,10 @@
  *
  * Portable: no Node module.
  */
-import { documentKeySchema } from "@pe/host-contracts/agent";
+import { documentKeySchema, trialIdentitySchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
+import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
 import { workInputRefSchema } from "../selection/schema.ts";
 
@@ -22,9 +23,12 @@ const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
  * The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`): the
- * native-to-host wire. Callers get the host's `RehearsalAnswer` (`trial.ts`), never this.
+ * native-to-host wire. Ingest spells it (`spelledOutcome`) before anything is stored; nothing
+ * keeps or serves this form.
  */
 export type RehearsalOutcome = RehearsalNativeRun.Res.Response;
+/** The host's public answer: the outcome in trial spelling, what the run row keeps and serves. */
+export type RehearsalAnswer = OpResponseOf<"rehearsal.run">;
 /** Decoded through the catalog's own response schema: no hand-written copy of the wire. */
 export const decodeRehearsalOutcome = (raw: unknown) =>
   nativeResponseSchema("rehearsal.native-run").safeParse(raw);
@@ -42,7 +46,21 @@ export type RehearsalAlternative = z.infer<typeof alternativeRefSchema>;
 /** Kept as Revit wrote it; decoded by the catalog schema before the host ever stored it. */
 const asWritten = <T>() => z.custom<T>((value) => value !== null && typeof value === "object");
 
-/** One run as the host keeps it: the native outcome bound to its document, inputs and region. */
+/**
+ * The elements a run created, by the bare ids Revit gave them: the run's one private column,
+ * stored beside its row (`RehearsalOutcomes.trialElements`), never in it. Only the re-spelling of
+ * a rehearsed Space answer reads it (`trial.ts`); no route serves it.
+ */
+export const trialElementsSchema = z.strictObject({
+  uniqueIds: z.array(z.string().min(1)),
+  elementIds: z.array(z.int()),
+});
+export type TrialElements = z.infer<typeof trialElementsSchema>;
+
+/**
+ * One run as the host keeps it: the outcome as ingest spelled it (every created element in its
+ * trial spelling), bound to its document, inputs and region, with the host's standing.
+ */
 export const rehearsalRunSchema = z.strictObject({
   run: z.uuid(),
   document: documentKeySchema,
@@ -59,12 +77,20 @@ export const rehearsalRunSchema = z.strictObject({
   state: rehearsalStateSchema,
   /** What Revit reported, kept even when the host demoted it to an incident. */
   claimed: rehearsalStateSchema,
+  /** The host's reason, built from spelled text only. */
   reason: z.string().nullable(),
-  restoration: asWritten<RehearsalOutcome["restoration"]>(),
-  systems: z.array(asWritten<RehearsalOutcome["systems"][number]>()),
-  createdUniqueIds: z.array(z.string().min(1)),
-  /** The same created elements' ElementIds, as Revit observed them (never read off a UniqueId). */
-  createdElementIds: z.array(z.int()),
+  // The answer as ingest spelled it (`spelledOutcome`); `keptAnswer` serves exactly this.
+  documentKey: z.string(),
+  openingFence: asWritten<RehearsalAnswer["openingFence"]>(),
+  route: asWritten<RehearsalAnswer["route"]>(),
+  restoration: asWritten<RehearsalAnswer["restoration"]>(),
+  systems: z.array(asWritten<RehearsalAnswer["systems"][number]>()),
+  createdUniqueIds: z.array(trialIdentitySchema),
+  createdElementIds: z.array(trialIdentitySchema),
+  epoch: asWritten<NonNullable<RehearsalAnswer["epoch"]>>().nullish(),
+  ductHeal: asWritten<NonNullable<RehearsalAnswer["ductHeal"]>>().nullish(),
+  ductAssignFan: asWritten<NonNullable<RehearsalAnswer["ductAssignFan"]>>().nullish(),
+  placementReport: z.string().nullish(),
   /** The region capture (`origin: rehearsal`), published before this row names it. */
   observationId: sha256Schema.nullable(),
   /** Strictly increasing in record order across the store: "newest" never reads a clock. */
@@ -72,6 +98,38 @@ export const rehearsalRunSchema = z.strictObject({
   recordedMs: z.int().nonnegative(),
 });
 export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
+
+/**
+ * The public answer a kept run serves: its spelled outcome and the host's standing, each member
+ * named (never a spread of the row, so a host column can never ride along), no region receipt.
+ */
+export const keptAnswer = (row: RehearsalRun): RehearsalAnswer => {
+  const every = {
+    run: row.run,
+    recipeSha256: row.recipeSha256,
+    alternative: row.alternative,
+    documentKey: row.documentKey,
+    openingFence: row.openingFence,
+    method: row.method,
+    state: row.state,
+    route: row.route,
+    restoration: row.restoration,
+    systems: row.systems,
+    region: null,
+    createdUniqueIds: row.createdUniqueIds,
+    createdElementIds: row.createdElementIds,
+    epoch: row.epoch,
+    reason: row.reason,
+    ductHeal: row.ductHeal,
+    ductAssignFan: row.ductAssignFan,
+    placementReport: row.placementReport,
+  } satisfies Record<keyof RehearsalAnswer, unknown>;
+  const answer: RehearsalAnswer = every;
+  // An answer omits what Revit omitted: `/pe/do` checks it as JSON, which has no `undefined`.
+  return Object.fromEntries(
+    Object.entries(answer).filter(([, v]) => v !== undefined),
+  ) as unknown as RehearsalAnswer;
+};
 
 /**
  * The restoration check that measures modified existing elements (identity, version and geometry;
@@ -89,7 +147,7 @@ const ELEMENT_GEOMETRY = "modified-element-geometry";
  *   restoration never earns "checked in Revit".
  */
 export const standingOf = (
-  outcome: RehearsalOutcome,
+  outcome: Pick<RehearsalAnswer, "state" | "reason" | "method" | "route" | "restoration">,
 ): { readonly state: RehearsalState; readonly reason: string | null } => {
   const reason = outcome.reason ?? null;
   const r = outcome.restoration;
@@ -97,7 +155,7 @@ export const standingOf = (
     r.rollbackSucceeded === false
       ? "rollback failed"
       : r.opened && r.rollbackSucceeded !== true && "rollback not proven",
-    // Text names an element by UniqueId (re-spelled when the run created it), never a bare ElementId.
+    // Read from the spelled outcome: a created element is named only in its trial spelling.
     ...r.residue.map((x) => (x.uniqueId ? `${x.kind} ${x.uniqueId}` : x.kind)),
   ].filter((d): d is string => d !== false);
   if (outcome.state !== "confirmed") {

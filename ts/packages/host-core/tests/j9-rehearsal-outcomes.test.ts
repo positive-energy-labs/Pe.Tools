@@ -244,12 +244,20 @@ effectTest(
       // A run never names a capture that is not stored, or one that is not its own trial evidence;
       // it names its own once.
       const { seq: _s, recordedMs: _m, observationId: _o, ...r1Record } = r1;
-      const bare = yield* store.record({
-        ...r1Record,
-        run: crypto.randomUUID(),
-        alternative: { id: a0.alternativeId, revision: 0 },
-        inputs: [],
-      });
+      // The row is spelled; the bare created set is its private column, kept beside it.
+      const r1Created = Option.getOrThrow(yield* store.trialElements(r1.run));
+      expect(r1Created).toEqual({ uniqueIds: [TRIAL_DUCT], elementIds: [] });
+      expect(r1.createdUniqueIds).toEqual([trialIdentity(r1.run, TRIAL_DUCT)]);
+      expect(JSON.stringify(r1).replace(/trial:[^"\s]+/g, "")).not.toContain(TRIAL_DUCT);
+      const bare = yield* store.record(
+        {
+          ...r1Record,
+          run: crypto.randomUUID(),
+          alternative: { id: a0.alternativeId, revision: 0 },
+          inputs: [],
+        },
+        r1Created,
+      );
       for (const observationId of ["f".repeat(64), observed.observationId, r1.observationId!])
         expect(yield* Effect.flip(store.attachRegion(bare.run.run, observationId))).toMatchObject({
           problem: "rehearsal.invalid",
@@ -257,10 +265,13 @@ effectTest(
         });
       expect(yield* store.attachRegion(r1.run, r1.observationId!)).toEqual(r1);
       // One row per run: the identical outcome answers the stored row, another is a conflict.
-      expect(yield* store.record(r1Record)).toEqual({ run: r1, mismatch: null });
-      expect(yield* Effect.flip(store.record({ ...r1Record, state: "cancelled" }))).toMatchObject({
-        problem: "rehearsal.conflict",
-      });
+      expect(yield* store.record(r1Record, r1Created)).toEqual({ run: r1, mismatch: null });
+      expect(
+        yield* Effect.flip(store.record({ ...r1Record, state: "cancelled" }, r1Created)),
+      ).toMatchObject({ problem: "rehearsal.conflict" });
+      expect(
+        yield* Effect.flip(store.record(r1Record, { uniqueIds: [], elementIds: [] })),
+      ).toMatchObject({ problem: "rehearsal.conflict" });
 
       // ── Uncertain restoration is an incident: kept, surfaced, never the answer. ──
       const r2 = yield* run(
@@ -562,7 +573,7 @@ effectTest(
       expect(Option.getOrThrow(yield* store.get(offRecipe.run))).toMatchObject({
         state: "incident",
         recipeSha256: RECIPE_A,
-        createdUniqueIds: [TRIAL_DUCT],
+        createdUniqueIds: [trialIdentity(offRecipe.run, TRIAL_DUCT)],
         observationId: null,
       });
       expect([staging.pending(), yield* observations.committedThrough]).toEqual([0, strays]);
@@ -580,10 +591,11 @@ effectTest(
         const kept = yield* run(
           ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B, { state: claimed, restoration })),
         );
+        // The reason is built from the spelled outcome: a created element only in its trial spelling.
         expect([kept.state, kept.claimed, kept.reason]).toEqual([
           "incident",
           claimed,
-          `Revit reported ${claimed} with uncertain restoration: ${doubt}.`,
+          `Revit reported ${claimed} with uncertain restoration: ${doubt.replace(TRIAL_DUCT, trialIdentity(kept.run, TRIAL_DUCT))}.`,
         ]);
       }
       // A cancel whose rollback Revit proved stays a cancel.

@@ -12,9 +12,9 @@
  * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
  * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
  * supervised worker on a detached copy of the saved model. Either outcome is ingested (the run
- * row, then a confirmed run's region as `origin: rehearsal`), and the public answer is what the
- * host keeps: its standing, the method it ran, no private staging receipt, and every element the
- * run created in its trial spelling (`trial:<run>:...`), never a bare Revit id.
+ * row, then a confirmed run's region as `origin: rehearsal`), and the public answer is the run row
+ * ingest kept: spelled once on the way in (every created element as `trial:<run>:...`, never a bare
+ * Revit id), its standing, the method it ran and no private staging receipt.
  *
  * A rehearsal keeps durable evidence and may start a background Revit: read-only and non-local
  * callers (Pages included) are refused before Revit sees anything.
@@ -26,7 +26,7 @@ import { Refused, RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import {
   decodeRehearsalOutcome,
   ingestRehearsalOutcome,
-  rehearsalAnswer,
+  keptAnswer,
   revisionInputs,
 } from "@pe/host-core/rehearsal";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
@@ -135,13 +135,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const worker = forWorker(first);
   const outcome = worker ? yield* decoded(yield* inWorker(bound, target, first)) : first;
   const kept = yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
-  // What the host stands behind, not only what Revit claimed: a demoted claim answers `incident`,
-  // a worker run answers `detached-worker`, the region is stored evidence, never a receipt, and
-  // every created element answers in its trial spelling (`RehearsalAnswer`, the catalog's type).
-  return rehearsalAnswer(kept.run, {
-    ...outcome,
-    state: kept.state,
-    method: kept.method,
-    reason: kept.reason,
-  });
+  // The kept row, as ingest spelled and stood behind it: a demoted claim answers `incident`, a
+  // worker run answers `detached-worker`, and the region is stored evidence, never a receipt.
+  return keptAnswer(kept);
 });

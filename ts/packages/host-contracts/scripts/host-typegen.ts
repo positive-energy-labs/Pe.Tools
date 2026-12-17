@@ -13,6 +13,7 @@
 import { compile } from "json-schema-to-typescript";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { classifiedFreeText } from "./answer-positions.ts";
 import { hostAnswers } from "./host-answers.ts";
 import { TRIAL_IDENTITY_PATTERN } from "../src/agent/trial-identity.ts";
 
@@ -233,6 +234,7 @@ const answerChunks: string[] = [
   "",
 ];
 const answerRows: Record<string, unknown>[] = [];
+const answerFreeText: Record<string, string[][]> = {};
 for (const answer of hostAnswers) {
   const op = operations.find((row) => row.key === answer.native);
   if (!op)
@@ -244,6 +246,7 @@ for (const answer of hostAnswers) {
       `host-typegen: ${answer.key} is a native key too; a host operation never shares one`,
     );
   const schema = JSON.parse(op.responseSchemaJson) as Record<string, unknown>;
+  answerFreeText[answer.key] = classifiedFreeText(schema, answer);
   schema.title = answer.typeName;
   schema.description = answer.says;
   for (const pointer of answer.trial) {
@@ -300,6 +303,11 @@ answerChunks.push(
     null,
     2,
   )} as const;`,
+  "/**",
+  " * Where each host answer holds free text (`*` is any array item): the only strings its exact-token",
+  " * text pass reads. Every other string position is classified identity or element-id (host-answers.ts).",
+  " */",
+  `export const hostAnswerFreeText = ${JSON.stringify(answerFreeText, null, 2)} as const;`,
   "/** Each row is the native row with the host's answer: its type name, schema and description. */",
   `export const hostAnswerRows = ${JSON.stringify(
     Object.fromEntries(answerRows.map((row) => [row.key, row])),

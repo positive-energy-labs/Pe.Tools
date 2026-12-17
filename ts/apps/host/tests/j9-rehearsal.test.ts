@@ -591,7 +591,7 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
       document: DOC,
       method: "detached-worker",
       state: "confirmed",
-      createdUniqueIds: [TRIAL_DUCT],
+      createdUniqueIds: [trialIdentity(run, TRIAL_DUCT)],
     });
     expect(rehearsalRows(host.stateDir).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
     expect(ran.json.createdUniqueIds).toEqual([trialIdentity(run, TRIAL_DUCT)]);

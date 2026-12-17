@@ -354,7 +354,9 @@ internal static class RehearsalRunner {
                 createdUniqueIds = context.CollectCreatedUniqueIds();
                 createdElementIds = context.CollectCreatedElementIds();
             } catch (Exception collectEx) {
-                Log.Error(collectEx, "Rehearsal {RunId} ({Name}) could not read its created elements", identity.Run, spec.Name);
+                // The log is served to Pea verbatim (logs.tail): the redacted text, type and stack, never the raw message.
+                Log.Error("Rehearsal {RunId} ({Name}) could not read its created elements: {Failure}", identity.Run, spec.Name,
+                    RehearsalText.ForLog(collectEx, createdUniqueIds, createdElementIds));
             }
 
             // Stage B: TransactionGroup.RollBack() ALWAYS runs so rehearsal never commits to the user's document.
@@ -365,8 +367,10 @@ internal static class RehearsalRunner {
                 if (!rolledBackOk)
                     rollbackFailureDetail = $"Rehearsal TransactionGroup.RollBack() returned {status}.";
             } catch (Exception rbEx) {
+                // The detail rides the outcome, which the host spells as it comes in; the log is redacted here.
                 rollbackFailureDetail = $"Rehearsal TransactionGroup.RollBack() threw {rbEx.GetType().Name}: {rbEx.Message}";
-                Log.Error(rbEx, "Rehearsal {RunId} ({Name}) rollback threw", identity.Run, spec.Name);
+                Log.Error("Rehearsal {RunId} ({Name}) rollback threw: {Failure}", identity.Run, spec.Name,
+                    RehearsalText.ForLog(rbEx, createdUniqueIds, createdElementIds));
             }
 
             if (rolledBackOk)
@@ -374,7 +378,7 @@ internal static class RehearsalRunner {
             else
                 spec.Scope?.MarkRollbackFailed();
 
-            if (!SafeDisposeGroup(group, out var disposeError)) {
+            if (!SafeDisposeGroup(group, out var disposeError, createdUniqueIds, createdElementIds)) {
                 rolledBackOk = false;
                 spec.Scope?.MarkRollbackFailed();
                 rollbackFailureDetail = rollbackFailureDetail is null ? disposeError : $"{rollbackFailureDetail}; {disposeError}";
@@ -416,7 +420,8 @@ internal static class RehearsalRunner {
         } catch (Exception ex) {
             restorationVerified = false;
             verifyError = $"Post-rollback restoration check threw {ex.GetType().Name}: {ex.Message}";
-            Log.Error(ex, "Rehearsal {RunId} ({Name}) restoration check failed", identity.Run, spec.Name);
+            Log.Error("Rehearsal {RunId} ({Name}) restoration check failed: {Failure}", identity.Run, spec.Name,
+                RehearsalText.ForLog(ex, createdUniqueIds, createdElementIds));
         }
 
         var evalDetail = rollbackFailureDetail ?? verifyError ?? detail;
@@ -432,23 +437,33 @@ internal static class RehearsalRunner {
             evalDetail,
             checksPerformed);
 
+        if (executionError is not null)
+            Log.Error("Rehearsal {RunId} ({Name}) step failed: {Failure}", identity.Run, spec.Name,
+                RehearsalText.ForLog(executionError, createdUniqueIds, createdElementIds));
+
         // Uncertain restoration is ALWAYS an incident (never hidden behind an exception or a partial reading).
         if (state == RehearsalState.Incident) {
+            // The step's failure is the incident's cause, kept on the outcome. It rides with the created set,
+            // so the host spells any created element it names as it comes in (never redacted here: the
+            // host's trial spelling says which element, a redaction could not).
+            var cause = executionError is null
+                ? reason
+                : $"{reason} The step had failed first: {executionError.GetType().Name}: {executionError.Message}";
             var incidentOutcome = new RehearsalOutcome(
                 identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
-                RehearsalMethod.InPlace, RehearsalState.Incident, route, restoration, [], null, createdUniqueIds, createdElementIds, epoch, reason);
+                RehearsalMethod.InPlace, RehearsalState.Incident, route, restoration, [], null, createdUniqueIds, createdElementIds, epoch, cause);
             return new RehearsalExecution<TResult>(incidentOutcome, default);
         }
 
         if (executionError is not null) {
-            // A failed step's message may name an element the trial created; after rollback that id
-            // names nothing, and Revit may reuse it. The host never sees this path's created set, so the
-            // message is redacted here (RehearsalText.RedactCreated); the full exception is logged.
-            var redacted = RehearsalText.RedactCreated(executionError.Message, createdUniqueIds, createdElementIds);
-            if (redacted == executionError.Message)
+            // A failed step's message may name an element the trial created; after rollback that id names
+            // nothing, and Revit may reuse it. No outcome carries this path's created set to the host, so the
+            // message is redacted here, as the same exception type: the wire's verdict and code never depend
+            // on what the text said (RehearsalText.Redacted).
+            var redacted = RehearsalText.Redacted(executionError, createdUniqueIds, createdElementIds);
+            if (ReferenceEquals(redacted, executionError))
                 ExceptionDispatchInfo.Capture(executionError).Throw();
-            Log.Error(executionError, "Rehearsal {RunId} ({Name}) step failed", identity.Run, spec.Name);
-            throw new InvalidOperationException(redacted, executionError);
+            throw redacted;
         }
 
         var outcome = new RehearsalOutcome(
@@ -539,7 +554,8 @@ internal static class RehearsalRunner {
         return map;
     }
 
-    private static bool SafeDisposeGroup(TransactionGroup? group, out string? error) {
+    private static bool SafeDisposeGroup(TransactionGroup? group, out string? error,
+        IReadOnlyCollection<string>? createdUniqueIds = null, IReadOnlyCollection<long>? createdElementIds = null) {
         error = null;
         if (group is null) return true;
         try {
@@ -547,7 +563,8 @@ internal static class RehearsalRunner {
             return true;
         } catch (Exception ex) {
             error = $"Rehearsal TransactionGroup.Dispose() threw {ex.GetType().Name}: {ex.Message}";
-            Log.Error(ex, "Rehearsal TransactionGroup.Dispose() threw");
+            Log.Error("Rehearsal TransactionGroup.Dispose() threw: {Failure}",
+                RehearsalText.ForLog(ex, createdUniqueIds ?? [], createdElementIds ?? []));
             return false;
         }
     }

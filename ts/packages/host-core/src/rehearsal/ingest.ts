@@ -1,10 +1,13 @@
 /**
  * One native rehearsal outcome in (ADR 0075, J9), in one order:
  * 1. bound to the alternative revision it rehearsed, of this document;
- * 2. its standing decided (what the host stands behind, not only what Revit claimed);
- * 3. the run recorded, durable before any region byte (an incident is never lost, even when its
+ * 2. spelled once (`spelledOutcome`): every created element in its trial spelling, the bare created
+ *    set set aside as the run's private column. Nothing after this step sees a bare created id;
+ * 3. its standing decided from the spelled outcome (what the host stands behind, not only what
+ *    Revit claimed), so its reason is spelled by construction;
+ * 4. the run recorded, durable before any region byte (an incident is never lost, even when its
  *    recipe is not its revision's);
- * 4. only then, and only for a run kept `confirmed`, its changed region published as
+ * 5. only then, and only for a run kept `confirmed`, its changed region published as
  *    `origin: rehearsal` evidence and attached (bytes before references). Any other run's staged
  *    region is discarded, never served.
  *
@@ -20,6 +23,7 @@ import { publishStagedCapture, stagingReceiptSchema } from "../space/staging.ts"
 import type { WorkInputRef } from "../selection/schema.ts";
 import { decodeRehearsalOutcome, standingOf } from "./outcome.ts";
 import { RehearsalOutcomes } from "./store.ts";
+import { spelledOutcome } from "./trial.ts";
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -97,25 +101,36 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
   const inputs = yield* revisionInputs(document, alternative).pipe(
     Effect.tapError(() => discardRegion(outcome.region)),
   );
-  const { state, reason } = standingOf(outcome);
+  const { answer, created } = spelledOutcome(outcome);
+  const { state, reason } = standingOf(answer);
   const { run, mismatch } = yield* store
-    .record({
-      run: outcome.run,
-      document,
-      alternative,
-      recipeSha256: outcome.recipeSha256,
-      inputs,
-      // Native ran in place inside the worker's copy; for this document the host ran a detached worker.
-      method:
-        outcome.method == null ? null : ranIn === "worker" ? "detached-worker" : outcome.method,
-      state,
-      claimed: outcome.state,
-      reason,
-      restoration: outcome.restoration,
-      systems: outcome.systems,
-      createdUniqueIds: outcome.createdUniqueIds,
-      createdElementIds: outcome.createdElementIds,
-    })
+    .record(
+      {
+        run: answer.run,
+        document,
+        alternative,
+        recipeSha256: answer.recipeSha256,
+        inputs,
+        // Native ran in place inside the worker's copy; for this document the host ran a detached worker.
+        method:
+          answer.method == null ? null : ranIn === "worker" ? "detached-worker" : answer.method,
+        state,
+        claimed: answer.state,
+        reason,
+        documentKey: answer.documentKey,
+        openingFence: answer.openingFence,
+        route: answer.route,
+        restoration: answer.restoration,
+        systems: answer.systems,
+        createdUniqueIds: answer.createdUniqueIds,
+        createdElementIds: answer.createdElementIds,
+        epoch: answer.epoch,
+        ductHeal: answer.ductHeal,
+        ductAssignFan: answer.ductAssignFan,
+        placementReport: answer.placementReport,
+      },
+      created,
+    )
     .pipe(Effect.tapError(() => discardRegion(outcome.region)));
   // A worker's copy keyed as another document read another document's region: its run and system
   // readings are kept for this document's alternative, but that region is never this document's
