@@ -186,7 +186,8 @@ internal sealed class RevitDataRequestService {
         try {
             if (!preview) return Lib.Mep.DuctHealer.Heal(document, request, false, scope, cancellationToken);
             var execution = Lib.Mep.DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
-                Name: "ducts.heal.preview", MutatesExistingElements: true,
+                Name: "ducts.heal.preview", RecipeKind: RehearsalRecipeKind.DuctHeal,
+                RecipeSha256: Lib.Mep.DuctHealer.ComputeRecipeSha(request),
                 TrackElementIds: Lib.Mep.DuctHealer.TargetElementIds(request), Scope: scope, CancellationToken: cancellationToken));
             return UnwrapRehearsalPreview(document, execution, Lib.Mep.DuctHealer.TargetElementIds(request), cancellationToken);
         } catch (BridgeOperationException) { throw; }
@@ -232,7 +233,8 @@ internal sealed class RevitDataRequestService {
         try {
             if (!preview) return Lib.Mep.DuctFanAssigner.Assign(document, request, false, scope, cancellationToken);
             var execution = Lib.Mep.DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
-                Name: "ducts.assign-fan.preview", MutatesExistingElements: true,
+                Name: "ducts.assign-fan.preview", RecipeKind: RehearsalRecipeKind.DuctAssignFan,
+                RecipeSha256: Lib.Mep.DuctFanAssigner.ComputeRecipeSha(request),
                 TrackElementIds: [request.SystemId, request.UnitId], Scope: scope, CancellationToken: cancellationToken));
             return UnwrapRehearsalPreview(document, execution, [request.SystemId, request.UnitId], cancellationToken);
         } catch (BridgeOperationException) { throw; }

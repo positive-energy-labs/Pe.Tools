@@ -1,10 +1,14 @@
 using System.IO;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.App.Host;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Lib.Mep;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Rehearsal;
 using Pe.Revit.Space;
 using Pe.Revit.Tests.Proofs;
+using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Space;
@@ -13,12 +17,14 @@ namespace Pe.Revit.Tests.Rehearsal;
 
 /// <summary>
 ///     J9 native rehearsal owner proofs (compile-verified on Linux; owed for post-restoration R25 execution).
-///     Exercises the single Stage B owner (<see cref="RehearsalRunner" />) directly:
-///     (1) in-place rehearsal materializes edits, collects named system readings + Space staging inside the group,
-///         rolls back, verifies restoration, and records a conservative rehearsal epoch;
-///     (2) legality gate refuses existing-element edits on a file-central local before opening any transaction (0 borrowed);
-///     (3) purely additive duct rehearsal on a file-central local succeeds in place with 0 borrowed (J1 arm 2);
-///     (4) cooperative cancellation mid-recipe stops before step 2, rolls back step 1, and returns Cancelled with restoration proof.
+///     Exercises the single Stage B owner (<see cref="RehearsalRunner" />) and <see cref="RehearsalBridgeOps" />:
+///     (1) in-place duct-heal rehearsal materializes edits, collects named system readings + Space staging inside the
+///         group, rolls back, verifies restoration (including modified-element content digests), and emits epoch data;
+///     (2) in-place placement-commit rehearsal runs Solve/Commit via CommitStep, reads merged system, and restores;
+///     (3) legality gate refuses file-central workshared docs before opening any transaction (0 borrowed, unopened stamp);
+///     (4) dirty document edited twice before rehearsal (unchanged VersionGuid) verifies modified-element content digests;
+///     (5) cooperative cancellation mid-recipe stops before step 2, rolls back step 1, and returns Cancelled with proof;
+///     (6) rehearsal.run refuses a caller-supplied recipeSha256 that disagrees with the canonical recipe hash.
 /// </summary>
 [TestFixture]
 public sealed class RehearsalOwnerProofTests {
@@ -46,9 +52,11 @@ public sealed class RehearsalOwnerProofTests {
                     new DuctHealItem("gap", DuctHealKind.Join, DuctHealPinnedProofTests.Key(a), DuctHealPinnedProofTests.Key(b))
                 ])
             ]);
+            var expectedSha = DuctHealer.ComputeRecipeSha(request);
             var spec = new RehearsalRunSpec(
                 Name: "j9-in-place-heal",
-                MutatesExistingElements: true,
+                RecipeKind: RehearsalRecipeKind.DuctHeal,
+                RecipeSha256: expectedSha,
                 Alternative: new RehearsalAlternativeRef("alt-j9", 1),
                 TrackElementIds: [left.Id.Value(), right.Id.Value()]);
 
@@ -65,13 +73,15 @@ public sealed class RehearsalOwnerProofTests {
                 });
 
             var outcome = exec.Outcome;
-            var latestEpoch = RehearsalEpochLog.Latest(outcome.OpeningFence);
             Assert.Multiple(() => {
                 Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
                 Assert.That(outcome.Method, Is.EqualTo(RehearsalMethod.InPlace));
+                Assert.That(outcome.RecipeSha256, Is.EqualTo(expectedSha));
+                Assert.That(outcome.Restoration.Opened, Is.True);
                 Assert.That(outcome.Restoration.Confirmed, Is.True);
                 Assert.That(outcome.Restoration.RollbackSucceeded, Is.True);
                 Assert.That(outcome.Restoration.Residue, Is.Empty);
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-digests"));
                 Assert.That(outcome.Restoration.RevisionAfter, Is.GreaterThan(outcome.Restoration.RevisionBefore));
                 Assert.That(outcome.Restoration.Opaque, Is.True);
                 Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
@@ -79,8 +89,7 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(outcome.Region, Is.Not.Null);
                 Assert.That(outcome.Region!.Snapshot, Is.Not.Null);
                 Assert.That(outcome.Epoch, Is.Not.Null);
-                Assert.That(outcome.Epoch!.ConservativeCacheInvalidationPreserved, Is.True);
-                Assert.That(latestEpoch, Is.EqualTo(outcome.Epoch));
+                Assert.That(outcome.Epoch!.RevisionAfter, Is.EqualTo(outcome.Restoration.RevisionAfter));
                 Assert.That(doc.IsModified, Is.False);
                 foreach (var uid in outcome.CreatedUniqueIds)
                     Assert.That(doc.GetElement(uid), Is.Null, "rehearsal-created element must not survive rollback");
@@ -93,7 +102,56 @@ public sealed class RehearsalOwnerProofTests {
     }
 
     [Test]
-    public void Gate_refuses_existing_element_edit_on_file_central_and_admits_purely_additive_with_zero_borrowed(UIApplication ui) {
+    public void Placement_conversion_rehearses_reads_merged_system_and_restores(UIApplication ui) {
+        var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-placement");
+        try {
+            using var f = new PlacementFixture(ui, root);
+            var terminal = f.Terminal();
+            long systemId = 0;
+            f.Edit(() => {
+                var port = f.Port(terminal);
+                var system = MechanicalSystem.Create(f.Doc, Rehearse.First<MechanicalSystemType>(f.Doc,
+                    t => t.SystemClassification == MEPSystemClassification.SupplyAir).Id, "PE Rehearsal SA");
+                var set = new ConnectorSet();
+                set.Insert(port);
+                system.Add(set);
+                systemId = system.Id.Value();
+            });
+            _ = f.Solve(f.Intent(terminals: [terminal]));
+            f.Doc.SaveAs(Path.Combine(root, "placement.rvt"));
+            var beforeSnap = f.Snapshot();
+            Assert.That(f.Placeholders.Length, Is.GreaterThan(0));
+            Assert.That(f.Real.Length, Is.Zero);
+
+            var outcome = RehearsalBridgeOps.Execute(
+                f.Doc,
+                new RehearsalRunRequest(
+                    Kind: RehearsalRecipeKind.PlacementCommit,
+                    Alternative: new RehearsalAlternativeRef("alt-place", 1),
+                    Placement: new PlacementRehearsalRecipe(f.Level.Name, IntentJson: null, ConvertDraft: true),
+                    SystemIds: [systemId]));
+
+            Assert.Multiple(() => {
+                Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
+                Assert.That(outcome.Method, Is.EqualTo(RehearsalMethod.InPlace));
+                Assert.That(outcome.PlacementReport, Does.Contain("COMMITTED."));
+                Assert.That(outcome.Systems.Any(s => s.Name == "PE Rehearsal SA" && s.Sections.Count > 0), Is.True,
+                    "Stage B inner commit must merge converted ducts into PE Rehearsal SA");
+                Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
+                Assert.That(outcome.Restoration.Opened, Is.True);
+                Assert.That(outcome.Restoration.Confirmed, Is.True);
+                Assert.That(outcome.Restoration.Residue, Is.Empty);
+                Assert.That(f.Snapshot(), Is.EqualTo(beforeSnap), "placeholder draft must be restored verbatim");
+                Assert.That(f.Real.Length, Is.Zero);
+                Assert.That(f.Doc.IsModified, Is.False);
+            });
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Test]
+    public void Gate_refuses_file_central_before_opening_transaction_and_borrows_nothing(UIApplication ui) {
         var app = ui.Application;
         RevitTestFailureGuard.EnsureInstalled(app);
         var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"pe-j9-ws-{Guid.NewGuid():N}")).FullName;
@@ -118,43 +176,92 @@ public sealed class RehearsalOwnerProofTests {
             doc = app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
 
-            // 1. Existing-element edit must be refused before opening any transaction.
-            var executedExisting = false;
+            var executed = false;
+            var sha = DuctHealer.ComputeRecipeSha(new DuctHealRequest([]));
             var refused = RehearsalRunner.RunInPlace(
                 doc,
-                new RehearsalRunSpec("j9-ws-existing", MutatesExistingElements: true, WorkerAvailable: false),
-                _ => { executedExisting = true; return true; }).Outcome;
-
-            // 2. Purely additive duct on file central is legal (J1 arm 2) and must borrow 0 elements.
-            var systemType = Rehearse.First<MechanicalSystemType>(doc, t => t.SystemClassification == MEPSystemClassification.SupplyAir).Id;
-            var ductType = Rehearse.First<DuctType>(doc, t => t.Shape == ConnectorProfileType.Round).Id;
-            var levelId = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.ProjectElevation).First().Id;
-            var additive = RehearsalRunner.RunInPlace(
-                doc,
-                new RehearsalRunSpec("j9-ws-additive", MutatesExistingElements: false, WorkerAvailable: false),
-                ctx => ctx.CommitStep("add-duct", () =>
-                    Duct.Create(ctx.Document, systemType, ductType, levelId, new XYZ(0, 30, 10), new XYZ(10, 30, 10)).UniqueId)).Outcome;
+                new RehearsalRunSpec("j9-ws-refused", RehearsalRecipeKind.DuctHeal, sha),
+                _ => { executed = true; return true; }).Outcome;
 
             var ownedAfter = Ownership.Take(doc).Owned;
             Assert.Multiple(() => {
-                Assert.That(executedExisting, Is.False);
+                Assert.That(executed, Is.False);
                 Assert.That(refused.State, Is.EqualTo(RehearsalState.Refused));
+                Assert.That(refused.Method, Is.Null);
                 Assert.That(refused.Route.Kind, Is.EqualTo(RehearsalRouteKind.Refused));
-                Assert.That(refused.Route.Reason, Is.EqualTo(RehearsalRouteReason.WorksharedExistingElementEdit));
+                Assert.That(refused.Route.Reason, Is.EqualTo(RehearsalRouteReason.WorksharedFileCentral));
+                Assert.That(refused.Restoration.Opened, Is.False);
+                Assert.That(refused.Restoration.RollbackSucceeded, Is.Null);
+                Assert.That(refused.Restoration.Confirmed, Is.False);
                 Assert.That(refused.Restoration.RevisionAfter, Is.EqualTo(refused.Restoration.RevisionBefore));
-
-                Assert.That(additive.State, Is.EqualTo(RehearsalState.Confirmed), additive.Reason);
-                Assert.That(additive.Restoration.Confirmed, Is.True);
-                Assert.That(additive.Restoration.Residue, Is.Empty);
-                Assert.That(additive.CreatedUniqueIds, Is.Not.Empty);
-                Assert.That(ownedAfter, Is.Empty, "neither refused edit nor additive rehearsal may borrow elements");
+                Assert.That(ownedAfter, Is.Empty, "refused rehearsal must borrow zero elements");
                 Assert.That(WorksharingUtils.GetCheckoutStatus(doc, existingDuctId), Is.EqualTo(CheckoutStatus.NotOwned));
+                Assert.That(doc.IsModified, Is.False);
             });
         } finally {
             if (doc is { IsValidObject: true }) {
                 try { WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions()); } catch { }
                 _ = doc.Close(false);
             }
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void Dirty_document_edited_twice_before_rehearsal_verifies_modified_element_digests_and_restores(UIApplication ui) {
+        var app = ui.Application;
+        RevitTestFailureGuard.EnsureInstalled(app);
+        var dir = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-dirty-twice");
+        var doc = app.NewProjectDocument(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
+        try {
+            var (left, right) = DuctHealPinnedProofTests.Ring(doc);
+            doc.SaveAs(Path.Combine(dir, "dirty-twice.rvt"));
+
+            // Edit twice without saving so left's VersionGuid stops advancing (ElementVersionProofTests.cs:184-188).
+            void EditComment(string text) {
+                using var t = new Transaction(doc, "Dirty user edit");
+                _ = t.Start();
+                _ = left.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set(text);
+                _ = t.Commit();
+            }
+            EditComment("unsaved-edit-1");
+            var versionAfterFirst = left.VersionGuid;
+            EditComment("unsaved-edit-2");
+            var versionAfterSecond = left.VersionGuid;
+            Assert.That(versionAfterSecond, Is.EqualTo(versionAfterFirst), "second unsaved edit keeps the same VersionGuid");
+            Assert.That(doc.IsModified, Is.True);
+
+            var beforeLeftDigest = ElementVersionDigests.RowContentId(ElementVersionRowReader.ReadRow(left));
+            var beforeLeftComment = left.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).AsString();
+
+            var (a, b) = (
+                DuctHealPinnedProofTests.End(left, new XYZ(10, 0, 10)),
+                DuctHealPinnedProofTests.End(right, new XYZ(10 + 2.0 / 12, 0, 10)));
+            var request = new DuctHealRequest([
+                new DuctHealGroup("ring", [
+                    new DuctHealItem("gap", DuctHealKind.Join, DuctHealPinnedProofTests.Key(a), DuctHealPinnedProofTests.Key(b))
+                ])
+            ]);
+
+            var outcome = DuctHealer.Rehearse(doc, request).Outcome;
+            var afterLeftDigest = ElementVersionDigests.RowContentId(ElementVersionRowReader.ReadRow(left));
+            var afterLeftComment = left.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).AsString();
+
+            Assert.Multiple(() => {
+                Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
+                Assert.That(outcome.Restoration.Opened, Is.True);
+                Assert.That(outcome.Restoration.Confirmed, Is.True);
+                Assert.That(outcome.Restoration.Residue, Is.Empty);
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-digests"));
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("tracked-parameter-digests"));
+                Assert.That(afterLeftDigest, Is.EqualTo(beforeLeftDigest));
+                Assert.That(afterLeftComment, Is.EqualTo(beforeLeftComment));
+                Assert.That(doc.IsModified, Is.True, "pre-existing unsaved user edits must remain dirty");
+            });
+        } finally {
+            _ = doc.Close(false);
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
     }
@@ -177,10 +284,11 @@ public sealed class RehearsalOwnerProofTests {
             string? step1Uid = null;
             var step2Ran = false;
             var readsRan = false;
+            var sha = DuctHealer.ComputeRecipeSha(new DuctHealRequest([]));
 
             var exec = RehearsalRunner.RunInPlace<string?>(
                 doc,
-                new RehearsalRunSpec("j9-cancel-mid-recipe", MutatesExistingElements: false, CancellationToken: cts.Token),
+                new RehearsalRunSpec("j9-cancel-mid-recipe", RehearsalRecipeKind.DuctHeal, sha, CancellationToken: cts.Token),
                 executeSteps: ctx => {
                     step1Uid = ctx.CommitStep("step-1-duct", () =>
                         Duct.Create(ctx.Document, systemType, ductType, levelId, new XYZ(0, 0, 10), new XYZ(10, 0, 10)).UniqueId);
@@ -200,6 +308,7 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(readsRan, Is.False);
                 Assert.That(exec.Value, Is.Null);
                 Assert.That(exec.Outcome.State, Is.EqualTo(RehearsalState.Cancelled));
+                Assert.That(exec.Outcome.Restoration.Opened, Is.True);
                 Assert.That(exec.Outcome.Restoration.Confirmed, Is.True);
                 Assert.That(exec.Outcome.Restoration.RollbackSucceeded, Is.True);
                 Assert.That(exec.Outcome.Restoration.Residue, Is.Empty);
@@ -209,6 +318,29 @@ public sealed class RehearsalOwnerProofTests {
         } finally {
             _ = doc.Close(false);
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void Bridge_op_refuses_mismatched_recipe_sha_before_opening_transaction(UIApplication ui) {
+        var app = ui.Application;
+        RevitTestFailureGuard.EnsureInstalled(app);
+        var doc = app.NewProjectDocument(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
+        try {
+            var revBefore = PeDocumentIdentity.Observe(doc).Revision;
+            var ex = Assert.Throws<BridgeOperationException>(() =>
+                RehearsalBridgeOps.Execute(doc, new RehearsalRunRequest(
+                    Kind: RehearsalRecipeKind.DuctHeal,
+                    RecipeSha256: "deadbeef",
+                    DuctHeal: new DuctHealRequest([]))));
+            Assert.Multiple(() => {
+                Assert.That(ex!.Issues.Any(i => i.Code == RehearsalIdentityRules.RecipeShaMismatchCode), Is.True);
+                Assert.That(PeDocumentIdentity.Observe(doc).Revision, Is.EqualTo(revBefore));
+            });
+        } finally {
+            _ = doc.Close(false);
         }
     }
 }
