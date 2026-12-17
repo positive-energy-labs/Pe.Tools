@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { hostAnswerRows, type RehearsalAnswer } from "../generated/host-answers.generated.ts";
 import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
@@ -793,7 +794,12 @@ type BuiltinOperation = Omit<
   | "visibility"
   | "requestTypeName"
 > &
-  Partial<Pick<HostLocalCatalogEntry<string>, "effect" | "costTier" | "visibility">> & {
+  Partial<
+    Pick<
+      HostLocalCatalogEntry<string>,
+      "subject" | "touches" | "needs" | "effect" | "costTier" | "visibility"
+    >
+  > & {
     response: Schema.Top;
   } & (
     | { request?: never; requestTypeName?: never }
@@ -1101,6 +1107,23 @@ export const builtinLocalSchemas = {
       "element-digest",
     ],
   },
+  // The host answers this native operation itself (`local/rehearsal-dispatch.ts`): it binds, keeps
+  // and re-spells the run, so its public answer is `RehearsalAnswer`, not the native wire outcome.
+  // The row is the native row with that answer (generated: scripts/host-answers.ts).
+  "rehearsal.run": (({ key: _key, ...row }) => ({
+    ...row,
+    request: Schema.declare(
+      (u: unknown): u is HostOps["rehearsal.run"]["request"] =>
+        typeof u === "object" && u !== null && !Array.isArray(u),
+    ),
+    // The published schema is the contract; this guard only types the row (the dispatch decodes
+    // the request against it and builds the answer from a decoded outcome).
+    response: Schema.declare(
+      (u: unknown): u is RehearsalAnswer =>
+        typeof u === "object" && u !== null && "run" in u && "createdUniqueIds" in u,
+    ),
+    principal: ["human", "pea"] as const,
+  }))(hostAnswerRows["rehearsal.run"]),
   "logs.tail": {
     request: hostLogsRequestSchema,
     response: hostLogsDataSchema,

@@ -5,7 +5,8 @@
  */
 import { z } from "zod";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
-import type { HostOperationKey, OpRequestOf, OpResponseOf } from "./operation-types.ts";
+import type { HostOps } from "../generated/host-ops.generated.ts";
+import type { HostOperationKey } from "./operation-types.ts";
 
 const cache = new Map<string, z.ZodType>();
 function generatedSchema(key: string, side: "request" | "response"): z.ZodType {
@@ -20,12 +21,16 @@ function generatedSchema(key: string, side: "request" | "response"): z.ZodType {
   }
   return schema;
 }
+// The native wire's own types: a host-local operation sharing the key (`rehearsal.run`) answers its
+// callers in its own public type, never through these.
 export const nativeRequestSchema = <K extends HostOperationKey>(
   key: K,
-): z.ZodType<OpRequestOf<K>> => generatedSchema(key, "request") as z.ZodType<OpRequestOf<K>>;
+): z.ZodType<HostOps[K]["request"]> =>
+  generatedSchema(key, "request") as z.ZodType<HostOps[K]["request"]>;
 export const nativeResponseSchema = <K extends HostOperationKey>(
   key: K,
-): z.ZodType<OpResponseOf<K>> => generatedSchema(key, "response") as z.ZodType<OpResponseOf<K>>;
+): z.ZodType<HostOps[K]["response"]> =>
+  generatedSchema(key, "response") as z.ZodType<HostOps[K]["response"]>;
 
 /**
  * Decode a content-addressed record using the definition emitted with its C# response, or (`from:

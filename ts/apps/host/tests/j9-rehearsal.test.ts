@@ -38,7 +38,9 @@ import {
   stage,
   withoutTimings,
 } from "./space-snapshot-fixtures.ts";
+import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 import { trialIdentity } from "@pe/host-core/rehearsal";
+import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
@@ -237,6 +239,13 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       createdUniqueIds: [trialIdentity(ran.json.run, TRIAL_DUCT)],
     });
     expect(namesBare(ran.json, ran.json.run)).toBe(false);
+    // The catalog row the host serves for this key is its own, and its schema holds the answer.
+    const served = tsOnlyOperationCatalog.find((r) => r.key === "rehearsal.run")!;
+    expect([served.origin, served.responseTypeName]).toEqual(["host-local", "RehearsalAnswer"]);
+    expect(
+      generatedJsonSchema(JSON.parse(served.responseSchemaJson!)).safeParse(ran.json).error
+        ?.message,
+    ).toBeUndefined();
     expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
     // The host bound the run id; it never asserted a recipe digest.
     expect(rehearsed).toEqual([{ ...request, run: ran.json.run }]);
@@ -349,8 +358,14 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         },
         provenance: { observationId: trialId },
       });
-      expect(JSON.stringify(answered.json.answer)).toContain(
-        trialIdentity(ran.json.run, TRIAL_DUCT),
+      // The runner's Handle names the created duct; the host re-spells its typed positions.
+      expect(
+        answered.json.answer.elements.map((e: { handle: unknown }) => e.handle),
+      ).toContainEqual(
+        expect.objectContaining({
+          elementId: trialIdentity(ran.json.run, TRIAL_ELEMENT),
+          uniqueId: trialIdentity(ran.json.run, TRIAL_DUCT),
+        }),
       );
       expect(namesBare(answered.json, ran.json.run)).toBe(false);
       const beyond = await call("space.query", { ...ofRun(ran.json.run), question: outside });

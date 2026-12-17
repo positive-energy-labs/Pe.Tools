@@ -256,7 +256,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
         "Pictures of a rehearsal are not available yet; ask for sections.",
       );
     const result = yield* replaySet(input.question, resolution.records, label, null);
-    return (yield* rehearsedAnswer(label.alternative.run, result)) as SpaceQueryResult;
+    return yield* rehearsedAnswer(label.alternative.run, result);
   }
   const result = yield* replaySet(input.question, resolution.records, label, resolution.proposals);
   // Picture bytes are disposable: what re-draws them is durable before the answer is given.

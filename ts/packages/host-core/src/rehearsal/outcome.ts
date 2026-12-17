@@ -14,14 +14,17 @@
  */
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
+import type { RehearsalRun } from "@pe/host-contracts/generated";
 import { z } from "zod";
 import { workInputRefSchema } from "../selection/schema.ts";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`). */
-export type RehearsalOutcome = OpResponseOf<"rehearsal.run">;
+/**
+ * The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`): the
+ * native-to-host wire. Callers get the host's `RehearsalAnswer` (`trial.ts`), never this.
+ */
+export type RehearsalOutcome = RehearsalRun.Res.Response;
 /** Decoded through the catalog's own response schema: no hand-written copy of the wire. */
 export const decodeRehearsalOutcome = (raw: unknown) =>
   nativeResponseSchema("rehearsal.run").safeParse(raw);

@@ -6,6 +6,8 @@
  * this document. It never asserts the recipe digest: Revit computes it from the recipe it runs (and
  * refuses a caller's that differs); ingest holds the revision to the recipe its first kept run
  * pinned. The person's open document runs it in place when the native legality gate admits that.
+ * The public row is host-local (`rehearsal.run` in `builtinLocalSchemas`, sharing the native key):
+ * its answer is `RehearsalAnswer`, and the native catalog's outcome stays the native-to-host wire.
  * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
  * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
  * supervised worker on a detached copy of the saved model. Either outcome is ingested (the run
@@ -17,22 +19,23 @@
  * callers (Pages included) are refused before Revit sees anything.
  */
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
+import type { RehearsalRun } from "@pe/host-contracts/generated";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Refused, RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import {
   decodeRehearsalOutcome,
   ingestRehearsalOutcome,
+  rehearsalAnswer,
   revisionInputs,
-  trialView,
 } from "@pe/host-core/rehearsal";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { z } from "zod";
 import { RehearsalWorker } from "./rehearsal-worker.ts";
 
-export const REHEARSAL_KEY = "rehearsal.run";
-type Outcome = OpResponseOf<typeof REHEARSAL_KEY>;
+const REHEARSAL_KEY = "rehearsal.run";
+/** Revit's outcome on the native wire; callers get the host's `RehearsalAnswer`. */
+type Outcome = RehearsalRun.Res.Response;
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -133,16 +136,11 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const kept = yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
   // What the host stands behind, not only what Revit claimed: a demoted claim answers `incident`,
   // a worker run answers `detached-worker`, the region is stored evidence, never a receipt, and
-  // every created element answers in its trial spelling. The public answer therefore departs from
-  // the catalog's numeric ElementId at created elements: there it is a `trial:<run>:#<id>` string.
-  return trialView(
-    kept.run,
-    kept.createdUniqueIds,
-  )({
+  // every created element answers in its trial spelling (`RehearsalAnswer`, the catalog's type).
+  return rehearsalAnswer(kept.run, {
     ...outcome,
     state: kept.state,
     method: kept.method,
     reason: kept.reason,
-    region: null,
-  } satisfies Outcome);
+  });
 });
