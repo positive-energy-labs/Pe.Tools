@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Autodesk.Revit.DB;
 using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Failures;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
 using Pe.Revit.Tasks;
@@ -12,40 +13,42 @@ using Serilog;
 
 namespace Pe.Revit.Rehearsal;
 
-/// <summary>Specification for one rehearsal run executed through <see cref="RehearsalRunner" />.</summary>
-public sealed record RehearsalRunSpec(
+/// <summary>
+///     Internal specification for one rehearsal run executed through <see cref="RehearsalRunner" />.
+///     Gate facts are derived solely from the document and the closed <see cref="RecipeKind" /> — never caller-asserted.
+///     <see cref="RecipeSha256" /> must be the canonical SHA-256 of the real recipe payload.
+/// </summary>
+internal sealed record RehearsalRunSpec(
     string Name,
-    bool MutatesExistingElements = true,
+    RehearsalRecipeKind RecipeKind,
+    string RecipeSha256,
     string? RunId = null,
-    string? RecipeSha256 = null,
     RehearsalAlternativeRef? Alternative = null,
     int OptionCount = 1,
-    bool RunsArbitraryScript = false,
-    bool WorkerAvailable = false,
     IReadOnlyCollection<long>? TrackElementIds = null,
     OperationScope? Scope = null,
     CancellationToken CancellationToken = default
 );
 
 /// <summary>Structured reads collected inside a Stage B rehearsal group after inner commit(s) and before rollback.</summary>
-public sealed record RehearsalReadings<TResult>(
+internal sealed record RehearsalReadings<TResult>(
     TResult Value,
     IReadOnlyList<DuctSystem>? Systems = null,
     SpaceStagingReceipt? Region = null
 );
 
 /// <summary>Result of one rehearsal run: the durable <see cref="Outcome" /> plus the caller's typed <see cref="Value" /> when confirmed.</summary>
-public sealed record RehearsalExecution<TResult>(
+internal sealed record RehearsalExecution<TResult>(
     RehearsalOutcome Outcome,
     TResult? Value
 );
 
 /// <summary>
 ///     Context passed to recipe steps and post-commit readers inside the open Stage B <see cref="TransactionGroup" />.
-///     Provides cooperative cancellation checkpoints and inner-commit transaction helpers; Stage A (SubTransaction +
-///     Regenerate as a rehearsal) has no API here.
+///     Provides cooperative cancellation checkpoints and inner-commit transaction helpers (configured with
+///     <see cref="PeToolsFailureHandling.RejectErrors" /> and non-modal handling). Stage A has no API here.
 /// </summary>
-public sealed class RehearsalStepContext {
+internal sealed class RehearsalStepContext {
     private readonly OperationMonitor.Window _window;
 
     internal RehearsalStepContext(Document document, CancellationToken cancellationToken, OperationMonitor.Window window) {
@@ -64,10 +67,20 @@ public sealed class RehearsalStepContext {
     public void CommitStep(string stepName, Action work) =>
         _ = this.CommitStep(stepName, () => { work(); return true; });
 
-    /// <summary>Commits one inner sandbox-prefixed transaction inside the rehearsal's Stage B TransactionGroup.</summary>
+    /// <summary>
+    ///     Commits one inner sandbox-prefixed transaction inside the rehearsal's Stage B TransactionGroup,
+    ///     using the same failure preprocessing (<see cref="PeToolsFailureHandling.RejectErrors" />, clear after
+    ///     rollback, no forced modal dialogs) used by duct writers.
+    /// </summary>
     public T CommitStep<T>(string stepName, Func<T> work) {
         this.ThrowIfCancellationRequested();
+        var diagnostics = new List<(bool IsError, string Message)>();
         using var sandbox = DocumentSandbox.BeginCommit(this.Document, DocumentSandbox.TransactionNamePrefix + stepName);
+        var options = sandbox.Transaction.GetFailureHandlingOptions();
+        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
+        _ = options.SetClearAfterRollback(true);
+        _ = options.SetForcedModalHandling(false);
+        sandbox.Transaction.SetFailureHandlingOptions(options);
         var result = work();
         sandbox.Complete();
         this.ThrowIfCancellationRequested();
@@ -106,34 +119,37 @@ public sealed class RehearsalStepContext {
 }
 
 /// <summary>
-///     The ONE native rehearsal owner in the Revit libraries (J9 / ADR 0075).
-///     Runs J1 Stage B only (TransactionGroup + inner Commit + RollBack) after the pure portable
-///     <see cref="RehearsalLegalityGate" /> admits the run, checks cooperative cancellation between steps and before
-///     reads, verifies restoration after rollback (uncertain restoration is always an incident), and records each
-///     rolled-back <see cref="RehearsalEpoch" /> while preserving conservative cache invalidation.
+///     The ONE native rehearsal owner in the Revit libraries (J9 / ADR 0075), kept <c>internal</c> so arbitrary
+///     scripts or Pods cannot bypass the closed recipe vocabulary.
+///     Runs J1 Stage B only (TransactionGroup + inner Commit + RollBack) after the single portable
+///     <see cref="RehearsalLegalityGate" /> admits the run from document + closed recipe kind, checks cooperative
+///     cancellation between steps and before reads, verifies restoration using <see cref="ElementVersionDigests" />
+///     content digests for every modified existing element (uncertain restoration is always an incident), and emits
+///     a data-only <see cref="RehearsalEpoch" /> while preserving conservative cache invalidation per MAP
+///     ("Preserve conservative rollback invalidation until proven safe to narrow"; J1 arms 3–4).
 /// </summary>
-public static class RehearsalRunner {
-    /// <summary>Reads document worksharing, read-only, and modifiability facts before opening any transaction.</summary>
+internal static class RehearsalRunner {
+    /// <summary>
+    ///     Reads document facts and builds <see cref="RehearsalFacts" /> through the single portable
+    ///     <see cref="RehearsalLegalityGate.FactsForRecipe" /> function (native side has no detached worker).
+    /// </summary>
     public static RehearsalFacts ObserveFacts(
         Document document,
-        bool mutatesExistingElements,
-        int optionCount = 1,
-        bool runsArbitraryScript = false,
-        bool workerAvailable = false
+        RehearsalRecipeKind recipeKind,
+        int optionCount = 1
     ) {
         var worksharing = !document.IsWorkshared
             ? RehearsalWorksharingKind.None
             : document.IsModelInCloud
                 ? RehearsalWorksharingKind.Cloud
                 : RehearsalWorksharingKind.FileCentral;
-        return new RehearsalFacts(
-            Worksharing: worksharing,
-            MutatesExistingElements: mutatesExistingElements,
-            OptionCount: optionCount,
-            RunsArbitraryScript: runsArbitraryScript,
-            WorkerAvailable: workerAvailable,
-            IsReadOnly: document.IsReadOnly,
-            IsDocumentModifiable: document.IsModifiable);
+        return RehearsalLegalityGate.FactsForRecipe(
+            recipeKind: recipeKind,
+            worksharing: worksharing,
+            optionCount: optionCount,
+            workerAvailable: false,
+            isReadOnly: document.IsReadOnly,
+            isDocumentModifiable: document.IsModifiable);
     }
 
     /// <summary>
@@ -148,33 +164,27 @@ public static class RehearsalRunner {
     ) {
         if (document is null) throw new ArgumentNullException(nameof(document));
         if (spec is null) throw new ArgumentNullException(nameof(spec));
+        if (string.IsNullOrWhiteSpace(spec.RecipeSha256))
+            throw new ArgumentException("RehearsalRunSpec.RecipeSha256 must be the canonical recipe hash.", nameof(spec));
         if (executeSteps is null) throw new ArgumentNullException(nameof(executeSteps));
 
         var runId = string.IsNullOrWhiteSpace(spec.RunId) ? Guid.NewGuid().ToString("D") : spec.RunId!;
-        var recipeSha = string.IsNullOrWhiteSpace(spec.RecipeSha256)
-            ? RehearsalIdentityRules.ComputeSha256(spec.Name)
-            : spec.RecipeSha256!;
-
         var documentKey = PeDocumentIdentity.KeyOf(document).Value;
         var basisBefore = PeDocumentIdentity.Observe(document);
         var fenceWire = basisBefore.ToWire().Fence;
-        var identity = new RehearsalRunIdentity(runId, recipeSha, spec.Alternative, documentKey, fenceWire, basisBefore.Revision);
+        var identity = new RehearsalRunIdentity(runId, spec.RecipeSha256, spec.Alternative, documentKey, fenceWire, basisBefore.Revision);
 
-        var facts = ObserveFacts(
-            document,
-            spec.MutatesExistingElements,
-            spec.OptionCount,
-            spec.RunsArbitraryScript,
-            spec.WorkerAvailable);
+        var facts = ObserveFacts(document, spec.RecipeKind, spec.OptionCount);
         var route = RehearsalLegalityGate.Decide(facts);
         if (route.Kind != RehearsalRouteKind.InPlace) {
+            // Nothing ran and no group opened: Method is null and Restoration says not-opened (Confirmed = false).
             var refused = new RehearsalOutcome(
                 Run: identity.Run,
                 RecipeSha256: identity.RecipeSha256,
                 Alternative: identity.Alternative,
                 DocumentKey: identity.DocumentKey,
                 OpeningFence: identity.OpeningFence,
-                Method: route.Method,
+                Method: null,
                 State: RehearsalState.Refused,
                 Route: route,
                 Restoration: RehearsalRestorationEvaluator.Unopened(basisBefore.Revision),
@@ -187,13 +197,14 @@ public static class RehearsalRunner {
         }
 
         if (spec.CancellationToken.IsCancellationRequested) {
+            // Cancelled before opening any transaction: Method is null and Restoration says not-opened.
             var cancelledBeforeOpen = new RehearsalOutcome(
                 Run: identity.Run,
                 RecipeSha256: identity.RecipeSha256,
                 Alternative: identity.Alternative,
                 DocumentKey: identity.DocumentKey,
                 OpeningFence: identity.OpeningFence,
-                Method: RehearsalMethod.InPlace,
+                Method: null,
                 State: RehearsalState.Cancelled,
                 Route: route,
                 Restoration: RehearsalRestorationEvaluator.Unopened(basisBefore.Revision),
@@ -209,13 +220,14 @@ public static class RehearsalRunner {
         OperationMonitor.Attach(document.Application);
 
         var wasModifiedBefore = document.IsModified;
-        var beforeVersions = SnapshotElementVersions(document, spec.TrackElementIds);
-        var ownedBefore = facts.Worksharing == RehearsalWorksharingKind.FileCentral
-            ? SnapshotOwnership(document)
-            : null;
+        // Pre-group element content digests (ElementVersionRow via ElementVersionRowReader) for every element in the
+        // document, plus parameter digests for tracked targets, so modified existing elements are genuinely measured
+        // after rollback even on a dirty document where VersionGuid does not tick on a second unsaved edit.
+        var beforeRows = ElementVersionRowReader.CollectAllRows(document);
+        var beforeParamDigests = SnapshotParameterDigests(document, spec.TrackElementIds);
 
         RehearsalExecution<TResult> Body() =>
-            ExecuteInStageBGroup(document, spec, identity, route, basisBefore, wasModifiedBefore, beforeVersions, ownedBefore, executeSteps, readAfterCommit);
+            ExecuteInStageBGroup(document, spec, identity, route, basisBefore, wasModifiedBefore, beforeRows, beforeParamDigests, executeSteps, readAfterCommit);
 
         return spec.Scope is not null
             ? spec.Scope.DiscardingInternal(document, Body)
@@ -229,28 +241,52 @@ public static class RehearsalRunner {
         RehearsalRoute route,
         DocumentBasis basisBefore,
         bool wasModifiedBefore,
-        Dictionary<long, (bool Exists, Guid? VersionGuid)> beforeVersions,
-        OwnershipSnapshot? ownedBefore,
+        Dictionary<long, ElementVersionRow?> beforeRows,
+        Dictionary<long, string?> beforeParamDigests,
         Func<RehearsalStepContext, TResult> executeSteps,
         Func<RehearsalStepContext, TResult, RehearsalReadings<TResult>>? readAfterCommit
     ) {
         using var monitorWindow = OperationMonitor.Watch(scope: spec.Scope, idsOf: document, within: spec.Scope);
         var mark = OperationMonitor.Mark();
-        using var group = new TransactionGroup(document, DocumentSandbox.TransactionNamePrefix + $"Pe Rehearsal ({spec.Name})");
+        TransactionGroup? group = null;
 
-        var startStatus = group.Start();
-        if (startStatus != TransactionStatus.Started) {
+        try {
+            group = new TransactionGroup(document, DocumentSandbox.TransactionNamePrefix + $"Pe Rehearsal ({spec.Name})");
+            var startStatus = group.Start();
+            if (startStatus != TransactionStatus.Started) {
+                spec.Scope?.MarkRollbackFailed();
+                SafeDisposeGroup(group, out _);
+                group = null;
+                var (startState, startRestoration, startReason) = RehearsalRestorationEvaluator.Evaluate(
+                    basisBefore.Revision,
+                    PeDocumentIdentity.Observe(document).Revision,
+                    opaque: false,
+                    rollbackSucceeded: false,
+                    isModifiableAfter: document.IsModifiable,
+                    residue: [new RehearsalResidue(0, null, "group-start-failed", $"Rehearsal TransactionGroup.Start() returned {startStatus}.")],
+                    wasCancelled: false,
+                    restorationVerified: false,
+                    detail: $"Rehearsal TransactionGroup could not start ({startStatus}).",
+                    checksPerformed: ["group-start"]);
+                var incident = new RehearsalOutcome(
+                    identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
+                    RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], null, startReason);
+                return new RehearsalExecution<TResult>(incident, default);
+            }
+        } catch (Exception ex) {
             spec.Scope?.MarkRollbackFailed();
+            SafeDisposeGroup(group, out _);
             var (startState, startRestoration, startReason) = RehearsalRestorationEvaluator.Evaluate(
                 basisBefore.Revision,
                 PeDocumentIdentity.Observe(document).Revision,
                 opaque: false,
                 rollbackSucceeded: false,
                 isModifiableAfter: document.IsModifiable,
-                residue: [new RehearsalResidue(0, null, "group-start-failed", $"Rehearsal TransactionGroup.Start() returned {startStatus}.")],
+                residue: [new RehearsalResidue(0, null, "group-start-failed", $"Rehearsal TransactionGroup.Start() threw {ex.GetType().Name}: {ex.Message}")],
                 wasCancelled: false,
                 restorationVerified: false,
-                detail: $"Rehearsal TransactionGroup could not start ({startStatus}).");
+                detail: $"Rehearsal TransactionGroup could not start ({ex.Message}).",
+                checksPerformed: ["group-start"]);
             var incident = new RehearsalOutcome(
                 identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
                 RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], null, startReason);
@@ -285,7 +321,6 @@ public static class RehearsalRunner {
         } catch (OperationCanceledException) when (spec.CancellationToken.IsCancellationRequested) {
             wasCancelled = true;
             detail = "Rehearsal was cancelled cooperatively at a checkpoint and rolled back.";
-            // Discard any partial reading state on cancellation.
             value = default;
             systems = [];
             region = null;
@@ -296,6 +331,7 @@ public static class RehearsalRunner {
             region = null;
         } finally {
             // Stage B: TransactionGroup.RollBack() ALWAYS runs so rehearsal never commits to the user's document.
+            // Dispose is guarded in try/catch so a faulted open group cannot throw out of Dispose and lose the incident.
             try {
                 var status = group.RollBack();
                 rolledBackOk = status == TransactionStatus.RolledBack;
@@ -310,11 +346,27 @@ public static class RehearsalRunner {
                 OperationMonitor.RolledBack(document, mark);
             else
                 spec.Scope?.MarkRollbackFailed();
+
+            if (!SafeDisposeGroup(group, out var disposeError)) {
+                rolledBackOk = false;
+                spec.Scope?.MarkRollbackFailed();
+                rollbackFailureDetail = rollbackFailureDetail is null ? disposeError : $"{rollbackFailureDetail}; {disposeError}";
+            }
         }
 
         var residue = new List<RehearsalResidue>();
         if (!rolledBackOk && rollbackFailureDetail is not null)
             residue.Add(new RehearsalResidue(0, null, "rollback-failed", rollbackFailureDetail));
+
+        var checksPerformed = new List<string> {
+            "rollback-status",
+            "document-not-modifiable",
+            "added-absent",
+            "deleted-present",
+            "modified-element-digests"
+        };
+        if (beforeParamDigests.Count > 0) checksPerformed.Add("tracked-parameter-digests");
+        if (!wasModifiedBefore) checksPerformed.Add("clean-document-unmodified");
 
         var restorationVerified = true;
         string? verifyError = null;
@@ -325,14 +377,15 @@ public static class RehearsalRunner {
 
         try {
             isModifiableAfter = document.IsModifiable;
-            VerifyRestoration(document, wasModifiedBefore, beforeVersions, ownedBefore, monitorWindow, residue);
+            VerifyRestoration(document, wasModifiedBefore, beforeRows, beforeParamDigests, spec.TrackElementIds, monitorWindow, residue);
             var basisAfter = PeDocumentIdentity.Observe(document);
             revisionAfter = basisAfter.Revision;
             var interval = PeDocumentIdentity.ChangesSince(document, basisBefore);
             opaque = DocumentIntervalPolicy.CheckInterval(interval, basisBefore, basisAfter).IsOpaque;
-            // Record the rehearsal epoch while keeping conservative cache invalidation (MAP / J1 arms 3 & 4).
+            // MAP: "Preserve conservative rollback invalidation until proven safe to narrow" (J1 arms 3 & 4).
+            // Emit the epoch as data on the outcome only; SpaceWorld, RegionDeltas, and DocShadow continue
+            // treating rolled-back TransactionGroup intervals as opaque and invalidate conservatively.
             epoch = RehearsalIdentityRules.CreateEpoch(identity, revisionAfter, opaque, DateTime.UtcNow);
-            RehearsalEpochLog.Record(epoch);
         } catch (Exception ex) {
             restorationVerified = false;
             verifyError = $"Post-rollback restoration check threw {ex.GetType().Name}: {ex.Message}";
@@ -349,7 +402,8 @@ public static class RehearsalRunner {
             residue,
             wasCancelled,
             restorationVerified,
-            evalDetail);
+            evalDetail,
+            checksPerformed);
 
         // Uncertain restoration is ALWAYS an incident (never hidden behind an exception or a partial reading).
         if (state == RehearsalState.Incident) {
@@ -384,16 +438,19 @@ public static class RehearsalRunner {
     private static void VerifyRestoration(
         Document document,
         bool wasModifiedBefore,
-        Dictionary<long, (bool Exists, Guid? VersionGuid)> beforeVersions,
-        OwnershipSnapshot? ownedBefore,
+        Dictionary<long, ElementVersionRow?> beforeRows,
+        Dictionary<long, string?> beforeParamDigests,
+        IReadOnlyCollection<long>? trackedIds,
         OperationMonitor.Window monitorWindow,
         List<RehearsalResidue> residue
     ) {
         var added = new HashSet<long>();
+        var modified = new HashSet<long>();
         var deleted = new HashSet<long>();
         foreach (var change in monitorWindow.Changes) {
             if (change.Ids is null) continue;
             foreach (var id in change.Ids.Added) _ = added.Add(id);
+            foreach (var id in change.Ids.Modified) _ = modified.Add(id);
             foreach (var id in change.Ids.Deleted) _ = deleted.Add(id);
         }
 
@@ -409,61 +466,53 @@ public static class RehearsalRunner {
                     $"Element {id} deleted during rehearsal is still missing after rollback."));
         }
 
-        foreach (var kv in beforeVersions.OrderBy(p => p.Key)) {
-            var current = document.GetElement(kv.Key.ToElementId());
-            if (kv.Value.Exists && current is null) {
-                residue.Add(new RehearsalResidue(kv.Key, null, "still-missing",
-                    $"Tracked element {kv.Key} disappeared after rehearsal rollback."));
-            } else if (!kv.Value.Exists && current is not null) {
-                residue.Add(new RehearsalResidue(kv.Key, current.UniqueId, "still-present",
-                    $"Tracked element {kv.Key} did not exist before rehearsal but exists after rollback."));
-            } else if (kv.Value.Exists && current is not null && kv.Value.VersionGuid != current.VersionGuid) {
-                residue.Add(new RehearsalResidue(kv.Key, current.UniqueId, "modified-after-rollback",
-                    $"Tracked element {kv.Key} VersionGuid changed across rehearsal rollback ({kv.Value.VersionGuid} -> {current.VersionGuid})."));
+        // Check content digests via ElementVersionDigests for every modified existing element + every tracked element.
+        var existingToVerify = new HashSet<long>(modified.Except(added));
+        if (trackedIds is not null) {
+            foreach (var id in trackedIds) {
+                if (beforeRows.ContainsKey(id))
+                    _ = existingToVerify.Add(id);
             }
         }
+
+        var afterRows = new Dictionary<long, ElementVersionRow?>(existingToVerify.Count);
+        foreach (var id in existingToVerify)
+            afterRows[id] = ElementVersionRowReader.TryReadRow(document, id);
+
+        var afterParamDigests = SnapshotParameterDigests(document, beforeParamDigests.Keys);
+        var digestResidue = RehearsalRestorationEvaluator.CompareModifiedDigests(
+            existingToVerify, beforeRows, afterRows, beforeParamDigests, afterParamDigests);
+        residue.AddRange(digestResidue);
 
         if (!wasModifiedBefore && document.IsModified)
             residue.Add(new RehearsalResidue(0, null, "document-dirty-after-rollback",
                 "Document started clean (IsModified=false) but remained modified after rehearsal rollback."));
-
-        if (ownedBefore is not null) {
-            var ownedAfter = SnapshotOwnership(document);
-            foreach (var borrowedId in ownedAfter.Elements.Except(ownedBefore.Elements).OrderBy(x => x)) {
-                var el = document.GetElement(borrowedId.ToElementId());
-                residue.Add(new RehearsalResidue(borrowedId, el?.UniqueId, "borrowed-after-rollback",
-                    $"Element {borrowedId} became owned by the current user on a workshared document after rehearsal rollback."));
-            }
-            foreach (var wsId in ownedAfter.Worksets.Except(ownedBefore.Worksets).OrderBy(x => x)) {
-                residue.Add(new RehearsalResidue(wsId, null, "workset-borrowed-after-rollback",
-                    $"Workset {wsId} became editable/owned by the current user after rehearsal rollback."));
-            }
-        }
     }
 
-    private static Dictionary<long, (bool Exists, Guid? VersionGuid)> SnapshotElementVersions(
+    private static Dictionary<long, string?> SnapshotParameterDigests(
         Document document,
-        IReadOnlyCollection<long>? ids
+        IEnumerable<long>? ids
     ) {
-        var map = new Dictionary<long, (bool Exists, Guid? VersionGuid)>();
+        var map = new Dictionary<long, string?>();
         if (ids is null) return map;
         foreach (var id in ids) {
             if (map.ContainsKey(id)) continue;
-            var el = document.GetElement(id.ToElementId());
-            map[id] = el is null ? (false, null) : (true, el.VersionGuid);
+            if (document.GetElement(id.ToElementId()) is not null)
+                map[id] = ElementVersionRowReader.TryReadParameterDigest(document, id);
         }
         return map;
     }
 
-    private static OwnershipSnapshot SnapshotOwnership(Document document) {
-        var census = Ownership.Take(document);
-        var ownedElements = new HashSet<long>(census.Owned.Select(id => id.Value()));
-        var user = document.Application.Username;
-        var ownedWorksets = new HashSet<int>(census.Worksets
-            .Where(ws => ws.IsEditable || string.Equals(ws.Owner, user, StringComparison.OrdinalIgnoreCase))
-            .Select(ws => ws.Id.IntegerValue));
-        return new OwnershipSnapshot(ownedElements, ownedWorksets);
+    private static bool SafeDisposeGroup(TransactionGroup? group, out string? error) {
+        error = null;
+        if (group is null) return true;
+        try {
+            group.Dispose();
+            return true;
+        } catch (Exception ex) {
+            error = $"Rehearsal TransactionGroup.Dispose() threw {ex.GetType().Name}: {ex.Message}";
+            Log.Error(ex, "Rehearsal TransactionGroup.Dispose() threw");
+            return false;
+        }
     }
-
-    private sealed record OwnershipSnapshot(HashSet<long> Elements, HashSet<int> Worksets);
 }

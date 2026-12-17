@@ -14,12 +14,13 @@ namespace Pe.App.Host;
 /// <summary>
 ///     Native bridge entrypoint for typed rehearsals (<c>rehearsal.run</c>).
 ///     Delegates every rehearsal to the single owner (<see cref="RehearsalRunner" />, J1 Stage B),
-///     captures named system readings and optional evidence-only Space staging inside the group before rollback,
-///     and returns <see cref="RehearsalOutcome" /> with restoration proof.
+///     verifies/computes the canonical recipe SHA-256 natively, captures named system readings and optional
+///     evidence-only Space staging inside the group before rollback, and returns <see cref="RehearsalOutcome" />
+///     with measured restoration proof.
 /// </summary>
 internal static class RehearsalBridgeOps {
     [Op("rehearsal.run", OpSubject.Document, OpTouches.Geometry,
-        Does = "Run a typed rehearsal recipe (duct-heal, duct-assign-fan, or placement-commit) through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack) when the portable legality gate admits it, collect named mechanical system readings and an optional evidence-only Space capture inside the group, roll back, and return restoration proof. Workshared existing-element edits, cloud worksharing, multi-option exploration and arbitrary scripts route to DetachedWorker or are refused before any transaction opens. Never commits.",
+        Does = "Run a typed rehearsal recipe (duct-heal, duct-assign-fan, or placement-commit) through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack) when the portable legality gate admits it, collect named mechanical system readings and an optional evidence-only Space capture inside the group, roll back, and return restoration proof. Workshared documents (file-central or cloud), multi-option exploration and arbitrary scripts are refused before any transaction opens. Never commits.",
         Title = "Run Rehearsal",
         Finds = ["rehearsal", "preview", "trial", "rollback", "alternative", "ducts", "placement"],
         Actor = OpActor.Any,
@@ -42,21 +43,26 @@ internal static class RehearsalBridgeOps {
         if (request is null)
             throw BridgeOperationExceptions.BadRequest("rehearsal.run requires a request body.");
 
-        var recipeSha = string.IsNullOrWhiteSpace(request.RecipeSha256)
-            ? RehearsalIdentityRules.ComputeRecipeSha256(request)
-            : request.RecipeSha256!;
+        // Always compute canonical recipeSha256 natively; refuse any caller-supplied hash that disagrees.
+        if (!RehearsalIdentityRules.VerifyOrComputeRecipeSha256(request, out var recipeSha, out var mismatch)) {
+            throw BridgeOperationExceptions.BadRequest(
+                mismatch!,
+                [BridgeOperationExceptions.Issue(
+                    "$.recipeSha256",
+                    RehearsalIdentityRules.RecipeShaMismatchCode,
+                    mismatch!,
+                    "Omit recipeSha256 or pass the canonical SHA-256 of the recipe payload.")]);
+        }
 
         if (request.Kind == RehearsalRecipeKind.Script) {
             // Arbitrary scripts are never admitted for in-place rollback (MAP risk tier / ADR 0075 / J1 arm 5).
             var scriptSpec = new RehearsalRunSpec(
                 Name: "rehearsal.run:script",
-                MutatesExistingElements: true,
-                RunId: request.Run,
+                RecipeKind: RehearsalRecipeKind.Script,
                 RecipeSha256: recipeSha,
+                RunId: request.Run,
                 Alternative: request.Alternative,
                 OptionCount: request.OptionCount,
-                RunsArbitraryScript: true,
-                WorkerAvailable: request.WorkerAvailable,
                 Scope: scope,
                 CancellationToken: cancellationToken);
             return RehearsalRunner.RunInPlace<object?>(doc, scriptSpec, static _ => null).Outcome;
@@ -68,13 +74,11 @@ internal static class RehearsalBridgeOps {
                     throw BridgeOperationExceptions.BadRequest("duct-heal rehearsal requires the ductHeal payload.");
                 var spec = new RehearsalRunSpec(
                     Name: "rehearsal.run:duct-heal",
-                    MutatesExistingElements: true,
-                    RunId: request.Run,
+                    RecipeKind: RehearsalRecipeKind.DuctHeal,
                     RecipeSha256: recipeSha,
+                    RunId: request.Run,
                     Alternative: request.Alternative,
                     OptionCount: request.OptionCount,
-                    RunsArbitraryScript: false,
-                    WorkerAvailable: request.WorkerAvailable,
                     TrackElementIds: DuctHealer.TargetElementIds(request.DuctHeal),
                     Scope: scope,
                     CancellationToken: cancellationToken);
@@ -92,13 +96,11 @@ internal static class RehearsalBridgeOps {
                     throw BridgeOperationExceptions.BadRequest("duct-assign-fan rehearsal requires the ductAssignFan payload.");
                 var spec = new RehearsalRunSpec(
                     Name: "rehearsal.run:duct-assign-fan",
-                    MutatesExistingElements: true,
-                    RunId: request.Run,
+                    RecipeKind: RehearsalRecipeKind.DuctAssignFan,
                     RecipeSha256: recipeSha,
+                    RunId: request.Run,
                     Alternative: request.Alternative,
                     OptionCount: request.OptionCount,
-                    RunsArbitraryScript: false,
-                    WorkerAvailable: request.WorkerAvailable,
                     TrackElementIds: [request.DuctAssignFan.SystemId, request.DuctAssignFan.UnitId],
                     Scope: scope,
                     CancellationToken: cancellationToken);
@@ -117,13 +119,11 @@ internal static class RehearsalBridgeOps {
                 var placement = request.Placement;
                 var spec = new RehearsalRunSpec(
                     Name: "rehearsal.run:placement-commit",
-                    MutatesExistingElements: true,
-                    RunId: request.Run,
+                    RecipeKind: RehearsalRecipeKind.PlacementCommit,
                     RecipeSha256: recipeSha,
+                    RunId: request.Run,
                     Alternative: request.Alternative,
                     OptionCount: request.OptionCount,
-                    RunsArbitraryScript: false,
-                    WorkerAvailable: request.WorkerAvailable,
                     TrackElementIds: [doc.ProjectInformation.Id.Value()],
                     Scope: scope,
                     CancellationToken: cancellationToken);
@@ -134,12 +134,14 @@ internal static class RehearsalBridgeOps {
                         ctx.ThrowIfCancellationRequested();
                         var placer = new DuctPlacer(doc, placement.Level);
                         var parts = new List<string>();
+                        // DraftUnit.Run requires an open inner transaction (doc.IsModifiable == true); CommitStep
+                        // commits each step inside the Stage B TransactionGroup with RejectErrors + non-modal handling.
                         if (!string.IsNullOrWhiteSpace(placement.IntentJson)) {
-                            parts.Add(placer.Solve(placement.IntentJson!));
+                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(placement.IntentJson!)));
                             ctx.ThrowIfCancellationRequested();
                         }
                         if (placement.ConvertDraft) {
-                            parts.Add(placer.Commit());
+                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Commit", placer.Commit));
                             ctx.ThrowIfCancellationRequested();
                         }
                         return string.Join(Environment.NewLine, parts);

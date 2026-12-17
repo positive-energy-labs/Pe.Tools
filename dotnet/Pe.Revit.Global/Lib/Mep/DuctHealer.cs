@@ -53,7 +53,8 @@ public static class DuctHealer {
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.heal.preview",
-                MutatesExistingElements: true,
+                RecipeKind: RehearsalRecipeKind.DuctHeal,
+                RecipeSha256: ComputeRecipeSha(request),
                 TrackElementIds: TargetElementIds(request),
                 Scope: scope,
                 CancellationToken: cancellationToken));
@@ -78,15 +79,18 @@ public static class DuctHealer {
     ///     Runs every <c>ducts.heal</c> group through the single native rehearsal owner (<see cref="RehearsalRunner" />),
     ///     collecting touched system readings and optional region capture inside the Stage B group before rollback.
     /// </summary>
-    public static RehearsalExecution<DuctHealResult> Rehearse(
+    internal static RehearsalExecution<DuctHealResult> Rehearse(
         Document doc,
         DuctHealRequest request,
         RehearsalRunSpec? spec = null,
         Func<RehearsalStepContext, DuctHealResult, SpaceStagingReceipt?>? captureRegion = null,
         IReadOnlyList<long>? extraSystemIds = null
     ) {
-        var effectiveSpec = (spec ?? new RehearsalRunSpec(Name: "ducts.heal.preview", MutatesExistingElements: true)) with {
-            MutatesExistingElements = true,
+        var effectiveSpec = (spec ?? new RehearsalRunSpec(
+            Name: "ducts.heal.preview",
+            RecipeKind: RehearsalRecipeKind.DuctHeal,
+            RecipeSha256: ComputeRecipeSha(request))) with {
+            RecipeKind = RehearsalRecipeKind.DuctHeal,
             TrackElementIds = spec?.TrackElementIds ?? TargetElementIds(request)
         };
         return RehearsalRunner.RunInPlace(
@@ -107,6 +111,9 @@ public static class DuctHealer {
                 return new RehearsalReadings<DuctHealResult>(result, systems, region);
             });
     }
+
+    internal static string ComputeRecipeSha(DuctHealRequest request) =>
+        RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
 
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
         request.Groups.SelectMany(g => g.Items)

@@ -31,7 +31,8 @@ public static class DuctFanAssigner {
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.assign-fan.preview",
-                MutatesExistingElements: true,
+                RecipeKind: RehearsalRecipeKind.DuctAssignFan,
+                RecipeSha256: ComputeRecipeSha(request),
                 TrackElementIds: [request.SystemId, request.UnitId],
                 Scope: scope,
                 CancellationToken: cancellationToken));
@@ -56,15 +57,18 @@ public static class DuctFanAssigner {
     ///     Runs <c>ducts.assign-fan</c> through the single native rehearsal owner (<see cref="RehearsalRunner" />),
     ///     collecting the system reading and optional region capture inside the Stage B group before rollback.
     /// </summary>
-    public static RehearsalExecution<DuctAssignFanResult> Rehearse(
+    internal static RehearsalExecution<DuctAssignFanResult> Rehearse(
         Document doc,
         DuctAssignFanRequest request,
         RehearsalRunSpec? spec = null,
         Func<RehearsalStepContext, DuctAssignFanResult, SpaceStagingReceipt?>? captureRegion = null,
         IReadOnlyList<long>? extraSystemIds = null
     ) {
-        var effectiveSpec = (spec ?? new RehearsalRunSpec(Name: "ducts.assign-fan.preview", MutatesExistingElements: true)) with {
-            MutatesExistingElements = true,
+        var effectiveSpec = (spec ?? new RehearsalRunSpec(
+            Name: "ducts.assign-fan.preview",
+            RecipeKind: RehearsalRecipeKind.DuctAssignFan,
+            RecipeSha256: ComputeRecipeSha(request))) with {
+            RecipeKind = RehearsalRecipeKind.DuctAssignFan,
             TrackElementIds = spec?.TrackElementIds ?? [request.SystemId, request.UnitId]
         };
         return RehearsalRunner.RunInPlace(
@@ -81,6 +85,9 @@ public static class DuctFanAssigner {
                 return new RehearsalReadings<DuctAssignFanResult>(result, systems, region);
             });
     }
+
+    internal static string ComputeRecipeSha(DuctAssignFanRequest request) =>
+        RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctAssignFan, DuctAssignFan: request));
 
     private static IReadOnlyList<DuctSystem> CollectSystems(
         Document doc,
