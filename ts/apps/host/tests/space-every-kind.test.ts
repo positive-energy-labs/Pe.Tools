@@ -3,10 +3,11 @@
  * Zero mocks: a real desktop host (real `pe.db`, CAS, HTTP, MCP and Page doors) over a scripted Revit
  * transport, and the real built Linux `Pe.Space.Runner`.
  *
- * 1. Live, before any capture: a focus-element scene ask without bounds cannot name a box and
- *    returns a box-less `outside-reach` gap with zero Revit calls; the first live ask on a
- *    never-captured opening consults the engine with zero evidence, acquires the engine's
- *    `neededBox` once, and answers; repeating that ask makes zero Revit calls.
+ * 1. Live, before any capture: a scene ask focused on a linked element cannot name a box and
+ *    returns a box-less `outside-reach` gap with zero Revit calls (the native capture takes host
+ *    focus only); the first live ask on a never-captured opening consults the engine with zero
+ *    evidence, acquires the engine's `neededBox` once, and answers; repeating it makes zero Revit
+ *    calls. A host-focus scene ask captures its named elements once (its own test below).
  * 2. A focus-element request (`revit.detail.space-scene`) leaves reusable evidence in host blobs.
  * 3. Live asks inside that capture answer with zero Revit calls and are kept as saved answers.
  * 4. Live asks outside it: the engine answers `outside-reach` naming `neededBox`, and the host
@@ -27,10 +28,11 @@ import { describe, expect, test } from "vite-plus/test";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
-import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
+import { encodeSolidBoxChunk, RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
 import {
   DOC,
   FENCE,
+  LINK,
   ROUTE,
   beam,
   direct,
@@ -148,15 +150,15 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         };
 
         // 1. Nothing retained at this opening yet:
-        // (a) A focus-element scene ask without bounds cannot name a box without evidence: box-less
-        //     gap, zero Revit calls.
+        // (a) A scene ask focused on a linked element names no box and no host focus to capture:
+        //     box-less gap, zero Revit calls.
         const focusSceneGap = await liveAsk({
           kind: "scene",
           scene: {
             focus: [
               {
-                documentKey: DOC,
-                placement: { hostDocumentKey: DOC, linkUniqueId: null },
+                documentKey: LINK,
+                placement: { hostDocumentKey: DOC, linkUniqueId: "inst-reflected" },
                 subjectUniqueId: "beam-shared",
               },
             ],
@@ -170,7 +172,9 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           focusSceneGap.gap?.neededBox ?? null,
           focusSceneGap.provenance,
         ]).toEqual(["gap", "outside-reach", null, null]);
-        expect(live.wire.keys(), "focus-element scene without bounds acquires nothing").toEqual([]);
+        expect(live.wire.keys(), "a linked-focus scene without bounds acquires nothing").toEqual(
+          [],
+        );
 
         // (b) First live ask on a never-captured opening: the engine names the exact required box
         //     (here a slice band z0..z1, never the whole region), the host captures it once, and
@@ -435,6 +439,111 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
       rmSync(stateRoot, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("first host-focus scene ask on a never-captured opening captures the named elements once", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-space-focus-ask-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    // The host's own element, kept with its geometry when Revit captures it.
+    const duct = encodeSolidBoxChunk({
+      docKey: DOC,
+      elementId: 700,
+      uniqueId: "duct-host",
+      category: "Ducts",
+      box: { minX: 0, minY: 0, minZ: 0, maxX: 12, maxY: 1, maxZ: 1 },
+    });
+    try {
+      const asked: unknown[] = [];
+      const live = await bootSpaceHost({
+        stateRoot,
+        doc: DOC,
+        fence: FENCE,
+        sessions: true,
+        reply: (key, body) => {
+          if (key !== "revit.detail.space-scene") return null;
+          asked.push(body);
+          // What Scene.Write captures for that focus: the element and its padded reach.
+          const reach = { minX: -4, minY: -4, minZ: -4, maxX: 16, maxY: 5, maxZ: 5 };
+          const staged = stage(live.stateDir, {
+            snapshot: snapshotOf({
+              token: "focus",
+              revision: 9,
+              observedAt: "2026-12-16T11:00:00Z",
+              reach,
+              sources: [hostSource(9)],
+              placed: [
+                {
+                  sourceIndex: 0,
+                  elements: [
+                    {
+                      elementId: 700,
+                      subjectUniqueId: "duct-host",
+                      chunkSha256: duct.ref.sha256,
+                      outcome: "acquired",
+                      reason: "none",
+                    },
+                  ],
+                },
+              ],
+              chunks: [duct.ref],
+            }),
+            chunks: [duct.chunk.bytes],
+          });
+          return { evidence: { documentKey: DOC, staging: staged.receipt } };
+        },
+      });
+      try {
+        const liveAsk = async (question: unknown) => {
+          const res = await live.http(
+            "/call",
+            { key: "space.query", request: { documentKey: DOC, question } },
+            human,
+            { document: DOC },
+          );
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
+        };
+        const question = {
+          kind: "scene",
+          scene: {
+            focus: [
+              {
+                documentKey: DOC,
+                placement: { hostDocumentKey: DOC, linkUniqueId: null },
+                subjectUniqueId: "duct-host",
+              },
+            ],
+            contextPaddingFt: 4,
+            contextRepresentation: "meshes",
+            maxTriangles: 50_000,
+          },
+        };
+        const first = await liveAsk(question);
+        // The question is the capture spec: exactly its named focus, padding and representation.
+        expect(asked, "the first ask captures the named focus once").toEqual([
+          {
+            uniqueIds: ["duct-host"],
+            contextPaddingFt: 4,
+            contextRepresentation: "meshes",
+            maxTriangles: 50_000,
+          },
+        ]);
+        expect(first.status, JSON.stringify(first.gap)).toBe("answered");
+        expect(first.answer.artifact.id).toMatch(/^[0-9a-f]{64}$/);
+        const wireAfterFirst = live.wire.count();
+        const second = await liveAsk(question);
+        expect([second.status, second.answer?.artifact.id]).toEqual([
+          "answered",
+          first.answer.artifact.id,
+        ]);
+        expect(live.wire.count() - wireAfterFirst, "the second ask makes zero Revit calls").toBe(0);
+      } finally {
+        await live.close();
+      }
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("first live ask on a never-captured opening acquires the engine's box once and reuses it", async () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);

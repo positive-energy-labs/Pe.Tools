@@ -5,12 +5,8 @@ import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { clipMeshes } from "#/scene/clip";
 import type { Psc1Metadata } from "#/scene/psc1";
-import {
-  useSceneSource,
-  type LiveSceneRequest,
-  type SceneAsk,
-  type SourceRead,
-} from "#/scene/scene-source";
+import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
+import { useSceneSource, type SceneAsk, type SourceRead } from "#/scene/scene-source";
 
 const NO_CUTS: SceneMeshes["cuts"] = new Map();
 
@@ -18,6 +14,28 @@ const NO_CUTS: SceneMeshes["cuts"] = new Map();
  * system label it is shown as. */
 export type PictureScope = { document: string | null; focus: string; system: string };
 type Kept = { scope: PictureScope; read: SourceRead };
+
+export type ContextRepresentation = RevitDetailSpaceScene.Req.SceneContextRepresentation;
+/** The picture's focus (host element ids) and reach. A focus-only read draws no detailed context. */
+export const pictureSceneRequest = (
+  elementIds: readonly number[],
+  focusOnly: boolean,
+  contextPaddingFt: number,
+  contextRepresentation: ContextRepresentation,
+  maxTriangles = 1_500_000,
+) => {
+  if (elementIds.some((id) => !Number.isSafeInteger(id) || id <= 0))
+    throw Error("Use positive host element ids separated by commas");
+  if (focusOnly && !elementIds.length) throw Error("Choose host element ids to inspect");
+  return {
+    elementIds: [...elementIds],
+    contextPaddingFt: focusOnly ? 0 : contextPaddingFt,
+    maxTriangles,
+    contextRepresentation:
+      focusOnly && contextRepresentation !== "overview" ? "none" : contextRepresentation,
+  } as const;
+};
+export type PictureSceneRequest = ReturnType<typeof pictureSceneRequest>;
 
 /**
  * The picture's scene as one Pe.Space scene question: its focus named by UniqueId in the document,
@@ -27,7 +45,7 @@ type Kept = { scope: PictureScope; read: SourceRead };
 function sceneQuestion(
   document: DocumentKey,
   revision: string | number,
-  request: LiveSceneRequest,
+  request: PictureSceneRequest,
   elements: ElementIndex,
   point: string | null,
 ): SceneAsk | null {
@@ -47,13 +65,12 @@ function sceneQuestion(
             placement,
             subjectUniqueId,
           })),
-          contextPaddingFt: request.focusOnly ? 0 : request.contextPaddingFt,
+          contextPaddingFt: request.contextPaddingFt,
           contextRepresentation: request.contextRepresentation,
           maxTriangles: request.maxTriangles,
         },
       },
     },
-    ...(point ? {} : { capture: { document, request } }),
   };
 }
 
@@ -67,7 +84,7 @@ export function usePictureScene(
   live: {
     document: DocumentKey | null;
     revision: string | number;
-    request: LiveSceneRequest | null;
+    request: PictureSceneRequest | null;
   },
   scope: PictureScope,
   refreshing: boolean,

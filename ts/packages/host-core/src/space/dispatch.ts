@@ -6,12 +6,14 @@
  *   alone: zero native calls, whether Revit is open or not.
  * - A live ask names only its document. With that document open, the host binds its exact opening
  *   and revision, and asks the engine over each retained capture at that basis, newest first (or
- *   with zero evidence when that basis has no capture yet). Only when the engine answers
- *   `outside-reach` with a `neededBox` does the host acquire that exact box through
- *   `revit.detail.space-scene`, once, and ask again. Covered evidence is never re-acquired, and a
- *   box-less gap (such as a focus-element scene with no bounds, or a removed observation) acquires
- *   nothing and stays the answer. With the document closed, a live ask selects nothing (a document
- *   alone is no selector) and `querySpace` refuses it.
+ *   with zero evidence when that basis has no capture yet). Only on `outside-reach` does the host
+ *   acquire, once, through `revit.detail.space-scene`, then ask again: the engine's `neededBox`
+ *   when it names one; else, for a scene question whose focus is all this document's own elements,
+ *   exactly those elements by UniqueId with the question's padding and representation (the question
+ *   is the capture spec; the host plans no extent). Covered evidence is never re-acquired, and any
+ *   other box-less gap (a linked focus, a removed observation) acquires nothing and stays the
+ *   answer. With the document closed, a live ask selects nothing (a document alone is no selector)
+ *   and `querySpace` refuses it.
  * - Every answer given outside a History point is kept, off the read path, as that document's
  *   saved answer to the question; the next point seals it, and that point returns it unchanged.
  *
@@ -43,8 +45,7 @@ import {
  * The engine's own acquisition plan: on `outside-reach` (including a zero-evidence ask when the
  * opening has no capture yet) the engine names the reach the question asked
  * (`SpaceReplayGap.NeededBox`), and the host captures exactly that box. The host plans no extent of
- * its own; a gap without a box (a focus-element scene with no bounds, a removed observation)
- * acquires nothing and stays the answer.
+ * its own.
  */
 const neededBoxSchema = z
   .strictObject({
@@ -58,6 +59,54 @@ const neededBoxSchema = z
   .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
 type NeededBox = z.infer<typeof neededBoxSchema>;
 
+/**
+ * A box-less scene question focused on this document's own elements: the native capture takes the
+ * same focus (by UniqueId), padding and representation. A linked focus has no native host capture.
+ */
+const hostFocusSceneSchema = z.looseObject({
+  focus: z
+    .array(
+      z.looseObject({
+        documentKey: z.string(),
+        placement: z.looseObject({
+          hostDocumentKey: z.string(),
+          linkUniqueId: z.null().optional(),
+        }),
+        subjectUniqueId: z.string().min(1),
+      }),
+    )
+    .min(1),
+  contextPaddingFt: z.number(),
+  contextRepresentation: z.enum(["overview", "none", "meshes"]),
+  maxTriangles: z.number().optional(),
+});
+type SceneCapture =
+  | { bounds: NeededBox; contextRepresentation: "meshes" }
+  | {
+      uniqueIds: string[];
+      contextPaddingFt: number;
+      contextRepresentation: "overview" | "none" | "meshes";
+      maxTriangles?: number;
+    };
+
+/** What an `outside-reach` gap asks the host to capture, or null when it names nothing to capture. */
+function captureOf(input: SpaceQueryInput, result: SpaceAnswer, key: string): SceneCapture | null {
+  if (result.status !== "gap" || result.gap?.kind !== "outside-reach") return null;
+  const box = neededBoxSchema.safeParse(result.gap.neededBox);
+  if (box.success) return { bounds: box.data, contextRepresentation: "meshes" };
+  const scene = hostFocusSceneSchema.safeParse(input.question.scene);
+  if (input.question.kind !== "scene" || !scene.success) return null;
+  const { focus, contextPaddingFt, contextRepresentation, maxTriangles } = scene.data;
+  if (!focus.every((f) => f.documentKey === key && f.placement.hostDocumentKey === key))
+    return null;
+  return {
+    uniqueIds: [...new Set(focus.map((f) => f.subjectUniqueId))],
+    contextPaddingFt,
+    contextRepresentation,
+    ...(maxTriangles === undefined ? {} : { maxTriangles }),
+  };
+}
+
 /** Gaps that say one capture lacks the evidence, so an older capture at the basis may still hold it. */
 const ABSENT = new Set(["missing-observation", "outside-reach"]);
 
@@ -68,12 +117,12 @@ const basisOf = (open: FleetDocument): DocumentBasisRef => ({
   revision: open.changeRevision,
 });
 
-/** Capture `bounds` in the open document; the staging receipt becomes a retained observation. */
-const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, bounds: NeededBox) {
+/** Capture in the open document; the staging receipt becomes a retained observation. */
+const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, capture: SceneCapture) {
   const answer = yield* (yield* RevitRead)
     .native("revit.detail.space-scene", {
       via: null,
-      request: { bounds, contextRepresentation: "meshes" } as never,
+      request: capture,
       target: { kind: "document", ...open.act, session: open.sessionId },
     })
     .pipe(Effect.provide(FeedDepsNoopLayer));
@@ -147,11 +196,8 @@ const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, op
     return last!;
   });
   const first = yield* ask(true);
-  const needed =
-    first.status === "gap" && first.gap?.kind === "outside-reach"
-      ? neededBoxSchema.safeParse(first.gap.neededBox)
-      : null;
-  if (!needed?.success) return first;
-  yield* acquire(open, needed.data);
+  const capture = captureOf(input, first, open.act.key);
+  if (!capture) return first;
+  yield* acquire(open, capture);
   return yield* ask(false);
 });
