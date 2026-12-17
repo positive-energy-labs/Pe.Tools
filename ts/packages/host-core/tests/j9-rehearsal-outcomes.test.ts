@@ -286,6 +286,7 @@ effectTest(
           DOC,
           outcome(a1, RECIPE_A, {
             restoration: {
+              opened: true,
               revisionBefore: 7,
               revisionAfter: 11,
               opaque: true,
@@ -294,19 +295,41 @@ effectTest(
               residue: [
                 { elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" },
               ],
+              checksPerformed: ["rollback-status", "modified-element-digests"],
             },
           }),
         ),
       );
       expect(r2).toMatchObject({ state: "incident", claimed: "confirmed" });
       expect(r2.reason).toContain("still-borrowed 977365");
+      // A confirmed claim without real restoration evidence is an incident too: no group opened, a
+      // rollback not proven, or the modified-element digests never measured.
+      const certain = outcome(a1, RECIPE_A).restoration;
+      for (const [restoration, doubt] of [
+        [{ ...certain, opened: false }, "no rehearsal group opened"],
+        [{ ...certain, rollbackSucceeded: null }, "rollback not proven"],
+        [{ ...certain, checksPerformed: ["rollback-status"] }, "no modified-element-digests check"],
+      ] as const) {
+        const doubted = yield* run(
+          ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A, { restoration, createdUniqueIds: [] })),
+        );
+        expect([doubted.state, doubted.claimed, doubted.reason]).toEqual([
+          "incident",
+          "confirmed",
+          `Revit claimed confirmed with uncertain restoration: ${doubt}.`,
+        ]);
+      }
       const afterIncident = yield* store.ofRevision({ id: a1.alternativeId, revision: 1 });
       expect(afterIncident.recipeSha256).toBe(RECIPE_A);
       expect(afterIncident.rehearsal?.run).toBe(r1.run);
-      expect(afterIncident.runs.map((r) => [r.run, r.state])).toEqual([
-        [r2.run, "incident"],
-        [r1.run, "confirmed"],
+      expect(afterIncident.runs.map((r) => r.state)).toEqual([
+        "incident",
+        "incident",
+        "incident",
+        "incident",
+        "confirmed",
       ]);
+      expect([afterIncident.runs[3]?.run, afterIncident.runs[4]?.run]).toEqual([r2.run, r1.run]);
       const r3 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A)));
       expect((yield* store.ofRevision({ id: a1.alternativeId, revision: 1 })).rehearsal?.run).toBe(
         r3.run,

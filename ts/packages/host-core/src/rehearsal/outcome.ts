@@ -67,25 +67,31 @@ export const rehearsalRunSchema = z.strictObject({
 });
 export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
 
+/** The restoration check that measures modified existing elements; without it nothing is proven. */
+const ELEMENT_DIGESTS = "modified-element-digests";
+
 /**
- * What the host stands behind. A confirmed claim whose restoration Revit did not confirm, whose
- * rollback failed or that left residue is an incident: uncertain restoration never earns "checked
- * in Revit".
+ * What the host stands behind. A confirmed claim stands only on real restoration evidence: a group
+ * that opened, a rollback that succeeded, Revit's own confirmation, no residue and the modified
+ * element digests measured. Anything less is an incident: uncertain restoration never earns
+ * "checked in Revit".
  */
 export const standingOf = (
   outcome: RehearsalOutcome,
 ): { readonly state: RehearsalState; readonly reason: string | null } => {
   const reason = outcome.reason ?? null;
   if (outcome.state !== "confirmed") return { state: outcome.state, reason };
-  const { restoration } = outcome;
-  if (!restoration.rollbackSucceeded || !restoration.confirmed || restoration.residue.length > 0)
-    return {
-      state: "incident",
-      reason: `Revit claimed confirmed with uncertain restoration: ${
-        restoration.reason ??
-        (restoration.residue.map((r) => `${r.kind} ${r.elementId}`).join(", ") ||
-          "rollback not confirmed")
-      }.`,
-    };
-  return { state: "confirmed", reason };
+  const r = outcome.restoration;
+  const doubt = [
+    !r.opened && "no rehearsal group opened",
+    r.rollbackSucceeded !== true && "rollback not proven",
+    !r.confirmed && "restoration not confirmed",
+    !r.checksPerformed.includes(ELEMENT_DIGESTS) && `no ${ELEMENT_DIGESTS} check`,
+    ...r.residue.map((x) => `${x.kind} ${x.elementId}`),
+  ].filter((d): d is string => d !== false);
+  if (doubt.length === 0) return { state: "confirmed", reason };
+  return {
+    state: "incident",
+    reason: `Revit claimed confirmed with uncertain restoration: ${r.reason ?? doubt.join(", ")}.`,
+  };
 };

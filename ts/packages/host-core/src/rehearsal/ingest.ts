@@ -51,9 +51,16 @@ export const revisionInputs = Effect.fn("Rehearsal.revisionInputs")(function* (
   );
 });
 
+/**
+ * Where the host ran it: the person's open document (`session`), or the supervised detached worker
+ * over the saved model (`worker`), whose copy Revit may key as another document.
+ */
+export type RehearsalRanIn = "session" | "worker";
+
 export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
   document: DocumentKey,
   raw: unknown,
+  ranIn: RehearsalRanIn = "session",
 ) {
   const decoded = decodeRehearsalOutcome(raw);
   if (!decoded.success)
@@ -72,7 +79,8 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal ${outcome.run} names no design alternative; the host keeps only alternative rehearsals.`,
     );
   }
-  if (outcome.documentKey !== document) {
+  const sameDocument = outcome.documentKey === document;
+  if (!sameDocument && ranIn === "session") {
     yield* discardRegion(outcome.region);
     return yield* refused(
       "selection.document-mismatch",
@@ -80,6 +88,11 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal ${outcome.run} ran on another document.`,
     );
   }
+  // A worker's copy keyed as another document read another document's region: its run and system
+  // readings are kept for this document's alternative, but that region is never this document's
+  // evidence (rebinding it would forge its basis).
+  const region = sameDocument ? outcome.region : null;
+  if (!sameDocument) yield* discardRegion(outcome.region);
   const store = yield* RehearsalOutcomes;
   const inputs = yield* revisionInputs(document, alternative).pipe(
     Effect.tapError(() => discardRegion(outcome.region)),
@@ -95,9 +108,9 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
     return yield* mismatch;
   }
   const observationId =
-    outcome.region == null
+    region == null
       ? null
-      : yield* publishStagedCapture(outcome.region, {
+      : yield* publishStagedCapture(region, {
           kind: "rehearsal",
           run: outcome.run,
           recipeSha256: outcome.recipeSha256,
@@ -110,7 +123,8 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
     alternative,
     recipeSha256: outcome.recipeSha256,
     inputs,
-    method: outcome.method ?? null,
+    // Native ran in place inside the worker's copy; for this document the host ran a detached worker.
+    method: outcome.method == null ? null : ranIn === "worker" ? "detached-worker" : outcome.method,
     state,
     claimed: outcome.state,
     reason,

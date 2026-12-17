@@ -217,10 +217,8 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       createdUniqueIds: [TRIAL_DUCT],
     });
     expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
-    // The host bound the run and offered the worker; it never asserted a recipe digest.
-    expect(rehearsed).toHaveLength(1);
-    expect(rehearsed[0]).toMatchObject({ ...request, run: ran.json.run, workerAvailable: true });
-    expect(rehearsed[0]!.recipeSha256 ?? null).toBeNull();
+    // The host bound the run id; it never asserted a recipe digest.
+    expect(rehearsed).toEqual([{ ...request, run: ran.json.run }]);
     const kept = rehearsalRows(host.stateDir);
     const row = JSON.parse(kept.find((r) => r.ns === "rehearsal_run")!.value);
     expect(row).toMatchObject({

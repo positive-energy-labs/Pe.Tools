@@ -2,12 +2,13 @@
  * The host's one rehearsal dispatch (ADR 0075, J9): every `rehearsal.run` the host sends goes here,
  * so every outcome it learns is bound and kept by one owner.
  *
- * The host binds the run before Revit sees it: the run id, a checked alternative revision of this
- * document and the offer of a detached worker. It never asserts the recipe digest: Revit computes
- * it from the recipe it runs (and refuses a caller's that differs); ingest holds the revision to
- * the recipe its first kept run pinned. The person's open document runs it in place when the
- * native legality gate admits that; when the gate routes it to a detached worker, the same request
- * runs in the supervised worker on a detached copy of the saved model. Either outcome is ingested
+ * The host binds the run before Revit sees it: the run id and a checked alternative revision of
+ * this document. It never asserts the recipe digest: Revit computes it from the recipe it runs (and
+ * refuses a caller's that differs); ingest holds the revision to the recipe its first kept run
+ * pinned. The person's open document runs it in place when the native legality gate admits that.
+ * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
+ * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
+ * supervised worker on a detached copy of the saved model, and keeps whatever that run says. Either outcome is ingested
  * (region published as `origin: rehearsal`, then the run row), and the public answer carries no
  * private staging receipt: the region is now stored evidence, addressed through the run.
  */
@@ -27,27 +28,48 @@ type Outcome = OpResponseOf<typeof REHEARSAL_KEY>;
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 
-/** The gate sent it away from the person's session: nothing opened there, the worker may run it. */
-const routedToWorker = (outcome: Outcome) =>
-  outcome.state === "refused" && outcome.route.kind === "detached-worker";
+/**
+ * Which of the gate's refusals a detached copy can lift: worksharing and read-only state belong to
+ * the person's open document, not to a detached copy. Every reason is listed, so a new one breaks
+ * this table until someone decides it. Scripts and multi-option runs are listed as liftable, though
+ * today native refuses them in the worker too (it cannot tell it runs detached): the worker's
+ * refusal is kept honestly, by name.
+ */
+const WORKER_CAN_LIFT = {
+  none: false,
+  "invalid-option-count": false,
+  "document-modifiable": false,
+  "read-only-document": true,
+  "workshared-file-central": true,
+  "cloud-worksharing-unproven": true,
+  "multi-option-exploration": true,
+  "arbitrary-script-isolation": true,
+} as const satisfies Record<Outcome["route"]["reason"], boolean>;
+
+/** The gate refused it in the person's session (nothing opened there); the worker may run it. */
+const forWorker = (outcome: Outcome) =>
+  outcome.state === "refused" &&
+  outcome.route.kind === "refused" &&
+  WORKER_CAN_LIFT[outcome.route.reason];
 
 /** The same bound request in the detached worker, over the saved model the open document came from. */
 const inWorker = Effect.fn("Rehearsal.inWorker")(function* (
   request: unknown,
   target: Extract<ExecutionTarget, { kind: "document" }>,
+  session: Outcome,
 ) {
   const roster = yield* (yield* RevitFleet).roster;
   const open = roster.documents.find((d) => d.act.key === target.key);
-  const session = roster.sessions.find((s) => s.sessionId === open?.sessionId);
-  if (!open?.path || !session)
+  const revit = roster.sessions.find((s) => s.sessionId === open?.sessionId);
+  if (!open?.path || !revit)
     return yield* refused(
       "rehearsal.worker-unavailable",
       409,
-      `A detached worker opens the saved model; ${target.key} has no saved path in a connected session.`,
+      `Revit refused it in place (${session.route.reason}), and a detached worker opens the saved model: ${target.key} has no saved path in a connected session.`,
     );
   return yield* (yield* RehearsalWorker).run({
     source: open.path,
-    year: session.year,
+    year: revit.year,
     key: REHEARSAL_KEY,
     body: request,
   });
@@ -72,12 +94,13 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   if (run != null && !z.uuid().safeParse(run).success)
     return yield* refused("read.invalid", 400, "A rehearsal run id is a UUID the host can key.");
   yield* revisionInputs(target.key, alternative);
-  const bound = { ...parsed.data, run: run ?? crypto.randomUUID(), workerAvailable: true };
+  const bound = { ...parsed.data, run: run ?? crypto.randomUUID() };
   const answer = yield* (yield* RevitRead)
     .native(REHEARSAL_KEY, { via: null, request: bound, target })
     .pipe(Effect.provide(FeedDepsNoopLayer));
   const first = answer.body as Outcome;
-  const outcome = routedToWorker(first) ? yield* inWorker(bound, target) : first;
-  yield* ingestRehearsalOutcome(target.key, outcome);
+  const worker = forWorker(first);
+  const outcome = worker ? yield* inWorker(bound, target, first) : first;
+  yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
   return { ...(outcome as Outcome), region: null } satisfies Outcome;
 });
