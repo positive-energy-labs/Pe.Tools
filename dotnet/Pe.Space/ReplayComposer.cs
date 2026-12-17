@@ -25,13 +25,16 @@ public static partial class SpaceReplay {
             string? subjectUniqueId = null
         ) => new(null, new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId));
 
-        SpaceSnapshotComposeResult Conflict(string reason, string sha, Func<SpaceObservationSnapshot, bool> involved,
-            Placement? placement = null, string? uid = null) =>
-            new(null, new SpaceReplayGap(SpaceReplayGapKind.InvalidSnapshot, reason,
-                ChunkSha256: sha, Placement: placement, SubjectUniqueId: uid) {
-                ConflictingObservationIds = snapshots.Where(s => s is not null && involved(s))
-                    .Select(s => s.ObservationId).ToArray()
-            });
+        // A live read can repair the whole set once. Collect all digest conflicts while
+        // validating, so a separate identity or metadata error still refuses repair.
+        SpaceReplayGap? conflict = null;
+        var conflictingDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Conflict(string reason, string sha, string previous, Placement? placement = null, string? uid = null) {
+            conflict ??= new SpaceReplayGap(SpaceReplayGapKind.InvalidSnapshot, reason,
+                ChunkSha256: sha, Placement: placement, SubjectUniqueId: uid);
+            conflictingDigests.Add(sha);
+            conflictingDigests.Add(previous);
+        }
 
         static bool HasRequiredFields(SpaceObservationSnapshot? s) =>
             s is not null && s.Basis is not null && s.SearchedBoxes is not null
@@ -143,9 +146,9 @@ public static partial class SpaceReplay {
                         return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Conflicting chunk metadata for digest '{sha}'.", chunkSha: sha);
                 } else {
                     if (shaByKey.TryGetValue(chunk.Key, out var otherSha) && !string.Equals(otherSha, sha, StringComparison.OrdinalIgnoreCase))
-                        return Conflict(
+                        Conflict(
                             $"ObservationKey '{chunk.Key.SourceDocumentKey}/{chunk.Key.UniqueId}' maps to conflicting chunk digests '{otherSha}' and '{sha}'.",
-                            sha, s => s.Chunks?.Any(c => c?.Key == chunk.Key) == true);
+                            sha, otherSha);
                     chunksBySha[sha] = chunk;
                     shaByKey[chunk.Key] = sha;
                 }
@@ -182,12 +185,9 @@ public static partial class SpaceReplay {
                         if (prev.Outcome == AcquisitionOutcome.Acquired && el.Outcome == AcquisitionOutcome.Acquired
                             && !string.Equals(prev.ChunkSha256, el.ChunkSha256, StringComparison.OrdinalIgnoreCase)) {
                             var reason = $"Conflicting chunk digest for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.";
-                            return prev.ChunkSha256 is { Length: > 0 } && el.ChunkSha256 is { Length: > 0 } current
-                                ? Conflict(reason, current, s => s.Sources?.Any(source =>
-                                    source?.Placement == src.Placement && source?.Elements?.Any(e =>
-                                        e?.Outcome == AcquisitionOutcome.Acquired && e.SubjectUniqueId == el.SubjectUniqueId) == true
-                                ) == true, src.Placement, el.SubjectUniqueId)
-                                : Fail(SpaceReplayGapKind.InvalidSnapshot, reason, placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+                            if (prev.ChunkSha256 is not { Length: > 0 } previous || el.ChunkSha256 is not { Length: > 0 } current)
+                                return Fail(SpaceReplayGapKind.InvalidSnapshot, reason, placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+                            Conflict(reason, current, previous, src.Placement, el.SubjectUniqueId);
                         }
 
                         // At the same attested EvidenceBasis, Failed/Partial still fail closed, while a verified
@@ -207,6 +207,15 @@ public static partial class SpaceReplay {
                     }
                 }
             }
+        }
+
+        if (conflict is not null) {
+            if (!conflictingDigests.All(chunksBySha.ContainsKey)) return new(null, conflict);
+            var involved = snapshots.Where(s => s.Chunks?.Any(c => conflictingDigests.Contains(c.Sha256)) == true);
+            return new(null, conflict with {
+                ConflictingChunkKeys = conflictingDigests.Select(sha => chunksBySha[sha].Key).Distinct().ToArray(),
+                ConflictingObservationIds = involved.Select(s => s.ObservationId).ToArray()
+            });
         }
 
         var mergedSources = new List<PlacedSourceSnapshot>(placementOrder.Count);

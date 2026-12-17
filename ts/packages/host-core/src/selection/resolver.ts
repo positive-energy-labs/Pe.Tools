@@ -250,13 +250,36 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
 
     // Resolve replacements only among this side’s captures. An earlier seal and an exact
     // picture recipe must still see evidence that a later live read superseded.
-    const active = (records: readonly SpaceObservationRecord[]) => {
+    const resolveActive = (
+      records: readonly SpaceObservationRecord[],
+      named: readonly SpaceObservationRecord[] = [],
+      later: readonly string[] = [],
+    ) => {
       const replaced = new Set(records.flatMap((r) => r.supersedes));
-      return records.filter((r) => !replaced.has(r.observationId));
+      const selected = [
+        ...named.filter((r) => later.includes(r.observationId)),
+        ...records.filter((r) => !replaced.has(r.observationId)),
+      ];
+      for (const record of named) {
+        const { observationId } = record;
+        if (selected.some((r) => r.observationId === observationId)) continue;
+        const supersededBy = records.find((r) =>
+          r.supersedes.includes(observationId),
+        )?.observationId;
+        if (!supersededBy)
+          return missing(`Observation ${observationId} is missing from this selection.`);
+        return gap(record, {
+          kind: "superseded-observation",
+          observationId,
+          supersededBy,
+          reason: `Observation ${observationId} was superseded at this model state by ${supersededBy}.`,
+        });
+      }
+      return resolved(selected, later);
     };
     const sealed = (point: PointView, basisId: string) =>
       Effect.map(observations.getByBasisId(basisId), (records) =>
-        active(records.filter((r) => sealedBy(point, r))),
+        records.filter((r) => sealedBy(point, r)),
       );
 
     if (
@@ -281,7 +304,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
             kind: "point-without-basis",
             reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
           });
-        return resolved(yield* sealed(view, view.point.basisId));
+        return resolveActive(yield* sealed(view, view.point.basisId));
       }
       if (ask.basis === undefined)
         return yield* refused(
@@ -293,7 +316,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       // older one's captures, whatever order they were committed in.
       const atBasis = yield* observations.getByBasis(ask.basis);
       const newest = newestRead(atBasis)?.basisId;
-      return resolved(active(atBasis.filter((r) => r.basisId === newest)));
+      return resolveActive(atBasis.filter((r) => r.basisId === newest));
     }
 
     const exact: SpaceObservationRecord[] = [];
@@ -350,11 +373,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         });
       later.push(id);
     }
-    if (design && view)
-      return resolved(
-        [...(later.length ? exact : []), ...(yield* sealed(view, exact[0]!.basisId))],
-        later,
-      );
+    if (design && view) return resolveActive(yield* sealed(view, exact[0]!.basisId), exact, later);
     // Match the basis index order (observedAt then digest descending), regardless of a
     // caller's order. Projection recipes and re-sweeps must agree on the primary capture.
     exact.sort(

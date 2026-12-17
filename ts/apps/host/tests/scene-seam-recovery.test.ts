@@ -53,7 +53,7 @@ const pin = (scene: string, selection: unknown) => ({
   omissions: [],
 });
 
-function files(minute: number, geometry: typeof beam | "outline" | null = beam) {
+function files(minute: number, geometry: typeof beam | "outline" | null = beam, elementId = 501) {
   const mesh = geometry === "outline" ? null : geometry;
   const snapshot = snapshotOf({
     token: "capture",
@@ -67,8 +67,8 @@ function files(minute: number, geometry: typeof beam | "outline" | null = beam) 
             sourceIndex: 1,
             elements: [
               {
-                elementId: 501,
-                subjectUniqueId,
+                elementId,
+                subjectUniqueId: mesh?.ref.key.uniqueId ?? subjectUniqueId,
                 ...(mesh
                   ? { chunkSha256: mesh.ref.sha256, outcome: "acquired", reason: "none" }
                   : { hostBox, outcome: "approximate", reason: "unsupported" }),
@@ -196,23 +196,24 @@ test("one capture then two at one basis pin the exact picture and sweep after ev
   }
 });
 
+const changedBeam = () =>
+  files(
+    2,
+    encodeSolidBoxChunk({
+      docKey: LINK,
+      elementId: 501,
+      uniqueId: subjectUniqueId,
+      category: "Structural Framing",
+      box: { ...hostBox, maxX: 1.5 },
+    }),
+  );
+
 test("conflicting geometry stays a dated gap but a live sweep recaptures once", async () => {
   const stateRoot = root();
   let h = await boot(stateRoot);
   try {
     const first = await h.capture(files(1));
-    const second = await h.capture(
-      files(
-        2,
-        encodeSolidBoxChunk({
-          docKey: LINK,
-          elementId: 501,
-          uniqueId: subjectUniqueId,
-          category: "Structural Framing",
-          box: { ...hostBox, maxX: 1.5 },
-        }),
-      ),
-    );
+    const second = await h.capture(changedBeam());
     const dated = await h.ask(sweep, { basis });
     expect(dated.gap.kind).toBe("invalid-snapshot");
     expect(dated.gap.reason).toMatch(/conflicting chunk/i);
@@ -250,13 +251,111 @@ test("a conflicting element identity is not a digest conflict and never triggers
   const h = await boot(root());
   try {
     await h.capture(files(1));
-    const other = files(2, "outline");
+    const other = files(0, "outline");
     Object.assign(other.snapshot.sources[1]!.elements[0]!, { elementId: 502 });
     await h.capture(other);
     const live = await h.ask(sweep);
     expect(live.gap.kind).toBe("invalid-snapshot");
     expect(live.gap.reason).toMatch(/conflicting elementid/i);
     expect(h.requests).toHaveLength(0);
+    // A digest conflict encountered first must not mask this identity error.
+    await h.capture(changedBeam());
+    const mixed = await h.ask(sweep);
+    expect(mixed.gap.reason).toMatch(/conflicting elementid/i);
+    expect(h.requests).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("an alternative naming a superseded capture reports its replacement without substituting it", async () => {
+  const h = await boot(root());
+  try {
+    const first = await h.capture(files(1));
+    await h.capture(changedBeam());
+    const live = await h.ask(sweep);
+    const replacement = live.provenance.observationId;
+    const point = await h.http("/pe/history", { kind: "captured", document: DOC }, human);
+    expect(point.status, point.text).toBe(200);
+    const fork = await h.http(
+      "/pe/alternatives",
+      { document: DOC, point: point.json.id, name: "B" },
+      human,
+    );
+    expect(fork.status, fork.text).toBe(200);
+    const alternative = { id: fork.json.alternativeId, revision: 0 };
+    for (const selection of [
+      { alternative },
+      { alternative, observationId: replacement },
+      { basis },
+    ]) {
+      const current = await h.ask(sweep, selection);
+      expect(current.status).toBe("answered");
+      expect(current.provenance.observationIds).toEqual([replacement]);
+    }
+    for (const selection of [{ observationId: first }, { observationIds: [first], basis }]) {
+      const exact = await h.ask(sweep, selection);
+      expect(exact.status).toBe("answered");
+      expect(exact.provenance.observationIds).toEqual([first]);
+      const atPoint = await h.http(
+        "/call",
+        { key: "space.query", request: { ...selection, question: sweep } },
+        human,
+        undefined,
+        { "x-pe-history-point": point.json.id },
+      );
+      expect(atPoint.status, atPoint.text).toBe(200);
+      expect(atPoint.json.status).toBe("answered");
+      expect(atPoint.json.provenance.observationIds).toEqual([first]);
+    }
+    const named = await h.ask(sweep, { alternative, observationId: first });
+    expect(named.status, JSON.stringify(named.provenance.observationIds)).toBe("gap");
+    expect(named.gap).toMatchObject({
+      kind: "superseded-observation",
+      observationId: first,
+      supersededBy: replacement,
+    });
+    expect(named.gap.reason).toContain(replacement);
+    expect(h.requests).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("one live read repairs two independent digest conflicts without displacing unrelated captures", async () => {
+  const h = await boot(root());
+  try {
+    const post = (minute: number, maxX: number) =>
+      files(
+        minute,
+        encodeSolidBoxChunk({
+          docKey: LINK,
+          elementId: 777,
+          uniqueId: "post",
+          category: "Structural Framing",
+          box: { ...hostBox, minY: 23, maxY: 43, maxX },
+        }),
+        777,
+      );
+    const unrelated = await h.capture(files(0, null));
+    const conflicts = [];
+    for (const data of [files(1), changedBeam(), post(3, 1), post(4, 1.25)]) {
+      conflicts.push(await h.capture(data));
+    }
+    const dated = await h.ask(sweep, { basis });
+    expect(dated.gap.kind).toBe("invalid-snapshot");
+    expect(dated.gap.conflictingObservationIds.toSorted()).toEqual(conflicts.toSorted());
+    expect(
+      dated.gap.conflictingChunkKeys.map((key: { uniqueId: string }) => key.uniqueId).sort(),
+    ).toEqual([subjectUniqueId, "post"]);
+    const live = await h.ask(sweep);
+    expect(h.requests).toHaveLength(1);
+    expect(live.status, JSON.stringify(live.gap)).toBe("answered");
+    expect(live.answer.verdict).toBe("full-blocked");
+    expect(live.provenance.observationIds).toHaveLength(2);
+    expect(live.provenance.observationIds).toContain(unrelated);
+    expect((await h.ask(sweep)).provenance).toEqual(live.provenance);
+    expect(h.requests).toHaveLength(1);
   } finally {
     await h.close();
   }
