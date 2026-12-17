@@ -165,18 +165,34 @@ internal sealed class Partition {
     }
 
     /// <summary>One scene element capture, whole and source-local: uses <see cref="SpaceAcquisitionStore" /> when outside a
-    ///     transaction, or reads directly in source-local coordinates inside one.</summary>
-    internal SpaceAcquisitionStore.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit) {
+    ///     transaction, or reads directly in source-local coordinates inside one. A completed sessioned capture's key joins
+    ///     <paramref name="prefix" /> whether or not the store kept it; an unsessioned capture marks the prefix unsessioned.</summary>
+    internal SpaceAcquisitionStore.CapturedGeometry CaptureScene(
+        Element element,
+        SceneBudget budget,
+        Ingest.SymbolMeshes? symbols,
+        SpaceAcquisitionStore.ReplayPrefix prefix,
+        out bool hit,
+        out bool cachedInSession
+    ) {
         hit = false;
+        cachedInSession = false;
         var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
         SpaceAcquisitionStore.LocalGeometry local;
-        if (this.CanUseSession && SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached)) {
-            local = cached;
-            hit = true;
-            this.SessionHits++;
+        if (this.CanUseSession) {
+            if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached)) {
+                local = cached;
+                hit = true;
+                cachedInSession = true;
+                this.SessionHits++;
+            } else {
+                local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
+                cachedInSession = SpaceAcquisitionStore.Record(this.SessionScope, key, local);
+            }
+            prefix.Add(this.SessionScope, key);
         } else {
             local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
-            if (this.CanUseSession) SpaceAcquisitionStore.Record(this.SessionScope, key, local);
+            prefix.Unsessioned();
         }
         var placed = SpaceAcquisitionStore.PlaceForScene(local, this.Source, this.Placement, this.Transform, key.UniqueId);
         this.Captured.Add(new CapturedElement(element.Id.Value(), key.UniqueId, element.Category?.Name, key, local, placed.Acquisition,
