@@ -22,10 +22,14 @@ import {
   bindWork,
   canonicalRouteInput,
   documentKeySchema,
+  historyListSchema,
+  historyPointSchema,
+  recordedWorkSchema,
   subjectCode,
   uniqueIdSchema,
   type AppliedFilter,
   type DocumentBasisRef,
+  type HistoryPoint,
 } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
@@ -50,9 +54,10 @@ import {
   type RevitSessionRef,
 } from "@pe/host-core";
 import { heavyReadCacheLayer } from "@pe/host-core/cache";
-import { assessAnswerFreshness, consumedWorkRevisions } from "@pe/host-core/reads";
+import { workInput } from "@pe/host-core/selection";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
+import { HttpRouter } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
@@ -60,11 +65,13 @@ import { fence, session } from "../../../packages/host-core/tests/journal-harnes
 import { adaptiveWork } from "../src/adaptive-work.ts";
 import { fleetRosterRow } from "../src/fleet-helpers.ts";
 import { makeFamiliesHeavyStore } from "../src/heavy-read-stores.ts";
+import { historyRoutes } from "../src/reads/history-routes.ts";
 import { effectTest } from "./effect-test.ts";
 
 const DOC = documentKeySchema.parse("project:file:j7-chadds");
 const SOURCE = documentKeySchema.parse("project:file:j7-central");
 const WORK_FANS = bindWork("fans", DOC);
+const WORK_DUCT_SYSTEMS = bindWork("duct-systems", DOC);
 const WORK_FAMILIES = bindWork("families", DOC);
 type DuctSnapshot = DuctsSnapshotWalk.Res.Response;
 
@@ -627,6 +634,61 @@ const bootJ7Host = (initialSnapshot?: DuctSnapshot) =>
     const cache = Context.get(ctx, HeavyReadCache);
     const by = yield* writer(OWNER).pipe(Effect.provide(ctx));
 
+    const identity = HttpRouter.middleware<{ provides: RequestIdentity }>()(
+      (handler) => Effect.provideService(handler, RequestIdentity, OWNER),
+      { global: true },
+    );
+    const { handler: historyHttp, dispose: disposeHistoryHttp } = HttpRouter.toWebHandler(
+      historyRoutes(history).pipe(
+        Layer.provide(identity),
+        Layer.provide(Layer.succeedContext(ctx)),
+      ),
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(disposeHistoryHttp));
+
+    const historyAtResponseSchema = z.object({
+      point: historyPointSchema,
+      work: z.array(recordedWorkSchema),
+      gaps: z.array(z.unknown()),
+    });
+
+    const captureHistoryPoint = (): Effect.Effect<HistoryPoint> =>
+      Effect.promise(async () => {
+        const res = await historyHttp(
+          new Request("http://pe.test/pe/history", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind: "captured", document: DOC }),
+          }),
+          ctx as never,
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return historyPointSchema.parse(body);
+      });
+
+    const historyAt = (pointId: string) =>
+      Effect.promise(async () => {
+        const res = await historyHttp(
+          new Request(`http://pe.test/pe/history?at=${encodeURIComponent(pointId)}`),
+          ctx as never,
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return historyAtResponseSchema.parse(body);
+      });
+
+    const historyList = () =>
+      Effect.promise(async () => {
+        const res = await historyHttp(
+          new Request(`http://pe.test/pe/history?document=${encodeURIComponent(DOC)}`),
+          ctx as never,
+        );
+        const body = await res.json();
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return historyListSchema.parse(body);
+      });
+
     const applyEdit = (kind: EditKind, mutateSnapshot?: (prev: DuctSnapshot) => DuctSnapshot) =>
       Effect.gen(function* () {
         rev += 1;
@@ -663,6 +725,9 @@ const bootJ7Host = (initialSnapshot?: DuctSnapshot) =>
       door,
       workWrite,
       history,
+      captureHistoryPoint,
+      historyAt,
+      historyList,
       cache,
       by,
       read,
@@ -1144,23 +1209,43 @@ describe("J7 · One edit, different answers & single walk-acquisition owner", ()
         expect(afterCalc400.fromExtractions).toBe(1);
         expect(afterCalc400.rosterExtractions).toBe(1);
 
-        const p1 = yield* host.history.record(DOC, { kind: "captured" });
+        const calcBinding = (point: HistoryPoint) =>
+          point.history.publications.find(
+            (p) => p.read === "fans.calc-detail" && p.inputs === canonicalRouteInput(calcArgs),
+          )!;
+        const consumedWorkMap = (pub: {
+          inputs: { work: ReadonlyArray<{ key: { route: string }; revision: number }> };
+        }) => Object.fromEntries(pub.inputs.work.map((w) => [w.key.route, w.revision]));
+
+        const p1 = yield* host.captureHistoryPoint();
         const atP1 = Option.getOrThrow(yield* host.history.at(p1.id));
         const pubP1 = atP1.publications.find(
           (p) => p.read === "fans.calc-detail" && p.argsKey === canonicalRouteInput(calcArgs),
         )!;
-        expect(consumedWorkRevisions(pubP1)).toEqual({ "duct-systems": 0, fans: 1 });
-        expect(assessAnswerFreshness(pubP1, atP1.work)).toEqual({ state: "current", drift: [] });
+        expect(consumedWorkMap(pubP1)).toEqual({ "duct-systems": 0, fans: 1 });
+        expect(atP1.work.map((w) => [w.key.route, w.revision])).toEqual([["fans", 1]]);
+
+        // Through the real `/pe/history` route (POST, GET ?at=, GET ?document=), P1's saved 400 CFM
+        // answer is `current`: `duct-systems` was never written (rev 0) and is absent from captured Work.
+        expect(calcBinding(p1)).toMatchObject({ state: "current" });
+        expect(calcBinding(p1).reason).toBeUndefined();
+        const routeAtP1 = yield* host.historyAt(p1.id);
+        expect(calcBinding(routeAtP1.point)).toMatchObject({ state: "current" });
+        expect(calcBinding(routeAtP1.point).reason).toBeUndefined();
+        const listedAtP1 = yield* host.historyList();
+        expect(calcBinding(listedAtP1.points.find((p) => p.id === p1.id)!)).toMatchObject({
+          state: "current",
+        });
 
         // Step B: Propose 999 CFM airflow (Sauna 228 / J0 mismatch) in Fans Work (revision 2)
-        // WITHOUT recalculating yet, and seal Checkpoint 2.
+        // WITHOUT recalculating yet, and seal Checkpoint 2 through the real History route.
         const work999 = {
           flows: {
             [TERMINAL_SUBJECT]: { edit: { value: 999, by: "human" as const } },
           },
         };
         yield* host.workWrite.put(WORK_FANS, { expectedRevision: 1, doc: work999 }, host.by);
-        const p2 = yield* host.history.record(DOC, { kind: "captured" });
+        const p2 = yield* host.captureHistoryPoint();
         const atP2 = Option.getOrThrow(yield* host.history.at(p2.id));
         const pubP2 = atP2.publications.find(
           (p) => p.read === "fans.calc-detail" && p.argsKey === canonicalRouteInput(calcArgs),
@@ -1183,17 +1268,14 @@ describe("J7 · One edit, different answers & single walk-acquisition owner", ()
         const capturedFansAtP2 = atP2.work.find((w) => w.key.route === "fans")!;
         expect(capturedFansAtP2.doc).toEqual(work999);
 
-        // Freshness assessment explicitly flags 999 CFM proposed airflow as needing recalculation!
-        const freshnessAtP2 = assessAnswerFreshness(pubP2, atP2.work);
-        expect(freshnessAtP2.state).toBe("recalculation-needed");
-        if (freshnessAtP2.state === "recalculation-needed") {
-          expect(freshnessAtP2.drift).toEqual([
-            expect.objectContaining({
-              key: WORK_FANS,
-              consumedRevision: 1,
-              currentRevision: 2,
-            }),
-          ]);
+        // Real `/pe/history` route explicitly flags 999 CFM proposed airflow as needing refresh,
+        // blaming ONLY `fans` (rev 1 vs rev 2) and never the unwritten rev-0 `duct-systems` route!
+        const routeAtP2 = yield* host.historyAt(p2.id);
+        for (const binding of [calcBinding(p2), calcBinding(routeAtP2.point)]) {
+          expect(binding.state).toBe("refresh-needed");
+          expect(binding.reason).toContain("fans revision 1");
+          expect(binding.reason).toContain("2");
+          expect(binding.reason).not.toContain("duct-systems");
         }
 
         // Step C: Withhold the required airflow input (clear terminal 4 flow in Fans Work revision 3).
@@ -1241,13 +1323,36 @@ describe("J7 · One edit, different answers & single walk-acquisition owner", ()
           version: 4,
         });
 
-        const p3 = yield* host.history.record(DOC, { kind: "captured" });
+        const p3 = yield* host.captureHistoryPoint();
         const atP3 = Option.getOrThrow(yield* host.history.at(p3.id));
         const pubP3 = atP3.publications.find(
           (p) => p.read === "fans.calc-detail" && p.argsKey === canonicalRouteInput(calcArgs),
         )!;
-        expect(consumedWorkRevisions(pubP3)).toEqual({ "duct-systems": 0, fans: 4 });
-        expect(assessAnswerFreshness(pubP3, atP3.work)).toEqual({ state: "current", drift: [] });
+        expect(consumedWorkMap(pubP3)).toEqual({ "duct-systems": 0, fans: 4 });
+        const routeAtP3 = yield* host.historyAt(p3.id);
+        for (const binding of [calcBinding(p3), calcBinding(routeAtP3.point)]) {
+          expect(binding.state).toBe("current");
+          expect(binding.reason).toBeUndefined();
+        }
+
+        // Step E: Once the previously absent `duct-systems` Work route IS written (revision 1) without
+        // recalculating, the saved rev-0 answer flips to `refresh-needed` naming `duct-systems`.
+        yield* host.workWrite.put(
+          WORK_DUCT_SYSTEMS,
+          {
+            expectedRevision: 0,
+            doc: { labelParameter: { edit: { value: "Tag", by: "human" } } },
+          },
+          host.by,
+        );
+        const p4 = yield* host.captureHistoryPoint();
+        const routeAtP4 = yield* host.historyAt(p4.id);
+        for (const binding of [calcBinding(p4), calcBinding(routeAtP4.point)]) {
+          expect(binding.state).toBe("refresh-needed");
+          expect(binding.reason).toContain("duct-systems revision 0");
+          expect(binding.reason).toContain("1");
+          expect(binding.reason).not.toContain("fans");
+        }
 
         // Both historical points remain verbatim beside the new 999 CFM answer.
         const still400 = yield* host.read<typeof calc400.value>(
@@ -1263,6 +1368,72 @@ describe("J7 · One edit, different answers & single walk-acquisition owner", ()
         expect(still400.value.totals.requiredEspInWg).toBe(esp400);
         expect(still999.value.totals.requiredEspInWg).toBe(calc999.value.totals.requiredEspInWg);
         expect(still999.value.fan.flowCfm).toBe(999);
+      }),
+  );
+
+  effectTest(
+    "History route freshness: absent captured Work is current only for unwritten rev-0 null, never for missing rev>0 or non-null rev-0 inputs",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* bootJ7Host();
+        const missingRev1 = workInput(bindWork("takeoffs", DOC), 1, { edits: { a: 1 } });
+        const nonNullRev0 = workInput(bindWork("rooms", DOC), 0, { forged: true });
+        const emptyRev0 = workInput(bindWork("duct-systems", DOC), 0, null);
+        const answer = (tag: string) => ({
+          value: { tag },
+          seq: 1,
+          deps: [],
+          ranOn: { kind: "live" as const, capturing: true },
+          evaluation: `eval-${tag}`,
+        });
+
+        yield* host.history.keep(
+          DOC,
+          {
+            read: "probe.empty-rev0",
+            argsKey: "{}",
+            answer: answer("empty"),
+            inputs: { work: [emptyRev0.ref] },
+          },
+          [emptyRev0.bytes],
+        );
+        yield* host.history.keep(
+          DOC,
+          {
+            read: "probe.missing-rev1",
+            argsKey: "{}",
+            answer: answer("rev1"),
+            inputs: { work: [missingRev1.ref] },
+          },
+          [missingRev1.bytes],
+        );
+        yield* host.history.keep(
+          DOC,
+          {
+            read: "probe.nonnull-rev0",
+            argsKey: "{}",
+            answer: answer("nonnull"),
+            inputs: { work: [nonNullRev0.ref] },
+          },
+          [nonNullRev0.bytes],
+        );
+
+        const sealed = yield* host.captureHistoryPoint();
+        const opened = yield* host.historyAt(sealed.id);
+        for (const point of [sealed, opened.point]) {
+          const byRead = (read: string) =>
+            point.history.publications.find((binding) => binding.read === read)!;
+          expect(byRead("probe.empty-rev0")).toMatchObject({ state: "current" });
+          expect(byRead("probe.empty-rev0").reason).toBeUndefined();
+          expect(byRead("probe.missing-rev1")).toMatchObject({
+            state: "refresh-needed",
+            reason: "Answered from takeoffs revision 1 (not captured)",
+          });
+          expect(byRead("probe.nonnull-rev0")).toMatchObject({
+            state: "refresh-needed",
+            reason: "Answered from rooms revision 0 (not captured)",
+          });
+        }
       }),
   );
 });
