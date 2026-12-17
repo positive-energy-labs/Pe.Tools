@@ -147,12 +147,12 @@ public static partial class SpaceReplay {
     private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
         !TryParseClearance(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: false);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: false);
 
     private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) =>
         !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: true);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: true);
 
     private static SpaceReplayResponse ExecuteSweepCore(
         ReplayContext ctx,

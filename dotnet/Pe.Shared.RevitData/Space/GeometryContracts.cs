@@ -115,22 +115,23 @@ public sealed record Resolved(
     Aabb? Scope = null,
     IReadOnlyList<IReadOnlyList<double>>? Reach = null,
     SpaceDetail Detail = SpaceDetail.Mesh,
-    bool AcquisitionRequested = true,
-    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
+    bool AcquisitionRequested = true
 );
 
-/// <summary>What a verb is allowed to look at. Null means no restriction on that axis.
-/// <see cref="ProposalExclusions" /> drops geometry by proposed edit id: the only way to ask "everything except my
-/// proposed pipe", since an added shape has no UniqueId to name in <see cref="Exclusions" />.</summary>
+/// <summary>What a verb is allowed to look at. Null means no restriction on that axis.</summary>
 public sealed record Filter(
     IReadOnlyList<SourceKind>? Sources = null,
     IReadOnlyList<string>? Categories = null,
     IReadOnlyList<PrimKind>? Kinds = null,
     IReadOnlyList<string>? Layers = null,
-    IReadOnlyList<SubjectExclusion>? Exclusions = null,
-    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
+    IReadOnlyList<SubjectExclusion>? Exclusions = null
 ) {
     public static readonly Filter Default = new();
+
+    /// <summary>Engine-only: drops geometry by proposed edit id, the only way to ask "everything except my proposed pipe"
+    /// since an added shape has no UniqueId to name in <see cref="Exclusions" />. Never on a live op's wire: the replay
+    /// engine copies it from <c>SpaceReplayQuestion.ProposalExclusions</c>, and only proposal rows carry an id to match.</summary>
+    public IReadOnlyList<string>? ProposalExclusions { get; init; }
 
     public bool Wants(SourceKind kind) => this.Sources is null || this.Sources.Contains(kind);
 

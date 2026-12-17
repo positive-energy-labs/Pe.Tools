@@ -151,16 +151,14 @@ public sealed record FilterRequest(
     IReadOnlyList<string>? Categories = null,
     IReadOnlyList<string>? Kinds = null,
     IReadOnlyList<string>? Layers = null,
-    IReadOnlyList<SubjectExclusion>? Exclusions = null,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
+    IReadOnlyList<SubjectExclusion>? Exclusions = null
 ) {
     public Filter ToFilter() => new(
         this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),
         this.Categories,
         this.Kinds?.Select(k => (PrimKind)Enum.Parse(typeof(PrimKind), k, true)).ToList(),
         this.Layers,
-        this.Exclusions,
-        this.ProposalExclusions);
+        this.Exclusions);
 }
 
 /// <summary>One host level and its project elevation in host internal feet.</summary>
