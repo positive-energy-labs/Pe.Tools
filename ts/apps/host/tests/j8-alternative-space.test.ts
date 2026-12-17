@@ -258,9 +258,10 @@ test("An empty design stays proposed, rejects competing selectors, and an evicte
     // An unchanged alternative draws the same bytes. Once both receipts exist the pin's
     // digest alone cannot distinguish them. It must not silently select observed reality.
     const same = await h.ask({ alternative, question: scene });
-    expect(same.answer.artifact.id).toBe(picture.answer.artifact.id);
+    expect(JSON.stringify(same.answer)).toBe(JSON.stringify(picture.answer));
     expect(
-      (await h.post("/pe/space/pins", pin(observationId, same.answer.artifact.id), 409)).error.code,
+      (await h.post("/pe/space/pins", pin(observationId, same.answer.artifact.id), 409)).error
+        .details.problem,
     ).toBe("space.pin-alternative");
     expect(h.host.wire.count()).toBe(0);
   } finally {
@@ -315,7 +316,7 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
     const originalScene = await h.ask({ observationId, question: scene });
     const base = await h.point();
     const id = await h.fork(base);
-    expect((await h.revise(id, 0, [{ ...move, extra: true }], 422)).error.code).toBe(
+    expect((await h.revise(id, 0, [{ ...move, extra: true }], 422)).error.details.problem).toBe(
       "work.invalid",
     );
     const revision = await h.revise(id, 0, edits);
@@ -323,7 +324,7 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       key: bindWork(SPACE_PROPOSALS_ROUTE, DOC),
       doc: { edits },
     });
-    expect((await h.revise(id, 0, [], 409)).error.code).toBe("alternative.stale");
+    expect((await h.revise(id, 0, [], 409)).error.details.problem).toBe("alternative.stale");
     const alternative = { id, revision: 1 };
     const request = { ...live, alternative };
     const proposed = await h.ask(request);
@@ -392,9 +393,9 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
         handle: expect.objectContaining({ proposal: move.id, uniqueId: "fan" }),
       }),
     );
-    expect((await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.code).toBe(
-      "space.pin-alternative",
-    );
+    expect(
+      (await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.details.problem,
+    ).toBe("space.pin-alternative");
 
     // Seal immediately after proposed reads: no intervening live lookup can repair a leak.
     const sealed = await h.point();
@@ -416,6 +417,8 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
     const back = await h.ask(live);
     expect(back.selection).toEqual(observed.selection);
     expect(calculation(back.answer)).toBe(calculation(observed.answer));
+    const restored = await h.ask({ observationId, question: scene });
+    expect(JSON.stringify(restored.answer)).toBe(JSON.stringify(originalScene.answer));
     // Advance the same fork. Both redraw and explicit queries must use revision 1.
     await h.revise(id, 1, [
       {
@@ -433,9 +436,11 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
     evict(stateRoot);
     h = await start(stateRoot, false);
     expect(Buffer.from(await h.artifact(digest)).equals(Buffer.from(bytes))).toBe(true);
-    expect((await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.code).toBe(
-      "space.pin-alternative",
-    );
+    const restartedPicture = await h.ask({ alternative, question: scene });
+    expect(JSON.stringify(restartedPicture.answer)).toBe(JSON.stringify(picture.answer));
+    expect(
+      (await h.post("/pe/space/pins", pin(observationId, digest), 409)).error.details.problem,
+    ).toBe("space.pin-alternative");
     const again = await h.ask(request);
     expect(again.selection).toEqual(proposed.selection);
     expect(calculation(again.answer)).toBe(calculation(proposed.answer));

@@ -13,6 +13,7 @@ import {
   historyHeaders,
   pointSelection,
   sideOf,
+  workContentBytes,
   type SelectionOrigin,
 } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
@@ -3258,6 +3259,15 @@ effectTest(
           (yield* Effect.flip(query(sealed.id, { question: ROUTE_QUESTION, intent: "saved" })))
             .problem,
         ).toBe("history.unavailable");
+        // A missing edit must never turn revision 1 into a successful unedited design.
+        host.controls.blobs.corrupt(
+          sha256Hex(workContentBytes(doc)),
+          workContentBytes({ edits: [] }),
+        );
+        expect(yield* Effect.flip(ask())).toMatchObject({
+          problem: "alternative.gap",
+          status: 409,
+        });
       }),
     ),
 );
