@@ -95,6 +95,16 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     () => (meshes ? boundsOfInstances(meshes, (i) => i.focus) : null),
     [meshes],
   );
+  // What a cut is fitted around: the picked subject, else the picture's focus, else all of it.
+  const anchor = useMemo(
+    () =>
+      meshes
+        ? ((subject ? boundsOfInstances(meshes, (i) => i.key === subject) : null) ??
+          focus ??
+          meshes.bounds)
+        : null,
+    [meshes, subject, focus],
+  );
   const [aspect, setAspect] = useState(1);
   const fitted = useMemo(
     () => (meshes ? frame(meshes.bounds, focus ?? meshes.bounds, undefined, aspect) : null),
@@ -195,15 +205,15 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           ]}
           onChange={(kind) =>
             !saved &&
-            focus &&
+            anchor &&
             setCut(
               kind === "box"
-                ? fitSection(focus, CUT_PADDING_FT)
+                ? fitSection(anchor, CUT_PADDING_FT)
                 : kind === "plane"
                   ? {
                       kind: "plane",
                       axis: "z",
-                      offset: (focus.minZ + focus.maxZ) / 2,
+                      offset: (anchor.minZ + anchor.maxZ) / 2,
                       keep: "below",
                     }
                   : null,
