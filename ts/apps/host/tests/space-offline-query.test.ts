@@ -256,6 +256,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         sessions: true,
         reply: (key) => (key.startsWith("revit.detail.space-") ? pendingReply : null),
       });
+      let savedPin: { id: string };
       let occupiedId: string;
       let emptyId: string;
       let sceneOnlyId: string;
@@ -293,6 +294,49 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const point = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
         expect(point.status, point.text).toBe(200);
         pointId = point.json.id;
+
+        const pin = {
+          selection: {
+            basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
+            observationId: occupiedId,
+            point: pointId,
+            intent: "saved",
+          },
+          scene: sha(scenePsc1),
+          subject: "UniqueId:beam-shared@doc-space-offline/inst-reflected",
+          path: [
+            [2, 10, 6],
+            [30, 10, 6],
+          ],
+          stationFt: 13.5,
+          section: { kind: "plane", axis: "x", offset: 15.5, keep: "below" },
+          camera: { kind: "orbit", pivot: [15.5, 10, 6], yaw: 1, elev: 0.6, zoom: 1 },
+          measurement: { valueFt: 0.25, method: "probe", verdict: "sampled-gap" },
+          omissions: [],
+        };
+        const otherPlacement = await live.http(
+          "/pe/space/pins",
+          { ...pin, subject: "UniqueId:beam-shared@doc-space-offline/other-link" },
+          human,
+        );
+        expect(otherPlacement.status).toBe(409);
+        const pinned = await live.http("/pe/space/pins", pin, human);
+        expect(pinned.status, pinned.text).toBe(200);
+        savedPin = pinned.json;
+        expect(savedPin).toMatchObject(pin);
+        expect(
+          (
+            await live.http("/pe/space/pins", pin, human, undefined, {
+              "x-pe-history-point": pointId,
+            })
+          ).status,
+        ).toBe(409);
+        expect(
+          (await live.http("/pe/space/pins", { ...pin, scene: "a".repeat(64) }, human)).status,
+        ).toBe(409);
+        expect((await live.http("/pe/space/pins", { ...pin, stationFt: 29 }, human)).status).toBe(
+          400,
+        );
 
         // Empty inspected region, newer: no chunks, no picture, still a replayable observation.
         const empty = stage(live.stateDir, {
@@ -365,11 +409,41 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
       try {
         const wire: WireLog = offline.wire;
         expect(wire.count(), "a host with no Revit sessions sends nothing").toBe(0);
+        const reopened = await offline.get(`/pe/space/pins/${savedPin.id}`, human);
+        expect(JSON.parse(new TextDecoder().decode(reopened.bytes))).toEqual({
+          pin: savedPin,
+          gaps: [],
+        });
         const viaHttp = async (input: unknown) => {
           const res = await offline.http("/call", { key: "space.query", request: input }, human);
           expect(res.status, res.text).toBe(200);
           return res.json as Record<string, any>;
         };
+        for (const kind of ["census", "slice", "probe", "sweep", "scene"]) {
+          const payload =
+            kind === "scene"
+              ? {
+                  focus: [
+                    {
+                      documentKey: LINK,
+                      placement: { hostDocumentKey: DOC, linkUniqueId: "inst-reflected" },
+                      subjectUniqueId: "beam-shared",
+                    },
+                  ],
+                  contextPaddingFt: 5,
+                  contextRepresentation: "meshes",
+                }
+              : {};
+          const result = await viaHttp({
+            observationId: occupiedId,
+            question: { kind, [kind]: payload },
+          });
+          expect(result).toMatchObject({
+            status: "gap",
+            gap: { kind: "unsupported-question" },
+            answer: null,
+          });
+        }
         const mcp = await offline.mcp();
         const viaMcp = async (input: unknown) => {
           const res = await mcp.callTool("pe_read", { key: "op:space.query", input });
@@ -583,6 +657,15 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(
           (await offline.get(`/pe/space/scenes/${sha(scenePsc1)}/artifact`, human)).status,
         ).toBe(409);
+
+        const damaged = await offline.get(`/pe/space/pins/${savedPin.id}`, human);
+        expect(JSON.parse(new TextDecoder().decode(damaged.bytes))).toEqual({
+          pin: savedPin,
+          gaps: [
+            { role: "chunk", sha256: beam.ref.sha256, reason: "corrupt" },
+            { role: "scene", sha256: sha(scenePsc1), reason: "corrupt" },
+          ],
+        });
 
         /* ── 6. A live session present changes nothing ──────────────────────────────────── */
         await offline.connectRevit();

@@ -54,7 +54,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { historyHeaders, historyReadOnly, requireLive } from "@pe/host-core/selection";
-import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
+import { ingestSpaceStaging, querySpace } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
 import { compareSyncOccurrences } from "./sync-handoff.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
@@ -272,7 +272,7 @@ const pointReadEntries = {
   // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
-      querySpace(input as SpaceQueryInput, call.point ?? null),
+      querySpace(input, call.point ?? null),
     ),
 };
 

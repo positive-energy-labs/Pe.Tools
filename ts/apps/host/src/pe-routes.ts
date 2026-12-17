@@ -8,7 +8,7 @@ import {
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
-import type { ThreadPresence } from "./pe-services.ts";
+import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
 import { hostAuthoredRefusal } from "./work-start.ts";
@@ -25,7 +25,9 @@ import {
   RunRegistry,
   writer,
   type RequestIdentityValue,
-  type VerifiedBlob,
+  readSpaceScene,
+  saveSpacePin,
+  readSpacePin,
   type Writer,
 } from "@pe/host-core";
 
@@ -191,8 +193,7 @@ interface PeRoutesOptions {
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   /** Aligns machine bootstrap through the core journal + read services. */
   alignBootstrap: (raw: unknown, by: Writer, identity: RequestIdentityValue) => Promise<unknown>;
-  /** One PSC1 picture by digest, verified: retained capture first, then the disposable cache. */
-  readScene: (sha256: string) => Promise<VerifiedBlob>;
+  runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
   /** The one Work door, over the core Work owner. */
   workspace: RouteWorkspace;
   /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
@@ -416,10 +417,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const routeHandlers: RouteHandlers = {
     "reads.value": graphHandler,
 
+    "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
+    "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),
     "space.scene-artifact": async ({ params }) => {
       const id = params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
-      const scene = await options.readScene(id).catch(() => ({ kind: "missing" as const }));
+      const scene = await options.runSpace(readSpaceScene(id));
       if (scene.kind === "corrupt") return json({ error: "Scene artifact integrity failed" }, 409);
       if (scene.kind === "missing")
         return json(

@@ -63,12 +63,12 @@ export const spaceElementKey = (handle: {
   });
 
 /** Only an element: a UniqueId key with no sub. */
-const spaceElementKeySchema = subjectRefCodeSchema.refine((code) => {
+export const spaceElementKeySchema = subjectRefCodeSchema.refine((code) => {
   const ref = decode(code);
   return ref.ok && ref.value.keyKind === "UniqueId" && ref.value.sub === undefined;
 }, "an element key is a UniqueId SubjectRef with no sub");
 
-/** The saved view's own definitions (`space-view.ts`, version 2): the scene hash and the cuts. */
+/** Page pose and durable pins share the same scene hash and cuts. */
 const spaceCuts = spaceCutsSchema.default({
   top: emptySpaceCut,
   north: emptySpaceCut,

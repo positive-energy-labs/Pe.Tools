@@ -1,3 +1,4 @@
+export { saveSpacePin, readSpacePin, spaceProjectionId } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
@@ -21,9 +22,5 @@ export {
   querySpace,
   readSpaceScene,
   spaceSceneCacheKey,
-  type SpaceQueryGap,
-  type SpaceQueryGapKind,
   type SpaceQueryInput,
-  type SpaceQueryProvenance,
-  type SpaceQueryResult,
 } from "./replay.ts";
