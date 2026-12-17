@@ -35,7 +35,7 @@ export const fanRoster = defineRead(acquisition.fanRoster, ({ target, mark }) =>
     const inputs = resolveInputs({
       terminalFlow: flow.terminalFlow,
       snapshot,
-      work: workLayer(design),
+      work: workLayer(design, { ducts: saved.revision, fans: saved.fansRevision }),
       versions: { Work: saved.revision },
       firm: firmLayer(saved.firm, saved.settings),
     });

@@ -53,7 +53,7 @@ const snapshotInput = z.strictObject({
 export const snapshotReading = contract("ducts.snapshot", {
   input: snapshotInput,
   data: z.union([nativeReadValue("ducts.snapshot.roster"), nativeReadValue("ducts.snapshot.walk")]),
-  uses: ["ducts.snapshot.roster", "ducts.snapshot.walk"],
+  uses: ["ducts.snapshot.roster", "ducts.snapshot.walk", "revit.context.document-changes"],
 });
 export const ductsSnapshotReadingSchema = snapshotReading.input;
 export type DuctsSnapshotReading = z.infer<typeof ductsSnapshotReadingSchema>;

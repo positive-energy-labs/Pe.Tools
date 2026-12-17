@@ -40,6 +40,7 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { z } from "zod";
 import { firmLayer, workLayer } from "../ducts-inputs.ts";
+import { acquireDuctWalk } from "../walk-owner.ts";
 
 import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
 
@@ -124,7 +125,7 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   const revit = yield* RevitRead;
   const saved = yield* readValue(designLayers, request.target);
   const design = ductsDesign(saved.ducts, saved.fans),
-    work = workLayer(design);
+    work = workLayer(design, { ducts: saved.revision, fans: saved.fansRevision });
   const criteria = resolveCriteria(work, firmLayer(saved.firm, saved.settings));
   const tolerances = {
     autoJoinGapIn: criteria.autoJoinGapIn.value,
@@ -144,12 +145,7 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
             ...tolerances,
           },
   };
-  const response = yield* revit.native("ducts.snapshot.walk", {
-    via: null,
-    role: "acquire",
-    request: acquisition,
-    target: { kind: "document", key: request.target },
-  });
+  const response = yield* acquireDuctWalk(request.target, acquisition, { role: "acquire" });
   const tables = yield* revit.native("ducts.tables", {
     via: null,
     role: "acquire",
@@ -169,22 +165,19 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
   });
   const first = response.body;
   const walk = (unitId: number, role: "join" | "beyond") =>
-    revit
-      .native("ducts.snapshot.walk", {
-        via: null,
-        role,
-        target: { kind: "document", key: request.target },
-        request: {
-          slots,
-          selector: {
-            kind: "from",
-            unitId,
-            ...tolerances,
-            ...(role === "beyond" ? { maxHops: 12 } : {}),
-          },
+    acquireDuctWalk(
+      request.target,
+      {
+        ...(Object.keys(slots).length ? { slots } : {}),
+        selector: {
+          kind: "from",
+          unitId,
+          ...tolerances,
+          ...(role === "beyond" ? { maxHops: 12 } : {}),
         },
-      })
-      .pipe(Effect.map((answer) => answer.body));
+      },
+      { role },
+    ).pipe(Effect.map((answer) => answer.body));
   const context = yield* Effect.context<ReadR>();
   const snapshot = yield* Effect.tryPromise({
     // The domain join traversal accepts an asynchronous reader. Its native calls share this request's deps and interruption.
@@ -234,14 +227,14 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
     ports,
     slots,
     walk,
+    walkKey: response.walkOwnerKey,
     catalog,
     versions: [response.version, tables.version],
   };
 });
 const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) {
-  const { value, inputs, grids, saved, snapshot, ports, walk, catalog, versions } = yield* price(
-    subject(request),
-  );
+  const { value, inputs, grids, saved, snapshot, ports, walk, walkKey, catalog, versions } =
+    yield* price(subject(request));
   let beyond: CalcModel["beyond"] = [];
   if (request.mode === "fan") {
     const units = stoppingUnits(value as Calc).map((unit) => unit.unitId);
@@ -253,13 +246,16 @@ const calcModel = Effect.fn("Fans.model")(function* (request: DuctsCalcRequest) 
         ports.find((port) => port.unitId === unitId)?.tag || elementLabeler(snapshot)(unitId),
     );
   }
-  // Basis derives from Revit's authoritative document freshness versions + Work/firm/catalog/subject
+  // Identity key: (documentBasis, walkOwnerKey, rulesVersion, consumedWorkRevisions) + catalog/subject
   // (NEVER the domain calc's wall-clock `snapshot.document.readAt`), so consecutive reads on an
-  // unchanged document agree on `basis` and invalidate immediately on `DocumentChanged` (D-010).
+  // unchanged document agree on `basis` and invalidate immediately on relevant edits (D-010, J7).
+  const consumedWorkRevisions = { ducts: saved.revision, fans: saved.fansRevision };
   value.basis = fansFingerprint([
     CALC_ENGINE_VERSION,
     request.target,
+    walkKey,
     ...versions,
+    consumedWorkRevisions,
     subject(request),
     saved,
     catalog,

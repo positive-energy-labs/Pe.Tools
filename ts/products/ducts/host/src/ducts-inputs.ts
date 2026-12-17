@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { retainedSnapshot } from "./retained-snapshot.ts";
+import { acquireDuctWalk } from "./walk-owner.ts";
 import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
 /**
  * The host side of the inputs resolver (ducts LEDGER 2026-10-29): load the layers the pure
@@ -41,7 +41,7 @@ export const rosterInputsFor = Effect.fn("Ducts.rosterInputs")(function* (
   const design = ductsDesign(saved.ducts, saved.fans);
   const labelParameter = stagedDucts(design, design).labelParameter ?? undefined;
   const slots = ductSlotRequest(saved.settings);
-  const { body, version, reuse } = yield* retainedSnapshot(target, {
+  const { body, version, reuse } = yield* acquireDuctWalk(target, {
     ...(Object.keys(slots).length ? { slots } : {}),
     labelParameter,
     selector: { kind: "roster" },

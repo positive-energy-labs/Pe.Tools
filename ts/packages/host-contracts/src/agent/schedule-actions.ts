@@ -25,15 +25,6 @@ export const scheduleReads = {
       maxRows: z.number().int().min(1).max(2000).default(200),
     }),
   },
-  "schedule.grid.work": {
-    via: { route: "schedules.readings" },
-    catalogEffect: "Read",
-    says: "Read the latest retained schedule reading for a subject Work address, or null when none is retained. This is dated evidence, not a fresh native read.",
-    dirties: [],
-    needs: "nothing",
-    effect: "query",
-    input: z.object({ workspaceId: z.string().min(1) }),
-  },
   "schedule.grid.history": {
     via: { route: "schedules.readings" },
     catalogEffect: "Read",

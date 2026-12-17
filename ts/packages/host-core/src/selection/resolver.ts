@@ -120,11 +120,13 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     target: DesignSelection["target"],
     document: DocumentKey | null,
   ) {
+    // An alternative is served by its own door (`/pe/alternatives/:id`); asking a question of an
+    // unbuilt design through a read selection is J8's, so it refuses here rather than guess.
     if (target.kind === "alternative")
       return yield* refused(
         "selection.unavailable",
         409,
-        "Design alternatives are not stored on this host.",
+        "Reads cannot select a design alternative yet; open it through /pe/alternatives.",
       );
     if (target.kind !== "point")
       return yield* refused("selection.invalid", 400, "A live side has no retained point.");

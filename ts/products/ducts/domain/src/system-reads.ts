@@ -4,7 +4,57 @@
  * groups whole in the document read's shape, so the reads join into one snapshot the panes price as
  * before; "read every system" walks the rest of the roster a few systems per read.
  */
+import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
 import type { DuctSnapshot } from "./types.ts";
+
+/**
+ * Derive the Revit system names served by one port of a unit from a shared full-unit `from` walk.
+ * Traverses connected segments starting at `(unitId, portIndex)` without crossing back through `unitId`,
+ * so Duct Systems and Fans share one walk acquisition while preserving per-port system scoping.
+ */
+export function portWalkSystems(
+  snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
+  unitId: number,
+  portIndex: number,
+  roster: readonly { name: string }[],
+): string[] {
+  const unit = snapshot.nodes.find((node) => node.id === unitId);
+  const startPort = unit?.connectors.find((connector) => connector.index === portIndex);
+  if (!startPort) return fanSystems(snapshot, roster);
+  if (!startPort.connectedTo) return [];
+
+  const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const segmentsById = new Map(snapshot.segments.map((segment) => [segment.id, segment]));
+  const visited = new Set<number>([unitId]);
+  const reachedSegments: DuctSnapshot["segments"][number][] = [];
+  const queue: number[] = [startPort.connectedTo.elementId];
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const segment = segmentsById.get(id);
+    if (segment) {
+      reachedSegments.push(segment);
+      for (const connector of segment.connectors) {
+        if (connector.connectedTo && !visited.has(connector.connectedTo.elementId)) {
+          queue.push(connector.connectedTo.elementId);
+        }
+      }
+      continue;
+    }
+    const node = nodesById.get(id);
+    if (node) {
+      for (const connector of node.connectors) {
+        if (connector.connectedTo && !visited.has(connector.connectedTo.elementId)) {
+          queue.push(connector.connectedTo.elementId);
+        }
+      }
+    }
+  }
+
+  return fanSystems({ segments: reachedSegments }, roster);
+}
 
 /** Requested IDs are completion evidence even when Revit returns no system or no network. */
 export type NetworkSnapshot = DuctSnapshot & {
