@@ -228,14 +228,34 @@ public static class ElementVersionDigests {
     public static string ContentId(ElementVersionDigest digest) {
         var text = new StringBuilder(digest.Scope).Append('\n');
         foreach (var row in digest.Rows.OrderBy(r => r.UniqueId, StringComparer.Ordinal)) {
-            text.Append(row.UniqueId).Append('\t').Append(row.VersionGuid.ToString("D")).Append('\t');
-            if (row.Box is not { } b) text.Append('-');
-            else text.Append(string.Join(",", new[] { b.MinX, b.MinY, b.MinZ, b.MaxX, b.MaxY, b.MaxZ }
-                .Select(v => ((long)Math.Floor(v * 1e6 + 0.5)).ToString(CultureInfo.InvariantCulture))));
+            AppendRow(text, row);
             text.Append('\n');
         }
+        return HashUtf8(text.ToString());
+    }
+
+    /// <summary>
+    ///     Canonical content digest for one element row (UniqueId, VersionGuid, CategoryId, and box quantized to
+    ///     whole micro-feet via the exact quantization used by <see cref="ContentId" />). Used to verify modified
+    ///     elements across a rehearsal rollback even when a second unsaved edit leaves <c>VersionGuid</c> unchanged.
+    /// </summary>
+    public static string RowContentId(ElementVersionRow row) {
+        var text = new StringBuilder();
+        AppendRow(text, row);
+        text.Append('\t').Append(row.CategoryId?.ToString(CultureInfo.InvariantCulture) ?? "-");
+        return HashUtf8(text.ToString());
+    }
+
+    private static void AppendRow(StringBuilder text, ElementVersionRow row) {
+        text.Append(row.UniqueId).Append('\t').Append(row.VersionGuid.ToString("D")).Append('\t');
+        if (row.Box is not { } b) text.Append('-');
+        else text.Append(string.Join(",", new[] { b.MinX, b.MinY, b.MinZ, b.MaxX, b.MaxY, b.MaxZ }
+            .Select(v => ((long)Math.Floor(v * 1e6 + 0.5)).ToString(CultureInfo.InvariantCulture))));
+    }
+
+    private static string HashUtf8(string value) {
         using var sha = SHA256.Create();
-        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text.ToString()))).Replace("-", "").ToLowerInvariant();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "").ToLowerInvariant();
     }
 
     /// <summary>Gzipped JSON, streamed row by row so no whole-document string is ever held.</summary>

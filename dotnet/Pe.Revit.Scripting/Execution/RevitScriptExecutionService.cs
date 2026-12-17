@@ -285,6 +285,8 @@ public sealed class RevitScriptExecutionService(
                         executionId,
                         containerTypeName
                     );
+                    cancellation.StartExecution();
+                    cancellation.Token.ThrowIfCancellationRequested();
                     this.ExecuteContainer(containerResult.Container, executionContext, outputSink, plan, diagnostics, within);
                     Log.Information(
                         "Revit scripting container execute completed: ExecutionId={ExecutionId}, ContainerType={ContainerTypeName}",
@@ -378,9 +380,11 @@ public sealed class RevitScriptExecutionService(
         } catch (OperationCanceledException) {
             var status = cancellation.IsTimeout ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.Cancelled;
             // Only a run Revit could not roll back (ungrouped, or a transaction left open) keeps what it committed.
-            var became = outputSink.Changes is { Kept: true } changes && changes.Added.Total + changes.Modified.Total + changes.Deleted.Total != 0
-                ? "What the script had committed is still in the model."
-                : "Partial document changes were rolled back.";
+            var became = outputSink.Changes is null
+                ? "The script stopped before execution started; nothing changed."
+                : outputSink.Changes is { Kept: true } changes && changes.Added.Total + changes.Modified.Total + changes.Deleted.Total != 0
+                    ? "What the script had committed is still in the model."
+                    : "Partial document changes were rolled back.";
             AppendDiagnostic(diagnostics, ScriptDiagnosticFactory.Error(
                 "cancel",
                 cancellation.IsTimeout

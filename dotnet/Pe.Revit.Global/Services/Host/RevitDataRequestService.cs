@@ -23,7 +23,9 @@ using Pe.Revit.Failures;
 using Pe.Revit.Global.Services.Aps;
 using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Global.Services.ParameterLinks;
+using Pe.Revit.Operations;
 using Pe.Revit.Parameters;
+using Pe.Revit.Rehearsal;
 using Pe.Revit.Takeoff;
 using Pe.Revit.Tasks;
 using Pe.Revit.Loader.Documents;
@@ -32,6 +34,7 @@ using Pe.Shared.HostContracts.SettingsStorage;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Mep;
+using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Schedules;
 using Pe.Shared.RevitData.Takeoffs;
@@ -168,71 +171,75 @@ internal sealed class RevitDataRequestService {
     }
 
     [Op("ducts.heal", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Heal duct geometry so the model itself is whole: cap a dangling open end with its duct type's Caps routing rule, connect coincident same-size ends, and close a same-size gap of at most 3 in with a union (two ducts) or by extending the duct (duct to part). Each item names connector keys elementId:connectorIndex from ducts.snapshot; the op refuses size changes, cross-class or cross-system joins, equipment, and longer gaps (a person's, in Revit). Every item must pass Pe's own post-check (connected, sizes equal, origins within 1/16 in, no system split or merged) or it is refused and rolled back alone. ducts.heal.preview runs everything and rolls it back; a real heal commits one transaction per group. Returns per-item outcomes with created and replaced element ids (Revit gives new ids to what it rebuilds; read ducts.snapshot again) and the touched systems' Revit critical path before and after.", Title = "Heal Duct Geometry", Finds = ["ducts", "heal", "cap", "open-end", "connect", "union", "repair", "mutation"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"groups\": [{ \"group\": \"g12345\", \"items\": [{ \"key\": \"cap:12345:1\", \"kind\": \"cap\", \"end\": \"12345:1\" }, { \"key\": \"join:12350:0|12351:1\", \"kind\": \"join\", \"end\": \"12350:0\", \"other\": \"12351:1\" }] }] }")]
-    private static DuctHealResult HealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        HealDucts(request, activeDocument, false);
+    private static DuctHealResult HealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, ModelWrite scope, CancellationToken cancellationToken) =>
+        HealDucts(request, activeDocument, false, scope, cancellationToken);
 
-    [Op("ducts.heal.preview", OpSubject.Elements, OpTouches.Geometry, Does = "Run every ducts.heal group inside one transaction group and roll all of it back. Refuses a workshared model before any transaction, naming the elements it could borrow. Same request and result as ducts.heal; nothing is committed.", Title = "Preview Duct Heal", Finds = ["ducts", "heal", "preview"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
-    private static DuctHealResult PreviewHealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, TransactRead scope) =>
-        HealDucts(request, activeDocument, true);
+    [Op("ducts.heal.preview", OpSubject.Elements, OpTouches.Geometry, Does = "Run every ducts.heal group through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack). Enforces the portable legality gate before any transaction: refuses existing-element edits on a workshared model (file-central or cloud), naming the elements it could borrow. Same request and result as ducts.heal; nothing is committed.", Title = "Preview Duct Heal", Finds = ["ducts", "heal", "preview"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    private static DuctHealResult PreviewHealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, TransactRead scope, CancellationToken cancellationToken) =>
+        HealDucts(request, activeDocument, true, scope, cancellationToken);
 
-    private static DuctHealResult HealDucts(DuctHealRequest request, ProjectDocument activeDocument, bool preview) {
+    private static DuctHealResult HealDucts(DuctHealRequest request, ProjectDocument activeDocument, bool preview, OperationScope scope, CancellationToken cancellationToken) {
         var document = activeDocument.Value;
         if (document.IsReadOnly)
-            throw BridgeOperationExceptions.Conflict(
-                "The active project document is read-only.",
-                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.",
-                    "Open a writable project document and retry.")]);
-        if (preview)
-            RefuseWorksharedRehearsal(document, request.Groups.SelectMany(g => g.Items)
-                .SelectMany(i => new[] { i.End, i.Other })
-                .Select(key => long.TryParse(key?.Split(':')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : (long?)null)
-                .OfType<long>());
+            throw BridgeOperationExceptions.Conflict("The active project document is read-only.",
+                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
-            return Lib.Mep.DuctHealer.Heal(document, request, preview);
-        } catch (BridgeOperationException) {
-            throw;
-        } catch (Exception ex) {
+            if (!preview) return Lib.Mep.DuctHealer.Heal(document, request, false, scope, cancellationToken);
+            var execution = Lib.Mep.DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
+                Name: "ducts.heal.preview", RecipeKind: RehearsalRecipeKind.DuctHeal,
+                RecipeSha256: Lib.Mep.DuctHealer.ComputeRecipeSha(request),
+                TrackElementIds: Lib.Mep.DuctHealer.TargetElementIds(request), Scope: scope, CancellationToken: cancellationToken));
+            return UnwrapRehearsalPreview(document, execution, Lib.Mep.DuctHealer.TargetElementIds(request), cancellationToken);
+        } catch (BridgeOperationException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) {
             Serilog.Log.Error(ex, "ducts.heal failed outside an item");
             throw BridgeOperationExceptions.Unexpected("DuctsHealException", ex, "Run ducts.heal.preview and read each refusal, then retry.");
         }
     }
 
-    /// <summary>
-    ///     ADR 0030 rule 5: a rehearsal opens transactions, and on a workshared model any transaction may borrow
-    ///     what it touches; rolling back keeps the borrow. Refuse before any transaction, naming the elements,
-    ///     instead of rehearsing then relinquishing. Plans (Reads) stay available on workshared models.
-    /// </summary>
-    // ponytail: refuses every workshared rehearsal, even when the named elements are already owned, because Revit
-    // regenerates neighbours and systems the request does not name; narrow when the healer discloses its full footprint.
-    private static void RefuseWorksharedRehearsal(Autodesk.Revit.DB.Document document, IEnumerable<long> ids) {
-        if (Lib.WorksharingDisclosures.Disclose(document, ids) is not { } disclosed) return;
-        var named = string.Join(", ", disclosed.Elements.Select(e => $"{e.Id} {e.Name} ({e.Status})"));
-        var message = $"Rehearsal refused on a workshared model: it could borrow {named}. Plan instead; nothing was opened.";
-        throw BridgeOperationExceptions.Conflict(message,
-            [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, "Plan the write, or rehearse on a non-workshared copy.")]);
+    private static T UnwrapRehearsalPreview<T>(Autodesk.Revit.DB.Document document, RehearsalExecution<T> execution, IEnumerable<long> ids, CancellationToken cancellationToken) {
+        var outcome = execution.Outcome;
+        if (outcome.State == RehearsalState.Cancelled) throw new OperationCanceledException(outcome.Reason, cancellationToken);
+        if (outcome.State == RehearsalState.Incident)
+            throw BridgeOperationExceptions.Unexpected("RehearsalRestorationIncident",
+                new InvalidOperationException(outcome.Reason ?? "Rehearsal restoration could not be confirmed."),
+                "Inspect Revit state before saving; uncertain restoration is an incident.");
+        if (outcome.State == RehearsalState.Refused) {
+            if (Lib.WorksharingDisclosures.Disclose(document, ids) is { } disclosed) {
+                var named = string.Join(", ", disclosed.Elements.Select(e => $"{e.Id} {e.Name} ({e.Status})"));
+                var message = $"Rehearsal refused on a workshared model ({outcome.Route.Reason}): it could borrow {named}. Plan instead, or run on a detached worker; nothing was opened.";
+                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, "Plan the write, or rehearse on a detached worker / non-workshared copy.")]);
+            }
+            var detail = outcome.Reason ?? "Rehearsal was refused before opening any transaction.";
+            throw BridgeOperationExceptions.Conflict(detail, [BridgeOperationExceptions.Issue("$", "RehearsalRefused", detail, "Resolve the rehearsal precondition and retry.")]);
+        }
+        return execution.Value!;
     }
 
     [Op("ducts.assign-fan", OpSubject.System, OpTouches.Topology, Internal = true, Does = "Make a unit the base equipment of a duct system (Revit's Duct Systems > Select Equipment), keeping the system's id, name, type and parameters. Refuses a system that already has base equipment (a swap drops the old base from the members and Revit does not restore it), anything that is not mechanical equipment, and a unit with no port of the system's air classification that is a member of the system or joined to its ducts (Revit itself checks neither). Reads back that the base equipment is the unit and the name, type and classification are unchanged, else refuses and rolls back. ducts.assign-fan.preview runs the write and the read back and rolls them back. Returns the outcome and the system before and after (read ducts.snapshot again: systems[].baseEquipmentId).", Title = "Assign Duct System Fan", Finds = ["ducts", "fan", "base-equipment", "system", "select-equipment", "unit", "mutation"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"systemId\": 6103113, \"unitId\": 9668311 }")]
-    private static DuctAssignFanResult AssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        AssignDuctFan(request, activeDocument, false);
+    private static DuctAssignFanResult AssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, ModelWrite scope, CancellationToken cancellationToken) =>
+        AssignDuctFan(request, activeDocument, false, scope, cancellationToken);
 
-    [Op("ducts.assign-fan.preview", OpSubject.System, OpTouches.Topology, Does = "Run the ducts.assign-fan write and its read back inside one transaction group and roll both back. Refuses a workshared model before any transaction, naming the elements it could borrow. Same request and result as ducts.assign-fan; nothing is committed.", Title = "Preview Duct System Fan", Finds = ["ducts", "fan", "preview"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
-    private static DuctAssignFanResult PreviewAssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, TransactRead scope) =>
-        AssignDuctFan(request, activeDocument, true);
+    [Op("ducts.assign-fan.preview", OpSubject.System, OpTouches.Topology, Does = "Run the ducts.assign-fan write and its read back through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack). Enforces the portable legality gate before any transaction: refuses existing-element edits on a workshared model (file-central or cloud), naming the elements it could borrow. Same request and result as ducts.assign-fan; nothing is committed.", Title = "Preview Duct System Fan", Finds = ["ducts", "fan", "preview"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    private static DuctAssignFanResult PreviewAssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, TransactRead scope, CancellationToken cancellationToken) =>
+        AssignDuctFan(request, activeDocument, true, scope, cancellationToken);
 
-    private static DuctAssignFanResult AssignDuctFan(DuctAssignFanRequest request, ProjectDocument activeDocument, bool preview) {
+    private static DuctAssignFanResult AssignDuctFan(DuctAssignFanRequest request, ProjectDocument activeDocument, bool preview, OperationScope scope, CancellationToken cancellationToken) {
         var document = activeDocument.Value;
         if (document.IsReadOnly)
-            throw BridgeOperationExceptions.Conflict(
-                "The active project document is read-only.",
-                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.",
-                    "Open a writable project document and retry.")]);
-        if (preview) RefuseWorksharedRehearsal(document, [request.SystemId, request.UnitId]);
+            throw BridgeOperationExceptions.Conflict("The active project document is read-only.",
+                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
         try {
-            return Lib.Mep.DuctFanAssigner.Assign(document, request, preview);
-        } catch (BridgeOperationException) {
-            throw;
-        } catch (Exception ex) {
+            if (!preview) return Lib.Mep.DuctFanAssigner.Assign(document, request, false, scope, cancellationToken);
+            var execution = Lib.Mep.DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
+                Name: "ducts.assign-fan.preview", RecipeKind: RehearsalRecipeKind.DuctAssignFan,
+                RecipeSha256: Lib.Mep.DuctFanAssigner.ComputeRecipeSha(request),
+                TrackElementIds: [request.SystemId, request.UnitId], Scope: scope, CancellationToken: cancellationToken));
+            return UnwrapRehearsalPreview(document, execution, [request.SystemId, request.UnitId], cancellationToken);
+        } catch (BridgeOperationException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) {
             Serilog.Log.Error(ex, "ducts.assign-fan failed outside its guards");
             throw BridgeOperationExceptions.Unexpected("DuctsAssignFanException", ex, "Run ducts.assign-fan.preview and read its refusal, then retry.");
         }
