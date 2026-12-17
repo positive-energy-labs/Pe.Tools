@@ -1021,6 +1021,33 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           400,
           "read.invalid",
         ]);
+        // r-host-space-query-axes: a Page asks retained evidence only. Its document alone selects
+        // nothing even with Revit open, so a Pod never acquires, whatever the question needs.
+        const podLive = await fetch(
+          `${offline.baseUrl}/pages/space-pod/call?target=${encodeURIComponent(DOC)}`,
+          {
+            method: "POST",
+            headers: {
+              origin: "null",
+              "content-type": "application/json",
+              [PAGE_LOAD_HEADER]: reveal(podLoad),
+            },
+            body: JSON.stringify({
+              key: "space.query",
+              request: {
+                documentKey: DOC,
+                question: {
+                  kind: "route",
+                  route: { ...ROUTE, to: { ...ROUTE.to, point: [43, 10, 6] } },
+                },
+              },
+            }),
+          },
+        );
+        expect([podLive.status, ((await podLive.json()) as any)?.error?.code]).toEqual([
+          400,
+          "read.invalid",
+        ]);
         expect(wire.count() - settled, "covered or held asks never ask a connected Revit").toBe(0);
       } finally {
         await offline.close();

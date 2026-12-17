@@ -122,7 +122,7 @@ export const commandTable = {
   "host.status": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Cheap","cardinality":"One"},"effect":"Read","via":"command"},
   "bridge.sessions.summary": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Cheap","cardinality":"One"},"effect":"Read","via":"command"},
   "bridge.sessions.list": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Cheap","cardinality":"One"},"effect":"Read","via":"command"},
-  "space.query": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
+  "space.query": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Expensive","cardinality":"One"},"effect":"Read","via":"command"},
   "document.sync.compare": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "logs.tail": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Cheap","cardinality":"One"},"effect":"Read","via":"command"},
   "action.cancel": {"axes":{"subject":"None","touches":["Metadata"],"effect":"SessionWrite","cost":"Mutation","cardinality":"One"},"effect":"SessionWrite","via":{"route":"action.cancel"}},

@@ -1287,8 +1287,9 @@ export function createPagesHandler(
         const decl = operationDeclaration(bare);
         const axes = Agent.commandCatalogAxes[bare as keyof typeof Agent.commandCatalogAxes];
         // A host read that needs nothing (`space.query`) answers from retained evidence, Revit open
-        // or closed. `/act` already admits the same reads to a Page under the same denylist, so this
-        // door widens nothing; it only lets `pe.read` reach them as Pea's `/call` does.
+        // or closed; from a Page it never acquires (`/call` runs a Page's Space ask dated only).
+        // `/act` already admits the same reads to a Page under the same denylist, so this door
+        // widens nothing; it only lets `pe.read` reach them as Pea's `/call` does.
         const intent = resolveOperationIntent(bare);
         const hostRead =
           isTsOnlyOperationKey(bare) && intent?.door === "call" && intent.needs === "nothing";
