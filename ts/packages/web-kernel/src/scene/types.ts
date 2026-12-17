@@ -138,10 +138,13 @@ export type Layer3D = {
   frame?: (group: THREE.Group, at: LayerFrame) => boolean;
 };
 
-/** What the pointer is over: one element, and the world point the ray met it at. */
+/** What the pointer is over: one element, the world point the ray met it at, and that face's unit
+ * normal turned toward the viewer (outward on a closed solid seen from outside). A section cap has
+ * none: the solid goes on past its cut, so a cut face has no outward side. */
 export type Pick = {
   instance: SceneInstance;
   point: [number, number, number];
+  normal?: [number, number, number];
 };
 
 /** Up to three extruded even-odd polygons plus an optional world-foot section. Polygon frames

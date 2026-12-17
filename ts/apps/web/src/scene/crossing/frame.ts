@@ -83,6 +83,23 @@ export const sweptMeasurement = (answer: SweepAnswer, profile: SweptProfile): Me
   clearance: profile,
   obstructions: answer.obstructions,
 });
+/**
+ * Where a crossing's path starts: in free air off the subject's picked face, along its outward
+ * normal, past half the profile's diagonal plus its clearance (and a hair), so the swept volume
+ * never begins inside the subject. The path is the person's input, not a verdict; the engine still
+ * names the subject if the path turns back through it.
+ */
+export const START_MARGIN_FT = 0.01;
+export const freeAirStart = (
+  face: { point: Point; normal: Point },
+  { widthFt, heightFt, clearanceFt }: SweptProfile,
+): Point => {
+  const off = Math.hypot(widthFt, heightFt) / 2 + clearanceFt + START_MARGIN_FT;
+  const [x, y, z] = face.point;
+  const [nx, ny, nz] = face.normal;
+  return [x + nx * off, y + ny * off, z + nz * off];
+};
+
 /** The scene's own element key for an obstruction the engine names. */
 export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number]) =>
   spaceElementKey({
@@ -92,9 +109,16 @@ export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number])
   });
 
 const feet = (n: number) => `${n.toFixed(3)} ft`;
-/** The engine's signed distance: below zero the profile runs into the solid by that much. */
+/** The engine's signed distance: below zero the profile runs into the solid by that much (a buried
+ * run intrudes by its burial depth); zero touches it; only above zero is there air between. */
 export const distanceWords = (ft: number | null) =>
-  ft == null ? "" : ft < 0 ? `; intrudes ${feet(-ft)}` : `; nearest surface ${feet(ft)}`;
+  ft == null
+    ? ""
+    : ft < 0
+      ? `; intrudes ${feet(-ft)}`
+      : ft === 0
+        ? "; touches the profile"
+        : `; nearest surface ${feet(ft)}`;
 const VERDICT_WORDS = {
   "full-clear": "clear, no surface within the profile and clearance anywhere along it",
   "full-blocked": "blocked",

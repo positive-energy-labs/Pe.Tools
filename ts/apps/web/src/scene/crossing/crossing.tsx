@@ -23,6 +23,7 @@ import { Scene3D } from "#/scene/scene3d";
 import { askSpace, useSceneSource } from "#/scene/scene-source";
 import {
   distanceWords,
+  freeAirStart,
   measurementLabel,
   obstructionKey,
   omissionsOf,
@@ -42,7 +43,8 @@ import { pathLength, pointAt, type Point } from "./measure";
 
 export type CrossingAddress = { pin: string } | { selection: PinSelection; scene: string };
 type PinRead = z.output<typeof spacePinReadSchema>;
-type Picked = { point: Point; key: string };
+/** A pick's face normal; none on a section cap, which cannot start a crossing (no outward side). */
+type Picked = { point: Point; normal: Point | null; key: string };
 /**
  * One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one.
  * `gap` is the engine's own refusal (no geometry, outside reach): an answer, shown, never clear.
@@ -85,22 +87,23 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const [cut, setCut] = useState<SceneSection | null>(null);
   const [view, setView] = useState<ViewState>({ hidden: new Set(), isolated: null });
   const subject = saved?.subject ?? picks[0]?.key ?? null;
-  const path = useMemo<Point[] | null>(
-    () =>
-      saved
-        ? saved.path.map(([x, y, z]) => [x, y, z] as const)
-        : picks.length === 2
-          ? picks.map((p) => p.point)
-          : null,
-    [saved, picks],
-  );
-  const length = path ? pathLength(path) : 0;
-  const stationFt = saved?.stationFt ?? length / 2;
-  const section = saved?.section ?? cut;
   // The engine's clearance question for this path; view state is not an input to it.
   const [profile, setProfile] = useState<SweptProfile>(PROFILE);
   // A host-derived pin re-sweeps with the profile it was pinned with.
   const used = saved?.measurement.by === "host" ? saved.measurement.clearance : profile;
+  // From free air off the subject's face to the obstruction point (a pin keeps its own path).
+  const path = useMemo<Point[] | null>(
+    () =>
+      saved
+        ? saved.path.map(([x, y, z]) => [x, y, z] as const)
+        : picks[0]?.normal && picks[1]
+          ? [freeAirStart({ point: picks[0].point, normal: picks[0].normal }, used), picks[1].point]
+          : null,
+    [saved, picks, used],
+  );
+  const length = path ? pathLength(path) : 0;
+  const stationFt = saved?.stationFt ?? length / 2;
+  const section = saved?.section ?? cut;
   const selection = saved?.selection ?? ("selection" in address ? address.selection : null);
   const ask = useMemo(
     () =>
@@ -217,13 +220,15 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       ? "No picture yet"
       : picks.length < 2
         ? "Pick the subject, then the obstruction"
-        : !sweep?.answer
-          ? "Sweep the path first"
-          : !section
-            ? "Cut the picture to pin its section"
-            : pinning.busy
-              ? "Pinning"
-              : null;
+        : !path
+          ? "Pick the subject's own surface, not its section cut"
+          : !sweep?.answer
+            ? "Sweep the path first"
+            : !section
+              ? "Cut the picture to pin its section"
+              : pinning.busy
+                ? "Pinning"
+                : null;
   const pin = async () => {
     if (!content) return;
     setPinning({ busy: true });
@@ -417,7 +422,11 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           onPick={(hit) => {
             if (saved || !hit) return;
             const [x = 0, y = 0, z = 0] = hit.point;
-            const next = { point: [x, y, z] as const, key: hit.instance.key };
+            const next = {
+              point: [x, y, z] as const,
+              normal: hit.normal ? ([...hit.normal] as const) : null,
+              key: hit.instance.key,
+            };
             setPicks((before) => (before.length >= 2 ? [next] : [...before, next]));
           }}
         />

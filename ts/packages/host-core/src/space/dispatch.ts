@@ -12,7 +12,9 @@
  *   exactly those elements by UniqueId with the question's padding and representation (the question
  *   is the capture spec; the host plans no extent). Covered evidence is never re-acquired, and any
  *   other box-less gap (a linked focus, a removed observation) acquires nothing and stays the
- *   answer. With the document closed, a live ask selects nothing (a document alone is no selector)
+ *   answer. A focus capture that retained no evidence (`Scene.Write` searched no complete region:
+ *   overview, context none, a focus drawn by proximity) answers its own question with its own
+ *   picture, by digest, and is kept per basis and question so the same ask asks Revit nothing. With the document closed, a live ask selects nothing (a document alone is no selector)
  *   and `querySpace` refuses it.
  * - Every answer given outside a History point is kept, off the read path, as that document's
  *   saved answer to the question; the next point seals it, and that point returns it unchanged.
@@ -23,19 +25,30 @@ import {
   canonicalRouteInput,
   type DocumentBasisRef,
   documentKeySchema,
+  spaceSceneAnswerSchema,
 } from "@pe/host-contracts/agent";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { z } from "zod";
+import { cacheKey, HEAVY_READ_KINDS, jsonCacheCodec } from "../cache/heavy-read-cache.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
 import { NO_INPUTS } from "../selection/schema.ts";
-import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
+import {
+  CheckpointHistory,
+  HeavyReadCache,
+  Refused,
+  RevitFleet,
+  RevitRead,
+  type FleetDocument,
+} from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { SpaceObservations } from "./observations.ts";
 import {
   ingestSpaceStaging,
   planSpaceWithoutEvidence,
   querySpace,
+  readPsc1Header,
+  readSpaceScene,
   SPACE_QUERY_READ,
   spaceQuestionKey,
   type SpaceQueryInput,
@@ -117,7 +130,10 @@ const basisOf = (open: FleetDocument): DocumentBasisRef => ({
   revision: open.changeRevision,
 });
 
-/** Capture in the open document; the staging receipt becomes a retained observation. */
+/**
+ * Capture in the open document. A searched region's snapshot becomes a retained observation; the
+ * picture alone goes to the disposable cache. Returns the public receipt (staging removed).
+ */
 const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, capture: SceneCapture) {
   const answer = yield* (yield* RevitRead)
     .native("revit.detail.space-scene", {
@@ -126,10 +142,86 @@ const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, captu
       target: { kind: "document", ...open.act, session: open.sessionId },
     })
     .pipe(Effect.provide(FeedDepsNoopLayer));
-  yield* ingestSpaceStaging(answer.body as unknown);
+  return yield* ingestSpaceStaging(answer.body as unknown);
 });
 
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
+type SceneAnswer = z.output<typeof spaceSceneAnswerSchema>;
+
+/** A capture's own answer, kept beside its picture: by opening, revision and question. */
+const capturedKey = (basis: DocumentBasisRef, question: SpaceQueryInput["question"]) =>
+  cacheKey(
+    HEAVY_READ_KINDS.spaceProjection,
+    "capture",
+    canonicalRouteInput([basis, spaceQuestionKey(question)]),
+  );
+const capturedCodec = jsonCacheCodec((raw) => spaceSceneAnswerSchema.parse(raw));
+const capturedAnswer = (basis: DocumentBasisRef, answer: SceneAnswer): SpaceAnswer => ({
+  kind: "scene",
+  status: "answered",
+  liveSession: null,
+  provenance: {
+    observationId: null,
+    observedAt: String(answer.artifact.evidence.observedAt),
+    basis,
+    ruleVersion: null,
+    sources: null,
+  },
+  gap: null,
+  answer,
+  selection: { intent: "live", point: null, laterEvidence: [] },
+});
+
+/** The kept answer of this exact question at this basis, while its picture is still readable. */
+const recallCapture = Effect.fn("Space.recallCapture")(function* (
+  input: SpaceQueryInput,
+  basis: DocumentBasisRef,
+) {
+  if (input.question.kind !== "scene") return null;
+  const kept = yield* (yield* HeavyReadCache).get(
+    capturedKey(basis, input.question),
+    capturedCodec,
+  );
+  if (Option.isNone(kept)) return null;
+  const picture = yield* readSpaceScene(kept.value.value.artifact.id);
+  return picture.kind === "verified" ? capturedAnswer(basis, kept.value.value) : null;
+});
+
+/**
+ * A focus capture that retained no observation answers its own question: its receipt and the
+ * omissions its picture names, bound to this opening and revision. Null when it retained one (the
+ * engine answers from that evidence instead).
+ */
+const keepCapture = Effect.fn("Space.keepCapture")(function* (
+  input: SpaceQueryInput,
+  basis: DocumentBasisRef,
+  receipt: unknown,
+) {
+  const observed = (receipt as { evidence?: { observationId?: unknown } } | null)?.evidence;
+  if (observed?.observationId !== null) return null;
+  const invalid = (message: string) =>
+    new Refused({ problem: "space.capture-invalid", status: 502, message });
+  const id = String((receipt as { id?: unknown }).id);
+  const picture = yield* readSpaceScene(id);
+  const header = picture.kind === "verified" ? readPsc1Header(picture.bytes) : null;
+  if (
+    !header ||
+    header.evidence.documentKey !== basis.key ||
+    header.evidence.revision !== basis.revision
+  )
+    return yield* invalid("The captured picture is unreadable or names another opening");
+  const answer = spaceSceneAnswerSchema.safeParse({
+    artifact: receipt,
+    omissions: (header.evidence as { coverage?: unknown }).coverage,
+  });
+  if (!answer.success) return yield* invalid(`Captured scene answer: ${answer.error.message}`);
+  yield* (yield* HeavyReadCache).put(
+    capturedKey(basis, input.question),
+    capturedCodec,
+    answer.data,
+  );
+  return capturedAnswer(basis, answer.data);
+});
 
 /** Keep an answer as its document's saved answer to the question (the next point seals it). */
 const keep = Effect.fn("Space.keep")(function* (input: SpaceQueryInput, result: SpaceAnswer) {
@@ -196,8 +288,12 @@ const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, op
     return last!;
   });
   const first = yield* ask(true);
+  if (first.status === "answered") return first;
+  const recalled = yield* recallCapture(input, basis);
+  if (recalled) return recalled;
   const capture = captureOf(input, first, open.act.key);
   if (!capture) return first;
-  yield* acquire(open, capture);
-  return yield* ask(false);
+  const receipt = yield* acquire(open, capture);
+  const own = "uniqueIds" in capture ? yield* keepCapture(input, basis, receipt) : null;
+  return own ?? (yield* ask(false));
 });

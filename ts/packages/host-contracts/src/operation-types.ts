@@ -128,7 +128,8 @@ const spaceQueryCommon = {
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
     Schema.Struct({
-      observationId: Schema.String,
+      /** Null only for a live scene answered by its own capture, which retained no observation. */
+      observationId: Schema.NullOr(Schema.String),
       observedAt: Schema.String,
       basis: spaceBasisSchema,
       ruleVersion: Schema.NullOr(Schema.String),
@@ -1014,7 +1015,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults retained captures at that basis (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires through revit.detail.space-scene (Expensive), once, then answers from the new capture: exactly the gap's neededBox, or for a box-less scene question focused on the document's own elements exactly those elements by UniqueId with the question's padding and representation; any other box-less gap (a focus on a linked element, a removed observation) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observation and rules it used; only intent analysis may name later compatible evidence, and nothing is acquired while a point is held. Clearance and sweep questions accept an optional launchElement to ignore only a verified outward start-cap exit at polyline[0] on segment 0 (penetration, interior starts, grazing and re-entry still block, and missing or non-closed launch geometry returns an omitted gap); pins always set launchElement to the pin's own subject and refuse it from pin requests. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults retained captures at that basis (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap acquires through revit.detail.space-scene (Expensive), once, then answers from the new capture: exactly the gap's neededBox, or for a box-less scene question focused on the document's own elements exactly those elements by UniqueId with the question's padding and representation (a focus the retained evidence never held is such a gap); a focus capture that retains no observation (overview, context none, or a focus drawn by proximity) answers with its own picture by digest, provenance observationId null, kept per opening, revision and question so asking again calls Revit nothing; a busy Revit queue refuses with revit.busy (never dispatched: ask again later); any other box-less gap (a focus on a linked element, a removed observation) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observation and rules it used; only intent analysis may name later compatible evidence, and nothing is acquired while a point is held. Clearance and sweep questions accept an optional launchElement to ignore only a verified outward start-cap exit at polyline[0] on segment 0 (penetration, interior starts, grazing and re-entry still block, and missing or non-closed launch geometry returns an omitted gap); pins always set launchElement to the pin's own subject and refuse it from pin requests. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, unsupported-question). A scene answer is a host-published picture: fetch its artifact by digest.",
 
     // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
     costTier: "Expensive",
@@ -1141,6 +1142,13 @@ export type OpRequestOf<K extends AnyOperationKey> = K extends TsOnlyOperationKe
 const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
 
 type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
+
+/** The one transient refusal: Revit's queue would not take the call now (never dispatched), so the
+ * same call may be asked again later. Every other refusal is final. */
+export const REVIT_BUSY = "revit.busy";
+/** Whether a `/call` problem (the error details a client reads) is Revit's busy refusal. */
+export const isRevitBusy = (problem: unknown) =>
+  (problem as { refusal?: { code?: unknown } } | null | undefined)?.refusal?.code === REVIT_BUSY;
 
 export class HostCallError extends Error {
   readonly status: number;

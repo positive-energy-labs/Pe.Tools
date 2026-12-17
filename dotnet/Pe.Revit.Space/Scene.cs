@@ -103,7 +103,8 @@ public static class Scene {
         var focusMeshTris = new List<Triangle3>();
         var focusBoxes = new List<Aabb>();
         var focusRunBoxes = new List<Aabb>();
-        var extraUnavailable = unresolved
+        // Focus named but never drawn; the projector counts each as missing focus (never complete or exact).
+        var undrawnFocus = unresolved
             .Select(uniqueId => new SceneUnavailableElement(0, uniqueId, null, "No element has this UniqueId in this document."))
             .ToList();
         var focusBounds = Aabb.Empty;
@@ -178,7 +179,7 @@ public static class Scene {
                 budget.Check();
                 var element = document.GetElement(id.ToElementId());
                 if (element is null || !Ingest.Allowed(element)) {
-                    extraUnavailable.Add(new SceneUnavailableElement(id, element?.UniqueId, element?.Category?.Name,
+                    undrawnFocus.Add(new SceneUnavailableElement(id, element?.UniqueId, element?.Category?.Name,
                         element is null ? "Element is absent from this document." : "Element has no supported visible scene representation."));
                     continue;
                 }
@@ -207,7 +208,7 @@ public static class Scene {
                     }
                 }
                 if (overview) {
-                    extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
+                    undrawnFocus.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "Overview: no bounding box available."));
                     continue;
                 }
                 SpaceAcquisitionStore.CapturedGeometry captured;
@@ -216,7 +217,7 @@ public static class Scene {
                     throw new InvalidOperationException($"Exact focus acquisition stopped ({ex.Reason}); no partial focus artifact was published. Narrow the selected scope.", ex);
                 }
                 if (captured.Rows.Length == 0) {
-                    extraUnavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "No visible mesh was produced at Medium or Fine detail."));
+                    undrawnFocus.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name, "No visible mesh was produced at Medium or Fine detail."));
                     continue;
                 }
                 if (focusCount + captured.Triangles.Length > request.MaxTriangles)
@@ -385,7 +386,7 @@ public static class Scene {
             var replayRequest = new SceneReplayRequest(focusSubjects, requestedPadding, context, request.MaxTriangles, request.Bounds);
             var liveContext = new SceneLiveProjectionContext(
                 RequestedElementIds: ids.ToList(),
-                ExtraUnavailable: extraUnavailable,
+                UndrawnFocus: undrawnFocus,
                 SourceReads: sourceReads,
                 Work: work,
                 DeferredCandidates: deferred,

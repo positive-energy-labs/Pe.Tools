@@ -14,15 +14,20 @@ const coverageGapSchema =
     "artifact",
   );
 
-/** The scene arm of space.query. Reuse the native receipt and per-placement coverage contract. */
+/**
+ * The scene arm of space.query. Reuse the native receipt and per-placement coverage contract. Its
+ * `observationId` names the retained observation it was projected from, or is null for a live
+ * capture that retained none (its picture answers its own question, by digest).
+ */
 export const spaceSceneAnswerSchema = z.strictObject({
   artifact: nativeResponseSchema("revit.detail.space-scene").refine(
     ({ id, evidence }) =>
       spaceSceneSchema.safeParse(id).success &&
       id === evidence.artifact.id &&
       !evidence.staging &&
-      spaceSceneSchema.safeParse(evidence.observationId).success,
-    "A public projection needs verified scene and observation digests",
+      (evidence.observationId === null ||
+        spaceSceneSchema.safeParse(evidence.observationId).success),
+    "A public scene answer needs a verified scene digest and an observation digest or none",
   ),
   omissions: z.array(coverageGapSchema),
 });

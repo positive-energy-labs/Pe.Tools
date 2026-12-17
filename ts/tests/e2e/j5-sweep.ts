@@ -1,8 +1,10 @@
 // J5 · One picture, engine world: three host solids with their geometry kept (apps/host/scripts/j5-seed.ts
 // --world), so Pe.Space answers. Pea asks for the scene; the crossing opens that engine projection,
 // picks the duct then the beam, sweeps the path, and Pea's own sweep of the same path names the same
-// obstruction. Hiding it and sweeping again gives the same answer; the pin's verdict is the host's.
-// A pin whose path is far from its subject says what was checked (the path), never "subject clear".
+// obstruction. The path starts in free air off the duct's picked face, so the beam alone blocks it and
+// the subject is never named. Hiding it and sweeping again gives the same answer; the pin's verdict is
+// the host's. A clear pin starting beside its subject says what was checked (the path), never
+// "subject clear".
 // A restart reopens the pin identically; losing the scene bytes names the gap.
 //   J5_OUT=<dir> node --import jiti/register tests/e2e/j5-sweep.ts [--built]
 import assert from "node:assert/strict";
@@ -230,6 +232,7 @@ try {
   );
   const path = s.path as number[][];
   log(`path ${JSON.stringify(path)}`);
+  assert.ok(!on(seed.boxes["duct-a"], path[0]!), "the path starts in free air, off the duct");
 
   /* ── 3. Sweep: the engine's answer, and Pea's for the same path ─────────────────────────── */
   await press(page, { role: "button", name: "Sweep", within: SEEN });
@@ -246,7 +249,8 @@ try {
     "Pea names what the picture names",
   );
   assert.deepEqual(withoutTimings(peaSweep.answer), withoutTimings(first.answer));
-  assert.ok(keysOf(first.answer).includes("UniqueId:beam-b"), "the beam is a named obstruction");
+  assert.equal(first.answer.verdict, "full-blocked");
+  assert.deepEqual(keysOf(first.answer), ["UniqueId:beam-b"], "the beam alone; never the subject");
   verdict.sweep = { picture: withoutTimings(first.answer), peaNames: keysOf(peaSweep.answer) };
   await shot(page, OUT, "j5w-2-swept.png");
 
@@ -284,10 +288,13 @@ try {
   verdict.pin = { id: pinId, measurement };
   await shot(page, OUT, "j5w-4-pinned.png");
 
-  /* ── 6. A pin whose path is 8 ft from its subject: the label speaks of the path ─────────── */
+  /* ── 6. A clear pin starting in free air beside its subject: the label speaks of the path ── */
+  // The crossing's own start rule: off the duct's y = 0 face along its outward normal, past half the
+  // profile's diagonal plus its clearance (and 0.01 ft), then 8 ft away from it through open air.
+  const startY = -(Math.hypot(PROFILE.widthFt, PROFILE.heightFt) / 2 + PROFILE.clearanceFt + 0.01);
   const far = [
-    [0, -8, 0.5],
-    [12, -8, 0.5],
+    [6, startY, 0.5],
+    [6, -8, 0.5],
   ];
   // Posted from the page, as the person's own write (the page's pin headers and its cookies).
   assert.ok(seen.pin, "the page posted its pin");
@@ -303,7 +310,7 @@ try {
         scene: sceneId,
         subject: seed.subject,
         path: far,
-        stationFt: 6,
+        stationFt: 3,
         section: pinned.section,
         camera: pinned.camera,
         measurement: { derive: "clearance", clearance: PROFILE },
@@ -313,7 +320,12 @@ try {
   ) as { status: number; body: { id: string; measurement: { verdict: string } } };
   const farPin = posted.body;
   assert.equal(posted.status, 200, JSON.stringify(farPin));
-  assert.equal(farPin.measurement.verdict, "full-clear");
+  assert.equal(farPin.measurement.verdict, "full-clear", JSON.stringify(farPin.measurement));
+  assert.deepEqual(
+    keysOf(farPin.measurement as never),
+    [],
+    "nothing named, the subject least of all",
+  );
   await page.send("Page.navigate", { url: `${started.origin}/crossing?pin=${farPin.id}` });
   const farShown = await until("the far pin", async () => {
     const now = await read(page);
@@ -328,7 +340,7 @@ try {
   )) as string;
   assert.equal(
     label,
-    "The 12.000 ft path, swept 1 × 1 ft with 0 ft clearance: clear, no surface within the profile and clearance anywhere along it",
+    `The ${(8 + startY).toFixed(3)} ft path, swept 1 × 1 ft with 0 ft clearance: clear, no surface within the profile and clearance anywhere along it`,
   );
   assert.doesNotMatch(label, /subject|duct/i);
   verdict.farPin = { id: farPin.id, label, subject: farShown.subject };

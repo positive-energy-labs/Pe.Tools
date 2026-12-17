@@ -6,7 +6,7 @@ import {
   type NativeReadOutput,
   type NativeValue,
 } from "@pe/host-contracts/agent";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import { REVIT_BUSY, type HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { Effect, Layer } from "effect";
@@ -162,6 +162,8 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
           : result.kind === "refused"
             ? 409
             : 503;
+    // A busy queue is the one transient refusal: one explicit code a caller may retry on.
+    if (result.kind === "refused" && result.busy) return yield* refused(REVIT_BUSY, message, 503);
     return yield* refused(`${native ? "native" : "step"}.${result.kind}`, message, status);
   }
   if (target && scope.documentFence && !acceptsReportedOpening(target, dispatched))

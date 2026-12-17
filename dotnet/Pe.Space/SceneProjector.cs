@@ -4,9 +4,12 @@ using System.Text;
 namespace Pe.Space;
 
 /// <summary>Optional live-read telemetry attached by the Revit adapter without changing geometry or membership.</summary>
+/// <param name="UndrawnFocus">Focus the capture named but could not draw (absent, unresolved, no visible
+/// representation). Each is a missing focus: listed unavailable and counted as a coverage gap, so the scene is
+/// never complete or exact.</param>
 public sealed record SceneLiveProjectionContext(
     IReadOnlyList<long>? RequestedElementIds = null,
-    IReadOnlyList<SceneUnavailableElement>? ExtraUnavailable = null,
+    IReadOnlyList<SceneUnavailableElement>? UndrawnFocus = null,
     IReadOnlyDictionary<Placement, SceneSourceRead>? SourceReads = null,
     SceneWork? Work = null,
     int? DeferredCandidates = null,
@@ -69,7 +72,7 @@ public static partial class SceneProjector {
         var focusKeySet = new HashSet<(Placement Placement, string UniqueId)>();
         var drawnFocus = new List<SubjectExclusion>();
         var missingFocus = new List<SubjectExclusion>();
-        var unavailable = new List<SceneUnavailableElement>(live?.ExtraUnavailable ?? []);
+        var unavailable = new List<SceneUnavailableElement>(live?.UndrawnFocus ?? []);
 
         var focusMeshes = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, PrimRow Row, Triangle3[] Tris)>();
         var focusRuns = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, Aabb Bounds, SceneRun Run)>();
@@ -89,6 +92,13 @@ public static partial class SceneProjector {
             AddOmission(unread.Placement, unread.SubjectUniqueId, unread.Reason, unread.Count);
         foreach (var cg in snapshot.Coverage)
             AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count);
+        // The live capture's undrawn focus lies in the host document; it is missing focus like any other.
+        var hostPlacement = new Placement(snapshot.Region.HostDocumentKey!, null);
+        foreach (var group in (live?.UndrawnFocus ?? []).GroupBy(u => u.UniqueId)) {
+            AddOmission(hostPlacement, group.Key, CoverageReason.FailedGeometry, group.Count());
+            if (group.Key is { } undrawnId)
+                missingFocus.Add(new SubjectExclusion(snapshot.Region.HostDocumentKey!, hostPlacement, undrawnId));
+        }
 
         PlacedGeometry PlaceElement(PlacedSourceSnapshot src, PlacedElementRef el) {
             if (el.ChunkSha256 is not { Length: > 0 } sha
@@ -112,12 +122,17 @@ public static partial class SceneProjector {
         static Handle HandleFor(PlacedSourceSnapshot src, PrimRow row) =>
             SpatialEvidenceRules.BuildHandle(src.DocumentKey ?? "", src.Placement, src.LinkInstanceId, row);
 
-        // 1. Resolve focus subjects.
-        foreach (var focusSub in request.Focus ?? []) {
+        // 1. Resolve focus subjects, each placed subject once (naming one twice draws it once).
+        var focus = (request.Focus ?? []).Distinct().ToList();
+        foreach (var focusSub in focus) {
             cancellation.ThrowIfCancellationRequested();
             focusKeySet.Add((focusSub.Placement, focusSub.SubjectUniqueId));
             if (!elementLookup.TryGetValue((focusSub.Placement, focusSub.SubjectUniqueId), out var entry)
                 || (!string.IsNullOrEmpty(entry.Source.DocumentKey) && entry.Source.DocumentKey != focusSub.DocumentKey)) {
+                // Replayed evidence never held this focus: the question lies outside its reach (the replay
+                // answers outside-reach and the host may capture it), never a scene drawn around other evidence.
+                if (live is null)
+                    throw new ArgumentException($"Focus subject '{focusSub.SubjectUniqueId}' is absent from this observation.");
                 missingFocus.Add(focusSub);
                 unavailable.Add(new SceneUnavailableElement(0, focusSub.SubjectUniqueId, null,
                     "Requested focus subject is absent from the observation snapshot."));
@@ -486,8 +501,9 @@ public static partial class SceneProjector {
             EffectiveContextPaddingFt = effectivePadding
         };
 
-        var focusCountRequested = request.Focus?.Count ?? 0;
-        var allFocusDrawn = missingFocus.Count == 0 && (focusCountRequested == 0 || drawnFocus.Count == focusCountRequested);
+        var focusCountRequested = focus.Count;
+        var allFocusDrawn = missingFocus.Count == 0 && (live?.UndrawnFocus?.Count ?? 0) == 0
+            && (focusCountRequested == 0 || drawnFocus.Count == focusCountRequested);
         var truncated = omitted > 0 || deferred > 0
             || limit is "output-budget" or "acquisition-budget" or SceneSlicePolicy.ResumableLimitReason or SceneSlicePolicy.TerminalExhaustedReason;
 

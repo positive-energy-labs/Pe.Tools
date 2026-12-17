@@ -5,7 +5,10 @@
  */
 import { describe, expect, test } from "vite-plus/test";
 import {
+  distanceWords,
+  freeAirStart,
   measurementLabel,
+  START_MARGIN_FT,
   pinContent,
   sweepAnswerSchema,
   sweepQuestion,
@@ -88,6 +91,28 @@ describe("measurement label", () => {
       tone: "caution",
       text: "0.750 ft sampled gap along the 2.000 ft path (ray), not a clearance verdict",
     });
+  });
+});
+
+describe("crossing path", () => {
+  test("starts in free air off the picked face, past half the profile's diagonal and its clearance", () => {
+    const profile = { widthFt: 1, heightFt: 2, clearanceFt: 0.25 };
+    const start = freeAirStart({ point: [5, 0, 0.5], normal: [0, -1, 0] }, profile);
+    const off = Math.hypot(1, 2) / 2 + 0.25 + START_MARGIN_FT;
+    expect(start[0]).toBe(5);
+    expect(start[1]).toBeCloseTo(-off, 12);
+    expect(start[2]).toBe(0.5);
+    // Every point of the start cap and its clearance band is clear of the face plane y = 0.
+    expect(-start[1] - Math.hypot(1, 2) / 2 - 0.25).toBeGreaterThan(0);
+  });
+});
+
+describe("distance words", () => {
+  test("a negative distance intrudes, zero touches, only a positive one is air", () => {
+    expect(distanceWords(-0.5)).toBe("; intrudes 0.500 ft");
+    expect(distanceWords(0)).toBe("; touches the profile");
+    expect(distanceWords(0.25)).toBe("; nearest surface 0.250 ft");
+    expect(distanceWords(null)).toBe("");
   });
 });
 

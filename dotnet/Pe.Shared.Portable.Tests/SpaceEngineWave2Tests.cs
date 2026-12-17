@@ -427,9 +427,9 @@ public sealed class SpaceEngineWave2Tests {
             [ctxBox.Ref.Sha256] = ctxBox.Bytes
         };
 
-        var missingSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-absent");
+        // A focus the observation never held is an outside-reach gap (SceneFocusTruthTests), not a disclosure here.
         var truncSceneReq = new SceneReplayRequest(
-            [new SubjectExclusion("host-doc", HostPlacement, "beam-present"), missingSubject],
+            [new SubjectExclusion("host-doc", HostPlacement, "beam-present")],
             5.0, SceneContextRepresentation.Meshes, MaxTriangles: 14);
         var resp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapshot,
@@ -437,11 +437,9 @@ public sealed class SpaceEngineWave2Tests {
             chunks);
 
         Assert.That(resp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        Assert.That(resp.Scene!.Artifact.Scene.UnavailableElements, Is.GreaterThanOrEqualTo(1));
-        Assert.That(resp.Scene.Artifact.Scene.Completeness.LimitReason, Is.EqualTo("output-budget"));
+        Assert.That(resp.Scene!.Artifact.Scene.Completeness.LimitReason, Is.EqualTo("output-budget"));
         Assert.That(resp.Scene.Artifact.Scene.OmittedElements, Is.GreaterThan(0));
         Assert.That(resp.Scene.Omissions.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
-        Assert.That(resp.Scene.Omissions.Any(g => g.SubjectUniqueId == "beam-absent" && g.Reason == CoverageReason.FailedGeometry), Is.True);
 
         // Verify SceneProjector.Project directly reports DrawnFocus/MissingFocus/AllFocusDrawn/Truncated.
         using var directVerts = new MemoryStream();
@@ -451,8 +449,8 @@ public sealed class SpaceEngineWave2Tests {
                 [ctxBox.Ref.Sha256] = ctxBox.Decoded
             },
             truncSceneReq, directVerts);
-        Assert.That(directRes.AllFocusDrawn, Is.False);
-        Assert.That(directRes.MissingFocus.Select(m => m.SubjectUniqueId), Is.EqualTo(new[] { "beam-absent" }));
+        Assert.That(directRes.AllFocusDrawn, Is.True);
+        Assert.That(directRes.MissingFocus, Is.Empty);
         Assert.That(directRes.DrawnFocus.Select(d => d.SubjectUniqueId), Is.EqualTo(new[] { "beam-present" }));
         Assert.That(directRes.Truncated, Is.True);
         Assert.That(directRes.LimitReason, Is.EqualTo("output-budget"));

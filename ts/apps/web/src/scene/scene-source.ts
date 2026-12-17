@@ -9,7 +9,7 @@
  * included; an inactive source holds neither buffers nor request descriptors.
  */
 import { useMemo, useSyncExternalStore } from "react";
-import { HostCallError, type OpRequestOf } from "@pe/host-contracts/operation-types";
+import { HostCallError, isRevitBusy, type OpRequestOf } from "@pe/host-contracts/operation-types";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { callHostRpc } from "#/host/client";
@@ -40,13 +40,12 @@ type Snapshot =
   | { state: "failed"; error: unknown };
 const PENDING: Snapshot = { state: "pending" };
 
-/** A refused Revit queue (`BridgeBusy`, not dispatched; the host's capture inside a live ask) is
- * transient: ask again after 1 s, doubling to 15 s, while the reader remains subscribed. Any other
- * refusal or failure is final. */
+/** Revit's busy refusal (`revit.busy`: the host's capture inside a live ask was never dispatched)
+ * is transient: ask again after 1 s, doubling to 15 s, while the reader remains subscribed. Any
+ * other refusal or failure is final. */
 const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
-const isBridgeBusy = (error: unknown) =>
-  error instanceof HostCallError && error.problem?.kind === "BridgeBusy";
+const isBusy = (error: unknown) => error instanceof HostCallError && isRevitBusy(error.problem);
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done, fail) => {
     const timer = setTimeout(done, ms);
@@ -159,7 +158,7 @@ async function askWhileBusy(request: SpaceAsk, signal: AbortSignal) {
       // /call disconnect releases this joiner; the host sends op.cancel when the last leaves.
       return await askSpace(request, signal);
     } catch (error) {
-      if (!isBridgeBusy(error)) throw error;
+      if (!isBusy(error)) throw error;
       await sleep(delay, signal);
     }
   }

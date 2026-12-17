@@ -149,6 +149,10 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(withUnknown.Elements.Single().Handle.UniqueId, Is.EqualTo(focus.UniqueId));
             var missing = withUnknown.UnavailableElements.Single();
             Assert.That((missing.ElementId, missing.UniqueId), Is.EqualTo((0L, unknown)));
+            // A named focus the document lacks is missing focus: never a complete or exact scene.
+            Assert.That(withUnknown.Completeness.Complete, Is.False);
+            Assert.That(withUnknown.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
+            Assert.That(withUnknown.Evidence.Coverage, Has.Some.Matches<CoverageGap>(g => g.SubjectUniqueId == unknown && g.Reason == CoverageReason.FailedGeometry));
             Assert.Throws<ArgumentException>(() => Scene.Write(doc, new SceneRequest(FocusOnly: true, Bounds: new Aabb(-1, -1, -1, 2, 2, 2),
                 UniqueIds: [focus.UniqueId]), new MemoryStream()), "focusOnly still forbids bounds.");
         } finally {

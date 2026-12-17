@@ -298,7 +298,9 @@ export type AttemptOutcome =
       readonly message: string;
       readonly payload?: unknown;
     } & NativeStepEvidence)
-  | { readonly kind: "refused"; readonly message: string } // provably not dispatched
+  // Provably not dispatched. `busy`: Revit's queue would not take it now (unresponsive, or it timed out
+  // before dispatch), so the same ask may succeed later; every other refusal is final.
+  | { readonly kind: "refused"; readonly message: string; readonly busy?: true }
   | ({ readonly kind: "cancelled"; readonly notDispatched?: true } & NativeStepEvidence)
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 export interface RouteContribution {

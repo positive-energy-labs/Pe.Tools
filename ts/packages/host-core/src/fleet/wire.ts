@@ -343,6 +343,8 @@ export function classifyWireReply(
     return {
       outcome: {
         kind: "refused",
+        ...((effective.code === BridgeWireCodes.QueueUnresponsive ||
+          timedOutBeforeDispatch(effective)) && { busy: true as const }),
         message:
           effective.detail ??
           (effective.code === BridgeWireCodes.UnknownRequest
