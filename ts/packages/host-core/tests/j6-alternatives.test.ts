@@ -220,6 +220,7 @@ effectTest(
       let b = yield* revise(b0, {
         expectedRevision: 0,
         work: [{ key: ducts, doc: { runs: { R1: { size: "14x10" } } } }],
+        expectedDocument: DOC,
         parameters: [{ target: fromGrid.target, name: fromGrid.name, value: "6.1 A" }],
       });
       const c1 = yield* revise(c0, {

@@ -17,6 +17,11 @@ import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer } from "./in-memory-layer.ts";
 
 const DOC = documentKeySchema.parse("project:keep-bounds");
+/**
+ * A read with no Space model state: these pin History's timeline itself. A `space.query` answer is
+ * also kept only with the model state its evidence was read at (host `scene-seam-s4` tests).
+ */
+const READ = "timeline.read";
 const MAX_BYTES = 4 * 1024 * 1024;
 
 const layer = checkpointHistoryLayerWith({
@@ -64,7 +69,7 @@ effectTest("300 distinct and 1,000 repeated asks, then 40 points: each answer is
     // Keeps are off the read path (a full queue drops them); here asks arrive one at a time.
     const keep = (argsKey: string, i: number) =>
       history
-        .keep(DOC, { read: "space.query", argsKey, answer: answer(i), inputs: NO_INPUTS }, [])
+        .keep(DOC, { read: READ, argsKey, answer: answer(i), inputs: NO_INPUTS }, [])
         .pipe(Effect.andThen(Effect.yieldNow));
     for (let i = 0; i < 300; i++) yield* keep(`q-${i}`, i);
     for (let i = 0; i < 1_000; i++) yield* keep("q-repeated", 1_000 + i);
@@ -109,7 +114,7 @@ effectTest("a run of distinct asks larger than the cap never stops History", () 
         yield* history.keep(
           DOC,
           {
-            read: "space.query",
+            read: READ,
             argsKey: `r${round}-${i}`,
             answer: answer(round * 1_000 + i),
             inputs: NO_INPUTS,

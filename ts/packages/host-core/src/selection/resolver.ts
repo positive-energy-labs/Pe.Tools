@@ -22,7 +22,7 @@ import {
   type Publication,
 } from "../services.ts";
 import {
-  lastCommitted,
+  newestRead,
   SpaceObservations,
   type SpaceObservationRecord,
 } from "../space/observations.ts";
@@ -247,10 +247,10 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
           400,
           "space.query needs observationId or basis inside its input; a document alone selects nothing",
         );
-      // The model state this host last learned at this basis (commit order, never a producer's
-      // clock), whole: never an older one's captures.
+      // The model state Revit read last at this basis (one opening, one clock), whole: never an
+      // older one's captures, whatever order they were committed in.
       const atBasis = yield* observations.getByBasis(ask.basis);
-      const newest = lastCommitted(atBasis)?.basisId;
+      const newest = newestRead(atBasis)?.basisId;
       return resolved(atBasis.filter((r) => r.basisId === newest));
     }
 

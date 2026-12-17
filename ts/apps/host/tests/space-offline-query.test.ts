@@ -572,10 +572,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
           question: route,
         });
-        // The newest model state at that basis is the last one the host committed (the unloaded
-        // link), not the latest Revit clock: it cannot certify, and nothing older stands in for it.
-        expect(exactBasis.provenance.observationId).toBe(sceneOnlyId);
-        expect(exactBasis.gap?.kind).toBe("unloaded-source");
+        // The newest model state at that basis is the one Revit read last in this opening (the
+        // 10:31 empty capture), whatever order the host committed them in
+        // (`rev-s1-commit-order-newest`): it misses the route, and nothing older stands in for it.
+        expect(exactBasis.provenance.observationId).toBe(emptyId);
+        expect(exactBasis.gap?.kind).toBe("outside-reach");
 
         // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
@@ -843,17 +844,17 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
-        // A live ask reads the newest model state the host committed: its link was left unloaded,
-        // so it names that gap rather than certify from the older host-only capture, and never
-        // acquires. Compare under a held point never acquires either.
+        // A live ask reads the model state Revit read last in this opening (the 10:31 capture),
+        // never the 10:29 one the host merely committed later (`rev-s1-commit-order-newest`); it
+        // covers the route, so it never acquires. Compare under a held point never acquires either.
         const covered = await viaHttp({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
         });
         expect([covered.status, covered.gap?.kind, covered.provenance.observationId]).toEqual([
-          "gap",
-          "unloaded-source",
-          sceneOnlyId,
+          "answered",
+          undefined,
+          emptyId,
         ]);
         const comparedLive = await offline.http(
           "/call",

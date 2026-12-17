@@ -128,7 +128,8 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
             snapshot: snapshotOf({
               token: "acquired",
               revision: 9,
-              observedAt: "2026-12-16T11:00:00Z",
+              // One opening is one Revit clock: read before the 10:30 focus capture, or after it.
+              observedAt: occupiedId ? "2026-12-16T11:00:00Z" : "2026-12-16T10:00:00Z",
               reach,
               sources: [hostSource(9)],
               placed: [],
