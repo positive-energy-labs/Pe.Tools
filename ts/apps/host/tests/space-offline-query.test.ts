@@ -8,8 +8,9 @@
  *    only) asks the engine first and acquires through `revit.detail.space-scene` only the extent
  *    the engine proves missing, once; a pin's full verdict is the host's own clearance replay.
  * 2. Revit closes and the host restarts over the same `pe.db` and CAS.
- * 3. A new question through HTTP `/call` and MCP `pe_read` answers from the dated observation with
- *    zero Revit exchanges, identical to direct `Pe.Space.Replay`; boundary, unloaded link, missing
+ * 3. A new question through HTTP `/call`, Pea's MCP `pe_read` and a Pod's Page door answers from the
+ *    dated observation with zero Revit exchanges, identical to direct `Pe.Space.Replay` and to each
+ *    other (answer, provenance and gaps); boundary, unloaded link, missing
  *    ID, other basis and a same-length corrupted chunk each return their named gap.
  * 4. A live Revit session in the roster changes nothing: still zero exchanges, still `liveSession: null`.
  * 5. `/pe/space/scenes/:id` serves verified bytes: 200, 400, 404 and 409 on same-length corruption.
@@ -31,7 +32,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
-import { mintContext, retireContext } from "../src/page-identity.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import {
+  mintContext,
+  mintPageLoad,
+  PAGE_LOAD_HEADER,
+  retireContext,
+} from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
 import { bootSpaceHost, type WireLog } from "./space-host.ts";
 import {
@@ -534,7 +541,44 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           return (res.parsed.value ?? res.parsed.result ?? res.parsed) as Record<string, any>;
         };
 
-        /* ── 3. A new covered question, both doors, identical to direct replay ────────── */
+        // A Pod: a published Page bound to the document, calling through its own Page door as
+        // `pe.read("space.query", ...)` does. Revit is closed, so no opening is there to resolve.
+        const published = await offline.http(
+          "/actions",
+          {
+            id: randomUUID(),
+            key: "page.publish",
+            target: { kind: "host" },
+            input: {
+              kind: "page",
+              slug: "space-pod",
+              title: "Space Pod",
+              html: "<!doctype html><html><body>pod</body></html>",
+            },
+          },
+          human,
+        );
+        expect([200, 202], published.text).toContain(published.status);
+        const podLoad = mintPageLoad("page:@pages/space-pod", DOC, Date.now(), null, false);
+        const viaPod = async (input: unknown) => {
+          const res = await fetch(
+            `${offline.baseUrl}/pages/space-pod/call?target=${encodeURIComponent(DOC)}`,
+            {
+              method: "POST",
+              headers: {
+                origin: "null",
+                "content-type": "application/json",
+                [PAGE_LOAD_HEADER]: reveal(podLoad),
+              },
+              body: JSON.stringify({ key: "space.query", request: input }),
+            },
+          );
+          const text = await res.text();
+          expect(res.status, text).toBe(200);
+          return JSON.parse(text) as Record<string, any>;
+        };
+
+        /* ── 3. A new covered question, every door, identical to direct replay ────────── */
         const route = { kind: "route", route: ROUTE };
         const want = await direct(
           { ...occupiedSnapshot(occupiedId), observationId: occupiedId },
@@ -542,7 +586,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(want.status).toBe("answered");
         expect(want.route.certified[0].verdict).toBe("CLEAR");
-        for (const ask of [viaHttp, viaMcp]) {
+        // Pea and the Pod get the same bounded answer and the same named gaps, Revit closed.
+        for (const input of [
+          { observationId: occupiedId, documentKey: DOC, question: route },
+          { observationId: sceneOnlyId, documentKey: DOC, question: route },
+          { observationId: occupiedId, documentKey: DOC, question: { kind: "scene", scene: {} } },
+        ]) {
+          const [pea, pod] = [await viaMcp(input), await viaPod(input)];
+          expect(withoutTimings(pod)).toEqual(withoutTimings(pea));
+          expect(pea.provenance?.sources ?? pea.gap).toBeTruthy();
+        }
+        expect(wire.count(), "Pea and the Pod ask Revit nothing").toBe(0);
+        for (const ask of [viaHttp, viaMcp, viaPod]) {
           const got = await ask({ observationId: occupiedId, documentKey: DOC, question: route });
           expect(got.status).toBe("answered");
           expect(got.liveSession).toBeNull();
