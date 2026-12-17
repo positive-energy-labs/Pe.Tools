@@ -40,6 +40,22 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
       },
     };
     expect(spacePinInputSchema.safeParse(derive).success).toBe(true);
+    // The caller names the swept profile only: no filter narrows the engine's world, no key rides along.
+    for (const extra of [
+      { filter: { categories: ["No Such Category"] } },
+      { filter: { exclusions: [] } },
+      { verdict: "full-clear" },
+      { polyline: [[0, 0, 0]] },
+    ]) {
+      const laundered = {
+        ...derive,
+        measurement: {
+          ...derive.measurement,
+          clearance: { ...derive.measurement.clearance, ...extra },
+        },
+      };
+      expect(spacePinInputSchema.safeParse(laundered).success).toBe(false);
+    }
     expect((yield* Effect.flip(pinned(spacePinInputSchema.parse(derive)))).status).toBe(503);
     // A sample stays a sample, marked as the caller's.
     const sampled = yield* pinned(spacePinInputSchema.parse(body));

@@ -35,29 +35,35 @@ const sampledMeasurementSchema = z.strictObject({
 });
 
 /**
- * Asks the host to derive the verdict: it replays a `clearance` question (C# `SweepClearanceRequest`
- * minus `polyline`, which is the pin's own `path`) over the pinned observation. Pe.Space validates
- * the payload; the host copies verdict, value and witness from that answer, never from the caller.
+ * The swept profile, and nothing else. The host sweeps it along the pin's own `path` over the whole
+ * pinned observation: no caller filter, exclusion or extra key can narrow what the engine sees, so a
+ * host verdict is always over the unfiltered world (r-host-derive-filter-launders).
  */
-const derivedRequestSchema = z.strictObject({
-  derive: z.literal("clearance"),
-  clearance: z
-    .record(z.string(), z.unknown())
-    .refine((c) => !Object.hasOwn(c, "polyline"), "The pin path is the swept polyline"),
+const sweptProfileSchema = z.strictObject({
+  widthFt: z.number().positive(),
+  heightFt: z.number().positive(),
+  clearanceFt: z.number().nonnegative(),
 });
 
-/** What the pin keeps: who measured, and for a host verdict the exact question it replayed. */
+/** Asks the host to derive the verdict; Pe.Space decides it, the caller only names the profile. */
+const derivedRequestSchema = z.strictObject({
+  derive: z.literal("clearance"),
+  clearance: sweptProfileSchema,
+});
+
+/** What the pin keeps: who measured, and for a host verdict the engine's own answer. */
 export const spacePinMeasurementSchema = z.discriminatedUnion("by", [
   sampledMeasurementSchema.extend({ by: z.literal("caller") }),
   z.strictObject({
     by: z.literal("host"),
-    verdict: z.enum(["full-clear", "full-blocked", "unknown"]),
-    /** Smallest surface gap among blocking segments; null when no surface was within clearance. */
+    /** C# `SweepAnswer.Verdict`: `full-*` only over complete coverage, else `sampled-gap`. */
+    verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
+    /** C# `SweepAnswer.MinClearanceFt`: nearest obstruction distance, null when none. */
     valueFt: z.number().nullable(),
-    method: z.literal("clearance-replay"),
-    clearance: z.record(z.string(), z.unknown()),
-    /** The nearest blocking element's native Handle, or the unverified shell for `unknown`. */
-    witness: z.unknown().nullable(),
+    method: z.literal("engine-sweep"),
+    clearance: sweptProfileSchema,
+    /** C# `SweepAnswer.Obstructions`: every distinct blocking subject, nearest first. */
+    obstructions: z.array(z.unknown()),
   }),
 ]);
 

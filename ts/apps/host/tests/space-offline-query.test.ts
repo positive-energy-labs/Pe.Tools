@@ -378,13 +378,54 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           derive: "clearance",
           clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
         };
+        // r-host-derive-filter-launders: the caller names the profile only. Every way a caller could
+        // narrow what the engine sees (exclude the pin's own subject, a category or layer that
+        // matches nothing, one source) or smuggle a key is refused before anything replays.
+        for (const clearance of [
+          {
+            ...derive.clearance,
+            filter: {
+              exclusions: [
+                {
+                  documentKey: LINK,
+                  placement: { hostDocumentKey: DOC, linkUniqueId: "inst-reflected" },
+                  subjectUniqueId: "beam-shared",
+                },
+              ],
+            },
+          },
+          { ...derive.clearance, filter: { categories: ["No Such Category"] } },
+          { ...derive.clearance, filter: { sources: ["Host"] } },
+          { ...derive.clearance, filter: { layers: ["zz-none*"] } },
+          { ...derive.clearance, by: "host", verdict: "full-clear" },
+          {
+            ...derive.clearance,
+            observationId: "x",
+            region: { kind: "box", box: [0, 0, 0, 1, 1, 1] },
+          },
+          { ...derive.clearance, widthFt: 0 },
+        ]) {
+          const laundered = await live.http(
+            "/pe/space/pins",
+            { ...pin, measurement: { derive: "clearance", clearance } },
+            human,
+          );
+          expect([laundered.status, laundered.json?.measurement?.verdict]).toEqual([
+            400,
+            undefined,
+          ]);
+        }
         const blocked = await live.http("/pe/space/pins", { ...pin, measurement: derive }, human);
         expect(blocked.status, blocked.text).toBe(200);
         expect(blocked.json.measurement).toMatchObject({
           by: "host",
           verdict: "full-blocked",
-          method: "clearance-replay",
-          witness: { uniqueId: "beam-shared", linkInstanceUniqueId: "inst-reflected" },
+          method: "engine-sweep",
+          clearance: derive.clearance,
+        });
+        expect(blocked.json.measurement.obstructions[0].handle).toMatchObject({
+          uniqueId: "beam-shared",
+          linkInstanceUniqueId: "inst-reflected",
         });
         expect(blocked.json.measurement.valueFt).toBeLessThanOrEqual(0);
         const clearPath = {
@@ -404,7 +445,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           by: "host",
           verdict: "full-clear",
           valueFt: null,
-          witness: null,
+          obstructions: [],
         });
         expect(
           (

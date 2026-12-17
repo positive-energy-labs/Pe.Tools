@@ -37,54 +37,47 @@ type Input = z.output<typeof spacePinInputSchema>;
 type Gap = Input["omissions"][number];
 type Measurement = z.output<typeof spacePinMeasurementSchema>;
 
-/** C# `SweepAnswer` as far as a verdict needs it. */
-const sweepAnswerSchema = z.looseObject({
-  segments: z
-    .array(
-      z.looseObject({
-        verdict: z.enum(["HIT", "NEAR", "UNKNOWN", "CLEAR"]),
-        minGapFt: z.number().nullish(),
-        nearest: z.unknown().nullish(),
-      }),
-    )
-    .min(1),
+/** C# `SweepAnswer` as far as a pin keeps it: the engine's verdict, value and witnesses. */
+const sweepVerdictSchema = z.looseObject({
+  verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
+  minClearanceFt: z.number().nullish(),
+  obstructions: z.array(z.unknown()),
 });
 
 /**
- * The verdict the host itself computes: a `clearance` replay of the pin's own path over the pinned
- * observation. Blocked when any segment meets or nears a surface or sits inside a closed solid,
- * unknown when any enclosure is unverified, clear only when every segment cleared. A gap (missing
- * coverage, unread source, no executor) refuses the pin rather than weakening the claim.
+ * The verdict Pe.Space gives for the pin's own path, swept with the caller's profile over the whole
+ * pinned observation. The engine says `full-*` only over complete coverage; a pin whose picture
+ * carries omissions is not complete either, so its `full-clear` stands as `sampled-gap`. A gap
+ * (missing coverage, unread source, no executor) refuses the pin rather than weakening the claim.
  */
 const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   input: Input,
-  clearance: Record<string, unknown>,
+  clearance: Extract<Input["measurement"], { derive: "clearance" }>["clearance"],
+  omitted: boolean,
 ) {
   const { basis, observationId } = input.selection;
-  const question = { ...clearance, polyline: input.path };
   const result = yield* querySpace(
-    { observationId, basis, question: { kind: "clearance", clearance: question } },
+    {
+      observationId,
+      basis,
+      question: { kind: "clearance", clearance: { ...clearance, polyline: input.path } },
+    },
     null,
   );
   if (result.status !== "answered")
     return yield* refuse(
       `The host cannot derive a verdict: ${String(result.gap?.kind)} ${String(result.gap?.reason ?? "")}`.trim(),
     );
-  const answer = sweepAnswerSchema.safeParse(result.answer);
+  const answer = sweepVerdictSchema.safeParse(result.answer);
   if (!answer.success) return yield* refuse("Unreadable clearance answer", 502);
-  const segments = answer.data.segments;
-  const blocking = segments
-    .filter((s) => s.verdict === "HIT" || s.verdict === "NEAR")
-    .sort((a, b) => (a.minGapFt ?? 0) - (b.minGapFt ?? 0));
-  const unknown = segments.find((s) => s.verdict === "UNKNOWN");
-  const nearest = blocking[0] ?? unknown;
+  const { verdict, minClearanceFt, obstructions } = answer.data;
   return {
     by: "host",
-    verdict: blocking.length ? "full-blocked" : unknown ? "unknown" : "full-clear",
-    valueFt: blocking[0] ? (blocking[0].minGapFt ?? 0) : null,
-    method: "clearance-replay",
+    verdict: verdict === "full-clear" && omitted ? "sampled-gap" : verdict,
+    valueFt: minClearanceFt ?? null,
+    method: "engine-sweep",
     clearance,
-    witness: nearest?.nearest ?? null,
+    obstructions,
   } satisfies Measurement;
 });
 
@@ -179,7 +172,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
 
   const measurement: Measurement =
     "derive" in input.measurement
-      ? yield* deriveVerdict(input, input.measurement.clearance)
+      ? yield* deriveVerdict(input, input.measurement.clearance, merged.size > 0)
       : { ...input.measurement, by: "caller" };
   const parsed = spacePinSchema.safeParse({
     ...input,
