@@ -35,7 +35,9 @@ import {
   type FirmReading,
 } from "./ducts-inputs.ts";
 
+import { acquireDuctWalk, snapshotProvenance, walkOwnerKey } from "./walk-owner.ts";
 export { rosterInputsFor } from "./ducts-inputs.ts";
+export { acquireDuctWalk, snapshotProvenance, walkOwnerKey };
 export {
   acquireSnapshotInputs,
   catalogReading,
@@ -75,22 +77,7 @@ export const ductsCoreReads = {
   ),
 
   snapshot: defineRead(product.readings.snapshot.handle, ({ kind: _kind, target, ...request }) =>
-    Effect.gen(function* () {
-      const revit = yield* RevitRead;
-      return request.selector.kind === "roster"
-        ? yield* revit.native("ducts.snapshot.roster", {
-            via: null,
-            role: "acquire",
-            target: { kind: "document", key: target },
-            request,
-          })
-        : yield* revit.native("ducts.snapshot.walk", {
-            via: null,
-            role: "acquire",
-            target: { kind: "document", key: target },
-            request,
-          });
-    }),
+    Effect.map(acquireDuctWalk(target, request), ({ body, version }) => ({ body, version })),
   ),
 
   tables: defineRead(product.readings.tables.handle, ({ session, ids }) =>

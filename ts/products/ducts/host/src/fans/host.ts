@@ -14,16 +14,16 @@ import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { designLayers, rosterInputsFor } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { fansDomainSlot } from "@pe/ducts-domain/fans/slots";
-import { Refused, RevitRead } from "@pe/host-core";
+import { Refused } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
+import { acquireDuctWalk } from "../walk-owner.ts";
 import { fanPressureRows, openFan } from "./fan-calc.ts";
 import { fanRoster } from "./index.ts";
 
 export const fansCalc = defineRead(
   calc,
   Effect.fn("Fans.calc")(function* (args) {
-    const revit = yield* RevitRead;
     const fans = yield* args.fan === "all"
       ? readValue(fanPressureRows, { target: args.target })
       : readValue(fanRoster, { target: args.target });
@@ -94,15 +94,10 @@ export const fansCalc = defineRead(
     if (flow) {
       for (let offset = 0; offset < ids.length; offset += DUCTS_IDS_PER_READ) {
         geometry.push(
-          yield* revit.native("ducts.snapshot.walk", {
-            via: null,
-            role: "acquire",
-            request: {
-              slots: flow.slots,
-              labelParameter: staged.labelParameter ?? undefined,
-              selector: { kind: "ids", ids: ids.slice(offset, offset + DUCTS_IDS_PER_READ) },
-            },
-            target: { kind: "document", key: args.target },
+          yield* acquireDuctWalk(args.target, {
+            ...(Object.keys(flow.slots).length ? { slots: flow.slots } : {}),
+            labelParameter: staged.labelParameter ?? undefined,
+            selector: { kind: "ids", ids: ids.slice(offset, offset + DUCTS_IDS_PER_READ) },
           }),
         );
       }

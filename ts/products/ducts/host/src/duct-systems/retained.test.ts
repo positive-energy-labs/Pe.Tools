@@ -50,6 +50,7 @@ const boot = Effect.gen(function* () {
   const model = {
     current: basis,
     unknown: false,
+    unrelated: false,
     walk: (ids: number[]): DuctSnapshot => ({
       ...whole,
       systems: systems.filter((s) => ids.includes(s.id)),
@@ -114,10 +115,23 @@ const boot = Effect.gen(function* () {
             break;
           case "revit.context.document-changes": {
             model.checks++;
-            const { since } = nativeRequestSchema("revit.context.document-changes").parse(input);
+            const { since, domain } = nativeRequestSchema("revit.context.document-changes").parse(
+              input,
+            );
+            const exact =
+              !model.unknown && canonicalRouteInput(since) === canonicalRouteInput(model.current);
+            const unaffected =
+              exact ||
+              (!model.unknown &&
+                model.unrelated &&
+                domain === "Ducts" &&
+                since.key === model.current.key &&
+                since.source === model.current.source &&
+                canonicalRouteInput(since.fence) === canonicalRouteInput(model.current.fence));
             result = {
-              unchanged:
-                !model.unknown && canonicalRouteInput(since) === canonicalRouteInput(model.current),
+              unchanged: exact,
+              verdict: model.unknown ? "Unknown" : unaffected ? "Unaffected" : "Affected",
+              span: { before: since, after: model.current },
             };
             break;
           }
@@ -358,5 +372,31 @@ effectTest("ducts.refresh through the action journal clears every retained docum
     expect(before).toBe(true);
     expect(model.walks).toBe(2);
     expect(model.rosters).toBe(2);
+  }),
+);
+
+effectTest("an unrelated edit validates cleanly and reuses the walk with zero re-extraction", () =>
+  Effect.gen(function* () {
+    const { network, model, catchUp } = yield* boot;
+    yield* network();
+    const walksBefore = model.walks;
+    const rostersBefore = model.rosters;
+    const checksBefore = model.checks;
+
+    model.current = { ...basis, revision: 2 };
+    model.unrelated = true;
+    yield* catchUp;
+
+    const reused = yield* network();
+    expect(model.walks).toBe(walksBefore);
+    expect(model.rosters).toBe(rostersBefore);
+    expect(model.checks).toBeGreaterThan(checksBefore);
+    expect(reused.value).toMatchObject({
+      reuse: {
+        from: basis,
+        through: { before: basis, after: model.current },
+        verdict: "Unaffected",
+      },
+    });
   }),
 );

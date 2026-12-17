@@ -37,6 +37,7 @@ export interface WorkCell<T> {
   value: T;
   by: Author;
   ref: string;
+  version?: string | number;
 }
 /** A stored cell the host could not read: no value and no caller, only why and where (P-040). */
 type InvalidCell = { invalid: string; ref: string };
@@ -54,7 +55,7 @@ export interface WorkLayer {
   criteria?: DuctsCriteriaLayer;
   /** Who staged each criterion cell and its ref (`criteriaMeta`); a criterion with none resolves invalid. */
   criteriaMeta?: Partial<
-    Record<DuctsCriteriaCell, Pick<WorkCell<unknown>, "by" | "ref"> | InvalidCell>
+    Record<DuctsCriteriaCell, Pick<WorkCell<unknown>, "by" | "ref" | "version"> | InvalidCell>
   >;
   /** Loss-rule key to table (Work `rules`). */
   rules?: Cells<string>;
@@ -80,7 +81,12 @@ function staged<T>(
 ): ValueCell<unknown> {
   if (cell && "invalid" in cell)
     return { value: null, invalid: cell.invalid, author: null, ref: cell.ref };
-  return { value: cell ? value(cell.value) : undefined, author: cell?.by ?? null, ref: cell?.ref };
+  return {
+    value: cell ? value(cell.value) : undefined,
+    author: cell?.by ?? null,
+    ref: cell?.ref,
+    ...(cell?.version == null ? {} : { version: cell.version }),
+  };
 }
 /** A Work criterion as a value layer: the author is its cell's `by`. */
 const authored = <T>(
@@ -91,7 +97,12 @@ const authored = <T>(
   const meta = layer?.criteriaMeta?.[cell];
   return meta && "invalid" in meta
     ? { value: null, invalid: meta.invalid, author: null, ref: meta.ref }
-    : { value, author: meta?.by ?? null, ref: meta?.ref ?? `work:duct-systems/${cell}` };
+    : {
+        value,
+        author: meta?.by ?? null,
+        ref: meta?.ref ?? `work:duct-systems/${cell}`,
+        ...(meta?.version == null ? {} : { version: meta.version }),
+      };
 };
 /** Every model, store, project, firm and default layer cell: no author, and a ref of its tier and location. */
 export const observed = <T>(
