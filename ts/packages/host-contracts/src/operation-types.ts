@@ -64,8 +64,9 @@ const spaceBasisSchema = Schema.Struct({
 
 /**
  * `space.query` input. The document and dated selector live here, never in an outer live-session
- * target: `observationId` is exact (never substituted) and `basis` matches all four fields. Without
- * either, `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
+ * target. An alternative computes over the base point's model state plus the revision's proposed
+ * edits. Otherwise `observationId` is exact and `basis` matches all four fields. With no selector,
+ * `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
  * History point (`x-pe-history-point`) a question the document asked before the point returns its
  * saved answer unchanged; any other is a new answer over that point's own evidence (every capture
  * of the model state it was sealed at, when none is named), labelled `analysis`. `intent: "saved"`
@@ -146,18 +147,25 @@ const spaceQueryCommon = {
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
-  selection: Schema.Struct({
-    intent: Schema.Literals(["saved", "analysis", "live"]),
-    point: Schema.NullOr(Schema.String),
-    laterEvidence: Schema.Array(Schema.String),
-    origin: Schema.Literals(["observed", "proposed"]),
-    alternative: Schema.NullOr(
-      Schema.Struct({
+  selection: Schema.Union([
+    Schema.Struct({
+      origin: Schema.Literal("observed"),
+      alternative: Schema.Null,
+      intent: Schema.Literals(["saved", "analysis", "live"]),
+      point: Schema.NullOr(Schema.String),
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+    Schema.Struct({
+      origin: Schema.Literal("proposed"),
+      alternative: Schema.Struct({
         ...alternativeSelector.fields,
         proposalsSha256: Schema.NullOr(Schema.String),
       }),
-    ),
-  }),
+      intent: Schema.Literal("analysis"),
+      point: Schema.String,
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+  ]),
 };
 /**
  * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)

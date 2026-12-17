@@ -7,7 +7,7 @@
  * - `querySpace`: the host-local `space.query` read. `DesignSelectionResolver` resolves the captures
  *   of one model state (exact ID, a basis's newest, or a point's own), refusing or gapping every
  *   mismatch; then the whole set is verified and replayed once through `SpaceRunner`, which composes
- *   it against its exact sources and alone decides. Never a Revit session, never live.
+ *   it against its exact sources and applies the chosen revision’s proposals before filtering.
  * - Under a History point an asked question returns its saved answer unchanged (`saved`, terminal:
  *   that answer or a refusal); any other is an `analysis` over the point's own model state, or a
  *   named later capture of that same state.
@@ -48,15 +48,7 @@ import {
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
-import {
-  materializePicture,
-  missingPicture,
-  projectionKey,
-  spaceProjectionCodec,
-  spaceProjectionId,
-  spaceSceneCacheKey,
-  withRecipe,
-} from "./recipes.ts";
+import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
 
 /** The `inputSchema` of a manifest whose `replay` is a C# `SpaceObservationSnapshot` v1. */
 export const SPACE_SNAPSHOT_INPUT_SCHEMA = "pe.space-snapshot/1";
@@ -500,8 +492,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
   const raw = response[kind] ?? null;
-  const answer =
-    kind === "scene" ? yield* publishProjection(records, ids, raw, label.alternative) : raw;
+  const answer = kind === "scene" ? yield* publishProjection(records, raw) : raw;
   return {
     kind,
     status: "answered",
@@ -516,15 +507,11 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
 /**
  * The one producer of a projected picture (the scene arm of `space.query`). The engine stages PSC1
  * bytes privately; the host takes and verifies them, checks the header names the replayed opening,
- * publishes the bytes under the projection's cache identity, then retains the public answer (receipt
- * and the projection's own omissions) under the same identity: bytes before references. A pin reads
- * both back; nothing else publishes a projection.
+ * and caches the bytes by digest before withRecipe publishes the durable receipt and omissions.
  */
 const publishProjection = Effect.fn("Space.publishProjection")(function* (
   records: EvidenceSet,
-  ids: ReadonlyArray<string>,
   raw: unknown,
-  alternative: SelectionLabel["alternative"],
 ) {
   const [record] = records;
   const invalid = (message: string) => refused("space.runner-invalid", 502, message);
@@ -558,13 +545,7 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
   if (!parsed.success) return yield* invalid(`Projected scene answer: ${parsed.error.message}`);
   if (parsed.data.artifact.id !== sha256)
     return yield* invalid("The projected answer names another picture");
-  const cache = yield* HeavyReadCache;
-  const stamp = {
-    id: spaceProjectionId(ids, sha256, alternative),
-    capturedAt: record.observedAt,
-  };
-  yield* cache.put(spaceSceneCacheKey(sha256), bytesCacheCodec, staged.scene, stamp);
-  yield* cache.put(projectionKey(stamp.id), spaceProjectionCodec, parsed.data, stamp);
+  yield* (yield* HeavyReadCache).put(spaceSceneCacheKey(sha256), bytesCacheCodec, staged.scene);
   return parsed.data;
 });
 

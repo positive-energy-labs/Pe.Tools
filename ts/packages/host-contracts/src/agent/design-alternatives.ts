@@ -15,8 +15,6 @@ const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** Spatial edits exist only in the Work of a design alternative revision. */
 export const SPACE_PROPOSALS_ROUTE = "space-proposals";
-export const spaceProposalsWork = (document: DocumentKey) =>
-  bindWork(SPACE_PROPOSALS_ROUTE, document);
 
 /* ── Canonical targets ─────────────────────────────────────────────────────────────────────── */
 
@@ -209,7 +207,10 @@ export const alternativeWorkRequestSchema = z.strictObject({
   work: z
     .array(z.strictObject({ key: workKeySchema, doc: z.json() }))
     .min(1)
-    .max(64),
+    .max(64)
+    .describe(
+      `Stage whole Work documents at this revision. For spatial edits use route ${SPACE_PROPOSALS_ROUTE}, binding document, target the document key and doc { edits: [...] }. An empty edits array withdraws the proposals.`,
+    ),
 });
 
 /** A slot's value on one side of a comparison: absent is never spelled as `null`. */

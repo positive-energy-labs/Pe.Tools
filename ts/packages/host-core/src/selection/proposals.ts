@@ -13,8 +13,12 @@ import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 
 const name = z.string().regex(/\S/);
+// SpaceProposals.CanonicalJson omits null members. The host placement is the only one.
 const subject = z.strictObject({
-  placement: z.strictObject({ hostDocumentKey: documentKeySchema, linkUniqueId: name.nullable() }),
+  placement: z.strictObject({
+    hostDocumentKey: documentKeySchema,
+    linkUniqueId: name.nullable().transform((value) => value ?? undefined),
+  }),
   uniqueId: name,
 });
 const xyz = z.tuple([z.number(), z.number(), z.number()]);
@@ -33,7 +37,6 @@ const box = z.strictObject({
   axisY: xyz,
   axisZ: xyz,
   halfSize: z.tuple([length, length, length]),
-  frame: z.enum(["bounds", "symbol"]).optional(),
 });
 const shape = z.union([
   z.strictObject({ category: name, run }),

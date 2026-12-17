@@ -17,12 +17,7 @@ import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-typ
 import { and, eq, gt, lt } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import {
-  HEAVY_READ_KINDS,
-  bytesCacheCodec,
-  cacheKey,
-  jsonCacheCodec,
-} from "../cache/heavy-read-cache.ts";
+import { HEAVY_READ_KINDS, bytesCacheCodec, cacheKey } from "../cache/heavy-read-cache.ts";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb } from "../ports.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
@@ -64,34 +59,17 @@ const recipeSchema = z.strictObject({
 export const spaceSceneCacheKey = (sha256: string) =>
   cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
 
-/** Cache ids are unique per kind: an evidence set (IDs in replay order) projects many scenes. */
-export const spaceProjectionId = (
-  observationIds: ReadonlyArray<string>,
-  scene: string,
-  alternative: SelectionLabel["alternative"] = null,
-) => sha256Hex(canonicalRouteInput([observationIds, scene, alternative]));
-
-/** A projection's public answer (receipt and its own omissions), retained beside its bytes. */
-export type SpaceProjection = z.output<typeof spaceSceneAnswerSchema>;
-export const spaceProjectionCodec = jsonCacheCodec((raw) => spaceSceneAnswerSchema.parse(raw));
-export const projectionKey = (id: string) =>
-  cacheKey(HEAVY_READ_KINDS.spaceProjection, "projection", id);
-
-/** The retained public answer of one projection, or none once evicted. */
-export const readSpaceProjection = Effect.fn("Space.readProjection")(function* (id: string) {
-  return yield* (yield* HeavyReadCache).byId(
-    HEAVY_READ_KINDS.spaceProjection,
-    id,
-    spaceProjectionCodec,
-  );
-});
+/** The durable recipe is the projection receipt. Bind the question, evidence, design and
+ * omissions even when different questions or designs draw identical bytes. */
+const recipeKey = (recipe: z.infer<typeof recipeSchema>) =>
+  `${recipe.digest}|${sha256Hex(canonicalRouteInput(recipe))}`;
 
 const unavailable = (message: string) => () =>
   new Refused({ problem: "space.unavailable", status: 503, message });
 
 /**
  * Keep an answered picture's recipe durably, then give the answer: a recipe that cannot be kept
- * refuses it. One row per (digest, evidence, question); a recipe never changes.
+ * refuses it. One row per distinct projection, including its design revision.
  */
 export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   question: Question,
@@ -118,9 +96,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
       message: `Projected picture has no keepable recipe: ${parsed.error.message}`,
     });
   const recipe = parsed.data;
-  const key = `${recipe.digest}|${sha256Hex(
-    canonicalRouteInput([recipe.contributingObservationIds, question, recipe.alternative]),
-  )}`;
+  const key = recipeKey(recipe);
   yield* (yield* AuthorityDb)
     .tx("space.picture-recipe", (tx) =>
       tx
@@ -139,7 +115,7 @@ export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string)
   const rows = yield* (yield* AuthorityDb)
     .read((db) =>
       db
-        .select({ value: historyKv.value })
+        .select({ key: historyKv.key, value: historyKv.value })
         .from(historyKv)
         .where(
           and(
@@ -154,7 +130,9 @@ export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string)
   return rows.flatMap((row) => {
     try {
       const parsed = recipeSchema.safeParse(JSON.parse(row.value));
-      return parsed.success && parsed.data.digest === digest ? [parsed.data] : [];
+      return parsed.success && parsed.data.digest === digest && recipeKey(parsed.data) === row.key
+        ? [parsed.data]
+        : [];
     } catch {
       return [];
     }

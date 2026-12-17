@@ -6,7 +6,9 @@
  *
  * Space evidence resolves to a set of captures of exactly one model state (`basisId`), never one
  * capture picked from several: Pe.Space composes the set and alone decides whether it answers.
- * - exact `observationId`: that capture alone, or a gap.
+ * - an alternative: the complete base point evidence set, with the exact revision's proposed edits.
+ *   A named capture must belong to this set or be explicitly admitted as additional later evidence.
+ * - otherwise an exact `observationId`: that capture alone, or a gap.
  * - a point: every capture of `point.basisId` committed before its seal; none when the point was
  *   sealed with no attested model state.
  * - a host basis (live or dated): every capture of the newest model state read at that basis.
@@ -31,7 +33,7 @@ import {
 
 /** A Space question's evidence: a side's selection plus the exact selector inside the input. */
 export interface EvidenceAsk {
-  /** Null only for a live exact-ID ask that names no document: the ID alone is the selector. */
+  /** A point, alternative or exact observation can supply the document when none is named. */
   readonly document: DocumentKey | null;
   readonly selection: Omit<DesignSelection, "document">;
   readonly observationId?: string | undefined;

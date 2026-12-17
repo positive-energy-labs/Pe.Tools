@@ -1,6 +1,6 @@
 import {
   bindWork,
-  spaceProposalsWork,
+  SPACE_PROPOSALS_ROUTE,
   canonicalRouteInput,
   documentKeySchema,
   type Claim,
@@ -3143,7 +3143,7 @@ effectTest(
           { document: DOC, point: point.id, name: "Layout B", readings: [], pins: [] },
           by,
         );
-        const key = spaceProposalsWork(DOC);
+        const key = bindWork(SPACE_PROPOSALS_ROUTE, DOC);
         const subject = {
           placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
           uniqueId: "duct",
