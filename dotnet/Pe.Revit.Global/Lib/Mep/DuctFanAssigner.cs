@@ -1,7 +1,11 @@
 using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Failures;
+using Pe.Revit.Operations;
+using Pe.Revit.Rehearsal;
 using Pe.Revit.Tasks;
 using Pe.Shared.RevitData.Ducts;
+using Pe.Shared.RevitData.Rehearsal;
+using Pe.Shared.RevitData.Space;
 using Serilog;
 
 namespace Pe.Revit.Global.Lib.Mep;
@@ -17,7 +21,86 @@ namespace Pe.Revit.Global.Lib.Mep;
 public static class DuctFanAssigner {
     private sealed class Refused(string message) : Exception(message);
 
-    public static DuctAssignFanResult Assign(Document doc, DuctAssignFanRequest request, bool preview) {
+    public static DuctAssignFanResult Assign(
+        Document doc,
+        DuctAssignFanRequest request,
+        bool preview,
+        OperationScope? scope = null,
+        CancellationToken cancellationToken = default
+    ) {
+        if (preview) {
+            var execution = Rehearse(doc, request, new RehearsalRunSpec(
+                Name: "ducts.assign-fan.preview",
+                MutatesExistingElements: true,
+                TrackElementIds: [request.SystemId, request.UnitId],
+                Scope: scope,
+                CancellationToken: cancellationToken));
+            if (execution.Outcome.State == RehearsalState.Cancelled)
+                throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
+            if (execution.Outcome.State == RehearsalState.Incident)
+                throw new InvalidOperationException(execution.Outcome.Reason ?? "Fan assignment preview restoration was uncertain.");
+            if (execution.Outcome.State == RehearsalState.Refused) {
+                var sys = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
+                var sysBefore = sys is null ? null : DuctSnapshots.RevitSystem(sys);
+                return new DuctAssignFanResult(true, request.SystemId, request.UnitId, "refused",
+                    execution.Outcome.Reason ?? "Rehearsal refused by legality gate.", null, null, sysBefore, null);
+            }
+            return execution.Value!;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return AssignCore(doc, request, preview: false);
+    }
+
+    /// <summary>
+    ///     Runs <c>ducts.assign-fan</c> through the single native rehearsal owner (<see cref="RehearsalRunner" />),
+    ///     collecting the system reading and optional region capture inside the Stage B group before rollback.
+    /// </summary>
+    public static RehearsalExecution<DuctAssignFanResult> Rehearse(
+        Document doc,
+        DuctAssignFanRequest request,
+        RehearsalRunSpec? spec = null,
+        Func<RehearsalStepContext, DuctAssignFanResult, SpaceStagingReceipt?>? captureRegion = null,
+        IReadOnlyList<long>? extraSystemIds = null
+    ) {
+        var effectiveSpec = (spec ?? new RehearsalRunSpec(Name: "ducts.assign-fan.preview", MutatesExistingElements: true)) with {
+            MutatesExistingElements = true,
+            TrackElementIds = spec?.TrackElementIds ?? [request.SystemId, request.UnitId]
+        };
+        return RehearsalRunner.RunInPlace(
+            doc,
+            effectiveSpec,
+            executeSteps: ctx => {
+                ctx.ThrowIfCancellationRequested();
+                return AssignCore(doc, request, preview: true);
+            },
+            readAfterCommit: (ctx, result) => {
+                ctx.ThrowIfCancellationRequested();
+                var systems = CollectSystems(doc, result, extraSystemIds);
+                var region = captureRegion?.Invoke(ctx, result);
+                return new RehearsalReadings<DuctAssignFanResult>(result, systems, region);
+            });
+    }
+
+    private static IReadOnlyList<DuctSystem> CollectSystems(
+        Document doc,
+        DuctAssignFanResult result,
+        IReadOnlyList<long>? extraSystemIds
+    ) {
+        var byId = new Dictionary<long, DuctSystem>();
+        if (result.After is { } after) byId[after.Id] = after;
+        else if (result.Before is { } before) byId[before.Id] = before;
+        if (extraSystemIds is not null) {
+            foreach (var id in extraSystemIds) {
+                if (byId.ContainsKey(id)) continue;
+                if (doc.GetElement(id.ToElementId()) is MechanicalSystem m)
+                    byId[id] = DuctSnapshots.RevitSystem(m);
+            }
+        }
+        return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
+    }
+
+    private static DuctAssignFanResult AssignCore(Document doc, DuctAssignFanRequest request, bool preview) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
         var before = system is null ? null : DuctSnapshots.RevitSystem(system);
         DuctAssignFanResult Refuse(string reason, int? connector = null) =>
@@ -31,8 +114,6 @@ public static class DuctFanAssigner {
         }
 
         var diagnostics = new List<(bool IsError, string Message)>();
-        using var all = preview ? new TransactionGroup(doc, DocumentSandbox.TransactionNamePrefix + "Pe Assign Fan (preview)") : null;
-        _ = all?.Start();
         try {
             string check;
             DuctSystem after;
@@ -52,8 +133,6 @@ public static class DuctFanAssigner {
             Log.Error(ex, "ducts.assign-fan {System} <- {Unit} failed", request.SystemId, request.UnitId);
             var detail = string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message));
             return Refuse($"Revit refused and the write rolled back ({ex.Message}{(detail.Length > 0 ? ": " + detail : "")})", port.Id);
-        } finally {
-            _ = all?.RollBack();
         }
     }
 
