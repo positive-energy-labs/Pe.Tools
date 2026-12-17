@@ -26,7 +26,6 @@ import {
 } from "../src/local/rehearsal-worker.ts";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
-import { opResponseSchema } from "../../web/src/host/catalog-client.ts";
 import { effectTest } from "./effect-test.ts";
 import { ok, opRunOk, queueUnresponsive, scriptedCli } from "./j9-worker-cli.ts";
 import { bootSpaceHost } from "./space-host.ts";
@@ -45,7 +44,7 @@ import {
 /** The native rehearsal's wire key: only `dispatchRehearsal` sends it. */
 const NATIVE = "rehearsal.native-run";
 const human = mintContext({ kind: "human", via: "local" });
-const pea = mintContext({ kind: "pea", thread: "thread-lift", via: "mcp" });
+const pea = mintContext({ kind: "pea", context: "context-lift", thread: "thread-lift" });
 
 const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
 const TRIAL_ELEMENT = 900001;
@@ -370,9 +369,9 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
       human,
     );
     expect(resource.status, resource.text).toBe(200);
-    const listed = [
+    const listed: { key: string; responseTypeName?: string; responseSchemaJson?: string }[][] = [
       opsJson.operations,
-      resource.json.value.operations as { key: string; responseSchemaJson?: string }[],
+      resource.json.value.operations,
     ];
     for (const operations of listed) {
       expect(operations.filter((o) => o.key === NATIVE)).toEqual([]);
@@ -381,11 +380,7 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     const [opsRow, resourceRow] = listed.map((ops) => ops.find((o) => o.key === "rehearsal.run")!);
     expect(opsRow!.responseTypeName).toBe("RehearsalAnswer");
     expect(resourceRow!.responseSchemaJson).toBe(opsRow!.responseSchemaJson);
-    // The web reads the same published schema: a bare id or a leaked receipt is refused.
-    const web = await opResponseSchema("rehearsal.run");
-    expect(web.safeParse({ createdUniqueIds: [TRIAL_DUCT], region: { token: "t" } }).success).toBe(
-      false,
-    );
+    // The web reads this same published schema: `apps/web/src/host/catalog-client.test.ts`.
     expect(host.wire.keys().length).toBe(wireBefore);
   } finally {
     await close();
@@ -431,13 +426,11 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
     expect(Object.hasOwn(answer, "ductHeal")).toBe(false);
     expect(published.safeParse(answer).error?.message).toBeUndefined();
 
-    // The web reads the same published schema: a bare id or a leaked receipt is refused.
-    const web = await opResponseSchema("rehearsal.run");
-    expect(web.safeParse(answer).error?.message).toBeUndefined();
-    expect(web.safeParse({ ...answer, createdUniqueIds: [TRIAL_DUCT] }).success).toBe(false);
-    expect(web.safeParse({ ...answer, region: { token: "leaked", chunks: [] } }).success).toBe(
-      false,
-    );
+    // The published schema refuses a bare created id and a leaked staging receipt.
+    expect(published.safeParse({ ...answer, createdUniqueIds: [TRIAL_DUCT] }).success).toBe(false);
+    expect(
+      published.safeParse({ ...answer, region: { token: "leaked", chunks: [] } }).success,
+    ).toBe(false);
 
     // Pea on /call gets the same answer type (this run captures no region).
     state.next = (req) =>
