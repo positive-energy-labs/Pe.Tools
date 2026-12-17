@@ -123,6 +123,7 @@ import {
   writeMember,
 } from "./settings.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
+import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
@@ -866,15 +867,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   );
   type LocalWriteDispatch = (
     localInput: unknown,
-    localScope: unknown,
+    localScope: HostSessionScope | undefined,
     identity: RequestIdentityValue,
   ) => Effect.Effect<unknown, unknown>;
 
-  const homesCtxFor = (localScope: unknown) =>
+  const homesCtxFor = (localScope: HostSessionScope | undefined) =>
     Effect.gen(function* () {
-      const pointer = localScope
-        ? (yield* targetHomes(fleet, localScope as never)).pointer
-        : undefined;
+      const pointer = localScope ? (yield* targetHomes(fleet, localScope)).pointer : undefined;
       return { pointer, homesServices };
     });
 
@@ -933,7 +932,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       if (Object.hasOwn(settingsLocal, localKey)) {
         return yield* Effect.tryPromise({
           try: () =>
-            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
+            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope, {
               caller: identity.caller,
               identity,
               expectedPath: localCtx?.settingPath,
@@ -971,6 +970,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       families: composition.families,
       homesServices,
       nativeRead: revitRead,
+      placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
       downloadVersion: cloudVersionDownloader(aps),
       findings,
