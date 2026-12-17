@@ -316,7 +316,8 @@ public static partial class SpaceReplay {
         SpaceReplayProtocol.SchemaVersion,
         SpaceReplayStatus.Gap,
         provenance,
-        new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId, neededBox),
+        new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId,
+            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null),
         ReplayMs: clock.Elapsed.TotalMilliseconds);
 
     /// <summary>Validates one constituent <see cref="SearchedRegion" /> against the base snapshot region.

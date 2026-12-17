@@ -46,14 +46,16 @@ import {
  * its own; a gap without a box (a focus-element scene with no bounds, a removed observation)
  * acquires nothing and stays the answer.
  */
-const neededBoxSchema = z.strictObject({
-  minX: z.number(),
-  minY: z.number(),
-  minZ: z.number(),
-  maxX: z.number(),
-  maxY: z.number(),
-  maxZ: z.number(),
-});
+const neededBoxSchema = z
+  .strictObject({
+    minX: z.number(),
+    minY: z.number(),
+    minZ: z.number(),
+    maxX: z.number(),
+    maxY: z.number(),
+    maxZ: z.number(),
+  })
+  .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
 type NeededBox = z.infer<typeof neededBoxSchema>;
 
 /** Gaps that say one capture lacks the evidence, so an older capture at the basis may still hold it. */

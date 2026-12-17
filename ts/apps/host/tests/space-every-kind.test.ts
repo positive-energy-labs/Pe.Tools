@@ -118,7 +118,10 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           if (key !== "revit.detail.space-scene") return null;
           const bounds = (body as { bounds?: Record<string, number> }).bounds;
           if (!bounds) return pendingReply;
-          // An acquisition: Revit captures exactly the box it was asked for (empty of elements).
+          // An acquisition: enforce Scene.cs:31-33 strict positive-volume bounds, then capture exactly that box.
+          expect(bounds.minX, "Scene.cs requires minX < maxX").toBeLessThan(bounds.maxX!);
+          expect(bounds.minY, "Scene.cs requires minY < maxY").toBeLessThan(bounds.maxY!);
+          expect(bounds.minZ, "Scene.cs requires minZ < maxZ").toBeLessThan(bounds.maxZ!);
           asked.push(bounds);
           const reach = bounds as unknown as Aabb;
           const staged = stage(live.stateDir, {
@@ -448,6 +451,9 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           if (key !== "revit.detail.space-scene") return null;
           const bounds = (body as { bounds?: Record<string, number> }).bounds;
           if (!bounds) return null;
+          expect(bounds.minX, "Scene.cs requires minX < maxX").toBeLessThan(bounds.maxX!);
+          expect(bounds.minY, "Scene.cs requires minY < maxY").toBeLessThan(bounds.maxY!);
+          expect(bounds.minZ, "Scene.cs requires minZ < maxZ").toBeLessThan(bounds.maxZ!);
           asked.push(bounds);
           const staged = stage(live.stateDir, {
             snapshot: snapshotOf({
@@ -494,6 +500,78 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         expect(live.wire.count() - wireAfterFirst, "second live ask makes zero Revit calls").toBe(
           0,
         );
+      } finally {
+        await live.close();
+      }
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("first live probe ask on a never-captured opening captures a strictly ordered box once and answers", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-space-first-probe-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    try {
+      const asked: Array<Record<string, number>> = [];
+      const live = await bootSpaceHost({
+        stateRoot,
+        doc: DOC,
+        fence: FENCE,
+        sessions: true,
+        reply: (key, body) => {
+          if (key !== "revit.detail.space-scene") return null;
+          const bounds = (body as { bounds?: Record<string, number> }).bounds;
+          if (!bounds) return null;
+          // Mirror Scene.cs:31-33 strict Min < Max guard on every axis.
+          expect(bounds.minX, "Scene.cs requires minX < maxX").toBeLessThan(bounds.maxX!);
+          expect(bounds.minY, "Scene.cs requires minY < maxY").toBeLessThan(bounds.maxY!);
+          expect(bounds.minZ, "Scene.cs requires minZ < maxZ").toBeLessThan(bounds.maxZ!);
+          asked.push(bounds);
+          const staged = stage(live.stateDir, {
+            snapshot: snapshotOf({
+              token: `first-probe-${asked.length}`,
+              revision: 9,
+              observedAt: "2026-12-16T11:00:00Z",
+              reach: bounds as unknown as Aabb,
+              sources: [hostSource(9)],
+              placed: [],
+              chunks: [],
+            }),
+          });
+          return { evidence: { documentKey: DOC, staging: staged.receipt } };
+        },
+      });
+      try {
+        const liveAsk = async (question: unknown) => {
+          const res = await live.http(
+            "/call",
+            { key: "space.query", request: { documentKey: DOC, question } },
+            human,
+            { document: DOC },
+          );
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
+        };
+
+        const probe = QUESTIONS.probe(0);
+        const first = await liveAsk(probe);
+        expect(asked, "first live probe ask captures one strictly ordered column box").toEqual([
+          { minX: 14.5, minY: 9.5, minZ: 0.5, maxX: 15.5, maxY: 10.5, maxZ: 7.5 },
+        ]);
+        expect(first.status, JSON.stringify(first.gap)).toBe("answered");
+        expect(first.provenance?.observationId).toMatch(/^[0-9a-f]{64}$/);
+
+        const wireAfterFirst = live.wire.count();
+        const second = await liveAsk(probe);
+        expect([second.status, second.provenance?.observationId]).toEqual([
+          "answered",
+          first.provenance.observationId,
+        ]);
+        expect(
+          live.wire.count() - wireAfterFirst,
+          "second live probe ask makes zero Revit calls",
+        ).toBe(0);
       } finally {
         await live.close();
       }

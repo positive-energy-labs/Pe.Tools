@@ -22,7 +22,7 @@ public sealed class SpaceZeroEvidenceTests {
     private static readonly double[] Identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     private static readonly Aabb TinyRemoteReach = new(-1000, -1000, -1000, -999, -999, -999);
 
-    private static SpaceObservationSnapshot BuildNonCoveringSnapshot() {
+    private static SpaceObservationSnapshot BuildSnapshotWithReach(Aabb reach, string obsId = "obs-tiny-remote") {
         var host = new SourceObservation(
             HostPlacement,
             "host-doc",
@@ -34,22 +34,22 @@ public sealed class SpaceZeroEvidenceTests {
             "host-doc",
             OpenFence,
             9,
-            TinyRemoteReach,
+            reach,
             new Resolved(
                 [SourceKind.Host],
                 [],
                 [PrimKind.Solid, PrimKind.Mesh],
                 [],
                 [],
-                TinyRemoteReach,
-                [BoxCoverage.BoxCorners(TinyRemoteReach)],
+                reach,
+                [BoxCoverage.BoxCorners(reach)],
                 "native-mesh",
                 true),
             [],
             [host]);
         return new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion,
-            "obs-tiny-remote",
+            obsId,
             FixedObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
@@ -57,6 +57,14 @@ public sealed class SpaceZeroEvidenceTests {
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])],
             []);
+    }
+
+    private static SpaceObservationSnapshot BuildNonCoveringSnapshot() => BuildSnapshotWithReach(TinyRemoteReach);
+
+    private static void AssertStrictlyOrdered(Aabb box, string label) {
+        Assert.That(box.MinX, Is.LessThan(box.MaxX), $"{label}: MinX < MaxX");
+        Assert.That(box.MinY, Is.LessThan(box.MaxY), $"{label}: MinY < MaxY");
+        Assert.That(box.MinZ, Is.LessThan(box.MaxZ), $"{label}: MinZ < MaxZ");
     }
 
     private static SpaceReplayResponse ExecuteZeroEvidence(SpaceReplayQuestion question) =>
@@ -101,7 +109,7 @@ public sealed class SpaceZeroEvidenceTests {
             (
                 "probe",
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Probe, Probe: new ProbeRequest(regionBox, [15, 10, 4], MaxDistanceFt: 3.5)),
-                new Aabb(15, 10, 0.5, 15, 10, 7.5),
+                new Aabb(14.5, 9.5, 0.5, 15.5, 10.5, 7.5),
                 true
             ),
             (
@@ -125,7 +133,7 @@ public sealed class SpaceZeroEvidenceTests {
             (
                 "containment",
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Containment, Containment: new PointContainmentRequest([12.5, 7.5, 4.25])),
-                new Aabb(12.5, 7.5, 4.25, 12.5, 7.5, 4.25),
+                new Aabb(12.0, 7.0, 3.75, 13.0, 8.0, 4.75),
                 true
             ),
             (
@@ -153,6 +161,7 @@ public sealed class SpaceZeroEvidenceTests {
             Assert.That(zeroResp.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach), name);
             Assert.That(zeroResp.Gap.RegionGap, Is.EqualTo(RegionGap.OutsideReach), name);
             Assert.That(zeroResp.Gap.NeededBox, Is.EqualTo(expectedBox), name);
+            AssertStrictlyOrdered(zeroResp.Gap.NeededBox!.Value, name);
             Assert.That(zeroResp.Provenance.ObservationId, Is.EqualTo(string.Empty), name);
 
             if (compareWithSnapshot) {
@@ -251,5 +260,76 @@ public sealed class SpaceZeroEvidenceTests {
         Assert.That(strayChunk.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(strayChunk.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
         Assert.That(strayChunk.Gap.NeededBox, Is.Null);
+    }
+
+    [Test]
+    public void ProbeContainmentAndDegenerateCensus_NeededBoxIsStrictlyOrderedContainsAskAndAnswersOnReask() {
+        var regionBox = new Region("box", Box: [0, 0, 0, 32, 20, 12]);
+        var cases = new (string Name, SpaceReplayQuestion Question, Aabb RawAsked)[] {
+            (
+                "probe",
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Probe,
+                    Probe: new ProbeRequest(regionBox, [15, 10, 4], MaxDistanceFt: 3.5)),
+                new Aabb(15, 10, 0.5, 15, 10, 7.5)
+            ),
+            (
+                "containment",
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Containment,
+                    Containment: new PointContainmentRequest([12.5, 7.5, 4.25])),
+                new Aabb(12.5, 7.5, 4.25, 12.5, 7.5, 4.25)
+            ),
+            (
+                "degenerate-census",
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Census,
+                    Census: new CensusRequest([10, 0, 0, 10, 20, 12])),
+                new Aabb(10, 0, 0, 10, 20, 12)
+            ),
+        };
+
+        var remoteSnapshot = BuildNonCoveringSnapshot();
+        var emptyChunks = new Dictionary<string, byte[]>();
+
+        foreach (var (name, question, rawAsked) in cases) {
+            var zeroGap = ExecuteZeroEvidence(question);
+            Assert.That(zeroGap.Status, Is.EqualTo(SpaceReplayStatus.Gap), name);
+            Assert.That(zeroGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach), name);
+            var needed = zeroGap.Gap.NeededBox!.Value;
+            AssertStrictlyOrdered(needed, $"{name} zero-evidence");
+            Assert.That(needed.Contains(rawAsked), Is.True, $"{name}: NeededBox must contain asked geometry");
+
+            var withEvidenceGap = SpaceReplay.Execute(
+                new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, remoteSnapshot, question),
+                emptyChunks);
+            Assert.That(withEvidenceGap.Status, Is.EqualTo(SpaceReplayStatus.Gap), $"{name} with-evidence");
+            Assert.That(withEvidenceGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach), $"{name} with-evidence");
+            Assert.That(withEvidenceGap.Gap.NeededBox, Is.EqualTo(needed),
+                $"{name}: with-evidence and zero-evidence NeededBox must match");
+
+            // Capturing exactly NeededBox must cover the question so re-asking answers, not another gap.
+            var captured = BuildSnapshotWithReach(needed, $"obs-captured-{name}");
+            var reasked = SpaceReplay.Execute(
+                new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, captured, question),
+                emptyChunks);
+            Assert.That(reasked.Status, Is.EqualTo(SpaceReplayStatus.Answered),
+                $"{name}: re-asking over NeededBox capture failed with {reasked.Gap?.Kind}: {reasked.Gap?.Reason}");
+        }
+    }
+
+    [Test]
+    public void SpaceReplayGap_MakesDegenerateNeededBoxUnrepresentable() {
+        var degenerateColumn = new Aabb(15, 10, 0.5, 15, 10, 7.5);
+        var degeneratePoint = new Aabb(1, 2, 3, 1, 2, 3);
+        var inverted = new Aabb(5, 0, 0, 1, 2, 3);
+
+        Assert.Throws<ArgumentException>(() =>
+            new SpaceReplayGap(SpaceReplayGapKind.OutsideReach, "bad", RegionGap.OutsideReach, NeededBox: degenerateColumn));
+        Assert.Throws<ArgumentException>(() =>
+            new SpaceReplayGap(SpaceReplayGapKind.OutsideReach, "bad", RegionGap.OutsideReach, NeededBox: degeneratePoint));
+        Assert.Throws<ArgumentException>(() =>
+            new SpaceReplayGap(SpaceReplayGapKind.OutsideReach, "bad", RegionGap.OutsideReach, NeededBox: inverted));
+
+        var valid = new SpaceReplayGap(SpaceReplayGapKind.OutsideReach, "ok", RegionGap.OutsideReach,
+            NeededBox: new Aabb(0, 0, 0, 1, 1, 1));
+        Assert.Throws<ArgumentException>(() => _ = valid with { NeededBox = degenerateColumn });
     }
 }

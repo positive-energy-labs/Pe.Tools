@@ -271,16 +271,76 @@ public sealed record SpaceReplayQuestion(
 
 /// <summary>Named refusal describing why an offline replay could not certify an answer.
 /// When <see cref="Kind" /> is <see cref="SpaceReplayGapKind.OutsideReach" />, <see cref="NeededBox" />
-/// carries the host-internal-ft bounding box the engine needs covered so the host can acquire it directly.</summary>
-public sealed record SpaceReplayGap(
-    SpaceReplayGapKind Kind,
-    string Reason,
-    RegionGap? RegionGap = null,
-    string? ChunkSha256 = null,
-    Placement? Placement = null,
-    string? SubjectUniqueId = null,
-    Aabb? NeededBox = null
-);
+/// carries a finite, strictly ordered (<c>Min &lt; Max</c> on all three axes) host-internal-ft bounding box
+/// the engine needs covered so the host can pass it straight to <c>revit.detail.space-scene</c>.</summary>
+public sealed record SpaceReplayGap {
+    /// <summary>Half-extent (host internal feet) added to each side of a degenerate axis (<c>Min == Max</c>,
+    /// such as a vertical probe column or containment point) so every <see cref="NeededBox" /> has strictly
+    /// positive volume for <c>revit.detail.space-scene</c> while containing the asked geometry.</summary>
+    public const double MinNeededBoxHalfExtentFt = 0.5;
+
+    private readonly Aabb? _neededBox;
+
+    public SpaceReplayGapKind Kind { get; init; }
+    public string Reason { get; init; }
+    public RegionGap? RegionGap { get; init; }
+    public string? ChunkSha256 { get; init; }
+    public Placement? Placement { get; init; }
+    public string? SubjectUniqueId { get; init; }
+
+    public Aabb? NeededBox {
+        get => this._neededBox;
+        init {
+            if (value is { } b && !IsStrictlyOrderedFinite(b))
+                throw new ArgumentException(
+                    "NeededBox must be finite and strictly ordered (Min < Max on all three axes); use SpaceReplayGap.AcquirableBox.",
+                    nameof(value));
+            this._neededBox = value;
+        }
+    }
+
+    public SpaceReplayGap(
+        SpaceReplayGapKind Kind,
+        string Reason,
+        RegionGap? RegionGap = null,
+        string? ChunkSha256 = null,
+        Placement? Placement = null,
+        string? SubjectUniqueId = null,
+        Aabb? NeededBox = null
+    ) {
+        this.Kind = Kind;
+        this.Reason = Reason;
+        this.RegionGap = RegionGap;
+        this.ChunkSha256 = ChunkSha256;
+        this.Placement = Placement;
+        this.SubjectUniqueId = SubjectUniqueId;
+        this.NeededBox = NeededBox;
+    }
+
+    /// <summary>Normalizes any finite ordered reach (<c>Min &lt;= Max</c>) into a strictly ordered capture box
+    /// (<c>Min &lt; Max</c> on every axis) by expanding degenerate axes by <see cref="MinNeededBoxHalfExtentFt" />
+    /// on each side; non-degenerate axes are unchanged.</summary>
+    public static Aabb AcquirableBox(Aabb askedReach) {
+        static (double Min, double Max) Axis(double min, double max) {
+            if (double.IsNaN(min) || double.IsInfinity(min) || double.IsNaN(max) || double.IsInfinity(max) || min > max)
+                throw new ArgumentException("Asked reach must be finite and ordered (Min <= Max).", nameof(askedReach));
+            return min < max ? (min, max) : (min - MinNeededBoxHalfExtentFt, max + MinNeededBoxHalfExtentFt);
+        }
+        var (minX, maxX) = Axis(askedReach.MinX, askedReach.MaxX);
+        var (minY, maxY) = Axis(askedReach.MinY, askedReach.MaxY);
+        var (minZ, maxZ) = Axis(askedReach.MinZ, askedReach.MaxZ);
+        return new Aabb(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    private static bool IsStrictlyOrderedFinite(Aabb b) =>
+        !double.IsNaN(b.MinX) && !double.IsInfinity(b.MinX)
+        && !double.IsNaN(b.MinY) && !double.IsInfinity(b.MinY)
+        && !double.IsNaN(b.MinZ) && !double.IsInfinity(b.MinZ)
+        && !double.IsNaN(b.MaxX) && !double.IsInfinity(b.MaxX)
+        && !double.IsNaN(b.MaxY) && !double.IsInfinity(b.MaxY)
+        && !double.IsNaN(b.MaxZ) && !double.IsInfinity(b.MaxZ)
+        && b.MinX < b.MaxX && b.MinY < b.MaxY && b.MinZ < b.MaxZ;
+}
 
 /// <summary>Dated provenance preserved on every replay response, including gaps.</summary>
 public sealed record SpaceReplayProvenance(
