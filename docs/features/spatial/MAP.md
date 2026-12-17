@@ -1,84 +1,105 @@
-# Model knowledge map
+# The living project map
 
-[Decision](../../adr/0074-model-knowledge.md) · [Native evidence](READING-REVIT.md) · [Owner rulings](LEDGER.md)
+**Ask Pea for three layouts.** Inspect any one in 3D, compare its engineering consequences, then close Revit and ask something new. Tomorrow, find which option a colleague’s change affected. Adopt one without losing hand edits. Build it only after checking the actual result in Revit.
 
-**One project, two customers.** Open the web 3D picture, inspect a fitting and ask Pea for another route through that same space. Move an obstacle. Both should explain the change, reuse unaffected work and agree about what is still unknown.
+[Design alternatives](../../adr/0075-design-alternatives-and-rehearsals.md) · [Model knowledge](../../adr/0074-model-knowledge.md) · [Native measurements](READING-REVIT.md) · [Owner decisions](LEDGER.md)
 
 ## Nouns and invariants
 
-- Fix source, opening, change order and session guarantees in Pe.Revit.Sdk, including installed components. Space owns geometry and coverage. Family Foundry owns family meaning. Host owns publication and process management. Keep rendering and picking in the web client.
-- One SDK change stream replaces the three direct cache listeners in SpaceWorld, DocumentCacheMaintenance and SyncDigestStore. Preserve sync thresholds, immediate eviction, rekey and close. Avoid a second edit clock in the host.
-- Persist searched regions, source-local inputs, each placement and omissions. A scene can inform routing only to its proven coverage. A surface miss cannot rule out containment. Native-only curves stay native.
-- References only, in Git by SHA: original picture, sidecar and worker `587158046`, parked integration `74f455c15` from `826eff15d`, Placement `bb837ede9`. Reuse proven behavior selectively. Keep their maps, conflicting ADR numbers and speculative test suites out.
+```text
+SDK identity, edits + native reads + verified files → dated observations
+Work checkpoint → A / B / C → selected edits + any rehearsed effects
+                         ↓
+             One view of the chosen design
+             ├─ Space → queries, scenes, picks
+             ├─ Domain reads → calculations, grids, dependencies
+             └─ Timeline → evidence, intent, decisions and outcomes
+```
+
+- The host publishes immutable bytes before references. Distinguish occurrence, content, placement and searched extent. Empty space is evidence. Missing evidence stays visible. Never equate an unsaved element version with content.
+- The SDK owns change order and native lifetimes. Space owns geometry. Each domain decides relevance from the same changes. A new entrant can matter to a region that contained nothing. Preserve uncertainty when the interval is incomplete.
+- The external engine answers exploration online and offline. Revit acquires native facts, performs rehearsals and verifies writes. Reuse the same portable math for final checks. Only the actual opening sees unsaved changes.
+- Start from landed main `b41e7db7b`. Treat Turbo `9f9fee99f` as experimental evidence. Recover ideas individually. Never introduce its two incompatible PESB layouts or a second router.
 
 ## Ordered deletable slices
 
-Provisional hours, production lines touched and expected net direction. Each row names the journey that could disprove it and the paths to observe.
+Estimates cover hours, approximate production lines touched and net direction. Reprice after the experiments. J numbers identify real journeys. Paths include callers and shared contracts where they affect the answer.
 
-Wave: 0 mk/baseline
-Estimate: mk/baseline 2h 0L 0
+Wave: 0 lp/measure lp/rehearse-probe
+Estimate: lp/measure 3h 0L 0
+Estimate: lp/rehearse-probe 5h 0L 0
 
-**J0 · Fix the instrument.** Adapt [the browser drive](../../../tools/space-proof/picture.ts) under [acceptance](../../../tools/acceptance.py) with web enabled. Record actual page requests. Replace fixed sleeps, the stale link-box sequence and broken scope-ids import. Rehearse on main. Compare the original experiment on matching workloads only.
+**J0 · Establish the comparison.** In `tools/space-proof` drive real Chromium and Pea on the same pinned Chadds corridor, Cleremont rotated RVT placements and Walden missing links. Choose native witnesses before seeing product output. Verify actual response bodies, picked subjects and coordinates. Inject a refused probe, swapped scene and old route. The checker must reject all three even on exit zero. Price current owners and last callers before replacement.
 
-Wave: 1 mk/edits mk/space mk/picture
-Estimate: mk/edits 3h 600L +
-Estimate: mk/space 5h 3000L +
-Estimate: mk/picture 3h 850L 0
+**J1 · Determine where rehearsal works.** On disposable copies run the same Placement conversion and bespoke script. Compare regenerate then rollback, inner commit then group rollback, and a real build on another copy. Use only applicable arms. Observe `Pe.Revit.Scripting`, `Pe.Revit.Placement`, `Pe.Revit/Operations`, SDK `Documents` and `Pe.Revit.Tests/Proofs`.
 
-**J2 · One observation.** Land the shared SDK contract first. Drive consecutive unsaved edits, another opening, undo and empty-ID rollback. A false “unaffected” or a surviving parallel tracker fails. Observe SDK `Pe.Revit.Loader/Documents`, Pe.Tools `dotnet/Pe.Revit`, `Pe.Revit.Global/Services/Host` and `Pe.Revit.Space/SpaceWorld.cs`.
+| Experiment | Decision it controls |
+|---|---|
+| Compare actual fittings, connector topology, schedule cells, system flow, connectivity and pressure at each stage. | Admit each method only for facts matching the real build. Record unsettled calculations as unknown. |
+| On a private file central compare all owned elements and worksets before and after existing-element edits and an additive terminal connection. Include a known borrowing control. | Any new borrowing rules out that in-place case. No inference from file central to cloud. |
+| Change a type, joined host and terminal. Compare event IDs with independently enumerated geometry and calculated changes on a small model. Include a nested rollback. | Use IDs to find candidates. Widen a missed search or report its gap. Avoid a full scan on every ordinary script. |
+| Start dirty, edit twice, delete a draft, restore. Repeat 20 times. Check geometry, draft identity, ownership, cache reuse, latency and retained RAM. | A phantom obstacle, lost edit or unconfirmed rollback fails. Measure recovery after close. Preserve normal invalidation on uncertain edits. |
+| Compare three options on one warm detached worker against in-place attempts. Include startup, model opening, links, cancellation and memory after shutdown. | Use isolation where justified. Label the exact saved basis. If a faithful copy cannot be acquired, keep sketches available and decline native rehearsal. |
 
-**J1 · Space and web picture.** Share acquisition across the actual picture and varied Pea questions. Port containment and route search here. Prove a useful pinned detour on a real terminal pair. Refuse false clearance across an unseen corner or missing link. Observe `dotnet/Pe.Space` (new), `Pe.Revit.Space`, `Pe.Shared.RevitData/Space`, `ts/apps/web/src/scene`, `ts/products/ducts` and the document-profiler Pod.
+Wave: 1 lp/evidence lp/ifc
+Estimate: lp/evidence 6h 1900L +
+Estimate: lp/ifc 4h 750L +
 
-Wave: 2 mk/relevance
-Estimate: mk/relevance 4h 850L +
+**J2 · Grow coverage.** Acquire adjacent A and B, then ask across both. Remove a thin strip and expect a gap. Move a link, edit twice without saving and reopen. Reuse matching source-local bytes across placements. Compare with fresh extraction. Prioritize the requested area, yield between new chunks, cancel and resume without re-exporting the prefix. Observe SDK `Documents`, `dotnet/Pe.Shared.RevitData/Space`, `Pe.Revit.Space`, `ts/packages/host-core/src/space` and host blob storage.
 
-**J3 · One edit, two domains.** Place a family instance in an empty route. Pea must explain both the obstacle and count change from the same edit. Main already reuses authored families. Also show a known-unaffected host read avoids Prepare and Extract. Change a type and delete an instance. Compare with fresh reads. Observe `Pe.Revit.DocumentData/Families`, `ts/products/families/host`, `heavy-read-stores.ts` and `host-core/src/cache`.
+**J3 · Skip expensive IFC expansion.** Bind the actual Chadds file to its source revision, units and placement. Compare independent native surfaces and picks, including a deliberately offset placement, replacement and unsupported shapes. Only verified coverage may inform exploratory answers. Keep native acquisition for RVT, missing or unsupported inputs. Kill the adapter if real end-to-end benefit disappears. Observe `Pe.Space`, `Pe.Revit.Space/Partition.cs` and `ts/apps/host/src/local`.
 
-Wave: 3 mk/offline
-Estimate: mk/offline 5h 1500L +
+Wave: 2 lp/engine lp/picture
+Estimate: lp/engine 7h 3500L -
+Estimate: lp/picture 5h 2000L -
 
-**J4 · Close Revit.** Restart the host, ask a new covered question, then cross the boundary. Resolve dated observations before live session selection. Require zero Revit calls, honest gaps and the same geometry in scripts. Verify a packaged Pe.Space runner in Sandbox without a checkout. Observe `ts/apps/host/src/local`, host-core, MCPs, scripting and `product.payloads.json`.
+**J4 · One spatial engine.** A focus-element request must produce reusable evidence. Restart the host with Revit closed. Ask new census, slice, probe, sweep and route questions from Pea and a Pod. Check bounded answers, omissions, containment, witnesses and zero native calls. Exercise the installed runner without a checkout. Observe `dotnet/Pe.Space`, `Pe.Space.Runner`, `Pe.Revit.Global/Services/Host/SpaceOps.cs`, `host-core/src/space`, `space-runner.ts` and `product.payloads.json`.
 
-Wave: 4 mk/history mk/acquire
-Estimate: mk/history 4h 1100L +
-Estimate: mk/acquire 4h 850L +
+**J5 · One picture.** In `ts/apps/web/src/scene` and `ts/products/ducts` drive overview → detailed → extend reach → orbit → cut → pick → another system → return. Compare picked IDs, transforms and dimensions against J4 and native truth. After an edit, acquire only affected or missing inputs where proven. Reuse the same geometry for scene projection. Measure wire size and decode before choosing a codec. Preserve the document-profiler Pod.
 
-**J5 · Revisit a sync.** Two locals of a disposable central. Move a wall, sync both, undo, repeat identical content, miss a capture, restart and evict cache. Check the exact wall and distinct syncs in Timeline. Replay a new question from retained data. Preserve handoff while the host is down. Observe `Pe.Revit.DocumentData/Versions`, `ElementDigestOps`, `SyncDigestStore` and `shell-timeline.ts`.
+Wave: 3 lp/work lp/domains
+Estimate: lp/work 5h 1500L +
+Estimate: lp/domains 6h 2300L -
 
-**J6 · Protect designing.** Begin measuring in J1. Compare incremental collection with an automatic saved-model worker on the same expensive backlog. Include startup, worker document close, memory recovery, cancellation and priority changes. Require measured benefit before expanding dispatch. A worker cannot replace unsaved data. Concurrent cloud opens have precedent. Verify revision and links separately. Observe `adaptive-work.ts`, family worker, SDK lifecycle and `Partition.cs`.
+**J6 · Fork a decision.** Save three named fan, duct and schedule alternatives from one checkpoint. Preserve related Work, script content, inputs and evidence through eviction, restart and undo-history pruning. Change a hand-edited field and adopt one option. A silent overwrite, partial adoption or Revit mutation fails. Observe `host-core/src/history`, `host-core/src/journal`, `host-contracts/src/agent` and `pe-routes.ts`.
 
-Wave: 5 mk/placement
-Estimate: mk/placement 5h 1600L -
+**J7 · One edit, different answers.** Move a family into an empty route. Prove the route changes while family definitions survive. Change airflow without moving geometry. Compare schedule, Ducts and Fans results to fresh readings. Show an unrelated edit avoids native work in a mature non-spatial consumer. Include a type change and missing interval. Observe `DocShadow.cs`, `ts/products/families`, `ts/products/ducts`, `schedule-actions.ts`, `heavy-read-stores.ts` and `host-core/src/cache`.
 
-**J7 · Build the route.** Drag a draft, add a late obstacle and catch a failed Commit inside a script. Verify the draft survived and no partial fittings remain. Remove the obstacle, convert, inspect actual joints and clearance, Keep, undo and reopen. Exercise automatic conversion too. Observe `dotnet/Pe.Revit.Placement`, scripting and Space.
+Wave: 4 lp/alternatives lp/native
+Estimate: lp/alternatives 5h 1500L +
+Estimate: lp/native 6h 2000L +
+
+**J8 · Ask about an unbuilt design.** Move a fan from outside the question into an observed aisle, replace a duct and add a proposed pipe. Resolve edits before filtering. Check both positions, a clash between proposals and an untouched sibling placement. Pea and the web must agree. Switch back to observed reality. Observe `Pe.Space`, host view selection, web scene and Work.
+
+**J9 · Learn from rehearsal.** Use J1’s surviving methods. Materialize the specified edits, collect the changed region and named system readings, then verify restoration. Reconcile a Revit-created fitting once. Ask a new section question offline inside that region. Edit the recipe and show the old rehearsal only in history. Real-model lookups must never return trial facts. Interrupt a run and check actual state. Observe J1 paths, SDK, `DuctHealer.cs`, fan assignment and publication.
+
+Wave: 5 lp/timeline lp/build
+Estimate: lp/timeline 5h 1800L +
+Estimate: lp/build 4h 1250L 0
+
+**J10 · Page through the decision.** In Timeline compare all three options with the original and today. From two private locals sync an obstacle into the chosen route, repeat identical content, miss a capture, restart and clear disposable cache. Identify the affected proposal and why. Preserve distinct events, gaps, dated pictures and links to Work, scripts and receipts. Observe `sync-handoff.ts`, `shell-timeline.ts`, `ts/apps/web/src/work`, sync digests and checkpoint history.
+
+**J11 · Build the winner.** Recheck live targets. Add a late blocker, catch refusal and inspect the retained draft and absence of partial fittings. Remove it, convert, verify actual joints and clearance against the rehearsal, Keep, undo and reopen. Exercise automatic conversion. A real action gets its own receipt. Sync remains separate. Observe `Pe.Revit.Placement`, scripting, Space and Work retirement.
 
 ## Deletion criteria
 
-| Replace | Proof before removal |
+| Retire at the owning cut | Evidence that must survive |
 |---|---|
-| Three listeners, duplicate family and host freshness guesses | J2/J3 preserve unrelated browser, parameter and apply protections. |
-| Revit pack writer, lock and prune policy, duplicate web coverage decisions | J1/J4 preserve warm parity, offline behavior, corruption and eviction handling. Host publishes bytes before references. Preserve GPU resource caching. |
-| Independent snapshot lookup and corridor copies | J5 preserves retained evidence and gaps. |
-| Placement Router, Obstacles, collision decisions in Report.Scan and last-solve file authority | J7 covers Engine, DuctPlacer and Fluent. Preserve pins, construction constraints and comparison reports. |
+| J2–5 · Repeated scene generation per acquisition slice, duplicate spatial lookup in `SessionAcquisition` and `CroppedPictures`, newest-single-capture selection in `replay.ts` | Warm reuse, bounded storage, corrupt/missing chunks, honest partial coverage, responsive browser and clean shutdown |
+| J4–5 · Separate live and offline question dispatch, redundant scene encoding and staging once the replacement serves every caller | Installed and script access, native accuracy, profiler compatibility and GPU resource cleanup |
+| J6–7 · Competing freshness guesses and duplicate history copies for migrated reads | Domain-specific dependencies, saved readings, hand edits and unknown intervals |
+| J8–11 · Duplicate rollback orchestration in supported previews and independent proposal collision decisions | Domain checks, ownership protection, failure diagnostics, rollback and live verification |
 
-### Minimum real drive
-
-1. **Freeze the answer key first.** On a disposable central with two locals, the independent driver records a fitting, path and bounds directly from Revit. Choose these before seeing product IDs or crop. Keep the same question throughout.
-2. **Follow one edit.** In B add an instance inside A's empty path. Record its native identity and geometry. Sync both. Check the picture's pick, Pea's withdrawal of the route, a viable detour, the family count and a refused conversion with the draft intact. Undo in B and sync again. Reopen and distinguish three syncs even when first and last look alike. With Revit closed, ask about the middle state and a region outside coverage.
-3. **Challenge the checker.** Substitute the old route and picture for the middle state. The same checker must catch the specific intersection or missing obstacle even with revision labels hidden. Check rotated placements on Cleremont, CAD heights, enclosed solids, actual joints and persisted Takeoff areas separately.
-4. **Time a busy project separately.** Chadds with dense IFC loaded. In Chromium, SA 7 Overview → Detailed → radius change → orbit → cut → pick → EX 7 → return. Probe, slice and sweep the same place, then extend beyond coverage. Compare cold, varied warm, post-edit and reopened runs without expensive reference reads. Measure first successful pick, detail readiness, Pea latency, longest and cumulative stalls, native walks, disk and retained memory after query and close. Require improvement beyond baseline noise in both products. Report cold penalties.
-
-### Test cuts
-
-- Leave the twelve experimental Host files behind. Use the existing [publication](../../../ts/apps/host/tests/host-publication.test.ts) and [storage](../../../ts/packages/host-core/tests/cache-history.test.ts) harnesses for unique custody, dispatch and recovery obligations.
-- Fold overlapping scene checks into [scoped reads](../../../dotnet/Pe.Revit.Tests/Proofs/SpaceScopedVerbProofTests.cs). Keep independent geometry controls and [interrupted writes](../../../dotnet/Pe.Revit.Tests/Proofs/SpaceGeometryOwnershipProofTests.cs) through cutover.
-- One Placement fixture. Combine repeated happy paths. Keep caught conversion failures distinct from escaped exceptions because script rollback can mask partial conversion. Remove a unique witness only after its replacement catches the original failure. Count net production and tests separately against main.
+Aim for net production shrinkage. Count production and tests separately against the frozen base. Record last caller, actual net change and the new capability paying for any growth per cut. Collapse duplicate harnesses when a real drive catches the original failure. Carry no permanent second owner for an experiment.
 
 ## Risk tier per surface
 
-Highest stakes here are SDK identity, loss of retained history, conversion rollback and installed execution. Offline and browser proofs cannot certify native writes.
+- **Critical** — SDK identity, worksharing, retained evidence, atomic adoption, scripts and writes. Use disposable models. File, network and other-document effects can escape transaction rollback. Never claim arbitrary code is isolated by rollback.
+- **High** — installed runner, IFC transforms, coverage, public contracts. A sketch or dated observation never authorizes a write.
+- **Measured throughout** — compare equal workloads from J0. Record first useful picture, varied warm questions, edit then ask, total wall time, longest and cumulative Revit holds, retained process memory and bytes. A shorter maximum stall alone cannot win. One minute once can be tolerable, two are marginal, three mostly blocked or repeated 20-second interruptions are poor.
 
 ## Decision log
 
-- 2026-12-16 · Personal first. Shared history, archive backfill, scheduler tuning and wider cleanup follow. Existing unrelated failures may be skipped by matching their baseline signatures.
-- Pending · On manual conversion, restore the editable draft on collision or an unresolved required check. Successful Commit stays replaceable until Keep. Automatic success keeps the result.
+- 2026-12-17 · Personal first. Space and the picture lead, general caching follows closely, Placement proves action. Timeline is a deliverable. Migrate mature consumers while preserving Takeoffs and Partition for their later redesign.
+- 2026-12-17 · Pea can initiate useful rehearsals within measured budgets. Prefer nearby opportunistic acquisition. Defer continuous whole-project learning, persistent autonomous workers, team replication, archive backfill, general merge and arbitrary reversible mutation.
+- Open until J1 · Native method per fact, worker break-even and SDK treatment of confirmed temporary edits. Record the measured choice here. A failed optimization leaves the supported path in place.
