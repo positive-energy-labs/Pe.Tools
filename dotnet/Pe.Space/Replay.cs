@@ -362,7 +362,8 @@ public static class SpaceReplay {
         PrimRow[] Rows,
         int[] RowTriOffsets,
         Triangle3[] Triangles,
-        IReadOnlyList<PlacedElementData> Elements
+        IReadOnlyList<PlacedElementData> Elements,
+        long? LinkInstanceId = null
     );
 
     /// <summary>
@@ -412,6 +413,10 @@ public static class SpaceReplay {
             _ => new Dictionary<string, PlacedElementRef>(StringComparer.Ordinal));
         var kindByPlacement = new Dictionary<Placement, SourceKind>();
         var docKeyByPlacement = new Dictionary<Placement, string?>();
+        var linkIdByPlacement = new Dictionary<Placement, long?>();
+        var nameByPlacement = new Dictionary<Placement, string?>();
+        var sdkSourceByPlacement = new Dictionary<Placement, string?>();
+        SceneLevels? mergedLevels = first.Levels;
 
         var latestObservedAt = first.ObservedAt;
 
@@ -452,6 +457,7 @@ public static class SpaceReplay {
                     RegionGap.BroaderRules);
 
             if (snap.ObservedAt > latestObservedAt) latestObservedAt = snap.ObservedAt;
+            mergedLevels ??= snap.Levels;
 
             var snapRegions = snap.Regions is { Count: > 0 } ? snap.Regions : [r];
             foreach (var sub in snapRegions) {
@@ -508,6 +514,9 @@ public static class SpaceReplay {
                     return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} document key mismatch on placement '{FormatPlacement(src.Placement)}'.", placement: src.Placement);
                 kindByPlacement[src.Placement] = src.Kind;
                 docKeyByPlacement[src.Placement] = src.DocumentKey;
+                if (src.LinkInstanceId is not null) linkIdByPlacement[src.Placement] = src.LinkInstanceId;
+                if (!string.IsNullOrEmpty(src.Name)) nameByPlacement[src.Placement] = src.Name;
+                if (!string.IsNullOrEmpty(src.SdkSource)) sdkSourceByPlacement[src.Placement] = src.SdkSource;
 
                 foreach (var el in src.Elements ?? []) {
                     if (string.IsNullOrWhiteSpace(el.SubjectUniqueId))
@@ -527,7 +536,14 @@ public static class SpaceReplay {
                         var box = prev.HostBox is { } pb && el.HostBox is { } eb
                             ? pb.Union(eb)
                             : prev.HostBox ?? el.HostBox;
-                        bySubject[el.SubjectUniqueId] = chosen with { HostBox = box };
+                        bySubject[el.SubjectUniqueId] = chosen with {
+                            HostBox = box,
+                            Category = chosen.Category ?? prev.Category ?? el.Category,
+                            CategoryId = chosen.CategoryId ?? prev.CategoryId ?? el.CategoryId,
+                            HeightRole = chosen.HeightRole ?? prev.HeightRole ?? el.HeightRole,
+                            Run = chosen.Run ?? prev.Run ?? el.Run,
+                            OrientedBox = chosen.OrientedBox ?? prev.OrientedBox ?? el.OrientedBox
+                        };
                     } else {
                         bySubject[el.SubjectUniqueId] = el;
                     }
@@ -593,7 +609,10 @@ public static class SpaceReplay {
                 kindByPlacement[placement],
                 placement,
                 docKeyByPlacement[placement],
-                elements));
+                elements,
+                linkIdByPlacement.TryGetValue(placement, out var lid) ? lid : null,
+                nameByPlacement.TryGetValue(placement, out var nm) ? nm : null,
+                sdkSourceByPlacement.TryGetValue(placement, out var sdk) ? sdk : null));
         }
 
         var idSeed = string.Join("|", snapshots.Select(s => s.ObservationId ?? string.Empty));
@@ -611,7 +630,8 @@ public static class SpaceReplay {
             coverageGaps.Distinct().ToArray(),
             mergedSources,
             chunksBySha.Values.ToArray(),
-            constituentRegions);
+            constituentRegions,
+            mergedLevels);
         return new(composed, null);
     }
 
@@ -628,6 +648,30 @@ public static class SpaceReplay {
     public static SpaceReplayResponse Execute(
         SpaceReplayRequest request,
         IReadOnlyDictionary<string, byte[]> chunks,
+        CancellationToken cancellation = default
+    ) => Execute(request, chunks, cache: null, stageScene: null, cancellation);
+
+    private delegate SpaceReplayResponse GapFactory(
+        SpaceReplayGapKind kind,
+        string reason,
+        RegionGap? regionGap = null,
+        string? chunkSha = null,
+        Placement? placement = null,
+        string? subjectUniqueId = null,
+        Aabb? neededBox = null
+    );
+
+    /// <summary>
+    ///     Single replay dispatcher shared by in-process callers, one-shot CLI, and persistent <c>--serve</c>.
+    ///     When <paramref name="cache" /> is provided, chunk bytes are still SHA-256 verified before any cache reuse.
+    ///     When <paramref name="stageScene" /> is provided, <see cref="SpaceReplayQuestionKind.Scene" /> streams PSC1
+    ///     bytes into private host staging and attaches the receipt on <see cref="SceneEvidence.Staging" />.
+    /// </summary>
+    public static SpaceReplayResponse Execute(
+        SpaceReplayRequest request,
+        IReadOnlyDictionary<string, byte[]> chunks,
+        SpaceReplayCache? cache,
+        Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
         CancellationToken cancellation = default
     ) {
         var clock = Stopwatch.StartNew();
@@ -680,12 +724,13 @@ public static class SpaceReplay {
             RegionGap? regionGap = null,
             string? chunkSha = null,
             Placement? placement = null,
-            string? subjectUniqueId = null
+            string? subjectUniqueId = null,
+            Aabb? neededBox = null
         ) => new(
             SpaceReplayProtocol.SchemaVersion,
             SpaceReplayStatus.Gap,
             provenance,
-            new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId),
+            new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId, neededBox),
             ReplayMs: clock.Elapsed.TotalMilliseconds);
 
         if (request.SchemaVersion != SpaceReplayProtocol.SchemaVersion || snapshot.SchemaVersion != SpaceReplayProtocol.SchemaVersion)
@@ -740,14 +785,23 @@ public static class SpaceReplay {
                 "Observation sources, transforms, worksets, or revisions do not match expected sources.",
                 RegionGap.IncompleteInterval);
 
+        var question = request.Question;
+        if (question is null)
+            return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
+        var isSceneQuestion = question.Kind == SpaceReplayQuestionKind.Scene;
+
         // 2. Source availability, basis completeness, and rigid-frame validation.
-        foreach (var source in region.Sources) {
-            if (source.Availability != SceneSourceState.Loaded)
-                return Gap(SpaceReplayGapKind.UnloadedSource,
-                    source.Revision.Reason == RevisionUnavailableReason.Nested
-                        ? $"Source placement '{FormatPlacement(source.Placement)}' is a nested attached link that was not acquired; clearance is unknown."
-                        : $"Source placement '{FormatPlacement(source.Placement)}' is {source.Availability}; unloaded or unavailable sources cannot certify clearance.",
-                    placement: source.Placement);
+        // Clearance/routing/exploration questions fail closed on unloaded or nested sources;
+        // scene projections keep missing sources visible and disclose them in Omissions & Completeness.
+        if (!isSceneQuestion) {
+            foreach (var source in region.Sources) {
+                if (source.Availability != SceneSourceState.Loaded)
+                    return Gap(SpaceReplayGapKind.UnloadedSource,
+                        source.Revision.Reason == RevisionUnavailableReason.Nested
+                            ? $"Source placement '{FormatPlacement(source.Placement)}' is a nested attached link that was not acquired; clearance is unknown."
+                            : $"Source placement '{FormatPlacement(source.Placement)}' is {source.Availability}; unloaded or unavailable sources cannot certify clearance.",
+                        placement: source.Placement);
+            }
         }
 
         if (!SourceObservations.HasBasis(region.Sources, region.HostDocumentKey!, region.Revision, region.Fence))
@@ -789,9 +843,17 @@ public static class SpaceReplay {
             chunkRefs[sha] = chunkRef;
             if (!suppliedChunks.TryGetValue(sha, out var rawBytes))
                 return Gap(SpaceReplayGapKind.MissingChunk, $"Required geometry chunk '{sha}' was not supplied.", chunkSha: sha);
-            if (!SpaceGeometryChunkCodec.TryDecodeVerified(rawBytes, chunkRef, out var decoded, out var decodeError))
+            var decodedOk = cache is not null
+                ? cache.TryGetOrDecodeVerified(rawBytes, chunkRef, out var decoded, out var decodeError)
+                : SpaceGeometryChunkCodec.TryDecodeVerified(rawBytes, chunkRef, out decoded, out decodeError);
+            if (!decodedOk)
                 return Gap(SpaceReplayGapKind.CorruptChunk, decodeError ?? $"Chunk '{sha}' failed verification.", chunkSha: sha);
             decodedChunks[sha] = decoded!;
+        }
+
+        // Scene projection uses the verified snapshot & decoded chunks directly through SceneProjector (one geometry substrate).
+        if (isSceneQuestion) {
+            return ExecuteScene(snapshot, provenance, decodedChunks, question.Scene, stageScene, clock, Gap, cancellation);
         }
 
         // 4. Validate placement inventory and apply each placement transform ONCE via Geometry.cs.
@@ -894,19 +956,20 @@ public static class SpaceReplay {
                 rows.ToArray(),
                 rowTriOffsets.ToArray(),
                 tris.ToArray(),
-                elements));
+                elements,
+                src.LinkInstanceId));
         }
 
         // 5. Execute the requested question through canonical SearchedRegion & RouteCoverage gates.
-        var question = request.Question;
-        if (question is null)
-            return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
-
         return question.Kind switch {
             SpaceReplayQuestionKind.Route => ExecuteRoute(snapshot, provenance, region, effectiveRegions, replayedSources, question.Route, clock, Gap, cancellation),
             SpaceReplayQuestionKind.Clearance => ExecuteClearance(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Clearance, clock, Gap, cancellation),
             SpaceReplayQuestionKind.Containment => ExecuteContainment(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Containment, clock, Gap, cancellation),
             SpaceReplayQuestionKind.Corridor => ExecuteCorridor(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Corridor, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Census => ExecuteCensus(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Census, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Slice => ExecuteSlice(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Slice, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Probe => ExecuteProbe(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Probe, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Sweep => ExecuteSweep(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Sweep, clock, Gap, cancellation),
             _ => Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.")
         };
     }
@@ -919,7 +982,7 @@ public static class SpaceReplay {
         List<ReplayedSource> replayedSources,
         RouteRequest? routeRequest,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (routeRequest is null)
@@ -1041,20 +1104,72 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         SweepClearanceRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
             return gap(SpaceReplayGapKind.UnsupportedQuestion, "Clearance question requires a SweepClearanceRequest payload.", null, null, null, null);
-        if (req.Polyline is not { Length: >= 2 } || !TryReadPoints(req.Polyline, out var points)
-            || !IsPositive(req.WidthFt) || !IsPositive(req.HeightFt) || !IsNonNegative(req.ClearanceFt))
-            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Clearance request requires at least two finite points, positive width/height, and nonnegative clearance.", null, null, null, null);
+        return ExecuteSweepCore(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions,
+            admitRegion: null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            asSweepKind: false, clock, gap, cancellation);
+    }
+
+    private static SpaceReplayResponse ExecuteSweep(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
+        List<ReplayedSource> replayedSources,
+        List<Acquisition> allAcquisitions,
+        SweepRequest? req,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (req is null)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Sweep question requires a SweepRequest payload.", null, null, null, null);
+        if (!TryResolveBoxRegion(req.Region, out var admitBox, out var regionError))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!, null, null, null, null);
+        return ExecuteSweepCore(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions,
+            admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            asSweepKind: true, clock, gap, cancellation);
+    }
+
+    private static SpaceReplayResponse ExecuteSweepCore(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
+        List<ReplayedSource> replayedSources,
+        List<Acquisition> allAcquisitions,
+        Aabb? admitRegion,
+        double[][]? polyline,
+        double widthFt,
+        double heightFt,
+        double clearanceFt,
+        FilterRequest? filterRequest,
+        bool asSweepKind,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (polyline is not { Length: >= 2 } || !TryReadPoints(polyline, out var points)
+            || !IsPositive(widthFt) || !IsPositive(heightFt) || !IsNonNegative(clearanceFt))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Sweep requires at least two finite points, positive width/height, and nonnegative clearance.", null, null, null, null);
+
+        if (admitRegion is { } admit) {
+            foreach (var p in points) {
+                if (!admit.Contains(p))
+                    return gap(SpaceReplayGapKind.UnsupportedQuestion,
+                        $"Sweep point ({p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}) lies outside the declared region.", null, null, null, null);
+            }
+        }
 
         Filter filter;
-        try { filter = req.Filter?.ToFilter() ?? Filter.Default; }
+        try { filter = filterRequest?.ToFilter() ?? Filter.Default; }
         catch (Exception ex) { return gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}", null, null, null, null); }
 
-        var sweep = new SweepPath(points, req.WidthFt, req.HeightFt, req.ClearanceFt);
+        var sweep = new SweepPath(points, widthFt, heightFt, clearanceFt);
         var askedRules = BuildAskedRules(region, replayedSources, filter, sweep.Scope, sweep.Reach);
 
         if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, sweep.Scope, askedRules, gap) is { } coverageGap)
@@ -1079,7 +1194,19 @@ public static class SpaceReplay {
             }
         }
 
+        const int MaxObstructions = 64;
         var segments = new List<SweepSegment>(sweep.Segments.Count);
+        var obstructionsBySubject = new Dictionary<SubjectExclusion, SweepObstruction>();
+
+        void RecordObstruction(int segIdx, ReplayedSource src, PrimRow row, string verdict, double distFt, double[]? closestPoint, string surfaceObs) {
+            var subject = new SubjectExclusion(src.DocumentKey, src.Placement, row.UniqueId);
+            var rounded = Math.Round(distFt, 6);
+            if (!obstructionsBySubject.TryGetValue(subject, out var prev) || rounded < prev.DistanceFt) {
+                obstructionsBySubject[subject] = new SweepObstruction(
+                    segIdx, subject, ToHandle(src, row), verdict, rounded, closestPoint, surfaceObs);
+            }
+        }
+
         for (var segIdx = 0; segIdx < sweep.Segments.Count; segIdx++) {
             cancellation.ThrowIfCancellationRequested();
             SurfaceHit? bestHit = null;
@@ -1098,19 +1225,48 @@ public static class SpaceReplay {
             if (bestHit is { } witness && bestSource is not null) {
                 var row = bestSource.Rows[witness.Prim];
                 var handle = ToHandle(bestSource, row);
+                var roundedGap = Math.Round(witness.Gap, 6);
                 var reason = witness.Verdict == "HIT"
                     ? "Swept profile intersects obstacle surface."
-                    : $"Obstacle surface is {witness.Gap:F4} ft away (within {req.ClearanceFt:F4} ft clearance).";
-                segments.Add(new SweepSegment(segIdx, witness.Verdict, witness.Gap, handle, witness.Point.ToArray(), "surface-witness", reason));
+                    : $"Obstacle surface is {witness.Gap:F4} ft away (within {clearanceFt:F4} ft clearance).";
+                var cp = witness.Point.ToArray();
+                segments.Add(new SweepSegment(segIdx, witness.Verdict, roundedGap, handle, cp, "surface-witness", reason));
+                RecordObstruction(segIdx, bestSource, row, witness.Verdict, witness.Gap, cp, "surface-witness");
+
+                // Also collect any additional distinct obstructing subjects on this segment so pins/callers see all blockers.
+                var obb = sweep.Segments[segIdx];
+                var segReach = obb.WorldBounds().Expand(clearanceFt);
+                foreach (var src in activeSources) {
+                    for (var r = 0; r < src.Rows.Length; r++) {
+                        var candRow = src.Rows[r];
+                        if (!filter.Wants(candRow, src.DocumentKey, src.Placement) || !candRow.Box.Overlaps(segReach)) continue;
+                        var bestRowGap = clearanceFt;
+                        Vec3 bestRowPt = default;
+                        var triStart = src.RowTriOffsets[r];
+                        var triEnd = triStart + candRow.Triangles;
+                        for (var t = triStart; t < triEnd; t++) {
+                            var d = Geom.BoxTriangle(obb, src.Triangles[t], bestRowGap, out var pt);
+                            if (d < bestRowGap) { bestRowGap = d; bestRowPt = pt; }
+                        }
+                        if (bestRowGap < clearanceFt) {
+                            RecordObstruction(segIdx, src, candRow, bestRowGap < 0 ? "HIT" : "NEAR",
+                                bestRowGap, bestRowPt.ToArray(), "surface-witness");
+                        }
+                    }
+                }
                 continue;
             }
 
             // No surface hit within clearance: NEVER promote a surface miss inside an enclosing solid to CLEAR!
             var checkPoints = new[] { sweep.Segments[segIdx].Centre, points[segIdx], points[segIdx + 1] };
             var containment = ClassifyPointsAgainstSources(activeSources, filter, checkPoints, cancellation);
-            if (containment.Verdict == PointContainmentVerdict.Inside) {
-                segments.Add(new SweepSegment(segIdx, "HIT", 0, containment.Handle, sweep.Segments[segIdx].Centre.ToArray(),
+            if (containment.Verdict == PointContainmentVerdict.Inside && containment.Subject is { } subj && containment.Handle is { } enclosedHandle) {
+                var centre = sweep.Segments[segIdx].Centre.ToArray();
+                segments.Add(new SweepSegment(segIdx, "HIT", 0, enclosedHandle, centre,
                     "enclosed-in-solid", containment.Reason ?? "Swept segment lies inside a closed solid."));
+                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || 0 < prev.DistanceFt) {
+                    obstructionsBySubject[subj] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", 0, centre, "enclosed-in-solid");
+                }
             } else if (containment.Verdict == PointContainmentVerdict.Unknown) {
                 segments.Add(new SweepSegment(segIdx, "UNKNOWN", null, containment.Handle, null,
                     "unverified-enclosing-shell", containment.Reason ?? "Enclosing geometry is not a verified closed solid."));
@@ -1120,14 +1276,333 @@ public static class SpaceReplay {
             }
         }
 
-        var queryEvidence = BuildQueryEvidence(snapshot, region, sweep.Scope, askedRules with { Categories = categories.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() }, allAcquisitions);
+        var queryEvidence = BuildQueryEvidence(snapshot, region, sweep.Scope,
+            askedRules with { Categories = categories.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() },
+            allAcquisitions).Summarize();
+        var complete = queryEvidence.HasCompleteCoverage();
+        var hasBlocked = segments.Any(s => s.Verdict is "HIT" or "NEAR");
+        var hasUnknown = segments.Any(s => s.Verdict == "UNKNOWN");
+        var verdict = hasBlocked
+            ? (complete ? SweepClearanceVerdict.FullBlocked : SweepClearanceVerdict.SampledGap)
+            : hasUnknown
+                ? SweepClearanceVerdict.Unknown
+                : (complete ? SweepClearanceVerdict.FullClear : SweepClearanceVerdict.SampledGap);
+
+        var obstructions = obstructionsBySubject.Values
+            .OrderBy(o => o.DistanceFt)
+            .ThenBy(o => o.SegmentIndex)
+            .Take(MaxObstructions)
+            .ToArray();
+        double? minClearanceFt = obstructions.Length > 0 ? obstructions[0].DistanceFt : null;
+
         var searched = new Searched(activeSources.Count, categories.Count, totalCandidates, totalExamined, totalSkipped);
-        var answer = new SweepAnswer(queryEvidence, searched, segments, clock.Elapsed.TotalMilliseconds);
+        var ms = Math.Round(clock.Elapsed.TotalMilliseconds, 3);
+        var answer = new SweepAnswer(queryEvidence, searched, segments, ms, verdict, minClearanceFt, obstructions);
+        return asSweepKind
+            ? new SpaceReplayResponse(SpaceReplayProtocol.SchemaVersion, SpaceReplayStatus.Answered, provenance,
+                Sweep: answer, ReplayMs: clock.Elapsed.TotalMilliseconds)
+            : new SpaceReplayResponse(SpaceReplayProtocol.SchemaVersion, SpaceReplayStatus.Answered, provenance,
+                Clearance: answer, ReplayMs: clock.Elapsed.TotalMilliseconds);
+    }
+
+    private static SpaceReplayResponse ExecuteCensus(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
+        List<ReplayedSource> replayedSources,
+        List<Acquisition> allAcquisitions,
+        CensusRequest? req,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (req is null || !TryReadOrderedBox(req.Box, out var box))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Census requires six ordered finite host-internal-feet bounds.", null, null, null, null);
+
+        Filter filter;
+        try { filter = req.Filter?.ToFilter() ?? Filter.Default; }
+        catch (Exception ex) { return gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}", null, null, null, null); }
+
+        var askedRules = BuildAskedRules(region, replayedSources, filter, box, null);
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, box, askedRules, gap) is { } coverageGap)
+            return coverageGap;
+
+        var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
+        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?), (int Elements, int Triangles)>();
+        var top = new List<CensusTop>();
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int candidates = 0, examined = 0, skipped = 0;
+
+        foreach (var src in activeSources) {
+            cancellation.ThrowIfCancellationRequested();
+            foreach (var row in src.Rows) {
+                candidates++;
+                if (!filter.Wants(row, src.DocumentKey, src.Placement) || !row.Box.Overlaps(box)) {
+                    skipped++;
+                    continue;
+                }
+                examined++;
+                cats.Add(row.Category);
+                var key = (src.Kind, row.Category, row.Kind, row.Layer);
+                var cur = buckets.TryGetValue(key, out var v) ? v : (0, 0);
+                buckets[key] = (cur.Item1 + 1, cur.Item2 + row.Triangles);
+                top.Add(new CensusTop(ToHandle(src, row), row.Triangles));
+            }
+        }
+
+        var queryEvidence = BuildQueryEvidence(snapshot, region, box,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() },
+            allAcquisitions).Summarize();
+        var answer = new CensusAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
+            buckets.Select(kv => new CensusBucket(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Elements,
+                    kv.Value.Triangles, kv.Key.Item4))
+                .OrderByDescending(b => b.Triangles).ToList(),
+            top.OrderByDescending(t => t.Triangles).Take(10).ToList(),
+            Math.Round(clock.Elapsed.TotalMilliseconds, 3));
         return new SpaceReplayResponse(
             SpaceReplayProtocol.SchemaVersion,
             SpaceReplayStatus.Answered,
             provenance,
-            Clearance: answer,
+            Census: answer,
+            ReplayMs: clock.Elapsed.TotalMilliseconds);
+    }
+
+    private static SpaceReplayResponse ExecuteSlice(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
+        List<ReplayedSource> replayedSources,
+        List<Acquisition> allAcquisitions,
+        SliceRequest? req,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (req is null)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice question requires a SliceRequest payload.", null, null, null, null);
+        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!, null, null, null, null);
+        if (!ValidCoord(req.Z0) || !ValidCoord(req.Z1) || req.Z1 <= req.Z0
+            || req.Z0 < regionBox.MinZ || req.Z1 > regionBox.MaxZ)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice heights z0 < z1 must be finite and lie inside the region.", null, null, null, null);
+        var maxPieces = req.MaxPieces ?? 50_000;
+        if (maxPieces < 0)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "maxPieces must be nonnegative.", null, null, null, null);
+
+        Filter filter;
+        try { filter = req.Filter?.ToFilter() ?? Filter.Default; }
+        catch (Exception ex) { return gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}", null, null, null, null); }
+
+        var slab = HorizontalSlice.Slab(req.Z0, req.Z1, regionBox);
+        var askedRules = BuildAskedRules(region, replayedSources, filter, slab, null);
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, slab, askedRules, gap) is { } coverageGap)
+            return coverageGap;
+
+        var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var kept = new List<SliceElement>();
+        int candidates = 0, examined = 0, skipped = 0, totalPieces = 0, keptPieces = 0;
+        var truncated = false;
+
+        foreach (var src in activeSources) {
+            cancellation.ThrowIfCancellationRequested();
+            for (var i = 0; i < src.Rows.Length; i++) {
+                candidates++;
+                var row = src.Rows[i];
+                var triStart = src.RowTriOffsets[i];
+                var triEnd = triStart + row.Triangles;
+                if (!filter.Wants(row, src.DocumentKey, src.Placement)
+                    || HorizontalSlice.Pieces(src.Triangles, triStart, triEnd, row.Box, req.Z0, req.Z1, regionBox) is not { } mine) {
+                    skipped++;
+                    continue;
+                }
+                examined++;
+                totalPieces += mine.Count;
+                cats.Add(row.Category);
+                if (!truncated) {
+                    if (keptPieces + mine.Count > maxPieces) {
+                        truncated = true;
+                    } else {
+                        kept.Add(new SliceElement(ToHandle(src, row), mine));
+                        keptPieces += mine.Count;
+                    }
+                }
+            }
+        }
+
+        var queryEvidence = BuildQueryEvidence(snapshot, region, slab,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() },
+            allAcquisitions).Summarize();
+        var answer = new SliceAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
+            kept,
+            keptPieces,
+            Math.Round(clock.Elapsed.TotalMilliseconds, 3),
+            Total: totalPieces,
+            Truncated: truncated);
+        return new SpaceReplayResponse(
+            SpaceReplayProtocol.SchemaVersion,
+            SpaceReplayStatus.Answered,
+            provenance,
+            Slice: answer,
+            ReplayMs: clock.Elapsed.TotalMilliseconds);
+    }
+
+    private static SpaceReplayResponse ExecuteProbe(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
+        List<ReplayedSource> replayedSources,
+        List<Acquisition> allAcquisitions,
+        ProbeRequest? req,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (req is null)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe question requires a ProbeRequest payload.", null, null, null, null);
+        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!, null, null, null, null);
+        if (!TryReadPoint(req.At, out var at))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe requires a finite 3D point.", null, null, null, null);
+        if (!regionBox.Contains(at))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion,
+                $"Probe point ({at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}) lies outside the declared region.", null, null, null, null);
+        var maxDistanceFt = req.MaxDistanceFt ?? 200.0;
+        if (!IsPositive(maxDistanceFt))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "maxDistanceFt must be positive and finite.", null, null, null, null);
+        var purpose = req.Purpose ?? ProbePurpose.Obstructions;
+        if (!Enum.IsDefined(typeof(ProbePurpose), purpose))
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Unknown ProbePurpose value.", null, null, null, null);
+
+        Filter filter;
+        try { filter = req.Filter?.ToFilter() ?? Filter.Default; }
+        catch (Exception ex) { return gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}", null, null, null, null); }
+
+        var column = VerticalProbe.ProbeScope(new Aabb(at.X, at.Y, 0, at.X, at.Y, 0), at.Z, maxDistanceFt);
+        var askedRules = BuildAskedRules(region, replayedSources, filter, column, null);
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, column, askedRules, gap) is { } coverageGap)
+            return coverageGap;
+
+        IReadOnlyList<double> levelZs = [];
+        if (purpose == ProbePurpose.RoomHeights) {
+            if (snapshot.Levels is not { } levels)
+                return gap(SpaceReplayGapKind.Omitted,
+                    "RoomHeights probe requires host levels in the persisted observation snapshot.", RegionGap.Omitted, null, null, null);
+            var hostLevelSource = levels.Sources.FirstOrDefault(s => s.Source == 0);
+            if (hostLevelSource is null || hostLevelSource.Status != "loaded" || hostLevelSource.UnavailableLevelIds.Count > 0)
+                return gap(SpaceReplayGapKind.Omitted,
+                    "Host levels in the persisted snapshot are incomplete or unavailable for RoomHeights probe.", RegionGap.Omitted, null, null, null);
+            levelZs = levels.Planes
+                .SelectMany(p => p.Members)
+                .Where(m => m.Source == 0)
+                .Select(m => m.ProjectElevationFt)
+                .Distinct()
+                .OrderBy(z => z)
+                .ToArray();
+        }
+
+        var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = 0;
+        ProbeHit? down = null, up = null;
+
+        foreach (var src in activeSources) {
+            cancellation.ThrowIfCancellationRequested();
+            candidates += src.Rows.Length;
+            var tree = Bvh<Triangle3>.Build(src.Triangles);
+            bool Wants(int pi) => filter.Wants(src.Rows[pi], src.DocumentKey, src.Placement);
+            var (below, above) = tree.Probe(at, maxDistanceFt, Wants, purpose, pi => src.Rows[pi].HeightRole, levelZs);
+            if (below is { } floor && (down is null || floor.DistanceFt < down.DistanceFt))
+                down = Report(src, floor);
+            if (above is { } ceiling && (up is null || ceiling.DistanceFt < up.DistanceFt))
+                up = Report(src, ceiling);
+
+            ProbeHit Report(ReplayedSource s, RayHit hit) {
+                var row = s.Rows[hit.Prim];
+                cats.Add(row.Category);
+                return new ProbeHit(ToHandle(s, row), Math.Round(hit.DistanceFt, 6), Math.Round(hit.Z, 6));
+            }
+        }
+
+        var queryEvidence = BuildQueryEvidence(snapshot, region, column,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() },
+            allAcquisitions).Summarize();
+        var answer = new ProbeAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, (down is null ? 0 : 1) + (up is null ? 0 : 1), 0),
+            down,
+            up,
+            maxDistanceFt,
+            Math.Round(clock.Elapsed.TotalMilliseconds, 3),
+            purpose);
+        return new SpaceReplayResponse(
+            SpaceReplayProtocol.SchemaVersion,
+            SpaceReplayStatus.Answered,
+            provenance,
+            Probe: answer,
+            ReplayMs: clock.Elapsed.TotalMilliseconds);
+    }
+
+    private static SpaceReplayResponse ExecuteScene(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        Dictionary<string, DecodedGeometryChunk> decodedChunks,
+        SceneReplayRequest? req,
+        Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
+        Stopwatch clock,
+        GapFactory gap,
+        CancellationToken cancellation
+    ) {
+        if (req is null)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, "Scene question requires a SceneReplayRequest payload.", null, null, null, null);
+        if (req.Validate() is { } validationError)
+            return gap(SpaceReplayGapKind.UnsupportedQuestion, validationError, null, null, null, null);
+
+        SceneProjectionResult projected;
+        using var vertices = new MemoryStream();
+        try {
+            projected = SceneProjector.Project(snapshot, decodedChunks, req, vertices, cancellation);
+        } catch (ArgumentException ex) {
+            return gap(SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: req.Bounds);
+        } catch (InvalidOperationException ex) {
+            return gap(SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
+        }
+
+        vertices.Position = 0;
+        SpaceStagedFile staged;
+        SpaceStagingReceipt? receipt;
+        if (stageScene is not null) {
+            (staged, receipt) = stageScene(output => SceneEncoder.Write(projected.Metadata, vertices, output));
+        } else {
+            using var psc1 = new MemoryStream();
+            SceneEncoder.Write(projected.Metadata, vertices, psc1);
+            var bytes = psc1.ToArray();
+            staged = new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
+            receipt = null;
+        }
+
+        var artifact = SceneEncoder.Receipt(projected.Metadata, staged);
+        artifact = artifact with {
+            Evidence = artifact.Evidence with {
+                ObservationId = snapshot.ObservationId,
+                Staging = receipt
+            }
+        };
+
+        var answer = new SceneReplayAnswer(artifact, projected.Omissions);
+
+        return new SpaceReplayResponse(
+            SpaceReplayProtocol.SchemaVersion,
+            SpaceReplayStatus.Answered,
+            provenance,
+            Scene: answer,
             ReplayMs: clock.Elapsed.TotalMilliseconds);
     }
 
@@ -1140,7 +1615,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         PointContainmentRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null || req.Point is not { Length: 3 } || !TryReadPoint(req.Point, out var point))
@@ -1190,7 +1665,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         CorridorQueryRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null || !TryReadBox(req.Box, out var box))
@@ -1242,7 +1717,7 @@ public static class SpaceReplay {
         List<ReplayedSource> replayedSources,
         Aabb askedReach,
         Resolved askedRules,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap
+        GapFactory gap
     ) {
         var asked = new SearchedRegion(
             region.HostDocumentKey,
@@ -1263,7 +1738,7 @@ public static class SpaceReplay {
                 RegionGap.IncompleteInterval => (SpaceReplayGapKind.IncompatibleRevision, "Persisted observation lacks matching complete source basis."),
                 _ => (SpaceReplayGapKind.InvalidSnapshot, $"Region coverage gap: {regionGap}.")
             };
-            return gap(kind, reason, regionGap, null, null, null);
+            return gap(kind, reason, regionGap, neededBox: regionGap == RegionGap.OutsideReach ? askedReach : null);
         }
 
         if (region.HasWithholdingOmission(askedReach)) {
@@ -1415,8 +1890,35 @@ public static class SpaceReplay {
     }
 
     private static Handle ToHandle(ReplayedSource src, PrimRow row) =>
-        new(src.DocumentKey, row.ElementId, row.UniqueId, null, row.Category, row.Kind,
+        new(src.DocumentKey, row.ElementId, row.UniqueId, src.LinkInstanceId, row.Category, row.Kind,
             row.Layer, row.Extrusion, row.HeightRole, src.Placement.LinkUniqueId);
+
+    private static bool TryResolveBoxRegion(Region? region, out Aabb box, out string? error) {
+        box = default;
+        error = null;
+        if (region is null) {
+            error = "Region is required.";
+            return false;
+        }
+        if (!string.Equals(region.Kind, "box", StringComparison.OrdinalIgnoreCase)) {
+            error = $"Offline replay requires an explicit 'box' region (got '{region.Kind}').";
+            return false;
+        }
+        if (!TryReadBox(region.Box, out box)) {
+            error = "Region box needs six finite ordered bounds with positive extent.";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryReadOrderedBox(double[]? raw, out Aabb box) {
+        box = default;
+        if (raw is not { Length: 6 } || !raw.All(ValidCoord)
+            || raw[0] > raw[3] || raw[1] > raw[4] || raw[2] > raw[5])
+            return false;
+        box = new Aabb(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]);
+        return true;
+    }
 
     private static bool TryReadPoint(double[]? p, out Vec3 result) {
         result = default;

@@ -31,60 +31,73 @@ public readonly record struct SourceContentScope(DocumentBasisRef Basis, string 
 }
 
 /// <summary>
-///     Bounded source-local cache of encoded <c>PESG</c> chunks keyed by <c>(SourceContentScope, ObservationKey)</c>.
-///     Enforces strict basis/opening/workset scoping so matching source-local bytes reuse across placements and
-///     resumed slices without re-encoding, while stale revisions or reopened documents never silently hit.
+///     Single bounded source-local cache owner keyed by <c>(SourceContentScope, ObservationKey)</c> with one
+///     authoritative <c>_latestRevision</c> map per <c>(DocumentKey, DocumentOpenFence)</c>.
+///     Replaces the prior split between <c>SessionAcquisition.Geometries</c>, <c>CroppedPictures</c>, and
+///     <c>SourceLocalChunkCache</c> so local geometry and memoized <c>PESG</c> bytes share one cap, one LRU,
+///     and one revision invalidation source.
 /// </summary>
-public sealed class SourceLocalChunkCache {
-    private readonly BoundedTriangleCache<(SourceContentScope Scope, ObservationKey Key), EncodedGeometryChunk> _chunks;
+public sealed class SourceGeometryCache<TEntry> {
+    private readonly BoundedTriangleCache<(SourceContentScope Scope, ObservationKey Key), TEntry> _entries;
     private readonly Dictionary<(string Key, DocumentOpenFence Fence), long> _latestRevision = new();
 
-    public SourceLocalChunkCache(long maxTriangles = 8_000_000) {
+    public SourceGeometryCache(long maxTriangles, Func<TEntry, int> cost) {
         if (maxTriangles < 1) throw new ArgumentOutOfRangeException(nameof(maxTriangles), "Capacity must be positive.");
-        this._chunks = new(maxTriangles, c => Math.Max(1, c.Ref.TriangleCount));
+        this._entries = new(maxTriangles, cost ?? throw new ArgumentNullException(nameof(cost)));
     }
 
-    public int Count => this._chunks.Count;
-    public long RetainedTriangles => this._chunks.RetainedTriangles;
+    public int Count => this._entries.Count;
+    public long RetainedTriangles => this._entries.RetainedTriangles;
 
-    public bool TryGet(SourceContentScope scope, ObservationKey key, out EncodedGeometryChunk chunk) {
+    public bool TryGet(SourceContentScope scope, ObservationKey key, out TEntry entry) {
         if (!scope.IsValid || !IsValidKey(key, scope.Basis.Key)) {
-            chunk = null!;
+            entry = default!;
             return false;
         }
-        return this._chunks.TryGet((scope, key), out chunk);
+        return this._entries.TryGet((scope, key), out entry);
     }
 
     public bool Contains(SourceContentScope scope, ObservationKey key) =>
-        scope.IsValid && IsValidKey(key, scope.Basis.Key) && this._chunks.Contains((scope, key));
+        scope.IsValid && IsValidKey(key, scope.Basis.Key) && this._entries.Contains((scope, key));
 
-    public bool Put(SourceContentScope scope, ObservationKey key, EncodedGeometryChunk chunk) {
-        if (!scope.IsValid || !IsValidKey(key, scope.Basis.Key) || chunk is null) return false;
-        this.AdvanceRevision(scope);
-        return this._chunks.Put((scope, key), chunk);
+    /// <summary>Advances the opening's latest revision (pruning older unpinned revisions once), stores <paramref name="entry" />,
+    /// and evicts least-recently-used entries past the triangle cap. Returns true if the stored entry survived eviction.</summary>
+    public bool Put(SourceContentScope scope, ObservationKey key, TEntry entry, Func<ISet<SourceContentScope>>? pinnedScopes = null) {
+        if (!scope.IsValid || !IsValidKey(key, scope.Basis.Key) || entry is null) return false;
+        this.AdvanceRevision(scope, pinnedScopes);
+        return this._entries.Put((scope, key), entry);
     }
+
+    /// <summary>Stores without immediately evicting; caller invokes <see cref="Evict" /> after any paired derived entry.</summary>
+    public void Store(SourceContentScope scope, ObservationKey key, TEntry entry, Func<ISet<SourceContentScope>>? pinnedScopes = null) {
+        if (!scope.IsValid || !IsValidKey(key, scope.Basis.Key) || entry is null) return;
+        this.AdvanceRevision(scope, pinnedScopes);
+        this._entries.Store((scope, key), entry);
+    }
+
+    public void Evict() => this._entries.Evict();
 
     public void RemoveDocument(string documentKey) {
         if (string.IsNullOrWhiteSpace(documentKey)) return;
-        this._chunks.RemoveWhere(entry => entry.Scope.Basis.Key == documentKey);
+        this._entries.RemoveWhere(entry => entry.Scope.Basis.Key == documentKey);
         foreach (var k in this._latestRevision.Keys.Where(k => k.Key == documentKey).ToList())
             this._latestRevision.Remove(k);
     }
 
     public void PruneOlderRevisions(SourceContentScope current, ISet<SourceContentScope>? pinnedScopes = null) {
         if (!current.IsValid) return;
-        this._chunks.RemoveWhere(entry =>
+        this._entries.RemoveWhere(entry =>
             entry.Scope.Basis.Key == current.Basis.Key
             && entry.Scope.Basis.Fence == current.Basis.Fence
             && entry.Scope.Basis.Revision < current.Basis.Revision
             && (pinnedScopes is null || !pinnedScopes.Contains(entry.Scope)));
     }
 
-    private void AdvanceRevision(SourceContentScope scope) {
+    private void AdvanceRevision(SourceContentScope scope, Func<ISet<SourceContentScope>>? pinnedScopes) {
         var id = (scope.Basis.Key, scope.Basis.Fence);
         if (!this._latestRevision.TryGetValue(id, out var latest) || scope.Basis.Revision > latest) {
             this._latestRevision[id] = scope.Basis.Revision;
-            this.PruneOlderRevisions(scope);
+            this.PruneOlderRevisions(scope, pinnedScopes?.Invoke());
         }
     }
 
@@ -95,16 +108,10 @@ public sealed class SourceLocalChunkCache {
 }
 
 /// <summary>
-///     Portable acquisition order for one scene slice: <c>Pe.Revit.Space</c>'s scene loop (which owns slice budgets,
-///     cancel/resume and the replay prefix) ranks its candidates here so focus is always read first.
+///     Portable acquisition order for scene context: ranks candidates so focus/query-area elements come first,
+///     followed by nearest surrounding context, with deterministic <c>(SourceIndex, ElementId)</c> tie-breaking.
 /// </summary>
 public static class IncrementalAcquisitionPlanner {
-    /// <summary>
-    ///     Orders candidates so the requested focus/query area is always acquired first, followed by nearest
-    ///     surrounding context, with deterministic <c>(SourceIndex, ElementId)</c> tie-breaking.
-    ///     When <paramref name="focusIndex" /> is null or empty and <paramref name="focusArea" /> is provided, candidates
-    ///     overlapping <paramref name="focusArea" /> come first ordered by distance to its center.
-    /// </summary>
     public static List<T> OrderCandidates<T>(
         IReadOnlyList<T> candidates,
         SceneFocusIndex? focusIndex,
