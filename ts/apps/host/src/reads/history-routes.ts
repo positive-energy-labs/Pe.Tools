@@ -23,6 +23,7 @@ import {
   type PointView,
   type Publication,
 } from "@pe/host-core";
+import { assessAnswerFreshness } from "@pe/host-core/reads";
 import { NO_INPUTS, requireLive } from "@pe/host-core/selection";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -111,31 +112,6 @@ const fallbackPoseFor = (read: string): HistoryPose => {
   };
 };
 
-/**
- * Honest binding state: `current` only when every Work input the answer consumed is the exact
- * revision and content this point captured. Otherwise the saved answer stands as evaluated, and
- * the point's Work (newer intent) needs a recalculation to agree with it.
- */
-const bindingState = (
-  pub: Publication,
-  captured: ReadonlyArray<CapturedWork>,
-): Pick<HistoryBinding, "state" | "reason"> => {
-  const stale = pub.inputs.work.flatMap((input) => {
-    const held = captured.find(
-      (w) => canonicalRouteInput(w.key) === canonicalRouteInput(input.key),
-    );
-    if (held && held.revision === input.revision && held.sha256 === input.sha256) return [];
-    return [
-      held
-        ? `${input.key.route} revision ${input.revision} (point holds ${held.revision})`
-        : `${input.key.route} revision ${input.revision} (not captured)`,
-    ];
-  });
-  return stale.length === 0
-    ? { state: "current" }
-    : { state: "refresh-needed", reason: `Answered from ${stale.join(", ")}` };
-};
-
 /** Project a `@pe/host-core` `CheckpointHistory.at()` view into the wire `HistoryPoint` schema. */
 function projectHistoryPoint(snapshot: PointView): HistoryPoint {
   const { point, publications, work } = snapshot;
@@ -164,6 +140,7 @@ function projectHistoryPoint(snapshot: PointView): HistoryPoint {
   const bindings: HistoryBinding[] = dataPubs.slice(0, 128).map((pub) => {
     const pose = routePose(pub.read);
     const key = sha256Hex(canonicalRouteInput([[pub.read, pub.argsKey]]));
+    const freshness = assessAnswerFreshness(pub, work);
     return {
       instance: pose.instance,
       read: pub.read,
@@ -171,7 +148,8 @@ function projectHistoryPoint(snapshot: PointView): HistoryPoint {
       evaluation: pub.answer.evaluation,
       inputs: pub.argsKey,
       taking: point.id,
-      ...bindingState(pub, work),
+      state: freshness.state,
+      ...(freshness.state === "refresh-needed" ? { reason: freshness.reason } : {}),
     };
   });
 
