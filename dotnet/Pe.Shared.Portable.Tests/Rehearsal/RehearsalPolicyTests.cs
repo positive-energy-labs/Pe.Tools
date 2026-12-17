@@ -198,7 +198,7 @@ public sealed class RehearsalPolicyTests {
             Assert.That(confirmedRest.RevisionBefore, Is.EqualTo(10));
             Assert.That(confirmedRest.RevisionAfter, Is.EqualTo(14));
             Assert.That(confirmedRest.Residue, Is.Empty);
-            Assert.That(confirmedRest.ChecksPerformed, Does.Contain("modified-element-digests"));
+            Assert.That(confirmedRest.ChecksPerformed, Does.Contain("modified-element-geometry"));
 
             Assert.That(cancelledState, Is.EqualTo(RehearsalState.Cancelled));
             Assert.That(cancelledRest.Opened, Is.True);
@@ -278,7 +278,7 @@ public sealed class RehearsalPolicyTests {
             Method: RehearsalMethod.InPlace,
             State: RehearsalState.Confirmed,
             Route: new RehearsalRoute(RehearsalRouteKind.InPlace, RehearsalMethod.InPlace, RehearsalRouteReason.None),
-            Restoration: new RehearsalRestoration(true, 10, 14, Opaque: true, RollbackSucceeded: true, Confirmed: true, Residue: [], ChecksPerformed: ["rollback-status", "modified-element-digests"]),
+            Restoration: new RehearsalRestoration(true, 10, 14, Opaque: true, RollbackSucceeded: true, Confirmed: true, Residue: [], ChecksPerformed: ["rollback-status", "modified-element-geometry"]),
             Systems: [new DuctSystem(101, "EX 1", "ExhaustAir", true, 50, 0, 0.12839, [1, 2], [new DuctSection(1, 444.0, 0.05, [10, 11])])],
             Region: new SpaceStagingReceipt("tok-1", new SpaceStagedFile(new string('b', 64), 1024), [new SpaceStagedFile(new string('c', 64), 2048)], null),
             CreatedUniqueIds: ["uid-new-fitting-1"],

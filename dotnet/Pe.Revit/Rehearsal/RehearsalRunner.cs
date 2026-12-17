@@ -124,7 +124,8 @@ internal sealed class RehearsalStepContext {
 ///     Runs J1 Stage B only (TransactionGroup + inner Commit + RollBack) after the single portable
 ///     <see cref="RehearsalLegalityGate" /> admits the run from document + closed recipe kind, checks cooperative
 ///     cancellation between steps and before reads, verifies restoration using <see cref="ElementVersionDigests" />
-///     content digests for every modified existing element (uncertain restoration is always an incident), and emits
+///     geometry row digests for every modified existing element and parameter digests for tracked targets
+///     (uncertain restoration is always an incident), and emits
 ///     a data-only <see cref="RehearsalEpoch" /> while preserving conservative cache invalidation per MAP
 ///     ("Preserve conservative rollback invalidation until proven safe to narrow"; J1 arms 3–4).
 /// </summary>
@@ -220,7 +221,7 @@ internal static class RehearsalRunner {
         OperationMonitor.Attach(document.Application);
 
         var wasModifiedBefore = document.IsModified;
-        // Pre-group element content digests (ElementVersionRow via ElementVersionRowReader) for every element in the
+        // Pre-group element geometry row digests (ElementVersionRow via ElementVersionRowReader: identity, version, category, bounding box) for every element in the
         // document, plus parameter digests for tracked targets, so modified existing elements are genuinely measured
         // after rollback even on a dirty document where VersionGuid does not tick on a second unsaved edit.
         var beforeRows = ElementVersionRowReader.CollectAllRows(document);
@@ -363,7 +364,7 @@ internal static class RehearsalRunner {
             "document-not-modifiable",
             "added-absent",
             "deleted-present",
-            "modified-element-digests"
+            "modified-element-geometry"
         };
         if (beforeParamDigests.Count > 0) checksPerformed.Add("tracked-parameter-digests");
         if (!wasModifiedBefore) checksPerformed.Add("clean-document-unmodified");
@@ -466,7 +467,7 @@ internal static class RehearsalRunner {
                     $"Element {id} deleted during rehearsal is still missing after rollback."));
         }
 
-        // Check content digests via ElementVersionDigests for every modified existing element + every tracked element.
+        // Check geometry row digests via ElementVersionDigests (parameter digests only for tracked targets) for every modified existing element + every tracked element.
         var existingToVerify = new HashSet<long>(modified.Except(added));
         if (trackedIds is not null) {
             foreach (var id in trackedIds) {

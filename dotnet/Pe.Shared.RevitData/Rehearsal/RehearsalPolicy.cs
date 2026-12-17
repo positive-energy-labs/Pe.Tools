@@ -119,8 +119,10 @@ public static class RehearsalRestorationEvaluator {
             Reason: null);
 
     /// <summary>
-    ///     Compares pre-group and post-rollback content digests (from <see cref="ElementVersionDigests.RowContentId" />
-    ///     and optional parameter digests) for every existing element the rehearsal modified.
+    ///     Compares pre-group and post-rollback row digests (<see cref="ElementVersionDigests.RowContentId" />: identity,
+    ///     version, category and bounding box — geometry, not parameter values) for every existing element the rehearsal
+    ///     modified, plus parameter digests for tracked targets only. A parameter-only change to an untracked element is
+    ///     not measured here; the check is named <c>modified-element-geometry</c> so it never claims more.
     ///     Any missing/uncomputable digest or any mismatch produces a residue entry (forcing <see cref="RehearsalState.Incident" />).
     /// </summary>
     public static IReadOnlyList<RehearsalResidue> CompareModifiedDigests(
@@ -134,12 +136,12 @@ public static class RehearsalRestorationEvaluator {
         foreach (var id in modifiedExistingIds.Distinct().OrderBy(x => x)) {
             if (!beforeRows.TryGetValue(id, out var before) || before is null) {
                 residue.Add(new RehearsalResidue(id, null, "digest-uncomputable",
-                    $"Pre-rehearsal content digest for modified element {id} could not be computed."));
+                    $"Pre-rehearsal geometry digest for modified element {id} could not be computed."));
                 continue;
             }
             if (!afterRows.TryGetValue(id, out var after) || after is null) {
                 residue.Add(new RehearsalResidue(id, before.UniqueId, "digest-uncomputable",
-                    $"Post-rollback content digest for modified element {id} could not be computed (missing or unreadable)."));
+                    $"Post-rollback geometry digest for modified element {id} could not be computed (missing or unreadable)."));
                 continue;
             }
 
@@ -147,7 +149,7 @@ public static class RehearsalRestorationEvaluator {
             var afterDigest = ElementVersionDigests.RowContentId(after);
             if (!string.Equals(beforeDigest, afterDigest, StringComparison.Ordinal)) {
                 residue.Add(new RehearsalResidue(id, after.UniqueId, "digest-mismatch",
-                    $"Modified element {id} content digest changed across rollback ({Prefix(beforeDigest)} -> {Prefix(afterDigest)})."));
+                    $"Modified element {id} geometry digest (identity, version, category, bounding box) changed across rollback ({Prefix(beforeDigest)} -> {Prefix(afterDigest)})."));
                 continue;
             }
 
@@ -188,7 +190,7 @@ public static class RehearsalRestorationEvaluator {
     ) {
         var checks = checksPerformed is { Count: > 0 }
             ? checksPerformed
-            : ["rollback-status", "document-not-modifiable", "added-absent", "deleted-present", "modified-element-digests"];
+            : ["rollback-status", "document-not-modifiable", "added-absent", "deleted-present", "modified-element-geometry"];
         var issues = new List<RehearsalResidue>(residue ?? Array.Empty<RehearsalResidue>());
         if (!rollbackSucceeded && !HasKind(issues, "rollback-failed"))
             issues.Add(new RehearsalResidue(0, null, "rollback-failed", "Rehearsal TransactionGroup.RollBack() did not report RolledBack."));
