@@ -233,11 +233,20 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
                 (view && atBasis.find((record) => memberOf(view, record))) ?? atBasis[0],
               ),
             )
-          : yield* refused(
-              "read.invalid",
-              400,
-              "space.query needs observationId or basis inside its input; a document alone selects nothing",
-            );
+          : view
+            ? // A point names its own evidence: its newest observed capture of the document.
+              yield* Effect.map(observations.listForDocument(view.point.document), (records) =>
+                Option.fromUndefinedOr(
+                  records
+                    .filter((record) => memberOf(view, record))
+                    .toSorted((a, b) => b.commitSeq - a.commitSeq)[0],
+                ),
+              )
+            : yield* refused(
+                "read.invalid",
+                400,
+                "space.query needs observationId or basis inside its input; a document alone selects nothing",
+              );
     if (Option.isNone(found))
       return gap(null, {
         kind: "missing-observation",

@@ -2614,7 +2614,8 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             );
 
             // Reopening point A: its membership is exactly A (the last commit before its seal), and
-            // A replays with A's omissions.
+            // A replays with A's omissions. Never asked before the seal, the answer is a new one:
+            // labelled analysis, over A's own evidence only.
             const view = Option.getOrThrow(yield* history.at(pointA.id));
             expect(view.observedThrough).toBe(a.commitSeq);
             const saved = yield* askSpace(
@@ -2625,7 +2626,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             );
             expect(saved).toMatchObject({
               status: "answered",
-              selection: { intent: "saved", point: pointA.id, laterEvidence: [] },
+              selection: { intent: "analysis", point: pointA.id, laterEvidence: [] },
             });
             const replayed = asked.at(-1)!.request as {
               snapshot: { observationId: string; region: { omissions: unknown[] } };
@@ -2892,10 +2893,11 @@ describe("Selection review: point membership, basis under a point, saved-only do
               { basis: SPACE_BASIS, question: ROUTE_QUESTION },
               pointA.id,
             );
+            // Never asked before the seal: a new answer over A's own capture, labelled analysis.
             expect([saved.status, saved.provenance?.observationId, saved.selection]).toEqual([
               "answered",
               a.observationId,
-              { intent: "saved", point: pointA.id, laterEvidence: [] },
+              { intent: "analysis", point: pointA.id, laterEvidence: [] },
             ]);
             // Analysis prefers the point's own member too: B is never swapped in while A matches.
             const analysis = yield* askSpace(

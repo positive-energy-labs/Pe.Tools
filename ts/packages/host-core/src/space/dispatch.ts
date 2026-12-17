@@ -10,15 +10,30 @@
  *   host acquire the question's declared extent through `revit.detail.space-scene`, once, and ask
  *   again. Covered evidence is never re-acquired. With the document closed, a live ask selects
  *   nothing (a document alone is no selector) and `querySpace` refuses it.
+ * - Every answer given outside a History point is kept, off the read path, as that document's
+ *   saved answer to the question; the next point seals it, and that point returns it unchanged.
  *
  * Portable: no Node module.
  */
-import { type DocumentBasisRef, documentKeySchema } from "@pe/host-contracts/agent";
+import {
+  canonicalRouteInput,
+  type DocumentBasisRef,
+  documentKeySchema,
+} from "@pe/host-contracts/agent";
 import { Effect } from "effect";
+import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
-import { RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
+import { NO_INPUTS } from "../selection/schema.ts";
+import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
+import { sha256Hex } from "../sha256.ts";
 import { SpaceObservations } from "./observations.ts";
-import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "./replay.ts";
+import {
+  ingestSpaceStaging,
+  querySpace,
+  SPACE_QUERY_READ,
+  spaceQuestionKey,
+  type SpaceQueryInput,
+} from "./replay.ts";
 
 type Box = readonly [number, number, number, number, number, number];
 const finite = (values: unknown, length: number): values is number[] =>
@@ -104,6 +119,32 @@ const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, exten
   yield* ingestSpaceStaging(answer.body as unknown);
 });
 
+type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
+
+/** Keep an answer as its document's saved answer to the question (the next point seals it). */
+const keep = Effect.fn("Space.keep")(function* (input: SpaceQueryInput, result: SpaceAnswer) {
+  const document = documentKeySchema.safeParse(result.provenance?.basis.key);
+  if (result.status !== "answered" || !document.success) return;
+  const argsKey = spaceQuestionKey(input.question);
+  yield* (yield* CheckpointHistory).keep(
+    document.data,
+    {
+      read: SPACE_QUERY_READ,
+      argsKey,
+      answer: {
+        value: result,
+        seq: yield* (yield* FactClock).externalSeq,
+        deps: [],
+        ranOn: { kind: "live", capturing: false },
+        evaluation: sha256Hex(canonicalRouteInput([SPACE_QUERY_READ, argsKey, result])),
+      },
+      // Its evidence is the observation its provenance names, retained by Space, not Work.
+      inputs: NO_INPUTS,
+    },
+    [],
+  );
+});
+
 /**
  * `space.query` for every caller. `point` is the History point this side views (the request's own
  * header, after Compare), or null.
@@ -114,8 +155,18 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
   /** False while a History point is held (Compare included): no live opening is read or acquired. */
   live: boolean,
 ) {
-  if (!live || point !== null || input.observationId !== undefined || input.basis !== undefined)
-    return yield* querySpace(input, point);
+  if (point !== null) return yield* querySpace(input, point);
+  const result = yield* answerOutsidePoint(input, live);
+  yield* keep(input, result);
+  return result;
+});
+
+const answerOutsidePoint = Effect.fn("Space.answerOutsidePoint")(function* (
+  input: SpaceQueryInput,
+  live: boolean,
+) {
+  if (!live || input.observationId !== undefined || input.basis !== undefined)
+    return yield* querySpace(input, null);
   const key = documentKeySchema.safeParse(input.documentKey);
   const roster = yield* (yield* RevitFleet).roster;
   const open = key.success ? roster.documents.find((d) => d.act.key === key.data) : undefined;
@@ -124,7 +175,7 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
   const ask = Effect.fn("Space.askAtBasis")(function* () {
     const captures = yield* (yield* SpaceObservations).getByBasis(basis);
     if (captures.length === 0) return yield* querySpace({ ...input, basis }, null);
-    let last: Effect.Success<ReturnType<typeof querySpace>> | null = null;
+    let last: SpaceAnswer | null = null;
     for (const { observationId } of captures) {
       last = yield* querySpace({ ...input, basis, observationId }, null);
       if (last.status === "answered" || !ACQUIRABLE.has(String(last.gap?.kind))) break;

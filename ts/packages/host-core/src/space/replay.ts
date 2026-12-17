@@ -9,10 +9,15 @@
  *   or gaps every mismatch first; only then are retained bytes verified and a new question replayed
  *   through `SpaceRunner`. It never names a Revit session and never falls back to live: a missing or
  *   damaged input is a named gap.
+ * - Under a History point a question the document asked before the point returns its saved answer,
+ *   unchanged (`saved`). Any other question is a new answer over the point's own retained evidence,
+ *   labelled `analysis` with the observation and rules it used; only an explicit `analysis` may
+ *   reach later compatible evidence, and evidence beyond the point is otherwise a gap.
  *
  * Portable: no Node module.
  */
 import {
+  canonicalRouteInput,
   documentBasisSchema,
   documentKeySchema,
   spaceElementKey,
@@ -36,7 +41,11 @@ import {
   type SpaceStagingReceipt,
 } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
-import { DesignSelectionResolver, type EvidenceGap } from "../selection/resolver.ts";
+import {
+  basisConflicts,
+  DesignSelectionResolver,
+  type EvidenceGap,
+} from "../selection/resolver.ts";
 import {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
@@ -227,6 +236,11 @@ const gapResult = (
   selection,
 });
 
+/** The History read a live Space answer is kept under, and its key: the question alone. */
+export const SPACE_QUERY_READ = "space.query";
+export const spaceQuestionKey = (question: SpaceQueryInput["question"]) =>
+  canonicalRouteInput(question);
+
 const runnerRefusal = (error: SpaceRunnerError) =>
   refused(
     `space.runner-${error.code}`,
@@ -254,17 +268,53 @@ export const querySpace = Effect.fn("Space.query")(function* (
       400,
       "documentKey and basis.key name different documents",
     );
-  const resolution = yield* (yield* DesignSelectionResolver).evidence({
-    document: doc.data ?? basis?.key ?? null,
+  const selections = yield* DesignSelectionResolver;
+  const document = doc.data ?? basis?.key ?? null;
+  if (point && document && input.intent !== "analysis") {
+    const saved = yield* selections
+      .savedAnswer(
+        { document, target: { kind: "point", id: point }, intent: "saved", origin: OBSERVED },
+        SPACE_QUERY_READ,
+        [spaceQuestionKey(input.question)],
+      )
+      .pipe(
+        Effect.map(Option.some),
+        Effect.catchIf(
+          (refusal) => refusal.problem === "history.unavailable" && input.intent !== "saved",
+          () => Effect.succeedNone,
+        ),
+      );
+    const original = Option.map(saved, (pub) => pub.answer.value as SpaceQueryResult);
+    // The original answer as it was given, when it answered from the evidence the ask names; only
+    // its label says where it now comes from.
+    if (
+      Option.isSome(original) &&
+      (input.observationId === undefined ||
+        original.value.provenance?.observationId === input.observationId) &&
+      (!basis ||
+        (original.value.provenance !== null &&
+          basisConflicts(basis, original.value.provenance.basis as typeof basis).length === 0))
+    )
+      return {
+        ...original.value,
+        selection: { intent: "saved", point, laterEvidence: [] },
+      } satisfies SpaceQueryResult;
+  }
+  const resolution = yield* selections.evidence({
+    document,
     selection: {
       target: point ? { kind: "point", id: point } : { kind: "live", basis: basis ?? null },
-      intent: point ? (input.intent ?? "saved") : "live",
+      // Without explicit analysis a point reads only its own evidence.
+      intent: point ? (input.intent === "analysis" ? "analysis" : "saved") : "live",
       origin: OBSERVED,
     },
     observationId: input.observationId,
     basis,
   });
-  const { label } = resolution;
+  // Nothing replayed now is a saved answer: at a point it is an analysis, named as one.
+  const label: SelectionLabel = point
+    ? { ...resolution.label, intent: "analysis" }
+    : resolution.label;
   if (resolution.kind === "gap")
     return gapResult(
       kind,

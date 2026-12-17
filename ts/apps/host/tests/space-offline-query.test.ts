@@ -280,6 +280,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
       let emptyId: string;
       let sceneOnlyId: string;
       let pointId: string;
+      let recordedRoute: Record<string, unknown>;
       try {
         const call = (key: string, request: unknown) =>
           live.http("/call", { key, request }, human, { document: DOC });
@@ -308,6 +309,21 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(occupiedId).toMatch(/^[0-9a-f]{64}$/);
         expect(sceneAnswer.json.evidence.staging).toBeUndefined();
         expect(existsSync(occupied.folder), "host removes the staging folder").toBe(false);
+
+        // A question asked live before the point: the capture covers it, so no wire call, and the
+        // answer is kept as the document's saved answer, which the point seals.
+        const wireBeforeAsk = live.wire.keys().length;
+        const asked = await call("space.query", {
+          documentKey: DOC,
+          question: { kind: "route", route: ROUTE },
+        });
+        expect(asked.status, asked.text).toBe(200);
+        expect([asked.json.status, asked.json.provenance.observationId]).toEqual([
+          "answered",
+          occupiedId,
+        ]);
+        expect(live.wire.keys().length).toBe(wireBeforeAsk);
+        recordedRoute = asked.json;
 
         // A History point taken now holds exactly the occupied capture as its Space evidence.
         const point = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
@@ -648,14 +664,89 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           offline.http("/call", { key, request }, human, undefined, {
             "x-pe-history-point": pointId,
           });
-        const saved = await atPoint("space.query", { observationId: occupiedId, question: route });
-        expect(saved.status, saved.text).toBe(200);
-        expect(saved.json.selection).toEqual({
-          intent: "saved",
+        const pointLabel = (intent: string, laterEvidence: string[] = []) => ({
+          intent,
           point: pointId,
-          laterEvidence: [],
+          laterEvidence,
         });
-        expect(withoutTimings(saved.json.answer)).toEqual(withoutTimings(want.route));
+        // (a) A question the document asked before the point returns its original answer exactly:
+        // equal timings prove nothing was replayed. Naming the capture it came from changes nothing.
+        const saved = await atPoint("space.query", { documentKey: DOC, question: route });
+        expect(saved.status, saved.text).toBe(200);
+        expect(saved.json).toEqual({ ...recordedRoute, selection: pointLabel("saved") });
+        const savedByCapture = await atPoint("space.query", {
+          documentKey: DOC,
+          observationId: occupiedId,
+          question: route,
+        });
+        expect(savedByCapture.json).toEqual(saved.json);
+        // (b) A question never recorded is a new answer over the point's own evidence, labelled
+        // analysis, naming the observation, its date and the rules it ran.
+        const never = {
+          kind: "clearance",
+          clearance: {
+            polyline: [
+              [2, 10, 6],
+              [30, 10, 6],
+            ],
+            widthFt: 1,
+            heightFt: 1,
+            clearanceFt: 0.1,
+          },
+        };
+        const neverWant = await direct(
+          { ...occupiedSnapshot(occupiedId), observationId: occupiedId },
+          never,
+        );
+        expect(neverWant.status).toBe("answered");
+        const analysis = await atPoint("space.query", { documentKey: DOC, question: never });
+        expect(analysis.status, analysis.text).toBe(200);
+        expect(analysis.json).toMatchObject({
+          kind: "clearance",
+          status: "answered",
+          selection: pointLabel("analysis"),
+          provenance: {
+            observationId: occupiedId,
+            observedAt: "2026-12-16T10:30:00.000Z",
+            ruleVersion: "space-replay/1",
+          },
+        });
+        expect(withoutTimings(analysis.json.answer)).toEqual(withoutTimings(neverWant.clearance));
+        // Asking strictly for a saved answer that was never recorded refuses; it never replays.
+        const notSaved = await atPoint("space.query", {
+          documentKey: DOC,
+          intent: "saved",
+          question: never,
+        });
+        expect([notSaved.status, notSaved.json?.error?.code]).toEqual([409, "history.unavailable"]);
+        // Without the document named there is no saved answer to match: the route replays.
+        const replayed = await atPoint("space.query", {
+          observationId: occupiedId,
+          question: route,
+        });
+        expect(replayed.json.selection).toEqual(pointLabel("analysis"));
+        expect(withoutTimings(replayed.json.answer)).toEqual(withoutTimings(want.route));
+        // (c) Crossing the retained boundary is a named gap. The empty corridor was asked live only
+        // after the point: the point's own capture never reached it, and nothing is acquired.
+        const beyond = { kind: "route", route: EMPTY_ROUTE };
+        const unreached = await atPoint("space.query", { documentKey: DOC, question: beyond });
+        expect([unreached.status, unreached.json.status, unreached.json.gap?.kind]).toEqual([
+          200,
+          "gap",
+          "outside-reach",
+        ]);
+        expect(unreached.json.selection).toEqual(pointLabel("analysis"));
+        // Only an explicit analysis may cross to later evidence, and it says it did.
+        const later = await atPoint("space.query", {
+          documentKey: DOC,
+          observationId: emptyId,
+          intent: "analysis",
+          question: beyond,
+        });
+        expect([later.json.status, later.json.selection]).toEqual([
+          "answered",
+          pointLabel("analysis", [emptyId]),
+        ]);
         // Failure Exercise #1: a valid, verified observation ID that the point never held.
         const outside = await atPoint("space.query", {
           observationId: emptyId,
