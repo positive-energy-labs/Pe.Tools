@@ -10,7 +10,7 @@
  *   The bare created set is the run row's one private column (`TrialElements`); only a rehearsed
  *   Space answer's re-spelling (`rehearsedAnswer`, the one exit) reads it, and no route serves it.
  * - In: a real write (a journal step, a Work put) carrying a trial identity is refused
- *   `rehearsal.not-reality`. Rehearsal observation ids are not barred: reads already isolate them.
+ *   `rehearsal.not-reality`. Placement builds additionally bar rehearsal observations as real evidence.
  *
  * The created set is what Revit observed: the outcome's created lists, a heal's `created`, and every
  * `still-present` residue element (by that kind's meaning, the trial made it). A typed position is
@@ -105,16 +105,37 @@ const podSources = (value: object): string[] =>
  * embedded or whole, in any letter case, and Pod source bytes as the text Revit reads), else null.
  * This is a refusal, not a re-spelling: any text in the spelling is barred, wherever it sits.
  */
-const trialIdentityIn = (value: unknown): string | null => {
+const trialIdentityIn = (value: unknown, buildDigests?: Set<string>): string | null => {
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const next = stack.pop();
     if (typeof next === "string") {
       const hit = CONTAINED.exec(next);
       if (hit) return hit[0];
-    } else if (Array.isArray(next)) stack.push(...next);
-    else if (next !== null && typeof next === "object") {
-      stack.push(...podSources(next));
+      // A build can carry JSON inside intentJson, including escaped keys and nested source
+      // bytes. Inspect the decoded text too, before any schema can discard an unknown field.
+      if (buildDigests) {
+        for (const id of next.match(/[a-f0-9]{64}/gi) ?? []) buildDigests.add(id.toLowerCase());
+        const text = next.trim();
+        if (text.startsWith("{") || text.startsWith("[") || text.startsWith('"')) {
+          try {
+            stack.push(JSON.parse(text));
+          } catch {
+            // Plain text already passed the spelling check. Native owns intent syntax.
+          }
+        } else if (text.length >= 56 && /^[a-zA-Z0-9+/=_\s-]+$/.test(text)) {
+          try {
+            const bytes = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+            stack.push(podSourceText(Uint8Array.from(bytes, (ch) => ch.charCodeAt(0))));
+          } catch {
+            // Not encoded source.
+          }
+        }
+      }
+    } else if (Array.isArray(next)) {
+      for (const item of next) stack.push(item);
+    } else if (next !== null && typeof next === "object") {
+      if (!buildDigests) stack.push(...podSources(next));
       for (const [key, inner] of Object.entries(next)) stack.push(key, inner);
     }
   }
@@ -386,8 +407,8 @@ export const rehearsedAnswer = Effect.fn("Rehearsal.answer")(function* (
 });
 
 /** The refusal a real write gives a value naming a rehearsal-created element; null for reality. */
-export const notReality = (value: unknown): Refused | null => {
-  const named = trialIdentityIn(value);
+export const notReality = (value: unknown, buildDigests?: Set<string>): Refused | null => {
+  const named = trialIdentityIn(value, buildDigests);
   return named === null
     ? null
     : new Refused({

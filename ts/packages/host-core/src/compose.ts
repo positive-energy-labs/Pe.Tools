@@ -16,6 +16,7 @@ import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
 import { Clock, Context, Effect, Layer, Stream } from "effect";
+import { buildReceiptsLayer, type BuildReceipts } from "./build/index.ts";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
@@ -97,6 +98,7 @@ export type CoreServices =
   | RevitFleet
   | RevitRead
   | ActionJournal
+  | BuildReceipts
   | RunRegistry
   | WorkRead
   | WorkWrite
@@ -267,6 +269,7 @@ export function hostCoreLayer(
   );
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
+    buildReceiptsLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
   ).pipe(Layer.provideMerge(workRoutesLayer));
   const journal = journalLayer().pipe(
