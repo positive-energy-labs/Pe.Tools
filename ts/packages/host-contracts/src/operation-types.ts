@@ -146,14 +146,16 @@ const spaceQueryCommon = {
 /**
  * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
  * validates it at its one producer; this declaration only types the arm (no runtime decode here).
+ * The type stays anonymous: a generated product table spreads these schemas, and its declaration
+ * names every type it carries (a private named interface cannot be named there, TS4023).
  */
-interface SpaceSceneAnswer {
-  readonly artifact: RevitDetailSpaceScene.Res.Response;
-  readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
-}
 const spaceSceneAnswer = Schema.declare(
-  (u: unknown): u is SpaceSceneAnswer =>
-    typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
+  (
+    u: unknown,
+  ): u is {
+    readonly artifact: RevitDetailSpaceScene.Res.Response;
+    readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
+  } => typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
 );
 /** `kind` echoes the question, so the scene arm's answer is typed by its one producer. */
 const spaceQueryResultSchema = Schema.Union([
@@ -1012,9 +1014,10 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision and acquires only evidence the engine proves missing; with it closed a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observation and rules it used; only intent analysis may name later compatible evidence, and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, and on an outside-reach gap acquires exactly the box the engine names (neededBox) through revit.detail.space-scene (Expensive), once; an opening with no retained capture yet acquires nothing and returns missing-observation (capture it with revit.detail.space-scene first); with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observation and rules it used; only intent analysis may name later compatible evidence, and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
-    costTier: "Bounded",
+    // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
+    costTier: "Expensive",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",
     searchTerms: [

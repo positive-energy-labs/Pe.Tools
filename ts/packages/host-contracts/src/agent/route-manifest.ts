@@ -3,7 +3,6 @@ import { listSearchKey, listSearchSchema } from "./list-search.ts";
 import { codecOf, field, text, type RouteDeclaration } from "./route-field.ts";
 import { focusSelectionSchema, subjectSchema, type Immutable } from "./route-types.ts";
 import { threadListFields } from "./routes/shared.ts";
-import { spaceAddress } from "./routes/space.ts";
 import { picturePoseSchemas as pose } from "./slots/picture.ts";
 
 const set = <S extends z.ZodType>(schema: S) => ({
@@ -94,6 +93,34 @@ const noMount = { web: false, pwa: false, tray: false } as const;
 
 /** A route owns its URL, state, and optional web manifest here. */
 export const routeDeclarations = {
+  // The two Space pictures own their address in their web file route (a pin, a scene digest, two
+  // commit digests), so they hold no Place: declared here only so the frame mounts each once, on
+  // the tool sheet, and never also in Pea's dock.
+  "change-picture": {
+    fields: {},
+    path: "/change-picture",
+    title: "Change picture",
+    placePolicy: "none",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Change picture",
+      icon: "GitCompareArrows",
+      category: "Inspect changes",
+      blurb: "One frame of the same element from two commits.",
+      aliases: ["change", "before", "after", "diff"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Host; both retained scenes",
+      surfaces: fullWindow,
+      panes: {
+        picture: {
+          title: "Change picture",
+          purpose: "Show one element before and after, from retained scenes",
+        },
+      },
+    },
+  },
   chat: {
     fields: {
       threadSearch: field(
@@ -131,6 +158,31 @@ export const routeDeclarations = {
         threads: {
           title: "Threads",
           purpose: "Choose a conversation",
+        },
+      },
+    },
+  },
+  crossing: {
+    fields: {},
+    path: "/crossing",
+    title: "Crossing",
+    placePolicy: "none",
+    manifest: {
+      kind: "read",
+      needs: "nothing",
+      label: "Crossing",
+      icon: "Crosshair",
+      category: "Coordinate model data",
+      blurb: "Pin a crossing on one dated Space picture.",
+      aliases: ["crossing", "clearance", "pin", "space"],
+      exposure: "Main",
+      listed: false,
+      runtimeNeed: "Host; the retained scene the address names",
+      surfaces: fullWindow,
+      panes: {
+        picture: {
+          title: "Crossing",
+          purpose: "Pin a crossing on a dated Space picture, or reopen a saved pin",
         },
       },
     },
@@ -644,12 +696,6 @@ export const routeDeclarations = {
         },
       },
     },
-  },
-  // Space picture addresses still open from owning surfaces.
-  space: {
-    ...spaceAddress,
-    path: "/space",
-    title: "Space",
   },
   takeoffs: {
     fields: {

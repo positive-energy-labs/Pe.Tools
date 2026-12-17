@@ -81,6 +81,7 @@ import {
   SPACE_SNAPSHOT_INPUT_SCHEMA,
   SpaceObservations,
   SpaceRunner,
+  SpaceStagingInbox,
   TransportLost,
   WorkRead,
   WorkWrite,
@@ -2428,6 +2429,8 @@ const askSpace = (
 ) =>
   querySpace(input, point).pipe(
     Effect.provideService(SpaceRunner, runner),
+    // These asks never stage a picture; a scene ask here would refuse at the inbox, not pass.
+    Effect.provide(SpaceStagingInbox.unavailable),
     Effect.provideContext(host.ctx),
   );
 
@@ -2548,8 +2551,9 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect(Option.getOrThrow(yield* history.consumedWork(consumed))).toEqual(original);
             expect(Option.getOrThrow(yield* history.consumedWork(captured))).toEqual(edited);
 
-            // Byte ledger: revision 1 is held once and pinned three times (point 1's captured
-            // Work, and the consumed input of both points' saved answers); revision 2 once.
+            // Byte ledger: revision 1 is held once and pinned twice (point 1's captured Work, and
+            // the consumed input of the saved answer point 1 stores; point 2 inherits that answer
+            // without storing it again); revision 2 once.
             const ledger = yield* Context.get(host.ctx, AuthorityDb)
               .read((db) =>
                 Object.fromEntries(
@@ -2562,7 +2566,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                 ),
               )
               .pipe(Effect.orDie);
-            expect(ledger[consumed.sha256]).toBe(`3:${consumed.sizeBytes}`);
+            expect(ledger[consumed.sha256]).toBe(`2:${consumed.sizeBytes}`);
             expect(ledger[captured.sha256]).toBe(`1:${captured.sizeBytes}`);
           }),
         );
@@ -3026,30 +3030,20 @@ describe("Selection review: point membership, basis under a point, saved-only do
       yield* withHost({ name: "sel-stopped", core: { history: { maxBytes: 20_000 } } }, (host) =>
         Effect.gen(function* () {
           const history = Context.get(host.ctx, CheckpointHistory);
-          const keep = (value: unknown) =>
-            history.keep(
-              DOC,
-              {
-                read: "sel.big",
-                argsKey: "{}",
-                answer: {
-                  value,
-                  seq: 0,
-                  deps: [],
-                  ranOn: { kind: "live", capturing: false },
-                  evaluation: "e",
-                },
-                inputs: { work: [] },
-              },
-              [],
-            );
-          yield* keep("x".repeat(30_000));
+          const by = yield* mintWriter(host, yield* identifyOn(host, OWNER));
+          const work = Context.get(host.ctx, WorkWrite);
+          // The document's own Work fills History (a kept answer never can: it is bounded).
+          yield* work.put(
+            ROOMS_WORK,
+            { doc: { pad: "x".repeat(30_000) }, expectedRevision: 0 },
+            by,
+          );
           const refused = yield* Effect.flip(history.record(DOC, { kind: "captured" }));
           expect(refused.problem).toBe("history.storage-full");
           const stopped = yield* history.stopped(DOC);
           expect(Option.getOrThrow(stopped)).toMatch(/^history\.storage-full: /);
           expect(Option.isNone(yield* history.stopped(OTHER_DOC))).toBe(true);
-          yield* keep("small");
+          yield* work.put(ROOMS_WORK, { doc: { pad: "small" }, expectedRevision: 1 }, by);
           yield* history.record(DOC, { kind: "captured" });
           expect(Option.isNone(yield* history.stopped(DOC))).toBe(true);
         }),

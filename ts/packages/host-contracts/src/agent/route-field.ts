@@ -24,7 +24,6 @@ interface Access {
 
 export interface RouteField<S extends z.ZodType = z.ZodType> extends Access {
   /** The typed value; it accepts `undefined` (its default, or absent). */
-  cardinality?: "one" | "many";
   schema: S;
   codec: Codec<z.output<S>>;
 }
@@ -139,64 +138,6 @@ export const keysWhere = (fields: Fields, keep: (field: RouteField) => boolean) 
   Object.keys(fields).filter((key) => keep(fields[key]!));
 export const setKeys = (fields: Fields) => keysWhere(fields, (field) => field.agent === "set");
 
-/** Exact set spelling, including ids containing commas. `all` resolves against the current roster. */
-type Many = string[] | "all";
-const manyCodec: Codec<Many> = {
-  encode: (value) =>
-    value === "all"
-      ? "all"
-      : value
-          .map((id) =>
-            id === "all"
-              ? "%61ll"
-              : encodeURIComponent(id).replaceAll("~", "%7E").replaceAll("%20", " "),
-          )
-          .join(","),
-  decode: (text) => {
-    if (text === "all") return "all";
-    try {
-      return text ? text.split(",").map(decodeURIComponent) : [];
-    } catch {
-      return INVALID;
-    }
-  },
-};
-const stableKeyKinds = ["UniqueId", "system-name", "name"] as const;
-type StableKeyKind = (typeof stableKeyKinds)[number];
-export function manyField<
-  const A extends Access & {
-    cap?: number;
-    initial?: Many;
-    choices?: readonly string[];
-    schema?: never;
-    codec?: never;
-    cardinality?: never;
-    keyKind?: never;
-  },
->(keyKind: StableKeyKind, access: A) {
-  if (!stableKeyKinds.includes(keyKind))
-    throw Error("Subject keys must be stable; ElementId is refused");
-  const { cap = 50000, initial = [], choices, ...projection } = access;
-  return {
-    ...projection,
-    schema: z
-      .union([
-        z
-          .array(
-            z
-              .string()
-              .min(1)
-              .refine((id) => !choices || choices.includes(id), "Unknown key"),
-          )
-          .max(cap),
-        z.literal("all"),
-      ])
-      .default(initial),
-    codec: manyCodec,
-    cardinality: "many" as const,
-    keyKind,
-  };
-}
 /** Structured Page values have one JSON spelling. */
 const jsonCodec = <S extends z.ZodType>(schema: S): Codec<z.output<S>> => ({
   encode: JSON.stringify,

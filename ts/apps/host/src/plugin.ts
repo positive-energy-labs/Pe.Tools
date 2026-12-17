@@ -210,7 +210,6 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/feed",
   "/ops",
   "/instances/readings",
-  "/change-picture",
   "/api/revit/receipts",
   "/manifest.json",
   "/manifest.webmanifest",
