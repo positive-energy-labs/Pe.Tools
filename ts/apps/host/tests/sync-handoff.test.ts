@@ -296,6 +296,7 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
   return {
     manifest: {
       schema: SPACE_OBSERVATION_SCHEMA,
+      origin: { kind: "observed" },
       inputSchema: "pe.space-capture/1",
       ruleVersion: "space-rules/1",
       observedAt,

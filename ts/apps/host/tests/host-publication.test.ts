@@ -211,6 +211,7 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
   return {
     manifest: {
       schema: SPACE_OBSERVATION_SCHEMA,
+      origin: { kind: "observed" },
       inputSchema: "pe.space-capture/1",
       ruleVersion: "space-rules/1",
       observedAt,
@@ -325,9 +326,7 @@ effectTest(
             "duct-9 mesh triangles, read once, placed twice",
           ]);
           expect(read.scene).toEqual(scenePsc1);
-          expect(Option.getOrThrow(yield* store.getLatestForDocument(hostKey)).observationId).toBe(
-            id,
-          );
+          expect((yield* store.listForDocument(hostKey)).map((r) => r.observationId)).toEqual([id]);
           expect((yield* store.getByBasis(hostBasis(7))).map((r) => r.observationId)).toEqual([id]);
           // Exact basis: any one field off is a different basis, never a nearby match.
           expect(yield* store.getByBasis(hostBasis(8))).toEqual([]);
@@ -343,7 +342,7 @@ effectTest(
 );
 
 effectTest(
-  "an explicit id miss is None, never the latest; missing and same-length corrupt bytes are dated gaps",
+  "an explicit id miss is None, never the latest; corrupt geometry is a dated gap and a lost picture a scoped one",
   () =>
     Effect.gen(function* () {
       const root = spaceRoot();
@@ -383,19 +382,19 @@ effectTest(
           });
           writeFileSync(wall, original);
           unlinkSync(authorityPath(root, sha256Hex(scenePsc1)));
+          // A lost picture is scoped to the picture: verified geometry still replays.
           expect(
             Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId)),
-          ).toEqual({
-            kind: "gap",
+          ).toMatchObject({
+            kind: "verified",
             record,
-            gaps: [
-              {
-                role: "scene",
-                sha256: sha256Hex(scenePsc1),
-                reason: "missing",
-                observedAt: "2026-12-16T10:00:00.000Z",
-              },
-            ],
+            scene: null,
+            sceneGap: {
+              role: "scene",
+              sha256: sha256Hex(scenePsc1),
+              reason: "missing",
+              observedAt: "2026-12-16T10:00:00.000Z",
+            },
           });
           // A corrupt manifest is a gap too, never a parse of damaged text.
           const manifestPath = authorityPath(root, record.observationId);
@@ -477,7 +476,7 @@ effectTest(
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
-          expect(yield* store.getLatestForDocument(hostKey)).toEqual(Option.none());
+          expect(yield* store.listForDocument(hostKey)).toEqual([]);
           const { record } = yield* store.publish(capture, current());
           verified(yield* store.readVerifiedObservation(record.observationId));
         }),
@@ -518,9 +517,6 @@ effectTest(
             [9, "current"],
             [7, "dated"],
           ]);
-          expect(Option.getOrThrow(yield* store.getLatestForDocument(hostKey)).host.revision).toBe(
-            9,
-          );
           // A capture whose regions were searched at another revision is a mosaic: refused whole.
           const mosaic = captureOf(11, "2026-12-16T13:00:00.000Z", reopened);
           const invalid = yield* Effect.flip(

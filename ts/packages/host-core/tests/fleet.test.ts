@@ -632,6 +632,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         FeedDeps,
         FeedDeps.of({
           record: (dep) => Ref.update(recordedDeps, (list) => [...list, dep]),
+          consume: () => Effect.void,
         }),
       );
       const identityLayer = Layer.succeed(RequestIdentity, {
@@ -2198,7 +2199,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
         );
 
-        const depsLayer = Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void }));
+        const depsLayer = Layer.succeed(
+          FeedDeps,
+          FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+        );
         const identityLayer = Layer.succeed(RequestIdentity, {
           requestId: "req-d010",
           caller: { kind: "human", via: "local" },
@@ -2345,7 +2349,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", ...opening },
           })
           .pipe(
-            Effect.provideService(FeedDeps, { record: () => Effect.void }),
+            Effect.provideService(FeedDeps, {
+              record: () => Effect.void,
+              consume: () => Effect.void,
+            }),
             Effect.provideService(RequestIdentity, {
               requestId: "req-d010",
               caller: { kind: "human", via: "local" },
@@ -2473,7 +2480,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         );
 
         const readEnv = Layer.mergeAll(
-          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(
+            FeedDeps,
+            FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+          ),
           Layer.succeed(RequestIdentity, {
             requestId: "req-p109",
             caller: { kind: "human", via: "local" },
@@ -2710,7 +2720,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
         );
         const readEnv = Layer.mergeAll(
-          Layer.succeed(FeedDeps, FeedDeps.of({ record: () => Effect.void })),
+          Layer.succeed(
+            FeedDeps,
+            FeedDeps.of({ record: () => Effect.void, consume: () => Effect.void }),
+          ),
           Layer.succeed(RequestIdentity, {
             requestId: "req-d015",
             caller: { kind: "human", via: "local" },

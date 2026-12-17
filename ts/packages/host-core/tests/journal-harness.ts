@@ -230,6 +230,7 @@ export const bootHost = (
     const deps: string[] = [];
     const feed = Layer.succeed(FeedDeps, {
       record: (dep) => Effect.sync(() => void deps.push(dep)),
+      consume: () => Effect.void,
     });
     // The ports and the Fleet outlive any one journal, as pe.db and Revit outlive a host process.
     const ports = Context.merge(

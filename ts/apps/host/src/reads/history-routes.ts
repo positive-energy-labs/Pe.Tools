@@ -9,7 +9,6 @@ import {
   type DocumentKey,
   type HistoryPoint,
   type StatelessRead,
-  type WorkKey,
 } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
@@ -19,10 +18,12 @@ import {
   Refused,
   RequestIdentity,
   sha256Hex,
+  type CapturedWork,
   type HistoryPoint as CoreHistoryPoint,
+  type PointView,
   type Publication,
 } from "@pe/host-core";
-import { assertNotHistoryReadOnly, HISTORY_READ_ONLY_HEADER } from "@pe/host-core/history";
+import { NO_INPUTS, requireLive } from "@pe/host-core/selection";
 import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
@@ -81,11 +82,11 @@ export const keepHistoryPose = (
     ranOn: { kind: "live", capturing: true },
     evaluation: sha256Hex(canonicalRouteInput([HISTORY_POSE_READ, pose])),
   };
-  return history.keep(document, {
-    read: HISTORY_POSE_READ,
-    argsKey: pose.instance,
-    answer,
-  });
+  return history.keep(
+    document,
+    { read: HISTORY_POSE_READ, argsKey: pose.instance, answer, inputs: NO_INPUTS },
+    [],
+  );
 };
 
 const wireReason = (reason: CoreHistoryPoint["reason"]): HistoryPoint["reason"] => {
@@ -109,12 +110,34 @@ const fallbackPoseFor = (read: string): HistoryPose => {
   };
 };
 
-/** Project a `@pe/host-core` `CheckpointHistory.at()` snapshot into the wire `HistoryPoint` schema. */
-function projectHistoryPoint(snapshot: {
-  readonly point: CoreHistoryPoint;
-  readonly publications: ReadonlyArray<Publication>;
-}): HistoryPoint {
-  const { point, publications } = snapshot;
+/**
+ * Honest binding state: `current` only when every Work input the answer consumed is the exact
+ * revision and content this point captured. Otherwise the saved answer stands as evaluated, and
+ * the point's Work (newer intent) needs a recalculation to agree with it.
+ */
+const bindingState = (
+  pub: Publication,
+  captured: ReadonlyArray<CapturedWork>,
+): Pick<HistoryBinding, "state" | "reason"> => {
+  const stale = pub.inputs.work.flatMap((input) => {
+    const held = captured.find(
+      (w) => canonicalRouteInput(w.key) === canonicalRouteInput(input.key),
+    );
+    if (held && held.revision === input.revision && held.sha256 === input.sha256) return [];
+    return [
+      held
+        ? `${input.key.route} revision ${input.revision} (point holds ${held.revision})`
+        : `${input.key.route} revision ${input.revision} (not captured)`,
+    ];
+  });
+  return stale.length === 0
+    ? { state: "current" }
+    : { state: "refresh-needed", reason: `Answered from ${stale.join(", ")}` };
+};
+
+/** Project a `@pe/host-core` `CheckpointHistory.at()` view into the wire `HistoryPoint` schema. */
+function projectHistoryPoint(snapshot: PointView): HistoryPoint {
+  const { point, publications, work } = snapshot;
   const poseMap = new Map<string, HistoryPose>();
   const dataPubs: Publication[] = [];
 
@@ -147,7 +170,7 @@ function projectHistoryPoint(snapshot: {
       evaluation: pub.answer.evaluation,
       inputs: pub.argsKey,
       taking: point.id,
-      state: "current",
+      ...bindingState(pub, work),
     };
   });
 
@@ -167,7 +190,7 @@ function projectHistoryPoint(snapshot: {
 
 /** Project stored checkpoint Work entries into the wire `recordedWorkSchema` array for Restore. */
 const projectHistoryWork = (
-  work: ReadonlyArray<{ readonly key: WorkKey; readonly revision: number; readonly doc: unknown }>,
+  work: ReadonlyArray<CapturedWork>,
 ): Array<z.infer<typeof recordedWorkSchema>> =>
   work.map(({ key, revision, doc }) =>
     recordedWorkSchema.parse({ handle: workHandle(key, revision), revision, doc }),
@@ -223,6 +246,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             return HttpServerResponse.jsonUnsafe({
               point: projectHistoryPoint(found.value),
               work: projectHistoryWork(found.value.work),
+              gaps: found.value.gaps,
             });
           }
 
@@ -243,6 +267,12 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
             const snapshot = yield* history.at(entry.id);
             if (Option.isSome(snapshot)) {
               points.push(projectHistoryPoint(snapshot.value));
+              for (const gap of snapshot.value.gaps)
+                unavailable.push({
+                  point: entry.id,
+                  instance: gap.subject,
+                  reason: `Retained ${gap.role} is ${gap.reason}`,
+                });
             } else {
               unavailable.push({
                 point: entry.id,
@@ -271,9 +301,7 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
               problem: "history.read-only",
             });
           }
-          yield* assertNotHistoryReadOnly({
-            [HISTORY_READ_ONLY_HEADER]: request.headers[HISTORY_READ_ONLY_HEADER],
-          }).pipe(Effect.mapError(mapRefused));
+          yield* requireLive(request.headers).pipe(Effect.mapError(mapRefused));
 
           const body = yield* request.json.pipe(
             Effect.mapError(

@@ -25,6 +25,7 @@ import {
   AuthorityDb,
   BlobStore,
   CheckpointHistory,
+  DesignSelectionResolver,
   ContentStore,
   HeavyReadCache,
   HomeRead,
@@ -114,6 +115,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
+  const selections = yield* DesignSelectionResolver;
   const homeRead = yield* HomeRead;
   const workRead = yield* WorkRead;
   const runs = yield* RunRegistry;
@@ -611,7 +613,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   };
   return {
     routes,
-    history,
+    selections,
     machineSpec,
     register,
     plugins,
@@ -632,7 +634,7 @@ export const peRoutesLayer = (
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const fleet = yield* RevitFleet;
-      const { routes, history, machineSpec, register, plugins, shell, inventoryInput } =
+      const { routes, selections, machineSpec, register, plugins, shell, inventoryInput } =
         yield* makeHostPeRoutes(
           facts,
           readRecents,
@@ -660,6 +662,6 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(router, handlers, history);
+      yield* addPeHttpRoutes(router, handlers, selections);
     }),
   ).pipe(Layer.provide(httpProblems));

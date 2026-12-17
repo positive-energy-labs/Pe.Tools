@@ -15,14 +15,16 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Scope } fro
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
+import { checkpointHistoryLayer } from "../src/history/index.ts";
+import { workRoutesLayer } from "../src/journal/index.ts";
+import { designSelectionResolverLayer } from "../src/selection/index.ts";
+import { spaceObservationsLayer } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   AuthorityDb,
   ContentStore,
   RequestIdentity,
   type ContentAddress,
-  type HistoryPoint,
-  type Publication,
   type SettingTier,
   CheckpointHistory,
   FeedDeps,
@@ -68,20 +70,6 @@ function makeTestReadHost(options: {
 }) {
   const mem = createInMemoryTestLayer();
   const workMap = new Map(options.initialWork ?? []);
-  const kept = new Map<string, Publication[]>();
-  const points = new Map<
-    string,
-    {
-      readonly point: HistoryPoint;
-      readonly publications: ReadonlyArray<Publication>;
-      readonly work: ReadonlyArray<{
-        readonly key: WorkKey;
-        readonly revision: number;
-        readonly doc: unknown;
-      }>;
-    }
-  >();
-  let pointSeq = 0;
 
   const revitReadLayer = Layer.succeed(
     RevitRead,
@@ -189,45 +177,10 @@ function makeTestReadHost(options: {
     }),
   );
 
-  const historyLayer = Layer.succeed(
-    CheckpointHistory,
-    CheckpointHistory.of({
-      keep: (document, publication) =>
-        Effect.sync(() => {
-          const list = kept.get(document) ?? [];
-          list.push(publication);
-          kept.set(document, list);
-        }),
-      record: (document, reason) =>
-        Effect.sync(() => {
-          pointSeq += 1;
-          const id = `pt-${pointSeq}`;
-          const point: HistoryPoint = {
-            id,
-            document,
-            seq: pointSeq,
-            atMs: Date.now(),
-            reason,
-          };
-          points.set(id, {
-            point,
-            publications: [...(kept.get(document) ?? [])],
-            work: [],
-          });
-          return point;
-        }),
-      list: (document) =>
-        Effect.sync(() =>
-          [...points.values()]
-            .map((entry) => entry.point)
-            .filter((point) => point.document === document),
-        ),
-      at: (pointId) =>
-        Effect.sync(() => {
-          const found = points.get(pointId);
-          return found ? Option.some(found) : Option.none();
-        }),
-    }),
+  // The real History, Space store and selection resolver over the same in-memory authority.
+  const historyLayer = designSelectionResolverLayer.pipe(
+    Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+    Layer.provideMerge(workRoutesLayer),
   );
 
   const depsLayer = Layer.mergeAll(
@@ -248,6 +201,13 @@ function makeTestReadHost(options: {
 
   return { layer: doorLayer, controls: mem.controls };
 }
+
+const savedAt = (id: string) => ({
+  document: DOC_A,
+  target: { kind: "point" as const, id },
+  intent: "saved" as const,
+  origin: { kind: "observed" as const },
+});
 
 const withCaller = <A, E, R>(caller: Caller, requestId: string, effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.provideService(RequestIdentity, { requestId, caller, readOnly: false }));
@@ -483,7 +443,11 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         const saved = yield* withCaller(
           HUMAN_LOCAL,
           "req-at",
-          door.value({ read: "test.historical", args: { target: DOC_A }, at: point.id }),
+          door.value({
+            read: "test.historical",
+            args: { target: DOC_A },
+            selection: savedAt(point.id),
+          }),
         );
 
         // 3. Unknown ?at= point fails 409 history.unavailable.
@@ -494,7 +458,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
             door.value({
               read: "test.historical",
               args: { target: DOC_A },
-              at: "pt-does-not-exist",
+              selection: savedAt("00000000-0000-4000-8000-000000000000"),
             }),
           ),
         );
@@ -556,7 +520,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               door.value({
                 read: "test.historical-defaults",
                 args: { target: DOC_A },
-                at: point.id,
+                selection: savedAt(point.id),
               }),
             );
 
@@ -567,7 +531,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               door.value({
                 read: "test.historical-defaults",
                 args: { limit: 10, target: DOC_A, mode: "fast" },
-                at: point.id,
+                selection: savedAt(point.id),
               }),
             );
 
@@ -579,7 +543,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
                 door.value({
                   read: "test.historical-defaults",
                   args: { target: DOC_A, mode: "full" },
-                  at: point.id,
+                  selection: savedAt(point.id),
                 }),
               ),
             );

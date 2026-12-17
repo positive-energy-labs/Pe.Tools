@@ -64,14 +64,17 @@ const spaceBasisSchema = Schema.Struct({
 
 /**
  * `space.query` input. The document and dated selector live here, never in an outer live-session
- * target: `observationId` is exact (never substituted), `basis` matches all four fields, otherwise
- * the newest capture of `documentKey`. `question` is C# `SpaceReplayQuestion`; Pe.Space validates
- * its body (`RouteRequest`, `SweepClearanceRequest`, `PointContainmentRequest`, `CorridorQueryRequest`).
+ * target: `observationId` is exact (never substituted) and `basis` matches all four fields; one of
+ * them is required. Under a History point (`x-pe-history-point`) the evidence must belong to that
+ * point, unless `intent: "analysis"` asks a labelled new question over later compatible evidence.
+ * `question` is C# `SpaceReplayQuestion`; Pe.Space validates its body (`RouteRequest`,
+ * `SweepClearanceRequest`, `PointContainmentRequest`, `CorridorQueryRequest`).
  */
 const spaceQueryRequestSchema = Schema.Struct({
   documentKey: Schema.optional(Schema.String),
   observationId: Schema.optional(Schema.String),
   basis: Schema.optional(spaceBasisSchema),
+  intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
   question: Schema.Struct({
     kind: Schema.Literals(["route", "clearance", "containment", "corridor"]),
     route: Schema.optional(Schema.Unknown),
@@ -116,6 +119,12 @@ const spaceQueryResultSchema = Schema.Struct({
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   answer: Schema.Unknown,
+  /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
+  selection: Schema.Struct({
+    intent: Schema.Literals(["saved", "analysis", "live"]),
+    point: Schema.NullOr(Schema.String),
+    laterEvidence: Schema.Array(Schema.String),
+  }),
 });
 
 // Preserve the long-standing operation-types import surface while the transport constant itself
@@ -952,7 +961,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer a new route, clearance, containment or corridor question from a stored Space observation, with Revit open or closed. Select by observationId (exact), basis (exact opening and revision) or the newest capture of documentKey, all inside the input. Returns the observation's date, basis, rules and sources with liveSession null, and either the answer or a named gap (missing-observation, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
+      "Answer a new route, clearance, containment or corridor question from a stored Space observation, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input; a document alone selects nothing. Under a History point only that point's evidence answers, unless intent is analysis over later compatible evidence. Returns the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
     costTier: "Bounded",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",

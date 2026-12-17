@@ -230,8 +230,20 @@ export interface InMemoryHostControls {
   };
 }
 
+/**
+ * What survives a host restart: the authority SQLite database and the durable blob bytes. Pass the
+ * same storage to a second build to reopen them on fresh service layers (a new incarnation, an
+ * empty disposable cache, an empty staged-keep queue); without it every build starts empty.
+ */
+export interface DurableStorage {
+  authority: ReturnType<typeof drizzle> | null;
+  readonly blobs: Map<Sha256, Uint8Array>;
+}
+export const makeDurableStorage = (): DurableStorage => ({ authority: null, blobs: new Map() });
+
 export interface InMemoryTestLayerOptions {
   readonly serviceName?: string;
+  readonly durable?: DurableStorage;
   readonly lane?: HostLane;
   readonly buildStamp?: string | null;
   readonly revit?: boolean;
@@ -284,19 +296,23 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       latestFenceRef = ref;
       const migrations = yield* Effect.promise(() => loadMigrations());
       let closed = false;
+      const durable = options.durable;
       const db = yield* Effect.acquireRelease(
         Effect.sync(() => {
+          if (durable?.authority) return durable.authority;
           const instance = drizzle(":memory:");
           const raw = instance.$client as unknown as RawSqliteHandle;
           raw.exec("PRAGMA foreign_keys = ON;");
           migrations.migratePe(raw);
+          if (durable) durable.authority = instance;
           return instance;
         }),
         (instance) =>
           Effect.sync(() => {
+            // This build stops using it either way; durable storage outlives the host.
             if (!closed) {
               closed = true;
-              (instance.$client as unknown as RawSqliteHandle).close();
+              if (!durable) (instance.$client as unknown as RawSqliteHandle).close();
             }
           }),
       );
@@ -373,7 +389,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
   let latestBlobMap: Map<Sha256, Uint8Array> | undefined;
 
   const blobLayer = Layer.sync(BlobStore, () => {
-    const blobMap = new Map<Sha256, Uint8Array>();
+    const blobMap = options.durable?.blobs ?? new Map<Sha256, Uint8Array>();
     latestBlobMap = blobMap;
     return BlobStore.of({
       put: (bytes) =>

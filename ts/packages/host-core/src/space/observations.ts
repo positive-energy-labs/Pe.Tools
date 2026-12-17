@@ -15,6 +15,7 @@ import {
   type DocumentBasisRef,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { selectionOriginSchema } from "../selection/schema.ts";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { Clock, Context, Effect, Layer, Option } from "effect";
 import { z } from "zod";
@@ -89,11 +90,13 @@ const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonica
 
 /**
  * Everything one capture claims. Its canonical bytes' SHA-256 is the observation ID, so the ID binds
- * host and source bases, regions, rules, omissions, chunk digests, placements, time and versions.
+ * host and source bases, regions, rules, omissions, chunk digests, placements, time, versions and
+ * origin: a rehearsal and an observation of identical geometry are never one record.
  */
 export const spaceObservationManifestSchema = z
   .strictObject({
     schema: z.literal(SPACE_OBSERVATION_SCHEMA),
+    origin: selectionOriginSchema,
     inputSchema: z.string().min(1),
     ruleVersion: z.string().min(1),
     observedAt: instantSchema,
@@ -169,6 +172,7 @@ const recordSchema = z.strictObject({
   observedAt: instantSchema,
   /** `current`: the opening was still current when the row committed. `dated`: evidence of a past opening. */
   standing: z.enum(["current", "dated"]),
+  origin: selectionOriginSchema,
   manifestSizeBytes: z.int().nonnegative(),
   committedMs: z.int().nonnegative(),
 });
@@ -185,7 +189,10 @@ export type VerifiedBlob =
   | { readonly kind: "verified"; readonly bytes: Uint8Array }
   | { readonly kind: "missing" }
   | { readonly kind: "corrupt" };
-/** Every byte verified (size and SHA-256), or no bytes at all: a gap never carries a partial set. */
+/**
+ * Every replay byte verified (size and SHA-256), or no bytes at all: a gap never carries a partial
+ * set. The picture is not a replay input, so a missing one is its own gap beside verified chunks.
+ */
 export type VerifiedSpaceObservation =
   | {
       readonly kind: "verified";
@@ -196,6 +203,7 @@ export type VerifiedSpaceObservation =
         readonly bytes: Uint8Array;
       }>;
       readonly scene: Uint8Array | null;
+      readonly sceneGap: SpaceObservationGap | null;
     }
   | {
       readonly kind: "gap";
@@ -234,19 +242,15 @@ export class SpaceObservations extends Context.Service<
       capture: SpaceCapture,
       standing: PublishStanding,
     ) => Effect.Effect<Published, Refused>;
-    /** Exact: a miss is `None`, never another observation. */
+    /** Exact, whatever its origin: a miss is `None`, never another observation. */
     readonly getById: (
       observationId: string,
     ) => Effect.Effect<Option.Option<SpaceObservationRecord>, Refused>;
-    /** The newest capture of the document by observed time, whatever its standing. */
-    readonly getLatestForDocument: (
-      document: DocumentKey,
-    ) => Effect.Effect<Option.Option<SpaceObservationRecord>, Refused>;
-    /** Newest first. */
+    /** Observed captures only, newest first: a rehearsal is never indexed for real lookups. */
     readonly listForDocument: (
       document: DocumentKey,
     ) => Effect.Effect<ReadonlyArray<SpaceObservationRecord>, Refused>;
-    /** Every capture taken at exactly this host basis (all four fields), newest first. Never by time. */
+    /** Observed captures at exactly this host basis (all four fields), newest first. Never by time. */
     readonly getByBasis: (
       basis: DocumentBasisRef,
     ) => Effect.Effect<ReadonlyArray<SpaceObservationRecord>, Refused>;
@@ -403,6 +407,9 @@ export const makeSpaceObservations: Effect.Effect<
       );
     const committedMs = yield* Clock.currentTimeMillis;
     const document = manifest.host.key;
+    const observed = manifest.origin.kind === "observed";
+    if (!observed && standing.standing === "current")
+      return yield* refused("space.invalid", 400, "A rehearsal is never current evidence");
     const outcome = yield* authority
       .tx("space.observation.publish", (tx): Published | "stale" => {
         const existing = recordOf(tx, observationId);
@@ -425,22 +432,28 @@ export const makeSpaceObservations: Effect.Effect<
           host: manifest.host,
           observedAt: manifest.observedAt,
           standing: kept,
+          origin: manifest.origin,
           manifestSizeBytes: manifestRef.sizeBytes,
           committedMs,
         };
-        const rows = [
-          { ns: NS_RECORD, key: observationId, value: JSON.stringify(record) },
-          {
-            ns: NS_DOCUMENT,
-            key: `${docHead(document)}|${manifest.observedAt}|${observationId}`,
-            value: observationId,
-          },
-          {
-            ns: NS_BASIS,
-            key: `${basisHead(manifest.host)}|${manifest.observedAt}|${observationId}`,
-            value: observationId,
-          },
-        ];
+        const recordRow = { ns: NS_RECORD, key: observationId, value: JSON.stringify(record) };
+        // Excluded at indexing: a rehearsal has its record (so an exact ID is refused by name) and
+        // no document, basis or current row, so no real lookup can ever reach it.
+        const rows = observed
+          ? [
+              recordRow,
+              {
+                ns: NS_DOCUMENT,
+                key: `${docHead(document)}|${manifest.observedAt}|${observationId}`,
+                value: observationId,
+              },
+              {
+                ns: NS_BASIS,
+                key: `${basisHead(manifest.host)}|${manifest.observedAt}|${observationId}`,
+                value: observationId,
+              },
+            ]
+          : [recordRow];
         tx.insert(historyKv).values(rows).returning({ key: historyKv.key }).all();
         if (kept === "current")
           tx.insert(historyKv)
@@ -472,12 +485,6 @@ export const makeSpaceObservations: Effect.Effect<
     read("Space observation list failed", (db) =>
       recordsOf(db, idsUnder(db, NS_DOCUMENT, docHead(document))),
     );
-
-  const getLatestForDocument = (document: DocumentKey) =>
-    read("Space observation lookup failed", (db) => {
-      const [id] = idsUnder(db, NS_DOCUMENT, docHead(document));
-      return Option.fromUndefinedOr(id === undefined ? undefined : recordOf(db, id));
-    });
 
   const getByBasis = (basis: DocumentBasisRef) =>
     read("Space observation lookup failed", (db) =>
@@ -525,26 +532,27 @@ export const makeSpaceObservations: Effect.Effect<
       if (blob.kind === "verified") bytes.set(sha, blob.bytes);
       else gaps.push(gap("chunk", sha, blob.kind));
     }
+    if (gaps.length) return Option.some({ kind: "gap", record, gaps });
     let scene: Uint8Array | null = null;
+    let sceneGap: SpaceObservationGap | null = null;
     if (manifest.scene) {
       const blob = yield* readVerifiedBlob(manifest.scene.sha256, manifest.scene.sizeBytes);
       if (blob.kind === "verified") scene = blob.bytes;
-      else gaps.push(gap("scene", manifest.scene.sha256, blob.kind));
+      else sceneGap = gap("scene", manifest.scene.sha256, blob.kind);
     }
-    if (gaps.length) return Option.some({ kind: "gap", record, gaps });
     return Option.some({
       kind: "verified",
       record,
       manifest,
       chunks: manifest.chunks.map((chunk) => ({ chunk, bytes: bytes.get(chunk.sha256)! })),
       scene,
+      sceneGap,
     });
   });
 
   return SpaceObservations.of({
     publish,
     getById,
-    getLatestForDocument,
     listForDocument,
     getByBasis,
     readVerifiedObservation,

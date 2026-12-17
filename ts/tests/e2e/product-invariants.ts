@@ -1008,9 +1008,9 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.equal(
       forgedCrossDoc.status,
       409,
-      `Expected 409 history.document-mismatch on cross-doc Restore, got ${forgedCrossDoc.status}: ${forgedCrossDoc.text}`,
+      `Expected 409 selection.document-mismatch on cross-doc Restore, got ${forgedCrossDoc.status}: ${forgedCrossDoc.text}`,
     );
-    assert.match(forgedCrossDoc.text, /history\.document-mismatch/);
+    assert.match(forgedCrossDoc.text, /selection\.document-mismatch/);
 
     // H2 witness (same document, wrong route): forged Restore write against `fans` (no Work in pointB) -> 409.
     const forgedWrongRoute = await fetchJsonInPage(
@@ -1033,9 +1033,9 @@ export async function verifyLiveHistoryCompareAndRestore(options: {
     assert.equal(
       forgedWrongRoute.status,
       409,
-      `Expected 409 history.document-mismatch on wrong-route Restore, got ${forgedWrongRoute.status}: ${forgedWrongRoute.text}`,
+      `Expected 409 history.unavailable on wrong-route Restore, got ${forgedWrongRoute.status}: ${forgedWrongRoute.text}`,
     );
-    assert.match(forgedWrongRoute.text, /history\.document-mismatch/);
+    assert.match(forgedWrongRoute.text, /history\.unavailable/);
 
     // H3 witness (localHistory enforcement): anonymous loopback GET on matching pointB/docB/takeoffs
     // passes door-permission `read` and MUST fail closed at `localHistory` with 403 history.local-only.

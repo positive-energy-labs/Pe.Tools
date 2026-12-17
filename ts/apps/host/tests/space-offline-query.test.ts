@@ -259,6 +259,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
       let occupiedId: string;
       let emptyId: string;
       let sceneOnlyId: string;
+      let pointId: string;
       try {
         const call = (key: string, request: unknown) =>
           live.http("/call", { key, request }, human, { document: DOC });
@@ -287,6 +288,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(occupiedId).toMatch(/^[0-9a-f]{64}$/);
         expect(sceneAnswer.json.evidence.staging).toBeUndefined();
         expect(existsSync(occupied.folder), "host removes the staging folder").toBe(false);
+
+        // A History point taken now holds exactly the occupied capture as its Space evidence.
+        const point = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
+        expect(point.status, point.text).toBe(200);
+        pointId = point.json.id;
 
         // Empty inspected region, newer: no chunks, no picture, still a replayable observation.
         const empty = stage(live.stateDir, {
@@ -405,20 +411,29 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(insideGot.answer?.verdict ?? "UNKNOWN").not.toBe("OUTSIDE");
 
-        // Latest dated capture of the document is the empty region: a route there is CLEAR.
+        // The empty region's own capture answers a route there CLEAR.
         const emptyRoute = {
           ...ROUTE,
           corridor: [100, 0, 0.5, 132, 20, 11.5],
           from: { ...ROUTE.from, point: [102, 10, 6] },
           to: { ...ROUTE.to, point: [130, 10, 6] },
         };
-        const latest = await viaMcp({
+        const emptyAnswer = await viaMcp({
+          observationId: emptyId,
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
         });
-        expect(latest.provenance.observationId).toBe(emptyId);
-        expect(latest.status).toBe("answered");
-        expect(latest.answer.certified[0].verdict).toBe("CLEAR");
+        expect(emptyAnswer.provenance.observationId).toBe(emptyId);
+        expect(emptyAnswer.status).toBe("answered");
+        expect(emptyAnswer.answer.certified[0].verdict).toBe("CLEAR");
+        expect(emptyAnswer.selection).toEqual({ intent: "live", point: null, laterEvidence: [] });
+        // A document alone selects nothing: no newest-capture guess.
+        const unselected = await offline.http(
+          "/call",
+          { key: "space.query", request: { documentKey: DOC, question: route } },
+          human,
+        );
+        expect([unselected.status, unselected.json?.error?.code]).toEqual([400, "read.invalid"]);
 
         /* ── 4. Named gaps, never CLEAR, never live ─────────────────────────────────────── */
         const crossing = await viaHttp({
@@ -492,6 +507,58 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect([crossed.status, crossed.text]).toEqual([400, expect.stringContaining("basis.key")]);
 
+        /* ── 4b. Under a History point: one selection rule, refused before any replay ──── */
+        const atPoint = (key: string, request: unknown) =>
+          offline.http("/call", { key, request }, human, undefined, {
+            "x-pe-history-point": pointId,
+          });
+        const saved = await atPoint("space.query", { observationId: occupiedId, question: route });
+        expect(saved.status, saved.text).toBe(200);
+        expect(saved.json.selection).toEqual({
+          intent: "saved",
+          point: pointId,
+          laterEvidence: [],
+        });
+        expect(withoutTimings(saved.json.answer)).toEqual(withoutTimings(want.route));
+        // Failure Exercise #1: a valid, verified observation ID that the point never held.
+        const outside = await atPoint("space.query", {
+          observationId: emptyId,
+          question: { kind: "route", route: emptyRoute },
+        });
+        expect([outside.status, outside.json.status, outside.json.gap?.kind]).toEqual([
+          200,
+          "gap",
+          "outside-point",
+        ]);
+        expect(outside.json.answer).toBeNull();
+        // ... with the wrong basis, and against the wrong model entirely.
+        const otherBasis = await atPoint("space.query", {
+          observationId: occupiedId,
+          basis: { ...own, revision: 10 },
+          question: route,
+        });
+        expect([otherBasis.json.gap?.kind, otherBasis.json.gap?.fields]).toEqual([
+          "other-basis",
+          ["revision"],
+        ]);
+        const otherModel = await atPoint("space.query", {
+          observationId: occupiedId,
+          documentKey: LINK,
+          question: route,
+        });
+        expect([otherModel.status, otherModel.json?.error?.code]).toEqual([
+          409,
+          "selection.document-mismatch",
+        ]);
+        // Live native reads and writes stay refused at a point; the header is never stripped.
+        for (const [key, request] of [
+          ["revit.detail.space-route", ROUTE],
+          ["revit.detail.space-scene", { elementIds: [1] }],
+        ] as const) {
+          const refused = await atPoint(key, request);
+          expect([refused.status, refused.json?.error?.code]).toEqual([409, "history.read-only"]);
+        }
+
         flipLastByte(findBlob(join(offline.stateDir, "blobs"), beam.ref.sha256));
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });
         expect(corrupt.status).toBe("gap");
@@ -521,11 +588,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         await offline.connectRevit();
         const settled = wire.count();
         const withLive = await viaMcp({
-          documentKey: DOC,
+          observationId: emptyId,
           question: { kind: "route", route: emptyRoute },
         });
         const withLiveHttp = await viaHttp({
-          documentKey: DOC,
+          observationId: emptyId,
           question: { kind: "route", route: emptyRoute },
         });
         for (const got of [withLive, withLiveHttp]) {

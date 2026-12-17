@@ -80,6 +80,7 @@ import {
 } from "../services.ts";
 import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
 import { FactClock } from "../reads/fact-clock.ts";
+import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
 import { canonicalJson, sameJson, workAddress } from "./json.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
@@ -2048,6 +2049,8 @@ export const makeJournal = () =>
           const stored = yield* db
             .read((tx) => readWork(tx, key, workRoutes))
             .pipe(Effect.mapError(storage));
+          // The stamper: the exact revision and content this answer consumed, frozen beside it.
+          yield* (yield* FeedDeps).consume(workInput(key, stored.revision, stored.doc));
           return { doc: stored.doc, revision: stored.revision };
         }),
       history: (key) =>
