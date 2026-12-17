@@ -116,7 +116,7 @@ export function record(page: BrowserPage, target: string) {
     const { requestId, request: r } = p;
     if (method === "Network.requestWillBeSent" && r && /^https?:/.test(r.url)) {
       const previous = active.get(requestId);
-      if (previous) Object.assign(previous, { endMs: elapsed(), error: "redirect" });
+      if (previous) Object.assign(previous, { endMs: elapsed() });
       const body = r.postData ?? "";
       const signature = hash(JSON.stringify([r.method, r.url, body]));
       const c: Call = { requestId, method: r.method, url: r.url, startMs: elapsed(), signature,
@@ -156,7 +156,7 @@ export function record(page: BrowserPage, target: string) {
     active.delete(requestId);
     c.endMs = elapsed();
     c.encodedBytes = p.encodedDataLength;
-    if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || !c.bytes)
+    if (method === "Network.loadingFailed" || !(c.status && c.status >= 200 && c.status < 300) || (c.status !== 204 && !c.bytes))
       c.error = p.errorText || `HTTP ${c.status}, ${c.bytes ?? 0} bytes`;
     else if (c.operation === "artifact" || c.document === target && (c.operation === scene ||
       (c.system && (c.operation === network || c.operation === "ducts.pricing")))) void inspect(c);
