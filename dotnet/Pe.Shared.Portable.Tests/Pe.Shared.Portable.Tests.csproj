@@ -33,6 +33,7 @@
         <Compile Include="../Pe.Revit.Scripting/References/CsProjReader.cs" Link="Scripting/Linked/CsProjReader.cs" />
         <Compile Include="../Pe.Revit.Scripting/References/ResolvedScriptProject.cs" Link="Scripting/Linked/ResolvedScriptProject.cs" />
         <Compile Include="../Pe.Revit.Scripting/Storage/RevitScriptingStorageLocations.cs" Link="Scripting/Linked/RevitScriptingStorageLocations.cs" />
+        <None Include="Fixtures/jcs-numbers.txt" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../Pe.Shared.Tests/RevitData/Fixtures/Ashrae/*.tbl" Link="Fixtures/Ashrae/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

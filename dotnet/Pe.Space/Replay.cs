@@ -63,7 +63,8 @@ public static partial class SpaceReplay {
     ///     When <paramref name="stageScene" /> is provided, <see cref="SpaceReplayQuestionKind.Scene" /> streams PSC1
     ///     bytes into private host staging and attaches the receipt on <see cref="SceneEvidence.Staging" />.
     ///     Every response to a request carrying <see cref="SpaceReplayRequest.Proposals" />, gaps included, echoes
-    ///     <see cref="SpaceProposals.Sha256" /> as <see cref="SpaceReplayProvenance.ProposalsSha256" />.
+    ///     <see cref="SpaceProposals.Sha256" /> as <see cref="SpaceReplayProvenance.ProposalsSha256" /> and the question's
+    ///     <see cref="SpaceReplayQuestion.ProposalExclusions" /> as <see cref="SpaceReplayProvenance.ProposalExclusions" />.
     /// </summary>
     public static SpaceReplayResponse Execute(
         SpaceReplayRequest request,
@@ -76,7 +77,9 @@ public static partial class SpaceReplay {
         if (request.Proposals is not { } proposals) return response;
         string? digest;
         try { digest = proposals.Sha256(); } catch (ArgumentException) { digest = null; } // non-finite numbers: refused below, no canonical form
-        return response with { Provenance = response.Provenance with { ProposalsSha256 = digest } };
+        return response with {
+            Provenance = response.Provenance with { ProposalsSha256 = digest, ProposalExclusions = request.Question?.ProposalExclusions }
+        };
     }
 
     private static SpaceReplayResponse ExecuteCore(
@@ -100,6 +103,9 @@ public static partial class SpaceReplay {
         if (request.Proposals is { } requested && ProposalWorld.Validate(requested) is { } malformed)
             return ProposalGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
                 clock, malformed);
+        if (ProposalWorld.ValidateExclusions(request.Question, request.Proposals) is { } badExclusion)
+            return ProposalGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
+                clock, badExclusion);
 
         var snapshot = request.Snapshot;
         if (snapshot is null)
@@ -346,7 +352,7 @@ public static partial class SpaceReplay {
         }
 
         // 5. Execute the requested question through ONE SpaceCoverage.Cover gate.
-        var ctx = new ReplayContext(snapshot, provenance, replayedSources, allAcquisitions, clock, cancellation);
+        var ctx = new ReplayContext(snapshot, provenance, replayedSources, allAcquisitions, clock, cancellation, question.ProposalExclusions);
         return question.Kind switch {
             SpaceReplayQuestionKind.Route => ExecuteRoute(ctx, question.Route),
             SpaceReplayQuestionKind.Clearance => ExecuteClearance(ctx, question.Clearance),

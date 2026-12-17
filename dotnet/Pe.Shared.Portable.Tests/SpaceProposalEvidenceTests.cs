@@ -171,6 +171,31 @@ public sealed class SpaceProposalEvidenceTests {
     }
 
     /// <summary>
+    ///     Every double in Fixtures/jcs-numbers.txt canonicalizes exactly as ECMAScript JSON.stringify writes it: the review's
+    ///     fuzz corpus, every power of two (2^-24 and 2^-44 diverged before), subnormals, +-0, integers past 2^53 and the
+    ///     1e21 / 1e-7 layout boundaries. Expected strings were generated once by Node:
+    ///     <c>node dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.mjs &gt; dotnet/Pe.Shared.Portable.Tests/Fixtures/jcs-numbers.txt</c>.
+    /// </summary>
+    [Test]
+    public void CanonicalNumbersMatchEcmaScriptAcrossTheCorpus() {
+        var lines = File.ReadAllLines(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "jcs-numbers.txt"));
+        Assert.That(lines, Has.Length.GreaterThan(14_000));
+        var mismatches = new List<string>();
+        foreach (var line in lines) {
+            var space = line.IndexOf(' ');
+            var value = BitConverter.Int64BitsToDouble(unchecked((long)Convert.ToUInt64(line.Substring(0, space), 16)));
+            var expected = line.Substring(space + 1);
+            var edit = new SpaceProposalEdit("n", SpaceProposalEditKind.Add, Shape: new SpaceProposalShape("Pipes",
+                Box: new SpaceProposalBox([value, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1])));
+            var canonical = new SpaceProposals([edit]).CanonicalJson();
+            var start = canonical.IndexOf("\"center\":[", StringComparison.Ordinal) + 10;
+            var actual = canonical.Substring(start, canonical.IndexOf(',', start) - start);
+            if (actual != expected) mismatches.Add($"{line.Substring(0, space)}: node {expected} vs c# {actual}");
+        }
+        Assert.That(mismatches, Is.Empty, string.Join("\n", mismatches.Take(20)));
+    }
+
+    /// <summary>
     ///     Writes the J8 request (proposals-wire.json), its chunks and a PESR v1 frame (request.pesr) into
     ///     <c>PE_SPACE_PROPOSAL_EXAMPLE_DIR</c>, so the built <c>Pe.Space.Runner</c> can be driven with real bytes.
     /// </summary>
@@ -180,25 +205,31 @@ public sealed class SpaceProposalEvidenceTests {
         if (string.IsNullOrWhiteSpace(dir)) Assert.Ignore("PE_SPACE_PROPOSAL_EXAMPLE_DIR is unset");
         Directory.CreateDirectory(dir);
         var (snapshot, chunks) = ProposalFixture.J8World();
-        var request = new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot,
-            ProposalFixture.Sweep(ProposalFixture.BoxRegion(0, 8, 0, 30, 16, 10), [[2, 12, 5], [28, 12, 5]], 1, 0.1), Proposals: ProposalFixture.J8);
-        var json = JsonConvert.SerializeObject(request, Formatting.Indented, SpaceReplayProtocol.CreateJsonSettings());
-        File.WriteAllText(Path.Combine(dir, "proposals-wire.json"), json);
         File.WriteAllText(Path.Combine(dir, "proposals-sha256.txt"), ProposalFixture.J8.Sha256() + "\n" + ProposalFixture.J8.CanonicalJson() + "\n");
-        using var frame = new MemoryStream();
-        var body = Encoding.UTF8.GetBytes(json);
-        Span<byte> u32 = stackalloc byte[4];
-        frame.Write(Encoding.ASCII.GetBytes(SpaceReplayProtocol.FrameMagic));
-        BinaryPrimitives.WriteUInt32LittleEndian(u32, SpaceReplayProtocol.SchemaVersion); frame.Write(u32);
-        BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)body.Length); frame.Write(u32);
-        frame.Write(body);
-        BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)chunks.Count); frame.Write(u32);
-        foreach (var (sha, bytes) in chunks) {
-            BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)sha.Length); frame.Write(u32);
-            frame.Write(Encoding.ASCII.GetBytes(sha));
-            BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)bytes.Length); frame.Write(u32);
-            frame.Write(bytes);
+        Write("", ProposalFixture.Sweep(ProposalFixture.BoxRegion(0, 8, 0, 30, 16, 10), [[2, 12, 5], [28, 12, 5]], 1, 0.1));
+        // The proposed pipe swept along its own path, blind to itself: the replay-only exclusion on the question.
+        Write("-exclusion", ProposalFixture.Sweep(ProposalFixture.BoxRegion(10, 0, 0, 25, 25, 10), [[16, 3, 5], [16, 20, 5]], 0.5, 0)
+            with { ProposalExclusions = ["add-pipe"] });
+
+        void Write(string suffix, SpaceReplayQuestion question) {
+            var request = new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question, Proposals: ProposalFixture.J8);
+            var json = JsonConvert.SerializeObject(request, Formatting.Indented, SpaceReplayProtocol.CreateJsonSettings());
+            File.WriteAllText(Path.Combine(dir, $"proposals-wire{suffix}.json"), json);
+            using var frame = new MemoryStream();
+            var body = Encoding.UTF8.GetBytes(json);
+            Span<byte> u32 = stackalloc byte[4];
+            frame.Write(Encoding.ASCII.GetBytes(SpaceReplayProtocol.FrameMagic));
+            BinaryPrimitives.WriteUInt32LittleEndian(u32, SpaceReplayProtocol.SchemaVersion); frame.Write(u32);
+            BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)body.Length); frame.Write(u32);
+            frame.Write(body);
+            BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)chunks.Count); frame.Write(u32);
+            foreach (var (sha, bytes) in chunks) {
+                BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)sha.Length); frame.Write(u32);
+                frame.Write(Encoding.ASCII.GetBytes(sha));
+                BinaryPrimitives.WriteUInt32LittleEndian(u32, (uint)bytes.Length); frame.Write(u32);
+                frame.Write(bytes);
+            }
+            File.WriteAllBytes(Path.Combine(dir, $"request{suffix}.pesr"), frame.ToArray());
         }
-        File.WriteAllBytes(Path.Combine(dir, "request.pesr"), frame.ToArray());
     }
 }

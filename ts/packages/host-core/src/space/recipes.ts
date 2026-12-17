@@ -162,12 +162,17 @@ export type RedrawPicture<R> = (
  * digest and length (the cache re-warmed by the re-draw). None when no recipe re-draws it: a missing
  * or corrupt capture, or a re-draw that draws anything else.
  */
-export const materializePicture = <R>(digest: string, redraw: RedrawPicture<R>) =>
+export const materializePicture = <R>(
+  digest: string,
+  redraw: RedrawPicture<R>,
+  /** A pin can only re-draw from the receipts that authorize that pin. */
+  eligible?: ReadonlyArray<z.infer<typeof recipeSchema>>,
+) =>
   Effect.gen(function* () {
     const cached = yield* cachedPicture(digest);
     if (Option.isSome(cached)) return cached;
     const observations = yield* SpaceObservations;
-    for (const recipe of yield* recipesOf(digest)) {
+    for (const recipe of eligible ?? (yield* recipesOf(digest))) {
       const records: SpaceObservationRecord[] = [];
       for (const id of recipe.contributingObservationIds) {
         const record = yield* observations.getById(id);

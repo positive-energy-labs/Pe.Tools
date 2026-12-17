@@ -46,11 +46,11 @@ const sweepVerdictSchema = z.looseObject({
  * refuses the pin rather than weakening the claim.
  */
 const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
-  input: Input,
+  selection: z.output<typeof spacePinSchema>["selection"],
+  path: Input["path"],
   clearance: Extract<Input["measurement"], { derive: "clearance" }>["clearance"],
   omitted: boolean,
 ) {
-  const { basis, observationId } = input.selection;
   const profile = {
     widthFt: clearance.widthFt,
     heightFt: clearance.heightFt,
@@ -58,11 +58,10 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   };
   const result = yield* querySpace(
     {
-      observationId,
-      basis,
+      ...selection,
       question: {
         kind: "clearance",
-        clearance: { ...profile, polyline: input.path },
+        clearance: { ...profile, polyline: path },
       },
     },
     null,
@@ -89,6 +88,12 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
  * cannot; nor can a caller's word.
  */
 export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
+  if ("alternative" in input.selection)
+    return yield* new Refused({
+      problem: "space.pin-alternative",
+      status: 409,
+      message: "An alternative picture cannot be saved as an observed pin.",
+    });
   const db = yield* AuthorityDb;
   const before = yield* db.fence.pipe(Effect.mapError(unavailable));
   if (!before.open) return yield* refuse(before.reason);
@@ -104,15 +109,6 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   if (Option.isNone(found) || found.value.kind === "gap")
     return yield* refuse("Missing or corrupt observation");
   const { manifest, scene } = found.value;
-  // Pins carry an observed selection only. Even a byte-identical alternative picture
-  // is ambiguous when the caller can name only its digest.
-  const recipes = yield* recipesOf(input.scene);
-  if (recipes.some((r) => r.alternative !== null))
-    return yield* new Refused({
-      problem: "space.pin-alternative",
-      status: 409,
-      message: "An alternative picture cannot be saved as an observed pin.",
-    });
   const ref = subjectOf(input.subject);
   const link = ref.placement?.links[0] ?? null;
   const source = manifest.sources.find((s) => s.placement.linkUniqueId === link);
@@ -136,12 +132,15 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   // The picture: the observation's own retained scene, or a projection the host itself published
   // for this observation, with its retained receipt. Either must draw the subject as focus.
   const observed = manifest.scene?.sha256 === input.scene;
-  const projections = recipes.filter(
-    ({ contributingObservationIds: ids }) => ids.length === 1 && ids[0] === observationId,
+  const projections = (yield* recipesOf(input.scene)).filter(
+    ({ alternative, contributingObservationIds: ids }) =>
+      alternative === null && ids.length === 1 && ids[0] === observationId,
   );
   if (!observed && !projections.length)
     return yield* refuse("No verified projection for this observation");
-  const bytes = observed ? scene : Option.getOrNull(yield* materializePicture(input.scene, redraw));
+  const bytes = observed
+    ? scene
+    : Option.getOrNull(yield* materializePicture(input.scene, redraw, projections));
   const header = bytes ? readPsc1Header(bytes) : null;
   if (!header) return yield* refuse("Missing or corrupt scene");
   if (header.evidence.documentKey !== basis.key || header.evidence.revision !== basis.revision)
@@ -176,7 +175,12 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
 
   const measurement: Measurement =
     "derive" in input.measurement
-      ? yield* deriveVerdict(input, input.measurement.clearance, merged.size > 0)
+      ? yield* deriveVerdict(
+          input.selection,
+          input.path,
+          input.measurement.clearance,
+          merged.size > 0,
+        )
       : { ...input.measurement, by: "caller" };
   const parsed = spacePinSchema.safeParse({
     ...input,
