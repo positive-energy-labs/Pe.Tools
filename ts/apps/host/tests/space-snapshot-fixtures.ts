@@ -110,7 +110,7 @@ export const beam = encodeSolidBoxChunk({
   category: "Structural Framing",
   box: { minX: 0, minY: 0, minZ: 5.5, maxX: 1, maxY: 20, maxZ: 12 },
 });
-export const beamRef = {
+const beamRef = {
   elementId: 501,
   subjectUniqueId: "beam-shared",
   chunkSha256: beam.ref.sha256,

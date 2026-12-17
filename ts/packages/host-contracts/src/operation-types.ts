@@ -146,14 +146,16 @@ const spaceQueryCommon = {
 /**
  * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
  * validates it at its one producer; this declaration only types the arm (no runtime decode here).
+ * The type stays anonymous: a generated product table spreads these schemas, and its declaration
+ * names every type it carries (a private named interface cannot be named there, TS4023).
  */
-export interface SpaceSceneAnswer {
-  readonly artifact: RevitDetailSpaceScene.Res.Response;
-  readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
-}
 const spaceSceneAnswer = Schema.declare(
-  (u: unknown): u is SpaceSceneAnswer =>
-    typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
+  (
+    u: unknown,
+  ): u is {
+    readonly artifact: RevitDetailSpaceScene.Res.Response;
+    readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
+  } => typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
 );
 /** `kind` echoes the question, so the scene arm's answer is typed by its one producer. */
 const spaceQueryResultSchema = Schema.Union([

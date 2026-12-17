@@ -28,7 +28,7 @@ export type OrbitViewport = {
   zoom: number;
   pivot: [number, number, number];
 };
-export type Viewport = ScrollViewport | PlaneViewport | OrbitViewport;
+type Viewport = ScrollViewport | PlaneViewport | OrbitViewport;
 
 /** Three decimals: enough for feet and scale, short enough to read in an address. */
 const num = (n: number) => String(Number(n.toFixed(3)) || 0);
@@ -79,7 +79,7 @@ export const viewportCodec = {
 };
 
 const finite = z.number().finite();
-export const planeViewportSchema = z.object({
+const planeViewportSchema = z.object({
   kind: z.literal("plane"),
   scale: finite,
   tx: finite,

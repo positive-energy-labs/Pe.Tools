@@ -152,6 +152,7 @@ const insulation = [
       ["agent/page-keys.ts", "OrbitLook"],
       ["agent/page-keys.ts", "orbitLooks"],
       ["agent/page-keys.ts", "toggleLayer"],
+      ["agent/page-keys.ts", "viewportCodec"],
       ["agent/places.ts", "PlaceOpenTicket"],
       ["agent/pods-actions.ts", "FAMILY_MODEL_SCHEMA"],
       ["agent/pods-actions.ts", "FAMILY_PATCH_SCHEMA"],
