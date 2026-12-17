@@ -38,7 +38,7 @@ import {
   stage,
   withoutTimings,
 } from "./space-snapshot-fixtures.ts";
-import { trialIdentity } from "@pe/host-contracts/agent";
+import { trialIdentity } from "@pe/host-core/rehearsal";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 

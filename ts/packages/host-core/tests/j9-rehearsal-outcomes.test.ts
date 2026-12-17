@@ -15,7 +15,7 @@
  *   live Work naming a trial identity is refused; History never keeps a rehearsed answer and a later
  *   seal never counts the capture. All across restart.
  */
-import { bindWork, trialIdentity, type DocumentKey, type WorkKey } from "@pe/host-contracts/agent";
+import { bindWork, type DocumentKey, type WorkKey } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import {
@@ -33,6 +33,7 @@ import {
   ingestRehearsalOutcome,
   RehearsalOutcomes,
   revisionInputs,
+  trialIdentity,
 } from "../src/rehearsal/index.ts";
 import { DesignSelectionResolver } from "../src/selection/index.ts";
 import { NO_INPUTS, OBSERVED } from "../src/selection/schema.ts";

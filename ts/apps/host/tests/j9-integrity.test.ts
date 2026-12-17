@@ -14,7 +14,6 @@
 import {
   canonicalTargetKey,
   parameterValuesWork,
-  trialIdentity,
   type CanonicalTarget,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
@@ -23,6 +22,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { trialIdentity } from "@pe/host-core/rehearsal";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { bootSpaceHost } from "./space-host.ts";
