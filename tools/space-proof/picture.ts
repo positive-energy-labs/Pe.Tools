@@ -93,6 +93,9 @@ const sel = {
   pane: '[data-teach="e-picture"]', canvas: '[data-model-picture] canvas[aria-label^="3D model."]',
   radius: 'input[aria-label="Nearby radius in feet"]', cut: 'button[aria-label="Plane cut"]',
   detailed: 'button[aria-label="Read detailed"]', clear: 'button[aria-label="Clear systems"]',
+  goTo: 'button[aria-label="go to a subject"]',
+  goToPopover: '[popover][aria-label="go to a subject"]:popover-open',
+  clearSelection: 'button[aria-label="Clear the selection · Esc"]',
   scroll: '[data-teach="e-systems"] [data-scroll]', rows: '[aria-label="systems"] [role="option"]',
 };
 function observe(s: typeof sel, name: string, key: string) {
@@ -233,43 +236,121 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
   const outcomes: Record<string, number> = {};
   const samples: Record<string, unknown> = {};
   let issueFallback: { px: number; py: number; hit: string; issue: string } | null = null;
-  // A named witness is the subject chosen natively before this drive; only a clean hit on it counts.
-  const probes = witness === null ? 300 : 3000;
-  for (let i = 0; i < probes; i++) {
-    const px = x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8;
-    const py = y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8;
-    await mouse("mouseMoved", px, py);
-    const frame = await page.evaluate(() => window.proofFrame);
-    let probe = null;
-    for (let j = 0; j < 20 && !probe; j++) {
-      await poll(16);
-      probe = await page.evaluate((q: string, x: number, y: number, f: number) => {
-        if (window.proofFrame <= f) return null;
-        const el = document.elementFromPoint(x, y);
-        const label = el?.getAttribute("aria-label") ?? el?.getAttribute("role");
-        return { on: el?.matches(q) ? "canvas" : el ? el.tagName.toLowerCase() + (label ? ` "${label.slice(0, 40)}"` : "") : "nothing",
-          issue: el?.getAttribute("data-issue") ?? null,
-          ids: el?.getAttribute("data-revit-ids") ?? null, refs: el?.getAttribute("data-revit-refs") ?? null };
-      }, sel.canvas, px, py, frame);
+  let totalProbes = 0;
+
+  const probePoints = async (pts: readonly [number, number][]) => {
+    for (const [px, py] of pts) {
+      totalProbes++;
+      await mouse("mouseMoved", px, py);
+      const frame = await page.evaluate(() => window.proofFrame);
+      let probe = null;
+      for (let j = 0; j < 20 && !probe; j++) {
+        await poll(16);
+        probe = await page.evaluate((q: string, x: number, y: number, f: number) => {
+          if (window.proofFrame <= f) return null;
+          const el = document.elementFromPoint(x, y);
+          const label = el?.getAttribute("aria-label") ?? el?.getAttribute("role");
+          return { on: el?.matches(q) ? "canvas" : el ? el.tagName.toLowerCase() + (label ? ` "${label.slice(0, 40)}"` : "") : "nothing",
+            issue: el?.getAttribute("data-issue") ?? null,
+            ids: el?.getAttribute("data-revit-ids") ?? null, refs: el?.getAttribute("data-revit-refs") ?? null };
+        }, sel.canvas, px, py, frame);
+      }
+      const refs: unknown = probe?.refs ? JSON.parse(probe.refs) : null;
+      const captured = !!probe?.ids || Array.isArray(refs) && refs.length > 0 &&
+        refs.every((r: { elementId?: unknown }) => typeof r?.elementId === "number");
+      const hostRef = !!probe?.ids || Array.isArray(refs) && refs.some(
+        (r: { elementId?: unknown; linkInstanceIds?: unknown }) =>
+          typeof r?.elementId === "number" && !(Array.isArray(r.linkInstanceIds) && r.linkInstanceIds.length > 0));
+      const outcome = !probe ? "no new frame" : probe.on !== "canvas" ? `over ${probe.on}` :
+        probe.issue ? "issue marker" : captured ? "captured member" : refs ? "linked or uncaptured" : "no element";
+      outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+      samples[outcome] ??= { px, py, ...probe };
+      if (outcome === "captured member" && (witness === null || hitIds(probe!.ids ?? probe!.refs ?? "").includes(witness))) {
+        await mouse("mousePressed", px, py, 1);
+        await mouse("mouseReleased", px, py);
+        return { px, py, hit: probe!.ids ?? probe!.refs, probes: totalProbes, outcomes };
+      }
+      if (witness === null && outcome === "issue marker" && probe?.issue && hostRef && !issueFallback)
+        issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)!, issue: probe.issue };
     }
-    const refs: unknown = probe?.refs ? JSON.parse(probe.refs) : null;
-    const captured = !!probe?.ids || Array.isArray(refs) && refs.length > 0 &&
-      refs.every((r: { elementId?: unknown }) => typeof r?.elementId === "number");
-    const hostRef = !!probe?.ids || Array.isArray(refs) && refs.some(
-      (r: { elementId?: unknown; linkInstanceIds?: unknown }) =>
-        typeof r?.elementId === "number" && !(Array.isArray(r.linkInstanceIds) && r.linkInstanceIds.length > 0));
-    const outcome = !probe ? "no new frame" : probe.on !== "canvas" ? `over ${probe.on}` :
-      probe.issue ? "issue marker" : captured ? "captured member" : refs ? "linked or uncaptured" : "no element";
-    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
-    samples[outcome] ??= { px, py, ...probe };
-    if (outcome === "captured member" && (witness === null || hitIds(probe!.ids ?? probe!.refs ?? "").includes(witness))) {
-      await mouse("mousePressed", px, py, 1);
-      await mouse("mouseReleased", px, py);
-      return { px, py, hit: probe!.ids ?? probe!.refs, probes: i + 1, outcomes };
+    return null;
+  };
+
+  if (witness !== null) {
+    // Frame the natively chosen witness through the real "go to a subject" control (and clear any
+    // active plane cut that could slice it away), then clear selection so the final pick comes
+    // solely from a real mouse hover and click on the WebGL canvas.
+    if (last?.cut) await context(() => click(sel.cut));
+    await click(`${sel.pane} ${sel.goTo}`);
+    const searchSel = `${sel.goToPopover} input[type="search"]`;
+    for (let i = 0; i < 40; i++) {
+      if (await page.evaluate((q: string) => !!document.querySelector(q)?.checkVisibility(), searchSel)) break;
+      await poll(50);
     }
-    if (witness === null && outcome === "issue marker" && probe?.issue && hostRef && !issueFallback)
-      issueFallback = { px, py, hit: (probe!.ids ?? probe!.refs)!, issue: probe.issue };
+    await input(searchSel, String(witness));
+    let jumped = false;
+    for (let i = 0; i < 40 && !jumped; i++) {
+      await poll(50);
+      jumped = await page.evaluate((pop: string, suffix: string) => {
+        const opts = [...document.querySelectorAll<HTMLElement>(`${pop} [role="option"]`)];
+        const row = opts.find(o => o.id.endsWith(suffix));
+        if (!row) return false;
+        row.click();
+        return true;
+      }, sel.goToPopover, `e${witness}`);
+    }
+    if (!jumped) throw Error(`Go-to option e${witness} did not appear for witness ${witness}`);
+    // Wait for jumpTo fly-to animation to settle, then clear selection before real canvas clicking.
+    let steadyNorth: string | null = null;
+    let steady = 0;
+    for (let i = 0; i < 60; i++) {
+      await poll(80);
+      const st = await page.evaluate((p: string) => ({
+        north: document.querySelector(`${p} [data-orbit-look="N"]`)?.getAttribute("transform") ?? null,
+        hasSel: !!document.querySelector(`${p} [data-picture-readout="selection"]`),
+      }), sel.pane);
+      if (st.hasSel && st.north === steadyNorth) { if (++steady >= 5) break; }
+      else { steadyNorth = st.north; steady = 0; }
+    }
+    await click(`${sel.pane} ${sel.clearSelection}`);
+    for (let i = 0; i < 40; i++) {
+      if (!await page.evaluate((p: string) => !!document.querySelector(`${p} [data-picture-readout="selection"]`), sel.pane)) break;
+      await poll(50);
+    }
+    // Spiral outward from the framed canvas centre; if context occludes the default angle, orbit
+    // around the framed witness and re-probe the centre.
+    const centerGrid = (rx: number, ry: number, steps: number) => {
+      const pts: [number, number][] = [[x, y]];
+      for (let r = 1; r <= steps; r++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+            pts.push([x + (dx / steps) * box.width * rx, y + (dy / steps) * box.height * ry]);
+          }
+        }
+      }
+      return pts;
+    };
+    const angles: [number, number][] = [[0, 0], [88, 0], [88, 0], [0, -72], [0, 144]];
+    for (const [dx, dy] of angles) {
+      if (dx || dy) {
+        await mouse("mousePressed", x, y, 1);
+        for (let k = 1; k <= 6; k++) await mouse("mouseMoved", x + (dx * k) / 6, y + (dy * k) / 6, 1);
+        await mouse("mouseReleased", x + dx, y + dy);
+        await poll(250);
+      }
+      const found = await probePoints(centerGrid(0.28, 0.28, 6));
+      if (found) return { ...found, framed: true };
+    }
+    throw Error(`No hit on witness ${witness} under the probe points: ${JSON.stringify({ outcomes, samples })}`);
   }
+
+  const defaultPts: [number, number][] = Array.from({ length: 300 }, (_, i) => [
+    x + box.width * ((i * 0.618034) % 1 - 0.5) * 0.8,
+    y + box.height * ((i * 0.414214) % 1 - 0.5) * 0.8,
+  ]);
+  const found = await probePoints(defaultPts);
+  if (found) return found;
   if (issueFallback) {
     const { px, py, hit, issue } = issueFallback;
     await mouse("mouseMoved", px, py);
@@ -282,7 +363,7 @@ async function act(page: BrowserPage, step: string, name: string, last: ReturnTy
     await mouse("mouseReleased", px, py);
     return { px, py, hit, issue, kind: "issue-marker", probes: 300, outcomes };
   }
-  throw Error(`No ${witness === null ? "captured member" : `hit on witness ${witness}`} under the probe points: ${JSON.stringify({ outcomes, samples })}`);
+  throw Error(`No captured member under the probe points: ${JSON.stringify({ outcomes, samples })}`);
 }
 
 // Inspect compositor output, since the renderer (renderer.ts:211,746) discards its WebGL
