@@ -28,17 +28,7 @@ import { gzipSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
 import { obstructionIds } from "@pe/host-core/selection";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import {
-  AFTER,
-  BEFORE,
-  CROSSING,
-  FENCE,
-  PIPE,
-  beam,
-  capture,
-  ductPicture,
-  sweep,
-} from "./j10-world.ts";
+import { AFTER, BEFORE, CROSSING, PIPE, beam, capture, ductPicture, sweep } from "./j10-world.ts";
 import {
   at,
   boot,
