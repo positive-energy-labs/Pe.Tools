@@ -60,7 +60,7 @@ export type SceneAsk =
     };
 
 /** How the host says it used evidence for an answer: observed reality, or a proposed design. */
-export type SpaceSelection = OpResponseOf<"space.query">["selection"];
+type SpaceSelection = OpResponseOf<"space.query">["selection"];
 /** Host-returned picture reference binding digest, observation, basis, omissions and the design
  * the host drew as one unit. `selection` is null for a bare digest (a pin's saved bytes). */
 type PictureRef = {

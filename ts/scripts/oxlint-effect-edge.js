@@ -48,6 +48,8 @@ const EDGE_FILES = {
   ],
   "test-runner": [
     "apps/host/tests/effect-test.ts",
+    // `vite-plus/test`-free, so the J8 browser seed boots `space-host.ts` from a plain script.
+    "apps/host/tests/settle.ts",
     "packages/host-core/tests/effect-test.ts",
     "packages/host-internal/src/tests/effect-test.ts",
   ],

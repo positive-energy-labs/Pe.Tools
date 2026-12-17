@@ -9,7 +9,7 @@ import { DOC, FENCE, LINK, hostSource, linkSource, snapshotOf } from "./space-sn
 
 export { DOC, FENCE, LINK };
 export const basis = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
-export const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
+const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
 export const fan = encodeSolidBoxChunk({
   docKey: LINK,
   elementId: 101,

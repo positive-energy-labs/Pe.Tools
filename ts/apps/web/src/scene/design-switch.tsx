@@ -51,7 +51,7 @@ const alternativeName = (name: string) =>
   /^alternative\b/i.test(name) ? name : `Alternative ${name}`;
 
 /** "Proposed · Alternative B, revision 1": what a proposed answer is, in words. */
-export const proposedWords = (name: string, revision: number) =>
+const proposedWords = (name: string, revision: number) =>
   `Proposed · ${alternativeName(name)}, revision ${revision}`;
 
 export function DesignBar(p: {
@@ -119,7 +119,7 @@ export function DesignBar(p: {
       />
       <span data-design-drawn={JSON.stringify(drawn)}>
         {label === null ? (
-          "drawing"
+          "Nothing drawn yet"
         ) : drawn?.origin === "proposed" ? (
           <Chip
             dashed
