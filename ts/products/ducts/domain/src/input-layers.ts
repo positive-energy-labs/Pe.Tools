@@ -14,31 +14,61 @@ export const FIRM_SEED: DuctsFirm = {
   criteria: DUCTS_DEFAULT_CRITERIA,
 };
 
-/** Work's staged cells as the resolver reads them: each keeps its caller and ref, with the value unwrapped to what is priced. */
-export function workLayer(design: DuctsDesign): WorkLayer {
+/** Work's staged cells as the resolver reads them: each keeps its caller, ref, and owning route revision. */
+export function workLayer(
+  design: DuctsDesign,
+  revisions?: { readonly ducts?: number; readonly fans?: number },
+): WorkLayer {
   const staged = stagedDucts(design, design);
   // An unreadable cell's marker passes through untouched, so the resolver holds its row invalid.
-  const cells = <V, T>(segment: Record<string, StagedCell<V>>, value: (v: V) => T) =>
+  const stamp = <T extends Record<string, StagedCell<unknown>>>(
+    segment: T,
+    version: number | undefined,
+  ): T =>
+    version == null
+      ? segment
+      : (Object.fromEntries(
+          Object.entries(segment).map(([key, cell]) => [
+            key,
+            "invalid" in cell ? cell : { ...cell, version },
+          ]),
+        ) as T);
+  const cells = <V, T>(
+    segment: Record<string, StagedCell<V>>,
+    value: (v: V) => T,
+    version: number | undefined,
+  ) =>
     Object.fromEntries(
       Object.entries(segment).map(([key, cell]) => [
         key,
-        "invalid" in cell ? cell : { ...cell, value: value(cell.value) },
+        "invalid" in cell
+          ? cell
+          : { ...cell, value: value(cell.value), ...(version == null ? {} : { version }) },
       ]),
     );
+  const criteriaMeta =
+    revisions?.ducts == null
+      ? staged.criteriaMeta
+      : Object.fromEntries(
+          Object.entries(staged.criteriaMeta).map(([key, meta]) => [
+            key,
+            meta && !("invalid" in meta) ? { ...meta, version: revisions.ducts } : meta,
+          ]),
+        );
   return {
-    flows: staged.flows,
-    terminalDrops: cells(staged.terminalDrops, (v) => v.inWg),
-    componentDrops: cells(staged.componentDrops, (v) => v.inWg),
-    ratedEsp: cells(staged.ratedEsp, (v) => v.inWg),
-    equipmentFlows: staged.equipmentFlows,
-    roles: cells(staged.roles, (v) => v.role),
-    kinds: cells(staged.kinds, (v) => v.kind),
+    flows: stamp(staged.flows, revisions?.fans),
+    terminalDrops: cells(staged.terminalDrops, (v) => v.inWg, revisions?.fans),
+    componentDrops: cells(staged.componentDrops, (v) => v.inWg, revisions?.fans),
+    ratedEsp: cells(staged.ratedEsp, (v) => v.inWg, revisions?.fans),
+    equipmentFlows: stamp(staged.equipmentFlows, revisions?.fans),
+    roles: cells(staged.roles, (v) => v.role, revisions?.fans),
+    kinds: cells(staged.kinds, (v) => v.kind, revisions?.ducts),
     criteria: staged.criteria,
-    criteriaMeta: staged.criteriaMeta,
-    rules: cells(staged.rules, (v) => v.table),
-    ruleAssignments: cells(staged.ruleAssignments, (v) => v.rule),
-    catalogs: cells(staged.catalogs, (v) => v.table),
-    assumptions: staged.assumptions as WorkLayer["assumptions"],
+    criteriaMeta,
+    rules: cells(staged.rules, (v) => v.table, revisions?.ducts),
+    ruleAssignments: cells(staged.ruleAssignments, (v) => v.rule, revisions?.ducts),
+    catalogs: cells(staged.catalogs, (v) => v.table, revisions?.ducts),
+    assumptions: stamp(staged.assumptions, revisions?.ducts) as WorkLayer["assumptions"],
     // Every per-element Fans cell reaches the resolver: `tsc` refuses a declared cell with no entry.
   } satisfies WorkLayer & Record<(typeof fanSubjectCells)[number], unknown>;
 }

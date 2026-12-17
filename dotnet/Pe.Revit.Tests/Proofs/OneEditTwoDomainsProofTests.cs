@@ -46,6 +46,7 @@ public sealed class OneEditTwoDomainsProofTests {
             var afterEntrant = PeDocumentIdentity.Observe(doc).ToWire();
             var withdrawn = Routing.Route(doc, Request with { CheckPolyline = straight });
             var counts = FamiliesRelevance.Check(doc, basis);
+            var ductsAfterEntrant = DuctsRelevance.Check(doc, basis);
             var rebase = withdrawn.Evidence.Rebase;
             Assert.Multiple(() => {
                 Assert.That(withdrawn.Certified, Is.Empty, "The entrant must withdraw the straight route.");
@@ -57,6 +58,9 @@ public sealed class OneEditTwoDomainsProofTests {
                 Assert.That(counts.FamilyIds, Is.Empty);
                 Assert.That(counts.Span, Is.EqualTo(new DocumentChangeSpan(basis.ToWire(), afterEntrant)));
                 Assert.That(rebase?.Spans.Single().Span, Is.EqualTo(counts.Span), "Space and Families must cite one span.");
+                Assert.That(ductsAfterEntrant.Verdict, Is.EqualTo(DocumentChangeVerdict.Unaffected),
+                    "A non-MEP GenericModel entrant invalidates the route without invalidating Ducts.");
+                Assert.That(ductsAfterEntrant.Span, Is.EqualTo(counts.Span), "Ducts must cite the exact same span.");
             });
             // Counts keeps every authored record: the records extracted before the edit (what the shadow still serves)
             // recount to a fresh read. The prior reading's own records are Matrix output, never authored input (mk-j3-1).

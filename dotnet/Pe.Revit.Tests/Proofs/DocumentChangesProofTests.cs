@@ -32,14 +32,30 @@ public sealed class DocumentChangesProofTests {
             Assert.That(after.Revision, Is.GreaterThan(before.Revision));
             Assert.That(Unchanged(before), Is.False);
             Assert.That(Unchanged(after), Is.True);
+            // A Level affects Ducts (DuctSnapshots reads Levels), so Domain=Ducts must return Affected.
+            Assert.That(Check(before, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Affected));
 
-            bool Unchanged(DocumentBasis since) {
-                var body = JsonConvert.SerializeObject(new DocumentChangesRequest(since.ToWire()), SdkOperations.Json);
+            // A non-MEP DirectShape edit is Unaffected for Ducts while Any still reports Affected.
+            var beforeBox = PeDocumentIdentity.Observe(doc);
+            using (var transaction = new Transaction(doc, "Unrelated DirectShape edit")) {
+                transaction.Start();
+                _ = DirectShape.CreateElement(doc, new ElementId(BuiltInCategory.OST_GenericModel));
+                Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var ductsAfterBox = Check(beforeBox, DocumentChangeDomain.Ducts);
+            Assert.That(ductsAfterBox.Unchanged, Is.False);
+            Assert.That(ductsAfterBox.Verdict, Is.EqualTo(DocumentChangeVerdict.Unaffected));
+            Assert.That(Check(other, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Unknown));
+
+            DocumentChangesData Check(DocumentBasis since, DocumentChangeDomain? domain = null) {
+                var body = JsonConvert.SerializeObject(new DocumentChangesRequest(since.ToWire(), domain), SdkOperations.Json);
                 var ran = OpRunner.RunAsync(op, body, SdkOperations.Wrap(op.Definition.Needs, doc),
                     CancellationToken.None).GetAwaiter().GetResult();
                 Assert.That(ran.Response, Is.InstanceOf<DocumentChangesData>(), ran.Error?.ToString());
-                return ((DocumentChangesData)ran.Response!).Unchanged;
+                return (DocumentChangesData)ran.Response!;
             }
+
+            bool Unchanged(DocumentBasis since) => Check(since).Unchanged;
         } finally {
             doc.Close(false);
         }

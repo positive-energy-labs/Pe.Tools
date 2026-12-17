@@ -4,7 +4,6 @@ import {
   ductDetailLimitMessage,
   ductsPricingData,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
 /**
  * Portable Duct Systems readings (ADR 0072, Gate 2).
  * Built purely on `@pe/host-core` (`ReadR`, `RevitRead`, `WorkRead`, `HomeRead`) + pure domain
@@ -16,14 +15,14 @@ import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
 import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
 import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
-import { mergeSnapshots, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
+import { mergeSnapshots, portWalkSystems, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
 import { rosterInputsFor, designLayers, ductsCoreReads, firmLayer, workLayer } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { Refused, RevitRead } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
-import { retainedSnapshot, snapshotProvenance } from "../retained-snapshot.ts";
+import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
 
 // Keep the host's reuse evidence alongside the original sourceVersion. It describes
 // the native snapshot, never the derived prices or the current Work and settings.
@@ -74,12 +73,26 @@ const network = defineRead(networkHandle, (args) =>
         message: "Fan port is not in this document",
       });
     const walk = port
-      ? yield* retainedSnapshot(args.target, {
-          slots: roster.slots,
-          selector: { kind: "from", unitId: port.unitId, portIndex: port.portIndex },
+      ? yield* Effect.gen(function* () {
+          const criteria = resolveCriteria(
+            workLayer(design, { ducts: layers.revision, fans: layers.fansRevision }),
+            firmLayer(layers.firm, layers.settings),
+          );
+          const { flow } = yield* rosterInputsFor(args.target, layers);
+          return yield* acquireDuctWalk(args.target, {
+            ...(Object.keys(flow.slots).length ? { slots: flow.slots } : {}),
+            selector: {
+              kind: "from",
+              unitId: port.unitId,
+              autoJoinGapIn: criteria.autoJoinGapIn.value,
+              candidateBoxIn: criteria.healBoxIn.value,
+            },
+          });
         })
       : null;
-    const names = walk ? fanSystems(walk.body, roster.systems) : [...new Set(args.system)];
+    const names = walk
+      ? portWalkSystems(walk.body, port!.unitId, port!.portIndex, roster.systems)
+      : [...new Set(args.system)];
     const unknown = names.filter((name) => !roster.systems.some((s) => s.name === name));
     if (unknown.length) {
       return yield* new Refused({
@@ -102,7 +115,7 @@ const network = defineRead(networkHandle, (args) =>
     const parts = [];
     for (let i = 0; i < wanted.length; i += SYSTEMS_PER_READ) {
       const systemIds = wanted.slice(i, i + SYSTEMS_PER_READ);
-      const response = yield* retainedSnapshot(args.target, {
+      const response = yield* acquireDuctWalk(args.target, {
         slots: roster.slots,
         labelParameter: staged.labelParameter ?? undefined,
         selector: { kind: "systems", systemIds },
