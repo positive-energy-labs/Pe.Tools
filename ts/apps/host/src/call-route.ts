@@ -167,30 +167,35 @@ const problemResponse = (error: unknown) => {
 /**
  * The target a native read runs on. A named target is taken as named (core resolves it against the
  * roster and refuses a closed or ambiguous one); an unnamed one is the sole connected session, or
- * nothing at all for a document read: there is no active-document fallback.
+ * nothing at all for a document read: there is no active-document fallback. Each refusal is a typed
+ * failure the `/call` problem mapping answers with its own status; thrown, it would be a defect (500).
  */
-function nativeTarget(
+const nativeTarget = (
   needs: string,
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
-): ExecutionTarget {
-  if (named) return named;
+): Effect.Effect<ExecutionTarget, Refused> => {
+  if (named) return Effect.succeed(named);
   if (needs !== "nothing" && needs !== "session")
-    throw refuse(
-      "read.target",
-      409,
-      "A matching exact open document lifetime is required; no active-document fallback",
+    return Effect.fail(
+      refuse(
+        "read.target",
+        409,
+        "A matching exact open document lifetime is required; no active-document fallback",
+      ),
     );
   const [only, ...more] = roster.sessions;
-  if (!only) throw refuse("no-revit-session", 503, "No Revit session is connected.");
+  if (!only) return Effect.fail(refuse("no-revit-session", 503, "No Revit session is connected."));
   if (more.length)
-    throw refuse(
-      "session-ambiguous",
-      409,
-      `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
+    return Effect.fail(
+      refuse(
+        "session-ambiguous",
+        409,
+        `More than one Revit session is connected; name one in '${HOST_RPC_BRIDGE_SESSION_HEADER}'.`,
+      ),
     );
-  return { kind: "session", session: only.sessionId };
-}
+  return Effect.succeed({ kind: "session", session: only.sessionId });
+};
 
 /** What the call ran against, as headers: a tool card shows what was touched, not what was typed. */
 export function resolvedTargetHeaders(target: ExecutionTarget): Record<string, string> {
@@ -451,7 +456,7 @@ const nativeRead = (
 ) =>
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
-    const target = nativeTarget(needs, named, roster);
+    const target = yield* nativeTarget(needs, named, roster);
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
@@ -595,7 +600,7 @@ const runReadOperation = (
     if (targeted) {
       const roster = yield* (yield* RevitFleet).roster;
       const row = tsOnlyOperationSchemas[targeted];
-      const target = nativeTarget(row.needs, named, roster);
+      const target = yield* nativeTarget(row.needs, named, roster);
       const value = yield* targetedReadEntries[targeted](request, target).pipe(
         Effect.provideService(RequestIdentity, identity),
       );

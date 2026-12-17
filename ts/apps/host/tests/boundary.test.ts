@@ -1,4 +1,5 @@
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import { isReadEffect } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import {
@@ -239,12 +240,17 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       error: { message: expect.stringContaining("The requested document opening is unavailable.") },
     });
 
+    // /call reads what rolls back (TransactRead) as it reads a Read; every other builtin is a mutation.
     for (const { key, effect } of builtinLocalCatalog) {
-      if (effect === "Read") continue;
+      if (isReadEffect(effect)) continue;
       const mutation = await call(key);
       expect(mutation.status, key).toBe(409);
       expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
     }
+    // A document read with no document named is a typed refusal, never a host failure.
+    const untargeted = await call("rehearsal.run");
+    expect(untargeted.status).toBe(409);
+    expect(untargeted.headers.get("x-pe-refusal")).toBe("read.target");
 
     // (3) The plugin serves static bytes and falls back to the SPA on a Pe navigation.
     const asset = await fetch(`${base}/a.txt`);
