@@ -184,17 +184,28 @@ def check(root: Path, model: str) -> dict[str, Any]:
         p.append(f"swapped scene: witness system {w.get('system')!r} is not the picture's {workload.get('system')!r}")
     steps = pic.get("steps") or []
     calls = [c for s in steps for c in (dig(s, "network.requests") or [])]
-    for c in calls:
-        if c.get("document") is not None and c["document"] != doc_key:
-            p.append(f"swapped scene: {c.get('operation')} call {c.get('requestId')} read document {c['document']!r}")
-        if c.get("system") is not None and c["system"] not in systems:
-            p.append(f"swapped scene: {c.get('operation')} call {c.get('requestId')} read system {c['system']!r}")
-        for source in c.get("sources") or []:
-            host = dig(source, "placement.hostDocumentKey")
-            if host is not None and host != doc_key:
-                p.append(f"swapped scene: artifact {c.get('requestId')} belongs to document {host!r}")
-        if c.get("error"):
-            p.append(f"picture call {c.get('requestId')} {c.get('operation')} failed: {c['error']}")
+    for s in steps:
+        step_calls = dig(s, "network.requests") or []
+        succeeded_ops = {c.get("operation") for c in step_calls if not c.get("error") and c.get("operation")}
+        for c in step_calls:
+            if c.get("document") is not None and c["document"] != doc_key:
+                p.append(f"swapped scene: {c.get('operation')} call {c.get('requestId')} read document {c['document']!r}")
+            if c.get("system") is not None and c["system"] not in systems:
+                p.append(f"swapped scene: {c.get('operation')} call {c.get('requestId')} read system {c['system']!r}")
+            for source in c.get("sources") or []:
+                host = dig(source, "placement.hostDocumentKey")
+                if host is not None and host != doc_key:
+                    p.append(f"swapped scene: artifact {c.get('requestId')} belongs to document {host!r}")
+            if c.get("error"):
+                # switch/return deliberately narrow radius 12->10 or clear systems mid-flight,
+                # aborting the superseded request before a replacement of the same op completes.
+                superseded_abort = (
+                    s.get("name") in ("switch", "return")
+                    and c["error"] == "net::ERR_ABORTED"
+                    and c.get("operation") in succeeded_ops
+                )
+                if not superseded_abort:
+                    p.append(f"picture call {c.get('requestId')} {c.get('operation')} failed: {c['error']}")
     if dig(data, "evidence.documentKey") != doc_key or dig(data, "evidence.frame") != "host-internal-ft":
         p.append(f"swapped scene: Pea answered document {dig(data, 'evidence.documentKey')!r} in frame {dig(data, 'evidence.frame')!r}")
 
