@@ -4,6 +4,7 @@ using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData.Rehearsal;
 using Serilog;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -36,7 +37,9 @@ internal sealed record SdkOperationReply(
                 when touched is null || (touched is Touched.None && IsRefusal(code)) => BridgeWire.Verdicts.Refused,
             _ => BridgeWire.Verdicts.Failed
         };
-        return new(verdict, code ?? (verdict == BridgeWire.Verdicts.Refused ? "OperationRefused" : error.GetType().Name),
+        // A rehearsal step's failure redacted as a type no constructor could rebuild keeps its own type's name.
+        var typeName = error is RehearsalRedactedException redacted ? redacted.OriginalType : error.GetType().Name;
+        return new(verdict, code ?? (verdict == BridgeWire.Verdicts.Refused ? "OperationRefused" : typeName),
             error.Message, null, JsonConvert.SerializeObject(touched ?? new Touched.None(), SdkOperations.Json), evidence);
     }
 

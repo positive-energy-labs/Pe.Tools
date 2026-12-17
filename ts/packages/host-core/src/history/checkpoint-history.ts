@@ -382,12 +382,19 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       );
 
-  /** The `basisId` of the capture a Space answer's provenance names, or none when unknown. */
+  /**
+   * The `basisId` of the capture a Space answer's provenance names, or none when unknown. A
+   * rehearsed answer is trial evidence: never kept, so no seal can count it.
+   */
   const spaceBasisOf = (answer: unknown) => {
     const parsed = answerProvenanceSchema.safeParse(answer);
     return parsed.success
       ? observations.getById(parsed.data.provenance.observationId).pipe(
-          Effect.map(Option.map((record) => record.basisId)),
+          Effect.map(
+            Option.flatMap((record) =>
+              record.origin.kind === "observed" ? Option.some(record.basisId) : Option.none(),
+            ),
+          ),
           Effect.orElseSucceed(() => Option.none<Sha256>()),
         )
       : Effect.succeed(Option.none<Sha256>());

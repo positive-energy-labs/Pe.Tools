@@ -3,10 +3,16 @@ import {
   sameOpenFence,
   documentKeySchema,
   type ExecutionTarget,
+  type NativeArgs,
   type NativeReadOutput,
   type NativeValue,
 } from "@pe/host-contracts/agent";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import {
+  hostOwnedNativeMessage,
+  isHostOwnedNative,
+  type HostOwnedNativeKey,
+  type HostSessionScope,
+} from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { Effect, Layer } from "effect";
@@ -192,6 +198,27 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       key: K,
       args: RevitReadArgs<K>,
     ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
+      // The type excludes these; a door that widened its key with a cast is still refused by name.
+      if (isHostOwnedNative(key))
+        return yield* new Refused({
+          problem: "native.host-owned",
+          message: hostOwnedNativeMessage(key),
+          status: 404,
+        });
+      return yield* read(key, args);
+    });
+
+    const owned = Effect.fn("RevitRead.owned")(function* <K extends HostOwnedNativeKey>(
+      key: K,
+      args: NativeArgs<K> & { readonly via: string },
+    ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
+      return yield* read(key, args);
+    });
+
+    const read = Effect.fnUntraced(function* <K extends CatalogReadKey | HostOwnedNativeKey>(
+      key: K,
+      args: NativeArgs<K> & { readonly via: string | null },
+    ): Effect.fn.Return<NativeValue<K>, Refused, FeedDeps | RequestIdentity> {
       const deps = yield* FeedDeps;
       const identity = yield* RequestIdentity;
 
@@ -221,6 +248,6 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       return { body: body as NativeReadOutput<K>, version: args.version ?? version };
     });
 
-    return RevitRead.of({ native, documents });
+    return RevitRead.of({ native, owned, documents });
   }),
 );

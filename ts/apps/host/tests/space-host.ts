@@ -38,6 +38,7 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
+import type { RehearsalWorkerCli } from "../src/local/rehearsal-worker.ts";
 import type { mintContext } from "../src/page-identity.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
@@ -84,6 +85,8 @@ export async function bootSpaceHost(options: {
   readonly sessions: boolean;
   /** The op result for a dispatched native key, or null for an empty result. */
   readonly reply: (key: string, body: unknown) => unknown;
+  /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
+  readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
 }) {
   const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
   const userHome = join(options.stateRoot, "user-home");
@@ -175,6 +178,7 @@ export async function bootSpaceHost(options: {
       revitTransportLayer: transport,
       principalVerifier: { port: () => port },
       spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),
+      ...(options.rehearsalWorkerCli ? { rehearsalWorkerCli: options.rehearsalWorkerCli } : {}),
     },
   });
   const { routes, services } = makePeAppLayer(

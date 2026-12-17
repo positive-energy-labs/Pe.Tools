@@ -282,6 +282,7 @@ public sealed class RehearsalPolicyTests {
             Systems: [new DuctSystem(101, "EX 1", "ExhaustAir", true, 50, 0, 0.12839, [1, 2], [new DuctSection(1, 444.0, 0.05, [10, 11])])],
             Region: new SpaceStagingReceipt("tok-1", new SpaceStagedFile(new string('b', 64), 1024), [new SpaceStagedFile(new string('c', 64), 2048)], null),
             CreatedUniqueIds: ["uid-new-fitting-1"],
+            CreatedElementIds: [4294967297],
             Epoch: new RehearsalEpoch("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "path:C:/models/sample.rvt", fence, 10, 14, true,
                 new DateTime(2026, 12, 17, 17, 0, 0, DateTimeKind.Utc)));
 
@@ -298,6 +299,7 @@ public sealed class RehearsalPolicyTests {
             Systems: [],
             Region: null,
             CreatedUniqueIds: [],
+            CreatedElementIds: [],
             Epoch: null,
             Reason: "workshared");
 
@@ -319,6 +321,8 @@ public sealed class RehearsalPolicyTests {
             Assert.That(confirmedObj["epoch"]?["conservativeCacheInvalidationPreserved"], Is.Null);
             Assert.That(confirmedObj["region"]?["token"]?.Value<string>(), Is.EqualTo("tok-1"));
             Assert.That(confirmedObj["createdUniqueIds"]?[0]?.Value<string>(), Is.EqualTo("uid-new-fitting-1"));
+            // A 64-bit ElementId travels as a JSON integer, never inferred from a UniqueId's spelling.
+            Assert.That(confirmedObj["createdElementIds"]?[0]?.Value<long>(), Is.EqualTo(4294967297L));
             Assert.That(decoded, Is.Not.Null);
             Assert.That(decoded!.State, Is.EqualTo(RehearsalState.Confirmed));
 

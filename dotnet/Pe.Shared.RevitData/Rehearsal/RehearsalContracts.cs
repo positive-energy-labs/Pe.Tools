@@ -177,7 +177,9 @@ public sealed record RehearsalRunRequest(
 ///     <see cref="Method" /> is null whenever no rehearsal ran (e.g. refused before opening any transaction).
 ///     <see cref="Region" /> holds the evidence-only Space staging receipt captured inside the group before rollback;
 ///     the host stamps it <c>origin: rehearsal</c> and excludes it from every observed lookup.
-///     <see cref="CreatedUniqueIds" /> lists trial-created UniqueIds so host write admission refuses them (<c>rehearsal.not-reality</c>).
+///     <see cref="CreatedUniqueIds" /> lists trial-created UniqueIds so host write admission refuses them (<c>rehearsal.not-reality</c>);
+///     <see cref="CreatedElementIds" /> lists the same elements' ElementIds, so the host re-spells a created ElementId from
+///     what Revit observed rather than inferring it from a UniqueId's spelling.
 /// </summary>
 public sealed record RehearsalOutcome(
     string Run,
@@ -192,6 +194,7 @@ public sealed record RehearsalOutcome(
     IReadOnlyList<DuctSystem> Systems,
     SpaceStagingReceipt? Region,
     IReadOnlyList<string> CreatedUniqueIds,
+    IReadOnlyList<long> CreatedElementIds,
     RehearsalEpoch? Epoch = null,
     string? Reason = null,
     DuctHealResult? DuctHeal = null,

@@ -25,11 +25,13 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_ORIGIN_HEADER,
 } from "@pe/host-contracts/contracts";
-import type {
-  HostSessionScope,
-  TsOnlyOperationKey,
-  TsOnlyOperationSchemas,
-  TsOnlyRequest,
+import {
+  hostOwnedNativeMessage,
+  isHostOwnedNative,
+  type HostSessionScope,
+  type TsOnlyOperationKey,
+  type TsOnlyOperationSchemas,
+  type TsOnlyRequest,
 } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
@@ -53,6 +55,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
@@ -258,13 +261,22 @@ const sessionRows = Effect.gen(function* () {
   return yield* listBridgeSessions(fleet.roster);
 });
 
-type ReadOnlyLocalOperationKey = {
+type LocalReadKey = {
   [K in TsOnlyOperationKey]: TsOnlyOperationSchemas[K] extends { effect: infer E }
-    ? E extends "Read"
+    ? E extends "Read" | "TransactRead"
       ? K
       : never
     : K;
 }[TsOnlyOperationKey];
+/** A local read whose row needs a document runs on a native target, resolved as a native read's. */
+type TargetedLocalReadKey = {
+  [K in LocalReadKey]: TsOnlyOperationSchemas[K] extends { needs: infer N }
+    ? N extends "nothing"
+      ? never
+      : K
+    : never;
+}[LocalReadKey];
+type ReadOnlyLocalOperationKey = Exclude<LocalReadKey, TargetedLocalReadKey>;
 
 /**
  * Reads a viewed History point admits: each resolves its inputs against that point through the one
@@ -395,6 +407,19 @@ const localReadEntries = {
 
 const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
   Object.hasOwn(localReadEntries, key);
+
+/**
+ * The host answers these native operations itself, on the native target a native read resolves:
+ * `rehearsal.run` is bound, routed, kept and re-spelled by its one dispatch, never passed raw.
+ */
+const targetedReadEntries = {
+  "rehearsal.run": dispatchRehearsal,
+} satisfies Record<
+  TargetedLocalReadKey,
+  (request: unknown, target: ExecutionTarget) => Effect.Effect<unknown, unknown, unknown>
+>;
+const targetedRead = (key: string): TargetedLocalReadKey | undefined =>
+  Object.hasOwn(targetedReadEntries, key) ? (key as TargetedLocalReadKey) : undefined;
 
 /* ── /call ───────────────────────────────────────────────────────────────────────────────── */
 
@@ -565,6 +590,16 @@ const runReadOperation = (
           Effect.provideService(RequestIdentity, identity),
         );
       return { value: value ?? null };
+    }
+    const targeted = targetedRead(key);
+    if (targeted) {
+      const roster = yield* (yield* RevitFleet).roster;
+      const row = tsOnlyOperationSchemas[targeted];
+      const target = nativeTarget(row.needs, named, roster);
+      const value = yield* targetedReadEntries[targeted](request, target).pipe(
+        Effect.provideService(RequestIdentity, identity),
+      );
+      return { value, target };
     }
     if (isTsOnlyOperationKey(key)) {
       if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
@@ -1099,6 +1134,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
+    // Named before any header is read: a host-owned native has no public door at all.
+    if (isHostOwnedNative(key))
+      return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
     // closed. The point travels on, never stripped; Compare `now` makes this side read live.
     if (held.point !== null) {
@@ -1111,7 +1149,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =
-      !tsOnly && !Object.hasOwn(productLocal, key)
+      (!tsOnly && !Object.hasOwn(productLocal, key)) || targetedRead(key)
         ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
     const { value, target } = yield* callRead({

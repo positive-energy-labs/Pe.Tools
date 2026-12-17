@@ -46,7 +46,13 @@ export const OBSERVED: SelectionOrigin = { kind: "observed" };
 export type SelectionTarget =
   | { readonly kind: "live"; readonly basis: DocumentBasisRef | null }
   | { readonly kind: "point"; readonly id: string }
-  | { readonly kind: "alternative"; readonly id: string; readonly revision: number };
+  | {
+      readonly kind: "alternative";
+      readonly id: string;
+      readonly revision: number;
+      /** One confirmed rehearsal of this revision: its captured region, never the proposals. */
+      readonly rehearsal?: string | undefined;
+    };
 
 /**
  * `saved`: the point's recorded answer, unchanged, or a refusal. `analysis`: a new question over

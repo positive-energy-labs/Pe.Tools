@@ -59,8 +59,30 @@ export type SceneAsk =
       readonly request: SpaceAsk & { question: { kind: "scene" } };
     };
 
-/** How the host says it used evidence for an answer: observed reality, or a proposed design. */
+/** How the host says it used evidence for an answer: observed, proposed, or rehearsed. */
 type SpaceSelection = OpResponseOf<"space.query">["selection"];
+/** What a picture is drawn from: observed reality or a proposed design, never a rehearsal. */
+export type PicturedSelection = Exclude<SpaceSelection, { readonly origin: "rehearsed" }>;
+/** The plain words for a rehearsal's picture, as the host refuses it (`rehearsal.scene-unavailable`). */
+export const REHEARSAL_PICTURE_UNAVAILABLE =
+  "Pictures of a rehearsal aren't available yet. Ask the rehearsal for sections instead.";
+
+/**
+ * The selection a scene answer may be drawn under. The host refuses a rehearsal's scene; should one
+ * arrive anyway it is refused here in the same words, never drawn as observed or proposed. Every
+ * origin is named, so a new one breaks compile until someone decides how it draws.
+ */
+export function pictured(selection: SpaceSelection): PicturedSelection {
+  switch (selection.origin) {
+    case "observed":
+    case "proposed":
+      return selection;
+    case "rehearsed":
+      throw Error(REHEARSAL_PICTURE_UNAVAILABLE);
+    default:
+      return selection satisfies never;
+  }
+}
 /** Host-returned picture reference binding digest, observations, basis, omissions and the design
  * the host drew as one unit. `selection` is null for a bare digest (a pin's saved bytes). */
 type PictureRef = {
@@ -68,7 +90,7 @@ type PictureRef = {
   readonly observationIds: readonly string[] | null;
   readonly basis: DocumentBasisRef | null;
   readonly omissions: readonly RevitDetailSpaceScene.Artifact.CoverageGap[];
-  readonly selection: SpaceSelection | null;
+  readonly selection: PicturedSelection | null;
 };
 type Decoded = { metadata: Psc1Metadata; positions: Float32Array; meshes: SceneMeshes };
 type Snapshot =
@@ -202,7 +224,7 @@ class Source {
       observationIds: result.provenance?.observationIds ?? null,
       basis: (result.provenance?.basis as DocumentBasisRef | undefined) ?? null,
       omissions: result.answer.omissions ?? [],
-      selection: result.selection,
+      selection: pictured(result.selection),
     };
   }
 }

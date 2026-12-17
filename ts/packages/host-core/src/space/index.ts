@@ -16,12 +16,6 @@ export {
   type VerifiedBlob,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
-export {
-  SPACE_SNAPSHOT_INPUT_SCHEMA,
-  ingestSpaceStaging,
-  manifestOfSnapshot,
-  querySpace,
-  readSpaceScene,
-  type SpaceQueryInput,
-} from "./replay.ts";
+export { SPACE_SNAPSHOT_INPUT_SCHEMA, ingestSpaceStaging, manifestOfSnapshot } from "./staging.ts";
+export { querySpace, readSpaceScene, type SpaceQueryInput } from "./replay.ts";
 export { spaceSceneCacheKey } from "./recipes.ts";

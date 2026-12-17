@@ -9,7 +9,9 @@ import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { sha256Hex } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
+import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
+import { OBSERVED } from "../src/selection/schema.ts";
 import {
   manifestOfSnapshot,
   SpaceObservations,
@@ -65,7 +67,13 @@ export const boot = (
 ) =>
   designSelectionResolverLayer.pipe(
     Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provide(workRoutesLayer))),
-    Layer.provideMerge(Layer.mergeAll(spaceObservationsLayer, heavyReadCacheLayer, services)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer)),
+        heavyReadCacheLayer,
+        services,
+      ),
+    ),
     Layer.provideMerge(createInMemoryTestLayer({ durable }).layer),
   );
 
@@ -104,6 +112,7 @@ export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = 
     const manifest = manifestOfSnapshot(
       snapshot(options.coverage),
       scene ? { sha256: sha256Hex(scene), byteLength: scene.byteLength } : null,
+      OBSERVED,
     );
     const { record } = yield* (yield* SpaceObservations).publish({ manifest, chunks: [], scene });
     return record;

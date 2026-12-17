@@ -20,7 +20,8 @@
     "./reads": "./src/reads/index.ts",
     "./homes": "./src/homes/index.ts",
     "./space": "./src/space/index.ts",
-    "./selection": "./src/selection/index.ts"
+    "./selection": "./src/selection/index.ts",
+    "./rehearsal": "./src/rehearsal/index.ts"
   },
   "scripts": {
     "test": "vp test run"

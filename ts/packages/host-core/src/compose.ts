@@ -37,6 +37,7 @@ import {
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
+import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -105,6 +106,7 @@ export type CoreServices =
   | SpaceObservations
   | DesignSelectionResolver
   | DesignAlternatives
+  | RehearsalOutcomes
   | ReadDoor
   | FactClock
   | HomesService
@@ -259,7 +261,10 @@ export function hostCoreLayer(
   ).pipe(Layer.provide(fleet));
   const historyAndSpace = (
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
-  ).pipe(Layer.provide(historyOpening), Layer.provideMerge(spaceObservationsLayer));
+  ).pipe(
+    Layer.provide(historyOpening),
+    Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+  );
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
