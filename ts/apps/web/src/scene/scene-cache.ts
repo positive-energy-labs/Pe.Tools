@@ -91,6 +91,8 @@ class SceneResourceCache {
       optional: data.metadata.elements.some((e) => !e.focus),
     });
     this.#trim();
+    // What a browser drive reads to check the 512 MB / 32-scene bound; one entry per decoded scene.
+    performance.mark("scene:decoded", { detail: this.snapshot() });
     return data;
   }
 

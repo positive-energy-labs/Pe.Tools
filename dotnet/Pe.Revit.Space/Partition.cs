@@ -60,9 +60,7 @@ internal sealed class Partition {
     /// <summary>The distinct categories this partition holds, derived once per Adopt so that
     /// resolving an unfiltered answer costs nothing per call.</summary>
     public IReadOnlyList<string> Categories => this._categories;
-    // A scene records one element at a time; the set keeps that O(rows) instead of rebuilding the list per element.
     private List<string> _categories = [];
-    private readonly HashSet<string> _categorySet = new(StringComparer.OrdinalIgnoreCase);
     public Bvh Bvh { get; private set; }
     public int Skipped { get; private set; }
 
@@ -79,29 +77,11 @@ internal sealed class Partition {
         this.Captured.Clear();
         foreach (var element in elements ?? new FilteredElementCollector(this.Doc).WhereElementIsNotElementType()) {
             if (!Ingest.Allowed(element)) { this.Skipped++; continue; }
-            if (this.ReadElement(element, sink, rows, includeCurves, null) == 0) this.Skipped++;
+            if (this.ReadElement(element, sink, rows, includeCurves) == 0) this.Skipped++;
         }
         // ponytail: List doubling means the sink peaks near 1.5x the final array before ToArray
         // trims it. That is transient garbage, not resident. A chunked writer would remove it.
         this.Adopt(sink.ToArray(), rows.ToArray());
-    }
-
-    internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
-        var sink = new List<Tri>();
-        var rows = new List<PrimRow>();
-        this.Skipped = 0;
-        this.SessionHits = 0;
-        this.Outcomes.Clear();
-        this.KnownBounds.Clear();
-        this.SessionEntries.Clear();
-        this.Captured.Clear();
-        foreach (var element in list) {
-            if (!Ingest.Allowed(element)) continue;
-            if (this.ReadElement(element, sink, rows, false, region) == 0) this.Skipped++;
-        }
-        // Scene capture only clips and writes triangles; it never traverses a triangle BVH.
-        this.Adopt(sink.ToArray(), rows.ToArray(), false);
     }
 
     internal void AdoptReused(Tri[] tris, PrimRow[] prims, IReadOnlyList<Acquisition> outcomes, IReadOnlyList<CapturedElement> captured, bool buildIndex = true) {
@@ -116,11 +96,8 @@ internal sealed class Partition {
         this.Adopt(tris, prims, buildIndex);
     }
 
-    private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
-        // A host boundary element needs native per-solid rejection before the element's row bounds and
-        // Medium/Fine choice are derived. An uncropped cached row cannot reconstruct those decisions.
-        var whole = region is null || this.Kind != SourceKind.Host || this.InsideRegion(element, region.Value);
-        if (whole && this.CanUseSession) {
+    private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves) {
+        if (this.CanUseSession) {
             var scope = this.SessionScope;
             var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves);
             if (SpaceAcquisitionStore.TryGet(scope, key, out var local)) this.SessionHits++;
@@ -130,16 +107,16 @@ internal sealed class Partition {
             }
             var (placedRows, placedTris) = SpaceAcquisitionStore.Place(local, this.Source, this.Transform, includeCurves);
             var acquisition = new Acquisition(this.Placement, element.UniqueId, local.Outcome, local.Reason);
-            return this.AppendCaptured(element, placedRows, placedTris, acquisition, sink, rows, includeCurves, region, scope, key, local);
+            return this.AppendCaptured(element, placedRows, placedTris, acquisition, sink, rows, includeCurves, scope, key, local);
         }
         var read = new GeometryRead();
         var startRow = rows.Count;
-        var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, region, ledger: this.Ledger);
+        var count = Ingest.Element(element, this.Source, rows.Count, sink, this.Transform, rows, read, includeCurves, ledger: this.Ledger);
         var outcome = read.Finish(this.Placement, element.UniqueId, count);
         this.Outcomes.Add(outcome);
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, outcome));
         Aabb? hostBox = null;
-        for (var i = startRow; i < rows.Count; i++) hostBox = UnionBox(hostBox, rows[i].Box);
+        for (var i = startRow; i < rows.Count; i++) hostBox = hostBox?.Union(rows[i].Box) ?? rows[i].Box;
         if (hostBox is null || outcome.Outcome == AcquisitionOutcome.Partial) hostBox = this.SceneBounds(element);
         if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
         return count;
@@ -152,7 +129,7 @@ internal sealed class Partition {
         var triangles = new List<Tri>();
         var rows = new List<PrimRow>();
         var read = new GeometryRead();
-        Ingest.Element(element, 0, 0, triangles, Transform.Identity, rows, read, includeCurves, region: null, budget: budget, symbols: symbols, ledger: this.Ledger);
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, rows, read, includeCurves, budget: budget, symbols: symbols, ledger: this.Ledger);
         var outcome = read.Finish(this.Placement, element.UniqueId, rows.Count);
         return new SpaceAcquisitionStore.LocalGeometry(rows.ToArray(), triangles.ToArray(), outcome.Outcome, outcome.Reason);
     }
@@ -165,7 +142,6 @@ internal sealed class Partition {
         List<Tri> sink,
         List<PrimRow> rows,
         bool includeCurves,
-        Aabb? region,
         SourceContentScope sessionScope,
         ObservationKey? sessionKey,
         SpaceAcquisitionStore.LocalGeometry? local
@@ -173,23 +149,7 @@ internal sealed class Partition {
         this.Outcomes.Add(acquisition);
         this.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, sessionKey, local, acquisition,
             element.Category?.Id.Value(), HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance)));
-        var start = 0;
-        var added = 0;
-        Aabb? hostBox = null;
-        foreach (var row in capturedRows) {
-            hostBox = UnionBox(hostBox, row.Box);
-            if ((includeCurves || row.Kind != PrimKind.Curve2D) && (region is null || row.Box.Overlaps(region.Value))) {
-                var prim = rows.Count;
-                for (var i = start; i < start + row.Triangles; i++) {
-                    var triangle = capturedTriangles[i];
-                    triangle.Prim = prim;
-                    sink.Add(triangle);
-                }
-                rows.Add(row with { Source = this.Source });
-                added++;
-            }
-            start += row.Triangles;
-        }
+        var added = SpaceAcquisitionStore.AppendRows(capturedRows, capturedTriangles, rows, sink, includeCurves, this.Source, out var hostBox);
         if (hostBox is null || acquisition.Outcome == AcquisitionOutcome.Partial) hostBox = this.SceneBounds(element);
         if (hostBox is { } known) this.RecordKnownBounds(element.UniqueId, known);
         if (sessionKey is not null) {
@@ -201,29 +161,22 @@ internal sealed class Partition {
     }
 
     internal void RecordKnownBounds(string uniqueId, Aabb box) {
-        this.KnownBounds[uniqueId] = this.KnownBounds.TryGetValue(uniqueId, out var existing) ? UnionBox(existing, box)!.Value : box;
+        this.KnownBounds[uniqueId] = this.KnownBounds.TryGetValue(uniqueId, out var existing) ? existing.Union(box) : box;
     }
 
-    private static Aabb? UnionBox(Aabb? a, Aabb b) => a is not { } existing ? b : new Aabb(
-        Math.Min(existing.MinX, b.MinX), Math.Min(existing.MinY, b.MinY), Math.Min(existing.MinZ, b.MinZ),
-        Math.Max(existing.MaxX, b.MaxX), Math.Max(existing.MaxY, b.MaxY), Math.Max(existing.MaxZ, b.MaxZ));
-
-    internal void RecordScene(SpaceAcquisitionStore.CapturedGeometry geometry) {
-        foreach (var row in geometry.Rows)
-            if (this._categorySet.Add(row.Category)) this._categories.Add(row.Category);
-    }
-
-    /// <summary>One scene element capture, whole and source-local through the single <see cref="SpaceAcquisitionStore" />:
-    ///     a hit is placed, a miss is captured once in its own frame, recorded and placed.</summary>
+    /// <summary>One scene element capture, whole and source-local: uses <see cref="SpaceAcquisitionStore" /> when outside a
+    ///     transaction, or reads directly in source-local coordinates inside one.</summary>
     internal SpaceAcquisitionStore.CapturedGeometry CaptureScene(Element element, SceneBudget budget, Ingest.SymbolMeshes? symbols, out bool hit) {
         hit = false;
         var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves: false);
-        if (SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var local)) {
+        SpaceAcquisitionStore.LocalGeometry local;
+        if (this.CanUseSession && SpaceAcquisitionStore.TryGet(this.SessionScope, key, out var cached)) {
+            local = cached;
             hit = true;
             this.SessionHits++;
         } else {
             local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
-            SpaceAcquisitionStore.Record(this.SessionScope, key, local);
+            if (this.CanUseSession) SpaceAcquisitionStore.Record(this.SessionScope, key, local);
         }
         var placed = SpaceAcquisitionStore.PlaceForScene(local, this.Source, this.Placement, this.Transform, key.UniqueId);
         this.Captured.Add(new CapturedElement(element.Id.Value(), key.UniqueId, element.Category?.Name, key, local, placed.Acquisition,
@@ -421,43 +374,7 @@ internal sealed class Partition {
         return new BoundingBoxIntersectsFilter(outline, Math.Max(1, magnitude) * Math.Pow(2, -23));
     }
 
-    internal Aabb? SceneBounds(Element element) {
-        try {
-            using var bounds = element.get_BoundingBox(null);
-            if (bounds is null) return null;
-            using var transform = this.Transform.Multiply(bounds.Transform);
-            var box = Aabb.Empty;
-            foreach (var x in new[] { bounds.Min.X, bounds.Max.X })
-            foreach (var y in new[] { bounds.Min.Y, bounds.Max.Y })
-            foreach (var z in new[] { bounds.Min.Z, bounds.Max.Z }) {
-                var point = transform.OfPoint(new XYZ(x, y, z));
-                box = box.Include(new Vector3((float)point.X, (float)point.Y, (float)point.Z));
-            }
-            return new[] { box.MinX, box.MinY, box.MinZ, box.MaxX, box.MaxY, box.MaxZ }
-                .Any(value => double.IsNaN(value) || double.IsInfinity(value))
-                || box.MinX > box.MaxX || box.MinY > box.MaxY || box.MinZ > box.MaxZ ? null : box;
-        } catch { return null; }
-    }
-
-    private bool InsideRegion(Element element, Aabb region) {
-        try {
-            using var bounds = element.get_BoundingBox(null);
-            if (bounds is null) return false;
-            var min = bounds.Min;
-            var max = bounds.Max;
-            if (min.X > max.X || min.Y > max.Y || min.Z > max.Z) return false;
-            using var transform = this.Transform.Multiply(bounds.Transform);
-            foreach (var x in new[] { min.X, max.X })
-            foreach (var y in new[] { min.Y, max.Y })
-            foreach (var z in new[] { min.Z, max.Z }) {
-                var point = transform.OfPoint(new XYZ(x, y, z));
-                if (!(point.X >= region.MinX && point.X <= region.MaxX
-                    && point.Y >= region.MinY && point.Y <= region.MaxY
-                    && point.Z >= region.MinZ && point.Z <= region.MaxZ)) return false;
-            }
-            return true;
-        } catch { return false; }
-    }
+    internal Aabb? SceneBounds(Element element) => element.ElementBounds(this.Transform);
 
     /// <summary>Takes ownership of one triangle array and its rows, then derives the range map,
     /// the id index, and the tree. The only place any of the four is assigned.</summary>
@@ -470,14 +387,11 @@ internal sealed class Partition {
         this._start = start;
         this._categories = prims.Select(p => p.Category).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList();
-        this._categorySet.Clear();
-        this._categorySet.UnionWith(this._categories);
         this.Bvh = Bvh.Build(buildIndex ? tris : []);
     }
 
-    public Handle HandleFor(PrimRow row) => new(
-        this.DocumentKey, row.ElementId, row.UniqueId, this.LinkInstanceId, row.Category, row.Kind,
-        row.Layer, row.Extrusion, row.HeightRole, this.LinkInstanceUniqueId);
+    public Handle HandleFor(PrimRow row) =>
+        SpatialEvidenceRules.BuildHandle(this.DocumentKey, this.Placement, this.LinkInstanceId, row);
 }
 
 /// <param name="Counted">Ids inside reach before any exclusion; counting loads nothing.</param>

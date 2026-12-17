@@ -57,7 +57,7 @@ public sealed class SpaceHostContextCacheProofTests {
                 new SpaceAcquisitionStore.LocalGeometry(rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(),
                     AcquisitionOutcome.Acquired, AcquisitionReason.None));
             var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(document).Revision);
-            partition.BuildElements([interior], PeDocumentIdentity.Observe(document).Revision, new Aabb(-4, -4, -4, 5, 5, 5));
+            partition.Build(PeDocumentIdentity.Observe(document).Revision, [interior], includeCurves: false);
             Assert.That(partition.Prims.Single().Category, Is.EqualTo("cached-interior-proof"),
                 "A fully enclosed native element box retains session reuse for contextual reads.");
         } finally {

@@ -291,21 +291,7 @@ internal static class SpaceAcquisitionStore {
                 }
                 var (foundKey, local) = snapshot[(entry.Scope, obsKey)];
                 var placed = Place(local, partition.Source, partition.Transform, includeCurves: curves);
-                var added = 0;
-                var start = 0;
-                foreach (var row in placed.Rows) {
-                    if (curves || row.Kind != PrimKind.Curve2D) {
-                        var prim = bucket.Rows.Count;
-                        for (var i = start; i < start + row.Triangles; i++) {
-                            var tri = placed.Triangles[i];
-                            tri.Prim = prim;
-                            bucket.Tris.Add(tri);
-                        }
-                        bucket.Rows.Add(row);
-                        added++;
-                    }
-                    start += row.Triangles;
-                }
+                var added = AppendRows(placed.Rows, placed.Triangles, bucket.Rows, bucket.Tris, curves, sourceIndex: null, out _);
                 if (added > 0 || entry.Acquisition.Outcome != AcquisitionOutcome.Acquired) {
                     var outcome = added > 0
                         ? entry.Acquisition
@@ -389,23 +375,40 @@ internal static class SpaceAcquisitionStore {
         return false;
     }
 
+    internal static int AppendRows(
+        PrimRow[] sourceRows,
+        Tri[] sourceTris,
+        List<PrimRow> destRows,
+        List<Tri> destTris,
+        bool includeCurves,
+        int? sourceIndex,
+        out Aabb? unionBox
+    ) {
+        unionBox = null;
+        var start = 0;
+        var added = 0;
+        foreach (var row in sourceRows) {
+            unionBox = unionBox?.Union(row.Box) ?? row.Box;
+            if (includeCurves || row.Kind != PrimKind.Curve2D) {
+                var prim = destRows.Count;
+                for (var i = start; i < start + row.Triangles; i++) {
+                    var tri = sourceTris[i];
+                    tri.Prim = prim;
+                    destTris.Add(tri);
+                }
+                destRows.Add(sourceIndex is { } src ? row with { Source = src } : row);
+                added++;
+            }
+            start += row.Triangles;
+        }
+        return added;
+    }
+
     private static LocalGeometry? StripCurves(LocalGeometry geometry) {
         if (!geometry.Rows.Any(r => r.Kind == PrimKind.Curve2D)) return geometry;
         var rows = new List<PrimRow>();
         var tris = new List<Tri>();
-        var start = 0;
-        foreach (var row in geometry.Rows) {
-            if (row.Kind != PrimKind.Curve2D) {
-                var prim = rows.Count;
-                for (var i = start; i < start + row.Triangles; i++) {
-                    var t = geometry.Triangles[i];
-                    t.Prim = prim;
-                    tris.Add(t);
-                }
-                rows.Add(row);
-            }
-            start += row.Triangles;
-        }
+        AppendRows(geometry.Rows, geometry.Triangles, rows, tris, includeCurves: false, sourceIndex: null, out _);
         var outcome = rows.Count > 0 ? geometry.Outcome : geometry.Outcome == AcquisitionOutcome.Acquired ? AcquisitionOutcome.Empty : geometry.Outcome;
         return new LocalGeometry(rows.ToArray(), tris.ToArray(), outcome, geometry.Reason);
     }

@@ -35,24 +35,9 @@ public sealed class SpaceReplayCache {
         out string? error
     ) {
         chunk = null;
-        error = null;
-        if (bytes is null) { error = "Chunk bytes are null."; return false; }
-        if (expected is null) { error = "Chunk reference is null."; return false; }
-        if (expected.FormatVersion != SpaceReplayProtocol.ChunkFormatVersion) {
-            error = $"Unsupported chunk format version {expected.FormatVersion}.";
+        // Always verify length and SHA-256 of the incoming bytes BEFORE consulting any cache entry.
+        if (!SpaceGeometryChunkCodec.TryVerifyBytes(bytes, expected, out var actualSha, out error))
             return false;
-        }
-        if (expected.ByteLength < 0 || bytes.LongLength != expected.ByteLength) {
-            error = $"Chunk {expected.Sha256} byte length mismatch: expected {expected.ByteLength}, got {bytes.LongLength}.";
-            return false;
-        }
-
-        // Always verify the incoming bytes' SHA-256 BEFORE consulting any cache entry.
-        var actualSha = SpaceGeometryChunkCodec.ComputeSha256Hex(bytes);
-        if (!string.Equals(actualSha, expected.Sha256, StringComparison.OrdinalIgnoreCase)) {
-            error = $"Chunk SHA-256 mismatch: expected {expected.Sha256}, got {actualSha}.";
-            return false;
-        }
 
         lock (this._sync) {
             if (this._chunks.TryGet(actualSha, out var cached) && MetadataMatches(cached.Ref, expected)) {
@@ -62,7 +47,7 @@ public sealed class SpaceReplayCache {
             }
         }
 
-        if (!SpaceGeometryChunkCodec.TryDecodeVerified(bytes, expected, out var decoded, out error) || decoded is null)
+        if (!SpaceGeometryChunkCodec.DecodeVerifiedPayload(bytes, expected, out var decoded, out error) || decoded is null)
             return false;
 
         lock (this._sync) {

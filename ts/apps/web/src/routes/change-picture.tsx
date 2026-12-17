@@ -4,7 +4,7 @@
  * draws solid with its context, the old version's focus draws as a ghost. A typed-URL satellite:
  * the merged view is derived from the two sources on every read and stored nowhere.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button, OutcomeLine } from "@pe/ui/write";
@@ -25,9 +25,8 @@ import {
 import { boundsOfInstances, frame, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import { fitSection, sectionVolume } from "@pe/web-kernel/scene/section";
 import type { Layer3D } from "@pe/web-kernel/scene/types";
-import { retainSceneMeshes } from "#/scene/scene-data";
 import { Scene3D } from "#/scene/scene3d";
-import { useSceneArtifact } from "#/scene/use-scene";
+import { useSceneSource } from "#/scene/scene-source";
 
 const sha = (value: unknown) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
@@ -118,8 +117,8 @@ async function withLines(png: Blob, host: Element) {
 
 function ChangePicture() {
   const { after, before, trustFrames } = Route.useSearch();
-  const a = useSceneArtifact(after ?? null),
-    b = useSceneArtifact(before ?? null);
+  const a = useSceneSource(after ? { kind: "digest", id: after } : null),
+    b = useSceneSource(before ? { kind: "digest", id: before } : null);
   // Crop and camera share one box: the old and new focus, grown by the focus's own reach.
   const focus = useMemo(
     () => (a.meshes && b.meshes ? focusBox([a.meshes, b.meshes]) : null),
@@ -144,10 +143,6 @@ function ChangePicture() {
     [a.meshes, a.metadata, b.meshes, b.metadata, trustFrames, focus],
   );
   const scene = merged?.ok ? merged : null;
-  useEffect(() => {
-    const lease = retainSceneMeshes([scene?.meshes]);
-    return () => lease.release();
-  }, [scene?.meshes]);
   // Obstacles come from the new version's context (it owns the merged keys).
   const obstacles = useMemo(() => {
     const old = b.meshes && boundsOfInstances(b.meshes, (i) => i.focus);
