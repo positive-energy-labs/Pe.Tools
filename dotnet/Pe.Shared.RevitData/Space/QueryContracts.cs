@@ -107,7 +107,7 @@ public sealed record CensusBucket(
     int Elements,
     int Triangles,
     string? Layer = null,
-    string? Proposal = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? Proposal = null
 );
 
 public sealed record CensusTop(Handle Handle, int Triangles);
@@ -152,7 +152,7 @@ public sealed record FilterRequest(
     IReadOnlyList<string>? Kinds = null,
     IReadOnlyList<string>? Layers = null,
     IReadOnlyList<SubjectExclusion>? Exclusions = null,
-    IReadOnlyList<string>? ProposalExclusions = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 ) {
     public Filter ToFilter() => new(
         this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),

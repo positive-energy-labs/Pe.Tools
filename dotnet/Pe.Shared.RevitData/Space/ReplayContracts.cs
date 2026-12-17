@@ -309,7 +309,7 @@ public sealed record SpaceReplayGap {
     public SpaceReplayNeededFocus? NeededFocus { get; init; }
     public SpaceDetail? NeededDetail { get; init; }
     /// <summary>The <see cref="SpaceProposalEdit.Id" /> a proposal gap refers to.</summary>
-    public string? Proposal { get; init; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? Proposal { get; init; }
 
     public Aabb? NeededBox {
         get => this._neededBox;
@@ -382,7 +382,7 @@ public sealed record SpaceReplayProvenance(
     string RuleVersion,
     int SchemaVersion,
     IReadOnlyList<SourceObservation> Sources,
-    string? ProposalsSha256 = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? ProposalsSha256 = null
 );
 
 /// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.
@@ -401,7 +401,7 @@ public sealed record SpaceReplayRequest(
     long? ExpectedRevision = null,
     IReadOnlyList<SourceObservation>? ExpectedSources = null,
     IReadOnlyList<SpaceObservationSnapshot>? AdditionalSnapshots = null,
-    SpaceProposals? Proposals = null
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] SpaceProposals? Proposals = null
 );
 
 /// <summary>Versioned replay response emitted by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
