@@ -1,3 +1,9 @@
+import { z } from "zod";
+import {
+  buildReceiptSchema,
+  placementBuildInputSchema,
+  type BuildReceipt,
+} from "./build-receipt.ts";
 import { Schema } from "effect";
 import {
   hostAnswerNatives,
@@ -1064,6 +1070,29 @@ type BuiltinOperation = Omit<
 
 /** Local wire schemas and discovery are authored together. Products add their own rows. */
 export const builtinLocalSchemas = {
+  "placement.build.apply": {
+    request: Schema.declare(
+      (u: unknown): u is z.infer<typeof placementBuildInputSchema> =>
+        placementBuildInputSchema.safeParse(u).success,
+    ),
+    response: Schema.declare(
+      (u: unknown): u is BuildReceipt => buildReceiptSchema.safeParse(u).success,
+    ),
+    requestSchemaJson: JSON.stringify(z.toJSONSchema(placementBuildInputSchema)),
+    responseSchemaJson: JSON.stringify(z.toJSONSchema(buildReceiptSchema)),
+    requestTypeName: "PlacementBuildInput",
+    responseTypeName: "BuildReceipt",
+    subject: "Document",
+    touches: "Geometry",
+    needs: "project-document",
+    effect: "ModelWrite",
+    costTier: "Mutation",
+    principal: ["human", "pea"],
+    displayName: "Build placement",
+    description:
+      "Solve a duct draft with intentJson, convert it on the live level, or Keep a manual conversion. Manual conversion stays replaceable until Keep. Automatic conversion keeps on success. Pin expectedGeneration and expectedTerminalIds to recheck the draft. Optionally name an alternative revision and confirmed rehearsalRunId to compare the real build. Returns a separate build receipt. Synchronization is a separate action.",
+    searchTerms: ["placement", "duct", "convert", "keep", "draft", "build"],
+  },
   "pointers.point": {
     request: pointersPointRequestSchema,
     response: pointersDataSchema,

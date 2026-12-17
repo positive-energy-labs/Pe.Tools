@@ -8,6 +8,7 @@ export * from "./catalog-work.ts";
 export * from "./command.ts";
 export * from "./contribution.ts";
 export * from "./discovery-machine.ts";
+export * from "../build-receipt.ts";
 export * from "./design-alternatives.ts";
 export * from "./draft.ts";
 export * from "./families.ts";
