@@ -14,10 +14,8 @@
 import {
   SPACE_PROPOSALS_ROUTE,
   subjectOf,
-  type SyncImpactFinding,
   type SyncImpactRequest,
   type SyncImpactResult,
-  type SyncSweepCheck,
 } from "@pe/host-contracts/agent";
 import { querySpace, SpaceObservations } from "@pe/host-core";
 import { DesignAlternatives } from "@pe/host-core/history";
@@ -27,6 +25,8 @@ import { z } from "zod";
 import { compareSyncOccurrences } from "./sync-store.ts";
 
 type Compared = Extract<SyncImpactResult, { status: "compared" }>;
+type SyncImpactFinding = Compared["affectedAlternatives"][number]["findings"][number];
+type SyncSweepCheck = Compared["affectedAlternatives"][number]["checks"][number];
 type Synced = { uniqueId: string; elementId: number; change: SyncImpactFinding["change"] };
 type Question = Parameters<typeof querySpace>[0]["question"];
 

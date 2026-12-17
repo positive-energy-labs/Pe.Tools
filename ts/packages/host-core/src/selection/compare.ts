@@ -20,14 +20,10 @@ import {
   jsonValue,
   parseWorkKey,
   spacePinSchema,
-  type CompareSide,
   type DecisionCompareRequest,
   type DecisionCompareResult,
-  type DecisionCompareView,
   type DocumentKey,
   type JsonValue,
-  type MeasurementChange,
-  type WorkChange,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { and, eq, gte, lt } from "drizzle-orm";
@@ -50,7 +46,10 @@ import { workContentBytes } from "./inputs.ts";
 import { DesignSelectionResolver } from "./resolver.ts";
 import { OBSERVED, observedLabel } from "./schema.ts";
 
-type View = DecisionCompareView;
+type View = DecisionCompareResult["left"];
+type CompareSide = DecisionCompareRequest["left"];
+type WorkChange = DecisionCompareResult["diff"]["workChanges"][number];
+type MeasurementChange = DecisionCompareResult["diff"]["measurementChanges"][number];
 type Side = View["side"];
 type Question = NonNullable<DecisionCompareRequest["question"]>;
 type Pin = z.output<typeof spacePinSchema>;

@@ -23,7 +23,7 @@ export const syncImpactRequestSchema = z.strictObject({
 export type SyncImpactRequest = z.infer<typeof syncImpactRequestSchema>;
 
 const syncElementSchema = z.strictObject({ uniqueId: z.string(), elementId: z.int() });
-export const syncChangeKindSchema = z.enum(["arrived", "departed", "moved", "changed"]);
+const syncChangeKindSchema = z.enum(["arrived", "departed", "moved", "changed"]);
 const syncGapSchema = z.strictObject({
   occurrenceId: z.string(),
   at: z.string().nullable(),
@@ -103,5 +103,3 @@ export const syncImpactResultSchema = z.discriminatedUnion("status", [
   }),
 ]);
 export type SyncImpactResult = z.infer<typeof syncImpactResultSchema>;
-export type SyncImpactFinding = z.infer<typeof findingSchema>;
-export type SyncSweepCheck = z.infer<typeof sweepCheckSchema>;

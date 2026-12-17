@@ -180,7 +180,6 @@ const insulation = [
       ["agent/settings.ts", "FileWorkDocument"],
       ["agent/settings.ts", "settingsFieldPointer"],
       ["agent/shell-state.ts", "ShellCut"],
-      ["agent/shell-timeline.ts", "ShellTimelineTarget"],
       ["agent/slots/picture.ts", "Mark"],
       ["agent/slots/picture.ts", "PictureScope"],
       ["agent/slots/picture.ts", "Vec3"],

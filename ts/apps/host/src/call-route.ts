@@ -242,12 +242,12 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
 });
 
 /** A request whose contract is a zod schema (the row's Effect schema only guards it). */
-const decodeZod = <T>(key: string, schema: z.ZodType<T>, request: unknown) => {
+function decodeZod<T>(key: string, schema: z.ZodType<T>, request: unknown) {
   const parsed = schema.safeParse(request ?? {});
   return parsed.success
     ? Effect.succeed(parsed.data)
     : Effect.fail(invalid(key, z.prettifyError(parsed.error)));
-};
+}
 
 type LocalCall = {
   readonly request: unknown;

@@ -15,7 +15,7 @@ import { spacePinReadSchema } from "./space-pin.ts";
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** One J2 selection: what a side reads. */
-export const compareSideSchema = z.discriminatedUnion("kind", [
+const compareSideSchema = z.discriminatedUnion("kind", [
   /** An immutable History point (`?at=`): its captured Work, its sealed evidence and pins. */
   z.strictObject({ kind: z.literal("point"), pointId: z.string().min(1) }),
   /** A named alternative at one exact revision (the latest when omitted). */
@@ -27,7 +27,6 @@ export const compareSideSchema = z.discriminatedUnion("kind", [
   /** Today: live Work at its current revisions and the newest observed Space state. */
   z.strictObject({ kind: z.literal("live"), document: documentKeySchema.optional() }),
 ]);
-export type CompareSide = z.infer<typeof compareSideSchema>;
 
 const spaceQuestionKinds = [
   "route",
@@ -41,7 +40,7 @@ const spaceQuestionKinds = [
   "scene",
 ] as const;
 /** `space.query`'s question, answered offline on each side (Pe.Space validates the payload). */
-export const compareQuestionSchema = z.strictObject({
+const compareQuestionSchema = z.strictObject({
   kind: z.enum(spaceQuestionKinds),
   proposalExclusions: z.array(z.string()).optional(),
   route: z.unknown().optional(),
@@ -136,7 +135,6 @@ const compareViewSchema = z.strictObject({
   /** The question asked offline on this side; null when none was asked. */
   spatialAnswer: spatialAnswerSchema.nullable(),
 });
-export type DecisionCompareView = z.infer<typeof compareViewSchema>;
 
 const workChangeSchema = z.strictObject({
   key: workKeySchema,
@@ -145,7 +143,6 @@ const workChangeSchema = z.strictObject({
   removed: z.array(z.strictObject({ path: workPathSchema, left: jsonValue })),
   changed: z.array(z.strictObject({ path: workPathSchema, left: jsonValue, right: jsonValue })),
 });
-export type WorkChange = z.infer<typeof workChangeSchema>;
 
 /** A pin's verdict, a rehearsal's standing or the spatial answer, each side as measured. */
 const measurementChangeSchema = z.strictObject({
@@ -156,7 +153,6 @@ const measurementChangeSchema = z.strictObject({
   right: jsonValue.nullable(),
   changed: z.boolean(),
 });
-export type MeasurementChange = z.infer<typeof measurementChangeSchema>;
 
 export const decisionCompareResultSchema = z.strictObject({
   document: documentKeySchema,
