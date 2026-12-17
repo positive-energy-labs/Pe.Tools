@@ -320,13 +320,11 @@ internal static class RehearsalRunner {
         var rolledBackOk = false;
         string? rollbackFailureDetail = null;
 
+        var context = new RehearsalStepContext(document, spec.CancellationToken, monitorWindow);
         try {
-            var context = new RehearsalStepContext(document, spec.CancellationToken, monitorWindow);
             context.ThrowIfCancellationRequested();
             var stepResult = executeSteps(context);
             context.ThrowIfCancellationRequested();
-            createdUniqueIds = context.CollectCreatedUniqueIds();
-            createdElementIds = context.CollectCreatedElementIds();
             if (readAfterCommit is not null) {
                 var readings = readAfterCommit(context, stepResult);
                 context.ThrowIfCancellationRequested();
@@ -348,6 +346,17 @@ internal static class RehearsalRunner {
             systems = [];
             region = null;
         } finally {
+            // The created set, read while the trial's elements still exist, on every path: a step that
+            // created elements and then threw or was cancelled still reports them, so the host spells
+            // them as trial elements wherever they surface (residue, reason, report). Guarded so a
+            // failed read can never stop the rollback below.
+            try {
+                createdUniqueIds = context.CollectCreatedUniqueIds();
+                createdElementIds = context.CollectCreatedElementIds();
+            } catch (Exception collectEx) {
+                Log.Error(collectEx, "Rehearsal {RunId} ({Name}) could not read its created elements", identity.Run, spec.Name);
+            }
+
             // Stage B: TransactionGroup.RollBack() ALWAYS runs so rehearsal never commits to the user's document.
             // Dispose is guarded in try/catch so a faulted open group cannot throw out of Dispose and lose the incident.
             try {
@@ -431,8 +440,16 @@ internal static class RehearsalRunner {
             return new RehearsalExecution<TResult>(incidentOutcome, default);
         }
 
-        if (executionError is not null)
-            ExceptionDispatchInfo.Capture(executionError).Throw();
+        if (executionError is not null) {
+            // A failed step's message may name an element the trial created; after rollback that id
+            // names nothing, and Revit may reuse it. The host never sees this path's created set, so the
+            // message is redacted here (RehearsalText.RedactCreated); the full exception is logged.
+            var redacted = RehearsalText.RedactCreated(executionError.Message, createdUniqueIds, createdElementIds);
+            if (redacted == executionError.Message)
+                ExceptionDispatchInfo.Capture(executionError).Throw();
+            Log.Error(executionError, "Rehearsal {RunId} ({Name}) step failed", identity.Run, spec.Name);
+            throw new InvalidOperationException(redacted, executionError);
+        }
 
         var outcome = new RehearsalOutcome(
             Run: identity.Run,

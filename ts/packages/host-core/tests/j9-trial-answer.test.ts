@@ -9,6 +9,7 @@ import { generatedJsonSchema, nativeResponseSchema } from "@pe/host-contracts/na
 import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import { expect, test } from "vite-plus/test";
 import { decodeRehearsalOutcome, rehearsalAnswer, trialIdentity } from "../src/rehearsal/index.ts";
+import { notReality } from "../src/rehearsal/trial.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
 
 const RUN = "0f3c8a52-6c41-4d8e-9f0b-7a2e1c5d9b10";
@@ -242,4 +243,111 @@ test("an answer omits what Revit omitted: no member is present and undefined", (
   walk(answer, "answer");
   expect(undefinedAt).toEqual([]);
   expect(Object.hasOwn(answer, "ductHeal")).toBe(false);
+});
+
+test("every free-text field re-spells exact created ElementId tokens; unrelated numbers stay", () => {
+  const FITTING = 900002;
+  const placementReport = [
+    "COMMIT 'supply-branch' (solved 2026-12-17, source=intent): 1 paths",
+    `  takeoff 1: tap emitted by conversion (fitting ${FITTING})`,
+    "PLACED: 2 elements [Ducts 1, Duct Fittings 1]",
+    `IDS: ${CREATED},${FITTING}`,
+    `Not ours: 9000011, 90000, ${CREATED}.5, #${CREATED}.`,
+    "COMMITTED.",
+  ].join("\n");
+  const answer = rehearsalAnswer(
+    RUN,
+    bare([CREATED_DUCT], [CREATED, FITTING], {
+      placementReport,
+      reason: `Placed ${CREATED} and ${trialIdentity(RUN, FITTING)}.`,
+    }),
+  );
+  const [created, fitting] = [trialIdentity(RUN, CREATED), trialIdentity(RUN, FITTING)];
+  expect(answer.placementReport).toBe(
+    [
+      "COMMIT 'supply-branch' (solved 2026-12-17, source=intent): 1 paths",
+      `  takeoff 1: tap emitted by conversion (fitting ${fitting})`,
+      "PLACED: 2 elements [Ducts 1, Duct Fittings 1]",
+      `IDS: ${created},${fitting}`,
+      `Not ours: 9000011, 90000, ${CREATED}.5, #${CREATED}.`,
+      "COMMITTED.",
+    ].join("\n"),
+  );
+  // Already in its trial spelling, an identity passes through whole (never spelled twice).
+  expect(answer.reason).toBe(`Placed ${created} and ${fitting}.`);
+});
+
+test("a still-present residue element is created by its kind's own meaning, whatever the lists say", () => {
+  const base = bare([], []).restoration;
+  // A step created the duct, a later step threw, rollback left it: Revit's lists came back empty.
+  const answer = rehearsalAnswer(
+    RUN,
+    bare([], [], {
+      reason: `Rehearsal restoration failed: still-present ${CREATED_DUCT} (${CREATED}).`,
+      restoration: {
+        ...base,
+        rollbackSucceeded: false,
+        confirmed: false,
+        residue: [
+          {
+            elementId: CREATED,
+            uniqueId: CREATED_DUCT,
+            kind: "still-present",
+            detail: `Element ${CREATED_DUCT} created during rehearsal still exists after rollback.`,
+          },
+          { elementId: REAL, uniqueId: null, kind: "modified", detail: `Duct ${REAL}` },
+        ],
+      },
+    }),
+  );
+  const [uid, id] = [trialIdentity(RUN, CREATED_DUCT), trialIdentity(RUN, CREATED)];
+  expect(answer.restoration.residue[0]).toMatchObject({ elementId: id, uniqueId: uid });
+  expect(answer.restoration.residue[0]!.detail).toContain(uid);
+  expect(answer.restoration.residue[1]).toMatchObject({ elementId: REAL, detail: `Duct ${REAL}` });
+  expect(answer.reason).toBe(`Rehearsal restoration failed: still-present ${uid} (${id}).`);
+});
+
+/** `text` in each encoding `ScriptPodSourceNormalizer.Text()` reads, keyed by name. */
+const encodings = (text: string): Record<string, Uint8Array> => {
+  const units = (width: 2 | 4, littleEndian: boolean) =>
+    [...text].flatMap((ch) => {
+      const code = width === 2 ? ch.charCodeAt(0) : ch.codePointAt(0)!;
+      const be =
+        width === 2
+          ? [code >> 8, code & 0xff]
+          : [code >>> 24, (code >>> 16) & 0xff, (code >>> 8) & 0xff, code & 0xff];
+      return littleEndian ? be.reverse() : be;
+    });
+  const utf8 = [...new TextEncoder().encode(text)];
+  return {
+    "utf-8": Uint8Array.from(utf8),
+    "utf-8 bom": Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8]),
+    "utf-16le bom": Uint8Array.from([0xff, 0xfe, ...units(2, true)]),
+    "utf-16be bom": Uint8Array.from([0xfe, 0xff, ...units(2, false)]),
+    "utf-32le bom": Uint8Array.from([0xff, 0xfe, 0, 0, ...units(4, true)]),
+    "utf-32be bom": Uint8Array.from([0, 0, 0xfe, 0xff, ...units(4, false)]),
+  };
+};
+/** A Pod script run whose one source file is `bytes`. */
+const podRun = (bytes: Uint8Array) => ({
+  sourcePath: "run.csx",
+  sourceBundle: { files: [{ path: "run.csx", bytesBase64: btoa(String.fromCharCode(...bytes)) }] },
+});
+const barred = (text: string) =>
+  Object.fromEntries(
+    Object.entries(encodings(text)).map(([name, bytes]) => [
+      name,
+      notReality(podRun(bytes))?.problem ?? null,
+    ]),
+  );
+
+test("the reality bar reads Pod source bytes as Revit does: every byte-order mark, else UTF-8", () => {
+  const names = Object.keys(encodings(""));
+  expect(barred(`var id = "${trialIdentity(RUN, CREATED_DUCT)}";`)).toEqual(
+    Object.fromEntries(names.map((name) => [name, "rehearsal.not-reality"])),
+  );
+  // The same source naming a real element passes, in every encoding.
+  expect(barred(`var id = "${CREATED_DUCT}";`)).toEqual(
+    Object.fromEntries(names.map((name) => [name, null])),
+  );
 });

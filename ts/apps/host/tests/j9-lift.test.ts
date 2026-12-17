@@ -448,6 +448,142 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
   }
 }, 120_000);
 
+/* ── Fix-check 2 (`8a7daacf9`): N1, N2, N4 ──────────────────────────────────────────────────── */
+
+const TRIAL_FITTING_ELEMENT = 900002;
+
+test("J9 lift (N1): a placement report names created elements only in their trial spelling", async () => {
+  const { state, alternative, call, close } = await bootLift("pe-lift-n1-");
+  try {
+    // As `DuctPlacer.Commit()` and `DraftWriter` write it into the commit log.
+    const placementReport = [
+      "COMMIT 'supply-branch' (solved 2026-12-17, source=intent): 1 paths",
+      `  takeoff 1: tap emitted by conversion (fitting ${TRIAL_FITTING_ELEMENT})`,
+      "PLACED: 2 elements [Ducts 1, Duct Fittings 1]",
+      `IDS: ${TRIAL_ELEMENT},${TRIAL_FITTING_ELEMENT}`,
+      "COMMITTED.",
+    ].join("\n");
+    state.next = (req) =>
+      rehearsalOutcome(
+        {
+          run: req.run,
+          recipeSha256: RECIPE_A,
+          alternative: req.alternative,
+          documentKey: DOC,
+          openingFence: FENCE,
+          createdUniqueIds: [TRIAL_DUCT],
+          createdElementIds: [TRIAL_ELEMENT, TRIAL_FITTING_ELEMENT],
+        },
+        { placementReport },
+      );
+    const ran = await call("rehearsal.run", {
+      kind: "placement-commit",
+      placement: { level: "Level 1", convertDraft: true },
+      alternative: await alternative("Placement"),
+    });
+    expect(ran.status, ran.text).toBe(200);
+    const [duct, fitting] = [TRIAL_ELEMENT, TRIAL_FITTING_ELEMENT].map((id) =>
+      trialIdentity(ran.json.run, id),
+    );
+    expect(ran.json.placementReport).toContain(`IDS: ${duct},${fitting}`);
+    expect(ran.json.placementReport).toContain(`(fitting ${fitting})`);
+    // Unrelated numbers stay: path, takeoff and element counts.
+    expect(ran.json.placementReport).toContain("PLACED: 2 elements [Ducts 1, Duct Fittings 1]");
+    expect(outsideTrial(ran.json)).not.toMatch(/\b90000[12]\b/);
+  } finally {
+    await close();
+  }
+}, 120_000);
+
+test("J9 lift (N2): a Pod source with a UTF-16 byte-order mark naming a trial element is refused", async () => {
+  const { host, state, alternative, call, close } = await bootLift("pe-lift-n2-");
+  try {
+    state.next = (req) => outcomeFor(req, { uid: TRIAL_DUCT, id: TRIAL_ELEMENT });
+    const ran = await call("rehearsal.run", {
+      kind: "duct-heal",
+      alternative: await alternative("U16"),
+    });
+    expect(ran.status, ran.text).toBe(200);
+    const podSource = `var uid = "${ran.json.createdUniqueIds[0]}";`;
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(podSource, "utf16le")]);
+    const bundle = { files: [{ path: "run.csx", bytesBase64: bytes.toString("base64") }] };
+
+    const wireBefore = host.wire.keys().length;
+    const podCall = await call("scripting.execute", {
+      sourcePath: "run.csx",
+      sourceBundle: bundle,
+      permissionMode: "ReadOnly",
+    });
+    expect(podCall.status, podCall.text).toBe(409);
+    expect(podCall.text).toContain("rehearsal elements never address real writes");
+    const actionId = crypto.randomUUID();
+    await host.http(
+      "/actions",
+      {
+        id: actionId,
+        key: "scripting.execute",
+        target: { kind: "document", key: DOC, fence: FENCE },
+        input: { sourcePath: "run.csx", sourceBundle: bundle, permissionMode: "WriteTransaction" },
+      },
+      human,
+    );
+    const settled = await host.get(`/actions?id=${actionId}&wait=5000`, human);
+    const [receipt] = JSON.parse(new TextDecoder().decode(settled.bytes)) as unknown[];
+    expect(receipt).toMatchObject({ state: "failed" });
+    expect(JSON.stringify(receipt)).toContain("rehearsal elements never address real writes");
+    expect(host.wire.keys().slice(wireBefore)).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 120_000);
+
+test("J9 lift (N4): a surviving element a failed step left is a trial element though Revit's lists are empty", async () => {
+  const { state, alternative, call, close } = await bootLift("pe-lift-n4-");
+  try {
+    // A step created the duct, a later step threw, rollback left it behind: lists empty.
+    state.next = (req) =>
+      outcomeFor(req, null, {
+        state: "incident",
+        restoration: {
+          opened: true,
+          revisionBefore: 5,
+          revisionAfter: 9,
+          opaque: true,
+          rollbackSucceeded: false,
+          confirmed: false,
+          residue: [
+            {
+              elementId: TRIAL_ELEMENT,
+              uniqueId: TRIAL_DUCT,
+              kind: "still-present",
+              detail: `Element ${TRIAL_DUCT} created during rehearsal still exists after rollback.`,
+            },
+          ],
+          checksPerformed: ["rollback-status", "modified-element-geometry"],
+          reason: null,
+        },
+        reason: `Rehearsal restoration failed: still-present ${TRIAL_DUCT}.`,
+      });
+    const ran = await call("rehearsal.run", {
+      kind: "duct-heal",
+      alternative: await alternative("MidCancel"),
+    });
+    expect(ran.status, ran.text).toBe(200);
+    const uid = trialIdentity(ran.json.run, TRIAL_DUCT);
+    expect(ran.json.state).toBe("incident");
+    expect(ran.json.restoration.residue[0]).toMatchObject({
+      elementId: trialIdentity(ran.json.run, TRIAL_ELEMENT),
+      uniqueId: uid,
+      detail: `Element ${uid} created during rehearsal still exists after rollback.`,
+    });
+    expect(ran.json.reason).toContain(uid);
+    expect(outsideTrial(ran.json)).not.toContain(TRIAL_DUCT);
+    expect(outsideTrial(ran.json)).not.toContain(String(TRIAL_ELEMENT));
+  } finally {
+    await close();
+  }
+}, 120_000);
+
 /* ── L4: the worker supervisor ─────────────────────────────────────────────────────────────── */
 
 const WORKER_JOB = { source: "C:/models/Chadds.rvt", year: 2025, key: NATIVE, body: {} };
