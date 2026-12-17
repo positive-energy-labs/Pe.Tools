@@ -40,6 +40,7 @@ public static partial class SpaceReplay {
 
             foreach (var el in src.Elements) {
                 var subject = new SubjectExclusion(src.DocumentKey, src.Placement, el.Ref.SubjectUniqueId);
+                var addedShape = ProposalWorld.IsAddedShape(el.Ref);
                 if (el.Ref.Outcome == AcquisitionOutcome.Empty && el.Ref.Reason == AcquisitionReason.None) {
                     if (el.PlacedBox is null || el.PlacedBox.Value.Overlaps(corridor))
                         queryAcquisitions.Add(new Acquisition(src.Placement, el.Ref.SubjectUniqueId, el.Ref.Outcome, el.Ref.Reason));
@@ -57,7 +58,8 @@ public static partial class SpaceReplay {
                 }
                 if (elementRows.Count == 0) continue;
 
-                queryAcquisitions.Add(new Acquisition(src.Placement, el.Ref.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
+                if (!addedShape)
+                    queryAcquisitions.Add(new Acquisition(src.Placement, el.Ref.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
                 foreach (var (row, triOffset) in elementRows) {
                     var prim = keptRows.Count;
                     keptRows.Add(row);
@@ -145,12 +147,12 @@ public static partial class SpaceReplay {
     private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
         !TryParseClearance(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: false);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: false);
 
     private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) =>
         !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: true);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: true);
 
     private static SpaceReplayResponse ExecuteSweepCore(
         ReplayContext ctx,
@@ -184,13 +186,14 @@ public static partial class SpaceReplay {
 
         const int MaxObstructions = 64;
         var segments = new List<SweepSegment>(sweep.Segments.Count);
-        var obstructionsBySubject = new Dictionary<SubjectExclusion, SweepObstruction>();
+        // Keyed by subject AND proposal: two added shapes share the empty subject and stay distinct obstructions.
+        var obstructionsBySubject = new Dictionary<(SubjectExclusion, string?), SweepObstruction>();
 
         void RecordObstruction(int segIdx, ReplayedSource src, PrimRow row, string verdict, double distFt, double[]? closestPoint, string surfaceObs) {
             var subject = new SubjectExclusion(src.DocumentKey, src.Placement, row.UniqueId);
             var rounded = Math.Round(distFt, 6);
-            if (!obstructionsBySubject.TryGetValue(subject, out var prev) || rounded < prev.DistanceFt) {
-                obstructionsBySubject[subject] = new SweepObstruction(
+            if (!obstructionsBySubject.TryGetValue((subject, row.Proposal), out var prev) || rounded < prev.DistanceFt) {
+                obstructionsBySubject[(subject, row.Proposal)] = new SweepObstruction(
                     segIdx, subject, src.HandleFor(row), verdict, rounded, closestPoint, surfaceObs);
             }
         }
@@ -255,8 +258,8 @@ public static partial class SpaceReplay {
                 var signedDepth = Math.Min(Math.Round(-containment.BurialDepthFt, 6), -1e-6);
                 segments.Add(new SweepSegment(segIdx, "HIT", signedDepth, enclosedHandle, centre,
                     "enclosed-in-solid", containment.Reason ?? "Swept segment lies inside a closed solid."));
-                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || signedDepth < prev.DistanceFt)
-                    obstructionsBySubject[subj] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", signedDepth, centre, "enclosed-in-solid");
+                if (!obstructionsBySubject.TryGetValue((subj, enclosedHandle.Proposal), out var prev) || signedDepth < prev.DistanceFt)
+                    obstructionsBySubject[(subj, enclosedHandle.Proposal)] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", signedDepth, centre, "enclosed-in-solid");
                 if (bestHit is not null) CollectSegmentSurfaceObstructions(segIdx);
             } else if (bestHit is { } nearWitness && bestSource is not null) {
                 RecordSurfaceHit(segIdx, nearWitness, bestSource);

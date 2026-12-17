@@ -2,8 +2,8 @@
  * The one Space dispatch (model-knowledge J4): every Space question from Pea, a Pod, the web or
  * `/call` answers here, through the engine over retained evidence.
  *
- * - A dated ask (exact `observationId` or `basis`, or any ask under a History point) is `querySpace`
- *   alone: zero native calls, whether Revit is open or not.
+ * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
+ *   uses only retained evidence, regardless of which documents are open.
  * - A live ask names only its document. With that document open, the host binds its exact opening
  *   and revision, and asks the engine over every retained capture of the newest model state read
  *   there (`basisId`: host plus every linked source as read), or with zero evidence when that basis
@@ -231,7 +231,11 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
 ) {
   const key = documentKeySchema.safeParse(input.documentKey);
   const open =
-    point === null && live && input.observationId === undefined && input.basis === undefined
+    point === null &&
+    live &&
+    !input.alternative &&
+    input.observationId === undefined &&
+    input.basis === undefined
       ? (yield* (yield* RevitFleet).roster).documents.find(
           (d) => key.success && d.act.key === key.data,
         )

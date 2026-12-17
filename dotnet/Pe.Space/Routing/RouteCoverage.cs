@@ -3,7 +3,7 @@ using System.Numerics;
 namespace Pe.Space.Routing;
 
 public sealed partial class CorridorRouter {
-    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error);
+    private sealed record Obstacle(Aabb Box, SubjectExclusion? Subject, int? KeepOut, double Error, string? Proposal = null);
 
     // Read only complete, unfiltered native meshes from one full corridor query. Check both
     // directions: a lost triangle run, a lost row or a lost partition is not an empty corridor.
@@ -65,7 +65,8 @@ public sealed partial class CorridorRouter {
                 cancellation.ThrowIfCancellationRequested();
                 var row = source.Rows[i];
                 var subject = new SubjectExclusion(source.DocumentKey, source.Placement, row.UniqueId);
-                if (!missing.Remove(subject) || row.Source != source.Index || row.Triangles <= 0
+                // A proposed added shape is exact tessellated geometry with no acquisition to account for.
+                if ((!ProposalWorld.IsAddedShape(row) && !missing.Remove(subject)) || row.Source != source.Index || row.Triangles <= 0
                     || row.Triangles > source.Triangles.Length - offset)
                     return "Missing or inconsistent element triangles.";
                 var run = new ArraySegment<T>(source.Triangles, offset, row.Triangles);
@@ -92,11 +93,11 @@ public sealed partial class CorridorRouter {
                 // The terminal the route lands on is no member: it is an obstacle verified like any other body,
                 // and only Verify's confirmed final approach may meet it.
                 if (this._self.Contains(subject)) continue;
-                obstacles.Add(new(bounds, subject, null, error));
+                obstacles.Add(new(bounds, subject, null, error, row.Proposal));
                 if (uncertain != null) continue;
                 if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null
                     || !ClosedConvex(run, bounds, ref supportBudget))
-                    uncertain ??= $"Unverified solid for {row.UniqueId}.";
+                    uncertain ??= row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
                 foreach (var port in new[] { this._from, this._to }) {
                     if (port.Connection != subject) continue;
                     if (packed || !run.Any(t => Geom.PointTriangle(port.Point, t.AsTriangle()) == 0))

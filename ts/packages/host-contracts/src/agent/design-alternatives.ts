@@ -13,6 +13,9 @@ import { measuredValueSchema } from "./schedule-grid-data.ts";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
+/** Spatial edits exist only in the Work of a design alternative revision. */
+export const SPACE_PROPOSALS_ROUTE = "space-proposals";
+
 /* ── Canonical targets ─────────────────────────────────────────────────────────────────────── */
 
 /** The one Work owner of staged parameter values: every view stages through it, once per target. */
@@ -200,11 +203,14 @@ export const alternativeForkRequestSchema = z.strictObject({
 });
 export const alternativeWorkRequestSchema = z.strictObject({
   expectedRevision: z.int().nonnegative(),
-  /** Whole documents, one per Work; a document of the base point's own Work set. */
+  /** Whole documents, one per Work; bound to the alternative's document. */
   work: z
     .array(z.strictObject({ key: workKeySchema, doc: z.json() }))
     .min(1)
-    .max(64),
+    .max(64)
+    .describe(
+      `Stage whole Work documents at this revision. For spatial edits use route ${SPACE_PROPOSALS_ROUTE}, binding document, target the document key and doc { edits: [...] }. An empty edits array withdraws the proposals.`,
+    ),
 });
 
 /** A slot's value on one side of a comparison: absent is never spelled as `null`. */

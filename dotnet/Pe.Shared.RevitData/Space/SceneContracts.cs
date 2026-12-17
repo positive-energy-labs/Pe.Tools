@@ -115,6 +115,7 @@ public sealed record SceneCompleteness(
             FocusOutcomeKind.Cropped => "focus-cropped",
             FocusOutcomeKind.ConfirmedAbsent => "focus-absent",
             FocusOutcomeKind.Failed => "focus-unavailable",
+            FocusOutcomeKind.RemovedByProposal => "focus-removed-by-proposal",
             _ => null
         };
         var effectiveLimit = limitReason ?? focusLimit ?? (hasNested ? "nested" : null);

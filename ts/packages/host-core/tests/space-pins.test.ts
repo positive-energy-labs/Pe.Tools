@@ -11,12 +11,11 @@ import { HeavyReadCache, sha256Hex } from "../src/index.ts";
 import {
   querySpace,
   readSpacePin,
-  readSpaceProjection,
   readSpaceScene,
   saveSpacePin,
-  spaceProjectionId,
   spaceSceneCacheKey,
 } from "../src/space/index.ts";
+import { recipesOf } from "../src/space/recipes.ts";
 import { effectTest } from "./effect-test.ts";
 import { makeDurableStorage } from "./in-memory-layer.ts";
 import {
@@ -70,9 +69,14 @@ effectTest(
         expect(answer.artifact.evidence.observationId).toBe(record.observationId);
         expect(answer.artifact.evidence.staging).toBeUndefined();
         expect(answer.omissions).toEqual([approximate]);
-        const id = spaceProjectionId([record.observationId], scene);
-        const retained = yield* readSpaceProjection(id);
-        expect(Option.getOrThrow(retained).value).toEqual(answer);
+        expect(yield* recipesOf(scene)).toMatchObject([
+          {
+            digest: scene,
+            contributingObservationIds: [record.observationId],
+            omissions: [approximate],
+            alternative: null,
+          },
+        ]);
 
         const input = spacePinInputSchema.parse(pinBody(record.observationId, scene));
         const saved = yield* saveSpacePin(input);
@@ -81,14 +85,14 @@ effectTest(
           approximate,
         ]);
 
-        // A picture the producer never published (bytes under the projection id, no receipt).
+        // A picture the producer never published (cached bytes, no receipt).
         const stray = psc1({ tag: "stray" });
         yield* (yield* HeavyReadCache).put(
           spaceSceneCacheKey(sha256Hex(stray)),
           bytesCacheCodec,
           stray,
           {
-            id: spaceProjectionId([record.observationId], sha256Hex(stray)),
+            id: sha256Hex(stray),
             capturedAt: record.observedAt,
           },
         );

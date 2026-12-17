@@ -17,11 +17,12 @@ public static partial class SpaceReplay {
         if (!TryParseCensus(req, out var box, out var filter, out var error))
             return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        filter = ctx.Scoped(filter);
         var askedRules = ctx.BuildAskedRules(filter, box);
         if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
 
         var activeSources = ctx.ActiveSources(filter);
-        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?), (int Elements, int Triangles)>();
+        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?, string?), (int Elements, int Triangles)>();
         var top = new List<CensusTop>();
         var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int candidates = 0, examined = 0, skipped = 0;
@@ -36,7 +37,7 @@ public static partial class SpaceReplay {
                 }
                 examined++;
                 cats.Add(row.Category);
-                var key = (src.Kind, row.Category, row.Kind, row.Layer);
+                var key = (src.Kind, row.Category, row.Kind, row.Layer, row.Proposal);
                 var cur = buckets.TryGetValue(key, out var v) ? v : (0, 0);
                 buckets[key] = (cur.Item1 + 1, cur.Item2 + row.Triangles);
                 top.Add(new CensusTop(src.HandleFor(row), row.Triangles));
@@ -50,7 +51,7 @@ public static partial class SpaceReplay {
             queryEvidence,
             new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
             buckets.Select(kv => new CensusBucket(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Elements,
-                    kv.Value.Triangles, kv.Key.Item4))
+                    kv.Value.Triangles, kv.Key.Item4, kv.Key.Item5))
                 .OrderByDescending(b => b.Triangles).ToList(),
             top.OrderByDescending(t => t.Triangles).Take(10).ToList(),
             Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3));
@@ -87,6 +88,7 @@ public static partial class SpaceReplay {
         if (!TryParseSlice(req, out var regionBox, out var slab, out var maxPieces, out var filter, out var error))
             return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        filter = ctx.Scoped(filter);
         var askedRules = ctx.BuildAskedRules(filter, slab);
         if (ctx.VerifyCoverage(slab, askedRules) is { } coverageGap) return coverageGap;
 
@@ -167,6 +169,7 @@ public static partial class SpaceReplay {
         if (!TryParseProbe(req, out var at, out var maxDistanceFt, out var purpose, out var column, out var filter, out var error))
             return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        filter = ctx.Scoped(filter);
         var askedRules = ctx.BuildAskedRules(filter, column);
         if (ctx.VerifyCoverage(column, askedRules) is { } coverageGap) return coverageGap;
 
@@ -244,6 +247,7 @@ public static partial class SpaceReplay {
         if (!TryParseContainment(req, out var point, out var pointBox, out var filter, out var error))
             return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        filter = ctx.Scoped(filter);
         var askedRules = ctx.BuildAskedRules(filter, pointBox);
         if (ctx.VerifyCoverage(pointBox, askedRules) is { } coverageGap) return coverageGap;
 
@@ -276,6 +280,7 @@ public static partial class SpaceReplay {
         if (!TryParseCorridor(req, out var box, out var filter, out var error))
             return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
+        filter = ctx.Scoped(filter);
         var askedRules = ctx.BuildAskedRules(filter, box);
         if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
 
@@ -404,12 +409,14 @@ public static partial class SpaceReplay {
         var unobservedFocus = new List<SubjectExclusion>();
         var presentFocusBoxes = new List<Aabb>();
         var confirmedAbsentCount = 0;
+        var removedBy = new List<string>();
 
         foreach (var focusSub in dedupFocus) {
             var key = (focusSub.Placement, focusSub.SubjectUniqueId);
             var hasReading = readingByKey.TryGetValue(key, out var reading) && reading.Subject.DocumentKey == focusSub.DocumentKey;
             if (hasReading && reading!.Status == FocusReadingStatus.ConfirmedAbsent) {
                 confirmedAbsentCount++;
+                if (reading.RemovedByProposal is { } edit) removedBy.Add(edit);
                 continue;
             }
             var hasElement = elementByKey.TryGetValue(key, out var entry)
@@ -435,8 +442,13 @@ public static partial class SpaceReplay {
         }
 
         if (dedupFocus.Count > 0 && dedupReq.Bounds is null && confirmedAbsentCount == dedupFocus.Count) {
-            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
-                "All requested focus subjects were confirmed absent at this model state.", RegionGap.Omitted);
+            return removedBy.Count == 0
+                ? MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                    "All requested focus subjects were confirmed absent at this model state.", RegionGap.Omitted)
+                : MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                    $"No requested focus subject exists in this alternative: proposed {string.Join(", ", removedBy.Distinct())} removed "
+                    + $"{removedBy.Count} of {dedupFocus.Count}, the rest were confirmed absent. Ask with bounds to draw the space they left.",
+                    RegionGap.Omitted, proposal: removedBy[0]);
         }
 
         // 2. Validate context boxes through ONE SpaceCoverage.Cover gate:
@@ -485,6 +497,8 @@ public static partial class SpaceReplay {
         using var vertices = new MemoryStream();
         try {
             projected = SceneProjector.Project(snapshot, decodedChunks, dedupReq, covered.Covered!, vertices, cancellation);
+        } catch (ProposalBudgetException ex) {
+            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted, proposal: ex.EditIds[0]);
         } catch (ArgumentException ex) {
             return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         } catch (InvalidOperationException ex) {

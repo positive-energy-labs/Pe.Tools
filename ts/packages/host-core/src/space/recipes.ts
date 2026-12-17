@@ -17,16 +17,12 @@ import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-typ
 import { and, eq, gt, lt } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import {
-  HEAVY_READ_KINDS,
-  bytesCacheCodec,
-  cacheKey,
-  jsonCacheCodec,
-} from "../cache/heavy-read-cache.ts";
+import { HEAVY_READ_KINDS, bytesCacheCodec, cacheKey } from "../cache/heavy-read-cache.ts";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb } from "../ports.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import type { SelectionLabel } from "../selection/schema.ts";
 import type { EvidenceGap, EvidenceSet } from "../selection/resolver.ts";
 import { SpaceObservations, type SpaceObservationRecord } from "./observations.ts";
 
@@ -38,6 +34,13 @@ type PictureAnswer = NonNullable<Extract<SpaceAnswer, { kind: "scene" }>["answer
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const recipeSchema = z.strictObject({
   digest: sha256Schema,
+  alternative: z
+    .strictObject({
+      id: z.uuid(),
+      revision: z.int().nonnegative(),
+      proposalsSha256: sha256Schema.nullable(),
+    })
+    .nullable(),
   byteLength: z.int().positive(),
   /** The evidence set exactly as it was replayed (resolver order, newest first). */
   contributingObservationIds: z.array(sha256Schema).min(1),
@@ -48,7 +51,7 @@ const recipeSchema = z.strictObject({
   ruleVersion: z.string().nullable(),
   /** The PSC1 format the bytes were encoded in. */
   codecVersion: z.string().min(1),
-  omissions: z.array(z.unknown()),
+  omissions: spaceSceneAnswerSchema.shape.omissions,
   provenance: z.unknown(),
 });
 
@@ -56,31 +59,17 @@ const recipeSchema = z.strictObject({
 export const spaceSceneCacheKey = (sha256: string) =>
   cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
 
-/** Cache ids are unique per kind: an evidence set (IDs in replay order) projects many scenes. */
-export const spaceProjectionId = (observationIds: ReadonlyArray<string>, scene: string) =>
-  sha256Hex(JSON.stringify([...observationIds, scene]));
-
-/** A projection's public answer (receipt and its own omissions), retained beside its bytes. */
-export type SpaceProjection = z.output<typeof spaceSceneAnswerSchema>;
-export const spaceProjectionCodec = jsonCacheCodec((raw) => spaceSceneAnswerSchema.parse(raw));
-export const projectionKey = (id: string) =>
-  cacheKey(HEAVY_READ_KINDS.spaceProjection, "projection", id);
-
-/** The retained public answer of one projection, or none once evicted. */
-export const readSpaceProjection = Effect.fn("Space.readProjection")(function* (id: string) {
-  return yield* (yield* HeavyReadCache).byId(
-    HEAVY_READ_KINDS.spaceProjection,
-    id,
-    spaceProjectionCodec,
-  );
-});
+/** The durable recipe is the projection receipt. Bind the question, evidence, design and
+ * omissions even when different questions or designs draw identical bytes. */
+const recipeKey = (recipe: z.infer<typeof recipeSchema>) =>
+  `${recipe.digest}|${sha256Hex(canonicalRouteInput(recipe))}`;
 
 const unavailable = (message: string) => () =>
   new Refused({ problem: "space.unavailable", status: 503, message });
 
 /**
  * Keep an answered picture's recipe durably, then give the answer: a recipe that cannot be kept
- * refuses it. One row per (digest, evidence, question); a recipe never changes.
+ * refuses it. One row per distinct projection, including its design revision.
  */
 export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   question: Question,
@@ -91,6 +80,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   const { artifact, omissions } = result.answer;
   const parsed = recipeSchema.safeParse({
     digest: artifact.id,
+    alternative: result.selection.alternative,
     byteLength: artifact.bytes,
     contributingObservationIds: records.map((r) => r.observationId),
     question,
@@ -106,9 +96,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
       message: `Projected picture has no keepable recipe: ${parsed.error.message}`,
     });
   const recipe = parsed.data;
-  const key = `${recipe.digest}|${sha256Hex(
-    canonicalRouteInput([recipe.contributingObservationIds, question]),
-  )}`;
+  const key = recipeKey(recipe);
   yield* (yield* AuthorityDb)
     .tx("space.picture-recipe", (tx) =>
       tx
@@ -123,11 +111,11 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
 });
 
 /** Every readable recipe that drew `digest`; an unreadable row draws nothing. */
-const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
+export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
   const rows = yield* (yield* AuthorityDb)
     .read((db) =>
       db
-        .select({ value: historyKv.value })
+        .select({ key: historyKv.key, value: historyKv.value })
         .from(historyKv)
         .where(
           and(
@@ -142,7 +130,9 @@ const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
   return rows.flatMap((row) => {
     try {
       const parsed = recipeSchema.safeParse(JSON.parse(row.value));
-      return parsed.success && parsed.data.digest === digest ? [parsed.data] : [];
+      return parsed.success && parsed.data.digest === digest && recipeKey(parsed.data) === row.key
+        ? [parsed.data]
+        : [];
     } catch {
       return [];
     }
@@ -164,6 +154,7 @@ const cachedPicture = Effect.fn("Space.cachedPicture")(function* (digest: string
 export type RedrawPicture<R> = (
   records: EvidenceSet,
   question: Question,
+  alternative: SelectionLabel["alternative"],
 ) => Effect.Effect<string | null, Refused, R>;
 
 /**
@@ -171,12 +162,17 @@ export type RedrawPicture<R> = (
  * digest and length (the cache re-warmed by the re-draw). None when no recipe re-draws it: a missing
  * or corrupt capture, or a re-draw that draws anything else.
  */
-export const materializePicture = <R>(digest: string, redraw: RedrawPicture<R>) =>
+export const materializePicture = <R>(
+  digest: string,
+  redraw: RedrawPicture<R>,
+  /** A pin can only re-draw from the receipts that authorize that pin. */
+  eligible?: ReadonlyArray<z.infer<typeof recipeSchema>>,
+) =>
   Effect.gen(function* () {
     const cached = yield* cachedPicture(digest);
     if (Option.isSome(cached)) return cached;
     const observations = yield* SpaceObservations;
-    for (const recipe of yield* recipesOf(digest)) {
+    for (const recipe of eligible ?? (yield* recipesOf(digest))) {
       const records: SpaceObservationRecord[] = [];
       for (const id of recipe.contributingObservationIds) {
         const record = yield* observations.getById(id);
@@ -184,7 +180,8 @@ export const materializePicture = <R>(digest: string, redraw: RedrawPicture<R>) 
       }
       const [first, ...rest] = records;
       if (!first || records.length !== recipe.contributingObservationIds.length) continue;
-      if ((yield* redraw([first, ...rest], recipe.question)) !== digest) continue;
+      if ((yield* redraw([first, ...rest], recipe.question, recipe.alternative)) !== digest)
+        continue;
       const drawn = yield* cachedPicture(digest);
       if (Option.isSome(drawn) && drawn.value.byteLength === recipe.byteLength) return drawn;
     }

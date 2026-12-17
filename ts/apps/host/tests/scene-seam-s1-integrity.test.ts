@@ -263,7 +263,7 @@ test("own-astra-analysis-subset: later analysis at a point needs the point's own
       200,
       "answered",
       "full-clear",
-      { intent: "analysis", point, laterEvidence: [same] },
+      { intent: "analysis", point, origin: "observed", alternative: null, laterEvidence: [same] },
     ]);
   });
 });

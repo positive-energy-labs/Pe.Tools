@@ -49,7 +49,10 @@ public sealed record PrimRow(
     string? Layer = null,
     Extrusion? Extrusion = null,
     HeightRole HeightRole = HeightRole.None
-);
+) {
+    /// <summary>Engine-only tag naming the proposed edit this row's geometry comes from; copied onto <see cref="Handle.Proposal" />.</summary>
+    [Newtonsoft.Json.JsonIgnore] public string? Proposal { get; init; }
+}
 
 /// <summary>Axis-aligned bounds in host internal feet.</summary>
 public readonly record struct Aabb(
@@ -80,7 +83,9 @@ public readonly record struct Aabb(
 
 // LinkInstanceId is the link instance's session-local ElementId: payload for a Revit call, never identity.
 // LinkInstanceUniqueId is its UniqueId, the SubjectRef placement of an element seen through that link (ADR 0035 rule 2).
-/// <summary>The address of one element. Enough for the host to select it.</summary>
+/// <summary>The address of one element. Enough for the host to select it. <see cref="Proposal" /> names the design-alternative
+/// edit the geometry comes from: a moved or replaced subject keeps its UniqueId; an added shape has an empty UniqueId and
+/// ElementId 0, never a minted Revit identity.</summary>
 public sealed record Handle(
     string DocumentKey,
     long ElementId,
@@ -91,7 +96,8 @@ public sealed record Handle(
     string? Layer = null,
     Extrusion? Extrusion = null,
     HeightRole HeightRole = HeightRole.None,
-    string? LinkInstanceUniqueId = null
+    string? LinkInstanceUniqueId = null,
+    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] string? Proposal = null
 );
 
 /// <summary>
@@ -122,6 +128,11 @@ public sealed record Filter(
 ) {
     public static readonly Filter Default = new();
 
+    /// <summary>Engine-only: drops geometry by proposed edit id, the only way to ask "everything except my proposed pipe"
+    /// since an added shape has no UniqueId to name in <see cref="Exclusions" />. Never on a live op's wire: the replay
+    /// engine copies it from <c>SpaceReplayQuestion.ProposalExclusions</c>, and only proposal rows carry an id to match.</summary>
+    public IReadOnlyList<string>? ProposalExclusions { get; init; }
+
     public bool Wants(SourceKind kind) => this.Sources is null || this.Sources.Contains(kind);
 
     /// <summary>
@@ -137,7 +148,8 @@ public sealed record Filter(
         (this.Kinds is null ? row.Kind is PrimKind.Solid or PrimKind.Mesh : this.Kinds.Contains(row.Kind))
         && (this.Categories is null || this.Categories.Contains(row.Category, StringComparer.OrdinalIgnoreCase))
         && (this.Layers is null || Matches(row.Layer, this.Layers))
-        && (this.Exclusions is null || !this.Exclusions.Any(e => e.DocumentKey == documentKey && e.Placement == placement && e.SubjectUniqueId == row.UniqueId));
+        && (this.Exclusions is null || !this.Exclusions.Any(e => e.DocumentKey == documentKey && e.Placement == placement && e.SubjectUniqueId == row.UniqueId))
+        && (this.ProposalExclusions is null || row.Proposal is null || !this.ProposalExclusions.Contains(row.Proposal));
 
     /// <summary>Exact name or a trailing-star prefix, case insensitive. No other wildcard.</summary>
     private static bool Matches(string? layer, IReadOnlyList<string> patterns) {

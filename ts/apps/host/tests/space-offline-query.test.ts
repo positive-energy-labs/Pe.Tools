@@ -522,7 +522,13 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(emptyAnswer.provenance.observationId).toBe(emptyId);
         expect(emptyAnswer.status).toBe("answered");
         expect(emptyAnswer.answer.certified[0].verdict).toBe("CLEAR");
-        expect(emptyAnswer.selection).toEqual({ intent: "live", point: null, laterEvidence: [] });
+        expect(emptyAnswer.selection).toEqual({
+          intent: "live",
+          point: null,
+          origin: "observed",
+          alternative: null,
+          laterEvidence: [],
+        });
         // A document alone selects nothing: no newest-capture guess.
         const unselected = await offline.http(
           "/call",
@@ -622,6 +628,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const pointLabel = (intent: string, laterEvidence: string[] = []) => ({
           intent,
           point: pointId,
+          origin: "observed",
+          alternative: null,
           laterEvidence,
         });
         // (a) A question the document asked before the point returns its original answer exactly:
@@ -742,7 +750,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect([compared.status, compared.json.status, compared.json.selection]).toEqual([
           200,
           "answered",
-          { intent: "live", point: null, laterEvidence: [] },
+          { intent: "live", point: null, origin: "observed", alternative: null, laterEvidence: [] },
         ]);
         // ... with the wrong basis, and against the wrong model entirely.
         const otherBasis = await atPoint("space.query", {

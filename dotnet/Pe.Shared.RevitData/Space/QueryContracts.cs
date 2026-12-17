@@ -99,13 +99,15 @@ public sealed record ProbeAnswer(
     ProbePurpose Purpose = ProbePurpose.Obstructions
 ) : IEvidenced<SpatialEvidence>;
 
+/// <param name="Proposal">The proposed edit whose geometry this bucket counts; observed rows never share a bucket with it.</param>
 public sealed record CensusBucket(
     SourceKind Source,
     string Category,
     PrimKind Kind,
     int Elements,
     int Triangles,
-    string? Layer = null
+    string? Layer = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] string? Proposal = null
 );
 
 public sealed record CensusTop(Handle Handle, int Triangles);
