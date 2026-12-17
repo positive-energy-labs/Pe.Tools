@@ -16,8 +16,7 @@ export {
 } from "./registry.ts";
 export {
   assessAnswerFreshness,
-  consumedWorkRevisions,
-  type AnswerRecalculationStatus,
+  type AnswerFreshness,
   type WorkRevisionDrift,
 } from "./freshness.ts";
 export { ReadDoorLive, ReadDoorMaxRetries } from "./door.ts";
