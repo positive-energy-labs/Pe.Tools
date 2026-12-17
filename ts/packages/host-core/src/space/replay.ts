@@ -440,7 +440,11 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
     verified.push(observation);
   }
   const [primary, ...additional] = verified;
-  const provenance = provenanceOf(records, primary!.manifest);
+  const excluded = proposals ? question.proposalExclusions : undefined;
+  const provenance = {
+    ...provenanceOf(records, primary!.manifest),
+    ...(excluded && { proposalExclusions: excluded }),
+  };
   const host = primary!.record.host;
   const snapshotOf = ({ manifest, record }: (typeof verified)[number]) => ({
     ...manifest.replay,
@@ -467,7 +471,11 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
     .pipe(Effect.mapError(runnerRefusal))) as {
     status?: unknown;
     gap?: EvidenceGap | null;
-    provenance?: { observationId?: unknown; proposalsSha256?: unknown };
+    provenance?: {
+      observationId?: unknown;
+      proposalsSha256?: unknown;
+      proposalExclusions?: unknown;
+    };
   } & Partial<Record<SpaceQueryInput["question"]["kind"], unknown>>;
   // Check status before strict composite-ID match so compose gaps return recoverable gaps, never 502.
   const ids = verified.map((o) => o.record.observationId);
@@ -484,6 +492,11 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       502,
       "Replay answered for other spatial proposals",
     );
+  if (
+    JSON.stringify(response.provenance?.proposalExclusions ?? null) !==
+    JSON.stringify(excluded ?? null)
+  )
+    return yield* refused("space.runner-invalid", 502, "Replay excluded other spatial proposals");
   if (!answered)
     return gapResult(
       kind,

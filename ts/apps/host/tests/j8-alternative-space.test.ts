@@ -418,6 +418,16 @@ test("All other Space questions see the same removed duct and proposed box", asy
     ];
     const removed = await h.ask({ alternative, question: cross(8) });
     expect(removed.answer.verdict).toBe("full-clear");
+    // The focus fan consumes all twelve triangles. The proposed box cannot quietly disappear.
+    const limited = await h.ask({
+      alternative,
+      question: { ...scene, scene: { ...scene.scene, maxTriangles: 12 } },
+    });
+    expect(limited).toMatchObject({
+      status: "gap",
+      gap: { kind: "omitted", proposal },
+      answer: null,
+    });
     expect(removed.selection).toMatchObject({
       origin: "proposed",
       alternative: { ...alternative, proposalsSha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
@@ -502,19 +512,25 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       alternative,
       question: {
         kind: "clearance",
+        proposalExclusions: [pipe.id],
         clearance: {
           polyline: [run.start, run.end],
           widthFt: run.profile.diameterFt,
           heightFt: run.profile.diameterFt,
           clearanceFt: 0,
-          filter: { proposalExclusions: [pipe.id] },
         },
       },
     });
+    expect(crossing.provenance.proposalExclusions).toEqual([pipe.id]);
     expect(crossing.answer).toMatchObject({
       verdict: "full-blocked",
       obstructions: [{ handle: { uniqueId: "duct", proposal: replace.id } }],
     });
+    const invalid = await h.ask({
+      alternative,
+      question: { ...question, proposalExclusions: ["unknown"] },
+    });
+    expect(invalid.gap).toMatchObject({ kind: "unsupported-question", proposal: "unknown" });
     const outside = await h.ask({ alternative, question: cross(200) });
     expect(outside).toMatchObject({
       status: "gap",
