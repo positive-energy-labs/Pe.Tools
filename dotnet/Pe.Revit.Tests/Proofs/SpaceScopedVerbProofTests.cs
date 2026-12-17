@@ -25,20 +25,6 @@ public sealed class SpaceScopedVerbProofTests {
             var whole = SpaceWorld.Prepare(doc);
             Assert.That(whole.Partitions[0].Prims.Length, Is.EqualTo(3));
 
-            // A 1 x 0.5 ft profile 1 ft over the lower block: NEAR inside a 1.5 ft clearance.
-            XYZ[] line = [new(-2, 0.5, 2.25), new(3, 0.5, 2.25)];
-            var sweep = Verbs.Sweep(doc, line, 1, 0.5, 1.5);
-            // The profile lies over a flat face, so every point of the overlap is equally close and which one is reported depends on BVH
-            // traversal order, which a scoped read (fewer triangles, a different tree) may legitimately change (attached run 2026-10-31:
-            // (1,1,1) whole against (1,0,1) scoped). Verdict, gap and nearest element must agree; the point must be at the shared gap.
-            var wholeSweep = Verbs.Sweep(whole, line, 1, 0.5, 1.5);
-            Assert.That(Json(sweep.Segments.Select(s => new { s.Index, s.Verdict, s.MinGapFt, s.Nearest })),
-                Is.EqualTo(Json(wholeSweep.Segments.Select(s => new { s.Index, s.Verdict, s.MinGapFt, s.Nearest }))));
-            Assert.That(sweep.Segments.Single().ClosestPoint![2], Is.EqualTo(wholeSweep.Segments.Single().ClosestPoint![2]).Within(1e-9));
-            Assert.That(sweep.Segments.Single().Verdict, Is.EqualTo("NEAR"));
-            Assert.That(sweep.Segments.Single().Nearest!.ElementId, Is.EqualTo(under));
-            Assert.That(sweep.Evidence.Acquisition.Count, Is.EqualTo(1), "Only the lower block lies within the sweep's reach.");
-
             var at = new XYZ(0.5, 0.5, 5);
             var probe = Verbs.Probe(doc, at);
             Assert.That(Json(new[] { probe.Floor, probe.Ceiling }), Is.EqualTo(Json(new[] { Verbs.Probe(whole, at).Floor, Verbs.Probe(whole, at).Ceiling })));
@@ -221,7 +207,7 @@ public sealed class SpaceScopedVerbProofTests {
                 "Route reuses source-local meshes already tessellated by the picture.");
             var revisionBeforeEdit = route1.Evidence.Revision!.Value;
 
-            // Subsequent Route, Sweep, Slice, and in-reach Probe reuse route1's covering SearchedRegion.
+            // Subsequent Route, Slice, and in-reach Probe reuse route1's covering SearchedRegion.
             var route2 = Routing.Route(doc, corridorRequest with { Waypoints = [[1020, 1022, 7]] });
             Assert.That(route2.Certified, Has.Count.EqualTo(1));
             Assert.That(route2.Evidence.Reused, Is.True);
@@ -232,12 +218,6 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(subset.SearchedRegion!.Reach, Is.EqualTo(subset.Scope));
             Assert.That(subset.Partitions.Single().Prims, Is.Empty);
             Assert.That(subset.BuiltUtc, Is.EqualTo(route1.Evidence.ObservedAt));
-
-            var sweep = Verbs.Sweep(doc, [new XYZ(1018, 1015, 7), new XYZ(1022, 1015, 7)], 1, 1, 0.5);
-            Assert.That(sweep.Evidence.Reused, Is.True);
-            Assert.That(sweep.Evidence.GeometryCost!.PlannedCount, Is.Zero);
-            Assert.That(sweep.Segments.Single().Verdict, Is.EqualTo("HIT"));
-            Assert.That(sweep.Segments.Single().Nearest!.ElementId, Is.EqualTo(obstacle.Id.Value()));
 
             var slice = Verbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
             Assert.That(slice.Evidence.Reused, Is.True);
@@ -267,9 +247,8 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(routeAfter.Certified, Has.Count.EqualTo(1));
             Assert.That(routeAfter.Certified.Single().Polyline, Is.EqualTo(new[] { corridorRequest.From.Point, corridorRequest.To.Point }));
 
-            var sweepAfter = Verbs.Sweep(doc, [new XYZ(1018, 1015, 7), new XYZ(1022, 1015, 7)], 1, 1, 0.5);
-            Assert.That(sweepAfter.Evidence.Reused, Is.True, "A verb on the new revision reuses the newly acquired corridor.");
-            Assert.That(sweepAfter.Segments.Single().Nearest, Is.Null);
+            var sliceAfter = Verbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
+            Assert.That(sliceAfter.Evidence.Reused, Is.True, "A verb on the new revision reuses the newly acquired corridor.");
         } finally { doc.Close(false); }
     }
 

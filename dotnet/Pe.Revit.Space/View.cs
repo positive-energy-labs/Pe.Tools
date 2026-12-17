@@ -7,23 +7,6 @@ namespace Pe.Revit.Space;
 public static class SpaceView {
     private static readonly Filter AllKinds = new(Kinds: [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D]);
 
-    public static SliceCapped Slice(Document document, double z0, double z1, Filter filter, Aabb? xyClip, int maxPieces) {
-        if (maxPieces < 0) throw new ArgumentOutOfRangeException(nameof(maxPieces));
-        var full = Verbs.Slice(document, z0, z1, filter, xyClip);
-        var kept = new List<SliceElement>();
-        var pieces = 0;
-        var truncated = false;
-        foreach (var el in full.Elements) {
-            if (pieces + el.Pieces.Count > maxPieces) {
-                truncated = true;
-                break;
-            }
-            kept.Add(el);
-            pieces += el.Pieces.Count;
-        }
-        return new SliceCapped(full.Evidence, full.Searched, kept, pieces, full.Pieces, truncated, full.Ms);
-    }
-
     public static StatusAnswer Status(Document document) => Status(document, SpaceWorld.SceneSources(document));
 
     public static StatusAnswer Status(Document document, World world) {
@@ -101,18 +84,6 @@ public static class SpaceView {
             categories.Names, kinds.Names, layers.Names, roles.Names,
             source.ToArray(), elementId.ToArray(), category.ToArray(), kind.ToArray(), layer.ToArray(), role.ToArray(),
             triangles.ToArray(), extrusion.ToArray(), box.ToArray(),
-            Math.Round(sw.Elapsed.TotalMilliseconds, 3));
-    }
-
-    public static TreeAnswer Tree(Document document, int source, int maxDepth, Aabb scope) {
-        if (maxDepth < 0) throw new ArgumentOutOfRangeException(nameof(maxDepth));
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var world = SpaceWorld.Prepare(document, scope);
-        var partition = world.Partitions.FirstOrDefault(p => p.Source == source)
-            ?? throw new ArgumentOutOfRangeException(nameof(source), $"no partition with source {source}");
-        var nodes = partition.Bvh.Walk(maxDepth);
-        sw.Stop();
-        return new TreeAnswer(world.EvidenceFor([partition], AllKinds with { Sources = [partition.Kind] }), source, maxDepth, nodes,
             Math.Round(sw.Elapsed.TotalMilliseconds, 3));
     }
 

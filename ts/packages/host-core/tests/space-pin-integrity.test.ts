@@ -1,0 +1,149 @@
+/**
+ * Review d2ed3fdf9 counterexamples CE1–CE5 (`ev/review-lp-engine-contract.counterexamples.ts`),
+ * kept as permanent pins over the real `:memory:` harness. Imports only symbols that also existed at
+ * the reviewed base, so the same file proves red there and green here.
+ */
+import { spaceElementKey, spacePinInputSchema } from "@pe/host-contracts/agent";
+import { Effect } from "effect";
+import { expect } from "vite-plus/test";
+import { sha256Hex } from "../src/index.ts";
+import { saveSpacePin } from "../src/space/index.ts";
+import { effectTest } from "./effect-test.ts";
+import { BASIS, boot, KEY, observe, PLACED, pinBody, psc1 } from "./space-pin-fixtures.ts";
+
+const pinned = (body: Record<string, unknown>) => saveSpacePin(body as never);
+
+effectTest("CE1 a caller can never assert a full verdict; only the host derives one", () =>
+  Effect.gen(function* () {
+    const scene = psc1({});
+    const record = yield* observe({ scene });
+    const body = pinBody(record.observationId, sha256Hex(scene));
+    const asserted = {
+      ...body,
+      measurement: { verdict: "full-clear", method: "x", valueFt: -999 },
+    };
+    expect(spacePinInputSchema.safeParse(asserted).success).toBe(false);
+    expect(
+      spacePinInputSchema.safeParse({
+        ...asserted,
+        measurement: { verdict: "full-blocked", method: "x", valueFt: 0 },
+      }).success,
+    ).toBe(false);
+    // Even past the schema (a direct caller), the host stores no caller full verdict.
+    expect((yield* Effect.flip(pinned(asserted))).status).toBeGreaterThanOrEqual(400);
+    // A request for a host verdict with no engine answer refuses; it never weakens to the caller's word.
+    const derive = {
+      ...body,
+      measurement: {
+        derive: "clearance",
+        clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
+      },
+    };
+    expect(spacePinInputSchema.safeParse(derive).success).toBe(true);
+    expect((yield* Effect.flip(pinned(spacePinInputSchema.parse(derive)))).status).toBe(503);
+    // A sample stays a sample, marked as the caller's.
+    const sampled = yield* pinned(spacePinInputSchema.parse(body));
+    expect(sampled.measurement).toEqual({
+      by: "caller",
+      verdict: "sampled-gap",
+      method: "probe",
+      valueFt: 0.2,
+    });
+  }).pipe(Effect.provide(boot())),
+);
+
+effectTest("CE1b magic-only bytes, or a picture of another opening or subject, never pin", () =>
+  Effect.gen(function* () {
+    for (const scene of [
+      new TextEncoder().encode("PSC1 not a picture of the wall at all"),
+      psc1({ revision: 4 }),
+      psc1({ documentKey: "project:other" }),
+      psc1({ focus: ["duct"] }),
+    ]) {
+      const record = yield* observe({ scene });
+      const error = yield* Effect.flip(
+        pinned(spacePinInputSchema.parse(pinBody(record.observationId, sha256Hex(scene)))),
+      );
+      expect(error.status).toBe(409);
+    }
+  }).pipe(Effect.provide(boot())),
+);
+
+effectTest(
+  "CE2 one producer's repeated gaps add up; a caller restating them never lowers the count",
+  () =>
+    Effect.gen(function* () {
+      const scene = psc1({});
+      const record = yield* observe({
+        scene,
+        coverage: [
+          { placement: PLACED.placement, reason: "deferred", count: 2 },
+          { placement: PLACED.placement, reason: "deferred", count: 3 },
+        ],
+      });
+      const pin = yield* pinned(
+        spacePinInputSchema.parse(
+          pinBody(record.observationId, sha256Hex(scene), {
+            omissions: [{ placement: PLACED.placement, reason: "deferred", count: 1 }],
+          }),
+        ),
+      );
+      expect(pin.omissions).toEqual([
+        { placement: PLACED.placement, reason: "deferred", count: 5 },
+      ]);
+    }).pipe(Effect.provide(boot())),
+);
+
+effectTest(
+  "CE3 a stale basis refuses; a History point has one spelling (the header), never the body",
+  () =>
+    Effect.gen(function* () {
+      const scene = psc1({});
+      const record = yield* observe({ scene });
+      const body = pinBody(record.observationId, sha256Hex(scene));
+      const stale = { ...body, selection: { ...body.selection, basis: { ...BASIS, revision: 4 } } };
+      expect((yield* Effect.flip(pinned(spacePinInputSchema.parse(stale)))).status).toBe(409);
+      for (const point of [null, "p"])
+        expect(
+          spacePinInputSchema.safeParse({
+            ...body,
+            selection: { ...body.selection, point, intent: point ? "saved" : "live" },
+          }).success,
+        ).toBe(false);
+    }).pipe(Effect.provide(boot())),
+);
+
+effectTest("CE4 a subject absent from its placement, or under a missing link, refuses", () =>
+  Effect.gen(function* () {
+    const scene = psc1({});
+    const record = yield* observe({ scene });
+    const body = pinBody(record.observationId, sha256Hex(scene));
+    for (const subject of [
+      spaceElementKey({ hostDocumentKey: KEY, uniqueId: "ghost" }),
+      spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall", linkInstanceUniqueId: "lnk" }),
+    ])
+      expect(
+        (yield* Effect.flip(pinned(spacePinInputSchema.parse({ ...body, subject })))).status,
+      ).toBe(409);
+  }).pipe(Effect.provide(boot())),
+);
+
+effectTest("CE5 a caller omission for another document or of count 0 refuses", () =>
+  Effect.gen(function* () {
+    const scene = psc1({});
+    const record = yield* observe({ scene });
+    const body = pinBody(record.observationId, sha256Hex(scene));
+    for (const omission of [
+      {
+        placement: { hostDocumentKey: "project:other", linkUniqueId: null },
+        reason: "deferred",
+        count: 1,
+      },
+      { placement: PLACED.placement, reason: "deferred", count: 0 },
+    ])
+      expect(
+        (yield* Effect.flip(pinned(spacePinInputSchema.parse({ ...body, omissions: [omission] }))))
+          .status,
+      ).toBe(409);
+  }).pipe(Effect.provide(boot())),
+);
