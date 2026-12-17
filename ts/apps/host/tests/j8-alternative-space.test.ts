@@ -2,6 +2,7 @@
 import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
+import { createCasStore } from "@pe/host-internal/cas";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import {
   DOC,
   FENCE,
   LINK,
+  ROUTE,
   hostSource,
   linkSource,
   sha,
@@ -174,10 +176,10 @@ async function start(stateRoot: string, sessions: boolean) {
         { expectedRevision, work: [{ key: bindWork(SPACE_PROPOSALS_ROUTE, DOC), doc: { edits } }] },
         status,
       ),
-    artifact: async (id: string) => {
+    artifact: async (id: string, status = 200) => {
       const result = await host.get(`/pe/space/scenes/${id}/artifact`, human);
-      expect(result.status).toBe(200);
-      expect(sha(result.bytes)).toBe(id);
+      expect(result.status).toBe(status);
+      if (status === 200) expect(sha(result.bytes)).toBe(id);
       return result.bytes;
     },
     close: async () => {
@@ -186,7 +188,10 @@ async function start(stateRoot: string, sessions: boolean) {
     },
   };
 }
-const evict = (stateRoot: string) => {
+const evict = (stateRoot: string, digest: string) => {
+  const cache = join(stateRoot, "state", "disposable");
+  expect(createCasStore(cache).has(digest)).toBe(true);
+  rmSync(cache, { recursive: true });
   for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
     rmSync(join(stateRoot, "state", name), { force: true });
 };
@@ -248,7 +253,7 @@ test("An empty design stays proposed, rejects competing selectors, and an evicte
     expect(cli.selection).toEqual(empty.selection);
     expect(calculation(cli.answer)).toBe(calculation(empty.answer));
     await h.close();
-    evict(stateRoot);
+    evict(stateRoot, picture.answer.artifact.id);
     h = await start(stateRoot, false);
     const saved = await h.post("/pe/space/pins", pin(observationId, picture.answer.artifact.id));
     expect(saved.measurement).toMatchObject({
@@ -297,6 +302,67 @@ const pipe = {
   },
 };
 const edits = [move, replace, pipe];
+
+test("All other Space questions see the same removed duct and proposed box", async () => {
+  const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
+  try {
+    await h.capture();
+    const id = await h.fork(await h.point());
+    const box = {
+      center: [14, 10, 5],
+      axisX: [1, 0, 0],
+      axisY: [0, 1, 0],
+      axisZ: [0, 0, 1],
+      halfSize: [1, 1, 1],
+    };
+    const proposal = "unit-B";
+    await h.revise(id, 0, [
+      {
+        kind: "remove",
+        id: "remove-duct",
+        subject: { placement: { hostDocumentKey: DOC }, uniqueId: "duct" },
+      },
+      { kind: "add", id: proposal, shape: { category: "Mechanical Equipment", box } },
+    ]);
+    const alternative = { id, revision: 1 };
+    const region = { kind: "box", box: ROUTE.corridor };
+    const questions = [
+      { kind: "containment", containment: { point: box.center } },
+      { kind: "corridor", corridor: { box: region.box } },
+      { kind: "census", census: { box: region.box } },
+      { kind: "slice", slice: { region, z0: 4.5, z1: 5.5, maxPieces: 50 } },
+      {
+        kind: "probe",
+        probe: { region, at: [12, 10, 5], maxDistanceFt: 3.5, purpose: "Obstructions" },
+      },
+      { kind: "sweep", sweep: { region, ...cross(14).clearance } },
+      { kind: "route", route: ROUTE },
+    ];
+    const removed = await h.ask({ alternative, question: cross(8) });
+    expect(removed.answer.verdict).toBe("full-clear");
+    expect(removed.selection).toMatchObject({
+      origin: "proposed",
+      alternative: { ...alternative, proposalsSha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    });
+    for (const question of questions) {
+      const { selection, status, answer, gap } = await h.ask({ alternative, question });
+      expect(status, JSON.stringify({ question, gap })).toBe("answered");
+      expect(selection).toEqual(removed.selection);
+      if (question.kind === "corridor") {
+        expect(answer.obstacles).toHaveLength(2);
+        expect(answer.obstacles).toContainEqual(
+          expect.objectContaining({ handle: expect.objectContaining({ proposal }) }),
+        );
+      }
+      if (question.kind === "containment") expect(answer.containingHandle.proposal).toBe(proposal);
+    }
+    expect((await h.ask({ documentKey: DOC, question: cross(8) })).answer.verdict).toBe(
+      "full-blocked",
+    );
+  } finally {
+    await h.close();
+  }
+}, 60_000);
 
 test("The aisle, both placements and the pipe crossing stay isolated across seal, eviction and restart", async () => {
   const stateRoot = join(process.env.PE_TEST_HOME_ROOT!, randomUUID());
@@ -433,7 +499,7 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       gap: { kind: "proposal-unresolved", proposal: "missing" },
     });
     await h.close();
-    evict(stateRoot);
+    evict(stateRoot, digest);
     h = await start(stateRoot, false);
     expect(Buffer.from(await h.artifact(digest)).equals(Buffer.from(bytes))).toBe(true);
     const restartedPicture = await h.ask({ alternative, question: scene });
@@ -459,6 +525,18 @@ test("The aisle, both placements and the pipe crossing stay isolated across seal
       expect(side.answer.verdict).toBe(proposed.answer.verdict);
       expect(side.answer.obstructions).toEqual(proposed.answer.obstructions);
     }
+    expect(h.host.wire.count()).toBe(0);
+
+    // Lose the *old* edit body as well as both caches. The digest cannot silently redraw
+    // as observed or at the new head. The observed picture still has its own recipe.
+    await h.close();
+    evict(stateRoot, digest);
+    const store = createCasStore(join(stateRoot, "state", "blobs"));
+    rmSync(store.pathOf(revision.work[0].sha256));
+    h = await start(stateRoot, false);
+    await h.artifact(digest, 404);
+    expect((await h.ask(request, {}, 409)).error.code).toBe("alternative.gap");
+    await h.artifact(originalScene.answer.artifact.id);
     expect(h.host.wire.count()).toBe(0);
   } finally {
     await h.close();

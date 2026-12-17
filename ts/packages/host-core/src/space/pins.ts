@@ -136,10 +136,11 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   // The picture: the observation's own retained scene, or a projection the host itself published
   // for this observation, with its retained receipt. Either must draw the subject as focus.
   const observed = manifest.scene?.sha256 === input.scene;
-  const projection = recipes.find(
+  const projections = recipes.filter(
     ({ contributingObservationIds: ids }) => ids.length === 1 && ids[0] === observationId,
   );
-  if (!observed && !projection) return yield* refuse("No verified projection for this observation");
+  if (!observed && !projections.length)
+    return yield* refuse("No verified projection for this observation");
   const bytes = observed ? scene : Option.getOrNull(yield* materializePicture(input.scene, redraw));
   const header = bytes ? readPsc1Header(bytes) : null;
   if (!header) return yield* refuse("Missing or corrupt scene");
@@ -156,7 +157,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
       .filter((s) => s.availability !== "loaded")
       .map(({ placement }) => ({ placement, reason: "source-unread", count: 1 })),
     coverage.data,
-    observed ? [] : (projection?.omissions ?? []),
+    ...projections.map((projection) => projection.omissions),
     input.omissions,
   ];
   for (const gaps of producers) {

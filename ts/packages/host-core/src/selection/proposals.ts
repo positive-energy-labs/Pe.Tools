@@ -17,7 +17,7 @@ const name = z.string().regex(/\S/);
 const subject = z.strictObject({
   placement: z.strictObject({
     hostDocumentKey: documentKeySchema,
-    linkUniqueId: name.nullable().transform((value) => value ?? undefined),
+    linkUniqueId: name.nullish().transform((value) => value ?? undefined),
   }),
   uniqueId: name,
 });
