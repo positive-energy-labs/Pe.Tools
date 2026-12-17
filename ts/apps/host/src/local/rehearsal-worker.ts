@@ -1,0 +1,270 @@
+/**
+ * The detached rehearsal worker (ADR 0075, J9; J1 arm 5): one background Revit holding a copy of
+ * one model, so a rehearsal that may not run in place never touches the person's session.
+ *
+ * `cold → warming → warm → busy → warm`. An op abandoned while still running, or a later op refused
+ * `op.queue-unresponsive`, means the API thread is blocked by work `op cancel` cannot preempt: the
+ * worker is `wedged`, and its only way out is a forced stop (`recycling → cold`). Nothing is ever
+ * dispatched to a wedged or recycling worker. Every `pe-revit` reply is classified by the one SDK
+ * classifier owner (`sdk-cli-step.ts`); nothing here reads an envelope's diagnostics.
+ */
+import {
+  docOpenArgv,
+  opResultArgv,
+  opRunArgv,
+  sessionStartArgv,
+  sessionStopArgv,
+} from "@pe/host-contracts/pe-revit-contract";
+import { Refused } from "@pe/host-core";
+import { Context, Effect, Layer, Ref, Semaphore } from "effect";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  classifySdkEnvelope,
+  classifySdkOpState,
+  SDK_REQUEST_ID,
+  sdkEnvelope,
+  type SdkCliLaunchConfig,
+  type SdkEnvelopeShape,
+  type SdkOpRead,
+} from "./sdk-cli-step.ts";
+
+export type WorkerPhase = "cold" | "warming" | "warm" | "busy" | "wedged" | "recycling";
+type WorkerEvent = "warm" | "warmed" | "aborted" | "dispatch" | "settled" | "wedge" | "recycled";
+
+/** Every legal move; anything else is a defect in the supervisor, never a silent reuse. */
+const NEXT: Record<WorkerPhase, Partial<Record<WorkerEvent, WorkerPhase>>> = {
+  cold: { warm: "warming" },
+  warming: { warmed: "warm", aborted: "cold", wedge: "wedged" },
+  warm: { dispatch: "busy" },
+  busy: { settled: "warm", wedge: "wedged" },
+  wedged: { warm: "recycling" },
+  recycling: { recycled: "cold", wedge: "wedged" },
+};
+export const nextPhase = (phase: WorkerPhase, event: WorkerEvent): WorkerPhase | null =>
+  NEXT[phase][event] ?? null;
+
+/** Stands in for the body file path in `op run` argv; the CLI port writes the file. */
+export const WORKER_BODY = "<body-file>";
+
+/** The `pe-revit` CLI as the worker uses it: one envelope per argv, a body staged as a file. */
+export class RehearsalWorkerCli extends Context.Service<
+  RehearsalWorkerCli,
+  {
+    readonly envelope: (
+      args: ReadonlyArray<string>,
+      body?: unknown,
+    ) => Effect.Effect<SdkEnvelopeShape<unknown>, Error>;
+  }
+>()("pe/RehearsalWorkerCli") {}
+
+/** The real CLI: `pe-revit` through the desktop launch config; a body travels as a temp file. */
+export const rehearsalWorkerCliLayer = (config: SdkCliLaunchConfig) =>
+  Layer.succeed(
+    RehearsalWorkerCli,
+    RehearsalWorkerCli.of({
+      envelope: (args, body) =>
+        body === undefined
+          ? sdkEnvelope(config, args)
+          : Effect.acquireUseRelease(
+              Effect.sync(() => mkdtempSync(join(tmpdir(), "pe-rehearsal-"))),
+              (dir) => {
+                const file = join(dir, "body.json");
+                writeFileSync(file, JSON.stringify(body));
+                return sdkEnvelope(
+                  config,
+                  args.map((arg) => (arg === WORKER_BODY ? file : arg)),
+                );
+              },
+              (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+            ),
+    }),
+  );
+
+export interface WorkerJob {
+  /** The saved model copy the worker opens (detached), and its Revit year. */
+  readonly source: string;
+  readonly year: number;
+  readonly key: string;
+  readonly body: unknown;
+}
+
+export class RehearsalWorker extends Context.Service<
+  RehearsalWorker,
+  {
+    readonly phase: Effect.Effect<WorkerPhase>;
+    /** The op's response, or a refusal naming why the worker could not (or can no longer) run it. */
+    readonly run: (job: WorkerJob) => Effect.Effect<unknown, Refused>;
+  }
+>()("pe/RehearsalWorker") {}
+
+const WORKER_ID = "pe-rehearsal-worker";
+const refused = (problem: string, status: number, message: string) =>
+  new Refused({ problem, status, message });
+type Classified = ReturnType<typeof classifySdkEnvelope>;
+
+export const makeRehearsalWorker = Effect.gen(function* () {
+  const cli = yield* RehearsalWorkerCli;
+  const state = yield* Ref.make<{ phase: WorkerPhase; source: string | null }>({
+    phase: "cold",
+    source: null,
+  });
+  const lock = yield* Semaphore.make(1);
+
+  const move = (event: WorkerEvent, source?: string | null) =>
+    Ref.update(state, (current) => {
+      const phase = nextPhase(current.phase, event);
+      if (phase === null)
+        throw new Error(`Rehearsal worker cannot ${event} while ${current.phase}`);
+      return { phase, source: phase === "cold" ? null : (source ?? current.source) };
+    });
+
+  /** One supervisor verb through the one classifier; a spawn failure is an unknown dispatch. */
+  const step = (argv: ReadonlyArray<string>, body?: unknown) =>
+    Effect.gen(function* () {
+      const requestId = crypto.randomUUID();
+      const args = argv.map((arg) => (arg === SDK_REQUEST_ID ? requestId : arg));
+      const sent = yield* Effect.result(cli.envelope(args, body));
+      const classified: Classified =
+        sent._tag === "Failure"
+          ? {
+              kind: "unknown",
+              status: 504,
+              message: sent.failure.message,
+              payload: null,
+              dispatched: true,
+            }
+          : classifySdkEnvelope({ argv }, args, requestId, sent.success);
+      return { requestId, classified };
+    });
+
+  /** The forced stop: the only exit from `wedged`. A stop that fails leaves it wedged. */
+  const recycle = Effect.gen(function* () {
+    yield* move("warm");
+    const { classified } = yield* step(
+      sessionStopArgv({
+        id: WORKER_ID,
+        force: true,
+        unsaved: "discard",
+        requestId: SDK_REQUEST_ID,
+      }),
+    );
+    if (classified.kind === "ok") return yield* move("recycled");
+    yield* move("wedge");
+    return yield* refused(
+      "rehearsal.worker-wedged",
+      503,
+      `The rehearsal worker is wedged and its forced stop did not settle: ${"message" in classified ? classified.message : classified.kind}`,
+    );
+  });
+
+  const warm = (job: WorkerJob) =>
+    Effect.gen(function* () {
+      yield* move("warm", job.source);
+      for (const argv of [
+        sessionStartArgv({
+          id: WORKER_ID,
+          year: job.year,
+          background: true,
+          deadline: "5m",
+          requestId: SDK_REQUEST_ID,
+        }),
+        docOpenArgv({
+          id: WORKER_ID,
+          source: job.source,
+          detach: true,
+          wait: true,
+          deadline: "5m",
+          requestId: SDK_REQUEST_ID,
+        }),
+      ]) {
+        const { classified } = yield* step(argv);
+        if (classified.kind === "ok") continue;
+        // Refused before anything started: still cold. Anything else may have left a Revit behind.
+        if (classified.kind === "refused" && argv[0] === "session") {
+          yield* move("aborted");
+          return yield* refused("rehearsal.worker-unavailable", 409, classified.message);
+        }
+        yield* move("wedge");
+        yield* recycle;
+        return yield* refused(
+          "rehearsal.worker-unavailable",
+          503,
+          `The rehearsal worker could not open ${job.source}; it was recycled.`,
+        );
+      }
+      yield* move("warmed");
+    });
+
+  /** The op's settled state, read back through the op-state classifier when the send was unsure. */
+  const settle = (requestId: string, sent: Classified) =>
+    Effect.gen(function* () {
+      if (sent.kind !== "unknown") return sent;
+      const read = yield* Effect.result(cli.envelope(opResultArgv({ requestId })));
+      if (read._tag === "Failure")
+        return { kind: "unknown", dispatched: true, message: read.failure.message } as const;
+      return classifySdkOpState(requestId, read.success as SdkEnvelopeShape<SdkOpRead>);
+    });
+
+  const run = (job: WorkerJob) =>
+    lock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(state);
+        if (current.phase === "wedged") yield* recycle;
+        else if (current.phase === "warm" && current.source !== job.source)
+          return yield* refused(
+            "rehearsal.worker-occupied",
+            409,
+            `The rehearsal worker holds ${current.source}; one model at a time.`,
+          );
+        if ((yield* Ref.get(state)).phase === "cold") yield* warm(job);
+        yield* move("dispatch");
+        const { requestId, classified } = yield* step(
+          opRunArgv({
+            key: job.key,
+            id: WORKER_ID,
+            body: WORKER_BODY,
+            requestId: SDK_REQUEST_ID,
+            wait: true,
+            deadline: "15m",
+          }),
+          job.body,
+        );
+        const outcome = yield* settle(requestId, classified);
+        switch (outcome.kind) {
+          case "ok":
+            yield* move("settled");
+            return (outcome.value as { readonly result?: unknown } | null)?.result ?? null;
+          case "succeeded":
+            yield* move("settled");
+            return outcome.result;
+          case "wedged":
+          case "unknown":
+            // Still running, or nobody knows: never reused. Recycle now, then refuse by name.
+            yield* move("wedge");
+            yield* recycle;
+            return yield* refused(
+              "rehearsal.worker-wedged",
+              503,
+              `The rehearsal op did not settle (${outcome.message}); the worker was stopped by force and will start cold.`,
+            );
+          case "refused":
+          case "terminal-error":
+          case "failed":
+          case "cancelled":
+            yield* move("settled");
+            return yield* refused(
+              "rehearsal.worker-failed",
+              502,
+              `The rehearsal op ended ${outcome.kind}${"message" in outcome ? `: ${outcome.message}` : ""}.`,
+            );
+        }
+      }),
+    );
+
+  return RehearsalWorker.of({ phase: Effect.map(Ref.get(state), (s) => s.phase), run });
+});
+
+export const rehearsalWorkerLayer: Layer.Layer<RehearsalWorker, never, RehearsalWorkerCli> =
+  Layer.effect(RehearsalWorker, makeRehearsalWorker);
