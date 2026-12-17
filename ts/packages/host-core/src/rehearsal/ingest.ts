@@ -11,7 +11,7 @@ import { z } from "zod";
 import { SpaceStagingInbox } from "../contributions.ts";
 import { DesignAlternatives } from "../history/alternatives.ts";
 import { Refused } from "../services.ts";
-import { publishStagedCapture, stagingReceiptSchema } from "../space/replay.ts";
+import { publishStagedCapture, stagingReceiptSchema } from "../space/staging.ts";
 import type { WorkInputRef } from "../selection/schema.ts";
 import { decodeRehearsalOutcome, standingOf } from "./outcome.ts";
 import { recipeConflict, RehearsalOutcomes } from "./store.ts";

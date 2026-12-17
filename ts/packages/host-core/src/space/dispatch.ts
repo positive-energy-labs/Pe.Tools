@@ -29,8 +29,8 @@ import { NO_INPUTS } from "../selection/schema.ts";
 import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import { SpaceObservations } from "./observations.ts";
+import { ingestSpaceStaging } from "./staging.ts";
 import {
-  ingestSpaceStaging,
   planSpaceWithoutEvidence,
   querySpace,
   SPACE_QUERY_READ,

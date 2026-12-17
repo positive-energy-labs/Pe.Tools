@@ -1,13 +1,11 @@
 /**
- * Space captures in and dated answers out (model-knowledge J4).
+ * Dated Space answers out (model-knowledge J4); captures come in through `staging.ts`.
  *
- * - `ingestSpaceStaging`: a live Space read's private staging receipt becomes an immutable
- *   `SpaceObservations` capture (bytes before references) before any caller sees the answer; the
- *   receipt is stripped and the authority observation ID stamped in its place.
  * - `querySpace`: the host-local `space.query` read. `DesignSelectionResolver` resolves the captures
  *   of one model state (exact ID, a basis's newest, or a point's own), refusing or gapping every
  *   mismatch; then the whole set is verified and replayed once through `SpaceRunner`, which composes
- *   it against its exact sources and applies the chosen revision’s proposals before filtering.
+ *   it against its exact sources and applies the chosen revision’s proposals before filtering. A
+ *   rehearsal of the revision (`alternative.rehearsal`) reads only that run's captured region.
  * - Under a History point an asked question returns its saved answer unchanged (`saved`, terminal:
  *   that answer or a refusal); any other is an `analysis` over the point's own model state, or a
  *   named later capture of that same state.
@@ -24,22 +22,12 @@ import {
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { isPsc1, readPsc1Header } from "./psc1.ts";
 import type { Proposals } from "../selection/proposals.ts";
-import {
-  OBSERVED,
-  observedLabel,
-  type SelectionLabel,
-  type SelectionOrigin,
-} from "../selection/schema.ts";
+import { OBSERVED, observedLabel, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
 import { sha256Hex } from "../sha256.ts";
-import {
-  SpaceRunner,
-  SpaceStagingInbox,
-  type SpaceRunnerError,
-  type SpaceStagingReceipt,
-} from "../contributions.ts";
+import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import {
   basisConflicts,
@@ -48,155 +36,15 @@ import {
   type EvidenceSet,
 } from "../selection/resolver.ts";
 import {
-  SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
 import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
-
-/** The `inputSchema` of a manifest whose `replay` is a C# `SpaceObservationSnapshot` v1. */
-export const SPACE_SNAPSHOT_INPUT_SCHEMA = "pe.space-snapshot/1";
+import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-const textDecoder = new TextDecoder();
-
-/* ── Staging receipt → observation ───────────────────────────────────────────────────────── */
-
-const stagedFileSchema = z.strictObject({
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  byteLength: z.int().nonnegative(),
-});
-export const stagingReceiptSchema = z.strictObject({
-  token: z.string().regex(/^[0-9a-f]{32}$/),
-  snapshot: stagedFileSchema.nullish().transform((v) => v ?? null),
-  chunks: z.array(stagedFileSchema),
-  scene: stagedFileSchema.nullish().transform((v) => v ?? null),
-});
-
-/** C# `SourceObservation` as Newtonsoft writes it (null members omitted). */
-const snapshotSourceSchema = z.looseObject({
-  placement: z.looseObject({
-    hostDocumentKey: documentKeySchema,
-    linkUniqueId: z.string().min(1).nullish(),
-  }),
-  revision: z.looseObject({ basis: documentBasisSchema.nullish() }).nullish(),
-  toHost: z.array(z.number()),
-  availability: z.enum(["loaded", "unloaded", "unavailable"]),
-  openWorksets: z.string().nullish(),
-});
-const snapshotSchema = z.looseObject({
-  observedAt: z.string(),
-  ruleVersion: z.string().min(1),
-  basis: z.looseObject({ sources: z.array(snapshotSourceSchema).min(1) }),
-  searchedBoxes: z.array(z.unknown()),
-  chunks: z.array(
-    z.looseObject({
-      sha256: z.string(),
-      byteLength: z.int().nonnegative(),
-      key: z.looseObject({
-        sourceDocumentKey: documentKeySchema,
-        uniqueId: z.string(),
-        versionGuid: z.string(),
-        representation: z.enum(["native-mesh", "native-curves"]),
-      }),
-    }),
-  ),
-});
-
-/**
- * The host manifest for one producer snapshot. Every manifest field derives from the snapshot, so
- * the two cannot disagree; `spaceObservationManifestSchema` then checks the bindings again. The
- * producer names the origin: a live read says observed, a rehearsal ingest names its run.
- */
-export const manifestOfSnapshot = (
-  raw: unknown,
-  scene: { readonly sha256: string; readonly byteLength: number } | null,
-  origin: SelectionOrigin,
-): unknown => {
-  const snapshot = snapshotSchema.parse(raw);
-  const sources = snapshot.basis.sources.map((s) => ({
-    placement: {
-      hostDocumentKey: s.placement.hostDocumentKey,
-      linkUniqueId: s.placement.linkUniqueId ?? null,
-    },
-    basis: s.availability === "loaded" ? (s.revision?.basis ?? null) : null,
-    availability: s.availability,
-    toHost: s.toHost,
-    openWorksets: s.openWorksets ?? "",
-  }));
-  const host = sources.find((s) => s.placement.linkUniqueId === null)?.basis ?? null;
-  return {
-    schema: SPACE_OBSERVATION_SCHEMA,
-    origin,
-    inputSchema: SPACE_SNAPSHOT_INPUT_SCHEMA,
-    ruleVersion: snapshot.ruleVersion,
-    observedAt: new Date(snapshot.observedAt).toISOString(),
-    host,
-    sources,
-    chunks: snapshot.chunks.map((c) => ({ sha256: c.sha256, sizeBytes: c.byteLength, ...c.key })),
-    scene: scene ? { sha256: scene.sha256, sizeBytes: scene.byteLength } : null,
-    replay: raw,
-  };
-};
-
-const evidenceOf = (value: unknown): Record<string, unknown> | null => {
-  if (!value || typeof value !== "object") return null;
-  const evidence = (value as { evidence?: unknown }).evidence;
-  return evidence && typeof evidence === "object" ? (evidence as Record<string, unknown>) : null;
-};
-
-/**
- * Take one staging receipt's verified files and publish its capture under `origin` (bytes before
- * references). Null when Revit staged no searched region; a picture without a capture goes only to
- * the disposable cache. The one producer of a staged capture, live or rehearsed.
- */
-export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
-  raw: unknown,
-  origin: SelectionOrigin,
-) {
-  const parsed = stagingReceiptSchema.safeParse(raw);
-  if (!parsed.success)
-    return yield* refused("native.staging", 502, `Space staging receipt: ${parsed.error.message}`);
-  const receipt: SpaceStagingReceipt = parsed.data;
-  const staged = yield* (yield* SpaceStagingInbox)
-    .take(receipt)
-    .pipe(Effect.mapError((e) => refused("native.staging", 502, e.message)));
-  if (staged.snapshot) {
-    const manifest = yield* Effect.try({
-      try: () =>
-        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), receipt.scene, origin),
-      catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
-    });
-    const published = yield* (yield* SpaceObservations).publish({
-      manifest,
-      chunks: staged.chunks,
-      scene: staged.scene,
-    });
-    return published.record.observationId;
-  }
-  if (staged.scene && receipt.scene)
-    yield* (yield* HeavyReadCache).put(
-      spaceSceneCacheKey(receipt.scene.sha256),
-      bytesCacheCodec,
-      staged.scene,
-    );
-  return null;
-});
-
-/**
- * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
- * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
- * A live read is observed reality.
- */
-export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (value: unknown) {
-  const evidence = evidenceOf(value);
-  if (!evidence || evidence.staging == null) return value;
-  const observationId = yield* publishStagedCapture(evidence.staging, OBSERVED);
-  const { staging: _, ...rest } = evidence;
-  return { ...(value as object), evidence: { ...rest, observationId } };
-});
 
 /* ── space.query ─────────────────────────────────────────────────────────────────────────── */
 
