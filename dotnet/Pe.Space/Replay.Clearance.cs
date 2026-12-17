@@ -89,10 +89,6 @@ public static partial class SpaceReplay {
         sweep = null;
         filter = Filter.Default;
         if (req is null) { error = "Clearance question requires a SweepClearanceRequest payload."; return false; }
-        if (req.UnknownFields() is { Count: > 0 } extra) {
-            error = $"Unknown clearance field(s): {string.Join(", ", extra)}.";
-            return false;
-        }
         return TryParseSweepCore(null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
             out points, out sweep, out filter, out error);
     }
@@ -108,10 +104,6 @@ public static partial class SpaceReplay {
         sweep = null;
         filter = Filter.Default;
         if (req is null) { error = "Sweep question requires a SweepRequest payload."; return false; }
-        if (req.UnknownFields() is { Count: > 0 } extra) {
-            error = $"Unknown sweep field(s): {string.Join(", ", extra)}.";
-            return false;
-        }
         if (!TryResolveBoxRegion(req.Region, out var admitBox, out error)) return false;
         return TryParseSweepCore(admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
             out points, out sweep, out filter, out error);
@@ -203,6 +195,40 @@ public static partial class SpaceReplay {
             }
         }
 
+        void CollectSegmentSurfaceObstructions(int segIdx) {
+            var obb = sweep.Segments[segIdx];
+            var segReach = obb.WorldBounds().Expand(clearanceFt);
+            foreach (var src in activeSources) {
+                for (var r = 0; r < src.Rows.Length; r++) {
+                    var candRow = src.Rows[r];
+                    if (!filter.Wants(candRow, src.DocumentKey, src.Placement) || !candRow.Box.Overlaps(segReach)) continue;
+                    var bestRowGap = clearanceFt;
+                    Vec3 bestRowPt = default;
+                    var triStart = src.RowTriOffsets[r];
+                    var triEnd = triStart + candRow.Triangles;
+                    for (var t = triStart; t < triEnd; t++) {
+                        var d = Geom.BoxTriangle(obb, src.Triangles[t], bestRowGap, out var pt);
+                        if (d < bestRowGap) { bestRowGap = d; bestRowPt = pt; }
+                    }
+                    if (bestRowGap < clearanceFt) {
+                        RecordObstruction(segIdx, src, candRow, bestRowGap < 0 ? "HIT" : "NEAR",
+                            bestRowGap, bestRowPt.ToArray(), "surface-witness");
+                    }
+                }
+            }
+        }
+
+        void RecordSurfaceHit(int segIdx, SurfaceHit witness, ReplayedSource src) {
+            var row = src.Rows[witness.Prim];
+            var cp = witness.Point.ToArray();
+            var reason = witness.Gap < 0
+                ? "Swept profile intersects obstacle surface."
+                : $"Obstacle surface is {witness.Gap:F4} ft away (within {clearanceFt:F4} ft clearance).";
+            segments.Add(new SweepSegment(segIdx, witness.Verdict, Math.Round(witness.Gap, 6), src.HandleFor(row), cp, "surface-witness", reason));
+            RecordObstruction(segIdx, src, row, witness.Verdict, witness.Gap, cp, "surface-witness");
+            CollectSegmentSurfaceObstructions(segIdx);
+        }
+
         for (var segIdx = 0; segIdx < sweep.Segments.Count; segIdx++) {
             ctx.Cancellation.ThrowIfCancellationRequested();
             SurfaceHit? bestHit = null;
@@ -212,59 +238,28 @@ public static partial class SpaceReplay {
                 var src = activeSources[sIdx];
                 var hit = sweep.Nearest(segIdx, trees[sIdx], prim => filter.Wants(src.Rows[prim], src.DocumentKey, src.Placement), out var examined);
                 totalExamined += examined;
-                if (hit is { } h && (bestHit is null || h.Gap < bestHit.Value.Gap)) {
-                    bestHit = h;
-                    bestSource = src;
-                }
+                if (hit is { } h && (bestHit is null || h.Gap < bestHit.Value.Gap)) { bestHit = h; bestSource = src; }
             }
 
-            if (bestHit is { } witness && bestSource is not null) {
-                var row = bestSource.Rows[witness.Prim];
-                var handle = bestSource.HandleFor(row);
-                var roundedGap = Math.Round(witness.Gap, 6);
-                var reason = witness.Verdict == "HIT"
-                    ? "Swept profile intersects obstacle surface."
-                    : $"Obstacle surface is {witness.Gap:F4} ft away (within {clearanceFt:F4} ft clearance).";
-                var cp = witness.Point.ToArray();
-                segments.Add(new SweepSegment(segIdx, witness.Verdict, roundedGap, handle, cp, "surface-witness", reason));
-                RecordObstruction(segIdx, bestSource, row, witness.Verdict, witness.Gap, cp, "surface-witness");
-
-                // Also collect any additional distinct obstructing subjects on this segment so pins/callers see all blockers.
-                var obb = sweep.Segments[segIdx];
-                var segReach = obb.WorldBounds().Expand(clearanceFt);
-                foreach (var src in activeSources) {
-                    for (var r = 0; r < src.Rows.Length; r++) {
-                        var candRow = src.Rows[r];
-                        if (!filter.Wants(candRow, src.DocumentKey, src.Placement) || !candRow.Box.Overlaps(segReach)) continue;
-                        var bestRowGap = clearanceFt;
-                        Vec3 bestRowPt = default;
-                        var triStart = src.RowTriOffsets[r];
-                        var triEnd = triStart + candRow.Triangles;
-                        for (var t = triStart; t < triEnd; t++) {
-                            var d = Geom.BoxTriangle(obb, src.Triangles[t], bestRowGap, out var pt);
-                            if (d < bestRowGap) { bestRowGap = d; bestRowPt = pt; }
-                        }
-                        if (bestRowGap < clearanceFt) {
-                            RecordObstruction(segIdx, src, candRow, bestRowGap < 0 ? "HIT" : "NEAR",
-                                bestRowGap, bestRowPt.ToArray(), "surface-witness");
-                        }
-                    }
-                }
+            if (bestHit is { } witness && bestSource is not null && witness.Gap < 0) {
+                RecordSurfaceHit(segIdx, witness, bestSource);
                 continue;
             }
 
-            // No surface hit within clearance: NEVER promote a surface miss inside an enclosing solid to CLEAR!
+            // Always run closed-solid containment when no penetrating (Gap < 0) surface hit exists so a buried
+            // profile whose clearance reaches an enclosing face reports negative burial depth, never positive NEAR.
             var checkPoints = new[] { sweep.Segments[segIdx].Centre, points[segIdx], points[segIdx + 1] };
             var containment = ctx.ClassifyPoints(activeSources, filter, checkPoints);
             if (containment.Verdict == PointContainmentVerdict.Inside && containment.Subject is { } subj && containment.Handle is { } enclosedHandle) {
                 var centre = sweep.Segments[segIdx].Centre.ToArray();
-                // Report honest negative burial depth (strictly < 0) so enclosed runs never read as "touches" (0).
                 var signedDepth = Math.Min(Math.Round(-containment.BurialDepthFt, 6), -1e-6);
                 segments.Add(new SweepSegment(segIdx, "HIT", signedDepth, enclosedHandle, centre,
                     "enclosed-in-solid", containment.Reason ?? "Swept segment lies inside a closed solid."));
-                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || signedDepth < prev.DistanceFt) {
+                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || signedDepth < prev.DistanceFt)
                     obstructionsBySubject[subj] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", signedDepth, centre, "enclosed-in-solid");
-                }
+                if (bestHit is not null) CollectSegmentSurfaceObstructions(segIdx);
+            } else if (bestHit is { } nearWitness && bestSource is not null) {
+                RecordSurfaceHit(segIdx, nearWitness, bestSource);
             } else if (containment.Verdict == PointContainmentVerdict.Unknown) {
                 segments.Add(new SweepSegment(segIdx, "UNKNOWN", null, containment.Handle, null,
                     "unverified-enclosing-shell", containment.Reason ?? "Enclosing geometry is not a verified closed solid."));

@@ -144,7 +144,8 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(unseen.Advisory.Count > 0 || !string.IsNullOrEmpty(unseen.Refusal), Is.True);
             Assert.That(unseen.Evidence.SearchedRegion, Is.Not.Null);
             var askedFull = unseen.Evidence.SearchedRegion! with { Reach = new Aabb(1000, 1000, 0.5, 1040, 1030, 14.5) };
-            Assert.That(unseen.Evidence.SearchedRegion.CoverageGap(askedFull), Is.EqualTo(RegionGap.OutsideReach));
+            var unseenCover = SpaceCoverage.Cover(unseen.Evidence.SearchedRegion.ToBasis(), unseen.Evidence.SearchedRegion.ToSearchedBoxes(), askedFull.ToCoverageAsk());
+            Assert.That(unseenCover.Gap?.RegionGap, Is.EqualTo(RegionGap.OutsideReach));
 
             // 2. Unloaded link: missing link geometry must withhold clearance (UNKNOWN + SourceUnread omission).
             ((RevitLinkType)doc.GetElement(linkTypeId)).Unload(null);

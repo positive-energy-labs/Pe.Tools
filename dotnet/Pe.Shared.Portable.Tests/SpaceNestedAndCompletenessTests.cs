@@ -265,9 +265,10 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(SourceObservations.HasBasis(evidence.Sources, host.Key, 9, Fence), Is.True);
         Assert.DoesNotThrow(() => evidence.RequireBasis(host.Key, 9, Fence));
 
-        // SearchedRegion reuse refuses any question over a region with a nested omission.
+        // SpaceCoverage.Cover refuses any question over a region with a nested omission.
         var asked = region with { Omissions = [] };
-        Assert.That(region.CoverageGap(asked), Is.EqualTo(RegionGap.Omitted));
+        Assert.That(SpaceCoverage.Cover(region.ToBasis(), region.ToSearchedBoxes(), asked.ToCoverageAsk()).Gap?.RegionGap,
+            Is.EqualTo(RegionGap.IncompleteInterval));
 
         // Offline replay refuses a snapshot with a nested attached link.
         var snapshot = new SpaceObservationSnapshot(
@@ -276,7 +277,8 @@ public sealed class SpaceNestedAndCompletenessTests {
             DateTime.UtcNow,
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
-            region,
+            region.ToBasis(),
+            region.ToSearchedBoxes(),
             evidence.Coverage,
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, Host, host.Key, []),

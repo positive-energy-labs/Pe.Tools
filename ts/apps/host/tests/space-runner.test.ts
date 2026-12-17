@@ -28,15 +28,30 @@ import {
   REFLECTED_LINK,
   ROTATED_LINK,
   IDENTITY,
-  boxCorners,
   encodeSolidBoxChunk,
   type Aabb,
 } from "./space-fixtures.ts";
 import { settle, settleExit } from "./effect-test.ts";
 
 const HOST_PLACEMENT = { hostDocumentKey: "host-doc", linkUniqueId: null };
-const OPEN_FENCE = { incarnationId: "inc-1", openId: "open-1", epoch: 0 };
+const OPEN_FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
 const OBSERVED_AT = "2026-12-16T10:30:00Z";
+
+function searchedBox(box: Aabb, sources: string[] = ["Host"]) {
+  return {
+    box,
+    detail: "mesh",
+    rules: {
+      sources,
+      categories: [],
+      kinds: ["Solid", "Mesh"],
+      layers: [],
+      exclusions: [],
+      acquisitionRequested: true,
+    },
+    omissions: [],
+  };
+}
 
 function hostSourceObs(revision = 9) {
   return {
@@ -119,25 +134,8 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
-        hostDocumentKey: "host-doc",
-        fence: OPEN_FENCE,
-        revision: 9,
-        reach,
-        rules: {
-          sources: ["Host", "RevitLink"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
-        sources,
-      },
+      basis: { hostDocumentKey: "host-doc", fence: OPEN_FENCE, revision: 9, sources },
+      searchedBoxes: [searchedBox(reach, ["Host", "RevitLink"])],
       coverage: [],
       sources: [
         {
@@ -250,25 +248,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 9,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs()],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -326,25 +312,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 9,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs()],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -404,25 +378,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 9,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs()],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -495,25 +457,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 9,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs()],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -718,25 +668,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 9,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs()],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -934,25 +872,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       observedAt: OBSERVED_AT,
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
-      region: {
+      basis: {
         hostDocumentKey: "host-doc",
         fence: OPEN_FENCE,
         revision: 1,
-        reach,
-        rules: {
-          sources: ["Host"],
-          categories: [],
-          kinds: ["Solid", "Mesh"],
-          layers: [],
-          exclusions: [],
-          scope: reach,
-          reach: [boxCorners(reach)],
-          representation: "native-mesh",
-          acquisitionRequested: true,
-        },
-        omissions: [],
         sources: [hostSourceObs(1)],
       },
+      searchedBoxes: [searchedBox(reach)],
       coverage: [],
       sources: [
         {
@@ -1086,25 +1012,13 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
                 observedAt: OBSERVED_AT,
                 ruleVersion: "space-replay/1",
                 frame: "host-internal-ft",
-                region: {
+                basis: {
                   hostDocumentKey: "host-doc",
                   fence: OPEN_FENCE,
                   revision: 1,
-                  reach,
-                  rules: {
-                    sources: ["Host"],
-                    categories: [],
-                    kinds: ["Solid", "Mesh"],
-                    layers: [],
-                    exclusions: [],
-                    scope: reach,
-                    reach: [boxCorners(reach)],
-                    representation: "native-mesh",
-                    acquisitionRequested: true,
-                  },
-                  omissions: [],
                   sources: [hostSourceObs(1)],
                 },
+                searchedBoxes: [searchedBox(reach)],
                 coverage: [],
                 sources: [
                   {

@@ -30,30 +30,26 @@ public sealed class SpaceZeroEvidenceTests {
             Identity,
             SceneSourceState.Loaded,
             "1");
-        var region = new SearchedRegion(
-            "host-doc",
-            OpenFence,
-            9,
+        var basis = new EvidenceBasis("host-doc", OpenFence, 9, [host]);
+        var searched = new SearchedBox(
             reach,
-            new Resolved(
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules(
                 [SourceKind.Host],
                 [],
                 [PrimKind.Solid, PrimKind.Mesh],
                 [],
                 [],
-                reach,
-                [BoxCoverage.BoxCorners(reach)],
-                SpaceRepresentations.NativeMesh,
                 true),
-            [],
-            [host]);
+            []);
         return new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion,
             obsId,
             FixedObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])],
             []);

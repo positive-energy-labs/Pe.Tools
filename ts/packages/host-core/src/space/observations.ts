@@ -65,12 +65,10 @@ const chunkSchema = blobRefSchema.extend({
   versionGuid: z.string().min(1),
   representation: z.enum(["native-mesh", "native-curves"]),
 });
-/** C# `SearchedRegion`: core pins its opening; reach, rules and omissions stay exactly as captured. */
-const regionSchema = z.looseObject({
-  hostDocumentKey: documentKeySchema,
-  fence: openFenceSchema,
-  revision: z.int().nonnegative(),
-  reach: z.unknown(),
+/** C# `SearchedBox`: one axis-aligned searched box with its ordered detail, capture rules, and scoped omissions. */
+const searchedBoxSchema = z.looseObject({
+  box: z.unknown(),
+  detail: z.enum(["outline", "mesh", "mesh-with-curves"]),
   rules: z.unknown(),
   omissions: z.array(z.unknown()),
 });
@@ -84,7 +82,7 @@ const replaySnapshotSchema = z.looseObject({
   schemaVersion: z.literal(1),
   observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
   ruleVersion: z.string().min(1),
-  region: z.looseObject({
+  basis: z.looseObject({
     hostDocumentKey: documentKeySchema,
     fence: openFenceSchema,
     revision: z.int().nonnegative(),
@@ -98,6 +96,7 @@ const replaySnapshotSchema = z.looseObject({
       }),
     ),
   }),
+  searchedBoxes: z.array(searchedBoxSchema),
   chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
 });
 
@@ -105,7 +104,7 @@ const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonica
 
 /**
  * Everything one capture claims. Its canonical bytes' SHA-256 is the observation ID, so the ID binds
- * host and source bases, regions, rules, omissions, chunk digests, placements, time, versions and
+ * host and source bases, searched boxes, rules, omissions, chunk digests, placements, time, versions and
  * origin: a rehearsal and an observation of identical geometry are never one record.
  */
 export const spaceObservationManifestSchema = z
@@ -117,7 +116,6 @@ export const spaceObservationManifestSchema = z
     observedAt: instantSchema,
     host: documentBasisSchema,
     sources: z.array(sourceSchema).min(1),
-    regions: z.array(regionSchema),
     chunks: z.array(chunkSchema),
     /** Promised PSC1 scene bytes; null when the capture has no picture. */
     scene: blobRefSchema.nullable(),
@@ -135,14 +133,6 @@ export const spaceObservationManifestSchema = z
       if ((s.availability === "loaded") !== (s.basis !== null))
         issue("a source has a basis exactly when it was loaded");
     }
-    // Never mosaic revisions: every searched region was searched in this host opening and revision.
-    for (const r of m.regions)
-      if (
-        r.hostDocumentKey !== m.host.key ||
-        !sameJson(r.fence, m.host.fence) ||
-        r.revision !== m.host.revision
-      )
-        issue("every region was searched at the host basis");
     const loaded = new Set(m.sources.flatMap((s) => (s.basis ? [s.basis.key] : [])));
     const versions = new Set<string>();
     const sizes = new Map<string, number>();
@@ -162,9 +152,9 @@ export const spaceObservationManifestSchema = z
     // The replay snapshot is the same capture: same opening, same time, exactly the stored chunks.
     const { replay } = m;
     if (
-      replay.region.hostDocumentKey !== m.host.key ||
-      !sameJson(replay.region.fence, m.host.fence) ||
-      replay.region.revision !== m.host.revision ||
+      replay.basis.hostDocumentKey !== m.host.key ||
+      !sameJson(replay.basis.fence, m.host.fence) ||
+      replay.basis.revision !== m.host.revision ||
       Date.parse(replay.observedAt) !== Date.parse(m.observedAt) ||
       replay.ruleVersion !== m.ruleVersion
     )
@@ -187,9 +177,9 @@ export type SpaceObservationChunk = SpaceObservationManifest["chunks"][number];
  * exactly when Pe.Space would compose them; a host-only reading never equals one with a link.
  */
 export const evidenceBasisIdOf = (manifest: SpaceObservationManifest): Sha256 => {
-  const placementOf = (source: (typeof manifest.replay.region.sources)[number]) =>
+  const placementOf = (source: (typeof manifest.replay.basis.sources)[number]) =>
     canonicalRouteInput([source.placement.hostDocumentKey, source.placement.linkUniqueId ?? null]);
-  const sources = manifest.replay.region.sources
+  const sources = manifest.replay.basis.sources
     .map((source) => ({ order: placementOf(source), source }))
     .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0))
     .map(({ source }) => source);

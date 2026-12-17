@@ -33,35 +33,6 @@ export interface Aabb {
   readonly maxZ: number;
 }
 
-export function boxCorners(b: Aabb): number[] {
-  return [
-    b.minX,
-    b.minY,
-    b.minZ,
-    b.minX,
-    b.minY,
-    b.maxZ,
-    b.minX,
-    b.maxY,
-    b.minZ,
-    b.minX,
-    b.maxY,
-    b.maxZ,
-    b.maxX,
-    b.minY,
-    b.minZ,
-    b.maxX,
-    b.minY,
-    b.maxZ,
-    b.maxX,
-    b.maxY,
-    b.minZ,
-    b.maxX,
-    b.maxY,
-    b.maxZ,
-  ];
-}
-
 function boxTriangles(b: Aabb): Array<readonly [number, number, number]> {
   const c: Array<readonly [number, number, number]> = [
     [b.minX, b.minY, b.minZ],

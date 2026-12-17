@@ -81,24 +81,23 @@ public sealed class SpaceReplayTests {
         IReadOnlyList<EncodedGeometryChunk>? encodedChunks = null,
         IReadOnlyList<Omission>? omissions = null,
         IReadOnlyList<CoverageGap>? coverage = null,
-        Resolved? rulesOverride = null,
+        SpaceCaptureRules? rulesOverride = null,
+        SpaceDetail detail = SpaceDetail.Mesh,
         long revision = 9
     ) {
         var box = reach ?? DefaultReach;
         var srcObs = sources ?? [HostObs(revision)];
         var kinds = (placedSources?.Select(s => s.Kind).Distinct().ToArray()
             ?? srcObs.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray());
-        var rules = rulesOverride ?? new Resolved(
+        var rules = rulesOverride ?? new SpaceCaptureRules(
             kinds,
             [],
             [PrimKind.Solid, PrimKind.Mesh],
             [],
             [],
-            box,
-            [Corners(box)],
-            SpaceRepresentations.NativeMesh,
-            AcquisitionRequested: true);
-        var region = new SearchedRegion("host-doc", OpenFence, revision, box, rules, omissions ?? [], srcObs);
+            AcquisitionRequested: detail != SpaceDetail.Outline);
+        var basis = new EvidenceBasis("host-doc", OpenFence, revision, srcObs);
+        var searched = new SearchedBox(box, detail, rules, omissions ?? []);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
         var snapshot = new SpaceObservationSnapshot(
@@ -107,7 +106,8 @@ public sealed class SpaceReplayTests {
             FixedObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             coverage ?? [],
             pSources,
             chunkList.Select(c => c.Ref).ToArray());
@@ -275,12 +275,14 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
         // Disjoint multi-box scene (two focus boxes, not one complete covering box) cannot certify the gap between them!
-        var croppedRules = snap.Region.Rules with {
-            Reach = [Corners(new Aabb(0, 0, 0.5, 10, 20, 11.5)), Corners(new Aabb(22, 0, 0.5, 32, 20, 11.5))]
+        var disjointSnap = snap with {
+            SearchedBoxes = [
+                snap.SearchedBoxes.Single() with { Box = new Aabb(0, 0, 0.5, 10, 20, 11.5) },
+                snap.SearchedBoxes.Single() with { Box = new Aabb(22, 0, 0.5, 32, 20, 11.5) }
+            ]
         };
-        var (croppedSnap, _) = BuildSnapshot(reach: DefaultReach, rulesOverride: croppedRules);
         var croppedGap = SpaceReplay.Execute(
-            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, croppedSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
+            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, disjointSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);
         Assert.That(croppedGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(croppedGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
@@ -412,8 +414,8 @@ public sealed class SpaceReplayTests {
             chunks);
         Assert.That(wsGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.IncompatibleRevision));
 
-        // 5. Overview/proxy representation cannot certify clearance -> BroaderRules gap.
-        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.Region.Rules with { Representation = SpaceRepresentations.For(SceneContextRepresentation.Overview) });
+        // 5. Outline/overview detail cannot certify mesh clearance -> BroaderRules gap.
+        var (overviewSnap, _) = BuildSnapshot(detail: SpaceDetail.Outline);
         var overviewGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overviewSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);

@@ -87,7 +87,8 @@ const snapshotSourceSchema = z.looseObject({
 const snapshotSchema = z.looseObject({
   observedAt: z.string(),
   ruleVersion: z.string().min(1),
-  region: z.looseObject({ sources: z.array(snapshotSourceSchema).min(1) }),
+  basis: z.looseObject({ sources: z.array(snapshotSourceSchema).min(1) }),
+  searchedBoxes: z.array(z.unknown()),
   chunks: z.array(
     z.looseObject({
       sha256: z.string(),
@@ -111,7 +112,7 @@ export const manifestOfSnapshot = (
   scene: { readonly sha256: string; readonly byteLength: number } | null,
 ): unknown => {
   const snapshot = snapshotSchema.parse(raw);
-  const sources = snapshot.region.sources.map((s) => ({
+  const sources = snapshot.basis.sources.map((s) => ({
     placement: {
       hostDocumentKey: s.placement.hostDocumentKey,
       linkUniqueId: s.placement.linkUniqueId ?? null,
@@ -131,7 +132,6 @@ export const manifestOfSnapshot = (
     observedAt: new Date(snapshot.observedAt).toISOString(),
     host,
     sources,
-    regions: [snapshot.region],
     chunks: snapshot.chunks.map((c) => ({ sha256: c.sha256, sizeBytes: c.byteLength, ...c.key })),
     scene: scene ? { sha256: scene.sha256, sizeBytes: scene.byteLength } : null,
     replay: raw,
@@ -437,7 +437,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
         expectedDocumentKey: host.key,
         expectedFence: host.fence,
         expectedRevision: host.revision,
-        expectedSources: primary!.manifest.replay.region.sources,
+        expectedSources: primary!.manifest.replay.basis.sources,
       },
       chunks,
     })

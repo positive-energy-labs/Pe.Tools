@@ -229,19 +229,21 @@ public sealed class SpaceSlicePolicyTests {
             HostPlacement, "host-doc",
             new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
             Identity, SceneSourceState.Loaded, "1");
-        var region = new SearchedRegion(
-            "host-doc", OpenFence, 1, reach,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.For(SceneContextRepresentation.Meshes), true),
+        var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
+        var searched = new SearchedBox(
+            reach,
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
             [
                 new Omission(HostPlacement, "el-2", CoverageReason.Deferred, new Aabb(4, 0, 0, 6, 2, 2)),
                 new Omission(HostPlacement, "el-3", CoverageReason.Deferred, null),
                 new Omission(HostPlacement, null, CoverageReason.Deferred, null)
-            ],
-            [hostObs]);
+            ]);
 
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-slice-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             [
                 new CoverageGap(HostPlacement, "el-2", CoverageReason.Deferred, 1),
                 new CoverageGap(HostPlacement, "el-3", CoverageReason.Deferred, 1)
@@ -308,14 +310,16 @@ public sealed class SpaceSlicePolicyTests {
             HostPlacement, "host-doc",
             new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
             Identity, SceneSourceState.Loaded, "1");
-        var region = new SearchedRegion(
-            "host-doc", OpenFence, 1, reach,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.For(SceneContextRepresentation.Meshes), true),
-            [],
-            [hostObs]);
+        var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
+        var searched = new SearchedBox(
+            reach,
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+            []);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-cost-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
@@ -354,7 +358,7 @@ public sealed class SpaceSlicePolicyTests {
     }
 
     [Test]
-    public void SpaceRepresentations_NativeSceneAndReplayAskedRulesAgreeAcrossEveryContextRepresentation() {
+    public void SpaceDetail_NativeSceneAndReplayAskedRulesAgreeAcrossEveryContextRepresentation() {
         var box = new Aabb(0, 0, 0, 2, 2, 2);
         var reach = new Aabb(-1, -1, -1, 5, 5, 5);
         var key = new ObservationKey("host-doc", "el-1", "v1", RepresentationKind.NativeMesh);
@@ -378,15 +382,18 @@ public sealed class SpaceSlicePolicyTests {
         var focus = new SubjectExclusion("host-doc", HostPlacement, "el-1");
 
         foreach (var context in Enum.GetValues<SceneContextRepresentation>()) {
-            var stamped = SpaceRepresentations.For(context);
-            var region = new SearchedRegion(
-                "host-doc", OpenFence, 1, reach,
-                new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], stamped, context != SceneContextRepresentation.Overview),
-                [],
-                [hostObs]);
+            var expectedDetail = context == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
+            var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
+            // "No context" is SearchedBoxes: [], not a 4th Detail enum value.
+            IReadOnlyList<SearchedBox> searchedBoxes = context == SceneContextRepresentation.None
+                ? []
+                : [new SearchedBox(reach, expectedDetail,
+                    new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], context != SceneContextRepresentation.Overview),
+                    [])];
             var snapshot = new SpaceObservationSnapshot(
                 1, $"obs-rep-{context}", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
-                region,
+                basis,
+                searchedBoxes,
                 [],
                 [
                     new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
@@ -398,8 +405,8 @@ public sealed class SpaceSlicePolicyTests {
             using var verts = new MemoryStream();
             var sceneReq = new SceneReplayRequest([focus], 5, context, MaxTriangles: 100_000, Bounds: context == SceneContextRepresentation.None ? null : reach);
             var projected = SceneProjector.Project(snapshot, decodedMap, sceneReq, verts);
-            Assert.That(projected.Metadata.Evidence.Resolved.Representation, Is.EqualTo(stamped),
-                $"SceneProjector must stamp the exact canonical spelling for {context}.");
+            Assert.That(projected.Metadata.Evidence.Resolved.Detail, Is.EqualTo(expectedDetail),
+                $"SceneProjector must stamp ordered SpaceDetail for {context}.");
 
             var censusReq = new SpaceReplayRequest(
                 SpaceReplayProtocol.SchemaVersion,
@@ -408,15 +415,17 @@ public sealed class SpaceSlicePolicyTests {
             var replay = SpaceReplay.Execute(censusReq, rawChunks);
 
             if (context == SceneContextRepresentation.Meshes) {
-                Assert.That(stamped, Is.EqualTo(SpaceRepresentations.NativeMesh));
                 Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Answered),
                     "A live Meshes capture must satisfy replay BuildAskedRules without BroaderRules.");
-                Assert.That(replay.Census!.Evidence.Resolved.Representation, Is.EqualTo(stamped));
-            } else {
-                Assert.That(stamped, Is.Not.EqualTo(SpaceRepresentations.NativeMesh));
+                Assert.That(replay.Census!.Evidence.Resolved.Detail, Is.EqualTo(SpaceDetail.Mesh));
+            } else if (context == SceneContextRepresentation.Overview) {
                 Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Gap),
-                    $"{context} capture must not certify exact mesh replay queries.");
+                    "Outline capture must not certify exact mesh replay queries.");
                 Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
+            } else {
+                Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Gap),
+                    "Focus-only capture (zero searched boxes) must never certify surrounding space.");
+                Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
             }
         }
     }
@@ -509,14 +518,16 @@ public sealed class SpaceSlicePolicyTests {
             HostPlacement, "host-doc",
             new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
             Identity, SceneSourceState.Loaded, "1");
-        var region = new SearchedRegion(
-            "host-doc", OpenFence, 1, crop,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], crop, [BoxCoverage.BoxCorners(crop)], SpaceRepresentations.NativeMesh, true),
-            [],
-            [hostObs]);
+        var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
+        var searched = new SearchedBox(
+            crop,
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+            []);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-compound-budget", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
-            region,
+            basis,
+            [searched],
             [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [

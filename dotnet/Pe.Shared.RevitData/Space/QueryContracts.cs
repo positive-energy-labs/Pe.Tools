@@ -1,7 +1,6 @@
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Linq;
 
 namespace Pe.Shared.RevitData.Space;
 
@@ -142,13 +141,7 @@ public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterReq
 public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
 
 /// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.</summary>
-public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null) {
-    [JsonExtensionData(WriteData = false)]
-    private IDictionary<string, JToken>? _unknownFields;
-
-    public IReadOnlyList<string> UnknownFields() =>
-        this._unknownFields is { Count: > 0 } extra ? extra.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() : [];
-}
+public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
 
 /// <summary>The filter as the wire spells it: enum names as strings, every axis optional.</summary>
 public sealed record FilterRequest(
@@ -158,12 +151,6 @@ public sealed record FilterRequest(
     IReadOnlyList<string>? Layers = null,
     IReadOnlyList<SubjectExclusion>? Exclusions = null
 ) {
-    [JsonExtensionData(WriteData = false)]
-    private IDictionary<string, JToken>? _unknownFields;
-
-    public IReadOnlyList<string> UnknownFields() =>
-        this._unknownFields is { Count: > 0 } extra ? extra.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() : [];
-
     public Filter ToFilter() => new(
         this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),
         this.Categories,

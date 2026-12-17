@@ -1,10 +1,56 @@
 using System.Diagnostics;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Pe.Shared.RevitData;
 
 namespace Pe.Space;
 
 /// <summary>Portable offline spatial replay engine over immutable persisted observations and verified binary chunks.
 /// Shared directly by <c>Pe.Space.Runner</c> (out-of-proc) and Revit C# scripts referencing <c>Pe.Space.dll</c> (in-proc).</summary>
 public static partial class SpaceReplay {
+    private static readonly JsonSerializerSettings StrictJsonSettings = SpaceReplayProtocol.CreateJsonSettings();
+
+    /// <summary>Strict versioned JSON entrance shared by <c>Pe.Space.Runner</c> and portable tests.
+    /// Enforces runner-wide <see cref="MissingMemberHandling.Error" />, returning typed gaps on unknown members.</summary>
+    public static SpaceReplayResponse ExecuteJson(
+        string requestJson, IReadOnlyDictionary<string, byte[]> chunks, SpaceReplayCache? cache = null,
+        Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene = null,
+        CancellationToken cancellation = default
+    ) {
+        var clock = Stopwatch.StartNew();
+        try {
+            var parsed = JsonConvert.DeserializeObject<SpaceReplayRequest>(requestJson, StrictJsonSettings)
+                ?? throw new JsonReaderException("Deserialized SpaceReplayRequest was null.");
+            return Execute(parsed, chunks, cache, stageScene, cancellation);
+        } catch (JsonSerializationException ex) {
+            var isSnap = ex.Path is not null && (ex.Path.StartsWith("snapshot", StringComparison.OrdinalIgnoreCase)
+                || ex.Path.StartsWith("additionalSnapshots", StringComparison.OrdinalIgnoreCase));
+            return MakeGap(ExtractFallbackProvenance(requestJson), clock,
+                isSnap ? SpaceReplayGapKind.InvalidSnapshot : SpaceReplayGapKind.UnsupportedQuestion, ex.Message);
+        }
+    }
+
+    private static SpaceReplayProvenance ExtractFallbackProvenance(string requestJson) {
+        try {
+            if (JToken.Parse(requestJson) is not JObject root) return BuildProvenance(null);
+            var primary = root["snapshot"] as JObject;
+            var ids = new List<string>();
+            if (primary?["observationId"]?.Value<string>() is { } pid) ids.Add(pid);
+            if (root["additionalSnapshots"] is JArray addl)
+                ids.AddRange(addl.OfType<JObject>().Select(o => o["observationId"]?.Value<string>() ?? string.Empty));
+            var obsId = ids.Count switch { 0 => string.Empty, 1 => ids[0], _ => SpaceGeometryChunkCodec.ComputeSha256Hex(Encoding.UTF8.GetBytes(string.Join("|", ids))) };
+            var basis = primary?["basis"] as JObject;
+            var ruleVersion = primary?["ruleVersion"]?.Value<string>();
+            return new SpaceReplayProvenance(obsId, default,
+                basis?["hostDocumentKey"]?.Value<string>() ?? root["expectedDocumentKey"]?.Value<string>() ?? string.Empty,
+                new DocumentOpenFence(string.Empty, string.Empty, 0),
+                basis?["revision"]?.Value<long?>() ?? root["expectedRevision"]?.Value<long?>() ?? 0,
+                string.IsNullOrWhiteSpace(ruleVersion) ? SpaceReplayProtocol.DefaultRuleVersion : ruleVersion!,
+                primary?["schemaVersion"]?.Value<int?>() ?? 0, []);
+        } catch { return BuildProvenance(null); }
+    }
+
     public static SpaceReplayResponse Execute(
         SpaceReplayRequest request,
         IReadOnlyDictionary<string, byte[]> chunks,
@@ -38,9 +84,9 @@ public static partial class SpaceReplay {
         if (snapshot is null)
             return ExecuteWithoutEvidence(request, chunks, clock);
 
-        if (snapshot.Region is null)
+        if (snapshot.Basis is null || snapshot.SearchedBoxes is null)
             return MakeGap(BuildProvenance(snapshot), clock, SpaceReplayGapKind.InvalidSnapshot,
-                "Replay request snapshot is missing its searched region.");
+                "Replay request snapshot is missing its evidence basis or searchedBoxes.");
 
         if (request.AdditionalSnapshots is { Count: > 0 } additional) {
             var all = new List<SpaceObservationSnapshot>(1 + additional.Count) { snapshot };
@@ -57,7 +103,7 @@ public static partial class SpaceReplay {
             snapshot = composed.Snapshot;
         }
 
-        var region = snapshot.Region;
+        var basis = snapshot.Basis;
         var provenance = BuildProvenance(snapshot);
         SpaceReplayResponse Gap(
             SpaceReplayGapKind kind,
@@ -74,40 +120,29 @@ public static partial class SpaceReplay {
                 $"Unsupported replay schema version (request={request.SchemaVersion}, snapshot={snapshot.SchemaVersion}, supported={SpaceReplayProtocol.SchemaVersion}).");
 
         if (string.IsNullOrWhiteSpace(snapshot.ObservationId) || snapshot.ObservedAt == default
-            || snapshot.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(region.HostDocumentKey)
-            || region.Sources is null || region.Omissions is null || region.Rules is null)
-            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity, timestamp, frame, or region fields.");
+            || snapshot.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(basis.HostDocumentKey)
+            || basis.Sources is null)
+            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity, timestamp, frame, or basis fields.");
 
-        // Validate optional multi-region extent list against the primary region before evaluating any question.
-        IReadOnlyList<SearchedRegion> effectiveRegions;
-        if (snapshot.Regions is not null) {
-            if (snapshot.Regions.Count == 0)
-                return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot has an empty Regions list.");
-            foreach (var sub in snapshot.Regions) {
-                if (ValidateConstituentRegion(sub, region, "Observation snapshot", checkContainedInBase: true) is { } subGap) {
-                    return new SpaceReplayResponse(SpaceReplayProtocol.SchemaVersion, SpaceReplayStatus.Gap,
-                        provenance, subGap, ReplayMs: clock.Elapsed.TotalMilliseconds);
-                }
-            }
-            effectiveRegions = snapshot.Regions;
-        } else {
-            effectiveRegions = [region];
+        foreach (var sb in snapshot.SearchedBoxes) {
+            if (sb is null || sb.Rules is null || sb.Omissions is null || !BoxCoverage.IsValid(sb.Box))
+                return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot contains an invalid searched box.");
         }
 
         // 1. Caller expectations: refuse document/opening/revision/source mismatches explicitly (never mosaic revisions).
-        if (request.ExpectedDocumentKey is not null && request.ExpectedDocumentKey != region.HostDocumentKey)
+        if (request.ExpectedDocumentKey is not null && request.ExpectedDocumentKey != basis.HostDocumentKey)
             return Gap(SpaceReplayGapKind.OtherDocument,
-                $"Observation document '{region.HostDocumentKey}' does not match expected document '{request.ExpectedDocumentKey}'.",
+                $"Observation document '{basis.HostDocumentKey}' does not match expected document '{request.ExpectedDocumentKey}'.",
                 RegionGap.OtherDocument);
-        if (request.ExpectedFence is not null && request.ExpectedFence != region.Fence)
+        if (request.ExpectedFence is not null && request.ExpectedFence != basis.Fence)
             return Gap(SpaceReplayGapKind.OtherOpening,
                 "Observation opening fence does not match expected opening.",
                 RegionGap.OtherOpening);
-        if (request.ExpectedRevision is { } expectedRevision && expectedRevision != region.Revision)
+        if (request.ExpectedRevision is { } expectedRevision && expectedRevision != basis.Revision)
             return Gap(SpaceReplayGapKind.IncompatibleRevision,
-                $"Observation revision {region.Revision} does not match expected revision {expectedRevision}.",
+                $"Observation revision {basis.Revision} does not match expected revision {expectedRevision}.",
                 RegionGap.IncompleteInterval);
-        if (request.ExpectedSources is not null && !SourceObservations.SameSources(region.Sources, request.ExpectedSources))
+        if (request.ExpectedSources is not null && !SourceObservations.SameSources(basis.Sources, request.ExpectedSources))
             return Gap(SpaceReplayGapKind.IncompatibleRevision,
                 "Observation sources, transforms, worksets, or revisions do not match expected sources.",
                 RegionGap.IncompleteInterval);
@@ -115,16 +150,13 @@ public static partial class SpaceReplay {
         var question = request.Question;
         if (question is null)
             return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
-        if (question.UnknownFields() is { Count: > 0 } extraQuestionFields)
-            return Gap(SpaceReplayGapKind.UnsupportedQuestion,
-                $"Unknown question field(s): {string.Join(", ", extraQuestionFields)}.");
         var isSceneQuestion = question.Kind == SpaceReplayQuestionKind.Scene;
 
         // 2. Source availability, basis completeness, and rigid-frame validation.
         // Clearance/routing/exploration questions fail closed on unloaded or nested sources;
         // scene projections keep missing sources visible and disclose them in Omissions & Completeness.
         if (!isSceneQuestion) {
-            foreach (var source in region.Sources) {
+            foreach (var source in basis.Sources) {
                 if (source.Availability != SceneSourceState.Loaded)
                     return Gap(SpaceReplayGapKind.UnloadedSource,
                         source.Revision.Reason == RevisionUnavailableReason.Nested
@@ -134,13 +166,13 @@ public static partial class SpaceReplay {
             }
         }
 
-        if (!SourceObservations.HasBasis(region.Sources, region.HostDocumentKey!, region.Revision, region.Fence))
+        if (!SourceObservations.HasBasis(basis.Sources, basis.HostDocumentKey!, basis.Revision, basis.Fence))
             return Gap(SpaceReplayGapKind.IncompleteBasis,
                 "Observation lacks complete SDK DocumentBasisRef, valid transforms, or unique placements across sources.",
                 RegionGap.IncompleteInterval);
 
-        var sourceFrames = new Dictionary<Placement, (SourceObservation Obs, Frame3 Frame)>(region.Sources.Count);
-        foreach (var source in region.Sources) {
+        var sourceFrames = new Dictionary<Placement, (SourceObservation Obs, Frame3 Frame)>(basis.Sources.Count);
+        foreach (var source in basis.Sources) {
             if (!Frame3.TryFromMatrix(source.ToHost, out var frame) || !frame.IsRigid
                 || (source.Placement.LinkUniqueId is null && !frame.IsIdentity))
                 return Gap(SpaceReplayGapKind.InvalidSnapshot,
@@ -187,9 +219,9 @@ public static partial class SpaceReplay {
 
         // 4. Validate placement inventory and apply each placement transform ONCE via Geometry.cs.
         var snapshotSources = snapshot.Sources ?? [];
-        if (snapshotSources.Count != region.Sources.Count)
+        if (snapshotSources.Count != basis.Sources.Count)
             return Gap(SpaceReplayGapKind.InvalidSnapshot,
-                $"Snapshot source count ({snapshotSources.Count}) does not match region source count ({region.Sources.Count}).");
+                $"Snapshot source count ({snapshotSources.Count}) does not match basis source count ({basis.Sources.Count}).");
 
         var seenPlacements = new HashSet<Placement>();
         var seenIndexes = new HashSet<int>();
@@ -281,8 +313,8 @@ public static partial class SpaceReplay {
                 rows.ToArray(), rowTriOffsets.ToArray(), tris.ToArray(), elements, src.LinkInstanceId));
         }
 
-        // 5. Execute the requested question through canonical SearchedRegion & RouteCoverage gates.
-        var ctx = new ReplayContext(snapshot, provenance, effectiveRegions, replayedSources, allAcquisitions, clock, cancellation);
+        // 5. Execute the requested question through ONE SpaceCoverage.Cover gate.
+        var ctx = new ReplayContext(snapshot, provenance, replayedSources, allAcquisitions, clock, cancellation);
         return question.Kind switch {
             SpaceReplayQuestionKind.Route => ExecuteRoute(ctx, question.Route),
             SpaceReplayQuestionKind.Clearance => ExecuteClearance(ctx, question.Clearance),
@@ -325,9 +357,6 @@ public static partial class SpaceReplay {
         var question = request.Question;
         if (question is null)
             return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
-        if (question.UnknownFields() is { Count: > 0 } extraQuestionFields)
-            return Gap(SpaceReplayGapKind.UnsupportedQuestion,
-                $"Unknown question field(s): {string.Join(", ", extraQuestionFields)}.");
 
         SpaceReplayResponse NeedBox(Aabb box, string label) =>
             Gap(SpaceReplayGapKind.OutsideReach,

@@ -46,86 +46,106 @@ public sealed record SourceChangeDelta(
 /// and the prior acquisition remains valid as-is at the new basis.</summary>
 public sealed record RegionRebaseResult(RegionRebase Rebase, SearchedRegion? Region);
 
-public static class SearchedRegionExtensions {
-    /// <summary>A stale observation may be rechecked, but only a null result authorizes a hit.</summary>
-    public static RegionGap? CoverageGap(this SearchedRegion searched, SearchedRegion asked) {
-        if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
-        if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
-        if (!searched.Reach.Contains(asked.Reach) || !searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
-        if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
-        if (searched.HasWithholdingOmission(asked.Reach)) return RegionGap.Omitted;
-        if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
-            return RegionGap.IncompleteInterval;
-        return null;
-    }
+/// <summary>Compiled coverage requirement for one spatial question.</summary>
+public sealed record CoverageAsk(EvidenceBasis ExpectedBasis, Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules);
 
-    /// <summary>
-    ///     Evaluates exact multi-region coverage over a union of compatible <see cref="SearchedRegion" />s
-    ///     using <see cref="BoxCoverage.IsCovered" /> (never a bounding-box hull). Any uncovered strip,
-    ///     withholding omission, unloaded source, broader rule, or basis mismatch returns a named <see cref="RegionGap" />.
-    /// </summary>
-    public static RegionGap? CoverageGap(this IReadOnlyList<SearchedRegion> regions, SearchedRegion asked) {
-        if (regions is null || regions.Count == 0) return RegionGap.OutsideReach;
-        if (regions.Count == 1) return regions[0].CoverageGap(asked);
+/// <summary>Proven coverage over one <see cref="EvidenceBasis" />. Constructible ONLY by <see cref="SpaceCoverage.Cover" />.</summary>
+public sealed record Coverage {
+    internal Coverage(EvidenceBasis basis, Aabb box, SpaceDetail detail, IReadOnlyList<SearchedBox> contributing) =>
+        (this.Basis, this.Box, this.Detail, this.Contributing) = (basis, box, detail, contributing);
+    public EvidenceBasis Basis { get; }
+    public Aabb Box { get; }
+    public SpaceDetail Detail { get; }
+    public IReadOnlyList<SearchedBox> Contributing { get; }
+}
 
-        var eligibleBoxes = new List<Aabb>(regions.Count);
-        var sawOmitted = false;
-        var sawIncomplete = false;
-        var sawBroader = false;
-        var sawOutside = false;
-        var sawOtherOpening = false;
-        var sawOtherDoc = false;
-        var askedHasBasis = asked.HasBasis();
+/// <summary>Result of <see cref="SpaceCoverage.Cover" />: either proven <see cref="Coverage" /> or a named <see cref="Gap" />.</summary>
+public readonly record struct CoverageResult(Coverage? Covered, SpaceReplayGap? Gap) {
+    public bool IsCovered => this.Covered is not null;
+}
 
-        foreach (var region in regions) {
-            if (asked.HostDocumentKey != region.HostDocumentKey) { sawOtherDoc = true; continue; }
-            if (asked.Fence != region.Fence) { sawOtherOpening = true; continue; }
-            if (!region.Rules.CoversBox(region.Reach)) { sawOutside = true; continue; }
-            if (!region.Rules.AcquisitionRequested || !Narrows(asked.Rules, region.Rules)) { sawBroader = true; continue; }
-            if (region.HasWithholdingOmission(asked.Reach)) { sawOmitted = true; continue; }
-            if (!region.HasBasis() || !askedHasBasis || !SourceObservations.SameSources(region.Sources, asked.Sources)) {
-                sawIncomplete = true;
+/// <summary>Single coverage authority for <c>Pe.Space</c>. Filters <see cref="SearchedBox" />es by ordered
+/// <see cref="SpaceDetail" /> and individual rule dominance, checks scoped omissions, and proves exact multi-box
+/// union coverage via <see cref="BoxCoverage.IsCovered" /> (never a hull).</summary>
+public static class SpaceCoverage {
+    public static CoverageResult Cover(EvidenceBasis basis, IReadOnlyList<SearchedBox>? searchedBoxes, CoverageAsk ask) {
+        static CoverageResult Fail(SpaceReplayGapKind kind, string reason, RegionGap rg, Omission? om = null, Aabb? need = null) =>
+            new(null, new SpaceReplayGap(kind, reason, rg, Placement: om?.Placement, SubjectUniqueId: om?.SubjectUniqueId,
+                NeededBox: need is { } b ? SpaceReplayGap.AcquirableBox(b) : null));
+
+        if (ask.ExpectedBasis.HostDocumentKey != basis.HostDocumentKey)
+            return Fail(SpaceReplayGapKind.OtherDocument, "Question targets a different document than the persisted observation.", RegionGap.OtherDocument);
+        if (ask.ExpectedBasis.Fence != basis.Fence)
+            return Fail(SpaceReplayGapKind.OtherOpening, "Question targets a different opening fence than the persisted observation.", RegionGap.OtherOpening);
+        if (basis.Revision != ask.ExpectedBasis.Revision || !HasCompleteBasis(basis) || !HasCompleteBasis(ask.ExpectedBasis)
+            || !SourceObservations.SameSources(basis.Sources, ask.ExpectedBasis.Sources))
+            return Fail(SpaceReplayGapKind.IncompatibleRevision, "Persisted observation lacks matching complete source basis.", RegionGap.IncompleteInterval);
+        if (searchedBoxes is not { Count: > 0 })
+            return Fail(SpaceReplayGapKind.OutsideReach, "No searched box covers the requested reach.", RegionGap.OutsideReach, need: ask.Box);
+
+        var eligible = new List<SearchedBox>(searchedBoxes.Count);
+        var eligibleBoxes = new List<Aabb>(searchedBoxes.Count);
+        bool sawBroader = false, sawBoxOmitted = false, hasGlobalOmission = false;
+        Omission? firstOmission = null;
+
+        foreach (var sb in searchedBoxes) {
+            if (!BoxCoverage.IsValid(sb.Box)) continue;
+            if (sb.Detail < ask.Detail || !RulesDominate(sb.Rules, ask.Rules, ask.Detail)) { sawBroader = true; continue; }
+            if (FindWithholdingOmission(sb.Omissions, ask.Box, ask.Detail, out var isGlobal) is { } om) {
+                firstOmission ??= om;
+                if (isGlobal) hasGlobalOmission = true; else sawBoxOmitted = true;
                 continue;
             }
-            eligibleBoxes.Add(region.Reach);
+            eligible.Add(sb);
+            eligibleBoxes.Add(sb.Box);
         }
 
-        if (sawOmitted) return RegionGap.Omitted;
-        if (eligibleBoxes.Count > 0) {
-            return BoxCoverage.IsCovered(eligibleBoxes, asked.Reach) ? null : RegionGap.OutsideReach;
+        if (hasGlobalOmission)
+            return Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an unread-source or partial-geometry omission.", RegionGap.Omitted, firstOmission);
+        if (eligibleBoxes.Count > 0 && BoxCoverage.IsCovered(eligibleBoxes, ask.Box))
+            return new CoverageResult(new Coverage(basis, ask.Box, ask.Detail, eligible), null);
+        if (sawBoxOmitted)
+            return Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an intersecting or unlocated omission.", RegionGap.Omitted, firstOmission);
+        if (eligibleBoxes.Count > 0)
+            return Fail(SpaceReplayGapKind.OutsideReach, "Requested reach crosses outside the observation's proven searched boxes.", RegionGap.OutsideReach, need: ask.Box);
+        return sawBroader
+            ? Fail(SpaceReplayGapKind.BroaderRules, "Requested rules or detail exceed what the persisted observation captured.", RegionGap.BroaderRules)
+            : Fail(SpaceReplayGapKind.OutsideReach, "No valid searched box covers the requested reach.", RegionGap.OutsideReach, need: ask.Box);
+    }
+
+    internal static bool HasCompleteBasis(EvidenceBasis basis) =>
+        SourceObservations.HasBasis(basis.Sources, basis.HostDocumentKey, basis.Revision, basis.Fence)
+        && basis.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+
+    private static bool RulesDominate(SpaceCaptureRules searched, SpaceCaptureRules asked, SpaceDetail askDetail) =>
+        (!asked.AcquisitionRequested || searched.AcquisitionRequested)
+        && (askDetail == SpaceDetail.Outline || searched.AcquisitionRequested)
+        && asked.Sources.All(searched.Sources.Contains) && asked.Kinds.All(searched.Kinds.Contains)
+        && (searched.Categories.Count == 0 || (asked.Categories.Count > 0 && asked.Categories.All(c => searched.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))))
+        && (searched.Layers.Count == 0 || asked.Layers.SequenceEqual(searched.Layers))
+        && searched.Exclusions.All(asked.Exclusions.Contains);
+
+    private static Omission? FindWithholdingOmission(IReadOnlyList<Omission>? omissions, Aabb askBox, SpaceDetail askDetail, out bool isGlobal) {
+        isGlobal = false;
+        if (omissions is not { Count: > 0 }) return null;
+        Omission? boxLocal = null;
+        foreach (var o in omissions) {
+            if (o.Reason is CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested) { isGlobal = true; return o; }
+            if (o.Reason == CoverageReason.Approximate && askDetail == SpaceDetail.Outline) continue;
+            if (o.Box is not { } box || box.Overlaps(askBox)) boxLocal ??= o;
         }
-        if (sawIncomplete) return RegionGap.IncompleteInterval;
-        if (sawBroader) return RegionGap.BroaderRules;
-        if (sawOutside) return RegionGap.OutsideReach;
-        if (sawOtherOpening) return RegionGap.OtherOpening;
-        if (sawOtherDoc) return RegionGap.OtherDocument;
-        return RegionGap.OutsideReach;
+        return boxLocal;
     }
+}
 
-    /// <summary>
-    ///     Checks compatibility of <paramref name="searched" /> with <paramref name="asked" /> on every axis except
-    ///     spatial reach containment, so callers can decide whether <paramref name="searched" /> may participate in a
-    ///     multi-region union or needs SDK rebase (<see cref="RegionGap.IncompleteInterval" />).
-    /// </summary>
-    public static RegionGap? CompatibilityGapIgnoringReach(this SearchedRegion searched, SearchedRegion asked) {
-        if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
-        if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
-        if (!searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
-        if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
-        if (searched.HasWithholdingOmission(asked.Reach)) return RegionGap.Omitted;
-        if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
-            return RegionGap.IncompleteInterval;
-        return null;
-    }
+public static class SearchedRegionExtensions {
+    public static IReadOnlyList<SearchedBox> ToSearchedBoxes(this SearchedRegion region) =>
+        region.Rules.CoversBox(region.Reach) ? [new SearchedBox(region.Reach, region.Rules.Detail, region.ToCaptureRules(), region.Omissions)] : [];
 
-    /// <summary>True when any omission in <paramref name="searched" /> withholds <paramref name="askedReach" />.</summary>
-    public static bool HasWithholdingOmission(this SearchedRegion searched, Aabb askedReach) =>
-        searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
-            || o.Box is not { } box || box.Overlaps(askedReach));
+    public static CoverageAsk ToCoverageAsk(this SearchedRegion asked) =>
+        new(asked.ToBasis(), asked.Reach, asked.Rules.Detail, asked.ToCaptureRules());
 
-    private static bool HasBasis(this SearchedRegion region) =>
-        SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence)
-        && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+    private static bool HasBasis(this SearchedRegion region) => SpaceCoverage.HasCompleteBasis(region.ToBasis());
 
     /// <summary>One axis-aligned search must witness all eight corners. A null reach denotes the whole model.</summary>
     public static bool CoversBox(this Resolved rules, Aabb box) {
@@ -354,13 +374,4 @@ public static class SearchedRegionExtensions {
         string.IsNullOrWhiteSpace(subject.Category)
             ? $"{subject.UniqueId} (id {subject.ElementId})"
             : $"{subject.Category} {subject.UniqueId} (id {subject.ElementId})";
-
-    private static bool Narrows(Resolved asked, Resolved searched) =>
-        asked.Representation == searched.Representation
-        && asked.Sources.All(searched.Sources.Contains)
-        && asked.Kinds.All(searched.Kinds.Contains)
-        && (searched.Categories.Count == 0
-            || (asked.Categories.Count > 0 && asked.Categories.All(c => searched.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))))
-        && (searched.Layers.Count == 0 || asked.Layers.SequenceEqual(searched.Layers))
-        && searched.Exclusions.All(asked.Exclusions.Contains);
 }

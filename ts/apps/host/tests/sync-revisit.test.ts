@@ -25,13 +25,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { contentIdOf } from "../src/sync-digest.ts";
 import { settle } from "./effect-test.ts";
 import { bootSpaceHost } from "./space-host.ts";
-import {
-  IDENTITY,
-  RUNNER_BINARY,
-  boxCorners,
-  encodeSolidBoxChunk,
-  type Aabb,
-} from "./space-fixtures.ts";
+import { IDENTITY, RUNNER_BINARY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
 
 const DOC = documentKeySchema.parse("doc-sync-revisit");
 const FENCE = { incarnationId: "inc-sync", openId: "open-sync-1", keyEpoch: 1 };
@@ -61,25 +55,27 @@ const snapshotOf = (revision: number, observedAt: string, withBeam: boolean) => 
     observedAt,
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
+    basis: {
       hostDocumentKey: DOC,
       fence: FENCE,
       revision,
-      reach: REACH,
-      rules: {
-        sources: ["Host"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: REACH,
-        reach: [boxCorners(REACH)],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
       sources: [source],
     },
+    searchedBoxes: [
+      {
+        box: REACH,
+        detail: "mesh",
+        rules: {
+          sources: ["Host"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          acquisitionRequested: true,
+        },
+        omissions: [],
+      },
+    ],
     coverage: [],
     sources: [
       {

@@ -94,15 +94,18 @@ public sealed class SpaceEngineWave2Tests {
         return pts.ToArray();
     }
 
-    private static SearchedRegion RegionFor(
+    private static (EvidenceBasis Basis, IReadOnlyList<SearchedBox> Boxes) BoxFor(
         Aabb reach,
         IReadOnlyList<SourceObservation> sources,
         IReadOnlyList<Omission>? omissions = null
-    ) => new("host-doc", OpenFence, 9, reach,
-        new Resolved(
-            sources.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray(),
-            [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCorners(reach)], SpaceRepresentations.NativeMesh, true),
-        omissions ?? [], sources);
+    ) => (
+        new EvidenceBasis("host-doc", OpenFence, 9, sources),
+        [new SearchedBox(reach, SpaceDetail.Mesh,
+            new SpaceCaptureRules(
+                sources.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray(),
+                [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
+            omissions ?? [])]
+    );
 
     private static SceneLevels MakeLevels(params (string Name, double ElevFt)[] levels) => new(
         [new SceneLevelSource(0, "host-doc", null, "host-doc", "loaded", levels.Length, [], null)],
@@ -126,9 +129,10 @@ public sealed class SpaceEngineWave2Tests {
         var reachB = new Aabb(16, 0, -5, 32, 20, 12);
         var sources = new[] { HostObs(), LinkObs("inst-rot", RotatedLink), LinkObs("inst-ref", ReflectedLink) };
 
+        var (basisA, boxesA) = BoxFor(reachA, sources);
         var snapA = new SpaceObservationSnapshot(
             1, "obs-a", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reachA, sources), [],
+            basisA, boxesA, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(101, "beam-host", hostBeam.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
@@ -147,9 +151,10 @@ public sealed class SpaceEngineWave2Tests {
             [hostBeam.Ref, floorSlab.Ref, ceilingPanel.Ref, linkColumn.Ref],
             Levels: MakeLevels(("Level 1", 0.0), ("Level 2", 12.0)));
 
+        var (basisB, boxesB) = BoxFor(reachB, sources);
         var snapB = new SpaceObservationSnapshot(
             1, "obs-b", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reachB, sources), [],
+            basisB, boxesB, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(102, "floor-1", floorSlab.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
@@ -295,9 +300,10 @@ public sealed class SpaceEngineWave2Tests {
     public void Sweep_UnloadedLinkSource_ReturnsHonestGap_NeverFullClear() {
         var reach = new Aabb(0, 0, 0, 20, 20, 12);
         var sources = new[] { HostObs(), LinkObs("unloaded-link", Identity, SceneSourceState.Unloaded) };
+        var (unloadedBasis, unloadedBoxes) = BoxFor(reach, sources);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-unloaded-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reach, sources), [],
+            unloadedBasis, unloadedBoxes, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", []),
                 new PlacedSourceSnapshot(1, SourceKind.RevitLink, sources[1].Placement, "", [])
@@ -325,9 +331,10 @@ public sealed class SpaceEngineWave2Tests {
         var reach = new Aabb(0, 0, 0, 25, 25, 12);
         var sources = new[] { HostObs(), LinkObs("missing-link", Identity, SceneSourceState.Unloaded) };
 
+        var (parityBasis, parityBoxes) = BoxFor(reach, sources);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-scene-parity-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reach, sources), [],
+            parityBasis, parityBoxes, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(301, "beam-focus", focusBeam.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
@@ -409,9 +416,10 @@ public sealed class SpaceEngineWave2Tests {
         var ctxBox = EncodeSolidBox("host-doc", 402, "ctx-extra", "Walls", new Aabb(6, 8, 5, 8, 9, 7));
         var reach = new Aabb(0, 0, 0, 20, 20, 12);
         var sources = new[] { HostObs() };
+        var (truncBasis, truncBoxes) = BoxFor(reach, sources);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-scene-trunc-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reach, sources), [],
+            truncBasis, truncBoxes, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(401, "beam-present", focusBeam.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
@@ -464,9 +472,10 @@ public sealed class SpaceEngineWave2Tests {
         var boxB = EncodeSolidBox("host-doc", 502, "box-b", "Walls", new Aabb(4, 0, 0, 6, 2, 2)); // 12 tris
         var reach = new Aabb(-1, -1, -1, 10, 10, 10);
         var sources = new[] { HostObs() };
+        var (cacheBasis, cacheBoxes) = BoxFor(reach, sources);
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-cache-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
-            RegionFor(reach, sources), [],
+            cacheBasis, cacheBoxes, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(501, "box-a", boxA.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None)
@@ -511,7 +520,7 @@ public sealed class SpaceEngineWave2Tests {
             .ToArray();
         var complete = new SpatialEvidence(
             "host-doc", 9, FixedObservedAt, SpatialEvidence.HostInternalFt,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid], [], [], reach, [BoxCorners(reach)], SpaceRepresentations.NativeMesh, true),
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid], [], [], reach, [BoxCorners(reach)], SpaceDetail.Mesh, true),
             [loaded], acq, []);
 
         Assert.That(complete.HasCompleteCoverage(), Is.True);

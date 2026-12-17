@@ -19,14 +19,17 @@ public sealed partial class CorridorRouter {
             return "Nested attached link was not acquired; corridor clearance is unknown.";
         var gate = evidence.Resolved;
         // Resolved categories describe the rows found. The search must have admitted every category.
-        var asked = new SearchedRegion(evidence.DocumentKey, region.Fence, revision, this.Corridor,
-            gate with { Categories = [] }, [], evidence.Sources);
+        var ask = new CoverageAsk(
+            new EvidenceBasis(evidence.DocumentKey, region.Fence, revision, evidence.Sources),
+            this.Corridor,
+            SpaceDetail.Mesh,
+            new SpaceCaptureRules(gate.Sources, [], gate.Kinds, gate.Layers, gate.Exclusions, gate.AcquisitionRequested));
         if (region.Reach != this.Corridor || region.Rules.Scope != this.Corridor || region.Omissions.Count != 0
-            || region.CoverageGap(asked) is not null)
+            || !SpaceCoverage.Cover(region.ToBasis(), region.ToSearchedBoxes(), ask).IsCovered)
             return "No complete matching corridor search.";
         var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);
         var uncertain = evidence.Coverage.Count != 0 || evidence.Sources.Any(s => s.Availability != SceneSourceState.Loaded)
-            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != SpaceRepresentations.NativeMesh
+            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Detail < SpaceDetail.Mesh
             || !gate.Kinds.Contains(PrimKind.Solid) || !gate.Kinds.Contains(PrimKind.Mesh)
             || !categories.SetEquals(sources.SelectMany(s => s.Rows).Select(row => row.Category))
             || !new HashSet<SourceKind>(gate.Sources).SetEquals(sources.Select(s => s.Kind))

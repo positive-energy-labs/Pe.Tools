@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RevitTransport } from "@pe/host-core";
 import { ingestSpaceStaging } from "@pe/host-core/space";
-import { boxCorners, encodeSolidBoxChunk, type Aabb } from "../tests/space-fixtures.ts";
+import { encodeSolidBoxChunk, type Aabb } from "../tests/space-fixtures.ts";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Effect, Layer, Stream } from "effect";
 import { desktopHostLayer } from "../src/compose.ts";
@@ -89,25 +89,13 @@ function chaddsSeed(scenePath: string): Seed {
     observedAt: "2026-12-17T09:00:00Z",
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
+    basis: {
       hostDocumentKey: DOC,
       fence: FENCE,
       revision: REVISION,
-      reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: reach,
-        reach: [],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
       sources,
     },
+    searchedBoxes: [],
     coverage: meta.evidence.coverage,
     sources: sources.map((s: any, i: number) => ({
       sourceIndex: i,
@@ -169,25 +157,27 @@ function worldSeed(): Seed {
     observedAt: "2026-12-17T09:00:00Z",
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
+    basis: {
       hostDocumentKey: DOC,
       fence: FENCE,
       revision: REVISION,
-      reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: reach,
-        reach: [boxCorners(reach)],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
       sources: [source],
     },
+    searchedBoxes: [
+      {
+        box: reach,
+        detail: "mesh",
+        rules: {
+          sources: ["Host", "RevitLink"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          acquisitionRequested: true,
+        },
+        omissions: [],
+      },
+    ],
     coverage: [],
     sources: [
       {

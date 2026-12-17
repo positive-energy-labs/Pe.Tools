@@ -94,21 +94,6 @@ public sealed record Handle(
     string? LinkInstanceUniqueId = null
 );
 
-/// <summary>Single canonical wire spellings for <see cref="Resolved.Representation" /> shared by native
-///     acquisition, scene projection, and offline replay coverage checks.</summary>
-public static class SpaceRepresentations {
-    public const string NativeMesh = "native-mesh";
-    public const string Overview = "overview";
-    public const string None = "none";
-
-    public static string For(SceneContextRepresentation context) => context switch {
-        SceneContextRepresentation.Meshes => NativeMesh,
-        SceneContextRepresentation.Overview => Overview,
-        SceneContextRepresentation.None => None,
-        _ => throw new ArgumentOutOfRangeException(nameof(context), context, "Unsupported scene context representation.")
-    };
-}
-
 /// <summary>
 ///     The options a verb actually ran with, after defaults were applied. Never null and never a
 ///     silence: a caller who passed no filter reads back <c>Kinds: [Solid, Mesh]</c> and the sources
@@ -123,7 +108,7 @@ public sealed record Resolved(
     IReadOnlyList<SubjectExclusion> Exclusions,
     Aabb? Scope = null,
     IReadOnlyList<IReadOnlyList<double>>? Reach = null,
-    string Representation = SpaceRepresentations.NativeMesh,
+    SpaceDetail Detail = SpaceDetail.Mesh,
     bool AcquisitionRequested = true
 );
 

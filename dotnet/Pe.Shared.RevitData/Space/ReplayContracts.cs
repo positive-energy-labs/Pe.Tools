@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 
 namespace Pe.Shared.RevitData.Space;
@@ -19,6 +18,7 @@ public static class SpaceReplayProtocol {
 
     public static JsonSerializerSettings CreateJsonSettings() => new() {
         NullValueHandling = NullValueHandling.Ignore,
+        MissingMemberHandling = MissingMemberHandling.Error,
         DateTimeZoneHandling = DateTimeZoneHandling.Utc,
         ContractResolver = new CamelCasePropertyNamesContractResolver {
             NamingStrategy = new CamelCaseNamingStrategy {
@@ -124,22 +124,21 @@ public sealed record PlacedSourceSnapshot(
     string? SdkSource = null
 );
 
-/// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
-/// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.
-/// When composed from multiple compatible searched regions, <see cref="Regions" /> is the sole coverage authority and holds
-/// each exact constituent region. <see cref="Region" /> is then only the shared identity/basis summary: its rules carry one
-/// reach box per constituent, so it never certifies coverage on its own (a reader that drops <see cref="Regions" /> gets a gap).</summary>
+/// <summary>Immutable persisted observation snapshot binding observation identity, one attested
+/// <see cref="EvidenceBasis" /> (host document, opening fence, revision, and full source placement inventory),
+/// exact single-box <see cref="SearchedBoxes" /> (empty for focus-only/no-context captures; never a hull),
+/// placed elements, and content-addressed chunks.</summary>
 public sealed record SpaceObservationSnapshot(
     int SchemaVersion,
     string ObservationId,
     DateTime ObservedAt,
     string RuleVersion,
     string Frame,
-    SearchedRegion Region,
+    EvidenceBasis Basis,
+    IReadOnlyList<SearchedBox> SearchedBoxes,
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
-    IReadOnlyList<SearchedRegion>? Regions = null,
     SceneLevels? Levels = null
 );
 
@@ -159,13 +158,7 @@ public sealed record SweepClearanceRequest(
     double HeightFt,
     double ClearanceFt,
     FilterRequest? Filter = null
-) {
-    [JsonExtensionData(WriteData = false)]
-    private IDictionary<string, JToken>? _unknownFields;
-
-    public IReadOnlyList<string> UnknownFields() =>
-        this._unknownFields is { Count: > 0 } extra ? extra.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() : [];
-}
+);
 
 /// <summary>Point containment query against closed solids in host internal feet.</summary>
 public sealed record PointContainmentRequest(
@@ -274,13 +267,7 @@ public sealed record SpaceReplayQuestion(
     ProbeRequest? Probe = null,
     SweepRequest? Sweep = null,
     SceneReplayRequest? Scene = null
-) {
-    [JsonExtensionData(WriteData = false)]
-    private IDictionary<string, JToken>? _unknownFields;
-
-    public IReadOnlyList<string> UnknownFields() =>
-        this._unknownFields is { Count: > 0 } extra ? extra.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray() : [];
-}
+);
 
 /// <summary>Named refusal describing why an offline replay could not certify an answer.
 /// When <see cref="Kind" /> is <see cref="SpaceReplayGapKind.OutsideReach" />, <see cref="NeededBox" />

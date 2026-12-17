@@ -15,7 +15,6 @@ import {
   REFLECTED_LINK,
   ROTATED_LINK,
   RUNNER_BINARY,
-  boxCorners,
   encodeSolidBoxChunk,
   type Aabb,
 } from "./space-fixtures.ts";
@@ -72,25 +71,27 @@ export function snapshotOf(opts: {
     observedAt: opts.observedAt,
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
+    basis: {
       hostDocumentKey: DOC,
       fence: FENCE,
       revision: opts.revision,
-      reach: opts.reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: opts.reach,
-        reach: [boxCorners(opts.reach)],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
       sources: opts.sources,
     },
+    searchedBoxes: [
+      {
+        box: opts.reach,
+        detail: "mesh",
+        rules: {
+          sources: ["Host", "RevitLink"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          acquisitionRequested: true,
+        },
+        omissions: [],
+      },
+    ],
     coverage: [],
     sources: opts.sources.map((s, i) => ({
       sourceIndex: i,
