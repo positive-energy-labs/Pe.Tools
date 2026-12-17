@@ -3,6 +3,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import type { Refusal } from "@pe/host-internal/refused";
 import { isPageDeniedOperation, resolveOperationIntent } from "./capability-act.ts";
 import { isTsOnlyOperationKey } from "@pe/product-catalog/operations";
+import { HISTORY_COMPARE_HEADER, HISTORY_POINT_HEADER } from "@pe/host-core/selection";
 import { operationDeclaration, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "./desktop-config.ts";
 import { pageSeenCodes } from "./page-publication.ts";
@@ -1332,6 +1333,14 @@ export function createPagesHandler(
             ...(expected && {
               [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
             }),
+            // The History side this Page views travels on, never stripped (r-host-page-door-point):
+            // `/call` then refuses it as History does (local callers only; point reads only).
+            ...Object.fromEntries(
+              [HISTORY_POINT_HEADER, HISTORY_COMPARE_HEADER].flatMap((name) => {
+                const value = request.headers.get(name);
+                return value === null ? [] : [[name, value]];
+              }),
+            ),
           },
           {
             key: bare,

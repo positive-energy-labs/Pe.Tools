@@ -626,7 +626,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect([200, 202], published.text).toContain(published.status);
         const podLoad = mintPageLoad("page:@pages/space-pod", DOC, Date.now(), null, false);
-        const viaPod = async (input: unknown) => {
+        const podCall = async (
+          key: string,
+          request: unknown,
+          extra: Record<string, string> = {},
+        ) => {
           const res = await fetch(
             `${offline.baseUrl}/pages/space-pod/call?target=${encodeURIComponent(DOC)}`,
             {
@@ -635,13 +639,22 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
                 origin: "null",
                 "content-type": "application/json",
                 [PAGE_LOAD_HEADER]: reveal(podLoad),
+                ...extra,
               },
-              body: JSON.stringify({ key: "space.query", request: input }),
+              body: JSON.stringify({ key, request }),
             },
           );
           const text = await res.text();
-          expect(res.status, text).toBe(200);
-          return JSON.parse(text) as Record<string, any>;
+          let json: any = null;
+          try {
+            json = JSON.parse(text);
+          } catch {}
+          return { status: res.status, text, json };
+        };
+        const viaPod = async (input: unknown) => {
+          const res = await podCall("space.query", input);
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
         };
 
         /* ── 3. A new covered question, every door, identical to direct replay ────────── */
@@ -876,6 +889,17 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "answered",
           pointLabel("analysis", [emptyId]),
         ]);
+        // r-host-page-door-point: the point a Pod views travels on to /call, never stripped. History
+        // is local (a local person or Pea), so a Page at a point is refused there, never answered live.
+        const podAtPoint = await podCall(
+          "space.query",
+          { documentKey: DOC, question: route },
+          { "x-pe-history-point": pointId },
+        );
+        expect([podAtPoint.status, podAtPoint.json?.error?.code]).toEqual([
+          403,
+          "history.local-only",
+        ]);
         // Failure Exercise #1: a valid, verified observation ID that the point never held.
         const outside = await atPoint("space.query", {
           observationId: emptyId,
@@ -1023,31 +1047,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         ]);
         // r-host-space-query-axes: a Page asks retained evidence only. Its document alone selects
         // nothing even with Revit open, so a Pod never acquires, whatever the question needs.
-        const podLive = await fetch(
-          `${offline.baseUrl}/pages/space-pod/call?target=${encodeURIComponent(DOC)}`,
-          {
-            method: "POST",
-            headers: {
-              origin: "null",
-              "content-type": "application/json",
-              [PAGE_LOAD_HEADER]: reveal(podLoad),
-            },
-            body: JSON.stringify({
-              key: "space.query",
-              request: {
-                documentKey: DOC,
-                question: {
-                  kind: "route",
-                  route: { ...ROUTE, to: { ...ROUTE.to, point: [43, 10, 6] } },
-                },
-              },
-            }),
-          },
-        );
-        expect([podLive.status, ((await podLive.json()) as any)?.error?.code]).toEqual([
-          400,
-          "read.invalid",
-        ]);
+        const podLive = await podCall("space.query", {
+          documentKey: DOC,
+          question: { kind: "route", route: { ...ROUTE, to: { ...ROUTE.to, point: [43, 10, 6] } } },
+        });
+        expect([podLive.status, podLive.json?.error?.code]).toEqual([400, "read.invalid"]);
         expect(wire.count() - settled, "covered or held asks never ask a connected Revit").toBe(0);
       } finally {
         await offline.close();
