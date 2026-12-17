@@ -232,7 +232,12 @@ public static partial class SpaceReplay {
             return null;
         }
 
-        internal ContainmentCheckResult ClassifyPoints(List<ReplayedSource> activeSources, Filter filter, Vec3[] points) {
+        internal ContainmentCheckResult ClassifyPoints(
+            List<ReplayedSource> activeSources,
+            Filter filter,
+            Vec3[] points,
+            SubjectExclusion? skipSubject = null
+        ) {
             SubjectExclusion? unknownSubject = null;
             Handle? unknownHandle = null;
             string? unknownReason = null;
@@ -242,6 +247,11 @@ public static partial class SpaceReplay {
                     this.Cancellation.ThrowIfCancellationRequested();
                     var row = src.Rows[r];
                     if (!filter.Wants(row, src.DocumentKey, src.Placement)) continue;
+                    if (skipSubject is not null
+                        && src.DocumentKey == skipSubject.DocumentKey
+                        && src.Placement == skipSubject.Placement
+                        && row.UniqueId == skipSubject.SubjectUniqueId)
+                        continue;
 
                     var overlapsAny = false;
                     for (var p = 0; p < points.Length; p++) {

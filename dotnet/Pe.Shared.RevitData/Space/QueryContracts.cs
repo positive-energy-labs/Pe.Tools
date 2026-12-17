@@ -16,6 +16,13 @@ public enum SweepClearanceVerdict {
 }
 
 /// <summary>One distinct obstructing subject observed within clearance along a swept polyline.</summary>
+/// <param name="SegmentIndex">Zero-based polyline segment index where the nearest contact occurs.</param>
+/// <param name="Subject">Placed subject identity of the obstructing element.</param>
+/// <param name="Handle">Obstacle handle metadata.</param>
+/// <param name="Verdict"><c>HIT</c> when penetrating or enclosed; <c>NEAR</c> when inside clearance.</param>
+/// <param name="DistanceFt">Signed host feet: below zero the swept profile runs into the solid by that much (intrudes); zero touches. A clean outward exit from a launch element at the path's start cap is not reported as an obstruction.</param>
+/// <param name="ClosestPoint">Closest surface witness point in host internal feet, or null when none.</param>
+/// <param name="SurfaceObservation">How the obstruction was witnessed (e.g. <c>surface-witness</c> or <c>enclosed-in-solid</c>).</param>
 public sealed record SweepObstruction(
     int SegmentIndex,
     SubjectExclusion Subject,
@@ -39,6 +46,13 @@ public sealed record SweepSegment(
 
 /// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting,
 /// aggregate host-derivable verdict, minimum clearance distance, and distinct obstructing subjects.</summary>
+/// <param name="Evidence">Stamped spatial evidence covering the swept reach.</param>
+/// <param name="Searched">Search accounting across sources, categories, candidates, and examined triangles.</param>
+/// <param name="Segments">Per-segment clearance verdicts in polyline order.</param>
+/// <param name="Ms">Elapsed sweep execution time in milliseconds.</param>
+/// <param name="Verdict">Aggregate host-derivable clearance verdict.</param>
+/// <param name="MinClearanceFt">Signed host feet: below zero the swept profile runs into the solid by that much (intrudes); zero touches. Null when no obstruction lies within clearance; a clean outward exit from a launch element at the path's start cap is not reported as an obstruction.</param>
+/// <param name="Obstructions">Distinct obstructing subjects ordered nearest first.</param>
 public sealed record SweepAnswer(
     SpatialEvidence Evidence,
     Searched Searched,
@@ -126,8 +140,25 @@ public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterReq
 /// </summary>
 public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
 
-/// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.</summary>
-public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
+/// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.
+/// Optional <paramref name="LaunchElement" /> is set only by the host (never from a caller filter) to ignore a verified
+/// outward start-cap exit at <c>Polyline[0]</c> while still blocking penetration, interior starts, and re-entry.</summary>
+/// <param name="Region">Declared host box region containing the polyline.</param>
+/// <param name="Polyline">Ordered host-coordinate triples (at least two points).</param>
+/// <param name="WidthFt">Positive profile width in host feet.</param>
+/// <param name="HeightFt">Positive profile height in host feet.</param>
+/// <param name="ClearanceFt">Nonnegative clearance margin in host feet.</param>
+/// <param name="Filter">Optional visibility filter.</param>
+/// <param name="LaunchElement">Optional host-supplied launch element for the start-cap exit rule.</param>
+public sealed record SweepRequest(
+    Region Region,
+    double[][] Polyline,
+    double WidthFt,
+    double HeightFt,
+    double ClearanceFt,
+    FilterRequest? Filter = null,
+    SubjectExclusion? LaunchElement = null
+);
 
 /// <summary>The filter as the wire spells it: enum names as strings, every axis optional.</summary>
 public sealed record FilterRequest(

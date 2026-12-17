@@ -36,8 +36,9 @@ const sampledMeasurementSchema = z.strictObject({
 
 /**
  * The swept profile, and nothing else. The host sweeps it along the pin's own `path` over the whole
- * pinned observation: no caller filter, exclusion or extra key can narrow what the engine sees, so a
- * host verdict is always over the unfiltered world (r-host-derive-filter-launders).
+ * pinned observation (supplying only the pin's verified subject as the engine's start-cap launch
+ * element): no caller filter, exclusion, launch element, or extra key can narrow what the engine
+ * sees, so a host verdict is always over the unfiltered world (r-host-derive-filter-launders).
  */
 const sweptProfileSchema = z.strictObject({
   widthFt: z.number().positive(),
