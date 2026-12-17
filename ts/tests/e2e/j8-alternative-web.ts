@@ -449,6 +449,7 @@ try {
   assert.equal(d.label, `Proposed · Alternative B, revision ${B.revision}`);
   assert.equal(new URL(s.url).searchParams.get("design"), `${B.id}:${B.revision}`);
   assert.equal(s.path, null, "picks are the person's, not the address's");
+  assert.equal(d.pinRefusal, "true", "a reloaded proposed picture is never offered for pinning");
   await shot(page, OUT, "j8w-6-reloaded-proposed.png");
 
   /* ── 7. A clash between proposals: from the proposed pipe toward the replacement duct ───── */
