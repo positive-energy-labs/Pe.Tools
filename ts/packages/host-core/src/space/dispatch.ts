@@ -147,30 +147,30 @@ const keep = Effect.fn("Space.keep")(function* (input: SpaceQueryInput, result: 
 
 /**
  * `space.query` for every caller. `point` is the History point this side views (the request's own
- * header, after Compare), or null.
+ * header, after Compare), or null. Only a live ask (its document alone, open in Revit) is kept as
+ * the document's saved answer to the question: a dated ask names other evidence than "now", so it
+ * never stands in for the live answer (r-host-keep-key-coarse).
  */
 export const answerSpace = Effect.fn("Space.answer")(function* (
   input: SpaceQueryInput,
   point: string | null,
-  /** False while a History point is held (Compare included): no live opening is read or acquired. */
+  /** False while a History point is held (Compare included) or for a Page: never acquires. */
   live: boolean,
 ) {
-  if (point !== null) return yield* querySpace(input, point);
-  const result = yield* answerOutsidePoint(input, live);
+  const key = documentKeySchema.safeParse(input.documentKey);
+  const open =
+    point === null && live && input.observationId === undefined && input.basis === undefined
+      ? (yield* (yield* RevitFleet).roster).documents.find(
+          (d) => key.success && d.act.key === key.data,
+        )
+      : undefined;
+  if (!open) return yield* querySpace(input, point);
+  const result = yield* askLive(input, open);
   yield* keep(input, result);
   return result;
 });
 
-const answerOutsidePoint = Effect.fn("Space.answerOutsidePoint")(function* (
-  input: SpaceQueryInput,
-  live: boolean,
-) {
-  if (!live || input.observationId !== undefined || input.basis !== undefined)
-    return yield* querySpace(input, null);
-  const key = documentKeySchema.safeParse(input.documentKey);
-  const roster = yield* (yield* RevitFleet).roster;
-  const open = key.success ? roster.documents.find((d) => d.act.key === key.data) : undefined;
-  if (!open) return yield* querySpace(input, null);
+const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, open: FleetDocument) {
   const basis = basisOf(open);
   const ask = Effect.fn("Space.askAtBasis")(function* () {
     const captures = yield* (yield* SpaceObservations).getByBasis(basis);

@@ -331,6 +331,15 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         ]);
         expect(live.wire.keys().length).toBe(wireBeforeAsk);
         recordedRoute = asked.json;
+        // r-host-keep-key-coarse: a dated ask of the same question names its evidence, not "now";
+        // it is answered (a fresh replay, its own timings) but never replaces the live saved answer.
+        const dated = await call("space.query", {
+          documentKey: DOC,
+          observationId: occupiedId,
+          question: { kind: "route", route: ROUTE },
+        });
+        expect(dated.json.status).toBe("answered");
+        expect(dated.json).not.toEqual(recordedRoute);
 
         // A History point taken now holds exactly the occupied capture as its Space evidence.
         const point = await live.http("/pe/history", { kind: "captured", document: DOC }, human);
