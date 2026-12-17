@@ -8,6 +8,7 @@
  * the `space.query` operation schema; everything here is the host's own persisted shape.
  */
 import { workKeySchema, type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
+import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -63,13 +64,16 @@ export interface DesignSelection {
 
 /** A retained side asked for its own saved answer: the only selection `ReadDoor.value` admits. */
 export interface SavedSelection extends DesignSelection {
-  readonly target: Exclude<SelectionTarget, { readonly kind: "live" }>;
+  readonly target: Extract<SelectionTarget, { readonly kind: "point" }>;
   readonly intent: "saved";
 }
 
 /** How a resolved side used evidence: always its own, plus any later evidence analysis admitted. */
-export interface SelectionLabel {
-  readonly intent: SelectionIntent;
-  readonly point: string | null;
-  readonly laterEvidence: ReadonlyArray<string>;
-}
+export type SelectionLabel = OpResponseOf<"space.query">["selection"];
+export const observedLabel = (intent: SelectionIntent, point: string | null): SelectionLabel => ({
+  origin: "observed",
+  alternative: null,
+  intent,
+  point,
+  laterEvidence: [],
+});

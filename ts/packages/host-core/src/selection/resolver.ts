@@ -12,7 +12,9 @@
  * - a host basis (live or dated): every capture of the newest model state read at that basis.
  */
 import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
-import { type DesignSelection, type SelectionLabel } from "./schema.ts";
+import { observedLabel, type DesignSelection, type SelectionLabel } from "./schema.ts";
+import type { AuthorityDb, BlobStore } from "../ports.ts";
+import { makeProposalReader, type Proposals } from "./proposals.ts";
 import { Context, Effect, Layer, Option } from "effect";
 import {
   CheckpointHistory,
@@ -47,6 +49,7 @@ export type ResolvedEvidence =
       readonly kind: "resolved";
       readonly basisId: string;
       readonly records: EvidenceSet;
+      readonly proposals: Proposals | null;
       readonly label: SelectionLabel;
     }
   | {
@@ -59,6 +62,7 @@ export type ResolvedEvidence =
 export class DesignSelectionResolver extends Context.Service<
   DesignSelectionResolver,
   {
+    readonly proposals: Effect.Success<typeof makeProposalReader>;
     /** A point side's retained view, once its document is the selection's own. */
     readonly point: (selection: DesignSelection) => Effect.Effect<PointView, Refused>;
     /**
@@ -114,22 +118,19 @@ const sealedBy = (view: PointView, record: SpaceObservationRecord) =>
 export const makeDesignSelectionResolver = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
   const observations = yield* SpaceObservations;
+  const proposals = yield* makeProposalReader;
 
   /** A retained side, refused unless it is a stored point of `document` (when one is named). */
   const open = Effect.fn("Selection.open")(function* (
     target: DesignSelection["target"],
     document: DocumentKey | null,
   ) {
-    // An alternative is served by its own door (`/pe/alternatives/:id`); asking a question of an
-    // unbuilt design through a read selection is J8's, so it refuses here rather than guess.
-    if (target.kind === "alternative")
-      return yield* refused(
-        "selection.unavailable",
-        409,
-        "Reads cannot select a design alternative yet; open it through /pe/alternatives.",
-      );
     if (target.kind !== "point")
-      return yield* refused("selection.invalid", 400, "A live side has no retained point.");
+      return yield* refused(
+        "selection.invalid",
+        400,
+        "Only a History point has saved answers and Work.",
+      );
     const view = yield* history.at(target.id);
     if (Option.isNone(view))
       return yield* refused(
@@ -186,15 +187,29 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     ask: EvidenceAsk,
   ): Effect.fn.Return<ResolvedEvidence, Refused> {
     const { selection } = ask;
-    // A point names its own document; one the input names must be that one.
-    const view =
-      selection.target.kind === "live" ? null : yield* open(selection.target, ask.document);
+    const { target } = selection;
+    if (target.kind === "alternative" && ask.basis)
+      return yield* refused(
+        "read.invalid",
+        400,
+        "An alternative already names its evidence basis.",
+      );
+    const design = target.kind === "alternative" ? yield* proposals(target, ask.document) : null;
+    const view = design
+      ? yield* open({ kind: "point", id: design.point }, design.document)
+      : target.kind === "live"
+        ? null
+        : yield* open(target, ask.document);
     const document = view?.point.document ?? ask.document;
-    const label: SelectionLabel = {
-      intent: selection.intent,
-      point: view?.point.id ?? null,
-      laterEvidence: [],
-    };
+    const label: SelectionLabel = design
+      ? {
+          intent: "analysis",
+          origin: "proposed",
+          point: design.point,
+          alternative: design.alternative,
+          laterEvidence: [],
+        }
+      : observedLabel(selection.intent, view?.point.id ?? null);
     const gap = (record: SpaceObservationRecord | null, found: EvidenceGap): ResolvedEvidence => ({
       kind: "gap",
       record,
@@ -224,10 +239,16 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       return {
         kind: "resolved",
         basisId: first.basisId,
+        proposals: design?.proposals ?? null,
         records: [first, ...rest],
         label: { ...label, laterEvidence: later },
       };
     };
+
+    const sealed = (point: PointView, basisId: string) =>
+      Effect.map(observations.getByBasisId(basisId), (records) =>
+        records.filter((r) => sealedBy(point, r)),
+      );
 
     if (ask.observationId === undefined) {
       if (view) {
@@ -237,9 +258,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
             kind: "point-without-basis",
             reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
           });
-        return resolved(
-          (yield* observations.getByBasisId(view.point.basisId)).filter((r) => sealedBy(view, r)),
-        );
+        return resolved(yield* sealed(view, view.point.basisId));
       }
       if (ask.basis === undefined)
         return yield* refused(
@@ -277,7 +296,16 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         kind: "other-document",
         reason: `Observation ${record.observationId} is of another document.`,
       });
-    if (!view || sealedBy(view, record)) return resolved([record]);
+    // A proposal edits the entire sealed world. An exact id must belong to that same world,
+    // even if another model state was also read before the seal.
+    if (design && view && record.basisId !== view.point.basisId)
+      return gap(record, {
+        kind: "incompatible-evidence",
+        reason: "The observation does not match the alternative’s base model state.",
+      });
+    if (!view) return resolved([record]);
+    if (sealedBy(view, record))
+      return resolved(design ? yield* sealed(view, record.basisId) : [record]);
 
     // Outside the point. Saved evidence stays exactly the point's own; only an analysis naming
     // later evidence of the point's own model state (full `basisId` equality, never a subset).
@@ -291,15 +319,17 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         kind: "incompatible-evidence",
         reason: `Observation ${record.observationId} read another model state (host or linked source revision, transform, availability or worksets) than point ${view.point.id}.`,
       });
-    return resolved([record], [record.observationId]);
+    return resolved(design ? [record, ...(yield* sealed(view, record.basisId))] : [record], [
+      record.observationId,
+    ]);
   });
 
-  return DesignSelectionResolver.of({ point, savedAnswer, savedWork, evidence });
+  return DesignSelectionResolver.of({ proposals, point, savedAnswer, savedWork, evidence });
 });
 
 /** The resolver over the host's `CheckpointHistory` and `SpaceObservations`. */
 export const designSelectionResolverLayer: Layer.Layer<
   DesignSelectionResolver,
   never,
-  CheckpointHistory | SpaceObservations
+  CheckpointHistory | SpaceObservations | AuthorityDb | BlobStore
 > = Layer.effect(DesignSelectionResolver, makeDesignSelectionResolver);

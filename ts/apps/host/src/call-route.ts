@@ -275,12 +275,16 @@ const pointReadEntries = {
   // live ask may acquire missing evidence from the open document, never while a point is held.
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
-      answerSpace(
-        input,
-        call.point ?? null,
-        // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
-        !call.held && call.identity.caller.kind !== "page",
-      ).pipe(Effect.provideService(RequestIdentity, call.identity)),
+      input.alternative && call.held
+        ? Effect.fail(
+            refuse("read.invalid", 400, "An alternative cannot be combined with a History point."),
+          )
+        : answerSpace(
+            input,
+            call.point ?? null,
+            // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
+            !call.held && call.identity.caller.kind !== "page",
+          ).pipe(Effect.provideService(RequestIdentity, call.identity)),
     ),
 };
 

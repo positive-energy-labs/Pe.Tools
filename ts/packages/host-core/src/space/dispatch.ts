@@ -231,7 +231,11 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
 ) {
   const key = documentKeySchema.safeParse(input.documentKey);
   const open =
-    point === null && live && input.observationId === undefined && input.basis === undefined
+    point === null &&
+    live &&
+    !input.alternative &&
+    input.observationId === undefined &&
+    input.basis === undefined
       ? (yield* (yield* RevitFleet).roster).documents.find(
           (d) => key.success && d.act.key === key.data,
         )

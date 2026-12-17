@@ -1,5 +1,6 @@
 import {
   bindWork,
+  spaceProposalsWork,
   canonicalRouteInput,
   documentKeySchema,
   type Claim,
@@ -55,7 +56,7 @@ import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { HEAVY_READ_KINDS, cacheKey, jsonCacheCodec } from "../src/cache/index.ts";
-import { historyKv } from "../src/history/index.ts";
+import { DesignAlternatives, historyKv } from "../src/history/index.ts";
 import { homeWrite } from "../src/homes/index.ts";
 import {
   ActionJournal,
@@ -2678,7 +2679,13 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             );
             expect(saved).toMatchObject({
               status: "answered",
-              selection: { intent: "analysis", point: pointA.id, laterEvidence: [] },
+              selection: {
+                intent: "analysis",
+                point: pointA.id,
+                origin: "observed",
+                alternative: null,
+                laterEvidence: [],
+              },
             });
             const replayed = asked.at(-1)!.request as {
               snapshot: { observationId: string; searchedBoxes: Array<{ omissions: unknown[] }> };
@@ -2713,6 +2720,8 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               selection: {
                 intent: "analysis",
                 point: pointA.id,
+                origin: "observed",
+                alternative: null,
                 laterEvidence: [b.observationId],
               },
             });
@@ -2941,7 +2950,13 @@ describe("Selection review: point membership, basis under a point, saved-only do
             expect([saved.status, saved.provenance?.observationId, saved.selection]).toEqual([
               "answered",
               a.observationId,
-              { intent: "analysis", point: pointA.id, laterEvidence: [] },
+              {
+                intent: "analysis",
+                point: pointA.id,
+                origin: "observed",
+                alternative: null,
+                laterEvidence: [],
+              },
             ]);
             // Analysis prefers the point's own member too: B is never swapped in while A matches.
             const analysis = yield* askSpace(
@@ -2952,7 +2967,13 @@ describe("Selection review: point membership, basis under a point, saved-only do
             );
             expect([analysis.provenance?.observationId, analysis.selection]).toEqual([
               a.observationId,
-              { intent: "analysis", point: pointA.id, laterEvidence: [] },
+              {
+                intent: "analysis",
+                point: pointA.id,
+                origin: "observed",
+                alternative: null,
+                laterEvidence: [],
+              },
             ]);
             // Live, the newest capture at the basis answers.
             const live = yield* askSpace(
@@ -3090,3 +3111,153 @@ describe("Selection review: point membership, basis under a point, saved-only do
     }),
   );
 });
+
+effectTest(
+  "J8 · proposed Work revises only its design and selects exactly its base model state",
+  () =>
+    withHost({ name: "j8-design" }, (host) =>
+      Effect.gen(function* () {
+        yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision);
+        const history = Context.get(host.ctx, CheckpointHistory);
+        const alternatives = Context.get(host.ctx, DesignAlternatives);
+        const select = Context.get(host.ctx, DesignSelectionResolver);
+        const by = yield* mintWriter(host, yield* identifyOn(host, OWNER));
+        const capture = (minute: number, linkRevision = 5) =>
+          Context.get(host.ctx, SpaceObservations)
+            .publish(
+              spaceCapture({
+                observedAt: new Date(Date.UTC(2026, 11, 17, 9, minute)).toISOString(),
+                reach: [0, 0, 0, 10, 10, 10],
+                omissions: [],
+                linkRevision,
+              }),
+            )
+            .pipe(Effect.map(({ record }) => record.observationId));
+        const old = yield* capture(0, 4);
+        const one = yield* capture(1);
+        const two = yield* capture(2);
+        const point = yield* history.record(DOC, { kind: "captured" });
+        const later = yield* capture(3);
+        const changed = yield* capture(4, 6);
+        const { alternativeId: id } = yield* alternatives.fork(
+          { document: DOC, point: point.id, name: "Layout B", readings: [], pins: [] },
+          by,
+        );
+        const key = spaceProposalsWork(DOC);
+        const subject = {
+          placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
+          uniqueId: "duct",
+        };
+        const edit = { id: "remove-duct", kind: "remove", subject };
+        const doc = { edits: [edit] };
+        const stage = (doc: unknown) =>
+          alternatives.revise(id, { expectedRevision: 0, work: [{ key, doc }] }, by);
+        for (const invalid of [
+          { ...doc, extra: true },
+          { edits: [{ ...edit, delta: IDENTITY_16 }] },
+          { edits: [edit, { ...edit, id: "second" }] },
+          { edits: [edit, { ...edit, subject: { ...subject, uniqueId: "another" } }] },
+        ])
+          expect((yield* Effect.flip(stage(invalid))).problem).toBe("work.invalid");
+        expect(
+          (yield* Effect.flip(
+            stage({
+              edits: [
+                {
+                  ...edit,
+                  subject: {
+                    ...subject,
+                    placement: { ...subject.placement, hostDocumentKey: OTHER_DOC },
+                  },
+                },
+              ],
+            }),
+          )).problem,
+        ).toBe("selection.document-mismatch");
+        const revision = yield* stage(doc);
+        expect(revision.revision).toBe(1);
+        expect((yield* Effect.flip(stage(doc))).problem).toBe("alternative.stale");
+        expect(
+          (yield* Effect.flip(
+            Context.get(host.ctx, WorkWrite).put(key, { doc, expectedRevision: 0 }, by),
+          )).problem,
+        ).toBe("work.alternative-only");
+        expect(
+          yield* alternatives.adopt(id, { expectedRevision: 1, resolutions: [] }, by),
+        ).toMatchObject({ kind: "adopted", published: [] });
+        expect(yield* workDocOf(host, key)).toBeNull();
+
+        const target = { kind: "alternative", id, revision: 1 } as const;
+        const selection = { ...savedAt(point.id), target };
+        const ask = (observationId?: string, intent: "analysis" | "saved" = "saved") =>
+          select.evidence({
+            document: DOC,
+            selection: { ...selection, intent },
+            observationId,
+          });
+        const answer = yield* ask();
+        expect(answer).toMatchObject({
+          kind: "resolved",
+          proposals: doc,
+          label: {
+            point: point.id,
+            origin: "proposed",
+            alternative: {
+              id,
+              revision: 1,
+              proposalsSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+            },
+          },
+        });
+        if (answer.kind !== "resolved") throw Error("No design evidence");
+        expect(answer.records.map((r) => r.observationId)).toEqual([two, one]);
+        expect(yield* ask(old)).toMatchObject({ gap: { kind: "incompatible-evidence" } });
+        expect(yield* ask(changed, "analysis")).toMatchObject({
+          gap: { kind: "incompatible-evidence" },
+        });
+        expect(yield* ask(later)).toMatchObject({ gap: { kind: "outside-point" } });
+        const analysis = yield* ask(later, "analysis");
+        expect(analysis).toMatchObject({ label: { laterEvidence: [later] } });
+        if (analysis.kind !== "resolved") throw Error("No analysis evidence");
+        expect(analysis.records.map((r) => r.observationId)).toEqual([later, two, one]);
+        expect(
+          yield* Effect.flip(select.evidence({ document: OTHER_DOC, selection })),
+        ).toMatchObject({ problem: "selection.document-mismatch", status: 409 });
+        expect(
+          yield* Effect.flip(
+            select.evidence({
+              document: DOC,
+              selection: { ...selection, target: { ...target, revision: 2 } },
+            }),
+          ),
+        ).toMatchObject({ problem: "alternative.unknown", status: 409 });
+        const query = (at: string | null, input: SpaceQueryInput) =>
+          querySpace(input, at).pipe(
+            Effect.provide(SpaceRunner.unavailable),
+            Effect.provide(SpaceStagingInbox.unavailable),
+            Effect.provideContext(host.ctx),
+          );
+        const request = { alternative: { id, revision: 1 }, question: ROUTE_QUESTION };
+        expect(yield* Effect.flip(query(point.id, request))).toMatchObject({
+          problem: "read.invalid",
+          status: 400,
+        });
+        expect(yield* Effect.flip(query(null, { ...request, basis: SPACE_BASIS }))).toMatchObject({
+          problem: "read.invalid",
+          status: 400,
+        });
+        expect(yield* query(null, { ...request, observationId: changed })).toMatchObject({
+          status: "gap",
+          selection: { origin: "proposed" },
+        });
+        const sealed = yield* history.record(DOC, { kind: "captured" });
+        const view = Option.getOrThrow(yield* history.at(sealed.id));
+        expect(view.work.some((w) => w.key.route === key.route)).toBe(false);
+        expect(view.publications).toHaveLength(0);
+        expect(
+          (yield* Effect.flip(query(sealed.id, { question: ROUTE_QUESTION, intent: "saved" })))
+            .problem,
+        ).toBe("history.unavailable");
+      }),
+    ),
+);

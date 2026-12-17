@@ -27,6 +27,7 @@ import { historyKv } from "../history/schema.ts";
 import { AuthorityDb } from "../ports.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import type { SelectionLabel } from "../selection/schema.ts";
 import type { EvidenceGap, EvidenceSet } from "../selection/resolver.ts";
 import { SpaceObservations, type SpaceObservationRecord } from "./observations.ts";
 
@@ -38,6 +39,13 @@ type PictureAnswer = NonNullable<Extract<SpaceAnswer, { kind: "scene" }>["answer
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const recipeSchema = z.strictObject({
   digest: sha256Schema,
+  alternative: z
+    .strictObject({
+      id: z.uuid(),
+      revision: z.int().nonnegative(),
+      proposalsSha256: sha256Schema.nullable(),
+    })
+    .nullable(),
   byteLength: z.int().positive(),
   /** The evidence set exactly as it was replayed (resolver order, newest first). */
   contributingObservationIds: z.array(sha256Schema).min(1),
@@ -48,7 +56,7 @@ const recipeSchema = z.strictObject({
   ruleVersion: z.string().nullable(),
   /** The PSC1 format the bytes were encoded in. */
   codecVersion: z.string().min(1),
-  omissions: z.array(z.unknown()),
+  omissions: spaceSceneAnswerSchema.shape.omissions,
   provenance: z.unknown(),
 });
 
@@ -57,8 +65,11 @@ export const spaceSceneCacheKey = (sha256: string) =>
   cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
 
 /** Cache ids are unique per kind: an evidence set (IDs in replay order) projects many scenes. */
-export const spaceProjectionId = (observationIds: ReadonlyArray<string>, scene: string) =>
-  sha256Hex(JSON.stringify([...observationIds, scene]));
+export const spaceProjectionId = (
+  observationIds: ReadonlyArray<string>,
+  scene: string,
+  alternative: SelectionLabel["alternative"] = null,
+) => sha256Hex(canonicalRouteInput([observationIds, scene, alternative]));
 
 /** A projection's public answer (receipt and its own omissions), retained beside its bytes. */
 export type SpaceProjection = z.output<typeof spaceSceneAnswerSchema>;
@@ -91,6 +102,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   const { artifact, omissions } = result.answer;
   const parsed = recipeSchema.safeParse({
     digest: artifact.id,
+    alternative: result.selection.alternative,
     byteLength: artifact.bytes,
     contributingObservationIds: records.map((r) => r.observationId),
     question,
@@ -107,7 +119,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
     });
   const recipe = parsed.data;
   const key = `${recipe.digest}|${sha256Hex(
-    canonicalRouteInput([recipe.contributingObservationIds, question]),
+    canonicalRouteInput([recipe.contributingObservationIds, question, recipe.alternative]),
   )}`;
   yield* (yield* AuthorityDb)
     .tx("space.picture-recipe", (tx) =>
@@ -123,7 +135,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
 });
 
 /** Every readable recipe that drew `digest`; an unreadable row draws nothing. */
-const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
+export const recipesOf = Effect.fn("Space.recipesOf")(function* (digest: string) {
   const rows = yield* (yield* AuthorityDb)
     .read((db) =>
       db
@@ -164,6 +176,7 @@ const cachedPicture = Effect.fn("Space.cachedPicture")(function* (digest: string
 export type RedrawPicture<R> = (
   records: EvidenceSet,
   question: Question,
+  alternative: SelectionLabel["alternative"],
 ) => Effect.Effect<string | null, Refused, R>;
 
 /**
@@ -184,7 +197,8 @@ export const materializePicture = <R>(digest: string, redraw: RedrawPicture<R>) 
       }
       const [first, ...rest] = records;
       if (!first || records.length !== recipe.contributingObservationIds.length) continue;
-      if ((yield* redraw([first, ...rest], recipe.question)) !== digest) continue;
+      if ((yield* redraw([first, ...rest], recipe.question, recipe.alternative)) !== digest)
+        continue;
       const drawn = yield* cachedPicture(digest);
       if (Option.isSome(drawn) && drawn.value.byteLength === recipe.byteLength) return drawn;
     }

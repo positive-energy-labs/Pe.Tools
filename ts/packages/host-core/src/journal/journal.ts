@@ -38,7 +38,11 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import { documentChangeSpanSchema, sameOpenFence } from "@pe/host-contracts/agent";
+import {
+  documentChangeSpanSchema,
+  sameOpenFence,
+  SPACE_PROPOSALS_ROUTE,
+} from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { productPathNames } from "@pe/host-contracts/contracts";
 // The desktop pe.db DDL is the one schema (relative: `@pe/host-internal` itself is Node-bound).
@@ -878,6 +882,12 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
   >();
   return WorkRoutes.of({
     check: (route, doc) => {
+      if (route === SPACE_PROPOSALS_ROUTE)
+        return new Refused({
+          problem: "work.alternative-only",
+          status: 409,
+          message: "Stage spatial proposals on a design alternative revision.",
+        });
       const problem = rules.get(route)?.check(doc);
       return problem
         ? new Refused({ problem: "work.invalid", message: problem, status: 422 })

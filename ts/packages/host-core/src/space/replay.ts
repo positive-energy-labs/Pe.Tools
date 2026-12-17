@@ -19,11 +19,12 @@ import {
   type DocumentBasisRef,
   documentBasisSchema,
   documentKeySchema,
-  spaceElementKey,
   spaceSceneAnswerSchema,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
-import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
+import { isPsc1, readPsc1Header } from "./psc1.ts";
+import type { Proposals } from "../selection/proposals.ts";
+import { OBSERVED, observedLabel, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
@@ -268,7 +269,7 @@ export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(f
     );
   return gapResult(
     kind,
-    { intent: "live", point: null, laterEvidence: [] },
+    observedLabel("live", null),
     null,
     response.gap ?? { kind: "invalid-snapshot", reason: "No gap returned" },
   );
@@ -283,6 +284,12 @@ export const querySpace = Effect.fn("Space.query")(function* (
   point: string | null,
 ) {
   const kind = input.question.kind;
+  if (input.alternative && (point !== null || input.basis))
+    return yield* refused(
+      "read.invalid",
+      400,
+      "An alternative cannot be combined with a History point or basis.",
+    );
   const doc = documentKeySchema.optional().safeParse(input.documentKey);
   const parsedBasis = documentBasisSchema.optional().safeParse(input.basis);
   if (!doc.success || !parsedBasis.success)
@@ -328,7 +335,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
           (ids.length === 1 && ids[0] === input.observationId)) &&
         (!basis || (own !== null && basisConflicts(basis, own.basis as typeof basis).length === 0))
       ) {
-        const selection = { intent: "saved", point, laterEvidence: [] } as const;
+        const selection = observedLabel("saved", point);
         // A saved picture stands only while its exact bytes can still be served or re-drawn.
         const gone =
           original.kind === "scene" ? yield* missingPicture(original.answer, redraw) : null;
@@ -346,9 +353,14 @@ export const querySpace = Effect.fn("Space.query")(function* (
   const resolution = yield* selections.evidence({
     document,
     selection: {
-      target: point ? { kind: "point", id: point } : { kind: "live", basis: basis ?? null },
+      target: input.alternative
+        ? { kind: "alternative", ...input.alternative }
+        : point
+          ? { kind: "point", id: point }
+          : { kind: "live", basis: basis ?? null },
       // Without explicit analysis a point reads only its own evidence.
-      intent: point ? (input.intent === "analysis" ? "analysis" : "saved") : "live",
+      intent:
+        point || input.alternative ? (input.intent === "analysis" ? "analysis" : "saved") : "live",
       origin: OBSERVED,
     },
     observationId: input.observationId,
@@ -365,25 +377,49 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.record ? provenanceOf([resolution.record], null) : null,
       resolution.gap,
     );
-  const result = yield* replaySet(input, resolution.records, label);
+  const result = yield* replaySet(input.question, resolution.records, label, resolution.proposals);
   // Picture bytes are disposable: what re-draws them is durable before the answer is given.
   return yield* withRecipe(input.question, resolution.records, result);
 });
 
 /** A recipe re-drawn over exactly its captures (no selection, no Revit): the digest drawn now. */
-const redraw = (records: EvidenceSet, question: SpaceQueryInput["question"]) =>
-  Effect.map(replaySet({ question } as SpaceQueryInput, records, OBSERVED_LABEL), (r) =>
-    r.kind === "scene" && r.answer ? r.answer.artifact.id : null,
-  );
-const OBSERVED_LABEL: SelectionLabel = { intent: "saved", point: null, laterEvidence: [] };
+export const redraw = Effect.fn("Space.redraw")(function* (
+  records: EvidenceSet,
+  question: SpaceQueryInput["question"],
+  alternative: SelectionLabel["alternative"],
+) {
+  let label = observedLabel("saved", null);
+  let proposals: Proposals | null = null;
+  if (alternative) {
+    const design = yield* (yield* DesignSelectionResolver)
+      .proposals(alternative, records[0].document)
+      .pipe(Effect.option);
+    if (
+      Option.isNone(design) ||
+      design.value.alternative.proposalsSha256 !== alternative.proposalsSha256
+    )
+      return null;
+    label = {
+      intent: "analysis",
+      point: design.value.point,
+      origin: "proposed",
+      alternative,
+      laterEvidence: [],
+    };
+    proposals = design.value.proposals;
+  }
+  const result = yield* replaySet(question, records, label, proposals);
+  return result.kind === "scene" && result.answer ? result.answer.artifact.id : null;
+});
 
 /** Every capture verified, then one replay: Pe.Space composes the set against its sources. */
 const replaySet = Effect.fn("Space.replaySet")(function* (
-  input: SpaceQueryInput,
+  question: SpaceQueryInput["question"],
   records: EvidenceSet,
   label: SelectionLabel,
+  proposals: Proposals | null,
 ) {
-  const kind = input.question.kind;
+  const kind = question.kind;
   const store = yield* SpaceObservations;
   const verified: Array<Extract<VerifiedSpaceObservation, { kind: "verified" }>> = [];
   for (const record of records) {
@@ -427,7 +463,8 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
         schemaVersion: 1,
         snapshot: snapshotOf(primary!),
         ...(additional.length > 0 ? { additionalSnapshots: additional.map(snapshotOf) } : {}),
-        question: input.question,
+        question,
+        ...(proposals ? { proposals } : {}),
         expectedDocumentKey: host.key,
         expectedFence: host.fence,
         expectedRevision: host.revision,
@@ -438,7 +475,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
     .pipe(Effect.mapError(runnerRefusal))) as {
     status?: unknown;
     gap?: EvidenceGap | null;
-    provenance?: { observationId?: unknown };
+    provenance?: { observationId?: unknown; proposalsSha256?: unknown };
   } & Partial<Record<SpaceQueryInput["question"]["kind"], unknown>>;
   // Check status before strict composite-ID match so compose gaps return recoverable gaps, never 502.
   const ids = verified.map((o) => o.record.observationId);
@@ -447,6 +484,14 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   const answered = response.status === "answered";
   if (reportedId !== expectedId && (answered || reportedId !== ids[0]))
     return yield* refused("space.runner-invalid", 502, "Replay answered for other evidence");
+  if (
+    (response.provenance?.proposalsSha256 ?? null) !== (label.alternative?.proposalsSha256 ?? null)
+  )
+    return yield* refused(
+      "space.runner-invalid",
+      502,
+      "Replay answered for other spatial proposals",
+    );
   if (!answered)
     return gapResult(
       kind,
@@ -455,7 +500,8 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
   const raw = response[kind] ?? null;
-  const answer = kind === "scene" ? yield* publishProjection(records, ids, raw) : raw;
+  const answer =
+    kind === "scene" ? yield* publishProjection(records, ids, raw, label.alternative) : raw;
   return {
     kind,
     status: "answered",
@@ -478,6 +524,7 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
   records: EvidenceSet,
   ids: ReadonlyArray<string>,
   raw: unknown,
+  alternative: SelectionLabel["alternative"],
 ) {
   const [record] = records;
   const invalid = (message: string) => refused("space.runner-invalid", 502, message);
@@ -513,7 +560,7 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
     return yield* invalid("The projected answer names another picture");
   const cache = yield* HeavyReadCache;
   const stamp = {
-    id: spaceProjectionId(ids, sha256),
+    id: spaceProjectionId(ids, sha256, alternative),
     capturedAt: record.observedAt,
   };
   yield* cache.put(spaceSceneCacheKey(sha256), bytesCacheCodec, staged.scene, stamp);
@@ -522,57 +569,6 @@ const publishProjection = Effect.fn("Space.publishProjection")(function* (
 });
 
 /* ── Scene artifact bytes ────────────────────────────────────────────────────────────────── */
-
-export const isPsc1 = (bytes: Uint8Array) =>
-  bytes.byteLength >= 8 &&
-  new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true) === 0x31435350;
-
-/** The part of a PSC1 header (C# `SceneMetadata`) the host binds: its opening and what it draws. */
-const psc1HeaderSchema = z.looseObject({
-  evidence: z.looseObject({ documentKey: z.string(), revision: z.number().nullable() }),
-  elements: z.array(
-    z.looseObject({
-      focus: z.boolean(),
-      handle: z.looseObject({
-        uniqueId: z.string(),
-        linkInstanceUniqueId: z.string().nullish(),
-      }),
-    }),
-  ),
-});
-export type Psc1Header = z.output<typeof psc1HeaderSchema>;
-
-/** The header metadata of PSC1 bytes, or null when they are not a readable picture. */
-export const readPsc1Header = (bytes: Uint8Array): Psc1Header | null => {
-  if (!isPsc1(bytes)) return null;
-  const length = new DataView(bytes.buffer, bytes.byteOffset + 4, 4).getUint32(0, true);
-  if (8 + length > bytes.byteLength) return null;
-  try {
-    const parsed = psc1HeaderSchema.safeParse(
-      JSON.parse(textDecoder.decode(bytes.subarray(8, 8 + length))),
-    );
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-};
-
-/** Whether a picture draws `subject` (a Space element key) as one of its focus elements. */
-export const drawsFocus = (header: Psc1Header, subject: string) =>
-  header.elements.some((e) => {
-    if (!e.focus) return false;
-    try {
-      return (
-        spaceElementKey({
-          uniqueId: e.handle.uniqueId,
-          hostDocumentKey: header.evidence.documentKey,
-          linkInstanceUniqueId: e.handle.linkInstanceUniqueId,
-        }) === subject
-      );
-    } catch {
-      return false;
-    }
-  });
 
 /**
  * One PSC1 picture by digest: the retained capture's verified bytes first, then the projected
