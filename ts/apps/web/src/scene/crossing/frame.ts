@@ -92,6 +92,9 @@ export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number])
   });
 
 const feet = (n: number) => `${n.toFixed(3)} ft`;
+/** The engine's signed distance: below zero the profile runs into the solid by that much. */
+export const distanceWords = (ft: number | null) =>
+  ft == null ? "" : ft < 0 ? `; intrudes ${feet(-ft)}` : `; nearest surface ${feet(ft)}`;
 const VERDICT_WORDS = {
   "full-clear": "clear, no surface within the profile and clearance anywhere along it",
   "full-blocked": "blocked",
@@ -114,8 +117,7 @@ export function measurementLabel(
       text: `${feet(measurement.valueFt)} sampled gap along the ${along} (${measurement.method}), not a clearance verdict`,
     };
   const { widthFt, heightFt, clearanceFt } = measurement.clearance;
-  const nearest =
-    measurement.valueFt == null ? "" : `; nearest surface ${feet(measurement.valueFt)}`;
+  const nearest = distanceWords(measurement.valueFt);
   return {
     tone: measurement.verdict.startsWith("full-") ? "done" : "caution",
     text: `The ${along}, swept ${widthFt} × ${heightFt} ft with ${clearanceFt} ft clearance: ${VERDICT_WORDS[measurement.verdict]}${nearest}`,

@@ -142,6 +142,11 @@ describe("measurement label", () => {
       text: "The 2.000 ft path, swept 1 × 1 ft with 0 ft clearance: clear, no surface within the profile and clearance anywhere along it",
     });
     expect(label.text).not.toMatch(/subject|rv-7/i);
+    const blocked = sweptMeasurement(
+      { ...answer, verdict: "full-blocked", minClearanceFt: -0.25 },
+      PROFILE,
+    );
+    expect(measurementLabel(blocked, far).text).toMatch(/: blocked; intrudes 0\.250 ft$/);
     const partial = sweptMeasurement({ ...answer, verdict: "sampled-gap" }, PROFILE);
     expect(measurementLabel(partial, far).tone).toBe("caution");
     expect(measurementLabel(sampleCrossing(world, SUBJECT, path), path)).toMatchObject({

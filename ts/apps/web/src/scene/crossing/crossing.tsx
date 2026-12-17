@@ -22,6 +22,7 @@ import { useLiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
 import { askSpace, useSceneSource } from "#/scene/scene-source";
 import {
+  distanceWords,
   measurementLabel,
   obstructionKey,
   omissionsOf,
@@ -343,7 +344,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           className="font-mono"
         >
           {blocking.length
-            ? blocking.map((o) => `${obstructionKey(o)} at ${feet(o.distanceFt)}`).join(" / ")
+            ? blocking.map((o) => `${obstructionKey(o)}${distanceWords(o.distanceFt)}`).join(" / ")
             : measurement && "by" in measurement && measurement.by === "host"
               ? "none named by the engine"
               : "sweep to ask the engine"}
