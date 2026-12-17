@@ -17,9 +17,9 @@ import {
   documentKeySchema,
   SPACE_PROPOSALS_ROUTE,
   spacePinInputSchema,
-  type DecisionCompareRequest,
   type WorkKey,
 } from "@pe/host-contracts/agent";
+import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
@@ -43,6 +43,7 @@ import { createInMemoryTestLayer, makeDurableStorage } from "./in-memory-layer.t
 import { rehearsalOutcome } from "./j9-fixtures.ts";
 import { BASIS, KEY, observe, pinBody, psc1 } from "./space-pin-fixtures.ts";
 
+type DecisionCompareRequest = OpRequestOf<"decision.compare">;
 const DOC = KEY;
 const OTHER = documentKeySchema.parse("project:other");
 const fans = bindWork("fans", DOC);
