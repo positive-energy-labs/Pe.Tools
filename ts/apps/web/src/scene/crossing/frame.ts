@@ -1,11 +1,17 @@
 /**
- * What a crossing pin saves, and the view state that can never be part of it. A pin is built only from
- * the selection, the scene digest, the picked path and the sampled measurement; the viewer's local
- * visibility (hidden, isolated) is a separate type the builder does not take. A compile-time check
- * refuses any pin or scene-question field that shares a name with view state.
+ * What a crossing pin saves and asks, and the view state that can never be part of either. A pin and
+ * the engine's sweep question are built only from the selection, the scene digest, the picked path,
+ * the swept profile and the sample; the viewer's local visibility (hidden, isolated) is a separate
+ * type no builder takes. A compile-time check refuses any pin or question field that shares a name
+ * with view state.
  */
-import type { z } from "zod";
-import type { SceneSection, spacePinInputSchema } from "@pe/host-contracts/agent";
+import { z } from "zod";
+import {
+  spaceElementKey,
+  type SceneSection,
+  type spacePinInputSchema,
+  type spacePinMeasurementSchema,
+} from "@pe/host-contracts/agent";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
@@ -14,6 +20,8 @@ import { pathLength, type CrossingSample, type Point } from "./measure";
 
 export type PinContent = z.input<typeof spacePinInputSchema>;
 export type PinSelection = PinContent["selection"];
+/** The swept profile the host derives a verdict with (pin `derive: "clearance"`). */
+export type SweptProfile = Extract<PinContent["measurement"], { derive: "clearance" }>["clearance"];
 export type Omission = RevitDetailSpaceScene.Artifact.CoverageGap;
 type SceneQuestion = Extract<OpRequestOf<"space.query">["question"], { kind: "scene" }>;
 
@@ -30,7 +38,91 @@ type Names<T> = T extends readonly (infer U)[]
     ? { [K in keyof T & string]: K | Names<T[K]> }[keyof T & string]
     : never;
 /** Non-never when a question or pin could carry view state; `frame.test.ts` asserts it is never. */
-export type ViewLeak = Extract<Names<PinContent> | Names<SceneQuestion>, keyof ViewState>;
+export type ViewLeak = Extract<
+  Names<PinContent> | Names<SceneQuestion> | Names<SweepQuestion>,
+  keyof ViewState
+>;
+
+/**
+ * The engine's clearance question for a crossing: the pin's own path swept with `profile`, the same
+ * question the host asks when it derives the pin's verdict, and the one Pea asks for this path.
+ */
+export const sweepQuestion = (path: readonly Point[], profile: SweptProfile) => ({
+  kind: "clearance" as const,
+  clearance: { ...profile, polyline: path.map(([x, y, z]) => [x, y, z]) },
+});
+type SweepQuestion = ReturnType<typeof sweepQuestion>;
+
+/** C# `SweepAnswer`, as far as the crossing shows it: verdict, nearest distance, what blocks. */
+export const sweepAnswerSchema = z.looseObject({
+  verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
+  minClearanceFt: z.number().nullish(),
+  obstructions: z
+    .array(
+      z.looseObject({
+        subject: z.looseObject({
+          subjectUniqueId: z.string(),
+          placement: z.looseObject({
+            hostDocumentKey: z.string(),
+            linkUniqueId: z.string().nullish(),
+          }),
+        }),
+        distanceFt: z.number(),
+      }),
+    )
+    .default([]),
+});
+export type SweepAnswer = z.output<typeof sweepAnswerSchema>;
+/** What a pin keeps as its measurement; an unpinned sweep is shown in the same host shape. */
+export type Measurement = z.output<typeof spacePinMeasurementSchema>;
+export const sweptMeasurement = (answer: SweepAnswer, profile: SweptProfile): Measurement => ({
+  by: "host",
+  verdict: answer.verdict,
+  valueFt: answer.minClearanceFt ?? null,
+  method: "engine-sweep",
+  clearance: profile,
+  obstructions: answer.obstructions,
+});
+/** The scene's own element key for an obstruction the engine names. */
+export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number]) =>
+  spaceElementKey({
+    uniqueId: subject.subjectUniqueId,
+    hostDocumentKey: subject.placement.hostDocumentKey,
+    linkInstanceUniqueId: subject.placement.linkUniqueId,
+  });
+
+const feet = (n: number) => `${n.toFixed(3)} ft`;
+/** The engine's signed distance: below zero the profile runs into the solid by that much. */
+export const distanceWords = (ft: number | null) =>
+  ft == null ? "" : ft < 0 ? `; intrudes ${feet(-ft)}` : `; nearest surface ${feet(ft)}`;
+const VERDICT_WORDS = {
+  "full-clear": "clear, no surface within the profile and clearance anywhere along it",
+  "full-blocked": "blocked",
+  "sampled-gap": "no hit in what was read, but coverage is incomplete (not a verdict)",
+  unknown: "undecided by the engine",
+} as const;
+/**
+ * What was actually checked, said about the path: a sweep tests the path and its profile, never the
+ * subject (a path need not touch the subject it was pinned from), so no label calls the subject clear.
+ * A caller's sample stays an estimate; only the engine's `full-*` answers read as done.
+ */
+export function measurementLabel(
+  measurement: Measurement | CrossingSample,
+  path: readonly Point[],
+): { tone: "caution" | "done"; text: string } {
+  const along = `${feet(pathLength(path))} path`;
+  if (!("by" in measurement) || measurement.by === "caller")
+    return {
+      tone: "caution",
+      text: `${feet(measurement.valueFt)} sampled gap along the ${along} (${measurement.method}), not a clearance verdict`,
+    };
+  const { widthFt, heightFt, clearanceFt } = measurement.clearance;
+  const nearest = distanceWords(measurement.valueFt);
+  return {
+    tone: measurement.verdict.startsWith("full-") ? "done" : "caution",
+    text: `The ${along}, swept ${widthFt} × ${heightFt} ft with ${clearanceFt} ft clearance: ${VERDICT_WORDS[measurement.verdict]}${nearest}`,
+  };
+}
 
 /** Omissions the scene itself records: missing sources stay visible and never read as clear. */
 export const omissionsOf = (metadata: Psc1Metadata): Omission[] =>
@@ -54,6 +146,8 @@ export function pinContent(frame: {
   section: SceneSection;
   camera: OrbitViewport;
   sample: CrossingSample;
+  /** Set once the person swept: the host derives the pin's verdict with it; else the sample stays. */
+  profile: SweptProfile | null;
   omissions: readonly Omission[];
 }): PinContent {
   const length = pathLength(frame.path);
@@ -66,12 +160,14 @@ export function pinContent(frame: {
     stationFt: Math.min(Math.max(0, frame.stationFt), length),
     section: frame.section,
     camera: frame.camera,
-    measurement: {
-      valueFt: frame.sample.valueFt,
-      method: frame.sample.method,
-      // The web never asserts a full verdict (`r-ctr-verdict-asserted`).
-      verdict: frame.sample.verdict,
-    },
+    // The web never asserts a full verdict (`r-ctr-verdict-asserted`): it names a profile or a sample.
+    measurement: frame.profile
+      ? { derive: "clearance", clearance: frame.profile }
+      : {
+          valueFt: frame.sample.valueFt,
+          method: frame.sample.method,
+          verdict: frame.sample.verdict,
+        },
     omissions: [...frame.omissions],
   };
 }

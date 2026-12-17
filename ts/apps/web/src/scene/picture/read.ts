@@ -1,5 +1,7 @@
+import { useSearch } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
+import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { clipMeshes } from "#/scene/clip";
 import type { Psc1Metadata } from "#/scene/psc1";
@@ -16,6 +18,44 @@ const NO_CUTS: SceneMeshes["cuts"] = new Map();
  * system label it is shown as. */
 export type PictureScope = { document: string | null; focus: string; system: string };
 type Kept = { scope: PictureScope; read: SourceRead };
+
+/**
+ * The picture's scene as one Pe.Space scene question: its focus named by UniqueId in the document,
+ * with the capture's padding and representation. Live, a wider padding is a reach the host extends
+ * once; at a History point (`at`) the same question returns the scene saved before the point.
+ */
+function sceneQuestion(
+  document: DocumentKey,
+  revision: string | number,
+  request: LiveSceneRequest,
+  elements: ElementIndex,
+  point: string | null,
+): SceneAsk | null {
+  const subjects = request.elementIds.flatMap((id) => elements.uniqueIdOf(id) ?? []);
+  if (!subjects.length) return null;
+  const placement = { hostDocumentKey: document, linkUniqueId: null };
+  return {
+    kind: "query",
+    revision: point ?? revision,
+    request: {
+      documentKey: document,
+      question: {
+        kind: "scene",
+        scene: {
+          focus: subjects.map((subjectUniqueId) => ({
+            documentKey: document,
+            placement,
+            subjectUniqueId,
+          })),
+          contextPaddingFt: request.focusOnly ? 0 : request.contextPaddingFt,
+          contextRepresentation: request.contextRepresentation,
+          maxTriangles: request.maxTriangles,
+        },
+      },
+    },
+    ...(point ? {} : { capture: { document, request } }),
+  };
+}
 
 /**
  * The picture's one scene: it asks for exactly one scene at a time (overview, or detailed after Read
@@ -35,9 +75,17 @@ export function usePictureScene(
   fixture?: SceneMeshes | null,
 ) {
   const { document, revision, request } = live;
-  const ask = useMemo<SceneAsk | null>(
-    () => (document && request && !fixture ? { kind: "live", document, revision, request } : null),
-    [document, revision, request, fixture],
+  const elements = useElementIndex();
+  const point = useSearch({
+    strict: false,
+    select: (search) => (typeof search.at === "string" ? search.at : null),
+  });
+  const ask = useMemo(
+    () =>
+      document && request && !fixture
+        ? sceneQuestion(document, revision, request, elements, point)
+        : null,
+    [document, revision, request, fixture, elements, point],
   );
   const now = useSceneSource(ask);
   const last = useRef<Kept | null>(null);
