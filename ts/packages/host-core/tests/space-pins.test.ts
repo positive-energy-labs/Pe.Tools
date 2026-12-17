@@ -1,130 +1,127 @@
-import { spaceElementKey, spacePinInputSchema } from "@pe/host-contracts/agent";
-import { Effect, Layer, Option } from "effect";
+/**
+ * The one projection producer (the `space.query` scene arm) and the pins that bind to it, over the
+ * real `:memory:` harness. The engine is Layer-swapped (`projectingEngine`) until Pe.Space projects.
+ */
+import { spacePinInputSchema, spaceSceneAnswerSchema } from "@pe/host-contracts/agent";
+import { Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import { bytesCacheCodec, heavyReadCacheLayer } from "../src/cache/index.ts";
-import { checkpointHistoryLayer } from "../src/history/index.ts";
+import { bytesCacheCodec } from "../src/cache/index.ts";
 import { HeavyReadCache, sha256Hex } from "../src/index.ts";
-import { workRoutesLayer } from "../src/journal/index.ts";
-import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import {
-  manifestOfSnapshot,
+  querySpace,
   readSpacePin,
+  readSpaceProjection,
   readSpaceScene,
   saveSpacePin,
   spaceProjectionId,
   spaceSceneCacheKey,
-  SpaceObservations,
-  spaceObservationsLayer,
 } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, makeDurableStorage } from "./in-memory-layer.ts";
+import { makeDurableStorage } from "./in-memory-layer.ts";
+import {
+  BASIS,
+  boot,
+  KEY,
+  observe,
+  PLACED,
+  pinBody,
+  projectingEngine,
+  psc1,
+} from "./space-pin-fixtures.ts";
+
+const focus = [
+  {
+    documentKey: KEY,
+    placement: { hostDocumentKey: KEY, linkUniqueId: null },
+    subjectUniqueId: "wall",
+  },
+];
+const ask = (observationId: string) =>
+  querySpace(
+    {
+      observationId,
+      basis: BASIS,
+      question: {
+        kind: "scene",
+        scene: { focus, contextPaddingFt: 5, contextRepresentation: "meshes" },
+      },
+    },
+    null,
+  );
+const approximate = { placement: PLACED.placement, reason: "approximate", count: 1 };
 
 effectTest(
-  "a crossing retains its exact projected scene across eviction and restart, and discloses lost evidence",
+  "a projection publishes bytes then its receipt; a pin carries the projection's own gaps across eviction and restart",
   () =>
     Effect.gen(function* () {
       const durable = makeDurableStorage();
-      const boot = () =>
-        designSelectionResolverLayer.pipe(
-          Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provide(workRoutesLayer))),
-          Layer.provideMerge(Layer.mergeAll(spaceObservationsLayer, heavyReadCacheLayer)),
-          Layer.provideMerge(createInMemoryTestLayer({ durable }).layer),
-        );
-      const bytes = new TextEncoder().encode("PSC1 projected");
-      const scene = sha256Hex(bytes);
+      let picture = psc1({});
+      const engine = projectingEngine(() => ({ bytes: picture, omissions: [approximate] }));
+      const scene = sha256Hex(picture);
       const pin = yield* Effect.gen(function* () {
-        const key = "project:pin";
-        const basis = {
-          key,
-          source: key,
-          fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
-          revision: 3,
-        };
-        const source = (linkUniqueId: string | null, availability: string) => ({
-          placement: { hostDocumentKey: key, linkUniqueId },
-          availability,
-          revision: { basis },
-          toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        const record = yield* observe({
+          coverage: [{ placement: PLACED.placement, reason: "deferred", count: 2 }],
         });
-        const placed = source(null, "loaded");
-        const manifest = manifestOfSnapshot(
-          {
-            schemaVersion: 1,
-            observedAt: "2026-12-17T08:00:00Z",
-            ruleVersion: "space-replay/1",
-            region: {
-              hostDocumentKey: key,
-              fence: basis.fence,
-              revision: 3,
-              reach: {},
-              rules: {},
-              omissions: [],
-              sources: [placed, source("absent", "unloaded")],
-            },
-            sources: [{ placement: placed.placement, elements: [{ subjectUniqueId: "wall" }] }],
-            coverage: [{ placement: placed.placement, reason: "deferred", count: 2 }],
-            chunks: [],
-          },
-          null,
-        );
-        const { record } = yield* (yield* SpaceObservations).publish(
-          { manifest, chunks: [], scene: null },
-          { standing: "dated" },
-        );
-        const { observationId } = record;
-        const input = spacePinInputSchema.parse({
-          selection: { basis, observationId, point: null, intent: "live" },
-          scene,
-          subject: spaceElementKey({ hostDocumentKey: key, uniqueId: "wall" }),
-          path: [
-            [1, 2, 3],
-            [4, 2, 3],
-          ],
-          stationFt: 1.75,
-          section: { kind: "plane", axis: "x", offset: 2.75, keep: "below" },
-          camera: { kind: "orbit", pivot: [2.75, 2, 3], yaw: 1, elev: 0.25, zoom: 1 },
-          measurement: { verdict: "sampled-gap", method: "probe", valueFt: 0.2 },
-          omissions: [],
-        });
-        const cache = yield* HeavyReadCache;
-        const sceneKey = spaceSceneCacheKey(scene);
-        yield* cache.put(sceneKey, bytesCacheCodec, bytes);
-        expect(yield* Effect.flip(saveSpacePin(input))).toMatchObject({ status: 409 });
-        yield* cache.put(sceneKey, bytesCacheCodec, bytes, {
-          id: spaceProjectionId(observationId, scene),
-          capturedAt: record.observedAt,
-        });
-        const full = yield* Effect.flip(
-          saveSpacePin({ ...input, measurement: { ...input.measurement, verdict: "full-clear" } }),
-        );
-        expect(full.message).toContain("Omissions cannot certify clearance");
+        const answered = yield* ask(record.observationId);
+        expect(answered.status).toBe("answered");
+        const answer = spaceSceneAnswerSchema.parse(answered.answer);
+        expect(answer.artifact.id).toBe(scene);
+        expect(answer.artifact.evidence.observationId).toBe(record.observationId);
+        expect(answer.artifact.evidence.staging).toBeUndefined();
+        expect(answer.omissions).toEqual([approximate]);
+        const id = spaceProjectionId(record.observationId, scene);
+        const retained = yield* readSpaceProjection(id);
+        expect(Option.getOrThrow(retained).value).toEqual(answer);
+
+        const input = spacePinInputSchema.parse(pinBody(record.observationId, scene));
         const saved = yield* saveSpacePin(input);
         expect(saved.omissions).toEqual([
-          {
-            placement: { hostDocumentKey: key, linkUniqueId: "absent" },
-            reason: "source-unread",
-            count: 1,
-          },
-          { placement: placed.placement, reason: "deferred", count: 2 },
+          { placement: PLACED.placement, reason: "deferred", count: 2 },
+          approximate,
         ]);
+
+        // A picture the producer never published (bytes under the projection id, no receipt).
+        const stray = psc1({ tag: "stray" });
+        yield* (yield* HeavyReadCache).put(
+          spaceSceneCacheKey(sha256Hex(stray)),
+          bytesCacheCodec,
+          stray,
+          {
+            id: spaceProjectionId(record.observationId, sha256Hex(stray)),
+            capturedAt: record.observedAt,
+          },
+        );
+        const unreceipted = yield* Effect.flip(saveSpacePin({ ...input, scene: sha256Hex(stray) }));
+        expect(unreceipted.message).toContain("No verified projection");
+
+        // A projection that never draws the subject, and one drawn from another revision.
+        picture = psc1({ focus: ["duct"] });
+        yield* ask(record.observationId);
+        const offSubject = yield* Effect.flip(
+          saveSpacePin({ ...input, scene: sha256Hex(picture) }),
+        );
+        expect(offSubject.message).toContain("does not draw the subject");
+        picture = psc1({ revision: 4 });
+        expect((yield* Effect.flip(ask(record.observationId))).status).toBe(502);
+
         yield* TestClock.adjust(1);
+        const cache = yield* HeavyReadCache;
         for (let i = 0; i < 32; i++) {
-          const next = new TextEncoder().encode("PSC1 " + i);
+          const next = psc1({ tag: String(i) });
           yield* cache.put(spaceSceneCacheKey(sha256Hex(next)), bytesCacheCodec, next);
         }
-        expect(yield* cache.get(sceneKey, bytesCacheCodec)).toEqual(Option.none());
-        expect(yield* readSpaceScene(scene)).toEqual({ kind: "verified", bytes });
+        expect(yield* cache.get(spaceSceneCacheKey(scene), bytesCacheCodec)).toEqual(Option.none());
+        expect(yield* readSpaceScene(scene)).toEqual({ kind: "verified", bytes: psc1({}) });
         return saved;
-      }).pipe(Effect.provide(boot()));
+      }).pipe(Effect.provide(boot(engine, durable)));
       yield* Effect.gen(function* () {
         expect(yield* readSpacePin(pin.id)).toEqual({ pin, gaps: [] });
-        expect(yield* readSpaceScene(scene)).toEqual({ kind: "verified", bytes });
         durable.blobs.delete(scene);
         expect(yield* readSpacePin(pin.id)).toEqual({
           pin,
           gaps: [{ role: "scene", sha256: scene, reason: "missing" }],
         });
-      }).pipe(Effect.provide(boot()));
+      }).pipe(Effect.provide(boot(engine, durable)));
     }),
 );

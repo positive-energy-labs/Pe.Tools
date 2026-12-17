@@ -1,4 +1,5 @@
-export { saveSpacePin, readSpacePin, spaceProjectionId } from "./pins.ts";
+export { answerSpace } from "./dispatch.ts";
+export { saveSpacePin, readSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
@@ -20,7 +21,10 @@ export {
   ingestSpaceStaging,
   manifestOfSnapshot,
   querySpace,
+  readSpaceProjection,
   readSpaceScene,
+  spaceProjectionId,
   spaceSceneCacheKey,
+  type SpaceProjection,
   type SpaceQueryInput,
 } from "./replay.ts";

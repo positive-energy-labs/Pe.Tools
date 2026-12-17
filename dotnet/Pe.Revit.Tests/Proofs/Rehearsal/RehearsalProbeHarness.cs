@@ -223,24 +223,45 @@ internal static class Rehearse {
     internal static string At(XYZ p) => string.Format(CultureInfo.InvariantCulture, "{0:0.0000},{1:0.0000},{2:0.0000}", p.X, p.Y, p.Z);
 
     internal static JArray Topology(Probe p, Document doc) {
+#if REVIT2023
+        const bool networkBased = false;
+#else
+        var networkBased = DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
+#endif
         var rows = new List<JObject>();
-        foreach (var e in Mep(doc))
-        foreach (var c in Hvac(e)) {
-            var connector = c;
-            rows.Add(new JObject {
-                ["key"] = $"{e.Category?.Name}|{At(connector.Origin)}",
-                ["owner_id"] = e.Id.Value(),
-                ["connector_id"] = connector.Id,
-                ["origin"] = new JArray(connector.Origin.X, connector.Origin.Y, connector.Origin.Z),
-                ["is_connected"] = p.Read("connector.is_connected", () => connector.IsConnected),
-                ["partners"] = p.Read("connector.partners", () => connector.AllRefs.Cast<Connector>()
-                    .Where(r => r.Owner.Id != connector.Owner.Id && r.ConnectorType is ConnectorType.End or ConnectorType.Curve)
-                    .Select(r => $"{r.Owner.Category?.Name}|{At(r.Origin)}").OrderBy(x => x, StringComparer.Ordinal).ToList()),
-                ["flow_cfm"] = p.Read("connector.flow", () => Round(UnitUtils.ConvertFromInternalUnits(connector.Flow, UnitTypeId.CubicFeetPerMinute), 1)),
-                ["pressure_drop_inwg"] = p.Read("connector.pressure_drop", () =>
-                    Round(UnitUtils.ConvertFromInternalUnits(connector.PressureDrop, UnitTypeId.InchesOfWater60DegreesFahrenheit), 5)),
-                ["system_id"] = p.Read("connector.system", () => connector.MEPSystem?.Id.Value())
-            });
+        foreach (var e in Mep(doc)) {
+            var isPlaceholder = e is Duct { IsPlaceholder: true };
+            foreach (var c in Hvac(e)) {
+                var connector = c;
+                // Revit 2025's native Connector.getFlowAPI(Connector*) raises an uncatchable SEH
+                // AccessViolationException on placeholder duct connectors and under network-based
+                // calculations (see DuctPorts.cs:14, DuctSnapshots.cs:72). Withhold explicitly
+                // rather than crashing the host process; real ducts under legacy calculations read Flow.
+                JToken flow = isPlaceholder
+                    ? "withheld: placeholder duct connector"
+                    : networkBased
+                        ? "withheld: NetworkBasedCalculations"
+                        : p.Read("connector.flow", () => Round(UnitUtils.ConvertFromInternalUnits(connector.Flow, UnitTypeId.CubicFeetPerMinute), 1));
+                JToken pressureDrop = isPlaceholder
+                    ? "withheld: placeholder duct connector"
+                    : networkBased
+                        ? "withheld: NetworkBasedCalculations"
+                        : p.Read("connector.pressure_drop", () =>
+                            Round(UnitUtils.ConvertFromInternalUnits(connector.PressureDrop, UnitTypeId.InchesOfWater60DegreesFahrenheit), 5));
+                rows.Add(new JObject {
+                    ["key"] = $"{e.Category?.Name}|{At(connector.Origin)}",
+                    ["owner_id"] = e.Id.Value(),
+                    ["connector_id"] = connector.Id,
+                    ["origin"] = new JArray(connector.Origin.X, connector.Origin.Y, connector.Origin.Z),
+                    ["is_connected"] = p.Read("connector.is_connected", () => connector.IsConnected),
+                    ["partners"] = p.Read("connector.partners", () => connector.AllRefs.Cast<Connector>()
+                        .Where(r => r.Owner.Id != connector.Owner.Id && r.ConnectorType is ConnectorType.End or ConnectorType.Curve)
+                        .Select(r => $"{r.Owner.Category?.Name}|{At(r.Origin)}").OrderBy(x => x, StringComparer.Ordinal).ToList()),
+                    ["flow_cfm"] = flow,
+                    ["pressure_drop_inwg"] = pressureDrop,
+                    ["system_id"] = p.Read("connector.system", () => connector.MEPSystem?.Id.Value())
+                });
+            }
         }
         return new JArray(rows.OrderBy(r => r["key"]!.Value<string>(), StringComparer.Ordinal).ThenBy(r => r["connector_id"]!.Value<int>()));
     }
@@ -514,7 +535,7 @@ internal static class Rehearse {
 
     internal static string Sha256(string path) {
         using var sha = SHA256.Create();
-        using var stream = File.OpenRead(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
 

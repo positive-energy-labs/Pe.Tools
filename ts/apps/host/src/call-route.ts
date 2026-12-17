@@ -54,7 +54,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
-import { ingestSpaceStaging, querySpace } from "@pe/host-core/space";
+import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
 import { compareSyncOccurrences } from "./sync-handoff.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
@@ -228,6 +228,8 @@ type LocalCall = {
   readonly request: unknown;
   /** The History point this side views (the request's own header); absent reads live. */
   readonly point?: string | undefined;
+  /** A History point is held on this request, even when Compare makes this side read live. */
+  readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly aps: ReturnType<typeof makeAutodeskSignIn>;
@@ -269,10 +271,13 @@ type ReadOnlyLocalOperationKey = {
  * selection resolver. Every other read and every write stays closed at a point.
  */
 const pointReadEntries = {
-  // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
+  // The one Space dispatch. A dated ask (or any ask at a point) replays retained evidence only; a
+  // live ask may acquire missing evidence from the open document, never while a point is held.
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
-      querySpace(input, call.point ?? null),
+      answerSpace(input, call.point ?? null, !call.held).pipe(
+        Effect.provideService(RequestIdentity, call.identity),
+      ),
     ),
 };
 
@@ -501,6 +506,8 @@ type ReadCallInput = {
   readonly request: unknown;
   /** The History point this side views; only a declared point read reaches here with one. */
   readonly point?: string | undefined;
+  /** A History point is held on this request (Compare included). */
+  readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly named: ExecutionTarget | undefined;
   readonly identity: RequestIdentityValue;
@@ -525,6 +532,7 @@ const runReadOperation = (
     key,
     request,
     point,
+    held,
     scope,
     named,
     identity,
@@ -555,8 +563,15 @@ const runReadOperation = (
       if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
       return {
         value:
-          (yield* localReadEntries[key]({ request, point, scope, identity, aps, pointers })) ??
-          null,
+          (yield* localReadEntries[key]({
+            request,
+            point,
+            held,
+            scope,
+            identity,
+            aps,
+            pointers,
+          })) ?? null,
       };
     }
     const entry = operationDeclaration(key) ?? {};
@@ -1092,7 +1107,15 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       !tsOnly && !Object.hasOwn(productLocal, key)
         ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
-    const { value, target } = yield* callRead({ key, request, point, scope, named, identity });
+    const { value, target } = yield* callRead({
+      key,
+      request,
+      point,
+      held: held.point !== null,
+      scope,
+      named,
+      identity,
+    });
     return target
       ? Response.jsonUnsafe(value, {
           headers: {
