@@ -62,16 +62,6 @@ public readonly struct Obb {
             select box.ToWorld(x * (box.HalfLength + d), y * (box.HalfWidth + d), z * (box.HalfHeight + d))];
     }
 
-    /// <summary>Sub-box covering <c>s in [startFt, 2 * HalfLength]</c> along <see cref="Along" />, preserving
-    /// the exact frame and cross-section. At <c>startFt &gt;= 2 * HalfLength</c> this yields the exact end cap.</summary>
-    public Obb TrimStart(double startFt) {
-        var length = 2.0 * this.HalfLength;
-        var s = startFt < 0.0 ? 0.0 : startFt > length ? length : startFt;
-        var p0 = this.Centre - (this.Along * this.HalfLength);
-        var half = (length - s) * 0.5;
-        return new Obb(p0 + (this.Along * (s + half)), this.Along, this.Across, this.Up, half, this.HalfWidth, this.HalfHeight);
-    }
-
     /// <summary>World-axis bounds of the eight corners. Used only to prune the tree.</summary>
     public Aabb WorldBounds() {
         var ex = (this.HalfLength * Math.Abs(this.Along.X)) + (this.HalfWidth * Math.Abs(this.Across.X))
