@@ -152,8 +152,10 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
 /// <summary>Swept profile clearance check along an ordered polyline in host internal feet.
-/// Optional <see cref="LaunchElement" /> is set only by the host (always the pin's own subject, never from a caller filter)
-/// to ignore a verified outward exit at the path's start cap while still blocking penetration, interior starts, and re-entry.</summary>
+/// Optional <see cref="LaunchElement" /> is a public geometric option (never inferred from <see cref="Filter" />) that
+/// ignores only a verified outward start-cap exit at <c>Polyline[0]</c> on segment 0 while still blocking penetration,
+/// interior starts, grazing, and re-entry (missing or non-closed launch geometry returns an <c>omitted</c> gap). On pins,
+/// the host always sets <see cref="LaunchElement" /> to the pin's own subject and refuses it from pin requests.</summary>
 public sealed record SweepClearanceRequest(
     double[][] Polyline,
     double WidthFt,

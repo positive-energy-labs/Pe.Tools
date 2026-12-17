@@ -43,7 +43,7 @@ internal readonly record struct LaunchRow(PrimRow Row, ArraySegment<Triangle3> F
 ///     Single geometric owner of the sweep start-cap launch rule (w2-pin-self-blocked / r-host-derive-filter-launders).
 ///     Attack refused: excluding a pin's subject wholesale lets a caller launder a host <c>full-clear</c> through the
 ///     subject itself (passing through a pinned beam, starting inside its body and exiting the opposite face, grazing
-///     along it, or leaving and re-entering). This rule ignores the host-supplied launch element ONLY on segment 0 when:
+///     along it, or leaving and re-entering). This rule ignores the named launch element ONLY on segment 0 when:
 ///     (1) the launch element has verified closed-solid geometry, (2) <c>p[0]</c> lies on its surface within
 ///     <see cref="SurfaceToleranceFt" />, (3) segment 0's centerline leaves strictly outward without re-piercing any
 ///     face past the start point, and (4) the swept profile past the clearance-expanded start-cap depth (and at the

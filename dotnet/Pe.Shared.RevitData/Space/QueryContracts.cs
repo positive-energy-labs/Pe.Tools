@@ -141,15 +141,17 @@ public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterReq
 public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
 
 /// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.
-/// Optional <paramref name="LaunchElement" /> is set only by the host (never from a caller filter) to ignore a verified
-/// outward start-cap exit at <c>Polyline[0]</c> while still blocking penetration, interior starts, and re-entry.</summary>
+/// Optional <paramref name="LaunchElement" /> is a public geometric option (never inferred from <paramref name="Filter" />) that
+/// ignores only a verified outward start-cap exit at <c>Polyline[0]</c> on segment 0 while still blocking penetration, interior
+/// starts, grazing, and re-entry (missing or non-closed launch geometry returns an <c>omitted</c> gap). On pins, the host always
+/// sets <paramref name="LaunchElement" /> to the pin's own subject and refuses it from pin requests.</summary>
 /// <param name="Region">Declared host box region containing the polyline.</param>
 /// <param name="Polyline">Ordered host-coordinate triples (at least two points).</param>
 /// <param name="WidthFt">Positive profile width in host feet.</param>
 /// <param name="HeightFt">Positive profile height in host feet.</param>
 /// <param name="ClearanceFt">Nonnegative clearance margin in host feet.</param>
 /// <param name="Filter">Optional visibility filter.</param>
-/// <param name="LaunchElement">Optional host-supplied launch element for the start-cap exit rule.</param>
+/// <param name="LaunchElement">Optional placed element for the geometric start-cap exit rule on segment 0.</param>
 public sealed record SweepRequest(
     Region Region,
     double[][] Polyline,

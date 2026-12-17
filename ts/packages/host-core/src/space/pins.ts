@@ -44,7 +44,7 @@ const sweepVerdictSchema = z.looseObject({
   obstructions: z.array(z.unknown()),
 });
 
-/** Host-only launch element passed to Pe.Space so start-cap exit from the pin's own subject clears. */
+/** Placed launch element passed to Pe.Space's geometric start-cap exit rule for the pin's own subject. */
 interface LaunchElement {
   readonly documentKey: string;
   readonly placement: {
@@ -56,12 +56,13 @@ interface LaunchElement {
 
 /**
  * The verdict Pe.Space gives for the pin's own path, swept with the caller's profile over the whole
- * pinned observation. Only the host sets `launchElement` (always to the pin's own verified subject),
- * so Pe.Space ignores only a clean outward start-cap exit at `path[0]` while still blocking any
- * through-body penetration, interior start, or re-entry. The engine says `full-*` only over complete
- * coverage; a pin whose picture carries omissions is not complete either, so its `full-clear` stands
- * as `sampled-gap`. A gap (missing coverage, unread source, undecidable launch geometry, no executor)
- * refuses the pin rather than weakening the claim.
+ * pinned observation. On pins, the host always sets `launchElement` to the pin's own verified
+ * subject (and refuses it from pin requests), so Pe.Space ignores only a clean outward start-cap
+ * exit at `path[0]` while still blocking any through-body penetration, interior start, grazing, or
+ * re-entry. The engine says `full-*` only over complete coverage; a pin whose picture carries
+ * omissions is not complete either, so its `full-clear` stands as `sampled-gap`. A gap (missing
+ * coverage, unread source, undecidable launch geometry, no executor) refuses the pin rather than
+ * weakening the claim.
  */
 const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   input: Input,

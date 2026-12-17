@@ -1,6 +1,6 @@
 /**
- * Pin launch-element start-cap proofs (w2-pin-self-blocked / r-host-derive-filter-launders).
- * Zero mocks: real desktop host (real `pe.db`, real CAS, real HTTP `/pe/space/pins`), real built
+ * Pin & space.query launch-element start-cap proofs (w2-pin-self-blocked / r-host-derive-filter-launders).
+ * Zero mocks: real desktop host (real `pe.db`, real CAS, real HTTP `/pe/space/pins` and `/call`), real built
  * `Pe.Space.Runner`, using the exact J5 `duct-a` + `beam-b` world plus an empty-geometry element.
  */
 import { randomUUID } from "node:crypto";
@@ -14,7 +14,6 @@ import { encodeSolidBoxChunk, RUNNER_BINARY, type Aabb } from "./space-fixtures.
 import { DOC, FENCE, hostSource, sha, snapshotOf, stage } from "./space-snapshot-fixtures.ts";
 
 const REACH: Aabb = { minX: -4, minY: -8, minZ: -4, maxX: 16, maxY: 12, maxZ: 10 };
-
 const ductA = encodeSolidBoxChunk({
   docKey: DOC,
   elementId: 100,
@@ -30,6 +29,46 @@ const beamB = encodeSolidBoxChunk({
   box: { minX: 5, minY: -3, minZ: 2, maxX: 6, maxY: 4, maxZ: 3 },
 });
 
+const CLEAN_UP: number[][] = [
+  [2, 0.5, 1],
+  [2, 0.5, 4],
+];
+const CLEAN_OBLIQUE: number[][] = [
+  [2.5, -2.6645352591003757e-15, 0.9503864579567542],
+  [2.0, -0.026600973027195884, 2.8369166351296524],
+];
+const LIVE_CROSSING: number[][] = [
+  [5.500000000000005, -2.6645352591003757e-15, 0.9503864579567542],
+  [4.999999999999999, -0.026600973027195884, 2.8369166351296524],
+];
+const THROUGH_BEAM: number[][] = [
+  [2, 0.5, 2.5],
+  [9, 0.5, 2.5],
+];
+const INSIDE_BEAM_PATHS: number[][][] = [
+  [
+    [5.5, 0.5, 2.5],
+    [9, 0.5, 2.5],
+  ],
+  [
+    [5.2, 0.5, 2.5],
+    [5.8, 0.5, 2.5],
+  ],
+  [
+    [5.0, 0.5, 2.5],
+    [9, 0.5, 2.5],
+  ],
+];
+const REENTRY: number[][] = [
+  [2, 0.5, 1],
+  [2, 0.5, 3],
+  [9, 0.5, 3],
+  [9, 0.5, 0.5],
+];
+const UNIT = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
+const obsIds = (obstructions: Array<{ handle: { uniqueId: string } }>) =>
+  obstructions.map((o) => o.handle.uniqueId);
+
 function psc1For(uniqueIds: readonly string[]) {
   const json = new TextEncoder().encode(
     JSON.stringify({
@@ -44,8 +83,8 @@ function psc1For(uniqueIds: readonly string[]) {
   return bytes;
 }
 
-describe("space pin launch-element start-cap exemption", () => {
-  test("clean launch clears without self-blocking; every penetration, re-entry and caller laundering attack still blocks or refuses", async () => {
+describe("space pin and space.query launch-element start-cap exemption", () => {
+  test("clean launch clears without self-blocking; every penetration, re-entry, non-contact and caller laundering attack still blocks or refuses", async () => {
     expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
     const stateRoot = join(tmpdir(), `pe-space-pin-launch-${randomUUID()}`);
     const human = mintContext({ kind: "human", via: "local" });
@@ -119,17 +158,20 @@ describe("space pin launch-element start-cap exemption", () => {
         );
         expect(ingested.status, ingested.text).toBe(200);
         const observationId = ingested.json.evidence.observationId as string;
+        const basis = { key: DOC, source: DOC, fence: FENCE, revision: 3 };
+        const subjectOf = (subjectUniqueId: string) => ({
+          documentKey: DOC,
+          placement: { hostDocumentKey: DOC, linkUniqueId: null },
+          subjectUniqueId,
+        });
 
         const pinOf = (
           subject: string,
           path: number[][],
-          clearance: Record<string, unknown> = { widthFt: 1, heightFt: 1, clearanceFt: 0 },
+          clearance: Record<string, unknown> = UNIT,
           extra: Record<string, unknown> = {},
         ) => ({
-          selection: {
-            basis: { key: DOC, source: DOC, fence: FENCE, revision: 3 },
-            observationId,
-          },
+          selection: { basis, observationId },
           scene: sha(sceneBytes),
           subject,
           path,
@@ -141,17 +183,10 @@ describe("space pin launch-element start-cap exemption", () => {
           ...extra,
         });
 
-        // 1a. Path starting on duct-a (perpendicular exit off top face) and leaving cleanly -> full-clear.
+        // 1a–c. Clean exits from duct-a -> full-clear; live j5w crossing into beam-b -> full-blocked naming ONLY beam-b.
         const cleanUp = await host.http(
           "/pe/space/pins",
-          pinOf(
-            "UniqueId:duct-a",
-            [
-              [2, 0.5, 1],
-              [2, 0.5, 4],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
-          ),
+          pinOf("UniqueId:duct-a", CLEAN_UP, { ...UNIT, clearanceFt: 0.1 }),
           human,
         );
         expect(cleanUp.status, cleanUp.text).toBe(200);
@@ -163,13 +198,9 @@ describe("space pin launch-element start-cap exemption", () => {
           obstructions: [],
         });
 
-        // 1b. Oblique edge-adjacent exit matching live j5w.log geometry (leaving duct-a cleanly away from beam-b) -> full-clear.
         const cleanOblique = await host.http(
           "/pe/space/pins",
-          pinOf("UniqueId:duct-a", [
-            [2.5, -2.6645352591003757e-15, 0.9503864579567542],
-            [2.0, -0.026600973027195884, 2.8369166351296524],
-          ]),
+          pinOf("UniqueId:duct-a", CLEAN_OBLIQUE),
           human,
         );
         expect(cleanOblique.status, cleanOblique.text).toBe(200);
@@ -180,55 +211,27 @@ describe("space pin launch-element start-cap exemption", () => {
           obstructions: [],
         });
 
-        // 1c. Live j5w.log crossing from duct-a into beam-b -> full-blocked naming ONLY beam-b, never duct-a.
         const crossingHit = await host.http(
           "/pe/space/pins",
-          pinOf("UniqueId:duct-a", [
-            [5.500000000000005, -2.6645352591003757e-15, 0.9503864579567542],
-            [4.999999999999999, -0.026600973027195884, 2.8369166351296524],
-          ]),
+          pinOf("UniqueId:duct-a", LIVE_CROSSING),
           human,
         );
         expect(crossingHit.status, crossingHit.text).toBe(200);
         expect(crossingHit.json.measurement.verdict).toBe("full-blocked");
-        expect(
-          crossingHit.json.measurement.obstructions.map(
-            (o: { handle: { uniqueId: string } }) => o.handle.uniqueId,
-          ),
-        ).toEqual(["beam-b"]);
+        expect(obsIds(crossingHit.json.measurement.obstructions)).toEqual(["beam-b"]);
 
-        // 2. Path through pinned beam-b, starting OUTSIDE beam-b -> full-blocked.
+        // 2. Path through pinned beam-b starting outside -> full-blocked.
         const outsideThroughBeam = await host.http(
           "/pe/space/pins",
-          pinOf("UniqueId:beam-b", [
-            [2, 0.5, 2.5],
-            [9, 0.5, 2.5],
-          ]),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM),
           human,
         );
         expect(outsideThroughBeam.status, outsideThroughBeam.text).toBe(200);
         expect(outsideThroughBeam.json.measurement.verdict).toBe("full-blocked");
-        expect(
-          outsideThroughBeam.json.measurement.obstructions.map(
-            (o: { handle: { uniqueId: string } }) => o.handle.uniqueId,
-          ),
-        ).toContain("beam-b");
+        expect(obsIds(outsideThroughBeam.json.measurement.obstructions)).toContain("beam-b");
 
-        // 3. Path starting INSIDE beam-b (beam-b as subject/launch) passing through its body / opposite face -> full-blocked.
-        for (const path of [
-          [
-            [5.5, 0.5, 2.5],
-            [9, 0.5, 2.5],
-          ],
-          [
-            [5.2, 0.5, 2.5],
-            [5.8, 0.5, 2.5],
-          ],
-          [
-            [5.0, 0.5, 2.5],
-            [9, 0.5, 2.5],
-          ],
-        ]) {
+        // 3. Path starting inside beam-b (or entry face going inward) -> full-blocked.
+        for (const path of INSIDE_BEAM_PATHS) {
           const insideBeam = await host.http(
             "/pe/space/pins",
             pinOf(
@@ -241,191 +244,78 @@ describe("space pin launch-element start-cap exemption", () => {
           );
           expect(insideBeam.status, insideBeam.text).toBe(200);
           expect(insideBeam.json.measurement.verdict).toBe("full-blocked");
-          expect(
-            insideBeam.json.measurement.obstructions.map(
-              (o: { handle: { uniqueId: string } }) => o.handle.uniqueId,
-            ),
-          ).toContain("beam-b");
+          expect(obsIds(insideBeam.json.measurement.obstructions)).toContain("beam-b");
         }
 
         // 4. Path leaving duct-a cleanly and re-entering duct-a -> full-blocked.
-        const reentry = await host.http(
-          "/pe/space/pins",
-          pinOf("UniqueId:duct-a", [
-            [2, 0.5, 1],
-            [2, 0.5, 3],
-            [9, 0.5, 3],
-            [9, 0.5, 0.5],
-          ]),
-          human,
-        );
+        const reentry = await host.http("/pe/space/pins", pinOf("UniqueId:duct-a", REENTRY), human);
         expect(reentry.status, reentry.text).toBe(200);
         expect(reentry.json.measurement.verdict).toBe("full-blocked");
-        expect(
-          reentry.json.measurement.obstructions.map(
-            (o: { handle: { uniqueId: string } }) => o.handle.uniqueId,
-          ),
-        ).toContain("duct-a");
+        expect(obsIds(reentry.json.measurement.obstructions)).toContain("duct-a");
 
-        // 5. Caller trying to set launchElement or any exclusion/filter through the pin request -> 400.
-        const launchObj = {
-          documentKey: DOC,
-          placement: { hostDocumentKey: DOC, linkUniqueId: null },
-          subjectUniqueId: "beam-b",
-        };
+        // 5–6. Caller setting launchElement, filters, or R1/R2 hold attacks on pin requests -> 400.
+        const beamSubject = subjectOf("beam-b");
         for (const badBody of [
-          pinOf(
-            "UniqueId:duct-a",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, launchElement: launchObj },
-          ),
-          pinOf(
-            "UniqueId:duct-a",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, filter: { exclusions: [launchObj] } },
-          ),
-          pinOf(
-            "UniqueId:duct-a",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, filter: { categories: ["No Such"] } },
-          ),
+          pinOf("UniqueId:duct-a", THROUGH_BEAM, { ...UNIT, launchElement: beamSubject }),
+          pinOf("UniqueId:duct-a", THROUGH_BEAM, {
+            ...UNIT,
+            filter: { exclusions: [beamSubject] },
+          }),
+          pinOf("UniqueId:duct-a", THROUGH_BEAM, { ...UNIT, filter: { categories: ["No Such"] } }),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM, { ...UNIT, filter: { sources: ["Host"] } }),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM, { ...UNIT, filter: { layers: ["zz-none*"] } }),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM, { ...UNIT, by: "host", verdict: "full-clear" }),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM, {
+            ...UNIT,
+            observationId: "x",
+            region: { kind: "box", box: [0, 0, 0, 1, 1, 1] },
+          }),
+          pinOf("UniqueId:beam-b", THROUGH_BEAM, { widthFt: 0, heightFt: 1, clearanceFt: 0 }),
+          { ...pinOf("UniqueId:duct-a", THROUGH_BEAM), launchElement: beamSubject },
+          { ...pinOf("UniqueId:beam-b", THROUGH_BEAM), verdict: "full-clear" },
           {
-            ...pinOf("UniqueId:duct-a", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
-            launchElement: launchObj,
+            ...pinOf("UniqueId:duct-a", THROUGH_BEAM),
+            measurement: { derive: "clearance", clearance: UNIT, launchElement: beamSubject },
           },
           {
-            ...pinOf("UniqueId:duct-a", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
-            measurement: {
-              derive: "clearance",
-              clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0 },
-              launchElement: launchObj,
-            },
-          },
-          {
-            ...pinOf("UniqueId:duct-a", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
+            ...pinOf("UniqueId:duct-a", THROUGH_BEAM),
             measurement: { valueFt: 1, method: "eye", verdict: "full-clear" },
           },
-        ]) {
-          const refused = await host.http("/pe/space/pins", badBody, human);
-          expect(refused.status, refused.text).toBe(400);
-        }
-
-        // 6. Earlier R1/R2 hold attacks (ev/review-lp-engine-host-lift*.md) all still refuse or block.
-        for (const holdAttack of [
-          pinOf(
-            "UniqueId:beam-b",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, filter: { sources: ["Host"] } },
-          ),
-          pinOf(
-            "UniqueId:beam-b",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, filter: { layers: ["zz-none*"] } },
-          ),
-          pinOf(
-            "UniqueId:beam-b",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0, by: "host", verdict: "full-clear" },
-          ),
-          pinOf(
-            "UniqueId:beam-b",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            {
-              widthFt: 1,
-              heightFt: 1,
-              clearanceFt: 0,
-              observationId: "x",
-              region: { kind: "box", box: [0, 0, 0, 1, 1, 1] },
-            },
-          ),
-          pinOf(
-            "UniqueId:beam-b",
-            [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ],
-            { widthFt: 0, heightFt: 1, clearanceFt: 0 },
-          ),
           {
-            ...pinOf("UniqueId:beam-b", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
-            verdict: "full-clear",
-          },
-          {
-            ...pinOf("UniqueId:beam-b", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
+            ...pinOf("UniqueId:beam-b", THROUGH_BEAM),
             measurement: {
               by: "host",
               verdict: "full-clear",
               valueFt: null,
               method: "engine-sweep",
-              clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0 },
+              clearance: UNIT,
               obstructions: [],
             },
           },
           {
-            ...pinOf("UniqueId:beam-b", [
-              [2, 0.5, 2.5],
-              [9, 0.5, 2.5],
-            ]),
+            ...pinOf("UniqueId:beam-b", THROUGH_BEAM),
             measurement: {
               derive: "clearance",
-              clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0 },
+              clearance: UNIT,
               valueFt: 1,
               method: "probe",
               verdict: "sampled-gap",
             },
           },
         ]) {
-          const refused = await host.http("/pe/space/pins", holdAttack, human);
+          const refused = await host.http("/pe/space/pins", badBody, human);
           expect(refused.status, refused.text).toBe(400);
         }
 
-        // Clean launch with a caller omission downgrades full-clear to sampled-gap (never full-clear with omissions).
+        // Omissions downgrade clean launch full-clear to sampled-gap; vertical tiny through beam blocks;
+        // outside-reach, denormal profile, and empty launch geometry all refuse (409).
         const deferred = { placement: { hostDocumentKey: DOC }, reason: "deferred", count: 1 };
         const cleanWithOmission = await host.http(
           "/pe/space/pins",
           pinOf(
             "UniqueId:duct-a",
-            [
-              [2, 0.5, 1],
-              [2, 0.5, 4],
-            ],
-            { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
+            CLEAN_UP,
+            { ...UNIT, clearanceFt: 0.1 },
             { omissions: [deferred] },
           ),
           human,
@@ -437,7 +327,6 @@ describe("space pin launch-element start-cap exemption", () => {
           obstructions: [],
         });
 
-        // Vertical through pinned beam-b (tiny profile), outside reach, huge/denormal profile, and empty launch geometry.
         const verticalBeam = await host.http(
           "/pe/space/pins",
           pinOf(
@@ -450,34 +339,31 @@ describe("space pin launch-element start-cap exemption", () => {
           ),
           human,
         );
-        expect(verticalBeam.status, verticalBeam.text).toBe(200);
-        expect(verticalBeam.json.measurement.verdict).toBe("full-blocked");
-
-        const outsideReach = await host.http(
-          "/pe/space/pins",
-          pinOf("UniqueId:duct-a", [
-            [2, 0.5, 1],
-            [2, 0.5, 50],
-          ]),
-          human,
-        );
-        expect(outsideReach.status, outsideReach.text).toBe(409);
-
-        const denormal = await host.http(
-          "/pe/space/pins",
-          pinOf(
-            "UniqueId:duct-a",
-            [
-              [2, 0.5, 1],
-              [2, 0.5, 4],
-            ],
-            { widthFt: 5e-324, heightFt: 1, clearanceFt: 0 },
-          ),
-          human,
-        );
-        expect(denormal.status, denormal.text).toBe(409);
-
-        // Launch subject with NO geometry in the observation -> honest gap (409), NEVER full-clear.
+        expect([verticalBeam.status, verticalBeam.json.measurement.verdict]).toEqual([
+          200,
+          "full-blocked",
+        ]);
+        expect(
+          (
+            await host.http(
+              "/pe/space/pins",
+              pinOf("UniqueId:duct-a", [
+                [2, 0.5, 1],
+                [2, 0.5, 50],
+              ]),
+              human,
+            )
+          ).status,
+        ).toBe(409);
+        expect(
+          (
+            await host.http(
+              "/pe/space/pins",
+              pinOf("UniqueId:duct-a", CLEAN_UP, { widthFt: 5e-324, heightFt: 1, clearanceFt: 0 }),
+              human,
+            )
+          ).status,
+        ).toBe(409);
         const emptyLaunch = await host.http(
           "/pe/space/pins",
           pinOf("UniqueId:empty-subject", [
@@ -488,6 +374,90 @@ describe("space pin launch-element start-cap exemption", () => {
         );
         expect(emptyLaunch.status, emptyLaunch.text).toBe(409);
         expect(emptyLaunch.text).toContain("omitted");
+
+        // 7. Direct space.query (both clearance and sweep) with caller-chosen launchElement:
+        //    geometric start-cap exit clears; cases 2–4 and any element whose surface p[0] is not
+        //    on stay full-blocked; missing launch geometry returns an honest omitted gap.
+        const sweepRegion = { kind: "box", box: [-4, -8, -4, 16, 12, 10] };
+        const askDirect = async (
+          kind: "clearance" | "sweep",
+          polyline: number[][],
+          profile: { widthFt: number; heightFt: number; clearanceFt: number },
+          launchUniqueId: string,
+        ) => {
+          const payload = { ...profile, polyline, launchElement: subjectOf(launchUniqueId) };
+          const question =
+            kind === "clearance"
+              ? { kind: "clearance", clearance: payload }
+              : { kind: "sweep", sweep: { ...payload, region: sweepRegion } };
+          const res = await host.http(
+            "/call",
+            { key: "space.query", request: { observationId, basis, question } },
+            human,
+          );
+          expect(res.status, res.text).toBe(200);
+          return res.json as {
+            status: string;
+            gap: { kind: string } | null;
+            answer: {
+              verdict: string;
+              obstructions: Array<{ handle: { uniqueId: string } }>;
+            } | null;
+          };
+        };
+
+        for (const kind of ["clearance", "sweep"] as const) {
+          const qClean = await askDirect(kind, CLEAN_UP, { ...UNIT, clearanceFt: 0.1 }, "duct-a");
+          expect([qClean.status, qClean.answer?.verdict, qClean.answer?.obstructions]).toEqual([
+            "answered",
+            "full-clear",
+            [],
+          ]);
+
+          // Case 2: through beam-b starting outside (p[0] not on beam-b) -> full-blocked.
+          const qOutside = await askDirect(kind, THROUGH_BEAM, UNIT, "beam-b");
+          expect([qOutside.status, qOutside.answer?.verdict]).toEqual(["answered", "full-blocked"]);
+          expect(obsIds(qOutside.answer!.obstructions)).toContain("beam-b");
+
+          // Naming beam-b when p[0] lies on duct-a (not beam-b's surface) grants zero exemption.
+          const qWrongSurface = await askDirect(kind, LIVE_CROSSING, UNIT, "beam-b");
+          expect([qWrongSurface.status, qWrongSurface.answer?.verdict]).toEqual([
+            "answered",
+            "full-blocked",
+          ]);
+          expect(obsIds(qWrongSurface.answer!.obstructions)).toEqual(
+            expect.arrayContaining(["beam-b", "duct-a"]),
+          );
+
+          // Case 3: starting inside beam-b (or entry face going inward) -> full-blocked.
+          for (const path of INSIDE_BEAM_PATHS) {
+            const qInside = await askDirect(
+              kind,
+              path,
+              { widthFt: 0.25, heightFt: 0.25, clearanceFt: 0 },
+              "beam-b",
+            );
+            expect([qInside.status, qInside.answer?.verdict]).toEqual(["answered", "full-blocked"]);
+            expect(obsIds(qInside.answer!.obstructions)).toContain("beam-b");
+          }
+
+          // Case 4: leaving duct-a cleanly and re-entering duct-a -> full-blocked.
+          const qReentry = await askDirect(kind, REENTRY, UNIT, "duct-a");
+          expect([qReentry.status, qReentry.answer?.verdict]).toEqual(["answered", "full-blocked"]);
+          expect(obsIds(qReentry.answer!.obstructions)).toContain("duct-a");
+
+          // Missing geometry for caller-chosen launchElement -> honest omitted gap, never full-clear.
+          const qEmpty = await askDirect(
+            kind,
+            [
+              [2, 0.5, 4],
+              [2, 0.5, 6],
+            ],
+            UNIT,
+            "empty-subject",
+          );
+          expect([qEmpty.status, qEmpty.gap?.kind]).toEqual(["gap", "omitted"]);
+        }
       } finally {
         await host.close();
       }
