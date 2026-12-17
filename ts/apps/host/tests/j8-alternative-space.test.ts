@@ -12,68 +12,25 @@ import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
-import { encodeSolidBoxChunk, IDENTITY, REPO_ROOT } from "./space-fixtures.ts";
 import {
   DOC,
   FENCE,
   LINK,
-  ROUTE,
-  hostSource,
-  linkSource,
-  sha,
-  snapshotOf,
-  stage,
-} from "./space-snapshot-fixtures.ts";
+  basis,
+  cross,
+  duct,
+  edits,
+  fan,
+  move,
+  pipe,
+  placement,
+  replace,
+  shift,
+  snapshot,
+} from "./j8-world.ts";
+import { REPO_ROOT } from "./space-fixtures.ts";
+import { ROUTE, sha, stage } from "./space-snapshot-fixtures.ts";
 
-const basis = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
-const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
-const fan = encodeSolidBoxChunk({
-  docKey: LINK,
-  elementId: 101,
-  uniqueId: "fan",
-  category: "Mechanical Equipment",
-  box: { minX: 3, minY: 9, minZ: 4, maxX: 5, maxY: 11, maxZ: 6 },
-});
-const duct = encodeSolidBoxChunk({
-  docKey: DOC,
-  elementId: 102,
-  uniqueId: "duct",
-  category: "Ducts",
-  box: { minX: 7, minY: 7, minZ: 4, maxX: 9, maxY: 13, maxZ: 6 },
-});
-const placed = (chunk: typeof fan, elementId: number) => ({
-  elementId,
-  subjectUniqueId: chunk.ref.key.uniqueId,
-  chunkSha256: chunk.ref.sha256,
-  outcome: "acquired",
-  reason: "none",
-});
-const snapshot = snapshotOf({
-  token: "j8",
-  revision: 9,
-  observedAt: "2026-12-17T09:00:00Z",
-  reach: { minX: -30, minY: -30, minZ: -30, maxX: 70, maxY: 60, maxZ: 40 },
-  sources: [hostSource(9), linkSource("east", IDENTITY), linkSource("west", shift(30))],
-  placed: [
-    { sourceIndex: 0, elements: [placed(duct, 102)] },
-    { sourceIndex: 1, elements: [placed(fan, 101)] },
-    { sourceIndex: 2, elements: [placed(fan, 101)] },
-  ],
-  chunks: [fan.ref, duct.ref],
-});
-const placement = (linkUniqueId: string | null) => ({ hostDocumentKey: DOC, linkUniqueId });
-const cross = (x: number) => ({
-  kind: "clearance",
-  clearance: {
-    polyline: [
-      [x, 10, 2],
-      [x, 10, 8],
-    ],
-    widthFt: 0.5,
-    heightFt: 0.5,
-    clearanceFt: 0,
-  },
-});
 const scene = {
   kind: "scene",
   scene: {
@@ -276,13 +233,6 @@ test("An empty design stays proposed, rejects competing selectors, and an evicte
   }
 }, 60_000);
 
-const move = {
-  id: "move-fan",
-  kind: "move",
-  subject: { placement: placement("east"), uniqueId: "fan" },
-  delta: shift(10),
-};
-
 test.each(["projection", "retained scene"])(
   "CE-HOST-1: the observed %s stays pinnable after a design draws identical bytes",
   async (source) => {
@@ -357,29 +307,6 @@ test("CE-HOST-2: a move by 2^-24 feet has the same digest in Pe.Space and the ho
     await h.close();
   }
 }, 60_000);
-
-const replace = {
-  id: "reroute-duct",
-  kind: "replace",
-  subject: { placement: placement(null), uniqueId: "duct" },
-  shape: {
-    category: "Ducts",
-    run: {
-      start: [24, 7, 5],
-      end: [24, 13, 5],
-      profile: { kind: "rect", widthFt: 1.5, heightFt: 1, up: [0, 0, 1] },
-    },
-  },
-};
-const pipe = {
-  id: "new-pipe",
-  kind: "add",
-  shape: {
-    category: "Pipes",
-    run: { start: [20, 10, 5], end: [28, 10, 5], profile: { kind: "round", diameterFt: 0.5 } },
-  },
-};
-const edits = [move, replace, pipe];
 
 test("A diagonal proposed pipe clears a nearby aisle and blocks it when moved across", async () => {
   const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);

@@ -9,7 +9,11 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocumentBasisRef } from "@pe/host-contracts/agent";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
-import { HostCallError, type OpRequestOf } from "@pe/host-contracts/operation-types";
+import {
+  HostCallError,
+  type OpRequestOf,
+  type OpResponseOf,
+} from "@pe/host-contracts/operation-types";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { callHostRpc } from "#/host/client";
@@ -55,12 +59,16 @@ export type SceneAsk =
       readonly request: SpaceAsk & { question: { kind: "scene" } };
     };
 
-/** Host-returned picture reference binding digest, observation, basis, and omissions as one unit. */
+/** How the host says it used evidence for an answer: observed reality, or a proposed design. */
+type SpaceSelection = OpResponseOf<"space.query">["selection"];
+/** Host-returned picture reference binding digest, observation, basis, omissions and the design
+ * the host drew as one unit. `selection` is null for a bare digest (a pin's saved bytes). */
 type PictureRef = {
   readonly id: string;
   readonly observationId: string | null;
   readonly basis: DocumentBasisRef | null;
   readonly omissions: readonly RevitDetailSpaceScene.Artifact.CoverageGap[];
+  readonly selection: SpaceSelection | null;
 };
 type Decoded = { metadata: Psc1Metadata; positions: Float32Array; meshes: SceneMeshes };
 type Snapshot =
@@ -138,6 +146,7 @@ class Source {
           observationId: null,
           basis: null,
           omissions: [],
+          selection: null,
         };
         if (this.current.state !== "ready" || this.current.data !== data)
           this.current = { state: "ready", data, receipt };
@@ -177,17 +186,23 @@ class Source {
   }
   private async resolve(signal: AbortSignal): Promise<PictureRef> {
     if (this.ask.kind === "digest")
-      return { id: this.ask.id, observationId: null, basis: null, omissions: [] };
+      return { id: this.ask.id, observationId: null, basis: null, omissions: [], selection: null };
     // Let selection replacement release the previous subscription before the host may ask Revit.
     await Promise.resolve();
     const result = await askWhileBusy(this.ask.request, signal);
-    if (result.kind !== "scene" || !result.answer)
-      throw Error(`No scene: ${JSON.stringify(result.gap ?? result.status)}`);
+    if (result.kind !== "scene" || !result.answer) {
+      // A named gap carries its own plain reason (a design's refusal names the edit ids).
+      const reason = result.gap?.["reason"];
+      throw Error(
+        `No scene: ${typeof reason === "string" ? reason : JSON.stringify(result.gap ?? result.status)}`,
+      );
+    }
     return {
       id: result.answer.artifact.id,
       observationId: result.provenance?.observationId ?? null,
       basis: (result.provenance?.basis as DocumentBasisRef | undefined) ?? null,
       omissions: result.answer.omissions ?? [],
+      selection: result.selection,
     };
   }
 }

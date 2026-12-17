@@ -4,6 +4,8 @@ import type { DocumentKey } from "@pe/host-contracts/agent";
 import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { clipMeshes } from "#/scene/clip";
+import { designAsk, designKey, useDesign, type Design } from "#/scene/design";
+import { proposalsOf } from "#/scene/proposed";
 import type { Psc1Metadata } from "#/scene/psc1";
 import {
   useSceneSource,
@@ -23,7 +25,8 @@ type Kept = { scope: PictureScope; read: SourceRead };
  * The picture's scene as one Pe.Space scene question: forwards EVERY requested focus member
  * (resolved UniqueIds in `focus`, unresolved element IDs in `unresolvedElementIds`) so the browser
  * never silently drops a member before the engine sees it (`own-astra-web-focus-loss`).
- * Live acquisition is owned exclusively by the host (`space.query`).
+ * Live acquisition is owned exclusively by the host (`space.query`). The selected design applies
+ * through its one owner (`designAsk`): a proposed picture is the alternative's, never live.
  */
 export function sceneQuestion(
   document: DocumentKey,
@@ -31,6 +34,7 @@ export function sceneQuestion(
   request: SceneFocusRequest,
   elements: ElementIndex,
   point: string | null,
+  design: Design,
 ): SceneAsk | null {
   const subjects: string[] = [];
   const unresolvedElementIds: number[] = [];
@@ -41,26 +45,29 @@ export function sceneQuestion(
   }
   if (!subjects.length && !unresolvedElementIds.length) return null;
   const placement = { hostDocumentKey: document, linkUniqueId: null };
-  return {
-    kind: "query",
-    revision: point ?? revision,
-    request: {
-      documentKey: document,
-      question: {
-        kind: "scene",
-        scene: {
-          focus: subjects.map((subjectUniqueId) => ({
-            documentKey: document,
-            placement,
-            subjectUniqueId,
-          })),
-          ...(unresolvedElementIds.length ? { unresolvedElementIds } : {}),
-          contextPaddingFt: request.focusOnly ? 0 : request.contextPaddingFt,
-          contextRepresentation: request.contextRepresentation,
-          maxTriangles: request.maxTriangles,
-        },
+  const asked = designAsk(design, {
+    documentKey: document,
+    question: {
+      kind: "scene" as const,
+      scene: {
+        focus: subjects.map((subjectUniqueId) => ({
+          documentKey: document,
+          placement,
+          subjectUniqueId,
+        })),
+        ...(unresolvedElementIds.length ? { unresolvedElementIds } : {}),
+        contextPaddingFt: request.focusOnly ? 0 : request.contextPaddingFt,
+        contextRepresentation: request.contextRepresentation,
+        maxTriangles: request.maxTriangles,
       },
     },
+  });
+  if (!asked) return null;
+  return {
+    kind: "query",
+    // A proposed picture is immutable per revision: live model advances never re-ask it.
+    revision: design.kind === "proposed" ? designKey(design) : (point ?? revision),
+    request: asked,
   };
 }
 
@@ -87,12 +94,13 @@ export function usePictureScene(
     strict: false,
     select: (search) => (typeof search.at === "string" ? search.at : null),
   });
+  const design = useDesign();
   const ask = useMemo(
     () =>
       document && request && !fixture
-        ? sceneQuestion(document, revision, request, elements, point)
+        ? sceneQuestion(document, revision, request, elements, point, design)
         : null,
-    [document, revision, request, fixture, elements, point],
+    [document, revision, request, fixture, elements, point, design],
   );
   const now = useSceneSource(ask);
   const last = useRef<Kept | null>(null);
@@ -118,6 +126,7 @@ export function usePictureScene(
   const pending = now.pending || refreshing;
   const held = !now.meshes && last.current?.scope.focus !== scope.focus ? last.current : null;
   const metadata: Psc1Metadata | null = shown.metadata;
+  const proposals = useMemo(() => proposalsOf(metadata), [metadata]);
   return {
     /** The last read of another selection, still drawn while this one is pending. */
     holding: pending && held ? { system: held.scope.system } : null,
@@ -126,6 +135,9 @@ export function usePictureScene(
       focusMeshes,
       metadata,
       receipt: shown.receipt,
+      /** The host's label of what is drawn: observed reality or a proposed design. */
+      drawn: shown.receipt?.selection ?? null,
+      proposals,
       pending,
       capturing: now.pending,
       // A failed detailed read leaves the focus usable: its failure is the context's alone.

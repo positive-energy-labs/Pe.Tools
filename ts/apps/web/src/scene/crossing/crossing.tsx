@@ -18,6 +18,9 @@ import type { z } from "zod";
 import { peClient } from "#/host/pe-client";
 import { navigateAddress, useAddressVisit } from "#/route/url";
 import { useLiveOrbit } from "#/scene/live-orbit";
+import { designAsk, designKey, useDesign } from "#/scene/design";
+import { DesignBar } from "#/scene/design-switch";
+import { proposalsOf, useProposedLook } from "#/scene/proposed";
 import { Scene3D } from "#/scene/scene3d";
 import { askSpace, useSceneSource, type SceneAsk, type SpaceAsk } from "#/scene/scene-source";
 import {
@@ -76,18 +79,26 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const pinId = "pin" in address ? address.pin : null;
   const pinned = usePin(pinId);
   const saved = pinned?.read?.pin ?? null;
+  // The one design selection: an opened question is asked of it; a pin keeps its observed bytes.
+  const design = useDesign();
+  const proposed = design.kind === "proposed";
 
-  const sceneAsk = useMemo<SceneAsk | null>(
-    () =>
-      "ask" in address
-        ? { kind: "query", revision: "dated", request: address.ask }
-        : saved?.scene
-          ? { kind: "digest", id: saved.scene }
-          : null,
-    [address, saved?.scene],
-  );
+  const sceneAsk = useMemo<SceneAsk | null>(() => {
+    if (!("ask" in address)) return saved?.scene ? { kind: "digest", id: saved.scene } : null;
+    const request = designAsk(design, address.ask);
+    return request
+      ? {
+          kind: "query",
+          revision: `dated:${designKey(design)}`,
+          request,
+        }
+      : null;
+  }, [address, saved?.scene, design]);
   const scene = useSceneSource(sceneAsk);
   const meshes = scene.meshes;
+  const drawn = scene.receipt?.selection ?? null;
+  const proposals = useMemo(() => proposalsOf(scene.metadata), [scene.metadata]);
+  const look = useProposedLook(proposals, undefined, undefined);
   const sceneId = saved?.scene ?? scene.receipt?.id ?? null;
   const selection: PinSelection | null =
     saved?.selection ??
@@ -115,29 +126,35 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const length = path ? pathLength(path) : 0;
   const stationFt = saved?.stationFt ?? length / 2;
   const section = saved?.section ?? cut;
+  // A pin's saved bytes are observed reality: a proposed sweep over them would answer one design
+  // under the picture of another, so it is refused by name instead.
+  const designRefusal =
+    saved && proposed ? "A pin shows observed reality; open its question to ask a design" : null;
   const ask = useMemo(
     () =>
-      selection && path && length > 0
-        ? { ...selection, question: sweepQuestion(path, used) }
+      selection && path && length > 0 && !designRefusal
+        ? designAsk(design, { ...selection, question: sweepQuestion(path, used) })
         : null,
-    [selection, path, length, used],
+    [selection, path, length, used, design, designRefusal],
   );
   const askKey = ask && JSON.stringify(ask);
-  const [swept, setSwept] = useState<Swept | null>(null);
-  const sweep = swept?.key === askKey ? swept : null;
+  // One answer per question and design: returning to a design shows its answer again, unchanged.
+  const [swept, setSwept] = useState<Readonly<Record<string, Swept>>>({});
+  const sweep = askKey ? (swept[askKey] ?? null) : null;
   const runSweep = async () => {
     if (!ask || !askKey) return;
     const asks = (sweep?.asks ?? 0) + 1;
-    setSwept({ key: askKey, asks });
+    const keep = (next: Swept) => setSwept((before) => ({ ...before, [askKey]: next }));
+    keep({ key: askKey, asks });
     try {
       const result = await askSpace(ask);
-      setSwept(
+      keep(
         result.status === "answered"
           ? { key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) }
           : { key: askKey, asks, gap: result.gap ?? {} },
       );
     } catch (error) {
-      setSwept({ key: askKey, asks, error });
+      keep({ key: askKey, asks, error });
     }
   };
   // Fresh sweep always surfaces over saved measurement so re-sweeping a pin is never hidden.
@@ -193,7 +210,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     [section, meshes],
   );
   const layers = useMemo<Layer3D[] | undefined>(() => {
-    if (!path) return undefined;
+    if (!path) return look.layers.length ? look.layers : undefined;
     const station = pointAt(path, stationFt);
     const edges = path.slice(1).map((p, i) => [path[i]!, p] as [Point, Point]);
     const tick: [Point, Point] = [station, [station[0], station[1], station[2] + 0.5]];
@@ -203,12 +220,15 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         build: (group) => group.add(markLines([...edges, tick], inkOf("ink"), { weight: 2 })),
         frame: markFrame,
       },
+      ...look.layers,
     ];
-  }, [path, stationFt]);
+  }, [path, stationFt, look.layers]);
 
   const [pinning, setPinning] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
   const content: PinContent | null =
     !saved &&
+    !proposed &&
+    drawn?.origin !== "proposed" &&
     selection &&
     sceneId &&
     subject &&
@@ -231,21 +251,23 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       : null;
   const refusal = saved
     ? "Already pinned"
-    : !meshes
-      ? "No picture yet"
-      : picks.length < 1
-        ? "Pick the subject, then the obstruction"
-        : !picks[0]?.normal
-          ? "Start on an uncut subject face, not a section cap"
-          : picks.length < 2
-            ? "Pick the obstruction"
-            : !sweep?.answer
-              ? "Sweep through the engine before pinning"
-              : !section
-                ? "Cut the picture to pin its section"
-                : pinning.busy
-                  ? "Pinning"
-                  : null;
+    : proposed || drawn?.origin === "proposed"
+      ? "A proposed design is never pinned as observed reality"
+      : !meshes
+        ? "No picture yet"
+        : picks.length < 1
+          ? "Pick the subject, then the obstruction"
+          : !picks[0]?.normal
+            ? "Start on an uncut subject face, not a section cap"
+            : picks.length < 2
+              ? "Pick the obstruction"
+              : !sweep?.answer
+                ? "Sweep through the engine before pinning"
+                : !section
+                  ? "Cut the picture to pin its section"
+                  : pinning.busy
+                    ? "Pinning"
+                    : null;
   const pin = async () => {
     if (!content) return;
     setPinning({ busy: true });
@@ -282,6 +304,17 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       aria-busy={scene.pending || (!!pinId && !pinned) || undefined}
       className="flex h-full min-h-0 flex-col"
     >
+      <DesignBar
+        document={
+          ("ask" in address ? (address.ask.documentKey ?? address.ask.basis?.key) : null) ??
+          scene.receipt?.basis?.key ??
+          saved?.selection.basis.key ??
+          null
+        }
+        // The host refuses to pin a proposed picture (`space.pin-alternative`): a pin is observed.
+        drawn={saved ? { origin: "observed" } : drawn}
+        refusal={designRefusal}
+      />
       <div className="flex flex-wrap items-center gap-2 p-2">
         <Switcher
           label="Section"
@@ -385,11 +418,32 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           className="font-mono"
         >
           {blocking.length
-            ? blocking.map((o) => `${obstructionKey(o)}${distanceWords(o.distanceFt)}`).join(" / ")
+            ? blocking
+                .map(
+                  (o) =>
+                    `${o.handle?.proposal ? `${o.subject.subjectUniqueId ? obstructionKey(o) : "added shape"} (proposed: ${o.handle.proposal})` : obstructionKey(o)}${distanceWords(o.distanceFt)}`,
+                )
+                .join(" / ")
             : measurement && measurement.by === "host"
               ? "none named by the engine"
               : "sweep to ask the engine"}
         </dd>
+        {proposals.size ? (
+          <>
+            <dt>Proposed</dt>
+            <dd
+              data-crossing-proposals={JSON.stringify([...proposals.values()])}
+              className="font-mono"
+            >
+              {[...proposals.values()]
+                .map(
+                  (p) =>
+                    `${p.edit}: ${p.subject ? `${p.category} ${p.subject} as proposed` : `added ${p.category}`}`,
+                )
+                .join(" / ")}
+            </dd>
+          </>
+        ) : null}
         <dt>Omissions</dt>
         <dd data-crossing-omissions={JSON.stringify(omissions)}>
           {omissions.length
@@ -429,6 +483,8 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           meshes={meshes}
           orbit={orbit}
           contextMode="glass"
+          paintOf={look.paintOf}
+          kinds={look.kinds}
           clipVolume={clipVolume}
           layers={layers}
           hidden={view.hidden}
