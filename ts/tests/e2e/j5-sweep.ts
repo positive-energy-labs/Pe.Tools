@@ -201,7 +201,7 @@ try {
     }
   ).bounds;
   log(`opened; ${s.instances} crossing instance(s); omissions ${JSON.stringify(s.omissions)}`);
-  verdict.instances = s.instances;
+  assert.equal(s.instances, 1, "the frame mounts the crossing once");
   await shot(page, OUT, "j5w-1-open.png");
 
   /* ── 2. Pick the duct, then the beam ────────────────────────────────────────────────────── */

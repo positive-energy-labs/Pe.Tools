@@ -98,25 +98,9 @@ export const SEEN = "[data-j5-seen]";
 export const read = async (page: BrowserPage) =>
   JSON.parse(
     await page.evaluate((): string => {
-      // The frame mounts a route the manifest does not name twice (Pea dock and the sheet under
-      // the desk); drive only the copy a person sees: the one a hit-test over its canvas (or, with
-      // no picture drawn, over itself) lands in.
+      // `crossing` is a manifest route: the frame mounts it once (instances is read to hold that).
       const roots = [...document.querySelectorAll("[data-crossing]")];
-      const seen = (r: Element) => {
-        const c = (r.querySelector("canvas") ?? r).getBoundingClientRect();
-        if (!c.width || !c.height) return false;
-        // Any of five points: a hover readout may sit over one of them, never over all.
-        return [
-          [0.5, 0.5],
-          [0.1, 0.1],
-          [0.9, 0.1],
-          [0.1, 0.9],
-          [0.9, 0.9],
-        ].some(([u, v]) =>
-          r.contains(document.elementFromPoint(c.x + c.width * u!, c.y + c.height * v!)),
-        );
-      };
-      const root = roots.find(seen) ?? null;
+      const root = roots[0] ?? null;
       for (const r of roots) r.toggleAttribute("data-j5-seen", r === root);
       const attr = (sel: string, name: string) => {
         const value = root?.querySelector(sel)?.getAttribute(name);

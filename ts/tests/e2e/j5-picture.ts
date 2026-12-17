@@ -111,6 +111,7 @@ try {
   verdict.openMs = Math.round(performance.now() - t0);
   assert.equal(s.mode, "open");
   assert.equal(s.scene, seed.scene);
+  assert.equal(s.instances, 1, "the frame mounts the crossing once");
   log(`opened in ${verdict.openMs} ms; omissions ${JSON.stringify(s.omissions)}`);
   // Missing sources are visible omissions from the start.
   assert.equal((s.omissions as unknown[]).length, 3, "three unloaded links are named omissions");
