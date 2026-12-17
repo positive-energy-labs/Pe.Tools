@@ -1,10 +1,7 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Serialization;
+using Pe.Space;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
-using System.Text;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -23,29 +20,12 @@ internal static class SpaceSceneOps {
             SceneMetadata metadata;
             using (var vertices = File.Create(vertexTemp)) metadata = Scene.Write(document.Value, request, vertices, cancellationToken, staging);
             using (var input = File.OpenRead(vertexTemp)) {
-                var artifact = Publish(metadata, input, staging);
+                var staged = staging.Scene(output => SceneEncoder.Write(metadata, input, output));
+                var artifact = SceneEncoder.Receipt(metadata, staged);
                 return artifact with { Evidence = artifact.Evidence with { Staging = staging.Complete() } };
             }
         } finally {
             if (File.Exists(vertexTemp)) File.Delete(vertexTemp);
         }
-    }
-
-    /// <summary>Encodes PSC1 (magic, metadata JSON length and bytes, 4-byte padding, vertices) into the staging.</summary>
-    internal static SceneArtifact Publish(SceneMetadata metadata, Stream vertices, SpaceStaging staging) {
-        var json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(metadata, new JsonSerializerSettings {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = [new StringEnumConverter()]
-        }));
-        var staged = staging.Scene(output => {
-            using var writer = new BinaryWriter(output, Encoding.UTF8, true);
-            writer.Write(0x31435350); // PSC1, little endian.
-            writer.Write(json.Length);
-            writer.Write(json);
-            while (output.Position % 4 != 0) writer.Write((byte)0);
-            vertices.CopyTo(output);
-        });
-        var reference = new SceneArtifactReference(staged.Sha256, $"/pe/space/scenes/{staged.Sha256}/artifact", staged.ByteLength);
-        return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
     }
 }

@@ -48,6 +48,7 @@ import { receiptBodySchema } from "./receipts.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { placeOpenIdentitySchema, shellActResultSchema, shellActSchema } from "./shell-state.ts";
+import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
   turnElementNamesObservationSchema,
@@ -442,6 +443,21 @@ export const httpRoutes = {
         namedReads: true,
       },
     },
+  ),
+  "space.pin": pe(
+    "POST",
+    "/pe/space/pins",
+    spacePinInputSchema,
+    spacePinSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "space.pin-read": pe(
+    "GET",
+    "/pe/space/pins/:id",
+    none,
+    spacePinReadSchema,
+    axes("Document", "Read", "Bounded"),
   ),
   "space.scene-artifact": pe(
     "GET",

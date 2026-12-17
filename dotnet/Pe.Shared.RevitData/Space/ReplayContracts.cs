@@ -41,7 +41,12 @@ public enum SpaceReplayQuestionKind {
     [EnumMember(Value = "route")] Route,
     [EnumMember(Value = "clearance")] Clearance,
     [EnumMember(Value = "containment")] Containment,
-    [EnumMember(Value = "corridor")] Corridor
+    [EnumMember(Value = "corridor")] Corridor,
+    [EnumMember(Value = "census")] Census,
+    [EnumMember(Value = "slice")] Slice,
+    [EnumMember(Value = "probe")] Probe,
+    [EnumMember(Value = "sweep")] Sweep,
+    [EnumMember(Value = "scene")] Scene
 }
 
 /// <summary>Top-level replay outcome. <see cref="Gap" /> leaves clearance/containment UNKNOWN and never certifies CLEAR.</summary>
@@ -182,13 +187,25 @@ public sealed record CorridorQueryAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
+/// <summary>Focus by placed subject (source document, host/link placement and UniqueId), in host feet.</summary>
+public sealed record SceneReplayRequest(IReadOnlyList<SubjectExclusion> Focus, double ContextPaddingFt,
+    SceneContextRepresentation ContextRepresentation, int MaxTriangles = 1500000);
+
+/// <summary>Bounded receipt and explicit coverage gaps. Artifact.Evidence.Staging carries the private PSC1 handoff.</summary>
+public sealed record SceneReplayAnswer(SceneArtifact Artifact, IReadOnlyList<CoverageGap> Omissions);
+
 /// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
 public sealed record SpaceReplayQuestion(
     SpaceReplayQuestionKind Kind,
     RouteRequest? Route = null,
     SweepClearanceRequest? Clearance = null,
     PointContainmentRequest? Containment = null,
-    CorridorQueryRequest? Corridor = null
+    CorridorQueryRequest? Corridor = null,
+    CensusRequest? Census = null,
+    SliceRequest? Slice = null,
+    ProbeRequest? Probe = null,
+    SweepRequest? Sweep = null,
+    SceneReplayRequest? Scene = null
 );
 
 /// <summary>Named refusal describing why an offline replay could not certify an answer.</summary>
@@ -237,5 +254,10 @@ public sealed record SpaceReplayResponse(
     SweepAnswer? Clearance = null,
     PointContainmentAnswer? Containment = null,
     CorridorQueryAnswer? Corridor = null,
+    CensusAnswer? Census = null,
+    SliceAnswer? Slice = null,
+    ProbeAnswer? Probe = null,
+    SweepAnswer? Sweep = null,
+    SceneReplayAnswer? Scene = null,
     double ReplayMs = 0
 );

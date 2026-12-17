@@ -12,12 +12,8 @@
  *
  * Portable: no Node module.
  */
-import {
-  documentBasisSchema,
-  documentKeySchema,
-  type DocumentBasisRef,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { documentBasisSchema, documentKeySchema } from "@pe/host-contracts/agent";
+import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
@@ -29,7 +25,7 @@ import {
   type SpaceStagingReceipt,
 } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
-import { DesignSelectionResolver } from "../selection/resolver.ts";
+import { DesignSelectionResolver, type EvidenceGap } from "../selection/resolver.ts";
 import {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
@@ -174,48 +170,9 @@ export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (va
 
 /* ── space.query ─────────────────────────────────────────────────────────────────────────── */
 
-type SpaceQuestionKind = "route" | "clearance" | "containment" | "corridor";
-export interface SpaceQueryInput {
-  readonly documentKey?: string | undefined;
-  readonly observationId?: string | undefined;
-  readonly basis?: DocumentBasisRef | undefined;
-  /** Under a History point: `analysis` may use later compatible evidence, labelled apart. */
-  readonly intent?: "saved" | "analysis" | undefined;
-  readonly question: { readonly kind: SpaceQuestionKind } & Record<string, unknown>;
-}
-export type SpaceQueryGapKind =
-  | "missing-observation"
-  | "other-document"
-  | "other-basis"
-  | "outside-point"
-  | "incompatible-evidence"
-  | "missing-chunk"
-  | "corrupt-chunk"
-  | "corrupt-observation"
-  | (string & {});
-export interface SpaceQueryGap {
-  readonly kind: SpaceQueryGapKind;
-  readonly reason: string;
-  /** Replay detail as `Pe.Space` names it (chunk digest, placement, subject, region gap). */
-  readonly [detail: string]: unknown;
-}
-export interface SpaceQueryProvenance {
-  readonly observationId: string;
-  readonly observedAt: string;
-  readonly basis: DocumentBasisRef;
-  readonly ruleVersion: string | null;
-  readonly sources: ReadonlyArray<unknown> | null;
-}
-export interface SpaceQueryResult {
-  readonly status: "answered" | "gap";
-  /** Always null: an offline answer never names, waits for or falls back to a Revit session. */
-  readonly liveSession: null;
-  readonly provenance: SpaceQueryProvenance | null;
-  readonly gap: SpaceQueryGap | null;
-  readonly answer: unknown;
-  readonly selection: SelectionLabel;
-}
-
+export type SpaceQueryInput = OpRequestOf<"space.query">;
+type SpaceQueryResult = OpResponseOf<"space.query">;
+type SpaceQueryProvenance = NonNullable<SpaceQueryResult["provenance"]>;
 const provenanceOf = (
   record: SpaceObservationRecord,
   manifest: SpaceObservationManifest | null,
@@ -229,7 +186,7 @@ const provenanceOf = (
 const gapResult = (
   selection: SelectionLabel,
   provenance: SpaceQueryProvenance | null,
-  gap: SpaceQueryGap,
+  gap: EvidenceGap,
 ): SpaceQueryResult => ({
   status: "gap",
   liveSession: null,
@@ -254,28 +211,26 @@ export const querySpace = Effect.fn("Space.query")(function* (
   input: SpaceQueryInput,
   point: string | null,
 ) {
-  let document: DocumentKey | null = null;
-  if (input.documentKey !== undefined) {
-    const parsed = documentKeySchema.safeParse(input.documentKey);
-    if (!parsed.success)
-      return yield* refused("read.invalid", 400, "documentKey is not a document key");
-    document = parsed.data;
-  }
-  if (input.basis !== undefined && document !== null && document !== input.basis.key)
+  const doc = documentKeySchema.optional().safeParse(input.documentKey);
+  const parsedBasis = documentBasisSchema.optional().safeParse(input.basis);
+  if (!doc.success || !parsedBasis.success)
+    return yield* refused("read.invalid", 400, "Invalid document key or basis");
+  const basis = parsedBasis.data;
+  if (basis && doc.data && doc.data !== basis.key)
     return yield* refused(
       "read.invalid",
       400,
       "documentKey and basis.key name different documents",
     );
   const resolution = yield* (yield* DesignSelectionResolver).evidence({
-    document: document ?? input.basis?.key ?? null,
+    document: doc.data ?? basis?.key ?? null,
     selection: {
-      target: point ? { kind: "point", id: point } : { kind: "live", basis: input.basis ?? null },
+      target: point ? { kind: "point", id: point } : { kind: "live", basis: basis ?? null },
       intent: point ? (input.intent ?? "saved") : "live",
       origin: OBSERVED,
     },
     observationId: input.observationId,
-    basis: input.basis,
+    basis,
   });
   const { label } = resolution;
   if (resolution.kind === "gap")
@@ -295,8 +250,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
   const observation = verified.value;
   if (observation.kind === "gap") {
     const [first] = observation.gaps;
-    const kind: SpaceQueryGapKind =
-      first?.role === "chunk" ? `${first.reason}-chunk` : "corrupt-observation";
+    const kind = first?.role === "chunk" ? `${first.reason}-chunk` : "corrupt-observation";
     return gapResult(label, provenanceOf(record, null), {
       kind,
       reason: `Retained ${first?.role ?? "input"} ${first?.sha256 ?? ""} is ${first?.reason ?? "unreadable"}.`,
@@ -330,13 +284,9 @@ export const querySpace = Effect.fn("Space.query")(function* (
     })
     .pipe(Effect.mapError(runnerRefusal))) as {
     status?: unknown;
-    gap?: SpaceQueryGap | null;
+    gap?: EvidenceGap | null;
     provenance?: { observationId?: unknown };
-    route?: unknown;
-    clearance?: unknown;
-    containment?: unknown;
-    corridor?: unknown;
-  };
+  } & Partial<Record<SpaceQueryInput["question"]["kind"], unknown>>;
   if (response.provenance?.observationId !== record.observationId)
     return yield* refused("space.runner-invalid", 502, "Replay answered for another observation");
   if (response.status !== "answered")
@@ -357,12 +307,9 @@ export const querySpace = Effect.fn("Space.query")(function* (
 
 /* ── Scene artifact bytes ────────────────────────────────────────────────────────────────── */
 
-const isPsc1 = (bytes: Uint8Array) =>
+export const isPsc1 = (bytes: Uint8Array) =>
   bytes.byteLength >= 8 &&
-  bytes[0] === 0x50 &&
-  bytes[1] === 0x53 &&
-  bytes[2] === 0x43 &&
-  bytes[3] === 0x31;
+  new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true) === 0x31435350;
 
 /**
  * One PSC1 picture by digest: the retained capture's verified bytes first, then the disposable
@@ -375,7 +322,7 @@ export const readSpaceScene = Effect.fn("Space.readScene")(function* (sha256: st
   if (retained.kind === "verified")
     return isPsc1(retained.bytes) ? retained : ({ kind: "missing" } as const);
   const cached = yield* (yield* HeavyReadCache).get(spaceSceneCacheKey(sha256), bytesCacheCodec);
-  return Option.isSome(cached) && isPsc1(cached.value.value)
+  return Option.isSome(cached) && cached.value.blob.sha256 === sha256 && isPsc1(cached.value.value)
     ? ({ kind: "verified", bytes: cached.value.value } as const)
     : ({ kind: "missing" } as const);
 });

@@ -291,7 +291,7 @@ const basisHead = (basis: DocumentBasisRef) =>
     basis.revision,
   ]);
 
-const readKv = (db: CoreDb, ns: string, key: string) =>
+export const readKv = (db: CoreDb, ns: string, key: string) =>
   db
     .select({ value: historyKv.value })
     .from(historyKv)

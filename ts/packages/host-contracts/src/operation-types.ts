@@ -67,21 +67,55 @@ const spaceBasisSchema = Schema.Struct({
  * target: `observationId` is exact (never substituted) and `basis` matches all four fields; one of
  * them is required. Under a History point (`x-pe-history-point`) the evidence must belong to that
  * point, unless `intent: "analysis"` asks a labelled new question over later compatible evidence.
- * `question` is C# `SpaceReplayQuestion`; Pe.Space validates its body (`RouteRequest`,
- * `SweepClearanceRequest`, `PointContainmentRequest`, `CorridorQueryRequest`).
+ * `question` is C# `SpaceReplayQuestion`; Pe.Space validates the selected payload.
  */
 const spaceQueryRequestSchema = Schema.Struct({
   documentKey: Schema.optional(Schema.String),
   observationId: Schema.optional(Schema.String),
   basis: Schema.optional(spaceBasisSchema),
   intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
-  question: Schema.Struct({
-    kind: Schema.Literals(["route", "clearance", "containment", "corridor"]),
-    route: Schema.optional(Schema.Unknown),
-    clearance: Schema.optional(Schema.Unknown),
-    containment: Schema.optional(Schema.Unknown),
-    corridor: Schema.optional(Schema.Unknown),
-  }),
+  question: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("scene"),
+      scene: Schema.Struct({
+        focus: Schema.NonEmptyArray(
+          Schema.Struct({
+            documentKey: Schema.String,
+            placement: Schema.Struct({
+              hostDocumentKey: Schema.String,
+              linkUniqueId: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+            subjectUniqueId: Schema.String,
+          }),
+        ),
+        contextPaddingFt: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1000 })),
+        contextRepresentation: Schema.Literals(["overview", "none", "meshes"]),
+        maxTriangles: Schema.optional(
+          Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3000000 })),
+        ),
+      }),
+    }),
+    Schema.Struct({
+      kind: Schema.Literals([
+        "route",
+        "clearance",
+        "containment",
+        "corridor",
+        "census",
+        "slice",
+        "probe",
+        "sweep",
+      ]),
+      route: Schema.optional(Schema.Unknown),
+      clearance: Schema.optional(Schema.Unknown),
+      containment: Schema.optional(Schema.Unknown),
+      corridor: Schema.optional(Schema.Unknown),
+      census: Schema.optional(Schema.Unknown),
+      slice: Schema.optional(Schema.Unknown),
+      probe: Schema.optional(Schema.Unknown),
+      sweep: Schema.optional(Schema.Unknown),
+    }),
+  ]),
 });
 
 /** `document.sync.compare`: two sync occurrence IDs (the Timeline's sync rows), compared from host storage. */

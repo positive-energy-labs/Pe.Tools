@@ -39,7 +39,6 @@ import {
   WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { readSpaceScene } from "@pe/host-core/space";
 
 import type { ShellBasis } from "@pe/host-contracts/agent";
 import { settleOnce } from "@pe/runtime/obligation";
@@ -89,6 +88,12 @@ import { syncImporter, timelineSyncs } from "./sync-handoff.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 
+export type SpaceServices =
+  | SpaceObservations
+  | AuthorityDb
+  | BlobStore
+  | HeavyReadCache
+  | DesignSelectionResolver;
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
 export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
@@ -111,7 +116,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
   const spaceObservations = yield* SpaceObservations;
-  const heavyReadCache = yield* HeavyReadCache;
+  const space = yield* Effect.context<SpaceServices>();
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
@@ -469,13 +474,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         ),
       ),
     workspace: hostWork.workspace,
-    readScene: (sha256) =>
-      runRouteEffect(
-        readSpaceScene(sha256).pipe(
-          Effect.provideService(SpaceObservations, spaceObservations),
-          Effect.provideService(HeavyReadCache, heavyReadCache),
-        ),
-      ),
+    runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
