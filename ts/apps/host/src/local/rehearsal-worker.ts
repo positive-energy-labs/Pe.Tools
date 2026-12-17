@@ -17,8 +17,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { Refused } from "@pe/host-core";
 import { Context, Effect, Layer, Ref, Semaphore } from "effect";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   classifySdkEnvelope,
@@ -29,6 +28,7 @@ import {
   type SdkEnvelopeShape,
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
+import type { DesktopHostConfigValue } from "../desktop-config.ts";
 
 export type WorkerPhase = "cold" | "warming" | "warm" | "busy" | "wedged" | "recycling";
 type WorkerEvent = "warm" | "warmed" | "aborted" | "dispatch" | "settled" | "wedge" | "recycled";
@@ -59,8 +59,13 @@ export class RehearsalWorkerCli extends Context.Service<
   }
 >()("pe/RehearsalWorkerCli") {}
 
-/** The real CLI: `pe-revit` through the desktop launch config; a body travels as a temp file. */
-export const rehearsalWorkerCliLayer = (config: SdkCliLaunchConfig) =>
+/**
+ * The real CLI: `pe-revit` through the desktop launch config. A body travels as a file in the
+ * host's own state folder, removed once the verb returns.
+ */
+export const rehearsalWorkerCliLayer = (
+  config: SdkCliLaunchConfig & Pick<DesktopHostConfigValue, "stateTree" | "serviceName">,
+) =>
   Layer.succeed(
     RehearsalWorkerCli,
     RehearsalWorkerCli.of({
@@ -68,7 +73,11 @@ export const rehearsalWorkerCliLayer = (config: SdkCliLaunchConfig) =>
         body === undefined
           ? sdkEnvelope(config, args)
           : Effect.acquireUseRelease(
-              Effect.sync(() => mkdtempSync(join(tmpdir(), "pe-rehearsal-"))),
+              Effect.sync(() => {
+                const root = config.stateTree().directory("host", config.serviceName, "rehearsal");
+                mkdirSync(root.path, { recursive: true });
+                return mkdtempSync(join(root.path, "body-"));
+              }),
               (dir) => {
                 const file = join(dir, "body.json");
                 writeFileSync(file, JSON.stringify(body));
