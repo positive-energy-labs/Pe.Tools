@@ -3,12 +3,13 @@
  * pick a subject point and an obstruction point, and pin what they see; opened by `{pin}` it shows
  * exactly what was pinned (subject, path, station, section, camera, measurement, omissions) with
  * every missing or corrupt retained input named. Missing sources are omissions, never clearance; a
- * sampled gap is never drawn as a verdict.
+ * sampled gap is never drawn as a verdict. Sweep asks Pe.Space the same clearance question the host
+ * derives a pin with (and Pea asks for this path); hiding is view state, so a re-sweep answers alike.
  */
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SceneSection, spacePinReadSchema } from "@pe/host-contracts/agent";
-import { Button, OutcomeLine, Switcher } from "@pe/ui/write";
+import { Button, Input, OutcomeLine, Switcher } from "@pe/ui/write";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines } from "@pe/web-kernel/scene/marks";
 import { boundsOfInstances, frame, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
@@ -19,13 +20,21 @@ import { peClient } from "#/host/pe-client";
 import { navigateAddress, useAddressVisit } from "#/route/url";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
-import { useSceneSource } from "#/scene/scene-source";
+import { askSpace, useSceneSource } from "#/scene/scene-source";
 import {
+  measurementLabel,
+  obstructionKey,
   omissionsOf,
   pinContent,
+  sweepAnswerSchema,
+  sweepQuestion,
+  sweptMeasurement,
+  type Measurement,
   type Omission,
   type PinContent,
   type PinSelection,
+  type SweepAnswer,
+  type SweptProfile,
   type ViewState,
 } from "./frame";
 import { pathLength, pointAt, sampleCrossing, type CrossingSample, type Point } from "./measure";
@@ -33,7 +42,10 @@ import { pathLength, pointAt, sampleCrossing, type CrossingSample, type Point } 
 export type CrossingAddress = { pin: string } | { selection: PinSelection; scene: string };
 type PinRead = z.output<typeof spacePinReadSchema>;
 type Picked = { point: Point; key: string };
+/** One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one. */
+type Swept = { key: string; asks: number; answer?: SweepAnswer; error?: unknown };
 const CUT_PADDING_FT = 3;
+const PROFILE: SweptProfile = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
 const feet = (n: number) => `${n.toFixed(3)} ft`;
 const message = (e: unknown) => (e instanceof Error ? e.message : JSON.stringify(e));
 
@@ -85,7 +97,42 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     () => (meshes && subject && path && length > 0 ? sampleCrossing(meshes, subject, path) : null),
     [meshes, subject, path, length],
   );
-  const measurement = saved?.measurement ?? sample;
+  // The engine's clearance question for this path; view state is not an input to it.
+  const [profile, setProfile] = useState<SweptProfile>(PROFILE);
+  // A host-derived pin re-sweeps with the profile it was pinned with.
+  const used = saved?.measurement.by === "host" ? saved.measurement.clearance : profile;
+  const selection = saved?.selection ?? ("selection" in address ? address.selection : null);
+  const ask = useMemo(
+    () =>
+      selection && path && length > 0
+        ? { ...selection, question: sweepQuestion(path, used) }
+        : null,
+    [selection, path, length, used],
+  );
+  const askKey = ask && JSON.stringify(ask);
+  const [swept, setSwept] = useState<Swept | null>(null);
+  const sweep = swept?.key === askKey ? swept : null;
+  const runSweep = async () => {
+    if (!ask || !askKey) return;
+    const asks = (sweep?.asks ?? 0) + 1;
+    setSwept({ key: askKey, asks });
+    try {
+      const result = await askSpace(ask);
+      if (result.status !== "answered") throw Error(`Sweep gap: ${JSON.stringify(result.gap)}`);
+      setSwept({ key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) });
+    } catch (error) {
+      setSwept({ key: askKey, asks, error });
+    }
+  };
+  const measurement: Measurement | CrossingSample | null =
+    saved?.measurement ?? (sweep?.answer ? sweptMeasurement(sweep.answer, used) : sample);
+  const blocking = useMemo(
+    () =>
+      measurement && "by" in measurement && measurement.by === "host"
+        ? sweepAnswerSchema.shape.obstructions.parse(measurement.obstructions)
+        : [],
+    [measurement],
+  );
   const omissions = useMemo<readonly Omission[]>(
     () =>
       (saved?.omissions as Omission[] | undefined) ??
@@ -151,6 +198,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           section,
           camera,
           sample,
+          profile: sweep?.answer ? profile : null,
           omissions,
         })
       : null;
@@ -182,14 +230,17 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   };
 
   const gaps = pinned?.read?.gaps ?? [];
-  const metName = sample?.met ?? null;
+  // Hide what the engine names first; before a sweep, what the sample met.
+  const metName = (blocking[0] && obstructionKey(blocking[0])) ?? sample?.met ?? null;
   const status = pinned?.error
     ? `pin: ${message(pinned.error)}`
     : scene.error
       ? `scene: ${message(scene.error)}`
       : pinning.error
         ? `pin refused: ${message(pinning.error)}`
-        : null;
+        : sweep?.error
+          ? `sweep: ${message(sweep.error)}`
+          : null;
   return (
     <div
       data-crossing={saved ? "pinned" : "open"}
@@ -240,6 +291,26 @@ export function Crossing({ address }: { address: CrossingAddress }) {
             setView({ ...view, hidden });
           }}
         />
+        {(["widthFt", "heightFt", "clearanceFt"] as const).map((field) => (
+          <Input
+            key={field}
+            type="number"
+            min={0}
+            step={0.25}
+            disabled={!!saved}
+            aria-label={`Sweep ${field.replace("Ft", "")} (ft)`}
+            className="w-16"
+            value={used[field]}
+            onChange={(e) => setProfile({ ...profile, [field]: Number(e.target.value) })}
+          />
+        ))}
+        <Button
+          label={sweep?.answer ? "Sweep again" : "Sweep"}
+          refusal={
+            ask ? (sweep && !sweep.answer && !sweep.error ? "Sweeping" : null) : "Pick a path first"
+          }
+          onPress={runSweep}
+        />
         <Button kind="commit" label="Pin crossing" refusal={refusal} onPress={pin} />
         {status ? <OutcomeLine kind="error" text={status} /> : null}
       </div>
@@ -257,7 +328,25 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         </dd>
         <dt>Measurement</dt>
         <dd data-crossing-measurement={JSON.stringify(measurement)}>
-          {measurement ? <MeasurementLine measurement={measurement} /> : "none"}
+          {measurement && path ? (
+            <MeasurementLine label={measurementLabel(measurement, path)} />
+          ) : (
+            "none"
+          )}
+        </dd>
+        <dt>Obstructions</dt>
+        <dd
+          data-crossing-sweep={JSON.stringify(
+            sweep && { asks: sweep.asks, answer: sweep.answer ?? null },
+          )}
+          data-crossing-obstructions={JSON.stringify(blocking.map(obstructionKey))}
+          className="font-mono"
+        >
+          {blocking.length
+            ? blocking.map((o) => `${obstructionKey(o)} at ${feet(o.distanceFt)}`).join(" / ")
+            : measurement && "by" in measurement && measurement.by === "host"
+              ? "none named by the engine"
+              : "sweep to ask the engine"}
         </dd>
         <dt>Omissions</dt>
         <dd data-crossing-omissions={JSON.stringify(omissions)}>
@@ -304,6 +393,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           hidden={view.hidden}
           isolated={view.isolated}
           selected={subject ? new Set([subject]) : undefined}
+          lit={blocking.length ? new Set(blocking.map(obstructionKey)) : undefined}
           onProject={(_project, size) => {
             const ratio = Math.round((size.width / size.height) * 100) / 100;
             if (size.height && ratio !== aspect) setAspect(ratio);
@@ -320,33 +410,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   );
 }
 
-/**
- * A caller's sample is an estimate in caution tone, never a verdict. Only the host's replay of a
- * clearance question gives a full verdict; its `unknown` stays caution, and no value means no surface
- * came within the clearance, not zero.
- */
-function MeasurementLine({
-  measurement,
-}: {
-  measurement: PinRead["pin"]["measurement"] | CrossingSample;
-}) {
-  if (!("by" in measurement) || measurement.by === "caller")
-    return (
-      <span data-tone="caution">
-        <span className="font-mono">{feet(measurement.valueFt)}</span> sampled gap (
-        {measurement.method}), not a clearance verdict
-      </span>
-    );
-  if (measurement.verdict === "unknown")
-    return <span data-tone="caution">host clearance replay could not decide</span>;
-  return (
-    <span data-tone="done">
-      host clearance replay: {measurement.verdict === "full-clear" ? "clear" : "blocked"}
-      {measurement.valueFt == null ? null : (
-        <>
-          , nearest <span className="font-mono">{feet(measurement.valueFt)}</span>
-        </>
-      )}
-    </span>
-  );
-}
+/** What was checked, in its own tone: the path and its profile, never "subject clear". */
+const MeasurementLine = ({ label }: { label: ReturnType<typeof measurementLabel> }) => (
+  <span data-tone={label.tone}>{label.text}</span>
+);

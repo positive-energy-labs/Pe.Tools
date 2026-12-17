@@ -2,7 +2,9 @@
  * One scene source per selection. A picture asks for exactly one immutable PSC1 scene:
  * - `digest`: a scene already named by its SHA-256 (a pin, a compare side, a retained observation);
  * - `live`: the current document's capture through `revit.detail.space-scene`, which answers with
- *   that scene's digest and the observation it was ingested as.
+ *   that scene's digest and the observation it was ingested as;
+ * - `query`: a `space.query` scene question, the engine's own projection over retained evidence (a
+ *   reach the host extends once by the engine's `neededBox`, or a History point's saved answer).
  * Either way the bytes come from `/pe/space/scenes/:id/artifact`, decode once, and stay in the bounded
  * `sceneCache` (512 MB / 32 scenes). The last subscriber owns cancellation, StrictMode reconnects
  * included; an inactive source holds neither buffers nor request descriptors.
@@ -10,7 +12,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
-import { HostCallError } from "@pe/host-contracts/operation-types";
+import { HostCallError, type OpRequestOf } from "@pe/host-contracts/operation-types";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { callHostRpc } from "#/host/client";
@@ -43,8 +45,19 @@ export const liveSceneRequest = (
 };
 export type LiveSceneRequest = ReturnType<typeof liveSceneRequest>;
 
+/** The web's one door to Pe.Space: every dated question (scene, clearance, …) goes through here. */
+export type SpaceAsk = OpRequestOf<"space.query">;
+export const askSpace = (request: SpaceAsk, signal?: AbortSignal) =>
+  callHostRpc("space.query", request, { signal });
+
 export type SceneAsk =
   | { readonly kind: "digest"; readonly id: string }
+  | {
+      readonly kind: "query";
+      /** The live revision, or the History point: a scene question's answer moves with either. */
+      readonly revision: string | number;
+      readonly request: SpaceAsk & { question: { kind: "scene" } };
+    }
   | {
       readonly kind: "live";
       readonly document: DocumentKey;
@@ -80,7 +93,9 @@ const sources = new Map<string, Source>();
 const identity = (ask: SceneAsk) =>
   ask.kind === "digest"
     ? `digest:${ask.id}`
-    : JSON.stringify([SCENE_FORMAT, ask.document, ask.revision, ask.request]);
+    : ask.kind === "query"
+      ? JSON.stringify([SCENE_FORMAT, "query", ask.revision, ask.request])
+      : JSON.stringify([SCENE_FORMAT, ask.document, ask.revision, ask.request]);
 
 async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
   if (!SHA256.test(id)) throw Error("Scene id must be a SHA-256 artifact id");
@@ -150,12 +165,27 @@ class Source {
       )
       .catch((error: unknown) => publish({ state: "failed", error }));
   }
+  private remember(receipt: SceneReceipt) {
+    receipts.delete(this.key);
+    receipts.set(this.key, receipt);
+    if (receipts.size > 32) receipts.delete(receipts.keys().next().value!);
+    return receipt;
+  }
   private async resolve(signal: AbortSignal): Promise<SceneReceipt> {
     const known = this.known();
-    if (known || this.ask.kind !== "live") return known!;
-    const { document, request } = this.ask;
+    if (known || this.ask.kind === "digest") return known!;
     // Let selection replacement release the previous subscription before native dispatch.
     await Promise.resolve();
+    if (this.ask.kind === "query") {
+      const result = await askSpace(this.ask.request, signal);
+      if (result.kind !== "scene" || !result.answer)
+        throw Error(`No scene: ${JSON.stringify(result.gap ?? result.status)}`);
+      return this.remember({
+        id: result.answer.artifact.id,
+        observationId: result.provenance?.observationId ?? null,
+      });
+    }
+    const { document, request } = this.ask;
     for (let delay = BUSY_RETRY_FIRST_MS; ; delay = Math.min(BUSY_RETRY_CEILING_MS, delay * 2)) {
       signal.throwIfAborted();
       try {
@@ -164,11 +194,7 @@ class Source {
           documentKey: document,
           signal,
         });
-        const receipt = { id, observationId: evidence.observationId ?? null };
-        receipts.delete(this.key);
-        receipts.set(this.key, receipt);
-        if (receipts.size > 32) receipts.delete(receipts.keys().next().value!);
-        return receipt;
+        return this.remember({ id, observationId: evidence.observationId ?? null });
       } catch (error) {
         if (!isBridgeBusy(error)) throw error;
         await sleep(delay, signal);

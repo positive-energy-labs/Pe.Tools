@@ -5,7 +5,14 @@
  */
 import { describe, expect, test } from "vite-plus/test";
 import { SceneMeshes, type Bounds, type SceneInstance } from "@pe/web-kernel/scene/types";
-import { pinContent, type ViewLeak, type ViewState } from "./frame";
+import {
+  measurementLabel,
+  pinContent,
+  sweepAnswerSchema,
+  sweptMeasurement,
+  type ViewLeak,
+  type ViewState,
+} from "./frame";
 import { pathLength, sampleCrossing, SAMPLE_METHOD, type Point } from "./measure";
 
 /** Twelve triangles of an axis-aligned box, as PSC1 stores them (unindexed float32 xyz). */
@@ -102,24 +109,6 @@ describe("crossing gap", () => {
 
   test("hiding the intruder is view state: the measurement and the pin are unchanged", () => {
     const hidden: ViewState = { hidden: new Set(["UniqueId:hanger"]), isolated: null };
-    const frame: Omit<Parameters<typeof pinContent>[0], "sample"> = {
-      selection: {
-        basis: {
-          key: "doc",
-          source: "doc",
-          fence: { incarnationId: "i", openId: "o", keyEpoch: 1 },
-          revision: 1,
-        },
-        observationId: "a".repeat(64),
-      },
-      scene: "b".repeat(64),
-      subject: SUBJECT,
-      path,
-      stationFt: 1,
-      section: { kind: "plane", axis: "z", offset: 0.5, keep: "below" },
-      camera: { kind: "orbit", pivot: [0, 0, 0], yaw: 1, elev: 0.5, zoom: 1 },
-      omissions: [],
-    };
     const before = pinContent({ ...frame, sample: sampleCrossing(world, SUBJECT, path) });
     // The view changes (an element is hidden); nothing the answer reads can see it.
     void hidden;
@@ -129,7 +118,61 @@ describe("crossing gap", () => {
     // @ts-expect-error view state is not part of a pin: an object carrying it is refused.
     pinContent({ ...frame, sample: sampleCrossing(world, SUBJECT, path), hidden: hidden.hidden });
   });
+
+  test("a swept pin asks the host to derive its verdict; the web never asserts one", () => {
+    const sample = sampleCrossing(world, SUBJECT, path);
+    expect(pinContent({ ...frame, sample, profile: PROFILE }).measurement).toEqual({
+      derive: "clearance",
+      clearance: PROFILE,
+    });
+  });
 });
+
+describe("measurement label", () => {
+  test("says what was checked, the path and its profile, never that the subject is clear", () => {
+    // A path 15 ft from its subject: the engine's clear is true of the path, not of the subject.
+    const far: Point[] = [
+      [16, 0.5, 0.5],
+      [18, 0.5, 0.5],
+    ];
+    const answer = sweepAnswerSchema.parse({ verdict: "full-clear", minClearanceFt: null });
+    const label = measurementLabel(sweptMeasurement(answer, PROFILE), far);
+    expect(label).toEqual({
+      tone: "done",
+      text: "The 2.000 ft path, swept 1 × 1 ft with 0 ft clearance: clear, no surface within the profile and clearance anywhere along it",
+    });
+    expect(label.text).not.toMatch(/subject|rv-7/i);
+    const partial = sweptMeasurement({ ...answer, verdict: "sampled-gap" }, PROFILE);
+    expect(measurementLabel(partial, far).tone).toBe("caution");
+    expect(measurementLabel(sampleCrossing(world, SUBJECT, path), path)).toMatchObject({
+      tone: "caution",
+      text: expect.stringMatching(
+        /^0\.750 ft sampled gap along the 2\.000 ft path .*not a clearance verdict$/,
+      ),
+    });
+  });
+});
+
+const PROFILE = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
+const frame: Omit<Parameters<typeof pinContent>[0], "sample"> = {
+  selection: {
+    basis: {
+      key: "doc",
+      source: "doc",
+      fence: { incarnationId: "i", openId: "o", keyEpoch: 1 },
+      revision: 1,
+    },
+    observationId: "a".repeat(64),
+  },
+  scene: "b".repeat(64),
+  subject: SUBJECT,
+  path,
+  stationFt: 1,
+  section: { kind: "plane", axis: "z", offset: 0.5, keep: "below" },
+  camera: { kind: "orbit", pivot: [0, 0, 0], yaw: 1, elev: 0.5, zoom: 1 },
+  omissions: [],
+  profile: null,
+};
 
 // No pin field and no scene-question field can carry view state (a type error if one appears).
 const noViewLeak: [ViewLeak] extends [never] ? true : ViewLeak = true;
