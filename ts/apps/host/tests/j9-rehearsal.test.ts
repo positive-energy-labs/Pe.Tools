@@ -1,0 +1,317 @@
+/**
+ * J9 · Learn from rehearsal, through the real desktop host doors: a loopback host over its own
+ * on-disk pe.db and CAS, the real built `Pe.Space.Runner`, and a scripted Revit wire standing in for
+ * the native producer (its `rehearsal.run` reply is the generated `RehearsalOutcome`, its region
+ * staged as the C# `SpaceStaging` writer stages it). Restarted over the same state.
+ *
+ * - `/call rehearsal.run` goes through the one rehearsal dispatch: the host binds the run id and the
+ *   worker offer, never a recipe digest; the outcome is kept (region first, then the run row) and
+ *   the answer carries no private staging receipt.
+ * - Observed lookups (live, by basis, by exact ID, at a point) never return the trial capture.
+ * - A script naming a rehearsal-created UniqueId or the trial observation ID is refused
+ *   `rehearsal.not-reality` before any Revit exchange; reality still runs.
+ * - A point sealed after the rehearsal attests the observed model state, never the trial's.
+ *
+ * Durable rows are read straight from pe.db, never through the doors under test.
+ */
+import { DatabaseSync } from "node:sqlite";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { mintContext } from "../src/page-identity.ts";
+import { bootSpaceHost } from "./space-host.ts";
+import { encodeSolidBoxChunk, RUNNER_BINARY } from "./space-fixtures.ts";
+import {
+  DOC,
+  FENCE,
+  OCCUPIED,
+  ROUTE,
+  beam,
+  hostSource,
+  occupiedSnapshot,
+  scenePsc1,
+  sha,
+  snapshotOf,
+  stage,
+} from "./space-snapshot-fixtures.ts";
+import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
+
+const human = mintContext({ kind: "human", via: "local" });
+const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000a1b2c";
+const REAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-00000101";
+/** The producer's digest of the recipe it ran, as native computes it (never the host's). */
+const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
+  sha(new TextEncoder().encode(JSON.stringify([body.kind, body.ductHeal])));
+const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
+
+/** The trial region as Revit read it inside the rolled-back group: a new duct across the route. */
+const trialDuct = encodeSolidBoxChunk({
+  docKey: DOC,
+  elementId: 900001,
+  uniqueId: TRIAL_DUCT,
+  category: "Ducts",
+  box: { minX: 14, minY: 9, minZ: 5, maxX: 16, maxY: 11, maxZ: 7 },
+});
+const trialSnapshot = () =>
+  snapshotOf({
+    token: "trial",
+    revision: 12,
+    observedAt: "2026-12-17T09:00:00Z",
+    reach: OCCUPIED,
+    sources: [hostSource(12)],
+    placed: [
+      {
+        sourceIndex: 0,
+        elements: [
+          {
+            elementId: 900001,
+            subjectUniqueId: TRIAL_DUCT,
+            chunkSha256: trialDuct.ref.sha256,
+            outcome: "acquired",
+            reason: "none",
+          },
+        ],
+      },
+    ],
+    chunks: [trialDuct.ref],
+  });
+
+const peDb = (stateDir: string) => {
+  const found = readdirSync(stateDir, { recursive: true, encoding: "utf8" }).filter(
+    (path) => path === "pe.db" || path.endsWith("/pe.db"),
+  );
+  expect(found).toHaveLength(1);
+  return join(stateDir, found[0]!);
+};
+/** Every rehearsal row pe.db holds, by namespace. */
+const rehearsalRows = (stateDir: string) => {
+  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT ns, key, value FROM kv WHERE ns LIKE 'rehearsal%' ORDER BY ns, key")
+      .all() as { ns: string; key: string; value: string }[];
+  } finally {
+    db.close();
+  }
+};
+
+/** A point as pe.db sealed it: its attested model state and Space watermark. */
+const sealed = (stateDir: string, point: string) => {
+  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT value FROM kv WHERE ns = 'history_point' AND key = ?")
+      .get(point) as { value: string };
+    return JSON.parse(row.value) as { basisId: string | null; observedThrough: number };
+  } finally {
+    db.close();
+  }
+};
+
+test("J9 through the host doors: a kept rehearsal stays trial evidence across restart", async () => {
+  expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-j9-"));
+  let pendingScene: unknown = null;
+  let pendingRegion: unknown = null;
+  const rehearsed: Record<string, unknown>[] = [];
+  const boot = () =>
+    bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key, body) => {
+        if (key.startsWith("revit.detail.space-")) return pendingScene;
+        if (key === "scripting.execute") return { status: "Succeeded", output: "" };
+        if (key !== "rehearsal.run") return null;
+        const request = body as {
+          kind: string;
+          ductHeal?: unknown;
+          run: string;
+          alternative: { id: string; revision: number };
+        };
+        rehearsed.push(body as Record<string, unknown>);
+        return rehearsalOutcome(
+          {
+            run: request.run,
+            recipeSha256: recipeOf(request),
+            alternative: request.alternative,
+            documentKey: DOC,
+            openingFence: FENCE,
+            createdUniqueIds: [TRIAL_DUCT],
+          },
+          { region: pendingRegion },
+        );
+      },
+    });
+  let host = await boot();
+  const call = (key: string, request: unknown, extra: Record<string, string> = {}) =>
+    host.http("/call", { key, request }, human, { document: DOC }, extra);
+  const post = async (path: string, body: unknown) => {
+    const res = await host.http(path, body, human);
+    expect(res.status, res.text).toBe(200);
+    return res.json;
+  };
+  try {
+    // ── Reality: one observed capture, a question it answers, a point, an alternative. ──
+    const occupied = stage(host.stateDir, {
+      snapshot: occupiedSnapshot(),
+      chunks: [beam.chunk.bytes],
+      scene: scenePsc1,
+    });
+    pendingScene = {
+      scene: { elements: 1 },
+      evidence: {
+        documentKey: DOC,
+        artifact: {
+          id: sha(scenePsc1),
+          url: `/pe/space/scenes/${sha(scenePsc1)}/artifact`,
+          bytes: scenePsc1.byteLength,
+        },
+        staging: occupied.receipt,
+      },
+    };
+    const scene = await call("revit.detail.space-scene", { elementIds: [1] });
+    expect(scene.status, scene.text).toBe(200);
+    const observedId = scene.json.evidence.observationId as string;
+    pendingScene = null;
+    const route = { kind: "route", route: ROUTE };
+    const asked = await call("space.query", { documentKey: DOC, question: route });
+    expect([asked.json.status, asked.json.provenance.observationId]).toEqual([
+      "answered",
+      observedId,
+    ]);
+    const p0 = await post("/pe/history", { kind: "captured", document: DOC });
+    expect(sealed(host.stateDir, p0.id).basisId).toMatch(/^[0-9a-f]{64}$/);
+    const alt = await post("/pe/alternatives", { document: DOC, point: p0.id, name: "Heal" });
+
+    // ── Rehearse alternative @0 through the one dispatch; the region is kept, not returned. ──
+    const region = stage(host.stateDir, {
+      snapshot: trialSnapshot(),
+      chunks: [trialDuct.chunk.bytes],
+    });
+    pendingRegion = region.receipt;
+    const request = {
+      kind: "duct-heal",
+      alternative: { id: alt.alternativeId, revision: 0 },
+      ductHeal: {
+        groups: [
+          {
+            group: "g11620957",
+            items: [{ key: "j1", kind: "join", end: "11620957:0", other: "11620958:1" }],
+          },
+        ],
+      },
+      systemIds: [10163824],
+    };
+    const wireBefore = host.wire.keys().length;
+    const ran = await call("rehearsal.run", request);
+    expect(ran.status, ran.text).toBe(200);
+    expect(host.wire.keys().slice(wireBefore)).toEqual(["rehearsal.run"]);
+    expect(ran.json).toMatchObject({
+      state: "confirmed",
+      recipeSha256: recipeOf(request),
+      alternative: request.alternative,
+      region: null,
+      createdUniqueIds: [TRIAL_DUCT],
+    });
+    expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
+    // The host bound the run and offered the worker; it never asserted a recipe digest.
+    expect(rehearsed).toHaveLength(1);
+    expect(rehearsed[0]).toMatchObject({ ...request, run: ran.json.run, workerAvailable: true });
+    expect(rehearsed[0]!.recipeSha256 ?? null).toBeNull();
+    const kept = rehearsalRows(host.stateDir);
+    const row = JSON.parse(kept.find((r) => r.ns === "rehearsal_run")!.value);
+    expect(row).toMatchObject({
+      run: ran.json.run,
+      document: DOC,
+      alternative: request.alternative,
+      recipeSha256: recipeOf(request),
+      state: "confirmed",
+      inputs: [],
+    });
+    const trialId = row.observationId as string;
+    expect(trialId).toMatch(/^[0-9a-f]{64}$/);
+    expect(trialId).not.toBe(observedId);
+    // Another recipe on the same revision is not its rehearsal: refused by name, its staged region
+    // dropped, nothing kept. (Edit the alternative to rehearse another recipe.)
+    const strayRegion = stage(host.stateDir, {
+      snapshot: trialSnapshot(),
+      chunks: [trialDuct.chunk.bytes],
+    });
+    pendingRegion = strayRegion.receipt;
+    const other = await call("rehearsal.run", {
+      ...request,
+      ductHeal: { groups: [{ ...request.ductHeal.groups[0], group: "g-other" }] },
+    });
+    expect([other.status, other.json?.error?.code]).toEqual([409, "rehearsal.recipe-mismatch"]);
+    expect(existsSync(strayRegion.folder)).toBe(false);
+    expect(rehearsalRows(host.stateDir)).toEqual(kept);
+    pendingRegion = null;
+
+    // ── A point sealed after the rehearsal attests the observed model state. ──
+    const p1 = await post("/pe/history", { kind: "captured", document: DOC });
+    // The trial capture committed before this seal (the watermark covers it), at another model
+    // state; the point still attests the observed one.
+    expect(sealed(host.stateDir, p1.id).observedThrough).toBeGreaterThan(
+      sealed(host.stateDir, p0.id).observedThrough,
+    );
+    expect(sealed(host.stateDir, p1.id).basisId).toBe(sealed(host.stateDir, p0.id).basisId);
+
+    const checkBars = async () => {
+      // (a) Observed lookups never return the trial capture: live, by basis, by exact ID, at a point.
+      const live = await call("space.query", { documentKey: DOC, question: route });
+      expect([live.json.status, live.json.provenance.observationId]).toEqual([
+        "answered",
+        observedId,
+      ]);
+      const byBasis = await call("space.query", { basis: OWN_BASIS, question: route });
+      expect(byBasis.json.provenance?.observationId).toBe(observedId);
+      const exact = await call("space.query", { observationId: trialId, question: route });
+      expect([exact.status, exact.json?.error?.code]).toEqual([409, "selection.trial-not-reality"]);
+      for (const point of [p0.id, p1.id]) {
+        const at = { "x-pe-history-point": point };
+        const held = await call("space.query", { documentKey: DOC, question: route }, at);
+        expect(held.status, held.text).toBe(200);
+        expect(held.json.provenance.observationId).toBe(observedId);
+        const heldTrial = await call(
+          "space.query",
+          { observationId: trialId, question: route },
+          at,
+        );
+        expect([heldTrial.status, heldTrial.json?.error?.code]).toEqual([
+          409,
+          "selection.trial-not-reality",
+        ]);
+      }
+      // (b) Acts naming trial identities are refused before Revit sees them; reality still runs.
+      const before = host.wire.keys().length;
+      for (const named of [TRIAL_DUCT, trialId]) {
+        const script = await call("scripting.execute", {
+          source: `var e = doc.GetElement("${named}"); Console.WriteLine(e?.Name);`,
+          permissionMode: "ReadOnly",
+        });
+        expect([script.status, script.json?.error?.code]).toEqual([409, "rehearsal.not-reality"]);
+      }
+      expect(host.wire.keys().length).toBe(before);
+      const real = await call("scripting.execute", {
+        source: `var e = doc.GetElement("${REAL_DUCT}"); Console.WriteLine(e?.Name);`,
+        permissionMode: "ReadOnly",
+      });
+      expect(real.status, real.text).toBe(200);
+      expect(host.wire.keys().slice(before)).toEqual(["scripting.execute"]);
+    };
+    await checkBars();
+
+    // ── Restart over the same pe.db and CAS: the same rows, the same bars. ──
+    const rowsBefore = rehearsalRows(host.stateDir);
+    await host.close();
+    host = await boot();
+    expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
+    await checkBars();
+  } finally {
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, 120_000);

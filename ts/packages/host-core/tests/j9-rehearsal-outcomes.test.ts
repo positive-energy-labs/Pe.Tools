@@ -45,6 +45,7 @@ import {
   makeDurableStorage,
   type DurableStorage,
 } from "./in-memory-layer.ts";
+import { rehearsalOutcome } from "./j9-fixtures.ts";
 import { BASIS, KEY, observe, PLACED } from "./space-pin-fixtures.ts";
 
 const DOC = KEY as DocumentKey;
@@ -171,46 +172,19 @@ const put = (key: WorkKey, doc: unknown) =>
     return yield* (yield* WorkWrite).put(key, { doc, expectedRevision: revision }, yield* by);
   });
 
-/** A native outcome as `lp/native-revit` writes it, for one alternative revision. */
-const outcome = (
-  view: AlternativeView,
-  recipeSha256: string,
-  over: Record<string, unknown> = {},
-) => ({
-  run: crypto.randomUUID(),
-  recipeSha256,
-  alternative: { id: view.alternativeId, revision: view.revision },
-  documentKey: DOC,
-  openingFence: BASIS.fence,
-  method: "in-place",
-  state: "confirmed",
-  route: { kind: "in-place", method: "in-place", reason: "none" },
-  restoration: {
-    revisionBefore: 3,
-    revisionAfter: 7,
-    opaque: true,
-    rollbackSucceeded: true,
-    confirmed: true,
-    residue: [],
-  },
-  // The J1 Chadds `EX 1` consequence (`lp/native-revit` wire example, field names per the catalog).
-  systems: [
+/** A native outcome for one alternative revision. */
+const outcome = (view: AlternativeView, recipeSha256: string, over: Record<string, unknown> = {}) =>
+  rehearsalOutcome(
     {
-      id: 10163824,
-      name: "EX 1",
-      classification: "ExhaustAir",
-      isWellConnected: false,
-      baseEquipmentId: 9668311,
-      baseEquipmentConnector: 0,
-      criticalPathLossInWg: 0,
-      criticalPath: [],
-      sections: [{ number: 1, flowCfm: 444, totalPressureLossInWg: 0.05, elementIds: [11620957] }],
+      run: crypto.randomUUID(),
+      recipeSha256,
+      alternative: { id: view.alternativeId, revision: view.revision },
+      documentKey: DOC,
+      openingFence: BASIS.fence,
+      createdUniqueIds: [TRIAL_DUCT],
     },
-  ],
-  region: null,
-  createdUniqueIds: [TRIAL_DUCT],
-  ...over,
-});
+    over,
+  );
 
 /** The real journal, with a write whose run would reach Revit: counted, never reached when barred. */
 const writeNaming = (target: string, reached: { count: number }) =>
