@@ -213,10 +213,12 @@ const provenanceOf = (
   sources: manifest?.sources ?? null,
 });
 const gapResult = (
+  kind: SpaceQueryInput["question"]["kind"],
   selection: SelectionLabel,
   provenance: SpaceQueryProvenance | null,
   gap: EvidenceGap,
 ): SpaceQueryResult => ({
+  kind,
   status: "gap",
   liveSession: null,
   provenance,
@@ -240,6 +242,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
   input: SpaceQueryInput,
   point: string | null,
 ) {
+  const kind = input.question.kind;
   const doc = documentKeySchema.optional().safeParse(input.documentKey);
   const parsedBasis = documentBasisSchema.optional().safeParse(input.basis);
   if (!doc.success || !parsedBasis.success)
@@ -264,6 +267,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
   const { label } = resolution;
   if (resolution.kind === "gap")
     return gapResult(
+      kind,
       label,
       resolution.record ? provenanceOf(resolution.record, null) : null,
       resolution.gap,
@@ -272,16 +276,16 @@ export const querySpace = Effect.fn("Space.query")(function* (
 
   const verified = yield* (yield* SpaceObservations).readVerifiedObservation(record.observationId);
   if (Option.isNone(verified))
-    return gapResult(label, null, {
+    return gapResult(kind, label, null, {
       kind: "missing-observation",
       reason: "The observation was removed.",
     });
   const observation = verified.value;
   if (observation.kind === "gap") {
     const [first] = observation.gaps;
-    const kind = first?.role === "chunk" ? `${first.reason}-chunk` : "corrupt-observation";
-    return gapResult(label, provenanceOf(record, null), {
-      kind,
+    const gap = first?.role === "chunk" ? `${first.reason}-chunk` : "corrupt-observation";
+    return gapResult(kind, label, provenanceOf(record, null), {
+      kind: gap,
       reason: `Retained ${first?.role ?? "input"} ${first?.sha256 ?? ""} is ${first?.reason ?? "unreadable"}.`,
       chunkSha256: first?.role === "chunk" ? first.sha256 : null,
       gaps: observation.gaps,
@@ -290,7 +294,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
   const { manifest } = observation;
   const provenance = provenanceOf(record, manifest);
   if (manifest.inputSchema !== SPACE_SNAPSHOT_INPUT_SCHEMA)
-    return gapResult(label, provenance, {
+    return gapResult(kind, label, provenance, {
       kind: "corrupt-observation",
       reason: `Observation input schema ${manifest.inputSchema} cannot be replayed here.`,
     });
@@ -320,19 +324,26 @@ export const querySpace = Effect.fn("Space.query")(function* (
     return yield* refused("space.runner-invalid", 502, "Replay answered for another observation");
   if (response.status !== "answered")
     return gapResult(
+      kind,
       label,
       provenance,
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
-  const raw = response[input.question.kind] ?? null;
-  return {
+  const raw = response[kind] ?? null;
+  const common = {
     status: "answered",
     liveSession: null,
     provenance,
     gap: null,
-    answer: input.question.kind === "scene" ? yield* publishProjection(record, raw) : raw,
     selection: label,
-  } satisfies SpaceQueryResult;
+  } as const;
+  return kind === "scene"
+    ? ({
+        ...common,
+        kind,
+        answer: yield* publishProjection(record, raw),
+      } satisfies SpaceQueryResult)
+    : ({ ...common, kind, answer: raw } satisfies SpaceQueryResult);
 });
 
 /**

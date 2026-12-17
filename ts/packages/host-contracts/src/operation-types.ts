@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { type HostOps } from "../generated/host-ops.generated.ts";
+import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
   hostRuntimeAssemblyDataSchema,
@@ -69,53 +69,34 @@ const spaceBasisSchema = Schema.Struct({
  * point, unless `intent: "analysis"` asks a labelled new question over later compatible evidence.
  * `question` is C# `SpaceReplayQuestion`; Pe.Space validates the selected payload.
  */
+const spaceQuestionKindSchema = Schema.Literals([
+  "route",
+  "clearance",
+  "containment",
+  "corridor",
+  "census",
+  "slice",
+  "probe",
+  "sweep",
+  "scene",
+]);
 const spaceQueryRequestSchema = Schema.Struct({
   documentKey: Schema.optional(Schema.String),
   observationId: Schema.optional(Schema.String),
   basis: Schema.optional(spaceBasisSchema),
   intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
-  question: Schema.Union([
-    Schema.Struct({
-      kind: Schema.Literal("scene"),
-      scene: Schema.Struct({
-        focus: Schema.NonEmptyArray(
-          Schema.Struct({
-            documentKey: Schema.String,
-            placement: Schema.Struct({
-              hostDocumentKey: Schema.String,
-              linkUniqueId: Schema.optional(Schema.NullOr(Schema.String)),
-            }),
-            subjectUniqueId: Schema.String,
-          }),
-        ),
-        contextPaddingFt: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1000 })),
-        contextRepresentation: Schema.Literals(["overview", "none", "meshes"]),
-        maxTriangles: Schema.optional(
-          Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3000000 })),
-        ),
-      }),
-    }),
-    Schema.Struct({
-      kind: Schema.Literals([
-        "route",
-        "clearance",
-        "containment",
-        "corridor",
-        "census",
-        "slice",
-        "probe",
-        "sweep",
-      ]),
-      route: Schema.optional(Schema.Unknown),
-      clearance: Schema.optional(Schema.Unknown),
-      containment: Schema.optional(Schema.Unknown),
-      corridor: Schema.optional(Schema.Unknown),
-      census: Schema.optional(Schema.Unknown),
-      slice: Schema.optional(Schema.Unknown),
-      probe: Schema.optional(Schema.Unknown),
-      sweep: Schema.optional(Schema.Unknown),
-    }),
-  ]),
+  question: Schema.Struct({
+    kind: spaceQuestionKindSchema,
+    route: Schema.optional(Schema.Unknown),
+    clearance: Schema.optional(Schema.Unknown),
+    containment: Schema.optional(Schema.Unknown),
+    corridor: Schema.optional(Schema.Unknown),
+    census: Schema.optional(Schema.Unknown),
+    slice: Schema.optional(Schema.Unknown),
+    probe: Schema.optional(Schema.Unknown),
+    sweep: Schema.optional(Schema.Unknown),
+    scene: Schema.optional(Schema.Unknown),
+  }),
 });
 
 /** `document.sync.compare`: two sync occurrence IDs (the Timeline's sync rows), compared from host storage. */
@@ -139,7 +120,7 @@ const syncCompareResultSchema = Schema.Struct({
   ),
 });
 
-const spaceQueryResultSchema = Schema.Struct({
+const spaceQueryCommon = {
   status: Schema.Literals(["answered", "gap"]),
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
@@ -152,14 +133,47 @@ const spaceQueryResultSchema = Schema.Struct({
     }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-  answer: Schema.Unknown,
   /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
   selection: Schema.Struct({
     intent: Schema.Literals(["saved", "analysis", "live"]),
     point: Schema.NullOr(Schema.String),
     laterEvidence: Schema.Array(Schema.String),
   }),
-});
+};
+/**
+ * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
+ * validates it at its one producer; this declaration only types the arm (no runtime decode here).
+ */
+export interface SpaceSceneAnswer {
+  readonly artifact: RevitDetailSpaceScene.Res.Response;
+  readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
+}
+const spaceSceneAnswer = Schema.declare(
+  (u: unknown): u is SpaceSceneAnswer =>
+    typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
+);
+/** `kind` echoes the question, so the scene arm's answer is typed by its one producer. */
+const spaceQueryResultSchema = Schema.Union([
+  Schema.Struct({
+    ...spaceQueryCommon,
+    kind: Schema.Literal("scene"),
+    answer: Schema.NullOr(spaceSceneAnswer),
+  }),
+  Schema.Struct({
+    ...spaceQueryCommon,
+    kind: Schema.Literals([
+      "route",
+      "clearance",
+      "containment",
+      "corridor",
+      "census",
+      "slice",
+      "probe",
+      "sweep",
+    ]),
+    answer: Schema.Unknown,
+  }),
+]);
 
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
@@ -995,7 +1009,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer a new route, clearance, containment or corridor question from a stored Space observation, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input; a document alone selects nothing. Under a History point only that point's evidence answers, unless intent is analysis over later compatible evidence. Returns the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
+      "Answer a new route, clearance, containment, corridor, census, slice, probe, sweep or scene question from a stored Space observation, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input; a document alone selects nothing. Under a History point only that point's evidence answers, unless intent is analysis over later compatible evidence. Returns the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision). Never asks Revit and never falls back to a live session; use revit.detail.space-route for a live answer.",
     costTier: "Bounded",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",

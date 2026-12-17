@@ -1,3 +1,4 @@
+export { answerSpace } from "./dispatch.ts";
 export { saveSpacePin, readSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,

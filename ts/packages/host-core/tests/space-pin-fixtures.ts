@@ -127,3 +127,148 @@ export const pinBody = (
   omissions: [],
   ...over,
 });
+
+/** A schema-valid C# `SceneArtifact` for `bytes`, with a private staging receipt. */
+export const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
+  const id = sha256Hex(bytes);
+  const url = `/pe/space/scenes/${id}/artifact`;
+  const zero = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, 0]));
+  const bounds = { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 };
+  return {
+    scene: {
+      format: "space-scene-v6",
+      frame: "host-internal-ft",
+      hostDocumentKey: KEY,
+      revision: 3,
+      observedAt: "2026-12-17T08:00:00Z",
+      bounds,
+      ...zero(
+        "triangles",
+        "elements",
+        "focusElements",
+        "contextElements",
+        "requestedElements",
+        "omittedElements",
+        "unavailableElements",
+        "sources",
+        "unreadSources",
+        "detachedElements",
+      ),
+      phase: "focus",
+      work: zero(
+        "broadCandidates",
+        "extractedElements",
+        "extractedTriangles",
+        "nativeMilliseconds",
+        "peakRetainedTriangles",
+        "nativeGeometryCalls",
+        "acquiredTriangles",
+        "contextGeometryCalls",
+        "longestApiHoldMilliseconds",
+        "cumulativeApiHoldMilliseconds",
+        "sliceCount",
+        "basisValidations",
+        "ledgerTouches",
+        "sessionHits",
+      ),
+      completeness: {
+        complete: true,
+        acquisitionLimitedElements: 0,
+        approximateElements: 0,
+        class: "exact",
+      },
+      levels: {
+        ...zero("levels", "planes", "coincidentGroups", "unavailableSources"),
+        work: zero("nativeMilliseconds", "startPrivateBytes", "endPrivateBytes"),
+      },
+    },
+    evidence: {
+      documentKey: KEY,
+      revision: 3,
+      observedAt: "2026-12-17T08:00:00Z",
+      frame: "host-internal-ft",
+      summary: {
+        acquisitionRequested: false,
+        representation: "native-mesh",
+        sources: zero("loaded", "unloaded", "unavailable"),
+        acquisition: zero(
+          "acquired",
+          "empty",
+          "partial",
+          "failed",
+          "deferred",
+          "approximate",
+          "outsideScope",
+        ),
+        coverage: zero(
+          "sourceUnread",
+          "partialGeometry",
+          "failedGeometry",
+          "deferred",
+          "approximate",
+          "nested",
+        ),
+      },
+      artifact: { id, url, bytes: bytes.byteLength },
+      staging,
+    },
+    id,
+    url,
+    bytes: bytes.byteLength,
+  };
+};
+
+/**
+ * The engine's side of a projection, Layer-swapped: the runner stages `picture` privately and answers
+ * the scene arm with its receipt and `omissions`, as `Pe.Space.Runner --serve` will; the inbox hands
+ * the staged bytes over once. Every other question is the real runner's `unsupported-question` gap.
+ */
+export const projectingEngine = (picture: () => { bytes: Uint8Array; omissions: unknown[] }) => {
+  const staged = new Map<string, Uint8Array>();
+  return Layer.mergeAll(
+    Layer.succeed(
+      SpaceRunner,
+      SpaceRunner.of({
+        replay: ({ request }) =>
+          Effect.sync(() => {
+            const { snapshot: s, question } = request as {
+              snapshot: { observationId: string };
+              question: { kind: string };
+            };
+            const provenance = { observationId: s.observationId };
+            if (question.kind !== "scene")
+              return {
+                schemaVersion: 1,
+                status: "gap",
+                provenance,
+                gap: { kind: "unsupported-question", reason: "Not executed here." },
+              };
+            const { bytes, omissions } = picture();
+            const token = sha256Hex(bytes).slice(0, 32);
+            staged.set(token, bytes);
+            const file = { sha256: sha256Hex(bytes), byteLength: bytes.byteLength };
+            return {
+              schemaVersion: 1,
+              status: "answered",
+              provenance,
+              scene: {
+                artifact: sceneArtifact(bytes, { token, chunks: [], scene: file }),
+                omissions,
+              },
+            };
+          }),
+      }),
+    ),
+    Layer.succeed(
+      SpaceStagingInbox,
+      SpaceStagingInbox.of({
+        take: (receipt) =>
+          Effect.sync(() => {
+            const scene = staged.get(receipt.token) ?? null;
+            staged.delete(receipt.token);
+            return { snapshot: null, chunks: [], scene };
+          }),
+      }),
+    ),
+  );
+};
