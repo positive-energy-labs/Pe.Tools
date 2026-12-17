@@ -153,7 +153,8 @@ export const classifyRevitCliOpState = (
   envelope: SdkEnvelopeShape<SdkOpRead>,
 ): AttemptOutcome => {
   const c = classifySdkOpState(requestId, envelope);
-  return c.kind === "wedged" ? { kind: "unknown", dispatched: true, message: c.message } : c;
+  if (c.kind === "wedged") return { kind: "unknown", dispatched: true, message: c.message };
+  return c.kind === "gone" ? { kind: "failed", status: 410, message: c.message } : c;
 };
 
 /** Build the desktop `StepContribution` for `pe-revit` CLI steps (dispatch, opState recovery, cancel). */

@@ -2,22 +2,28 @@
  * `RehearsalOutcomes` (ADR 0075, J9): what native rehearsals learned, durable in pe.db `kv`.
  *
  * - One row per run id (the primary key refuses a second, different row for one run); an index per
- *   alternative revision in record order; one trial index of every identity a rehearsal minted.
- * - Bytes before references: a row names its region capture only once that capture is stored, with
- *   `origin: rehearsal` of this exact run and recipe. `SpaceObservations` never indexes it for real
- *   lookups, so observed reality cannot reach it by basis, model state or point.
- * - An alternative revision's recipe is pinned by its first recorded run (native's digest of the
- *   recipe it ran); a run of another recipe on that revision is refused `rehearsal.recipe-mismatch`.
+ *   alternative revision in record order.
+ * - The run first, its region after: a run is durable (its standing, its created elements) before
+ *   any byte of its region is published, so a crash never loses an incident. The region attaches
+ *   only to a `confirmed` run, only once the capture is stored with `origin: rehearsal` of this exact
+ *   run and recipe (bytes before references). `SpaceObservations` never indexes it for real lookups,
+ *   so observed reality cannot reach it by basis, model state or point. A crash between the two
+ *   leaves a confirmed run without its region: asked, it answers a `missing-observation` gap.
+ * - An alternative revision's recipe is pinned by its first run that opened a rehearsal group in
+ *   Revit (native's digest of the recipe it ran); a run that opened nothing pins nothing. A run of
+ *   another recipe on a pinned revision is still kept (an incident is never lost), but never
+ *   `confirmed` for that revision, and its caller is refused `rehearsal.recipe-mismatch`.
  *   The revision's rehearsal is its newest `confirmed` run; older runs and incidents stay readable
  *   as history, never as the answer. An edited recipe is a new revision with its own runs.
- * - The trial index is the one write bar: `trialNamedIn` runs inside the journal's admission
- *   transaction, so no write or act naming a rehearsal-created UniqueId or a rehearsal observation
- *   ID is ever admitted (`rehearsal.not-reality`), across restarts.
+ * - Native's digest covers `regionCapture`, `systemIds` and `optionCount` as well as the edits: the
+ *   recipe is what was checked, so another region, other systems or another option count on one
+ *   revision is another recipe (edit the alternative). The host keeps native's digest whole and
+ *   never splits it.
  *
  * Portable: no Node module.
  */
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
-import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { Clock, Context, Effect, Layer, Option } from "effect";
 import { historyKv } from "../history/schema.ts";
 import { padSeq } from "../history/answer-timeline.ts";
@@ -28,13 +34,19 @@ import { rehearsalRunSchema, type RehearsalAlternative, type RehearsalRun } from
 
 const NS_RUN = "rehearsal_run";
 const NS_ALT = "rehearsal_alt";
-const NS_TRIAL = "rehearsal_trial";
+const NS_REGION = "rehearsal_region";
 const NS_SEQ = "rehearsal_seq";
 const NS_PIN = "rehearsal_pin";
 const SEQ_KEY = "record";
 
-/** A run as recorded, before the store stamps its order. */
-export type RehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs">;
+/** A run as recorded, before the store stamps its order; its region attaches afterwards. */
+export type RehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs" | "observationId">;
+
+/** A kept run, and the refusal its caller gets when it ran another recipe than its revision's. */
+export interface RehearsalRecorded {
+  readonly run: RehearsalRun;
+  readonly mismatch: Refused | null;
+}
 
 /** Every run of one alternative revision, newest first, and the one that answers for it. */
 export interface RevisionRehearsals {
@@ -50,7 +62,12 @@ export class RehearsalOutcomes extends Context.Service<
   RehearsalOutcomes,
   {
     /** Durable once returned; an identical re-record answers the stored row, never a second one. */
-    readonly record: (run: RehearsalRecord) => Effect.Effect<RehearsalRun, Refused>;
+    readonly record: (run: RehearsalRecord) => Effect.Effect<RehearsalRecorded, Refused>;
+    /** Names a confirmed run's stored region capture; once, and only with that capture. */
+    readonly attachRegion: (
+      run: string,
+      observationId: string,
+    ) => Effect.Effect<RehearsalRun, Refused>;
     readonly get: (run: string) => Effect.Effect<Option.Option<RehearsalRun>, Refused>;
     readonly ofRevision: (
       alternative: RehearsalAlternative,
@@ -65,8 +82,8 @@ const unavailable = (message: string) => () => refused("rehearsal.unavailable", 
 const altKey = (alternative: RehearsalAlternative) =>
   `${alternative.id}\0${padSeq(alternative.revision)}`;
 const altHead = (alternative: RehearsalAlternative) => `${altKey(alternative)}\0`;
-/** The revision's recipe and the message refusing another, shared by the pre-check and the tx. */
-export const recipeConflict = (
+/** The revision's recipe and the refusal another recipe's caller gets. */
+const recipeConflict = (
   pinned: string | null,
   run: {
     readonly run: string;
@@ -81,63 +98,22 @@ export const recipeConflict = (
         409,
         `Rehearsal ${run.run} ran recipe ${run.recipeSha256}; alternative ${run.alternative.id} revision ${run.alternative.revision} is pinned to recipe ${pinned}. Edit the alternative to rehearse another recipe.`,
       );
-const runOf = (db: CoreDb, run: string) => {
+/** A run row as stored: its region is its own row, written once the capture is stored. */
+const storedRunSchema = rehearsalRunSchema.omit({ observationId: true });
+const runOf = (db: CoreDb, run: string): RehearsalRun | undefined => {
   const value = readKv(db, NS_RUN, run);
-  return value === undefined ? undefined : rehearsalRunSchema.parse(JSON.parse(value));
+  if (value === undefined) return undefined;
+  const row = storedRunSchema.parse(JSON.parse(value));
+  return { ...row, observationId: readKv(db, NS_REGION, run) ?? null };
 };
-/** What a row claims, apart from when the store took it. */
+/** What a row claims, apart from when the store took it and the region attached later. */
 const sameRecord = (a: RehearsalRecord, b: RehearsalRun) => {
-  const { seq: _, recordedMs: __, ...stored } = b;
+  const { seq: _, recordedMs: __, observationId: ___, ...stored } = b;
   return canonicalRouteInput(a) === canonicalRouteInput(stored);
 };
-
-/** Strings of a write's input or prepared value, split into identity-shaped tokens. */
-const TOKEN = /[A-Za-z0-9][A-Za-z0-9-]{15,}/g;
-const tokensOf = (values: ReadonlyArray<unknown>) => {
-  const found = new Set<string>();
-  const stack: unknown[] = [...values];
-  while (stack.length > 0) {
-    const value = stack.pop();
-    if (typeof value === "string") for (const t of value.match(TOKEN) ?? []) found.add(t);
-    else if (Array.isArray(value)) stack.push(...value);
-    else if (value && typeof value === "object") {
-      for (const [key, inner] of Object.entries(value)) {
-        stack.push(inner);
-        for (const t of key.match(TOKEN) ?? []) found.add(t);
-      }
-    }
-  }
-  return [...found];
-};
-
-/**
- * The trial identity a write names, if any: a UniqueId a rehearsal created or a rehearsal region's
- * observation ID, anywhere in its input or prepared value (embedded keys included). Synchronous, for
- * the journal's admission transaction; null when the write names only reality.
- */
-export const trialNamedIn = (
-  tx: CoreDb,
-  values: ReadonlyArray<unknown>,
-): { readonly token: string; readonly run: string } | null => {
-  const tokens = tokensOf(values);
-  for (let i = 0; i < tokens.length; i += 500) {
-    const hit = tx
-      .select({ key: historyKv.key, value: historyKv.value })
-      .from(historyKv)
-      .where(and(eq(historyKv.ns, NS_TRIAL), inArray(historyKv.key, tokens.slice(i, i + 500))))
-      .get();
-    if (hit) return { token: hit.key, run: hit.value };
-  }
-  return null;
-};
-
-/** The journal's refusal for a write that names a trial identity. */
-export const notReality = (named: { readonly token: string; readonly run: string }) =>
-  refused(
-    "rehearsal.not-reality",
-    409,
-    `'${named.token}' was created or observed by rehearsal ${named.run}; rehearsal identities never address real writes.`,
-  );
+/** Another recipe's run on a pinned revision: kept as it stood, never confirmed for it. */
+const offRecipe = (run: RehearsalRecord, mismatch: Refused): RehearsalRecord =>
+  run.state === "confirmed" ? { ...run, state: "refused", reason: mismatch.message } : run;
 
 const makeRehearsalOutcomes = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
@@ -148,33 +124,11 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
 
   const record = Effect.fn("RehearsalOutcomes.record")(function* (
     run: RehearsalRecord,
-  ): Effect.fn.Return<RehearsalRun, Refused> {
+  ): Effect.fn.Return<RehearsalRecorded, Refused> {
     const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
     if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
-    // Bytes before references: the region is stored, and is this run's own trial evidence.
-    if (run.observationId !== null) {
-      const found = yield* observations.getById(run.observationId);
-      if (Option.isNone(found))
-        return yield* refused(
-          "rehearsal.invalid",
-          409,
-          `Region capture ${run.observationId} is not stored; publish it before naming it.`,
-        );
-      const { origin, document } = found.value;
-      if (
-        origin.kind !== "rehearsal" ||
-        origin.run !== run.run ||
-        origin.recipeSha256 !== run.recipeSha256 ||
-        document !== run.document
-      )
-        return yield* refused(
-          "rehearsal.invalid",
-          409,
-          `Region capture ${run.observationId} is not rehearsal ${run.run}'s evidence of its document and recipe.`,
-        );
-    }
     const recordedMs = yield* Clock.currentTimeMillis;
-    const valid = rehearsalRunSchema.safeParse({ ...run, seq: 1, recordedMs });
+    const valid = storedRunSchema.safeParse({ ...run, seq: 1, recordedMs });
     if (!valid.success)
       return yield* refused(
         "rehearsal.invalid",
@@ -183,34 +137,28 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
       );
     const result = yield* authority
       .tx("rehearsal.record", (tx) => {
-        const existing = runOf(tx, run.run);
-        if (existing)
-          return sameRecord(run, existing)
-            ? { kind: "stored" as const, row: existing }
-            : { kind: "conflict" as const };
         const pinned = readKv(tx, NS_PIN, altKey(run.alternative)) ?? null;
         const mismatch = recipeConflict(pinned, run);
-        if (mismatch) return { kind: "mismatch" as const, refusal: mismatch };
+        const kept = mismatch ? offRecipe(run, mismatch) : run;
+        const existing = runOf(tx, run.run);
+        if (existing)
+          return sameRecord(kept, existing)
+            ? { kind: "stored" as const, row: existing, mismatch }
+            : { kind: "conflict" as const };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
-        const row: RehearsalRun = { ...valid.data, seq };
-        const trial = [...run.createdUniqueIds, ...(run.observationId ? [run.observationId] : [])];
+        const row = { ...valid.data, ...kept, seq };
+        // Only a run that opened a rehearsal group ran its recipe: one that opened nothing pins nothing.
+        const pins = pinned === null && run.restoration.opened;
         tx.insert(historyKv)
           .values([
             { ns: NS_RUN, key: run.run, value: JSON.stringify(row) },
             { ns: NS_ALT, key: `${altHead(run.alternative)}${padSeq(seq)}`, value: run.run },
-            ...(pinned === null
+            ...(pins
               ? [{ ns: NS_PIN, key: altKey(run.alternative), value: run.recipeSha256 }]
               : []),
           ])
           .returning({ key: historyKv.key })
           .all();
-        // The first run to mint an identity names it; a later one adds nothing the bar needs.
-        if (trial.length > 0)
-          tx.insert(historyKv)
-            .values([...new Set(trial)].map((key) => ({ ns: NS_TRIAL, key, value: run.run })))
-            .onConflictDoNothing()
-            .returning({ key: historyKv.key })
-            .all();
         tx.insert(historyKv)
           .values({ ns: NS_SEQ, key: SEQ_KEY, value: String(seq) })
           .onConflictDoUpdate({
@@ -219,17 +167,57 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
           })
           .returning({ key: historyKv.key })
           .all();
-        return { kind: "stored" as const, row };
+        return { kind: "stored" as const, row: { ...row, observationId: null }, mismatch };
       })
       .pipe(Effect.mapError(unavailable("Rehearsal outcome could not be committed")));
-    if (result.kind === "mismatch") return yield* result.refusal;
     if (result.kind === "conflict")
       return yield* refused(
         "rehearsal.conflict",
         409,
         `Rehearsal ${run.run} is already recorded with another outcome.`,
       );
-    return result.row;
+    return { run: result.row, mismatch: result.mismatch };
+  });
+
+  const attachRegion = Effect.fn("RehearsalOutcomes.attachRegion")(function* (
+    run: string,
+    observationId: string,
+  ): Effect.fn.Return<RehearsalRun, Refused> {
+    const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
+    if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
+    // Bytes before references: the region is stored, and is this run's own trial evidence.
+    const found = yield* observations.getById(observationId);
+    if (Option.isNone(found))
+      return yield* refused(
+        "rehearsal.invalid",
+        409,
+        `Region capture ${observationId} is not stored; publish it before naming it.`,
+      );
+    const result = yield* authority
+      .tx("rehearsal.region", (tx) => {
+        const row = runOf(tx, run);
+        if (!row) return `Rehearsal ${run} is not kept.`;
+        const { origin, document } = found.value;
+        if (
+          origin.kind !== "rehearsal" ||
+          origin.run !== row.run ||
+          origin.recipeSha256 !== row.recipeSha256 ||
+          document !== row.document
+        )
+          return `Region capture ${observationId} is not rehearsal ${run}'s evidence of its document and recipe.`;
+        if (row.state !== "confirmed")
+          return `Rehearsal ${run} is ${row.state}; only a confirmed run keeps its region.`;
+        if (row.observationId !== null && row.observationId !== observationId)
+          return `Rehearsal ${run} already names region capture ${row.observationId}.`;
+        if (row.observationId === null)
+          tx.insert(historyKv)
+            .values({ ns: NS_REGION, key: run, value: observationId })
+            .returning({ key: historyKv.key })
+            .all();
+        return { ...row, observationId };
+      })
+      .pipe(Effect.mapError(unavailable("Rehearsal region could not be committed")));
+    return typeof result === "string" ? yield* refused("rehearsal.invalid", 409, result) : result;
   });
 
   const get = (run: string) =>
@@ -259,7 +247,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
       return { alternative, recipeSha256, rehearsal, runs };
     });
 
-  return RehearsalOutcomes.of({ record, get, ofRevision });
+  return RehearsalOutcomes.of({ record, attachRegion, get, ofRevision });
 });
 
 /** `RehearsalOutcomes` over `AuthorityDb`, binding regions through `SpaceObservations`. */

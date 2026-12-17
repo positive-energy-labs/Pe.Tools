@@ -111,6 +111,11 @@ export const evidenceOf = (value: unknown): Record<string, unknown> | null => {
  * Take one staging receipt's verified files and publish its capture under `origin` (bytes before
  * references). Null when Revit staged no searched region; a picture without a capture goes only to
  * the disposable cache. The one producer of a staged capture, live or rehearsed.
+ *
+ * A rehearsal's own picture is taken (its staging folder cleared) but never kept or cached: its
+ * PSC1 bytes name the trial's created elements by their bare Revit ids, and the host does not
+ * re-encode PSC1/PESG (that would be a second codec beside Pe.Space). Rehearsed pictures are refused
+ * by name in `space.query` until native writes trial ids at encode time.
  */
 export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
   raw: unknown,
@@ -120,13 +125,16 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
   if (!parsed.success)
     return yield* refused("native.staging", 502, `Space staging receipt: ${parsed.error.message}`);
   const receipt: SpaceStagingReceipt = parsed.data;
-  const staged = yield* (yield* SpaceStagingInbox)
+  const taken = yield* (yield* SpaceStagingInbox)
     .take(receipt)
     .pipe(Effect.mapError((e) => refused("native.staging", 502, e.message)));
+  const rehearsed = origin.kind === "rehearsal";
+  const scene = rehearsed ? null : receipt.scene;
+  const staged = rehearsed ? { ...taken, scene: null } : taken;
   if (staged.snapshot) {
     const manifest = yield* Effect.try({
       try: () =>
-        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), receipt.scene, origin),
+        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), scene, origin),
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
     });
     const published = yield* (yield* SpaceObservations).publish({
@@ -136,9 +144,9 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
     });
     return published.record.observationId;
   }
-  if (staged.scene && receipt.scene)
+  if (staged.scene && scene)
     yield* (yield* HeavyReadCache).put(
-      spaceSceneCacheKey(receipt.scene.sha256),
+      spaceSceneCacheKey(scene.sha256),
       bytesCacheCodec,
       staged.scene,
     );

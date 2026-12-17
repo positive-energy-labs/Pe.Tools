@@ -40,6 +40,7 @@ import {
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
+import { rehearsedAnswer } from "../rehearsal/trial.ts";
 import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
 import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
@@ -234,6 +235,20 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.record ? provenanceOf([resolution.record], null) : null,
       resolution.gap,
     );
+  if (label.origin === "rehearsed") {
+    // Rule (ADR 0075): no rehearsal answer hands out a created element under its bare Revit id.
+    // Not here: a picture's PSC1/PESG bytes embed those ids, and the host keeps no second codec
+    // beside Pe.Space to re-spell them. Native writing trial ids at encode time lifts this refusal;
+    // until then every other rehearsed answer re-spells them below.
+    if (kind === "scene")
+      return yield* refused(
+        "rehearsal.scene-unavailable",
+        409,
+        "Pictures of a rehearsal are not available yet; ask for sections.",
+      );
+    const result = yield* replaySet(input.question, resolution.records, label, null);
+    return (yield* rehearsedAnswer(label.alternative.run, result)) as SpaceQueryResult;
+  }
   const result = yield* replaySet(input.question, resolution.records, label, resolution.proposals);
   // Picture bytes are disposable: what re-draws them is durable before the answer is given.
   return yield* withRecipe(input.question, resolution.records, result);
@@ -247,23 +262,9 @@ export const redraw = Effect.fn("Space.redraw")(function* (
 ) {
   let label = observedLabel("saved", null);
   let proposals: Proposals | null = null;
-  if (alternative && "run" in alternative) {
-    // A rehearsed picture re-draws only while the one resolver still admits its run's region.
-    const { run, recipeSha256: _, ...ref } = alternative;
-    const again = yield* (yield* DesignSelectionResolver)
-      .evidence({
-        document: records[0].document,
-        selection: {
-          target: { kind: "alternative", ...ref, rehearsal: run },
-          intent: "analysis",
-          origin: OBSERVED,
-        },
-        observationId: records[0].observationId,
-      })
-      .pipe(Effect.option);
-    if (Option.isNone(again) || again.value.kind !== "resolved") return null;
-    label = again.value.label;
-  } else if (alternative) {
+  // A rehearsal is never drawn (`space.query` refuses its pictures), so none is re-drawn.
+  if (alternative && "run" in alternative) return null;
+  if (alternative) {
     const design = yield* (yield* DesignSelectionResolver)
       .proposals(alternative, records[0].document)
       .pipe(Effect.option);

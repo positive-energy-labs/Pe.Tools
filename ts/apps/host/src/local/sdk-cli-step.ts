@@ -84,6 +84,8 @@ export type SdkClassifiedOpState =
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "cancelled" }
   | SdkWorkerWedged
+  /** The Revit running the op died (`abandoned` + `op.process-dead`): its session is gone too. */
+  | { readonly kind: "gone"; readonly message: string }
   | { readonly kind: "unknown"; readonly dispatched: boolean; readonly message: string };
 
 const NOT_DISPATCHED = new Set([
@@ -417,8 +419,7 @@ export function classifySdkOpState(
       };
     }
     return {
-      kind: "failed",
-      status: 410,
+      kind: "gone",
       message: "The Revit running it is gone; what it did in that Revit ended with it.",
     };
   }

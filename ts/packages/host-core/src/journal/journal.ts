@@ -50,7 +50,7 @@ import { command, opAttempt } from "../../../host-internal/src/sqlite/schema-jou
 import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { kv } from "../../../host-internal/src/sqlite/schema-meta.ts";
 import { homeWrite } from "../homes/schema.ts";
-import { notReality, trialNamedIn } from "../rehearsal/store.ts";
+import { notReality } from "../rehearsal/trial.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -1263,7 +1263,10 @@ export const makeJournal = () =>
                     status: CANCELLED,
                   })
                 : null);
-            const refusal = stopped ?? (route instanceof Refused ? route : null);
+            // Rehearsal elements never address a real write (ADR 0075): every step's exact payload,
+            // checked as it is sent, whatever command built it.
+            const refusal =
+              stopped ?? (route instanceof Refused ? route : null) ?? notReality(spec.input);
             const step: Step = {
               id: stepId,
               key: spec.key,
@@ -1738,12 +1741,7 @@ export const makeJournal = () =>
                 const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
                 // Run admission, claims and the single-use receipt burn: one transaction, no await.
-                // Rehearsal identities never address real writes (ADR 0075): the one bar, before any row.
-                const trial = trialNamedIn(tx, [input, bound.prepared, draft.target]);
-                const refused =
-                  (trial && notReality(trial)) ??
-                  book.refusal(caller, "admit") ??
-                  claimConflict(tx, draft.claims);
+                const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
                 if (refused) return { kind: "refused" as const, refused };
                 if (authority) {
                   draft.boundRetirement = {

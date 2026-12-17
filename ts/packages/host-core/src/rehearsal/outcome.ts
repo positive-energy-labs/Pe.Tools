@@ -6,8 +6,9 @@
  *
  * Recipe identity is Revit's: `recipeSha256` is the digest native computed from the recipe it
  * actually ran, never one a caller asserted. The host cannot recompute it, so it binds it instead:
- * an alternative revision's first recorded run pins the revision's recipe, and a later run of
- * another recipe on that revision is refused (edit the alternative: a new revision, a new recipe).
+ * an alternative revision's first run that opened in Revit pins the revision's recipe, and a later
+ * run of another recipe on that revision never answers for it (edit the alternative: a new
+ * revision, a new recipe).
  *
  * Portable: no Node module.
  */
@@ -74,24 +75,42 @@ export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
 const ELEMENT_GEOMETRY = "modified-element-geometry";
 
 /**
- * What the host stands behind. A confirmed claim stands only on real restoration evidence: a group
- * that opened, a rollback that succeeded, Revit's own confirmation, no residue and the modified
- * element geometry measured. Anything less is an incident: uncertain restoration never earns
- * "checked in Revit".
+ * What the host stands behind, whatever Revit claimed:
+ * - Restoration Revit could not prove is an incident in any state: a rollback that failed (or, for a
+ *   group that opened, is not known to have succeeded) or residue left in the document.
+ * - A confirmed claim stands only on real restoration evidence: a method that ran, a route that was
+ *   not refused, a group that opened, a rollback that succeeded, Revit's own confirmation, no
+ *   residue and the modified element geometry measured. Anything less is an incident: uncertain
+ *   restoration never earns "checked in Revit".
  */
 export const standingOf = (
   outcome: RehearsalOutcome,
 ): { readonly state: RehearsalState; readonly reason: string | null } => {
   const reason = outcome.reason ?? null;
-  if (outcome.state !== "confirmed") return { state: outcome.state, reason };
   const r = outcome.restoration;
-  const doubt = [
-    !r.opened && "no rehearsal group opened",
-    r.rollbackSucceeded !== true && "rollback not proven",
-    !r.confirmed && "restoration not confirmed",
-    !r.checksPerformed.includes(ELEMENT_GEOMETRY) && `no ${ELEMENT_GEOMETRY} check`,
+  const unrestored = [
+    r.rollbackSucceeded === false
+      ? "rollback failed"
+      : r.opened && r.rollbackSucceeded !== true && "rollback not proven",
     ...r.residue.map((x) => `${x.kind} ${x.elementId}`),
   ].filter((d): d is string => d !== false);
+  if (outcome.state !== "confirmed") {
+    if (outcome.state === "incident" || unrestored.length === 0)
+      return { state: outcome.state, reason };
+    return {
+      state: "incident",
+      reason: `Revit reported ${outcome.state} with uncertain restoration: ${r.reason ?? unrestored.join(", ")}.`,
+    };
+  }
+  const doubt = [
+    outcome.method == null && "no method ran",
+    outcome.route.kind === "refused" && `route refused (${outcome.route.reason})`,
+    !r.opened && "no rehearsal group opened",
+    !r.confirmed && "restoration not confirmed",
+    !r.checksPerformed.includes(ELEMENT_GEOMETRY) && `no ${ELEMENT_GEOMETRY} check`,
+  ]
+    .filter((d): d is string => d !== false)
+    .concat(unrestored);
   if (doubt.length === 0) return { state: "confirmed", reason };
   return {
     state: "incident",

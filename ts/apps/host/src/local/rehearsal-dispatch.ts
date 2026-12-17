@@ -8,15 +8,24 @@
  * pinned. The person's open document runs it in place when the native legality gate admits that.
  * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
  * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
- * supervised worker on a detached copy of the saved model. Either outcome is ingested (region
- * published as `origin: rehearsal`, then the run row), and the public answer is what the host
- * keeps: its standing, the method it ran, and no private staging receipt.
+ * supervised worker on a detached copy of the saved model. Either outcome is ingested (the run
+ * row, then a confirmed run's region as `origin: rehearsal`), and the public answer is what the
+ * host keeps: its standing, the method it ran, no private staging receipt, and every element the
+ * run created in its trial spelling (`trial:<run>:...`), never a bare Revit id.
+ *
+ * A rehearsal keeps durable evidence and may start a background Revit: read-only and non-local
+ * callers (Pages included) are refused before Revit sees anything.
  */
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
-import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
-import { ingestRehearsalOutcome, revisionInputs } from "@pe/host-core/rehearsal";
+import { Refused, RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
+import {
+  decodeRehearsalOutcome,
+  ingestRehearsalOutcome,
+  revisionInputs,
+  trialView,
+} from "@pe/host-core/rehearsal";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -45,6 +54,16 @@ const WORKER_CAN_LIFT = {
   "multi-option-exploration": true,
   "arbitrary-script-isolation": true,
 } as const satisfies Record<Outcome["route"]["reason"], boolean>;
+
+/** Revit's reply read through the catalog's outcome schema, never cast. */
+const decoded = (raw: unknown) => {
+  const outcome = decodeRehearsalOutcome(raw);
+  return outcome.success
+    ? Effect.succeed(outcome.data)
+    : Effect.fail(
+        refused("native.rehearsal", 502, `Rehearsal outcome: ${z.prettifyError(outcome.error)}`),
+      );
+};
 
 /** The gate refused it in the person's session (nothing opened there); the worker may run it. */
 const forWorker = (outcome: Outcome) =>
@@ -79,6 +98,16 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   request: unknown,
   target: ExecutionTarget,
 ) {
+  // Who may rehearse is who may keep local History (`localHistory`): Pea, or a person here.
+  const { caller, readOnly } = yield* RequestIdentity;
+  const local =
+    caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
+  if (readOnly || !local)
+    return yield* refused(
+      "rehearsal.read-only",
+      403,
+      "A rehearsal keeps durable evidence and may start a background Revit; only Pea or a person at this host runs one.",
+    );
   if (target.kind !== "document")
     return yield* refused("read.target", 409, "A rehearsal runs on one exact open document.");
   const parsed = nativeRequestSchema(REHEARSAL_KEY).safeParse(request);
@@ -98,17 +127,22 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const answer = yield* (yield* RevitRead)
     .native(REHEARSAL_KEY, { via: null, request: bound, target })
     .pipe(Effect.provide(FeedDepsNoopLayer));
-  const first = answer.body as Outcome;
+  const first = yield* decoded(answer.body);
   const worker = forWorker(first);
-  const outcome = worker ? yield* inWorker(bound, target, first) : first;
+  const outcome = worker ? yield* decoded(yield* inWorker(bound, target, first)) : first;
   const kept = yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
   // What the host stands behind, not only what Revit claimed: a demoted claim answers `incident`,
-  // a worker run answers `detached-worker`, and the region is stored evidence, never a receipt.
-  return {
-    ...(outcome as Outcome),
+  // a worker run answers `detached-worker`, the region is stored evidence, never a receipt, and
+  // every created element answers in its trial spelling. The public answer therefore departs from
+  // the catalog's numeric ElementId at created elements: there it is a `trial:<run>:#<id>` string.
+  return trialView(
+    kept.run,
+    kept.createdUniqueIds,
+  )({
+    ...outcome,
     state: kept.state,
     method: kept.method,
     reason: kept.reason,
     region: null,
-  } satisfies Outcome;
+  } satisfies Outcome);
 });

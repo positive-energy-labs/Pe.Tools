@@ -1,7 +1,12 @@
 /**
- * One native rehearsal outcome in (ADR 0075, J9): bound to the alternative revision it rehearsed
- * (whose recipe its first kept run pinned), its changed region published as `origin: rehearsal` evidence, then the run recorded. Bytes
- * before references: the region capture is stored before the run row names it.
+ * One native rehearsal outcome in (ADR 0075, J9), in one order:
+ * 1. bound to the alternative revision it rehearsed, of this document;
+ * 2. its standing decided (what the host stands behind, not only what Revit claimed);
+ * 3. the run recorded, durable before any region byte (an incident is never lost, even when its
+ *    recipe is not its revision's);
+ * 4. only then, and only for a run kept `confirmed`, its changed region published as
+ *    `origin: rehearsal` evidence and attached (bytes before references). Any other run's staged
+ *    region is discarded, never served.
  *
  * Portable: no Node module.
  */
@@ -14,7 +19,7 @@ import { Refused } from "../services.ts";
 import { publishStagedCapture, stagingReceiptSchema } from "../space/staging.ts";
 import type { WorkInputRef } from "../selection/schema.ts";
 import { decodeRehearsalOutcome, standingOf } from "./outcome.ts";
-import { recipeConflict, RehearsalOutcomes } from "./store.ts";
+import { RehearsalOutcomes } from "./store.ts";
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -88,49 +93,46 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal ${outcome.run} ran on another document.`,
     );
   }
-  // A worker's copy keyed as another document read another document's region: its run and system
-  // readings are kept for this document's alternative, but that region is never this document's
-  // evidence (rebinding it would forge its basis).
-  const region = sameDocument ? outcome.region : null;
-  if (!sameDocument) yield* discardRegion(outcome.region);
   const store = yield* RehearsalOutcomes;
   const inputs = yield* revisionInputs(document, alternative).pipe(
     Effect.tapError(() => discardRegion(outcome.region)),
   );
-  // Checked again inside `record`'s transaction; checked here so another recipe's region is never
-  // stored at all.
-  const mismatch = recipeConflict((yield* store.ofRevision(alternative)).recipeSha256, {
-    ...outcome,
-    alternative,
-  });
-  if (mismatch) {
-    yield* discardRegion(outcome.region);
-    return yield* mismatch;
-  }
-  const observationId =
-    region == null
-      ? null
-      : yield* publishStagedCapture(region, {
-          kind: "rehearsal",
-          run: outcome.run,
-          recipeSha256: outcome.recipeSha256,
-          inputs,
-        });
   const { state, reason } = standingOf(outcome);
-  return yield* store.record({
-    run: outcome.run,
-    document,
-    alternative,
-    recipeSha256: outcome.recipeSha256,
+  const { run, mismatch } = yield* store
+    .record({
+      run: outcome.run,
+      document,
+      alternative,
+      recipeSha256: outcome.recipeSha256,
+      inputs,
+      // Native ran in place inside the worker's copy; for this document the host ran a detached worker.
+      method:
+        outcome.method == null ? null : ranIn === "worker" ? "detached-worker" : outcome.method,
+      state,
+      claimed: outcome.state,
+      reason,
+      restoration: outcome.restoration,
+      systems: outcome.systems,
+      createdUniqueIds: outcome.createdUniqueIds,
+    })
+    .pipe(Effect.tapError(() => discardRegion(outcome.region)));
+  // A worker's copy keyed as another document read another document's region: its run and system
+  // readings are kept for this document's alternative, but that region is never this document's
+  // evidence (rebinding it would forge its basis).
+  if (run.state !== "confirmed" || !sameDocument || outcome.region == null) {
+    yield* discardRegion(outcome.region);
+    if (mismatch === null) return run;
+    return yield* refused(
+      mismatch.problem,
+      mismatch.status,
+      `${mismatch.message} Run ${run.run} is kept as ${run.state}.`,
+    );
+  }
+  const observationId = yield* publishStagedCapture(outcome.region, {
+    kind: "rehearsal",
+    run: run.run,
+    recipeSha256: run.recipeSha256,
     inputs,
-    // Native ran in place inside the worker's copy; for this document the host ran a detached worker.
-    method: outcome.method == null ? null : ranIn === "worker" ? "detached-worker" : outcome.method,
-    state,
-    claimed: outcome.state,
-    reason,
-    restoration: outcome.restoration,
-    systems: outcome.systems,
-    createdUniqueIds: outcome.createdUniqueIds,
-    observationId,
   });
+  return observationId === null ? run : yield* store.attachRegion(run.run, observationId);
 });

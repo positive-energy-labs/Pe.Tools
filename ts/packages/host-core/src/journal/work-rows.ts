@@ -21,6 +21,7 @@ import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
 import type { CoreDb } from "../ports.ts";
 import { Refused, type WorkPut, type WorkRetirement, type WorkRoutes } from "../services.ts";
+import { notReality } from "../rehearsal/trial.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   canonicalJson,
@@ -200,7 +201,8 @@ const changesBetween = (before: unknown, after: unknown): Change[] =>
 
 /**
  * Every put, or none: each is fenced, applied and checked before the first row is written, so one
- * refusal leaves every Work exactly as it was. A key may appear once.
+ * refusal leaves every Work exactly as it was. A key may appear once. A Work naming an element a
+ * rehearsal created is refused (`rehearsal.not-reality`): live Work addresses real elements only.
  */
 export function putWorks(
   db: CoreDb,
@@ -228,7 +230,7 @@ export function putWorks(
     // `null` is a vacant key's mark, never a Work document.
     if (doc === undefined || doc === null)
       return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
-    const invalid = routes.check(key.route, doc);
+    const invalid = routes.check(key.route, doc) ?? notReality(doc);
     if (invalid) return invalid;
     const changes = changesBetween(stored.doc, doc);
     const unchanged = !changes.length && stored.id !== null;

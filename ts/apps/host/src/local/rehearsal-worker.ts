@@ -4,9 +4,14 @@
  *
  * `cold → warming → warm → busy → warm`. An op abandoned while still running, or a later op refused
  * `op.queue-unresponsive`, means the API thread is blocked by work `op cancel` cannot preempt: the
- * worker is `wedged`, and its only way out is a forced stop (`recycling → cold`). Nothing is ever
+ * worker is `wedged`, and its only way out is a forced stop (`recycling → cold`). A worker whose
+ * Revit died under an op is recycled the same way, never returned to `warm`. Nothing is ever
  * dispatched to a wedged or recycling worker. Every `pe-revit` reply is classified by the one SDK
  * classifier owner (`sdk-cli-step.ts`); nothing here reads an envelope's diagnostics.
+ *
+ * Every way out lands at rest (`cold`, `warm` or `wedged`): a caller interrupted while the worker
+ * warms, runs or recycles leaves a Revit nobody knows the state of, so it is stopped by force
+ * before the lock is released; host shutdown stops a worker that is not cold.
  */
 import {
   docOpenArgv,
@@ -31,16 +36,24 @@ import {
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 
 export type WorkerPhase = "cold" | "warming" | "warm" | "busy" | "wedged" | "recycling";
-type WorkerEvent = "warm" | "warmed" | "aborted" | "dispatch" | "settled" | "wedge" | "recycled";
+type WorkerEvent =
+  | "warm"
+  | "warmed"
+  | "aborted"
+  | "dispatch"
+  | "settled"
+  | "wedge"
+  | "recycled"
+  | "interrupted";
 
 /** Every legal move; anything else is a defect in the supervisor, never a silent reuse. */
 const NEXT: Record<WorkerPhase, Partial<Record<WorkerEvent, WorkerPhase>>> = {
   cold: { warm: "warming" },
-  warming: { warmed: "warm", aborted: "cold", wedge: "wedged" },
+  warming: { warmed: "warm", aborted: "cold", wedge: "wedged", interrupted: "recycling" },
   warm: { dispatch: "busy" },
-  busy: { settled: "warm", wedge: "wedged" },
+  busy: { settled: "warm", wedge: "wedged", interrupted: "recycling" },
   wedged: { warm: "recycling" },
-  recycling: { recycled: "cold", wedge: "wedged" },
+  recycling: { recycled: "cold", wedge: "wedged", interrupted: "recycling" },
 };
 export const nextPhase = (phase: WorkerPhase, event: WorkerEvent): WorkerPhase | null =>
   NEXT[phase][event] ?? null;
@@ -112,6 +125,9 @@ const WORKER_ID = "pe-rehearsal-worker";
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 type Classified = ReturnType<typeof classifySdkEnvelope>;
+/** The op's own answer inside an SDK op response. */
+const resultOf = (response: unknown) =>
+  (response as { readonly result?: unknown } | null)?.result ?? null;
 
 const makeRehearsalWorker = Effect.gen(function* () {
   const cli = yield* RehearsalWorkerCli;
@@ -148,24 +164,46 @@ const makeRehearsalWorker = Effect.gen(function* () {
       return { requestId, classified };
     });
 
-  /** The forced stop: the only exit from `wedged`. A stop that fails leaves it wedged. */
+  /**
+   * The forced stop, from `recycling`. A stop that fails leaves it wedged, unless its Revit is
+   * already known dead (`gone`): then nothing is left running to leak.
+   */
+  const stopByForce = (gone: boolean) =>
+    Effect.gen(function* () {
+      const { classified } = yield* step(
+        sessionStopArgv({
+          id: WORKER_ID,
+          force: true,
+          unsaved: "discard",
+          requestId: SDK_REQUEST_ID,
+        }),
+      );
+      if (classified.kind === "ok" || gone) {
+        yield* move("recycled");
+        return null;
+      }
+      yield* move("wedge");
+      return classified.message;
+    });
+
+  /** The only exit from `wedged`. */
   const recycle = Effect.gen(function* () {
     yield* move("warm");
-    const { classified } = yield* step(
-      sessionStopArgv({
-        id: WORKER_ID,
-        force: true,
-        unsaved: "discard",
-        requestId: SDK_REQUEST_ID,
-      }),
-    );
-    if (classified.kind === "ok") return yield* move("recycled");
-    yield* move("wedge");
+    const failed = yield* stopByForce(false);
+    if (failed === null) return;
     return yield* refused(
       "rehearsal.worker-wedged",
       503,
-      `The rehearsal worker is wedged and its forced stop did not settle: ${classified.message}`,
+      `The rehearsal worker is wedged and its forced stop did not settle: ${failed}`,
     );
+  });
+
+  /** An interrupted caller's worker, warming, busy or recycling: stopped by force, left at rest. */
+  const abandon = Effect.gen(function* () {
+    const { phase } = yield* Ref.get(state);
+    if (phase !== "warming" && phase !== "busy" && phase !== "recycling") return;
+    yield* move("interrupted");
+    yield* stopByForce(false);
   });
 
   const warm = (job: WorkerJob) =>
@@ -242,12 +280,24 @@ const makeRehearsalWorker = Effect.gen(function* () {
         );
         const outcome = yield* settle(requestId, classified);
         switch (outcome.kind) {
+          // Both carry the op's response (`op run`'s value, `op result`'s response); the op's own
+          // answer is its `result`.
           case "ok":
             yield* move("settled");
-            return (outcome.value as { readonly result?: unknown } | null)?.result ?? null;
+            return resultOf(outcome.value);
           case "succeeded":
             yield* move("settled");
-            return outcome.result;
+            return resultOf(outcome.result);
+          case "gone":
+            // Its Revit died under the op: never warm again. Its session record is cleared by force.
+            yield* move("wedge");
+            yield* move("warm");
+            yield* stopByForce(true);
+            return yield* refused(
+              "rehearsal.worker-failed",
+              502,
+              `${outcome.message} The worker will start cold.`,
+            );
           case "wedged":
           case "unknown":
             // Still running, or nobody knows: never reused. Recycle now, then refuse by name.
@@ -269,11 +319,29 @@ const makeRehearsalWorker = Effect.gen(function* () {
               `The rehearsal op ended ${outcome.kind}${"message" in outcome ? `: ${outcome.message}` : ""}.`,
             );
         }
-      }),
+      }).pipe(Effect.onInterrupt(() => abandon)),
     );
+
+  // Host shutdown: a worker that is not cold holds a background Revit; it is stopped, not orphaned.
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      const { phase } = yield* Ref.get(state);
+      if (phase === "cold") return;
+      yield* step(
+        sessionStopArgv({
+          id: WORKER_ID,
+          force: true,
+          unsaved: "discard",
+          requestId: SDK_REQUEST_ID,
+        }),
+      );
+      yield* Ref.set(state, { phase: "cold", source: null });
+    }),
+  );
 
   return RehearsalWorker.of({ phase: Effect.map(Ref.get(state), (s) => s.phase), run });
 });
 
+/** Scoped: closing it (host shutdown) stops the worker's Revit. */
 export const rehearsalWorkerLayer: Layer.Layer<RehearsalWorker, never, RehearsalWorkerCli> =
   Layer.effect(RehearsalWorker, makeRehearsalWorker);

@@ -4,12 +4,14 @@
  * the native producer (its `rehearsal.run` reply is the generated `RehearsalOutcome`, its region
  * staged as the C# `SpaceStaging` writer stages it). Restarted over the same state.
  *
- * - `/call rehearsal.run` goes through the one rehearsal dispatch: the host binds the run id and the
- *   worker offer, never a recipe digest; the outcome is kept (region first, then the run row) and
- *   the answer carries no private staging receipt.
+ * - `/call rehearsal.run` goes through the one rehearsal dispatch: the host binds the run id, never
+ *   a recipe digest; the outcome is kept (the run row, then a confirmed run's region) and the answer
+ *   carries no private staging receipt.
+ * - No rehearsal answer (`rehearsal.run`, a rehearsed `space.query`) carries a created element's
+ *   bare Revit UniqueId or ElementId: only its trial spelling. Rehearsed pictures are refused by name.
  * - Observed lookups (live, by basis, by exact ID, at a point) never return the trial capture.
- * - A script naming a rehearsal-created UniqueId or the trial observation ID is refused
- *   `rehearsal.not-reality` before any Revit exchange; reality still runs.
+ * - A script naming a created element as the host handed it out (any case) is refused
+ *   `rehearsal.not-reality` before any Revit exchange; reality, and the observation ID, still run.
  * - A point sealed after the rehearsal attests the observed model state, never the trial's.
  *
  * Durable rows are read straight from pe.db, never through the doors under test.
@@ -36,11 +38,14 @@ import {
   stage,
   withoutTimings,
 } from "./space-snapshot-fixtures.ts";
+import { trialIdentity } from "@pe/host-contracts/agent";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
-const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000a1b2c";
+/** Created inside the trial: Revit's UniqueId ends in its ElementId (900001 = 0xdbba1). */
+const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
+const TRIAL_ELEMENT = 900001;
 const REAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-00000101";
 /** The producer's digest of the recipe it ran, as native computes it (never the host's). */
 const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
@@ -51,7 +56,7 @@ const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 /** The trial region as Revit read it inside the rolled-back group: a new duct across the route. */
 const trialDuct = encodeSolidBoxChunk({
   docKey: DOC,
-  elementId: 900001,
+  elementId: TRIAL_ELEMENT,
   uniqueId: TRIAL_DUCT,
   category: "Ducts",
   box: { minX: 14, minY: 9, minZ: 5, maxX: 16, maxY: 11, maxZ: 7 },
@@ -68,7 +73,7 @@ const trialSnapshot = () =>
         sourceIndex: 0,
         elements: [
           {
-            elementId: 900001,
+            elementId: TRIAL_ELEMENT,
             subjectUniqueId: TRIAL_DUCT,
             chunkSha256: trialDuct.ref.sha256,
             outcome: "acquired",
@@ -97,6 +102,17 @@ const rehearsalRows = (stateDir: string) => {
   } finally {
     db.close();
   }
+};
+
+/**
+ * Whether a rehearsal answer still names the created duct by a bare Revit id: its UniqueId outside
+ * its trial spelling, or its ElementId as a number anywhere.
+ */
+const namesBare = (answer: unknown, run: string) => {
+  const text = JSON.stringify(answer)
+    .replaceAll(trialIdentity(run, TRIAL_DUCT), "")
+    .replaceAll(trialIdentity(run, TRIAL_ELEMENT), "");
+  return text.includes(TRIAL_DUCT) || text.includes(`${TRIAL_ELEMENT}`);
 };
 
 /** A point as pe.db sealed it: its attested model state and Space watermark. */
@@ -218,8 +234,9 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       recipeSha256: recipeOf(request),
       alternative: request.alternative,
       region: null,
-      createdUniqueIds: [TRIAL_DUCT],
+      createdUniqueIds: [trialIdentity(ran.json.run, TRIAL_DUCT)],
     });
+    expect(namesBare(ran.json, ran.json.run)).toBe(false);
     expect(existsSync(region.folder), "host takes Revit's staging folder").toBe(false);
     // The host bound the run id; it never asserted a recipe digest.
     expect(rehearsed).toEqual([{ ...request, run: ran.json.run }]);
@@ -233,11 +250,12 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       state: "confirmed",
       inputs: [],
     });
-    const trialId = row.observationId as string;
+    // The region is its own row, written once the capture is stored.
+    const trialId = kept.find((r) => r.ns === "rehearsal_region" && r.key === row.run)!.value;
     expect(trialId).toMatch(/^[0-9a-f]{64}$/);
     expect(trialId).not.toBe(observedId);
     // Another recipe on the same revision is not its rehearsal: refused by name, its staged region
-    // dropped, nothing kept. (Edit the alternative to rehearse another recipe.)
+    // dropped, the run kept but never confirmed for it. (Edit the alternative to rehearse another.)
     const strayRegion = stage(host.stateDir, {
       snapshot: trialSnapshot(),
       chunks: [trialDuct.chunk.bytes],
@@ -249,7 +267,16 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     });
     expect([other.status, other.json?.error?.code]).toEqual([409, "rehearsal.recipe-mismatch"]);
     expect(existsSync(strayRegion.folder)).toBe(false);
-    expect(rehearsalRows(host.stateDir)).toEqual(kept);
+    const afterOther = rehearsalRows(host.stateDir);
+    expect(afterOther.filter((r) => r.ns === "rehearsal_pin")).toEqual(
+      kept.filter((r) => r.ns === "rehearsal_pin"),
+    );
+    expect(
+      afterOther
+        .filter((r) => r.ns === "rehearsal_run")
+        .map((r) => JSON.parse(r.value).state)
+        .sort(),
+    ).toEqual(["confirmed", "refused"]);
     pendingRegion = null;
     // The same recipe again, with uncertain restoration: kept as an incident, never an answer.
     pendingOver = {
@@ -322,7 +349,10 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
         },
         provenance: { observationId: trialId },
       });
-      expect(JSON.stringify(answered.json.answer)).toContain(TRIAL_DUCT);
+      expect(JSON.stringify(answered.json.answer)).toContain(
+        trialIdentity(ran.json.run, TRIAL_DUCT),
+      );
+      expect(namesBare(answered.json, ran.json.run)).toBe(false);
       const beyond = await call("space.query", { ...ofRun(ran.json.run), question: outside });
       expect([beyond.status, beyond.json.status, beyond.json.gap?.kind]).toEqual([
         200,
@@ -347,7 +377,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       return answered.json;
     };
     const rehearsedAnswer = await askRehearsed();
-    // A rehearsed picture of the trial duct: kept with its run, re-drawn only through it.
+    // A rehearsed picture would carry the trial's bare ids in its bytes: refused by name.
     const trialPicture = {
       kind: "scene",
       scene: {
@@ -363,11 +393,10 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       },
     };
     const picture = await call("space.query", { ...ofRun(ran.json.run), question: trialPicture });
-    expect(picture.status, picture.text).toBe(200);
-    expect([picture.json.status, picture.json.selection.origin]).toEqual(["answered", "rehearsed"]);
-    const digest = picture.json.answer.artifact.id as string;
-    const pictureBytes = (await host.get(`/pe/space/scenes/${digest}/artifact`, human)).bytes;
-    expect(sha(pictureBytes)).toBe(digest);
+    expect([picture.status, picture.json?.error?.code]).toEqual([
+      409,
+      "rehearsal.scene-unavailable",
+    ]);
 
     const checkBars = async () => {
       // (a) Observed lookups never return the trial capture: live, by basis, by exact ID, at a point.
@@ -395,39 +424,48 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
           "selection.trial-not-reality",
         ]);
       }
-      // (b) Acts naming trial identities are refused before Revit sees them; reality still runs.
+      // (b) Acts naming a created element as the host handed it out (any case, by UniqueId or
+      // ElementId) are refused before Revit sees them; reality and the observation ID still run.
       const before = host.wire.keys().length;
-      for (const named of [TRIAL_DUCT, trialId]) {
+      const handed = trialIdentity(ran.json.run, TRIAL_DUCT);
+      for (const named of [
+        handed,
+        handed.toUpperCase(),
+        trialIdentity(ran.json.run, TRIAL_ELEMENT),
+      ]) {
         const script = await call("scripting.execute", {
           source: `var e = doc.GetElement("${named}"); Console.WriteLine(e?.Name);`,
           permissionMode: "ReadOnly",
         });
-        expect([script.status, script.json?.error?.code]).toEqual([409, "rehearsal.not-reality"]);
+        // The script door reports its action's failure; the step's refusal is named inside it.
+        expect([script.status, script.json?.error?.code]).toEqual([409, "script.failed"]);
+        expect(script.json.error.message).toContain(
+          "is an element a rehearsal created; rehearsal elements never address real writes",
+        );
       }
       expect(host.wire.keys().length).toBe(before);
-      const real = await call("scripting.execute", {
-        source: `var e = doc.GetElement("${REAL_DUCT}"); Console.WriteLine(e?.Name);`,
-        permissionMode: "ReadOnly",
-      });
-      expect(real.status, real.text).toBe(200);
-      expect(host.wire.keys().slice(before)).toEqual(["scripting.execute"]);
+      for (const named of [REAL_DUCT, trialId]) {
+        const real = await call("scripting.execute", {
+          source: `var e = doc.GetElement("${named}"); Console.WriteLine(e?.Name);`,
+          permissionMode: "ReadOnly",
+        });
+        expect(real.status, real.text).toBe(200);
+      }
+      expect(host.wire.keys().slice(before)).toEqual(["scripting.execute", "scripting.execute"]);
     };
     await checkBars();
 
     // ── Restart over the same pe.db and CAS: the same rows, the same bars. ──
     const rowsBefore = rehearsalRows(host.stateDir);
     await host.close();
-    // The disposable picture cache goes too: the rehearsed picture must re-draw from its run.
-    rmSync(join(host.stateDir, "disposable"), { recursive: true });
+    // The disposable cache goes too: the rehearsed answer re-derives from durable evidence alone.
+    rmSync(join(host.stateDir, "disposable"), { recursive: true, force: true });
     for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
       rmSync(join(host.stateDir, name), { force: true });
     host = await boot();
     expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
     await checkBars();
     expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
-    const redrawn = await host.get(`/pe/space/scenes/${digest}/artifact`, human);
-    expect(redrawn.status).toBe(200);
-    expect(Buffer.from(redrawn.bytes).equals(Buffer.from(pictureBytes))).toBe(true);
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });
@@ -538,9 +576,10 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
       document: DOC,
       method: "detached-worker",
       state: "confirmed",
-      observationId: null,
       createdUniqueIds: [TRIAL_DUCT],
     });
+    expect(rehearsalRows(host.stateDir).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
+    expect(ran.json.createdUniqueIds).toEqual([trialIdentity(run, TRIAL_DUCT)]);
     expect(existsSync(region.folder), "the copy's staged region is dropped").toBe(false);
   } finally {
     await host.close();
