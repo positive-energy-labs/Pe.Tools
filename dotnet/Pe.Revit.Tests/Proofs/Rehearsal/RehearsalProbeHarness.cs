@@ -244,8 +244,10 @@ internal static class Rehearse {
                         : p.Read("connector.flow", () => Round(UnitUtils.ConvertFromInternalUnits(connector.Flow, UnitTypeId.CubicFeetPerMinute), 1));
                 JToken pressureDrop = isPlaceholder
                     ? "withheld: placeholder duct connector"
-                    : p.Read("connector.pressure_drop", () =>
-                        Round(UnitUtils.ConvertFromInternalUnits(connector.PressureDrop, UnitTypeId.InchesOfWater60DegreesFahrenheit), 5));
+                    : networkBased
+                        ? "withheld: NetworkBasedCalculations"
+                        : p.Read("connector.pressure_drop", () =>
+                            Round(UnitUtils.ConvertFromInternalUnits(connector.PressureDrop, UnitTypeId.InchesOfWater60DegreesFahrenheit), 5));
                 rows.Add(new JObject {
                     ["key"] = $"{e.Category?.Name}|{At(connector.Origin)}",
                     ["owner_id"] = e.Id.Value(),

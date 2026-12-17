@@ -884,7 +884,7 @@ def worker(args: list[str]) -> int:
         request_id = dig(last_json(queued["stdout"]) or {}, "requestId") or (re.search(r"[0-9a-f]{8}-[0-9a-f-]{27}", queued["stdout"]) or [None])[0]
         time.sleep(3)
         cancel = pe_revit(root, ["op", "cancel", str(request_id), "--json"])
-        waited = pe_revit(root, ["op", "wait", str(request_id), "--deadline", "300", "--json"], 900)
+        waited = pe_revit(root, ["op", "wait", str(request_id), "--deadline", "5m", "--json"], 900)
         timings["cancel_ms"] = ms_between(cancel["start"], waited["end"])
         _, after = on_worker("worker-after-cancel", option_script(0, 0))
         base = arm["options"][0]
