@@ -110,14 +110,6 @@ public static class Program {
         SpaceReplayCache cache,
         string? stagingRoot
     ) {
-        foreach (var (digest, bytes) in chunks) {
-            var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-            if (!string.Equals(actual, digest, StringComparison.OrdinalIgnoreCase)) {
-                Console.Error.WriteLine(
-                    $"space-runner: chunk digest mismatch for frame key {digest} (actual={actual}, bytes={bytes.Length})");
-            }
-        }
-
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
 

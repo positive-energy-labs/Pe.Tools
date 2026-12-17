@@ -29,26 +29,11 @@ internal sealed record CapturedElement(
 internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
-    /// <summary>Null when the acquisition searched no complete region: nothing is replayable, and nothing is claimed.</summary>
-    internal static Export? From(World world, SpatialEvidence evidence, SceneLevels? levels = null) =>
-        evidence.SearchedRegion is { } region
-            ? Build(world, region, evidence.ObservedAt, evidence.Coverage, levels)
-            : null;
-
     /// <summary>Builds a snapshot export for unified <see cref="SceneProjector" /> execution even when the scene did not
     ///     cover one complete region (focus-only or proximity); caller still stages <c>snapshot.json</c> only when
     ///     <c>evidence.SearchedRegion is not null</c>.</summary>
-    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels, Aabb projectionBounds) =>
-        Build(world, evidence.SearchedRegion ?? world.AskedRegion(projectionBounds, curves: false),
-            evidence.ObservedAt, evidence.Coverage, levels);
-
-    private static Export Build(
-        World world,
-        SearchedRegion region,
-        DateTime observedAt,
-        IReadOnlyList<CoverageGap> coverage,
-        SceneLevels? levels
-    ) {
+    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels, Aabb projectionBounds) {
+        var region = evidence.SearchedRegion ?? world.AskedRegion(projectionBounds, curves: false);
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
         var sources = new List<PlacedSourceSnapshot>(region.Sources.Count);
         for (var index = 0; index < region.Sources.Count; index++) {
@@ -66,7 +51,7 @@ internal static class SpaceSnapshot {
                     captured[c.UniqueId] = c;
             var elements = new List<PlacedElementRef>();
             foreach (var subject in partition.Outcomes.GroupBy(a => a.SubjectUniqueId, StringComparer.Ordinal)) {
-                var worst = subject.OrderBy(Severity).First();
+                var worst = subject.OrderBy(a => SpatialEvidenceRules.OutcomeSeverity(a.Outcome)).First();
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
@@ -108,17 +93,11 @@ internal static class SpaceSnapshot {
                 partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
-        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", observedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, coverage, sources,
+        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, evidence.Coverage, sources,
             chunks.Select(c => c.Ref).ToArray(), Levels: levels);
         return new Export(snapshot, chunks);
     }
-
-    // Same severity as World.EvidenceFor, with geometry preferred over an empty read of the same subject.
-    private static int Severity(Acquisition a) => a.Outcome switch {
-        AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
-        AcquisitionOutcome.Approximate => 3, AcquisitionOutcome.Acquired => 4, AcquisitionOutcome.Empty => 5, _ => 6
-    };
 }
 
 /// <summary>

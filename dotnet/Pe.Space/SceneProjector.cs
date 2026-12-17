@@ -30,75 +30,8 @@ public sealed record SceneProjectionResult(
 ///     and live Revit scene export (<c>Pe.Revit.Space.Scene</c>). Given the same snapshot, decoded chunks,
 ///     and request, both paths execute this exact projection and emit byte-identical PSC1 streams.
 /// </summary>
-public static class SceneProjector {
+public static partial class SceneProjector {
     public const string Format = "space-scene-v6";
-
-    public static Aabb OrientedBounds(SceneOrientedBox box) {
-        var c = box.Center;
-        var h = box.HalfSize;
-        double E(int i) => Math.Abs(box.AxisX[i]) * h[0] + Math.Abs(box.AxisY[i]) * h[1] + Math.Abs(box.AxisZ[i]) * h[2];
-        return new Aabb(c[0] - E(0), c[1] - E(1), c[2] - E(2), c[0] + E(0), c[1] + E(1), c[2] + E(2));
-    }
-
-    public static Aabb OrientedBounds(SceneRun run) {
-        var a = Vec3.Of(run.Start);
-        var b = Vec3.Of(run.End);
-        var x = Vec3.Of(run.CrossSectionXAxis);
-        var z = (b - a).Normalized();
-        var y = z.Cross(x).Normalized();
-        var halfX = (run.DiameterFt ?? run.WidthFt)!.Value / 2;
-        var halfY = (run.DiameterFt ?? run.HeightFt)!.Value / 2;
-        var overdraw = Math.Min(halfX, halfY) * run.RadialOverdrawFraction;
-        return OrientedBounds(new SceneOrientedBox(((a + b) * 0.5).ToArray(), x.ToArray(), y.ToArray(), z.ToArray(),
-            [halfX + overdraw, halfY + overdraw, (b - a).Length / 2]));
-    }
-
-    public static SceneOrientedBox OverviewBox(Aabb b) => new(
-        [(b.MinX + b.MaxX) / 2, (b.MinY + b.MaxY) / 2, (b.MinZ + b.MaxZ) / 2],
-        [1, 0, 0], [0, 1, 0], [0, 0, 1],
-        [(b.MaxX - b.MinX) / 2, (b.MaxY - b.MinY) / 2, (b.MaxZ - b.MinZ) / 2],
-        SceneBoxFrame.Bounds);
-
-    public static Vec3[] RunReachCorners(SceneRun run, double reachFt) {
-        var start = Vec3.Of(run.Start);
-        var end = Vec3.Of(run.End);
-        var along = (end - start).Normalized();
-        var x = Vec3.Of(run.CrossSectionXAxis);
-        var y = along.Cross(x);
-        var halfX = (run.DiameterFt ?? run.WidthFt ?? 0) / 2 + reachFt;
-        var halfY = (run.DiameterFt ?? run.HeightFt ?? 0) / 2 + reachFt;
-        var a = start - along * reachFt;
-        var b = end + along * reachFt;
-        var corners = new Vec3[8];
-        var k = 0;
-        foreach (var p in new[] { a, b })
-        foreach (var sx in new[] { -1, 1 })
-        foreach (var sy in new[] { -1, 1 })
-            corners[k++] = p + x * (sx * halfX) + y * (sy * halfY);
-        return corners;
-    }
-
-    public static Vec3[] BoxReachCorners(Aabb box) {
-        var corners = new Vec3[8];
-        var k = 0;
-        foreach (var x in new[] { box.MinX, box.MaxX })
-        foreach (var y in new[] { box.MinY, box.MaxY })
-        foreach (var z in new[] { box.MinZ, box.MaxZ })
-            corners[k++] = new Vec3(x, y, z);
-        return corners;
-    }
-
-    /// <summary>Single-linkage grouping over focus elements' grown boxes; members outside the largest group are detached.</summary>
-    public static IReadOnlyList<long> FindDetached(IReadOnlyList<(long Id, Aabb Box)> members, double reachFt) {
-        if (members.Count <= 1) return [];
-        var root = Enumerable.Range(0, members.Count).ToArray();
-        int Find(int i) => root[i] == i ? i : root[i] = Find(root[i]);
-        for (var i = 0; i < members.Count; i++)
-        for (var j = i + 1; j < members.Count; j++)
-            if (members[i].Box.Expand(reachFt).Overlaps(members[j].Box.Expand(reachFt))) root[Find(i)] = Find(j);
-        var main = Enumerable.Range(0, members.Count).GroupBy(Find).OrderByDescending(g => g.Count()).First().Key;
-        return Enumerable.Range(0, members.Count).Where(i => Find(i) != main).Select(i => members[i].Id).Distinct().ToList();
-    }
 
     public static SceneProjectionResult Project(
         SpaceObservationSnapshot snapshot,
@@ -148,8 +81,7 @@ public static class SceneProjector {
         var omissions = new List<CoverageGap>();
         var omissionKeys = new HashSet<(Placement Placement, string? Subject, CoverageReason Reason)>();
         void AddOmission(Placement p, string? subject, CoverageReason reason, int count = 1) {
-            if (count < 1) return;
-            if (omissionKeys.Add((p, subject, reason)))
+            if (count >= 1 && omissionKeys.Add((p, subject, reason)))
                 omissions.Add(new CoverageGap(p, subject, reason, count));
         }
 
@@ -177,9 +109,8 @@ public static class SceneProjector {
             return b.MinX > b.MaxX ? null : b;
         }
 
-        Handle HandleFor(PlacedSourceSnapshot src, PrimRow row) => new(
-            src.DocumentKey ?? "", row.ElementId, row.UniqueId, src.LinkInstanceId,
-            row.Category, row.Kind, row.Layer, row.Extrusion, row.HeightRole, src.Placement.LinkUniqueId);
+        static Handle HandleFor(PlacedSourceSnapshot src, PrimRow row) =>
+            SpatialEvidenceRules.BuildHandle(src.DocumentKey ?? "", src.Placement, src.LinkInstanceId, row);
 
         // 1. Resolve focus subjects.
         foreach (var focusSub in request.Focus ?? []) {
@@ -198,7 +129,7 @@ public static class SceneProjector {
             requestedIds.Add(el.ElementId);
 
             if (el.Run is { } run) {
-                var runBounds = OrientedBounds(run);
+                var runBounds = run.Bounds();
                 focusRuns.Add((src, el, runBounds, run));
                 focusBounds = focusBounds.Union(runBounds);
                 focusReachBoxes.Add((el.ElementId, runBounds, RunReachCorners(run, effectivePadding)));
@@ -208,10 +139,10 @@ public static class SceneProjector {
 
             if (contextMode != SceneContextRepresentation.Meshes) {
                 if (el.OrientedBox is { } symBox) {
-                    var obBounds = OrientedBounds(symBox);
+                    var obBounds = symBox.Bounds();
                     focusBoxes.Add((src, el, obBounds, symBox));
                     focusBounds = focusBounds.Union(obBounds);
-                    focusReachBoxes.Add((el.ElementId, obBounds, BoxReachCorners(obBounds.Expand(effectivePadding))));
+                    focusReachBoxes.Add((el.ElementId, obBounds, obBounds.Expand(effectivePadding).Corners()));
                     if (overview && symBox.Frame == SceneBoxFrame.Bounds)
                         unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                             "Overview uses bounding box; native family geometry is not acquired."));
@@ -222,7 +153,7 @@ public static class SceneProjector {
                     var ovBox = OverviewBox(hb);
                     focusBoxes.Add((src, el, hb, ovBox));
                     focusBounds = focusBounds.Union(hb);
-                    focusReachBoxes.Add((el.ElementId, hb, BoxReachCorners(hb.Expand(effectivePadding))));
+                    focusReachBoxes.Add((el.ElementId, hb, hb.Expand(effectivePadding).Corners()));
                     unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                         "Overview uses bounding box; native family geometry is not acquired."));
                     drawnFocus.Add(focusSub);
@@ -254,7 +185,7 @@ public static class SceneProjector {
                         elBox = elBox.Union(row.Box);
                         focusBounds = focusBounds.Union(row.Box);
                     }
-                    focusReachBoxes.Add((el.ElementId, elBox, BoxReachCorners(elBox.Expand(effectivePadding))));
+                    focusReachBoxes.Add((el.ElementId, elBox, elBox.Expand(effectivePadding).Corners()));
                     drawnFocus.Add(focusSub);
                     continue;
                 }
@@ -274,7 +205,7 @@ public static class SceneProjector {
         var reachCorners = new List<Vec3[]>();
         if (contextMode != SceneContextRepresentation.None) {
             if (request.Bounds is { } explicitBounds) {
-                reachCorners.Add(BoxReachCorners(explicitBounds));
+                reachCorners.Add(explicitBounds.Corners());
             } else {
                 foreach (var m in focusReachBoxes) reachCorners.Add(m.Corners);
             }
@@ -328,9 +259,7 @@ public static class SceneProjector {
                 var pa = Triangle3.Pack(t.A);
                 var pb = Triangle3.Pack(t.B);
                 var pc = Triangle3.Pack(t.C);
-                if (!isFocus && !contains && proximity is not null
-                    && !proximity.WithinPackedTriangle(pa, pb, pc, effectivePadding)
-                    && !(focusRuns.Count > 0 && runIndex.Overlaps(TriBox(pa, pb, pc), effectivePadding)))
+                if (!isFocus && !PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, focusRuns.Count > 0, effectivePadding))
                     continue;
 
                 if (proximity is null && crop is { } box) {
@@ -380,7 +309,7 @@ public static class SceneProjector {
                 unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                     "Overview uses bounding box; native geometry is not acquired."));
             }
-            bounds = run is not null ? OrientedBounds(run) : OrientedBounds(box!);
+            bounds = run is not null ? run.Bounds() : box!.Bounds();
             var row = new PrimRow(src.SourceIndex, el.ElementId, el.SubjectUniqueId, el.Category ?? "<none>",
                 PrimKind.Element, bounds, 0, HeightRole: el.HeightRole ?? HeightRole.None);
             elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, 0, bounds, isFocus,
@@ -417,22 +346,19 @@ public static class SceneProjector {
                             elBox = b;
                         }
                     } else if (elBox is null && el.Run is { } r) {
-                        elBox = OrientedBounds(r);
+                        elBox = r.Bounds();
                     } else if (elBox is null && el.OrientedBox is { } ob) {
-                        elBox = OrientedBounds(ob);
+                        elBox = ob.Bounds();
                     } else if (elBox is null) {
                         elBox = TryBoxFromChunk(src, el);
                     }
 
                     if (elBox is not { } knownBox) {
-                        if (el.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred) {
+                        if (SpatialEvidenceRules.ToCoverageReason(el.Outcome) is { } missingReason
+                            && el.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred) {
                             omitted++;
                             limit ??= el.Outcome == AcquisitionOutcome.Deferred ? "acquisition-budget" : "missing-geometry";
-                            AddOmission(src.Placement, el.SubjectUniqueId, el.Outcome switch {
-                                AcquisitionOutcome.Partial => CoverageReason.PartialGeometry,
-                                AcquisitionOutcome.Deferred => CoverageReason.Deferred,
-                                _ => CoverageReason.FailedGeometry
-                            });
+                            AddOmission(src.Placement, el.SubjectUniqueId, missingReason);
                         }
                         continue;
                     }
@@ -479,8 +405,7 @@ public static class SceneProjector {
                 } else if (c.Ref.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                     omitted++;
                     limit ??= "missing-geometry";
-                    AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId,
-                        c.Ref.Outcome == AcquisitionOutcome.Partial ? CoverageReason.PartialGeometry : CoverageReason.FailedGeometry);
+                    AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, SpatialEvidenceRules.ToCoverageReason(c.Ref.Outcome)!.Value);
                     acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
                 } else if (c.Ref.Outcome == AcquisitionOutcome.Deferred) {
                     deferred++;
@@ -512,20 +437,11 @@ public static class SceneProjector {
             snapshot.Sources.Select(s => s.Kind).Distinct().ToArray(),
             resolvedCategories,
             [PrimKind.Solid, PrimKind.Mesh],
-            [],
-            [],
+            [], [],
             crop ?? writtenBounds,
             resolvedReach,
             contextMode.ToString(),
             AcquisitionRequested: !overview);
-
-        var dedupAcq = acquisitions
-            .GroupBy(a => (a.Placement, a.SubjectUniqueId))
-            .Select(g => g.OrderBy(a => a.Outcome switch {
-                AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1,
-                AcquisitionOutcome.Deferred => 2, AcquisitionOutcome.Approximate => 3, _ => 4
-            }).First())
-            .ToArray();
 
         var evidence = new SpatialEvidence(
             snapshot.Region.HostDocumentKey,
@@ -534,7 +450,7 @@ public static class SceneProjector {
             SpatialEvidence.HostInternalFt,
             resolved,
             snapshot.Region.Sources,
-            dedupAcq,
+            SpatialEvidenceRules.DeduplicateAcquisitions(acquisitions),
             omissions) {
             SearchedRegion = !overview && contextMode != SceneContextRepresentation.None && proximity is null
                 ? snapshot.Region
@@ -547,14 +463,8 @@ public static class SceneProjector {
             SceneSourceRead? read = null;
             live?.SourceReads?.TryGetValue(srcObs.Placement, out read);
             return new SceneSource(
-                srcObs.Placement,
-                srcObs.DocumentKey ?? "",
-                placedSrc?.LinkInstanceId,
-                srcObs.ToHost,
-                srcObs.Availability,
-                placedSrc?.Name ?? "",
-                read,
-                placedSrc?.SdkSource);
+                srcObs.Placement, srcObs.DocumentKey ?? "", placedSrc?.LinkInstanceId,
+                srcObs.ToHost, srcObs.Availability, placedSrc?.Name ?? "", read, placedSrc?.SdkSource);
         }).ToList();
 
         var work = live?.Work ?? new SceneWork(broadCandidates, extractedElements, extractedTriangles, 0);
@@ -562,20 +472,9 @@ public static class SceneProjector {
         var levels = snapshot.Levels ?? new SceneLevels([], [], new SceneLevelWork(0, 0, 0));
 
         var metadata = new SceneMetadata(
-            Format,
-            evidence,
-            crop ?? writtenBounds,
-            triangles,
-            elements,
-            finalRequestedIds,
-            omitted,
-            sceneSources,
-            contextMode == SceneContextRepresentation.None ? "focus" : "context",
-            unavailable,
-            work,
-            completeness,
-            detached,
-            levels) {
+            Format, evidence, crop ?? writtenBounds, triangles, elements, finalRequestedIds, omitted,
+            sceneSources, contextMode == SceneContextRepresentation.None ? "focus" : "context",
+            unavailable, work, completeness, detached, levels) {
             RequestedContextPaddingFt = requestedPadding,
             EffectiveContextPaddingFt = effectivePadding
         };
@@ -585,58 +484,6 @@ public static class SceneProjector {
         var truncated = omitted > 0 || deferred > 0 || limit is "output-budget" or "acquisition-budget";
 
         return new SceneProjectionResult(
-            metadata,
-            omissions,
-            drawnFocus,
-            missingFocus,
-            allFocusDrawn,
-            truncated,
-            completeness.LimitReason);
-    }
-
-    private static Aabb TriBox(Vector3 a, Vector3 b, Vector3 c) => new(
-        Math.Min(a.X, Math.Min(b.X, c.X)), Math.Min(a.Y, Math.Min(b.Y, c.Y)), Math.Min(a.Z, Math.Min(b.Z, c.Z)),
-        Math.Max(a.X, Math.Max(b.X, c.X)), Math.Max(a.Y, Math.Max(b.Y, c.Y)), Math.Max(a.Z, Math.Max(b.Z, c.Z)));
-
-    private static IEnumerable<(Vector3 A, Vector3 B, Vector3 C)> ClipTriangle(Vector3 a, Vector3 b, Vector3 c, Aabb bounds) {
-        var box = TriBox(a, b, c);
-        if (!box.Overlaps(bounds)) yield break;
-        if (box.MinX >= bounds.MinX && box.MaxX <= bounds.MaxX
-            && box.MinY >= bounds.MinY && box.MaxY <= bounds.MaxY
-            && box.MinZ >= bounds.MinZ && box.MaxZ <= bounds.MaxZ) {
-            yield return (a, b, c);
-            yield break;
-        }
-        var polygon = new List<Vector3> { a, b, c };
-        for (var axis = 0; axis < 3 && polygon.Count > 0; axis++) {
-            var min = axis == 0 ? bounds.MinX : axis == 1 ? bounds.MinY : bounds.MinZ;
-            var max = axis == 0 ? bounds.MaxX : axis == 1 ? bounds.MaxY : bounds.MaxZ;
-            polygon = Half(polygon, axis, min, true);
-            polygon = Half(polygon, axis, max, false);
-        }
-        for (var i = 1; i + 1 < polygon.Count; i++) {
-            var p0 = polygon[0];
-            var p1 = polygon[i];
-            var p2 = polygon[i + 1];
-            if (Vector3.Cross(p1 - p0, p2 - p0).LengthSquared() >= 1e-12f)
-                yield return (p0, p1, p2);
-        }
-    }
-
-    private static List<Vector3> Half(List<Vector3> input, int axis, double value, bool keepAbove) {
-        var output = new List<Vector3>();
-        if (input.Count == 0) return output;
-        float Component(Vector3 p) => axis == 0 ? p.X : axis == 1 ? p.Y : p.Z;
-        var previous = input[^1];
-        var previousDistance = Component(previous) - value;
-        foreach (var current in input) {
-            var distance = Component(current) - value;
-            if ((distance >= 0) != (previousDistance >= 0))
-                output.Add(Vector3.Lerp(previous, current, (float)(previousDistance / (previousDistance - distance))));
-            if (keepAbove ? distance >= 0 : distance <= 0) output.Add(current);
-            previous = current;
-            previousDistance = distance;
-        }
-        return output;
+            metadata, omissions, drawnFocus, missingFocus, allFocusDrawn, truncated, completeness.LimitReason);
     }
 }

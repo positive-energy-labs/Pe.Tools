@@ -46,11 +46,9 @@ internal sealed class Oriented(SceneBudget budget) {
             using var frame = sourceToHost.Multiply(total);
             var center = frame.OfPoint((P(local.Min) + P(local.Max)) * 0.5);
             var half = (P(local.Max) - P(local.Min)) * 0.5;
-            var x = frame.BasisX; var y = frame.BasisY; var z = frame.BasisZ;
-            if (!UnitFrame(x, y, z) || half.X <= 0 || half.Y <= 0 || half.Z <= 0) return null;
-            // A reflected box is symmetric about its centre. Flip one axis to keep the wire frame right-handed.
-            if (x.CrossProduct(y).DotProduct(z) < 0) z = -z;
-            return new SceneOrientedBox(V(center), V(x), V(y), V(z), V(half));
+            var hostFrame = SpaceAcquisitionStore.FrameOf(frame);
+            if (!hostFrame.Orthonormal || half.X <= 0 || half.Y <= 0 || half.Z <= 0) return null;
+            return hostFrame.Box(center.AsVector(), half.AsVector(), SceneBoxFrame.Symbol);
         } finally { foreach (var item in objects) item.Dispose(); }
     }
 
@@ -105,12 +103,6 @@ internal sealed class Oriented(SceneBudget budget) {
         } catch { return null; } // No inferred frame: unsupported runs use their native mesh.
     }
 
-    internal static Aabb Bounds(SceneOrientedBox box) => SceneProjector.OrientedBounds(box);
-    internal static Aabb Bounds(SceneRun run) => SceneProjector.OrientedBounds(run);
-
-    private static bool UnitFrame(XYZ x, XYZ y, XYZ z) =>
-        new[] { x, y, z }.All(v => Math.Abs(v.GetLength() - 1) < 1e-6)
-        && Math.Abs(x.DotProduct(y)) < 1e-6 && Math.Abs(x.DotProduct(z)) < 1e-6 && Math.Abs(y.DotProduct(z)) < 1e-6;
     private static double[] V(XYZ v) => [v.X, v.Y, v.Z];
     private static XYZ P(IReadOnlyList<double> v) => new(v[0], v[1], v[2]);
     private static bool Finite(params double[] values) => values.All(v => !double.IsNaN(v) && !double.IsInfinity(v));

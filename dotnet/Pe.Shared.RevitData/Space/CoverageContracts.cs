@@ -258,28 +258,16 @@ public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime 
     /// <summary>Private Revit-to-host handoff of the PSC1 bytes (always) and the replayable snapshot (when a complete region was
     ///     searched). The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.</summary>
     public SpaceStagingReceipt? Staging { get; init; }
-    public static SceneEvidence From(SpatialEvidence evidence, SceneArtifactReference artifact) => new(
-        evidence.DocumentKey, evidence.Revision, evidence.ObservedAt, evidence.Frame,
-        new SceneEvidenceSummary(evidence.Resolved.AcquisitionRequested, evidence.Resolved.Representation,
-            new SceneSourceCounts(
-                evidence.Sources.Count(s => s.Availability == SceneSourceState.Loaded),
-                evidence.Sources.Count(s => s.Availability == SceneSourceState.Unloaded),
-                evidence.Sources.Count(s => s.Availability == SceneSourceState.Unavailable)),
-            new SceneAcquisitionCounts(
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Acquired),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Empty),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Partial),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Failed),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Deferred),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.Approximate),
-                evidence.Acquisition.Count(a => a.Outcome == AcquisitionOutcome.OutsideScope)),
-            new SceneCoverageCounts(
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.SourceUnread).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.PartialGeometry).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.FailedGeometry).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.Deferred).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.Approximate).Sum(g => g.Count),
-                evidence.Coverage.Where(g => g.Reason == CoverageReason.Nested).Sum(g => g.Count))), artifact);
+    public static SceneEvidence From(SpatialEvidence evidence, SceneArtifactReference artifact) {
+        var s = SpatialEvidenceSummary.From(evidence);
+        return new(
+            evidence.DocumentKey, evidence.Revision, evidence.ObservedAt, evidence.Frame,
+            new SceneEvidenceSummary(evidence.Resolved.AcquisitionRequested, evidence.Resolved.Representation,
+                s.Sources, s.Acquisition,
+                new SceneCoverageCounts(s.Coverage.SourceUnread, s.Coverage.PartialGeometry, s.Coverage.FailedGeometry,
+                    s.Coverage.Deferred, s.Coverage.Approximate, s.Coverage.Nested)),
+            artifact);
+    }
 }
 public sealed record SceneArtifactReference(string Id, string Url, long Bytes);
 public sealed record SceneEvidenceSummary(bool AcquisitionRequested, string Representation,

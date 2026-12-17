@@ -211,14 +211,7 @@ public sealed class World {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
             foreach (var acq in partition.Outcomes) {
-                var reason = acq.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry,
-                    AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred,
-                    AcquisitionOutcome.Approximate => CoverageReason.Approximate,
-                    _ => (CoverageReason?)null
-                };
-                if (reason is { } gapReason)
+                if (SpatialEvidenceRules.ToCoverageReason(acq.Outcome) is { } gapReason)
                     list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
                         gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
@@ -239,16 +232,12 @@ public sealed class World {
         var outcomes = seen.SelectMany(p => p.Outcomes).Where(a => filter.Exclusions is null || !filter.Exclusions.Any(e =>
             e.Placement == a.Placement && e.SubjectUniqueId == a.SubjectUniqueId
             && sources.Any(s => s.Placement == a.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
-        var acquisition = outcomes.GroupBy(a => (a.Placement, a.SubjectUniqueId)).Select(g => g.OrderBy(a => a.Outcome switch {
-            AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
-            AcquisitionOutcome.Approximate => 3, _ => 4
-        }).First()).ToArray();
+        var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes);
         var gaps = SourceInventory.UnreadCoverageGaps(sources)
-            .Concat(outcomes.Where(a => a.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred or AcquisitionOutcome.Approximate)
-                .Select(a => new CoverageGap(a.Placement, a.SubjectUniqueId, a.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry, AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred, _ => CoverageReason.Approximate
-                }, 1))).Distinct().ToArray();
+            .Concat(outcomes.Select(a => (a, Reason: SpatialEvidenceRules.ToCoverageReason(a.Outcome)))
+                .Where(x => x.Reason is not null)
+                .Select(x => new CoverageGap(x.a.Placement, x.a.SubjectUniqueId, x.Reason!.Value, 1)))
+            .Distinct().ToArray();
         return new SpatialEvidence(this.HostDocumentKey, this.CurrentEpoch, this.BuiltUtc, SpatialEvidence.HostInternalFt,
             Resolve(seen, filter), sources, acquisition, gaps) {
             GeometryCost = this.GeometryCost,
