@@ -81,7 +81,7 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(outcome.Restoration.Confirmed, Is.True);
                 Assert.That(outcome.Restoration.RollbackSucceeded, Is.True);
                 Assert.That(outcome.Restoration.Residue, Is.Empty);
-                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-digests"));
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-geometry"));
                 Assert.That(outcome.Restoration.RevisionAfter, Is.GreaterThan(outcome.Restoration.RevisionBefore));
                 Assert.That(outcome.Restoration.Opaque, Is.True);
                 Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
@@ -254,7 +254,7 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(outcome.Restoration.Opened, Is.True);
                 Assert.That(outcome.Restoration.Confirmed, Is.True);
                 Assert.That(outcome.Restoration.Residue, Is.Empty);
-                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-digests"));
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-geometry"));
                 Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("tracked-parameter-digests"));
                 Assert.That(afterLeftDigest, Is.EqualTo(beforeLeftDigest));
                 Assert.That(afterLeftComment, Is.EqualTo(beforeLeftComment));
