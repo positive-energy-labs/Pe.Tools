@@ -38,13 +38,17 @@ import {
   type SweptProfile,
   type ViewState,
 } from "./frame";
-import { pathLength, pointAt, sampleCrossing, type CrossingSample, type Point } from "./measure";
+import { pathLength, pointAt, type Point } from "./measure";
 
 export type CrossingAddress = { pin: string } | { selection: PinSelection; scene: string };
 type PinRead = z.output<typeof spacePinReadSchema>;
 type Picked = { point: Point; key: string };
-/** One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one. */
-type Swept = { key: string; asks: number; answer?: SweepAnswer; error?: unknown };
+/**
+ * One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one.
+ * `gap` is the engine's own refusal (no geometry, outside reach): an answer, shown, never clear.
+ */
+type Swept = { key: string; asks: number; answer?: SweepAnswer; gap?: Gap; error?: unknown };
+type Gap = { kind?: unknown; reason?: unknown };
 const CUT_PADDING_FT = 3;
 const PROFILE: SweptProfile = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
 const feet = (n: number) => `${n.toFixed(3)} ft`;
@@ -93,11 +97,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const length = path ? pathLength(path) : 0;
   const stationFt = saved?.stationFt ?? length / 2;
   const section = saved?.section ?? cut;
-  // Sampled from the scene alone: hiding or isolating changes what is drawn, never this.
-  const sample = useMemo(
-    () => (meshes && subject && path && length > 0 ? sampleCrossing(meshes, subject, path) : null),
-    [meshes, subject, path, length],
-  );
   // The engine's clearance question for this path; view state is not an input to it.
   const [profile, setProfile] = useState<SweptProfile>(PROFILE);
   // A host-derived pin re-sweeps with the profile it was pinned with.
@@ -119,17 +118,20 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     setSwept({ key: askKey, asks });
     try {
       const result = await askSpace(ask);
-      if (result.status !== "answered") throw Error(`Sweep gap: ${JSON.stringify(result.gap)}`);
-      setSwept({ key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) });
+      setSwept(
+        result.status === "answered"
+          ? { key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) }
+          : { key: askKey, asks, gap: result.gap ?? {} },
+      );
     } catch (error) {
       setSwept({ key: askKey, asks, error });
     }
   };
-  const measurement: Measurement | CrossingSample | null =
-    saved?.measurement ?? (sweep?.answer ? sweptMeasurement(sweep.answer, used) : sample);
+  const measurement: Measurement | null =
+    saved?.measurement ?? (sweep?.answer ? sweptMeasurement(sweep.answer, used) : null);
   const blocking = useMemo(
     () =>
-      measurement && "by" in measurement && measurement.by === "host"
+      measurement?.by === "host"
         ? sweepAnswerSchema.shape.obstructions.parse(measurement.obstructions)
         : [],
     [measurement],
@@ -189,7 +191,14 @@ export function Crossing({ address }: { address: CrossingAddress }) {
 
   const [pinning, setPinning] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
   const content: PinContent | null =
-    !saved && "selection" in address && sceneId && subject && path && sample && section && camera
+    !saved &&
+    "selection" in address &&
+    sceneId &&
+    subject &&
+    path &&
+    sweep?.answer &&
+    section &&
+    camera
       ? pinContent({
           selection: address.selection,
           scene: sceneId,
@@ -198,8 +207,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           stationFt,
           section,
           camera,
-          sample,
-          profile: sweep?.answer ? profile : null,
+          profile,
           omissions,
         })
       : null;
@@ -209,11 +217,13 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       ? "No picture yet"
       : picks.length < 2
         ? "Pick the subject, then the obstruction"
-        : !section
-          ? "Cut the picture to pin its section"
-          : pinning.busy
-            ? "Pinning"
-            : null;
+        : !sweep?.answer
+          ? "Sweep the path first"
+          : !section
+            ? "Cut the picture to pin its section"
+            : pinning.busy
+              ? "Pinning"
+              : null;
   const pin = async () => {
     if (!content) return;
     setPinning({ busy: true });
@@ -231,8 +241,8 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   };
 
   const gaps = pinned?.read?.gaps ?? [];
-  // Hide what the engine names first; before a sweep, what the sample met.
-  const metName = (blocking[0] && obstructionKey(blocking[0])) ?? sample?.met ?? null;
+  // Hide what the engine names first.
+  const metName = blocking[0] ? obstructionKey(blocking[0]) : null;
   const status = pinned?.error
     ? `pin: ${message(pinned.error)}`
     : scene.error
@@ -284,7 +294,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         />
         <Button
           label={metName && view.hidden.has(metName) ? "Show obstruction" : "Hide obstruction"}
-          refusal={metName ? null : "No obstruction met"}
+          refusal={metName ? null : "Sweep to find an obstruction"}
           onPress={() => {
             if (!metName) return;
             const hidden = new Set(view.hidden);
@@ -329,7 +339,12 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         </dd>
         <dt>Measurement</dt>
         <dd data-crossing-measurement={JSON.stringify(measurement)}>
-          {measurement && path ? (
+          {sweep?.gap ? (
+            <span data-tone="caution">
+              The engine has no answer for this path: {String(sweep.gap.kind)} (
+              {String(sweep.gap.reason ?? "no reason given")}), never read as clear
+            </span>
+          ) : measurement && path ? (
             <MeasurementLine label={measurementLabel(measurement, path)} />
           ) : (
             "none"
@@ -338,14 +353,14 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         <dt>Obstructions</dt>
         <dd
           data-crossing-sweep={JSON.stringify(
-            sweep && { asks: sweep.asks, answer: sweep.answer ?? null },
+            sweep && { asks: sweep.asks, answer: sweep.answer ?? null, gap: sweep.gap ?? null },
           )}
           data-crossing-obstructions={JSON.stringify(blocking.map(obstructionKey))}
           className="font-mono"
         >
           {blocking.length
             ? blocking.map((o) => `${obstructionKey(o)}${distanceWords(o.distanceFt)}`).join(" / ")
-            : measurement && "by" in measurement && measurement.by === "host"
+            : measurement?.by === "host"
               ? "none named by the engine"
               : "sweep to ask the engine"}
         </dd>

@@ -3,10 +3,11 @@
 // picks the duct then the beam, sweeps the path, and Pea's own sweep of the same path names the same
 // obstruction. Hiding it and sweeping again gives the same answer; the pin's verdict is the host's.
 // A pin whose path is far from its subject says what was checked (the path), never "subject clear".
+// A restart reopens the pin identically; losing the scene bytes names the gap.
 //   J5_OUT=<dir> node --import jiti/register tests/e2e/j5-sweep.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
   SEEN,
   shot,
   startHost,
+  sweepOf,
   until,
   type Box,
 } from "./crossing-page.ts";
@@ -204,6 +206,13 @@ try {
   assert.equal(s.instances, 1, "the frame mounts the crossing once");
   await shot(page, OUT, "j5w-1-open.png");
 
+  const on = (b: Box, p: number[]) =>
+    p[0]! >= b.minX - 0.01 &&
+    p[0]! <= b.maxX + 0.01 &&
+    p[1]! >= b.minY - 0.01 &&
+    p[1]! <= b.maxY + 0.01 &&
+    p[2]! >= b.minZ - 0.01 &&
+    p[2]! <= b.maxZ + 0.01;
   /* ── 2. Pick the duct, then the beam ────────────────────────────────────────────────────── */
   const pickDuct = () =>
     pick(page, sceneBounds, [seed.boxes["duct-a"]], (now) => now.subject === seed.subject);
@@ -213,33 +222,18 @@ try {
     page,
     sceneBounds,
     [seed.boxes["beam-b"]],
-    (now) =>
-      Array.isArray(now.path) && (now.measurement as { met?: string })?.met === "UniqueId:beam-b",
+    (now) => Array.isArray(now.path) && on(seed.boxes["beam-b"], (now.path as number[][])[1]!),
     async () => {
       await press(page, { role: "button", name: "Clear picks", within: SEEN });
       await pickDuct();
     },
   );
   const path = s.path as number[][];
-  log(`path ${JSON.stringify(path)} sample ${JSON.stringify(s.measurement)}`);
+  log(`path ${JSON.stringify(path)}`);
 
   /* ── 3. Sweep: the engine's answer, and Pea's for the same path ─────────────────────────── */
-  const sweepOf = (n: number) =>
-    until(`sweep ${n}`, async () => {
-      const now = await read(page);
-      const sweep = JSON.parse(
-        (await page.evaluate(
-          (sel: string) =>
-            document
-              .querySelector(`${sel} [data-crossing-sweep]`)
-              ?.getAttribute("data-crossing-sweep") ?? "null",
-          SEEN,
-        )) as string,
-      ) as { asks: number; answer: any } | null;
-      return sweep?.asks === n && sweep.answer ? { now, answer: sweep.answer } : false;
-    });
   await press(page, { role: "button", name: "Sweep", within: SEEN });
-  const first = await sweepOf(1);
+  const first = (await sweepOf(page, 1)).sweep!;
   log(`picture sweep ${JSON.stringify(withoutTimings(first.answer))}`);
   const peaSweep = await peaSession.ask({
     ...selection,
@@ -262,7 +256,7 @@ try {
     (await read(page)).body.includes("Show obstruction") ? true : false,
   );
   await press(page, { role: "button", name: "Sweep again", within: SEEN });
-  const again = await sweepOf(2);
+  const again = (await sweepOf(page, 2)).sweep!;
   assert.deepEqual(
     withoutTimings(again.answer),
     withoutTimings(first.answer),
@@ -361,6 +355,36 @@ try {
   for (const key of ["subject", "path", "section", "camera", "measurement", "omissions"] as const)
     assert.deepEqual(reopened[key], pinned[key], `reopened ${key} is identical`);
   await shot(page, OUT, "j5w-6-reopened.png");
+
+  /* ── 8. Lose the scene bytes: the gap is named, the saved answer stays, nothing reads as clear ── */
+  await browser.close();
+  browser = undefined;
+  await stopOwned(host);
+  host = undefined;
+  const state = join(root, "state");
+  const lost = (readdirSync(state, { recursive: true }) as string[]).filter((p) =>
+    p.endsWith(sceneId),
+  );
+  assert.ok(lost.length, "the retained scene blob is on disk");
+  for (const p of lost) rmSync(join(state, p));
+  started = await startHost(hostDir, env, built);
+  host = started.host;
+  opened = await openPage(started.origin, join(root, "browser-3"));
+  browser = opened.browser;
+  page = opened.page;
+  current = opened;
+  await page.send("Page.navigate", { url: `${started.origin}/crossing?pin=${pinId}` });
+  const gapped = await until("the named scene gap", async () => {
+    const now = await read(page);
+    return now.mode === "pinned" && (now.gaps as unknown[] | null)?.length ? now : false;
+  });
+  assert.deepEqual(gapped.gaps, [{ role: "scene", sha256: sceneId, reason: "missing" }]);
+  assert.ok(
+    gapped.alerts.some((a) => a.includes(`scene ${sceneId.slice(0, 8)} missing`)),
+    JSON.stringify(gapped.alerts),
+  );
+  assert.deepEqual(gapped.measurement, pinned.measurement, "the saved answer stays inspectable");
+  await shot(page, OUT, "j5w-7-scene-missing.png");
   verdict.pageErrors = opened.errors;
   verdict.outcome = "pass";
   log("J5 engine world PASS");

@@ -84,6 +84,8 @@ export type Crossing = {
   subject: string;
   path: unknown;
   measurement: unknown;
+  /** The last sweep: how many asks, and the engine's answer or its gap. */
+  sweep: { asks: number; answer: any; gap: any } | null;
   omissions: unknown;
   gaps: unknown;
   camera: unknown;
@@ -119,6 +121,7 @@ export const read = async (page: BrowserPage) =>
           (root?.querySelector("[data-crossing-subject]") as HTMLElement | null)?.innerText ?? "",
         path: attr("[data-crossing-path]", "data-crossing-path"),
         measurement: attr("[data-crossing-measurement]", "data-crossing-measurement"),
+        sweep: attr("[data-crossing-sweep]", "data-crossing-sweep"),
         omissions: attr("[data-crossing-omissions]", "data-crossing-omissions"),
         gaps: attr("[data-crossing-gaps]", "data-crossing-gaps"),
         camera: attr("[data-crossing-camera]", "data-crossing-camera"),
@@ -139,6 +142,12 @@ export const until = async <T>(
   check: () => Promise<T | undefined | false>,
   ms = 120_000,
 ) => wait(async () => (await check()) || undefined, what, ms) as Promise<T>;
+/** Wait for the `n`th sweep's answer or gap. */
+export const sweepOf = (page: BrowserPage, n: number) =>
+  until(`sweep ${n}`, async () => {
+    const now = await read(page);
+    return now.sweep?.asks === n && (now.sweep.answer || now.sweep.gap) ? now : false;
+  });
 export const drawn = (page: BrowserPage) =>
   until("a drawn picture", async () => {
     const s = await read(page);

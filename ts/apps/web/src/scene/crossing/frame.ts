@@ -1,7 +1,7 @@
 /**
  * What a crossing pin saves and asks, and the view state that can never be part of either. A pin and
- * the engine's sweep question are built only from the selection, the scene digest, the picked path,
- * the swept profile and the sample; the viewer's local visibility (hidden, isolated) is a separate
+ * the engine's sweep question are built only from the selection, the scene digest, the picked path
+ * and the swept profile; the viewer's local visibility (hidden, isolated) is a separate
  * type no builder takes. A compile-time check refuses any pin or question field that shares a name
  * with view state.
  */
@@ -16,7 +16,7 @@ import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import type { Psc1Metadata } from "#/scene/psc1";
-import { pathLength, type CrossingSample, type Point } from "./measure";
+import { pathLength, type Point } from "./measure";
 
 export type PinContent = z.input<typeof spacePinInputSchema>;
 export type PinSelection = PinContent["selection"];
@@ -104,14 +104,15 @@ const VERDICT_WORDS = {
 /**
  * What was actually checked, said about the path: a sweep tests the path and its profile, never the
  * subject (a path need not touch the subject it was pinned from), so no label calls the subject clear.
- * A caller's sample stays an estimate; only the engine's `full-*` answers read as done.
+ * A caller's stored sample (another client's) stays an estimate; only the engine's `full-*` answers read
+ * as done.
  */
 export function measurementLabel(
-  measurement: Measurement | CrossingSample,
+  measurement: Measurement,
   path: readonly Point[],
 ): { tone: "caution" | "done"; text: string } {
   const along = `${feet(pathLength(path))} path`;
-  if (!("by" in measurement) || measurement.by === "caller")
+  if (measurement.by === "caller")
     return {
       tone: "caution",
       text: `${feet(measurement.valueFt)} sampled gap along the ${along} (${measurement.method}), not a clearance verdict`,
@@ -145,9 +146,8 @@ export function pinContent(frame: {
   stationFt: number;
   section: SceneSection;
   camera: OrbitViewport;
-  sample: CrossingSample;
-  /** Set once the person swept: the host derives the pin's verdict with it; else the sample stays. */
-  profile: SweptProfile | null;
+  /** The profile the person swept: the host derives the pin's verdict with it. */
+  profile: SweptProfile;
   omissions: readonly Omission[];
 }): PinContent {
   const length = pathLength(frame.path);
@@ -160,14 +160,8 @@ export function pinContent(frame: {
     stationFt: Math.min(Math.max(0, frame.stationFt), length),
     section: frame.section,
     camera: frame.camera,
-    // The web never asserts a full verdict (`r-ctr-verdict-asserted`): it names a profile or a sample.
-    measurement: frame.profile
-      ? { derive: "clearance", clearance: frame.profile }
-      : {
-          valueFt: frame.sample.valueFt,
-          method: frame.sample.method,
-          verdict: frame.sample.verdict,
-        },
+    // The web never decides clearance (`r-ctr-verdict-asserted`): it names a profile, the host sweeps.
+    measurement: { derive: "clearance", clearance: frame.profile },
     omissions: [...frame.omissions],
   };
 }

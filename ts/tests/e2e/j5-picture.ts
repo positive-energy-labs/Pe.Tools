@@ -1,11 +1,13 @@
-// J5 · One picture: open a dated picture, orbit, cut, pick a crossing, hide the obstruction (view
-// state only), pin it, restart host and browser, reopen the pin identically, then lose the scene
-// bytes and see the gap named. Real host (checkout or `--built` p3), real headless Chromium, trusted
+// J5 · One picture, a real capture: open the Chadds RV-7 picture, orbit, pick RV-7, cut, pick a
+// neighbour, and sweep. The capture's links are unloaded and it kept no geometry (every element
+// deferred), so the engine names its gap (`unloaded-source`) and nothing reads as clear. The measured
+// crossing over real geometry is the Windows drive's (ev/w2-picture-r2-windows-drive.md); the pin and
+// its reopen are j5-sweep.ts's. Real host (checkout or `--built` p3), real headless Chromium, trusted
 // CDP input; the observation is seeded through the host's own Space ingest (`apps/host/scripts/j5-seed.ts`).
 //   J5_SCENE=<chadds-rv7.psc1> J5_OUT=<dir> node --import jiti/register tests/e2e/j5-picture.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +25,7 @@ import {
   SEEN,
   shot as shotTo,
   startHost as startOwnedHost,
+  sweepOf,
   until,
   type Box,
 } from "./crossing-page.ts";
@@ -162,7 +165,7 @@ try {
         Math.hypot(...middle(b.bounds).map((v, i) => v - middle(rv7.bounds)[i]!)),
     )
     .map((e) => e.bounds);
-  // It must land outside the subject and meet an element on the way, so hiding has something to hide.
+  // It must land outside the subject, so the path leaves it.
   const outside = (p: number[]) =>
     p[0]! < rv7.bounds.minX - 0.01 ||
     p[0]! > rv7.bounds.maxX + 0.01 ||
@@ -173,10 +176,7 @@ try {
   s = await pick(
     page,
     near.slice(0, 40),
-    (now) =>
-      Array.isArray(now.path) &&
-      outside((now.path as number[][])[1]!) &&
-      !!(now.measurement as { met: string | null } | null)?.met,
+    (now) => Array.isArray(now.path) && outside((now.path as number[][])[1]!),
     async () => {
       await press(page, { role: "button", name: "Clear picks", within: SEEN });
       await pickSubject();
@@ -184,123 +184,21 @@ try {
     rv7.bounds,
   );
   assert.equal(s.subject, RV7);
-  const measured = s.measurement as {
-    valueFt: number;
-    verdict: string;
-    method: string;
-    met: string | null;
-  };
-  assert.equal(measured.verdict, "sampled-gap", "the web never asserts a full verdict");
-  log(`crossing ${JSON.stringify(s.path)} measured ${JSON.stringify(measured)}`);
+  assert.equal(s.measurement, null, "the web measures nothing itself");
+  log(`crossing ${JSON.stringify(s.path)}`);
   await shot(page, "j5-3-picked.png");
 
-  // Hide the obstruction: view state only; the measurement cannot move.
-  assert.ok(measured.met, "the path meets an element");
-  await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
-  const hidden = await until(
-    "the obstruction hidden",
-    async () => {
-      const now = await read(page);
-      return now.body.includes("Show obstruction") ? now : false;
-    },
-    10_000,
-  );
-  assert.deepEqual(hidden.measurement, s.measurement, "hiding changes no answer");
-  await shot(page, "j5-4-hidden.png");
-  await press(page, { role: "button", name: "Show obstruction", within: SEEN });
-  assert.deepEqual((await read(page)).measurement, s.measurement, "showing changes no answer");
-  verdict.hidden = { met: measured.met, measurement: hidden.measurement };
-
-  const glBefore = (await read(page)).gl.length;
-  await press(page, { role: "button", name: "Pin crossing", within: SEEN });
-  const pinned = await until("the pin to reopen", async () => {
-    const now = await read(page);
-    return now.mode === "pinned" && !now.busy && (now.gaps as unknown[] | null) ? now : false;
-  });
-  const pinId = new URL(pinned.url).searchParams.get("pin")!;
-  assert.match(pinId, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(pinned.gaps, [], "every retained input present");
-  // The pinned view replaced the open one: the old WebGL context is released and detached.
-  const gl = pinned.gl.slice(0, glBefore);
-  assert.ok(
-    gl.length > 0 && gl.every((g) => g.lost && !g.attached),
-    `released ${JSON.stringify(pinned.gl)}`,
-  );
-  assert.ok(
-    pinned.cache &&
-      pinned.cache.decodedScenes <= 32 &&
-      pinned.cache.decodedBytes <= pinned.cache.maxDecodedBytes,
-  );
-  const saved = {
-    subject: pinned.subject,
-    path: pinned.path,
-    section: pinned.section,
-    camera: pinned.camera,
-    measurement: pinned.measurement,
-    omissions: pinned.omissions,
-  };
-  assert.equal(saved.subject, RV7);
-  assert.deepEqual(saved.section, s.section);
-  assert.deepEqual((saved.measurement as { valueFt: number }).valueFt, measured.valueFt);
-  verdict.pin = { id: pinId, ...saved, gl: pinned.gl, cache: pinned.cache };
-  await shot(page, "j5-5-pinned.png");
-  log(`pinned ${pinId}`);
-
-  /* ── 2. Restart host and browser; reopen the pin ────────────────────────────────────────── */
-  await browser.close();
-  browser = undefined;
-  await stopOwned(host);
-  host = undefined;
-  started = await startHost();
-  host = started.host;
-  opened = await openPage(started.origin, "browser-2");
-  browser = opened.browser;
-  page = opened.page;
-  current = opened;
-  await page.send("Page.navigate", { url: `${started.origin}/crossing?pin=${pinId}` });
-  const reopened = await until("the reopened pin", async () => {
-    const now = await read(page);
-    return now.mode === "pinned" && !now.busy && now.canvas && (now.gaps as unknown[] | null)
-      ? now
-      : false;
-  });
-  for (const key of Object.keys(saved) as (keyof typeof saved)[])
-    assert.deepEqual(reopened[key], saved[key], `reopened ${key} is identical`);
-  assert.deepEqual(reopened.gaps, []);
-  verdict.reopenedIdentical = true;
-  await shot(page, "j5-6-reopened.png");
-
-  /* ── 3. Lose the scene bytes: the gap is named, nothing reads as clear ──────────────────── */
-  await browser.close();
-  browser = undefined;
-  await stopOwned(host);
-  host = undefined;
-  const blobs = join(root, "state");
-  const lost = (readdirSync(blobs, { recursive: true }) as string[]).filter((p) =>
-    p.endsWith(seed.scene),
-  );
-  assert.ok(lost.length, "the retained scene blob is on disk");
-  for (const p of lost) rmSync(join(blobs, p));
-  started = await startHost();
-  host = started.host;
-  opened = await openPage(started.origin, "browser-3");
-  browser = opened.browser;
-  page = opened.page;
-  current = opened;
-  await page.send("Page.navigate", { url: `${started.origin}/crossing?pin=${pinId}` });
-  const gapped = await until("the named scene gap", async () => {
-    const now = await read(page);
-    return now.mode === "pinned" && (now.gaps as unknown[] | null)?.length ? now : false;
-  });
-  assert.deepEqual(gapped.gaps, [{ role: "scene", sha256: seed.scene, reason: "missing" }]);
-  assert.ok(
-    gapped.alerts.some((a) => a.includes(`scene ${seed.scene.slice(0, 8)} missing`)),
-    JSON.stringify(gapped.alerts),
-  );
-  assert.deepEqual(gapped.measurement, saved.measurement, "the saved answer stays inspectable");
-  assert.deepEqual(gapped.omissions, saved.omissions);
-  verdict.missingSceneNamed = gapped.alerts;
-  await shot(page, "j5-7-scene-missing.png");
+  /* ── 2. Sweep: this capture kept no geometry, so the engine says so and nothing reads clear ── */
+  await press(page, { role: "button", name: "Sweep", within: SEEN });
+  const swept = await sweepOf(page, 1);
+  log(`engine: ${JSON.stringify(swept.sweep)}`);
+  // The Chadds links are unloaded in this capture: the engine refuses to certify, by name.
+  assert.equal(swept.sweep!.answer, null);
+  assert.equal(swept.sweep!.gap.kind, "unloaded-source");
+  assert.equal(swept.measurement, null, "a gap is never a measurement");
+  assert.match(swept.body, /The engine has no answer for this path: unloaded-source \(/);
+  verdict.engine = swept.sweep;
+  await shot(page, "j5-4-engine-gap.png");
   verdict.pageErrors = opened.errors;
   verdict.outcome = "pass";
   log("J5 PASS");
