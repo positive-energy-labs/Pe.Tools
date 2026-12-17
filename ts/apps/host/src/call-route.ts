@@ -5,8 +5,10 @@ import {
   actionAdmissionSchema,
   actionStatusSchema,
   blobUploadSchema,
+  decisionCompareRequestSchema,
   documentKeySchema,
   nativePrincipals,
+  syncImpactRequestSchema,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -56,9 +58,16 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
-import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
+import {
+  compareDecisions,
+  historyHeaders,
+  historyReadOnly,
+  requireLive,
+  sideOf,
+} from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
+import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
@@ -232,6 +241,14 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
+/** A request whose contract is a zod schema (the row's Effect schema only guards it). */
+const decodeZod = <T>(key: string, schema: z.ZodType<T>, request: unknown) => {
+  const parsed = schema.safeParse(request ?? {});
+  return parsed.success
+    ? Effect.succeed(parsed.data)
+    : Effect.fail(invalid(key, z.prettifyError(parsed.error)));
+};
+
 type LocalCall = {
   readonly request: unknown;
   /** The History point this side views (the request's own header); absent reads live. */
@@ -364,6 +381,18 @@ const localReadEntries = {
               gaps: [],
             },
       ),
+    ),
+  // J10: which alternatives a sync reaches and why, from host storage and offline Pe.Space only.
+  "document.sync.impact": (call: LocalCall) =>
+    Effect.flatMap(
+      decodeZod("document.sync.impact", syncImpactRequestSchema, call.request),
+      syncImpact,
+    ),
+  // J10: one selection owner resolves both sides, for the web Compare view and Pea alike.
+  "decision.compare": (call: LocalCall) =>
+    Effect.flatMap(
+      decodeZod("decision.compare", decisionCompareRequestSchema, call.request),
+      compareDecisions,
     ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {

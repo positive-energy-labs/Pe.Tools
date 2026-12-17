@@ -19,6 +19,7 @@ import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { readLines } from "./run-files.ts";
 import type { RehearsalOutcomes } from "@pe/host-core/rehearsal";
+import type { DesignAlternatives } from "@pe/host-core/history";
 import { bindShellInventory } from "./session-inventory.ts";
 
 import {
@@ -81,7 +82,11 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
-import { projectShellTimeline, shellTimelineLogFact } from "./reads/shell-timeline.ts";
+import {
+  projectShellTimeline,
+  shellTimelineLogFact,
+  timelineDesign,
+} from "./reads/shell-timeline.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
@@ -466,6 +471,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     canonical(feedDep.home("pods"));
   };
   const authorityDb = yield* AuthorityDb;
+  const designs = yield* Effect.context<
+    | CheckpointHistory
+    | DesignAlternatives
+    | RehearsalOutcomes
+    | AuthorityDb
+    | BlobStore
+    | SpaceObservations
+  >();
   const routes = createPeRoutes({
     shell,
     journal,
@@ -584,7 +597,9 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         Effect.provideService(SpaceObservations, spaceObservations),
       ),
     );
-    return projectShellTimeline(document, workHistory.flat(), entries, [], syncs);
+    // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
+    const design = await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)));
+    return projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design);
   };
   const stopFeedSources = yield* publishFeedSources(facts, {
     workspace: routes.workspace,

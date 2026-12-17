@@ -30,12 +30,33 @@ const targetSchema = z.discriminatedUnion("kind", [
     after: documentBasisSchema,
     observations: z.array(z.string()),
   }),
+  /** One immutable History point: `?at=<id>` views the document as it was sealed. */
+  z.strictObject({ kind: z.literal("point"), id: z.string(), document: documentKeySchema }),
+  /**
+   * One alternative revision, with the point it forked from, the crossing pins it keeps and the
+   * host's durable reason it stands rejected (a blocked pinned crossing, a rehearsal refusal), or null.
+   */
+  z.strictObject({
+    kind: z.literal("alternative"),
+    id: z.uuid(),
+    revision: z.int().nonnegative(),
+    basePointId: z.string(),
+    pins: z.array(z.uuid()),
+    reason: z.string().nullable(),
+  }),
+  /** One kept crossing pin (`/crossing?pin=<id>`) with the host's verdict and its placed subject. */
+  z.strictObject({
+    kind: z.literal("pin"),
+    id: z.uuid(),
+    verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
+    subject: z.string(),
+  }),
 ]);
 export type ShellTimelineTarget = z.infer<typeof targetSchema>;
 
 const eventFields = {
   source: z.strictObject({
-    owner: z.enum(["work", "thread", "receipt", "machine"]),
+    owner: z.enum(["work", "thread", "receipt", "machine", "history", "design"]),
     id: z.string(),
     revision: z.number().int().nonnegative(),
   }),
@@ -67,6 +88,10 @@ const shellTimelineEventSchema = z.discriminatedUnion("kind", [
       "document-closed",
       "document-moved",
       "document-sync",
+      "history-point",
+      "alternative-fork",
+      "alternative-adopted",
+      "crossing-pin",
     ]),
     lane: z.enum(["work", "machine"]),
     ...eventFields,

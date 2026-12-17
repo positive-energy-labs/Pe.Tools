@@ -11,16 +11,22 @@ import {
   type DocumentKey,
   type ShellTimeline,
   type ShellTimelineEvent,
+  type ShellTimelineTarget,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
+import { CheckpointHistory, listSpacePins, type HistoryPoint } from "@pe/host-core";
+import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
+import { RehearsalOutcomes } from "@pe/host-core/rehearsal";
+import { keptPins, obstructionIds } from "@pe/host-core/selection";
+import type { spacePinSchema } from "@pe/host-contracts/agent";
 import type { HostFactEntry } from "../host-facts.ts";
 import type { SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
 import { readPromise } from "./read-promise.ts";
 
@@ -145,15 +151,173 @@ function syncDetail(o: SyncOccurrence) {
   return parts.length ? parts.join("; ") : null;
 }
 
+type Pin = z.output<typeof spacePinSchema>;
+/** The document's design record, read from durable History, alternatives, pins and rehearsals. */
+export interface TimelineDesign {
+  readonly points: ReadonlyArray<{
+    readonly point: HistoryPoint;
+    readonly routes: ReadonlyArray<string>;
+    readonly gaps: ReadonlyArray<string>;
+  }>;
+  readonly alternatives: ReadonlyArray<{
+    readonly summary: AlternativeSummary;
+    readonly pins: ReadonlyArray<string>;
+    /** Why it stands rejected, from its own kept pins and rehearsals; null when nothing says so. */
+    readonly reason: string | null;
+  }>;
+  readonly pins: ReadonlyArray<Pin>;
+}
+const NO_DESIGN: TimelineDesign = { points: [], alternatives: [], pins: [] };
+
+const verdictOf = (pin: Pin) =>
+  pin.measurement.by === "host"
+    ? `${pin.measurement.verdict}${
+        obstructionIds(pin.measurement.obstructions).length
+          ? ` by ${obstructionIds(pin.measurement.obstructions).join(", ")}`
+          : ""
+      }`
+    : `${pin.measurement.verdict} (sampled by the caller, ${pin.measurement.valueFt} ft)`;
+
+/**
+ * Every History point, alternative and crossing pin of these documents, from their owners in pe.db
+ * and durable blobs: never Revit, never the disposable cache. A rejection reason is only what the
+ * alternative's kept evidence says: a pinned crossing that is blocked, a rehearsal Revit refused.
+ */
+export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
+  documents: ReadonlyArray<DocumentKey>,
+) {
+  const history = yield* CheckpointHistory;
+  const store = yield* DesignAlternatives;
+  const rehearsals = yield* RehearsalOutcomes;
+  const points: Array<TimelineDesign["points"][number]> = [];
+  const alternatives: Array<TimelineDesign["alternatives"][number]> = [];
+  const pins: Pin[] = [];
+  for (const document of documents) {
+    for (const point of yield* history.list(document)) {
+      const view = yield* history.at(point.id);
+      points.push({
+        point,
+        routes: Option.isSome(view) ? view.value.work.map((w) => w.key.route) : [],
+        gaps: Option.isSome(view)
+          ? view.value.gaps.map((g) => `${g.role} ${g.subject} ${g.reason}`)
+          : ["the point can no longer be read"],
+      });
+    }
+    for (const summary of yield* store.list(document)) {
+      const kept = yield* keptPins(summary.evidence);
+      const outcomes = yield* rehearsals.ofRevision({
+        id: summary.alternativeId,
+        revision: summary.revision,
+      });
+      const refused = outcomes.rehearsal ? undefined : outcomes.runs[0];
+      const reasons = [
+        ...kept.pins
+          .filter((pin) => pin.measurement.verdict === "full-blocked")
+          .map((pin) => `Pinned crossing ${pin.id} is ${verdictOf(pin)}`),
+        ...(refused
+          ? [
+              `Rehearsal ${refused.run} ${refused.state}${refused.reason ? `: ${refused.reason}` : ""}`,
+            ]
+          : []),
+        ...kept.gaps.map((gap) => `${gap.subject} is ${gap.reason}`),
+      ];
+      alternatives.push({
+        summary,
+        pins: summary.evidence.filter((e) => e.kind === "space-pin").map((e) => e.id),
+        reason: reasons.length ? reasons.join("; ") : null,
+      });
+    }
+    pins.push(...(yield* listSpacePins(document)));
+  }
+  return { points, alternatives, pins } satisfies TimelineDesign;
+});
+
+const pointLabel = {
+  captured: "History point captured",
+  write: "History point after a write",
+  restore: "History point after a restore",
+};
+
+function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimelineEvent[] {
+  const scope = { document };
+  const events: ShellTimelineEvent[] = [];
+  for (const { point, routes, gaps } of design.points)
+    events.push({
+      kind: "history-point",
+      lane: point.reason.kind === "write" ? "machine" : "work",
+      scope,
+      source: { owner: "history", id: point.id, revision: point.seq },
+      at: point.atMs,
+      actor: null,
+      label: pointLabel[point.reason.kind],
+      detail:
+        [
+          routes.length ? `Work: ${routes.join(", ")}` : "No Work",
+          ...(point.basisId ? [] : ["no attested Space model state"]),
+          ...gaps.map((g) => `gap: ${g}`),
+        ].join("; ") || null,
+      target: { kind: "point", id: point.id, document: point.document },
+    });
+  for (const { summary, pins, reason } of design.alternatives) {
+    const target = (revision: number): ShellTimelineTarget => ({
+      kind: "alternative",
+      id: summary.alternativeId,
+      revision,
+      basePointId: summary.basePointId,
+      pins: [...pins],
+      reason,
+    });
+    events.push({
+      kind: "alternative-fork",
+      lane: "work",
+      scope,
+      source: { owner: "design", id: summary.alternativeId, revision: 0 },
+      at: summary.createdAtMs,
+      actor: null,
+      label: `Alternative ${summary.name}`,
+      detail: reason ? `Rejected: ${reason}` : `Forked from History point ${summary.basePointId}`,
+      target: target(summary.latest),
+    });
+    for (const adoption of summary.adoptions)
+      events.push({
+        kind: "alternative-adopted",
+        lane: "work",
+        scope,
+        source: { owner: "design", id: summary.alternativeId, revision: adoption.revision },
+        at: adoption.atMs,
+        actor: null,
+        label: `Adopted ${summary.name} r${adoption.revision}`,
+        detail: adoption.published.map((p) => `${p.key.route} r${p.revision}`).join(", ") || null,
+        target: target(adoption.revision),
+      });
+  }
+  for (const pin of design.pins)
+    events.push({
+      kind: "crossing-pin",
+      lane: "work",
+      scope,
+      source: { owner: "design", id: pin.id, revision: 0 },
+      at: pin.pinnedAtMs,
+      actor: null,
+      label: `Crossing pinned · ${verdictOf(pin)}`,
+      detail: pin.omissions.length
+        ? `${pin.omissions.length} omission(s): ${pin.omissions.map((o) => o.reason).join(", ")}`
+        : null,
+      target: { kind: "pin", id: pin.id, verdict: pin.measurement.verdict, subject: pin.subject },
+    });
+  return events;
+}
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
   sessions: readonly PeaSession[] = [],
   syncs: readonly TimelineSync[] = [],
+  design: TimelineDesign = NO_DESIGN,
 ): ShellTimeline {
   const scope = { document };
-  const events: ShellTimelineEvent[] = [];
+  const events: ShellTimelineEvent[] = designEvents(document, design);
   let previous: SyncOccurrence | undefined;
   for (const { occurrence, observations } of [...syncs].sort((a, b) =>
     a.occurrence.at.localeCompare(b.occurrence.at),

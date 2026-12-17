@@ -12,6 +12,7 @@ export {
   type HistoryHeaders,
 } from "./headers.ts";
 export { workContentBytes, workInput } from "./inputs.ts";
+export { compareDecisions, keptPins, obstructionIds } from "./compare.ts";
 export {
   DesignSelectionResolver,
   basisConflicts,

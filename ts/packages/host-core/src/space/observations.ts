@@ -30,7 +30,7 @@ import { sha256Hex } from "../sha256.ts";
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
 const NS_RECORD = "space_obs";
-const NS_BASIS = "space_obs_basis";
+export const NS_BASIS = "space_obs_basis";
 const NS_BASIS_ID = "space_obs_basis_id";
 /** The store's one commit counter: every new record takes the next value in its own transaction. */
 const NS_SEQ = "space_obs_seq";

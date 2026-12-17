@@ -6,7 +6,8 @@ import {
   spaceSceneAnswerSchema,
   subjectOf,
 } from "@pe/host-contracts/agent";
-import { Effect, Option } from "effect";
+import { eq } from "drizzle-orm";
+import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
@@ -197,6 +198,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
     measurement,
     omissions: [...merged.values()],
     id: crypto.randomUUID(),
+    pinnedAtMs: yield* Clock.currentTimeMillis,
   });
   if (!parsed.success) return yield* refuse(parsed.error.message);
   const pin = parsed.data;
@@ -228,6 +230,12 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
     try: () => spacePinSchema.parse(JSON.parse(row)),
     catch: () => refuse("Corrupt pin", 500),
   });
+  return { pin, gaps: yield* pinGaps(pin) };
+});
+
+type Pin = z.output<typeof spacePinSchema>;
+/** Each pinned input that can no longer be served: the pin itself stays readable. */
+export const pinGaps = Effect.fn("Space.pinGaps")(function* (pin: Pin) {
   const store = yield* SpaceObservations;
   const gaps: z.output<typeof spacePinReadSchema>["gaps"] = [];
   for (const observationId of pin.selection.observationIds) {
@@ -239,5 +247,22 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
   const scene = yield* store.readVerifiedBlob(pin.scene as Sha256);
   if (scene.kind !== "verified")
     gaps.push({ role: "scene", sha256: pin.scene, reason: scene.kind });
-  return { pin, gaps };
+  return gaps;
+});
+
+/** Every readable pin kept of one document's model; a row that does not decode names no document. */
+export const listSpacePins = Effect.fn("Space.listPins")(function* (document: string) {
+  const rows = yield* (yield* AuthorityDb)
+    .read((db) =>
+      db.select({ value: historyKv.value }).from(historyKv).where(eq(historyKv.ns, ns)).all(),
+    )
+    .pipe(Effect.mapError(unavailable));
+  return rows.flatMap(({ value }): Pin[] => {
+    try {
+      const pin = spacePinSchema.safeParse(JSON.parse(value));
+      return pin.success && pin.data.selection.basis.key === document ? [pin.data] : [];
+    } catch {
+      return [];
+    }
+  });
 });

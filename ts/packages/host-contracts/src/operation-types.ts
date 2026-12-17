@@ -12,6 +12,18 @@ import {
   type HostOperationDefinition,
 } from "./contracts/index.ts";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
+import {
+  decisionCompareRequestSchema,
+  decisionCompareResultSchema,
+  type DecisionCompareRequest,
+  type DecisionCompareResult,
+} from "./agent/decision-compare.ts";
+import {
+  syncImpactRequestSchema,
+  syncImpactResultSchema,
+  type SyncImpactRequest,
+  type SyncImpactResult,
+} from "./agent/sync-impact.ts";
 
 /** Bridge op keys, sourced from the checked-in live-session typegen output. */
 export type HostOperationKey = keyof HostOps;
@@ -1111,6 +1123,39 @@ export const builtinLocalSchemas = {
       "moved",
       "element-digest",
     ],
+  },
+  // J10. The zod contract (agent/sync-impact.ts) is the one authority; this row only checks it.
+  "document.sync.impact": {
+    request: Schema.declare(
+      (u: unknown): u is SyncImpactRequest => syncImpactRequestSchema.safeParse(u).success,
+    ),
+    response: Schema.declare(
+      (u: unknown): u is SyncImpactResult => syncImpactResultSchema.safeParse(u).success,
+    ),
+    displayName: "Which Designs a Sync Reaches",
+    description:
+      "Given two sync occurrence IDs (before, after: the Timeline's sync rows, possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the Space capture at the later sync's own basis (or observationId), that the element now blocks or no longer blocks. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. A sync with no retained capture is a dated gap; with no post-sync capture nothing is swept and observationGap says so, and no alternative is called unaffected unless every sweep answered. Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "SyncImpactRequest",
+    responseTypeName: "SyncImpactResult",
+    searchTerms: ["sync", "impact", "obstacle", "alternative", "proposal", "blocked", "route"],
+  },
+  // J10. One owner (`compareDecisions`, `@pe/host-core/selection`) answers web and Pea alike.
+  "decision.compare": {
+    request: Schema.declare(
+      (u: unknown): u is DecisionCompareRequest =>
+        decisionCompareRequestSchema.safeParse(u).success,
+    ),
+    response: Schema.declare(
+      (u: unknown): u is DecisionCompareResult => decisionCompareResultSchema.safeParse(u).success,
+    ),
+    displayName: "Compare Two Design Sides",
+    description:
+      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence, an alternative's kept rehearsals (state, reason, systems, method, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals, live over the newest observed capture (never acquiring). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer. A side never reads another side's state; a point or alternative of another document refuses selection.document-mismatch (409). Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "DecisionCompareRequest",
+    responseTypeName: "DecisionCompareResult",
+    searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
   },
   // The host's own operation (`local/rehearsal-dispatch.ts`) over native `rehearsal.native-run`: it
   // binds, keeps and re-spells the run, so its public answer is `RehearsalAnswer`, not the native
