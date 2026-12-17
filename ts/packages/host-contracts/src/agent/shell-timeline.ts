@@ -33,8 +33,9 @@ const targetSchema = z.discriminatedUnion("kind", [
   /** One immutable History point: `?at=<id>` views the document as it was sealed. */
   z.strictObject({ kind: z.literal("point"), id: z.string(), document: documentKeySchema }),
   /**
-   * One alternative revision, with the point it forked from, the crossing pins it keeps and the
-   * host's durable reason it stands rejected (a blocked pinned crossing, a rehearsal refusal), or null.
+   * One alternative revision (the event's own: 0 for its fork, the adopted one for an adoption),
+   * with the point it forked from, the crossing pins that revision keeps and what its own kept
+   * evidence says. Evidence is never a decision: nobody recorded a rejection.
    */
   z.strictObject({
     kind: z.literal("alternative"),
@@ -42,7 +43,20 @@ const targetSchema = z.discriminatedUnion("kind", [
     revision: z.int().nonnegative(),
     basePointId: z.string(),
     pins: z.array(z.uuid()),
-    reason: z.string().nullable(),
+    evidence: z.array(
+      z.strictObject({
+        /**
+         * `blocked-crossing`: a kept pin observed its path blocked; `unreadable-input`: a kept pin
+         * or Work of the revision cannot be read; `rehearsal`: the revision's standing rehearsal
+         * (its confirmed run, else its newest), with Revit's state.
+         */
+        kind: z.enum(["blocked-crossing", "unreadable-input", "rehearsal"]),
+        /** The pin id, Work address or rehearsal run it is about. */
+        subject: z.string(),
+        state: z.enum(["confirmed", "cancelled", "refused", "incident"]).nullable(),
+        text: z.string(),
+      }),
+    ),
   }),
   /** One kept crossing pin (`/crossing?pin=<id>`) with the host's verdict and its placed subject. */
   z.strictObject({

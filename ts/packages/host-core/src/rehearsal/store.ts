@@ -32,6 +32,8 @@ import { padSeq } from "../history/answer-timeline.ts";
 import { AuthorityDb, type CoreDb, type Sync } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "../space/observations.ts";
+import { makePublishMoved } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
   rehearsalRunSchema,
   trialElementsSchema,
@@ -147,6 +149,8 @@ const offRecipe = (run: RehearsalRecord, mismatch: Refused): RehearsalRecord =>
 const makeRehearsalOutcomes = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const observations = yield* SpaceObservations;
+  // A recorded run moves its document's Timeline (`feedDep.document`).
+  const publishMoved = yield* makePublishMoved;
 
   const read = <A>(label: string, f: (db: CoreDb) => Sync<A>) =>
     authority.read(f).pipe(Effect.mapError(unavailable(label)));
@@ -208,6 +212,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
         409,
         `Rehearsal ${run.run} is already recorded with another outcome.`,
       );
+    yield* publishMoved([feedDep.document(result.row.document)]);
     return { run: result.row, mismatch: result.mismatch };
   });
 

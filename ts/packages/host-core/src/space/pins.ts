@@ -14,6 +14,9 @@ import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
 import { DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
+import { commitPinSeq, pinSeqOf } from "./pin-seq.ts";
+import { makePublishMoved } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { materializePicture, recipesOf } from "./recipes.ts";
 import { drawsFocus, readPsc1Header } from "./psc1.ts";
 import { querySpace, redraw } from "./replay.ts";
@@ -215,8 +218,11 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
         .values({ ns, key: pin.id, value: JSON.stringify(pin) })
         .returning({ key: historyKv.key })
         .all();
+      commitPinSeq(tx, pin.id);
     })
     .pipe(Effect.mapError(unavailable));
+  // The pin's document Timeline moved.
+  yield* (yield* makePublishMoved)([feedDep.document(pin.selection.basis.key)]);
   return pin;
 });
 
@@ -250,19 +256,40 @@ export const pinGaps = Effect.fn("Space.pinGaps")(function* (pin: Pin) {
   return gaps;
 });
 
-/** Every readable pin kept of one document's model; a row that does not decode names no document. */
-export const listSpacePins = Effect.fn("Space.listPins")(function* (document: string) {
+/**
+ * Every readable pin kept of one document's model, in commit order; a row that does not decode
+ * names no document. With `through`, only pins committed at or below that sealed sequence.
+ */
+export const listSpacePins = Effect.fn("Space.listPins")(function* (
+  document: string,
+  through?: number,
+) {
   const rows = yield* (yield* AuthorityDb)
     .read((db) =>
-      db.select({ value: historyKv.value }).from(historyKv).where(eq(historyKv.ns, ns)).all(),
+      db
+        .select({ value: historyKv.value })
+        .from(historyKv)
+        .where(eq(historyKv.ns, ns))
+        .all()
+        .flatMap(({ value }) => {
+          const pin = decodePin(value);
+          const seq = pin ? pinSeqOf(db, pin.id) : undefined;
+          return pin && seq !== undefined && pin.selection.basis.key === document
+            ? [{ pin, seq }]
+            : [];
+        }),
     )
     .pipe(Effect.mapError(unavailable));
-  return rows.flatMap(({ value }): Pin[] => {
-    try {
-      const pin = spacePinSchema.safeParse(JSON.parse(value));
-      return pin.success && pin.data.selection.basis.key === document ? [pin.data] : [];
-    } catch {
-      return [];
-    }
-  });
+  return rows
+    .filter(({ seq }) => through === undefined || seq <= through)
+    .sort((a, b) => a.seq - b.seq)
+    .map(({ pin }) => pin);
 });
+const decodePin = (value: string): Pin | null => {
+  try {
+    const pin = spacePinSchema.safeParse(JSON.parse(value));
+    return pin.success ? pin.data : null;
+  } catch {
+    return null;
+  }
+};

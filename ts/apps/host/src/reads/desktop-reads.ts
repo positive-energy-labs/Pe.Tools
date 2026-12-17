@@ -5,6 +5,7 @@ import {
   readingRequestSchema,
   workKey,
   type FeedDep,
+  type DocumentKey,
   type ShellTimeline,
   type WorkKey,
 } from "@pe/host-contracts/agent";
@@ -66,7 +67,10 @@ export interface DesktopReadRuntime {
   journal?: ActionJournal["Service"];
   fleet?: RevitFleet["Service"];
   openDocuments?: () => Promise<readonly DocumentRow[]>;
-  shellTimeline?: (args: unknown) => Promise<ShellTimeline>;
+  /** The Timeline, and every document key it consulted (the asked one and those it moved to). */
+  shellTimeline?: (
+    args: unknown,
+  ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
 /** A Work and, when it is bound to a document, that document's observation. */
 const workDeps = (work: WorkKey): FeedDep[] => [

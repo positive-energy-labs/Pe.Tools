@@ -11,11 +11,13 @@
  * blob is a dated gap.
  *
  * One spool file never stalls another sync. `validateAndQuarantineSpoolEntry` is the one owner of
- * what a spool entry is: an occurrence file that is not JSON, not an occurrence, misnamed or misdated
- * is set aside under `rejected/` together with every same-ID capture and digest file (Revit's
- * admission cap counts only top-level files, so nothing is left orphaned there); a malformed capture
- * or unverifiable digest is that sync's failed capture, with no blob. A file that cannot be read at
- * all (an I/O fault, not bad JSON) stays where it is for the next scan.
+ * what a spool entry is. A name is its exact suffix after a whole lowercase UUID stem; any other
+ * spool-suffixed name is set aside alone under `rejected/` and never claims the UUID it resembles. An
+ * occurrence file of a valid UUID that is not JSON, not an occurrence, misnamed or misdated is set
+ * aside together with exactly that UUID's capture and digest (Revit's admission cap counts only
+ * top-level files, so nothing is left orphaned there); a malformed capture or unverifiable digest is
+ * that sync's failed capture, with no blob. A file that cannot be read at all (an I/O fault, not bad
+ * JSON) stays where it is for the next scan, and so does a committed file that cannot be removed.
  *
  * The host never decides that a capture was lost. An occurrence without its capture waits, however
  * long the capture takes: only Revit can tell a slow capture from a dead writer, so a later Revit
@@ -182,18 +184,32 @@ const verifyCapture = (
 
 /** A spool file's same-ID siblings: Revit writes the occurrence first, then these. */
 const SIBLINGS = [".sync.json", ".capture.json", ".digest.json.gz"] as const;
-const stemOf = (name: string) => name.slice(0, name.indexOf("."));
+/** C# `Guid.ToString("D")` (`ElementVersionDigestContracts.OccurrenceFile`): lowercase, whole stem. */
+const UUID_D = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/**
+ * The occurrence UUID a top-level spool name belongs to: the stem before its exact recognized suffix,
+ * and only when that whole stem is a UUID. `undefined` = not a spool file at all (Revit's temporary
+ * names, the `rejected/` folder); `null` = a spool suffix on a malformed stem, which owns no siblings.
+ */
+const spoolIdOf = (name: string): string | null | undefined => {
+  const suffix = SIBLINGS.find((s) => name.endsWith(s));
+  if (suffix === undefined) return undefined;
+  const stem = name.slice(0, -suffix.length);
+  return UUID_D.test(stem) ? stem : null;
+};
+const MALFORMED_NAME =
+  "The name is not a sync spool name (<uuid>.sync.json, .capture.json, .digest.json.gz).";
 
 /**
- * Out of the top level, so it no longer counts against Revit's `MaxOccurrences` admission: the named
- * file and every same-ID sibling, never one without the others. A move that fails leaves that file in
- * place and says so; the next scan sets it aside again.
+ * Out of the top level, so they no longer count against Revit's `MaxOccurrences` admission: exactly
+ * the named files. A move that fails leaves that file in place and says so; the next scan sets it
+ * aside again.
  */
-const quarantine = (root: string, stem: string, reason: string) =>
+const quarantine = (root: string, files: ReadonlyArray<string>, reason: string) =>
   Effect.promise(async (): Promise<SpoolFileNote[]> => {
     await mkdir(join(root, REJECTED_DIR), { recursive: true }).catch(() => undefined);
     const notes = await Promise.all(
-      SIBLINGS.map((suffix) => `${stem}${suffix}`).map((file) =>
+      files.map((file) =>
         rename(join(root, file), join(root, REJECTED_DIR, file)).then(
           (): SpoolFileNote => ({ file, reason }),
           (e: NodeJS.ErrnoException): SpoolFileNote | null =>
@@ -204,6 +220,30 @@ const quarantine = (root: string, stem: string, reason: string) =>
       ),
     );
     return notes.filter((note): note is SpoolFileNote => note !== null);
+  });
+/** An invalid occurrence file of a well-formed UUID, with exactly that UUID's capture and digest. */
+const siblingsOf = (id: string) => SIBLINGS.map((suffix) => `${id}${suffix}`);
+
+/**
+ * Remove a committed sync's spool files, the occurrence first (a host killed mid-delete leaves only
+ * capture files, swept on the next scan). Each file alone: a fault (a directory squatting on the name,
+ * a permission) is that file's note for the next scan, never a recursive delete and never a stop.
+ */
+const forget = (root: string, id: string) =>
+  Effect.promise(async (): Promise<SpoolFileNote[]> => {
+    const remove = (file: string) =>
+      rm(join(root, file), { force: true }).then(
+        (): SpoolFileNote | null => null,
+        (e: unknown): SpoolFileNote => ({
+          file,
+          reason: `Committed, but the file could not be removed; the next scan retries: ${String(e)}`,
+        }),
+      );
+    const first = await remove(`${id}.sync.json`);
+    // The occurrence stays: its siblings stay with it, so the next scan sees one committed triple.
+    if (first) return [first];
+    const rest = await Promise.all([`${id}.capture.json`, `${id}.digest.json.gz`].map(remove));
+    return rest.filter((note): note is SpoolFileNote => note !== null);
   });
 
 /** What one occurrence file is, decided before a byte of it is stored. */
@@ -230,9 +270,11 @@ const validateAndQuarantineSpoolEntry = Effect.fn("SyncHandoff.validate")(functi
   name: string,
   committed: (id: string) => Effect.Effect<boolean, Refused>,
 ): Effect.fn.Return<SpoolEntry, Refused> {
-  const stem = stemOf(name);
-  const reject = (reason: string) =>
-    Effect.map(quarantine(root, stem, reason), (notes) => ({ kind: "rejected" as const, notes }));
+  const stem = spoolIdOf(name);
+  const reject = (reason: string, files = stem ? siblingsOf(stem) : [name]) =>
+    Effect.map(quarantine(root, files, reason), (notes) => ({ kind: "rejected" as const, notes }));
+  // A malformed name is only itself: it never claims the files of the UUID it resembles.
+  if (!stem) return yield* reject(MALFORMED_NAME);
   const file = yield* readSpoolJson(join(root, name));
   if (file.kind === "missing") return { kind: "gone" };
   if (file.kind === "unreadable")
@@ -311,45 +353,45 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
       .pipe(
         Effect.mapError(() => refused("sync.spool", 503, "Sync occurrences could not be read")),
       );
-  // The occurrence file goes first: a host killed mid-delete leaves only capture files, swept below.
-  const forget = (id: string) =>
-    io("Sync spool files could not be removed", async () => {
-      await rm(join(root, `${id}.sync.json`), { force: true });
-      await Promise.all(
-        [`${id}.capture.json`, `${id}.digest.json.gz`].map((f) =>
-          rm(join(root, f), { force: true }),
-        ),
-      );
+  const forgotten = (id: string) =>
+    Effect.map(forget(root, id), (notes) => {
+      unreadable.push(...notes);
+      return id;
     });
-  for (const name of names.filter((n) => n.endsWith(".sync.json")).sort()) {
+  const occurrenceNames = names.filter((n) => n.endsWith(".sync.json")).sort();
+  for (const name of occurrenceNames) {
     const entry = yield* validateAndQuarantineSpoolEntry(root, name, committed);
     if (entry.kind === "gone") continue;
     if (entry.kind === "unreadable") unreadable.push(entry.note);
     else if (entry.kind === "rejected") rejected.push(...entry.notes);
     else if (entry.kind === "waiting") waiting.push(entry.id);
-    else if (entry.kind === "committed") {
-      yield* forget(entry.id);
-      imported.push(entry.id);
-    } else imported.push(yield* commitOccurrence(entry, hooks).pipe(Effect.tap(forget)));
+    else if (entry.kind === "committed") imported.push(yield* forgotten(entry.id));
+    else imported.push(yield* commitOccurrence(entry, hooks).pipe(Effect.flatMap(forgotten)));
   }
   // Capture files whose occurrence file is gone. Revit writes the occurrence first and only the host
   // removes it, so one that is absent now (looked up again: it may have landed after the listing) was
-  // committed (forgotten here) or set aside (its late siblings join it under `rejected/`).
-  const occurrences = new Set(names.filter((n) => n.endsWith(".sync.json")));
+  // committed (forgotten here) or set aside (its late siblings join it under `rejected/`). A capture
+  // name with a malformed stem belongs to no occurrence and is set aside alone.
+  const occurrences = new Set(occurrenceNames);
+  const captures = names.filter((n) => !n.endsWith(".sync.json") && spoolIdOf(n) !== undefined);
+  const misnamed = captures.filter((n) => spoolIdOf(n) === null).sort();
+  if (misnamed.length > 0) rejected.push(...(yield* quarantine(root, misnamed, MALFORMED_NAME)));
   const orphans = new Set(
-    names
-      .filter((n) => /\.(capture\.json|digest\.json\.gz)$/.test(n))
-      .map(stemOf)
+    captures
+      .map(spoolIdOf)
+      .filter((id): id is string => typeof id === "string")
       .filter((id) => !occurrences.has(`${id}.sync.json`)),
   );
   for (const id of [...orphans].sort()) {
-    if (yield* committed(id)) yield* forget(id);
+    if (yield* committed(id)) yield* forgotten(id);
     else if (
       !(yield* readSpoolBytes(join(root, `${id}.sync.json`)).pipe(
         Effect.map((f) => f.kind !== "missing"),
       ))
     )
-      rejected.push(...(yield* quarantine(root, id, "no occurrence file and no committed sync")));
+      rejected.push(
+        ...(yield* quarantine(root, siblingsOf(id), "no occurrence file and no committed sync")),
+      );
   }
   return { imported, waiting, rejected, unreadable };
 });

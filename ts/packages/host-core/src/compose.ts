@@ -15,7 +15,7 @@ import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
-import { Clock, Context, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Stream } from "effect";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
 import {
@@ -30,11 +30,11 @@ import {
   homeReadLayer,
   homesServiceLayer,
   contentDeps,
-  insertReadingFacts,
   spelled,
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
+import { makePublishMoved } from "./reads/reading-facts.ts";
 import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
@@ -135,24 +135,10 @@ const openStamp = ({ act: { fence } }: FleetDocument) =>
  */
 const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const clock = yield* FactClock;
-    const db = yield* AuthorityDb;
     const fleet = yield* RevitFleet;
     const content = yield* ContentStore;
-    const commit = (deps: Iterable<FeedDep>) =>
-      Effect.gen(function* () {
-        const list = [...deps];
-        if (!list.length) return;
-        const nowMs = yield* Clock.currentTimeMillis;
-        // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
-        // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
-        const committed = yield* db
-          .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
-          .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
-        for (const entry of committed) {
-          yield* clock.commit(entry.dep, entry.seq);
-        }
-      });
+    const publish = yield* makePublishMoved;
+    const commit = (deps: Iterable<FeedDep>) => publish([...deps]);
 
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.

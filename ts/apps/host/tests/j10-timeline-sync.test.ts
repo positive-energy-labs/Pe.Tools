@@ -23,10 +23,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
+import { obstructionIds } from "@pe/host-core/selection";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import {
   AFTER,
@@ -39,7 +39,18 @@ import {
   ductPicture,
   sweep,
 } from "./j10-world.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import {
+  at,
+  boot,
+  call,
+  human,
+  imported,
+  ok,
+  spoolOf,
+  syncRows,
+  timeline as timelineOf,
+  type Host,
+} from "./j10-door.ts";
 import { REPO_ROOT, RUNNER_BINARY } from "./space-fixtures.ts";
 import { sha } from "./space-snapshot-fixtures.ts";
 import {
@@ -53,61 +64,10 @@ import {
 } from "./sync-spool-fixtures.ts";
 
 const DOC = local2;
-type Host = Awaited<ReturnType<typeof bootSpaceHost>>;
-const human = mintContext({ kind: "human", via: "local" });
-const at = (minute: number) => `2026-12-17T11:${String(minute).padStart(2, "0")}:00.000Z`;
+const timeline = (host: Host, document: typeof DOC = DOC) => timelineOf(host, document);
 const MISSED = "Revit process 4242 exited before writing this sync's capture";
-const spoolOf = (stateDir: string) => join(stateDir, "cache", "sync-spool");
 /** Only the runner's own elapsed time differs between two identical asks. */
 const stable = (value: unknown) => JSON.stringify(value, (k, v) => (k === "ms" ? undefined : v));
-
-const boot = (
-  stateRoot: string,
-  doc: typeof DOC,
-  sessions: boolean,
-  reply: () => unknown = () => null,
-) =>
-  bootSpaceHost({
-    stateRoot,
-    doc,
-    fence: FENCE,
-    sessions,
-    reply: (key) => (key.startsWith("revit.detail.space-") ? reply() : null),
-  });
-const ok = async (host: Host, path: string, body: unknown, status = 200) => {
-  const res = await host.http(path, body, human);
-  expect(res.status, res.text).toBe(status);
-  return res.json;
-};
-const call = (host: Host, key: string, request: unknown, status = 200, extra = {}) =>
-  host
-    .http("/call", { key, request }, human, undefined, extra)
-    .then((res) => (expect(res.status, res.text).toBe(status), res.json));
-const timeline = async (host: Host, document = DOC) =>
-  (await ok(host, "/pe/reads/value", { read: "shell.timeline", args: { document } })).value
-    .events as Array<Record<string, any>>;
-/** The boot scan runs beside startup; it is done when only set-aside files remain. */
-const imported = async (stateDir: string) => {
-  const deadline = Date.now() + 10_000;
-  while (readdirSync(spoolOf(stateDir)).some((f) => f !== "rejected")) {
-    if (Date.now() > deadline)
-      throw new Error(`Spool not imported: ${readdirSync(spoolOf(stateDir)).join(", ")}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
-};
-const syncRows = (dbPath: string) => {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    return (
-      db.prepare("SELECT key, value FROM kv WHERE ns = 'sync_occ'").all() as Array<{
-        key: string;
-        value: string;
-      }>
-    ).map((r) => ({ id: r.key, ...JSON.parse(r.value) }));
-  } finally {
-    db.close();
-  }
-};
 
 /** An actual Pea process, with a credential minted by this isolated host. */
 async function pea(host: Host, key: string, request: unknown) {
@@ -241,20 +201,24 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
       ],
     ]);
     const forks = Object.fromEntries(byKind("alternative-fork").map((e) => [e.label, e]));
-    const rejected = `Pinned crossing ${pin.id} is full-blocked by ${duct.uniqueId}`;
+    // The fork's own revision 0 kept the pin: an observation, never a recorded rejection.
+    const blocked = `Pinned crossing ${pin.id} observed full-blocked by ${duct.uniqueId}`;
     expect(forks["Alternative B"]!.target).toEqual({
       kind: "alternative",
       id: b.alternativeId,
-      revision: 1,
+      revision: 0,
       basePointId: point.id,
       pins: [pin.id],
-      reason: rejected,
+      evidence: [{ kind: "blocked-crossing", subject: pin.id, state: null, text: blocked }],
     });
-    expect(forks["Alternative B"]!.detail).toBe(`Rejected: ${rejected}`);
+    expect(forks["Alternative B"]!.detail).toBe(
+      `Forked from History point ${point.id}; ${blocked}`,
+    );
     expect(forks["Alternative A"]!.target).toMatchObject({
       id: a.alternativeId,
+      revision: 0,
       pins: [],
-      reason: null,
+      evidence: [],
     });
     expect(byKind("document-sync").map((e) => [e.source.id, e.target.observations])).toEqual([
       [s1, [obs9]],
@@ -290,12 +254,17 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
       [SPACE_PROPOSALS_ROUTE, "left", []],
     ]);
     // Both sides answer B's crossing over the same base capture through Pe.Space: the duct blocks.
+    // The whole answers differ only in what A's world holds (its proposed pipe's category).
     const spatial = http.diff.measurementChanges.find((m: any) => m.kind === "spatial");
-    expect(spatial).toMatchObject({
-      left: { status: "answered", verdict: "full-blocked", obstructions: [duct.uniqueId] },
-      right: { status: "answered", verdict: "full-blocked", obstructions: [duct.uniqueId] },
-      changed: false,
-    });
+    const blockers = (side: any) => [side.answer.verdict, obstructionIds(side.answer.obstructions)];
+    expect([blockers(spatial.left), blockers(spatial.right)]).toEqual([
+      ["full-blocked", [duct.uniqueId]],
+      ["full-blocked", [duct.uniqueId]],
+    ]);
+    expect([spatial.left.answer.evidence.resolved.categories.length, spatial.changed]).toEqual([
+      2,
+      true,
+    ]);
     // A's own pipe is in A's world and not in the point's: the proposal is what blocks there.
     const ap = await call(host, "decision.compare", {
       document: DOC,
@@ -303,11 +272,12 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
       right: { kind: "point", pointId: point.id },
       question: sweep([PIPE.shape.run.start, PIPE.shape.run.end]),
     });
-    expect(ap.diff.measurementChanges.find((m: any) => m.kind === "spatial")).toMatchObject({
-      left: { verdict: "full-blocked", obstructions: [PIPE.id] },
-      right: { verdict: "full-clear", obstructions: [] },
-      changed: true,
-    });
+    const pipeSweep = ap.diff.measurementChanges.find((m: any) => m.kind === "spatial");
+    expect([blockers(pipeSweep.left), blockers(pipeSweep.right), pipeSweep.changed]).toEqual([
+      ["full-blocked", [PIPE.id]],
+      ["full-clear", []],
+      true,
+    ]);
     // A point of another document is refused by name, never resolved against this one.
     const foreign = await call(host, "decision.compare", { ...ab, document: local1 }, 409);
     expect(foreign.error.code).toBe("selection.document-mismatch");
@@ -422,13 +392,16 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
         checks: [
           expect.objectContaining({ kind: "edit", id: PIPE.id, obstructions: [beam.uniqueId] }),
         ],
+        unknowns: [],
       },
     ]);
     const others = Object.fromEntries(
       impact.otherAlternatives.map((o: any) => [o.alternative.name, o]),
     );
+    expect(impact.evaluationScope).toBe("observed-post-sync-path");
     expect(others.B).toMatchObject({
       status: "unaffected",
+      unknowns: [],
       checks: [{ kind: "pin", id: pin.id, verdict: "full-blocked", obstructions: [duct.uniqueId] }],
     });
     expect(others.C).toMatchObject({ status: "unaffected", checks: [] });
@@ -536,7 +509,9 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
     expect(after.filter((e) => e.kind === "history-point").map((e) => e.target.id)).toEqual([
       point.id,
     ]);
-    expect(after.find((e) => e.target?.id === b.alternativeId)?.target.reason).toBe(rejected);
+    expect(after.find((e) => e.target?.id === b.alternativeId)?.target.evidence).toEqual([
+      { kind: "blocked-crossing", subject: pin.id, state: null, text: blocked },
+    ]);
     expect(stable(await call(host, "decision.compare", ab))).toBe(stable(http));
     expect(
       stable(

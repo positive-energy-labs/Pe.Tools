@@ -591,15 +591,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const workHistory = await Promise.all(
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
-    const syncs = await runPort(
-      timelineSyncs([...keys]).pipe(
-        Effect.provideService(AuthorityDb, authorityDb),
-        Effect.provideService(SpaceObservations, spaceObservations),
-      ),
-    );
+    const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
     // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
     const design = await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)));
-    return projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design);
+    return {
+      view: projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design),
+      documents: [...keys],
+    };
   };
   const stopFeedSources = yield* publishFeedSources(facts, {
     workspace: routes.workspace,

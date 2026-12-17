@@ -428,6 +428,8 @@ export interface PointView {
    * whose `commitSeq` is at or below it (committed before the seal). Rehearsals never count.
    */
   readonly observedThrough: number;
+  /** Pin membership, as one watermark: the pins committed before the seal (`space/pin-seq.ts`). */
+  readonly pinnedThrough: number;
   readonly gaps: ReadonlyArray<PointGap>;
 }
 export class CheckpointHistory extends Context.Service<

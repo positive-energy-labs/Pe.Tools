@@ -28,6 +28,8 @@ import { workAddress } from "../journal/json.ts";
 import { authorOf, readWork } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { readKv } from "../space/observations.ts";
+import { makePublishMoved } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { parameterValuesDocSchema, type ParameterValue } from "../selection/targets.ts";
 import { mergeAdoption, type AdoptionResolution, type MergedConflict } from "./adoption.ts";
 import {
@@ -138,6 +140,9 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
   const routes = yield* WorkRoutes;
   const workWrite = yield* WorkWrite;
+  // Fork, revision and adoption move the document's Timeline (`feedDep.document`).
+  const publishMoved = yield* makePublishMoved;
+  const moved = (document: DocumentKey) => publishMoved([feedDep.document(document)]);
 
   // The canonical owner's own rules: a staged value is keyed by its target, nothing else.
   yield* Effect.acquireRelease(
@@ -324,6 +329,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         507,
         `A document keeps at most ${MAX_ALTERNATIVES_PER_DOCUMENT} alternatives`,
       );
+    yield* moved(input.document);
     return yield* view(head, rev);
   });
 
@@ -427,6 +433,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         409,
         `Alternative '${head.name}' moved; re-read it`,
       );
+    yield* moved(head.document);
     return yield* view(nextHead, rev);
   });
 
@@ -529,6 +536,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
             });
           })
           .pipe(Effect.ignore);
+        yield* moved(head.document);
       }
       return result;
     }

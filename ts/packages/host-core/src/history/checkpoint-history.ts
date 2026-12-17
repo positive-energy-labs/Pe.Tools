@@ -36,6 +36,9 @@ import {
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { newestRead, SpaceObservations } from "../space/observations.ts";
+import { pinsCommittedThrough } from "../space/pin-seq.ts";
+import { makePublishMoved } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { SPACE_QUERY_READ } from "../space/replay.ts";
 import {
   answerKey,
@@ -139,6 +142,8 @@ const storedPointSchema = z.object({
   reason: reasonSchema,
   /** Space membership watermark: the observation store's `committedThrough` at seal. */
   observedThrough: z.number().int().nonnegative(),
+  /** Pin membership watermark: the last pin sequence committed before this point's own commit. */
+  pinnedThrough: z.number().int().nonnegative(),
   basisId: z.string().nullable(),
 });
 
@@ -339,6 +344,8 @@ export const makeCheckpointHistory: Effect.Effect<
   const workRoutes = yield* WorkRoutes;
   const observations = yield* SpaceObservations;
   const blobs = yield* BlobStore;
+  // A sealed point moves its document's Timeline (`feedDep.document`).
+  const publishMoved = yield* makePublishMoved;
   const rawLimits = yield* CheckpointHistoryLimits;
   const openingOf = yield* HistoryOpening;
   const maxBytes = Math.max(0, Math.trunc(rawLimits.maxBytes));
@@ -744,7 +751,9 @@ export const makeCheckpointHistory: Effect.Effect<
           reason,
           basisId,
         };
-        const pointJson = JSON.stringify({ ...point, observedThrough });
+        // Read inside the seal's own transaction: exactly the pins committed before it.
+        const pinnedThrough = pinsCommittedThrough(tx);
+        const pointJson = JSON.stringify({ ...point, observedThrough, pinnedThrough });
 
         // Identify oldest points to prune if retention exceeds `maxPointsPerDocument`.
         const excess = Math.max(0, docCount + 1 - maxPointsPerDocument);
@@ -1019,6 +1028,7 @@ export const makeCheckpointHistory: Effect.Effect<
     }
     // The point now holds them; the next point inherits them through `at` rather than storing them again.
     yield* Effect.sync(() => uncertain.delete(document));
+    yield* publishMoved([feedDep.document(document)]);
     return commitResult.point;
   });
 
@@ -1197,7 +1207,7 @@ export const makeCheckpointHistory: Effect.Effect<
       }
       const parsed = storedPointSchema.safeParse(raw);
       if (parsed.success && parsed.data.document === document) {
-        const { observedThrough: _, ...point } = parsed.data;
+        const { observedThrough: _, pinnedThrough: __, ...point } = parsed.data;
         points.push(point);
       }
     }
@@ -1321,8 +1331,8 @@ export const makeCheckpointHistory: Effect.Effect<
       work.push({ key, revision, sha256: blobSha, sizeBytes, doc: doc.value });
     }
 
-    const { observedThrough, ...stored } = point.data;
-    return Option.some({ point: stored, publications, work, observedThrough, gaps });
+    const { observedThrough, pinnedThrough, ...stored } = point.data;
+    return Option.some({ point: stored, publications, work, observedThrough, pinnedThrough, gaps });
   });
 
   const stopped = (document: DocumentKey) =>
