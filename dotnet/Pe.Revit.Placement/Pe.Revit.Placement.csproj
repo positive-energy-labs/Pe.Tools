@@ -34,6 +34,7 @@
         <ProjectReference Include="..\Pe.Revit.DocumentData\Pe.Revit.DocumentData.csproj"/>
         <ProjectReference Include="..\Pe.Revit.Space\Pe.Revit.Space.csproj"/>
         <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj"/>
+        <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj"/>
     </ItemGroup>
 
 </Project>

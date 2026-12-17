@@ -1,3 +1,4 @@
+using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Space;
 using Pe.Space.Routing;
 
@@ -47,9 +48,21 @@ internal static class Engine
         if (route == null)
         {
             var why = Refusal(space, trunk, it.MaxBends);
+            var best = trunk.Advisory.FirstOrDefault();
+            var blocker = best != null ? space.Blocker(best) : null;
+            var terminalSubjects = new HashSet<SubjectExclusion>(
+                terms.Select(t => Clearance.SubjectOf(doc, t.c.Owner)));
+            var failureKind = best?.Obstacle is { } obs && terminalSubjects.Contains(obs)
+                ? PlacementFailureKind.TerminalLoop
+                : best?.Verdict == RouteVerdict.Blocked
+                    ? PlacementFailureKind.Collision
+                    : PlacementFailureKind.UnresolvedCheck;
             Say("TRUNK REFUSED: " + why);
             // Holds for a caught refusal too: DuctPlacer.Solve owns the unit that deleted the old draft.
-            throw new PlacementRefusedException("SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why);
+            throw new PlacementRefusedException(
+                "SOLVE FAILED (this solve's unit rolled back; previous draft intact): " + why,
+                failureKind: failureKind,
+                blocker: blocker);
         }
         var dto = new SolveDto
         {

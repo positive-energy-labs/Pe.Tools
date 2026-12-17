@@ -151,8 +151,9 @@ internal static class TK
         throw new InvalidOperationException($"trunk.{name} must be [x,y] or {{\"element\": id}}.");
     }
 
-    static Level TryResolveLevel(Document doc, string q)
+    public static Level? TryResolveLevel(Document doc, string q)
     {
+        if (string.IsNullOrWhiteSpace(q)) return null;
         var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
         if (long.TryParse(q, out var id))
         {
@@ -170,8 +171,9 @@ internal static class TK
         throw new InvalidOperationException($"level '{q}' not found. Valid: {string.Join(", ", levels.OrderBy(l => l.Elevation).Select(l => l.Name))}");
     }
 
-    public static MechanicalSystemType ResolveSystem(Document doc, string q)
+    public static MechanicalSystemType? TryResolveSystem(Document doc, string q)
     {
+        if (string.IsNullOrWhiteSpace(q)) return null;
         var all = new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>().ToList();
         if (long.TryParse(q, out var id))
         {
@@ -183,8 +185,48 @@ internal static class TK
         var exact = all.FirstOrDefault(s => s.Name.Equals(q, StringComparison.OrdinalIgnoreCase));
         if (exact != null) return exact;
         var hits = all.Where(s => s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (hits.Count == 1) return hits[0];
+        return hits.Count == 1 ? hits[0] : null;
+    }
+
+    public static MechanicalSystemType ResolveSystem(Document doc, string q)
+    {
+        var hit = TryResolveSystem(doc, q);
+        if (hit != null) return hit;
+        var all = new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>().ToList();
+        var hits = all.Where(s => s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         throw new InvalidOperationException($"system '{q}' matched {hits.Count} of: {string.Join(", ", all.Select(s => s.Name))}");
+    }
+
+    /// <summary>Inspects target metadata (system name, terminal IDs, connect flag) from intent JSON without mutating.</summary>
+    public static bool TryInspectIntentTargets(
+        string json,
+        out string systemName,
+        out List<long> terminals,
+        out bool connect,
+        out string? error
+    ) {
+        systemName = "Supply Air";
+        terminals = new List<long>();
+        connect = true;
+        error = null;
+        if (string.IsNullOrWhiteSpace(json)) {
+            error = "intent JSON is empty.";
+            return false;
+        }
+        JObject root;
+        try { root = JObject.Parse(json); }
+        catch (JsonReaderException ex) { error = $"intent JSON is not valid JSON: {ex.Message}"; return false; }
+
+        systemName = Str(root, "system") ?? "Supply Air";
+        if (root.TryGetValue("branches", out var branchesToken) && branchesToken is JObject br) {
+            connect = Bool(br, "connect") ?? true;
+            if (br.TryGetValue("terminals", out var terminalsToken) && terminalsToken is JArray terms) {
+                foreach (var value in terms) {
+                    if (value.Type == JTokenType.Integer) terminals.Add(value.Value<long>());
+                }
+            }
+        }
+        return true;
     }
 
     public static DuctType ResolveDuctType(Document doc, string q)

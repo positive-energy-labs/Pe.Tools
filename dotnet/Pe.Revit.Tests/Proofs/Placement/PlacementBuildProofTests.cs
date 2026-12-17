@@ -1,0 +1,401 @@
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.DB.Structure;
+using Pe.App.Host;
+using Pe.Revit.Extensions.FamDocument;
+using Pe.Revit.Loader.Documents;
+using Pe.Revit.Placement;
+using Pe.Shared.RevitData.Placement;
+using System.IO;
+using static Pe.Revit.Tests.PlacementFixture;
+
+namespace Pe.Revit.Tests;
+
+/// <summary>
+///     J11 Revit-backed placement build proofs (Settled Decision #1, FE #3 lookalike preservation,
+///     FE #4 terminal loop-back guard, live target recheck, Keep, and Save+Reopen).
+///     Runs through the single native bridge owner (<see cref="PlacementBuildOps.Execute" /> ->
+///     <see cref="DuctPlacer.ExecuteBuild" />).
+/// </summary>
+public sealed class PlacementBuildProofTests {
+    [Test]
+    public void Manual_conversion_refuses_late_blocker_with_zero_residue_and_preserves_unrelated_lookalike_placeholder(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var lookalike = PlantLookalike(f, out var lookalikeUid);
+        var terminalId = f.Terminal();
+        var levelKey = f.Level.Id.Value().ToString();
+
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve,
+            levelKey,
+            PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [terminalId]),
+            ExpectedDocumentKey: PeDocumentIdentity.KeyOf(f.Doc).Value,
+            ExpectedTerminalIds: [terminalId]));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(solved), Is.Empty);
+        lookalike("Solve");
+
+        Pipe? blocker = null;
+        f.Edit(() => blocker = f.CrossPipe(0, f.Z));
+        var before = f.Snapshot();
+
+        var refused = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert,
+            levelKey,
+            PlacementBuildMode.Manual,
+            ExpectedDocumentKey: PeDocumentIdentity.KeyOf(f.Doc).Value,
+            ExpectedTerminalIds: [terminalId],
+            ExpectedGeneration: solved.Generation));
+
+        Assert.That(refused.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(refused.FailureKind, Is.EqualTo(PlacementFailureKind.Collision));
+        Assert.That(refused.Kept, Is.False);
+        Assert.That(refused.Replaceable, Is.False);
+        Assert.That(refused.DraftRetained, Is.True);
+        Assert.That(refused.ResidueCount, Is.Zero);
+        Assert.That(refused.PlacedElementIds, Is.Empty);
+        Assert.That(refused.Blocker, Does.Contain(blocker!.Id.Value().ToString()));
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
+
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "exact prior draft restored with zero residue");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty);
+        Assert.That(f.Port(terminalId).IsConnected, Is.False);
+        lookalike("Refused manual Convert on late blocker");
+        Assert.That(f.Doc.GetElement(lookalikeUid), Is.Not.Null);
+    }
+
+    [Test]
+    public void Manual_conversion_refuses_joint_failure_with_zero_residue_and_preserves_unrelated_lookalike_placeholder(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var lookalike = PlantLookalike(f, out _);
+        var terminalId = f.Terminal();
+        var levelKey = f.Level.Id.Value().ToString();
+
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve,
+            levelKey,
+            PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [terminalId])));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
+
+        // Drag branch start off trunk so takeoff joint fails during conversion.
+        var branch = f.Placeholders.Single(d => Mark(d) == $"{terminalId}#0");
+        var end = LineOf(branch).GetEndPoint(1);
+        f.Edit(() => ((LocationCurve)branch.Location).Curve = Line.CreateBound(new XYZ(LineOf(branch).GetEndPoint(0).X, 3, end.Z), end));
+        var before = f.Snapshot();
+
+        var refused = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert,
+            levelKey,
+            PlacementBuildMode.Manual,
+            ExpectedGeneration: solved.Generation));
+
+        Assert.That(refused.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(refused.FailureKind, Is.EqualTo(PlacementFailureKind.JointFailure));
+        Assert.That(refused.DraftRetained, Is.True);
+        Assert.That(refused.ResidueCount, Is.Zero);
+        Assert.That(refused.PlacedElementIds, Is.Empty);
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty);
+        Assert.That(f.Port(terminalId).IsConnected, Is.False);
+        lookalike("Refused manual Convert on joint failure");
+    }
+
+    [Test]
+    public void Route_back_through_connected_terminal_is_refused_with_zero_residue(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var terminalId = f.Terminal(heightFt: 4, topFt: 2);
+        var port = f.Port(terminalId).Origin;
+        var levelKey = f.Level.Id.Value().ToString();
+
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve,
+            levelKey,
+            PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [terminalId])));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
+
+        var branch = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{terminalId}#")).OrderBy(Index).ToArray();
+        Assert.That(branch, Has.Length.EqualTo(4));
+        var branchIds = branch.Select(d => d.Id).ToArray();
+        var ends = branch.Select(LineOf).Select(l => (A: l.GetEndPoint(0), B: l.GetEndPoint(1))).ToArray();
+        var start = ends[0].A;
+        var over = ends[^1].A.Z;
+
+        // Route the first run straight back through the connected terminal body before rising and coming back down onto it.
+        XYZ[] loopBack = [start, new(start.X, port.Y + 4, start.Z), new(start.X, port.Y + 4, over), ends[^1].A, port];
+        f.Edit(() => {
+            for (var i = 0; i < branchIds.Length; i++)
+                ((LocationCurve)f.Doc.GetElement(branchIds[i]).Location).Curve = Line.CreateBound(loopBack[i], loopBack[i + 1]);
+        });
+        var before = f.Snapshot();
+
+        var refused = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert,
+            levelKey,
+            PlacementBuildMode.Manual,
+            ExpectedGeneration: solved.Generation));
+
+        Assert.That(refused.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(refused.FailureKind, Is.EqualTo(PlacementFailureKind.TerminalLoop));
+        Assert.That(refused.DraftRetained, Is.True);
+        Assert.That(refused.ResidueCount, Is.Zero);
+        Assert.That(refused.PlacedElementIds, Is.Empty);
+        Assert.That(refused.Blocker, Does.Contain(terminalId.ToString()));
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty);
+        Assert.That(f.Port(terminalId).IsConnected, Is.False);
+
+        // Also prove VerbRoute.BranchTo never flips a side-facing terminal's outward normal into its body.
+        var sideTerminalId = PlaceSideFacingTerminal(f, ui, x: 10, y: 10);
+        var sidePort = f.Port(sideTerminalId);
+        Assert.That(sidePort.CoordinateSystem.BasisZ.X, Is.GreaterThan(0.99), "connector faces +X");
+        // Trunk runs behind the terminal at x = 0..4 (on the -X side).
+        var preview = f.Write(() => f.Verbs().StartAt(2, 0).Toward(2, 20).BranchTo(sideTerminalId, stubFt: 1.5).Commit());
+        var stubPlaceholder = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{sideTerminalId}#")).OrderBy(Index).Last();
+        var stubLine = LineOf(stubPlaceholder);
+        Assert.That(stubLine.GetEndPoint(0).X, Is.GreaterThan(sidePort.Origin.X),
+            "stub must start on the outward (+X) side of the connector face, never flipped behind the terminal body");
+        Console.WriteLine(preview);
+    }
+
+    [Test]
+    public void Build_winner_flow_remove_blocker_convert_verify_joints_and_clearance_keep_undo_reopen(UIApplication ui) {
+        var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("placement-j11-winner");
+        var savedPath = Path.Combine(root, "Winner.rvt");
+        long terminalId;
+        IReadOnlyList<string> keptUniqueIds;
+
+        using (var f = new PlacementFixture(ui, root)) {
+            f.Doc.SaveAs(savedPath);
+            var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+            var levelKey = f.Level.Id.Value().ToString();
+            terminalId = f.Terminal();
+
+            var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+                PlacementBuildAction.Solve,
+                levelKey,
+                PlacementBuildMode.Manual,
+                IntentJson: f.Intent(terminals: [terminalId]),
+                ExpectedDocumentKey: docKey,
+                ExpectedTerminalIds: [terminalId]));
+            Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
+            Assert.That(solved.TargetRecheck.Passed, Is.True);
+
+            // Inject late blocker -> refuse cleanly -> remove blocker -> convert manually.
+            Pipe? lateBlocker = null;
+            f.Edit(() => lateBlocker = f.CrossPipe(0, f.Z));
+            var blocked = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+                PlacementBuildAction.Convert,
+                levelKey,
+                PlacementBuildMode.Manual,
+                ExpectedDocumentKey: docKey,
+                ExpectedTerminalIds: [terminalId],
+                ExpectedGeneration: solved.Generation));
+            Assert.That(blocked.State, Is.EqualTo(PlacementBuildState.Refused));
+            Assert.That(blocked.FailureKind, Is.EqualTo(PlacementFailureKind.Collision));
+            Assert.That(blocked.DraftRetained, Is.True);
+            Assert.That(blocked.ResidueCount, Is.Zero);
+
+            f.Edit(() => f.Doc.Delete(lateBlocker!.Id));
+
+            var converted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+                PlacementBuildAction.Convert,
+                levelKey,
+                PlacementBuildMode.Manual,
+                ExpectedDocumentKey: docKey,
+                ExpectedTerminalIds: [terminalId],
+                ExpectedGeneration: solved.Generation));
+            Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted));
+            Assert.That(converted.Kept, Is.False);
+            Assert.That(converted.Replaceable, Is.True);
+            Assert.That(converted.JointsVerified, Is.True);
+            Assert.That(converted.ClearanceVerified, Is.True);
+            Assert.That(converted.PlacedElementIds, Is.Not.Empty);
+            Assert.That(PlacementBuildRules.ValidateSettledDecision1(converted), Is.Empty);
+            Assert.That(f.Record, Is.Not.Null, "converted increment stays replaceable until Keep");
+            _ = f.CheckBranch(terminalId, 10);
+
+            var kept = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+                PlacementBuildAction.Keep,
+                levelKey,
+                PlacementBuildMode.Manual,
+                ExpectedDocumentKey: docKey,
+                ExpectedTerminalIds: [terminalId],
+                ExpectedGeneration: converted.Generation));
+            Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Kept));
+            Assert.That(kept.Kept, Is.True);
+            Assert.That(kept.Replaceable, Is.False);
+            Assert.That(PlacementBuildRules.ValidateSettledDecision1(kept), Is.Empty);
+            Assert.That(f.Record, Is.Null, "Keep releases DraftIdentity");
+            Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
+            keptUniqueIds = kept.PlacedUniqueIds;
+            f.Doc.Save();
+        }
+
+        // Reopen saved document and prove kept elements + terminal connection survive intact.
+        using (var reopened = new PlacementFixture(ui, root, savedPath)) {
+            Assert.That(reopened.Record, Is.Null);
+            Assert.That(reopened.Placeholders, Is.Empty);
+            foreach (var uid in keptUniqueIds) {
+                var elem = reopened.Doc.GetElement(uid);
+                Assert.That(elem, Is.Not.Null, $"kept element {uid} survived reopen");
+                Assert.That(Tag(elem!), Is.EqualTo(KeptTag));
+            }
+            Assert.That(Peer(reopened.Port(terminalId)).Owner, Is.Not.Null);
+        }
+    }
+
+    [Test]
+    public void Automatic_conversion_keeps_clean_route_and_rolls_back_on_late_blocker_preserving_lookalike(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var lookalike = PlantLookalike(f, out _);
+        var terminalId = f.Terminal();
+        var levelKey = f.Level.Id.Value().ToString();
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+
+        // (1) Existing draft + late blocker -> automatic mode refuses with zero residue and retains draft + lookalike.
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [terminalId])));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
+
+        Pipe? blocker = null;
+        f.Edit(() => blocker = f.CrossPipe(0, f.Z));
+        var beforeDraft = f.Snapshot();
+
+        var autoRefusedExisting = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,
+            ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId], ExpectedGeneration: solved.Generation));
+        Assert.That(autoRefusedExisting.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(autoRefusedExisting.FailureKind, Is.EqualTo(PlacementFailureKind.Collision));
+        Assert.That(autoRefusedExisting.Kept, Is.False);
+        Assert.That(autoRefusedExisting.DraftRetained, Is.True);
+        Assert.That(autoRefusedExisting.ResidueCount, Is.Zero);
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(autoRefusedExisting), Is.Empty);
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeDraft));
+        lookalike("Automatic refusal on existing draft");
+
+        // (2) Remove blocker -> automatic mode atomically converts AND keeps, preserving lookalike.
+        f.Edit(() => f.Doc.Delete(blocker!.Id));
+        var autoKept = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,
+            ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId], ExpectedGeneration: solved.Generation));
+
+        Assert.That(autoKept.State, Is.EqualTo(PlacementBuildState.Kept));
+        Assert.That(autoKept.Kept, Is.True);
+        Assert.That(autoKept.Replaceable, Is.False);
+        Assert.That(autoKept.JointsVerified, Is.True);
+        Assert.That(autoKept.ClearanceVerified, Is.True);
+        Assert.That(autoKept.PlacedElementIds, Is.Not.Empty);
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(autoKept), Is.Empty);
+        Assert.That(f.Record, Is.Null);
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
+        Assert.That(Peer(f.Port(terminalId)).Owner, Is.Not.Null);
+        lookalike("Automatic convert + keep");
+    }
+
+    [Test]
+    public void PlacementBuildOps_live_target_recheck_refuses_wrong_document_or_missing_terminal_without_mutation(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var levelKey = f.Level.Id.Value().ToString();
+        var before = f.Snapshot();
+
+        var wrongDoc = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(), ExpectedDocumentKey: "doc:wrong-model"));
+        Assert.That(wrongDoc.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(wrongDoc.FailureKind, Is.EqualTo(PlacementFailureKind.TargetInvalid));
+        Assert.That(wrongDoc.TargetRecheck.Passed, Is.False);
+        Assert.That(wrongDoc.TargetRecheck.DocumentMatched, Is.False);
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+
+        var missingTerminal = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(), ExpectedTerminalIds: [99999999]));
+        Assert.That(missingTerminal.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(missingTerminal.FailureKind, Is.EqualTo(PlacementFailureKind.TargetInvalid));
+        Assert.That(missingTerminal.TargetRecheck.Passed, Is.False);
+        Assert.That(missingTerminal.TargetRecheck.CheckedTerminals.Single().Exists, Is.False);
+        Assert.That(f.Snapshot(), Is.EqualTo(before));
+
+        var returnTerminal = f.Terminal(system: DuctSystemType.ReturnAir);
+        var beforeReturn = f.Snapshot();
+        var incompatible = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [returnTerminal]), ExpectedTerminalIds: [returnTerminal]));
+        Assert.That(incompatible.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(incompatible.FailureKind, Is.EqualTo(PlacementFailureKind.TargetInvalid));
+        Assert.That(incompatible.TargetRecheck.CheckedTerminals.Single().SystemCompatible, Is.False);
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeReturn));
+
+        // Keep refuses an unconverted draft without changing any tag.
+        var drafted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent()));
+        Assert.That(drafted.State, Is.EqualTo(PlacementBuildState.Drafted));
+        var beforeKeep = f.Snapshot();
+        var refusedKeep = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Keep, levelKey, PlacementBuildMode.Manual));
+        Assert.That(refusedKeep.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(refusedKeep.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft));
+        Assert.That(refusedKeep.DraftRetained, Is.True);
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeKeep));
+    }
+
+    private static Action<string> PlantLookalike(PlacementFixture f, out string uid) {
+        Duct? made = null;
+        f.Edit(() => made = f.ManualPlaceholder(new XYZ(-5, -18, f.Z), new XYZ(5, -18, f.Z)));
+        var id = uid = made!.UniqueId;
+        var line = $"{LineOf(made).GetEndPoint(0)} -> {LineOf(made).GetEndPoint(1)}";
+        return step => {
+            var e = f.Doc.GetElement(id) as Duct;
+            Assert.That(e, Is.Not.Null, $"{step} deleted unrelated lookalike placeholder");
+            Assert.That(e!.IsPlaceholder, Is.True, $"{step} converted unrelated lookalike placeholder");
+            Assert.That(Tag(e), Is.EqualTo(DraftTag), $"{step} retagged unrelated lookalike placeholder");
+            Assert.That($"{LineOf(e).GetEndPoint(0)} -> {LineOf(e).GetEndPoint(1)}", Is.EqualTo(line), $"{step} moved unrelated lookalike placeholder");
+        };
+    }
+
+    private static long PlaceSideFacingTerminal(PlacementFixture f, UIApplication ui, double x, double y) {
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_DuctTerminal, "PlacementSideTerminal");
+        Family loaded;
+        try {
+            using (var tx = new Transaction(family, "Side port air terminal")) {
+                tx.Start();
+                var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
+                XYZ[] corners = [new(-0.5, -0.5, 0), new(0.5, -0.5, 0), new(0.5, 0.5, 0), new(-0.5, 0.5, 0)];
+                var profile = new CurveArray();
+                for (var i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+                var loops = new CurveArrArray();
+                loops.Append(profile);
+                var box = family.FamilyCreate.NewExtrusion(true, loops, plane, 1.0);
+                family.Regenerate();
+                var face = box.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>()
+                    .SelectMany(s => s.Faces.OfType<PlanarFace>()).Single(p => p.FaceNormal.X > 0.99);
+                var duct = ConnectorElement.CreateDuctConnector(family, DuctSystemType.SupplyAir, ConnectorProfileType.Round, face.Reference);
+                duct.get_Parameter(BuiltInParameter.CONNECTOR_DIAMETER).Set(8d / 12);
+                duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM).Set((int)FlowDirectionType.In);
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            loaded = family.LoadFamily(f.Doc, new DefaultFamilyLoadOptions());
+        } finally { family.Close(false); }
+
+        long id = 0;
+        var at = new XYZ(x, y, f.Z);
+        f.Edit(() => {
+            var symbol = (FamilySymbol)f.Doc.GetElement(loaded.GetFamilySymbolIds().Single());
+            if (!symbol.IsActive) symbol.Activate();
+            var fi = f.Doc.Create.NewFamilyInstance(at, symbol, f.Level, StructuralType.NonStructural);
+            f.Doc.Regenerate();
+            id = fi.Id.Value();
+            ElementTransformUtils.MoveElement(f.Doc, fi.Id, at - f.Port(id).Origin);
+        });
+        return id;
+    }
+}

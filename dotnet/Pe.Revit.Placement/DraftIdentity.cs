@@ -1,13 +1,21 @@
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
+using Pe.Shared.RevitData.Placement;
 using System.Security.Cryptography;
 
 namespace Pe.Revit.Placement;
 
 /// <summary>A Placement call refused and rolled its own unit back: the model holds the exact prior draft.</summary>
-public sealed class PlacementRefusedException(string message, Exception? inner = null)
-    : InvalidOperationException(message, inner);
+public sealed class PlacementRefusedException(
+    string message,
+    Exception? inner = null,
+    PlacementFailureKind failureKind = PlacementFailureKind.None,
+    string? blocker = null)
+    : InvalidOperationException(message, inner) {
+    public PlacementFailureKind FailureKind { get; } = failureKind;
+    public string? Blocker { get; } = blocker;
+}
 
 /// <summary>
 ///     The draft is the members its solve record names. The record (an ExtensibleStorage entity on one member, in the
@@ -67,20 +75,31 @@ internal static class DraftIdentity {
     /// <summary>The solve record of the current draft or converted increment, or null. Comparison only.</summary>
     internal static SolveDto? Read(Document doc) => Find(doc)?.Solve;
 
+    /// <summary>True when an active Placement record currently holds unconverted placeholder ducts.</summary>
+    internal static bool HasPlaceholderDraft(Document doc) {
+        try {
+            var draft = Find(doc);
+            return draft != null && draft.Members.Length > 0 && draft.Members.All(m => m is Duct { IsPlaceholder: true });
+        } catch (PlacementRefusedException) {
+            return false;
+        }
+    }
+
     /// <summary>The current record's members still in the model (empty without a record): the route's own.</summary>
     internal static IReadOnlyList<Element> Members(Document doc) => Find(doc)?.Members ?? [];
 
     /// <summary>The live draft's solve record and its placeholders, refused unless its identity still holds.</summary>
     internal static (SolveDto Solve, Duct[] Placeholders) Require(Document doc, Level level) {
-        var draft = Find(doc) ?? throw new PlacementRefusedException("No draft in the model. Call Solve() or a verbs Commit() first.");
+        var draft = Find(doc) ?? throw new PlacementRefusedException("No draft in the model. Call Solve() or a verbs Commit() first.", failureKind: PlacementFailureKind.StaleDraft);
         if (draft.Members.Any(m => m is not Duct { IsPlaceholder: true }))
-            throw new PlacementRefusedException("Draft already converted. Call Keep() to retain it or Solve() to replace it.");
+            throw new PlacementRefusedException("Draft already converted. Call Keep() to retain it or Solve() to replace it.", failureKind: PlacementFailureKind.StaleDraft);
         var placeholders = draft.Members.Cast<Duct>().ToArray();
-        if (draft.Solve?.Incomplete is { } incomplete) throw new PlacementRefusedException("Incomplete draft. " + incomplete);
+        if (draft.Solve?.Incomplete is { } incomplete) throw new PlacementRefusedException("Incomplete draft. " + incomplete, failureKind: PlacementFailureKind.UnresolvedCheck);
         if (draft.Solve == null || draft.Solve.LevelId != level.Id.Value() || placeholders.Length != draft.Owned.Count
             || Copies(doc, draft).Count > 0 || draft.Digest != Digest(doc, draft.Solve, placeholders))
             throw new PlacementRefusedException(
-                "stale draft: document, level, solve, terminal or draft members changed. Re-run Solve() before Commit().");
+                "stale draft: document, level, solve, terminal or draft members changed. Re-run Solve() before Commit().",
+                failureKind: PlacementFailureKind.StaleDraft);
         return (draft.Solve, placeholders);
     }
 
@@ -96,28 +115,30 @@ internal static class DraftIdentity {
 
     /// <summary>Graduates the converted increment: retags exactly its recorded members and drops the record, so
     /// no later call can replace them. Refuses a placeholder draft or a missing record.</summary>
-    internal static int Keep(Document doc) {
+    internal static int Keep(Document doc) => KeepMembers(doc).Count;
+
+    internal static IReadOnlyList<Element> KeepMembers(Document doc) {
         var draft = Find(doc);
         if (draft?.Members.Any(m => m is Duct { IsPlaceholder: true }) == true)
-            throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().");
+            throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().", failureKind: PlacementFailureKind.StaleDraft);
         if (draft == null || draft.Members.Length == 0)
-            throw new PlacementRefusedException($"KEEP refused: no converted increment is recorded. Commit() first, then Keep().");
+            throw new PlacementRefusedException($"KEEP refused: no converted increment is recorded. Commit() first, then Keep().", failureKind: PlacementFailureKind.StaleDraft);
         foreach (var e in draft.Members) {
             var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
             if (p == null || p.IsReadOnly || !p.Set(TK.DoneMarker))
-                throw new PlacementRefusedException($"KEEP: element {e.Id.Value()} cannot take the {TK.DoneMarker} tag (Comments missing or read-only).");
+                throw new PlacementRefusedException($"KEEP: element {e.Id.Value()} cannot take the {TK.DoneMarker} tag (Comments missing or read-only).", failureKind: PlacementFailureKind.UnresolvedCheck);
         }
         if (!draft.Holder.DeleteEntity(Schema.Lookup(SchemaId)))
-            throw new PlacementRefusedException("KEEP: the draft record could not be released.");
+            throw new PlacementRefusedException("KEEP: the draft record could not be released.", failureKind: PlacementFailureKind.TransactionFailed);
         var stamp = Schema.Lookup(MemberSchemaId);
         if (stamp == null || draft.Members.Any(m => !m.DeleteEntity(stamp)))
-            throw new PlacementRefusedException("KEEP: a member stamp could not be released.");
-        return draft.Members.Length;
+            throw new PlacementRefusedException("KEEP: a member stamp could not be released.", failureKind: PlacementFailureKind.TransactionFailed);
+        return draft.Members;
     }
 
     internal static Connector Target(Document doc, PathDto path) =>
         (doc.GetElement(path.TerminalId.ToElementId()) as FamilyInstance)?.MEPModel?.ConnectorManager?.Lookup(path.ConnectorId)
-        ?? throw new PlacementRefusedException($"stale terminal {path.TerminalId}: re-solve the branch.");
+        ?? throw new PlacementRefusedException($"stale terminal {path.TerminalId}: re-solve the branch.", failureKind: PlacementFailureKind.StaleDraft);
 
     // The one holder whose own UniqueId is on its owned list. Copies carry the entity but fail that test; two genuine
     // holders cannot come from Placement, so they refuse every call instead of guessing which draft is current.
