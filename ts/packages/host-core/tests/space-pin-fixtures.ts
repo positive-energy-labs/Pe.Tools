@@ -30,7 +30,7 @@ export const PLACED = {
   revision: { basis: BASIS },
   toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
 };
-export const WALL = spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall" });
+const WALL = spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall" });
 
 /** PSC1 with a real header: "PSC1", u32 metadata length, metadata JSON, zero triangles. */
 export const psc1 = (metadata: {
@@ -69,7 +69,7 @@ export const boot = (
     Layer.provideMerge(createInMemoryTestLayer({ durable }).layer),
   );
 
-export const snapshot = (coverage: unknown[] = []) => ({
+const snapshot = (coverage: unknown[] = []) => ({
   schemaVersion: 1,
   observedAt: "2026-12-17T08:00:00Z",
   ruleVersion: "space-replay/1",
@@ -129,7 +129,7 @@ export const pinBody = (
 });
 
 /** A schema-valid C# `SceneArtifact` for `bytes`, with a private staging receipt. */
-export const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
+const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
   const id = sha256Hex(bytes);
   const url = `/pe/space/scenes/${id}/artifact`;
   const zero = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, 0]));

@@ -172,7 +172,6 @@ const insulation = [
       ["agent/route-query.ts", "windowHeldKeys"],
       ["agent/route-query.ts", "withoutWindowKeys"],
       ["agent/route-view.ts", "RouteViewRefusalCode"],
-      ["agent/routes/space.ts", "spaceElementKey"],
       ["agent/scene-view.ts", "SceneSection"],
       ["agent/scene-view.ts", "SceneView"],
       ["agent/schedule-grid-data.ts", "MeasuredDisplayUnit"],
