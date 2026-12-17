@@ -19,10 +19,25 @@ import {
   type Design,
 } from "./design";
 
-/** What the host drew, as far as the label needs it: `space.query`'s own `selection` fits. */
+/**
+ * What the host drew, as far as the label needs it: a picture's selection (`PicturedSelection`)
+ * fits. A rehearsal is never drawn (`pictured` refuses it), so it is no `Drawn`.
+ */
 type Drawn =
   | { readonly origin: "observed" }
   | { readonly origin: "proposed"; readonly alternative: { id: string; revision: number } };
+
+/** The label for what is drawn; every origin is named, so a new one breaks compile here. */
+function drawnWords(drawn: Drawn, nameOf: (id: string) => string): string {
+  switch (drawn.origin) {
+    case "observed":
+      return "Observed reality";
+    case "proposed":
+      return proposedWords(nameOf(drawn.alternative.id), drawn.alternative.revision);
+    default:
+      return drawn satisfies never;
+  }
+}
 
 type Alternative = z.output<typeof alternativeListSchema>["alternatives"][number];
 
@@ -93,12 +108,7 @@ export function DesignBar(p: {
       : []),
   ];
   const drawn = p.drawn;
-  const label =
-    drawn?.origin === "proposed"
-      ? proposedWords(nameOf(drawn.alternative.id), drawn.alternative.revision)
-      : drawn?.origin === "observed"
-        ? "Observed reality"
-        : null;
+  const label = drawn === null ? null : drawnWords(drawn, nameOf);
   const refusal =
     design.kind === "refused"
       ? design.reason
