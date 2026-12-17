@@ -53,11 +53,100 @@ public static class SearchedRegionExtensions {
         if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
         if (!searched.Reach.Contains(asked.Reach) || !searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
         if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
-        if (searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
-                || o.Box is not { } box || box.Overlaps(asked.Reach))) return RegionGap.Omitted;
+        if (searched.HasWithholdingOmission(asked.Reach)) return RegionGap.Omitted;
         if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
             return RegionGap.IncompleteInterval;
         return null;
+    }
+
+    /// <summary>
+    ///     Evaluates exact multi-region coverage over a union of compatible <see cref="SearchedRegion" />s
+    ///     using <see cref="BoxCoverage.IsCovered" /> (never a bounding-box hull). Any uncovered strip,
+    ///     withholding omission, unloaded source, broader rule, or basis mismatch returns a named <see cref="RegionGap" />.
+    /// </summary>
+    public static RegionGap? CoverageGap(this IReadOnlyList<SearchedRegion> regions, SearchedRegion asked) {
+        if (regions is null || regions.Count == 0) return RegionGap.OutsideReach;
+        if (regions.Count == 1) return regions[0].CoverageGap(asked);
+
+        var eligibleBoxes = new List<Aabb>(regions.Count);
+        var sawOmitted = false;
+        var sawIncomplete = false;
+        var sawBroader = false;
+        var sawOutside = false;
+        var sawOtherOpening = false;
+        var sawOtherDoc = false;
+        var askedHasBasis = asked.HasBasis();
+
+        foreach (var region in regions) {
+            if (asked.HostDocumentKey != region.HostDocumentKey) { sawOtherDoc = true; continue; }
+            if (asked.Fence != region.Fence) { sawOtherOpening = true; continue; }
+            if (!region.Rules.CoversBox(region.Reach)) { sawOutside = true; continue; }
+            if (!region.Rules.AcquisitionRequested || !Narrows(asked.Rules, region.Rules)) { sawBroader = true; continue; }
+            if (region.HasWithholdingOmission(asked.Reach)) { sawOmitted = true; continue; }
+            if (!region.HasBasis() || !askedHasBasis || !SourceObservations.SameSources(region.Sources, asked.Sources)) {
+                sawIncomplete = true;
+                continue;
+            }
+            eligibleBoxes.Add(region.Reach);
+        }
+
+        if (sawOmitted) return RegionGap.Omitted;
+        if (eligibleBoxes.Count > 0) {
+            return BoxCoverage.IsCovered(eligibleBoxes, asked.Reach) ? null : RegionGap.OutsideReach;
+        }
+        if (sawIncomplete) return RegionGap.IncompleteInterval;
+        if (sawBroader) return RegionGap.BroaderRules;
+        if (sawOutside) return RegionGap.OutsideReach;
+        if (sawOtherOpening) return RegionGap.OtherOpening;
+        if (sawOtherDoc) return RegionGap.OtherDocument;
+        return RegionGap.OutsideReach;
+    }
+
+    /// <summary>
+    ///     Checks compatibility of <paramref name="searched" /> with <paramref name="asked" /> on every axis except
+    ///     spatial reach containment, so callers can decide whether <paramref name="searched" /> may participate in a
+    ///     multi-region union or needs SDK rebase (<see cref="RegionGap.IncompleteInterval" />).
+    /// </summary>
+    public static RegionGap? CompatibilityGapIgnoringReach(this SearchedRegion searched, SearchedRegion asked) {
+        if (asked.HostDocumentKey != searched.HostDocumentKey) return RegionGap.OtherDocument;
+        if (asked.Fence != searched.Fence) return RegionGap.OtherOpening;
+        if (!searched.Rules.CoversBox(searched.Reach)) return RegionGap.OutsideReach;
+        if (!searched.Rules.AcquisitionRequested || !Narrows(asked.Rules, searched.Rules)) return RegionGap.BroaderRules;
+        if (searched.HasWithholdingOmission(asked.Reach)) return RegionGap.Omitted;
+        if (!searched.HasBasis() || !asked.HasBasis() || !SourceObservations.SameSources(searched.Sources, asked.Sources))
+            return RegionGap.IncompleteInterval;
+        return null;
+    }
+
+    /// <summary>True when any omission in <paramref name="searched" /> withholds <paramref name="askedReach" />.</summary>
+    public static bool HasWithholdingOmission(this SearchedRegion searched, Aabb askedReach) =>
+        searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
+            || o.Box is not { } box || box.Overlaps(askedReach));
+
+    /// <summary>
+    ///     Removes <paramref name="cut" /> from <paramref name="region" />, returning 0 to 6 exact disjoint
+    ///     <see cref="SearchedRegion" /> pieces whose union equals <c>region.Reach \ cut</c>.
+    /// </summary>
+    public static IReadOnlyList<SearchedRegion> Subtract(this SearchedRegion region, Aabb cut) {
+        var remaining = BoxCoverage.Subtract(region.Reach, cut);
+        if (remaining.Count == 0) return [];
+        var result = new SearchedRegion[remaining.Count];
+        for (var i = 0; i < remaining.Count; i++) {
+            var sub = remaining[i];
+            result[i] = region with {
+                Reach = sub,
+                Rules = region.Rules with { Scope = sub, Reach = [BoxCoverage.BoxCorners(sub)] }
+            };
+        }
+        return result;
+    }
+
+    /// <summary>Removes <paramref name="cut" /> from every region in <paramref name="regions" />.</summary>
+    public static IReadOnlyList<SearchedRegion> Subtract(this IReadOnlyList<SearchedRegion> regions, Aabb cut) {
+        if (regions is null || regions.Count == 0) return [];
+        var result = new List<SearchedRegion>(regions.Count);
+        foreach (var region in regions) result.AddRange(region.Subtract(cut));
+        return result;
     }
 
     private static bool HasBasis(this SearchedRegion region) =>
@@ -92,6 +181,10 @@ public static class SearchedRegionExtensions {
         var spans = new List<SourceRebaseSpan>();
 
         var currentHost = currentSources.FirstOrDefault(s => s.Placement.LinkUniqueId is null);
+        if (currentHost?.DocumentKey is { } currentHostKey && currentHostKey != searched.HostDocumentKey)
+            return GapResult(RegionGap.OtherDocument, "Host document key changed.", spans);
+        if (currentHost?.Revision.Opening is { } currentHostFence && currentHostFence != searched.Fence)
+            return GapResult(RegionGap.OtherOpening, "Host opening fence changed.", spans);
         if (currentHost?.Revision.ChangeRevision is not { } revision || !searched.HasBasis()
             || !SourceObservations.HasBasis(currentSources, searched.HostDocumentKey, revision, searched.Fence)
             || searched.Sources.Count != currentSources.Count)

@@ -26,6 +26,13 @@ public static class SpatialBounds {
     public static bool Contains(this Aabb box, Aabb o) =>
         box.MinX <= o.MinX && box.MaxX >= o.MaxX && box.MinY <= o.MinY && box.MaxY >= o.MaxY && box.MinZ <= o.MinZ && box.MaxZ >= o.MaxZ;
 
+    public static Aabb Union(this Aabb a, Aabb b) =>
+        a == Aabb.Empty ? b
+        : b == Aabb.Empty ? a
+        : new Aabb(
+            Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),
+            Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
+
     public static Aabb Bounds(this SceneOrientedBox box) {
         var c = box.Center; var h = box.HalfSize;
         double E(int i) => Math.Abs(box.AxisX[i]) * h[0] + Math.Abs(box.AxisY[i]) * h[1] + Math.Abs(box.AxisZ[i]) * h[2];

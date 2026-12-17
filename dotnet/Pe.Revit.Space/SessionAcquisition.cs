@@ -24,7 +24,9 @@ internal static class SessionAcquisition {
     // never evicts whole-element Geometries). Exceeds SceneRequest maxTriangles (3M) so one valid cropped element fits.
     private const long MaxRetainedCroppedTriangles = 4_000_000;
 
-    internal readonly record struct SourceScope(DocumentBasisRef Basis, string Worksets);
+    internal readonly record struct SourceScope(DocumentBasisRef Basis, string Worksets) {
+        internal SourceContentScope ToContentScope() => new(this.Basis, this.Worksets);
+    }
 
     /// <summary>Key for picture-only cropped straddler captures. Never enters whole-element Geometries or offline replay.</summary>
     internal readonly record struct CroppedPictureKey(
@@ -90,6 +92,9 @@ internal static class SessionAcquisition {
         new(MaxRetainedTriangles, geometry => geometry.Triangles.Length);
     private static readonly BoundedTriangleCache<CroppedPictureKey, CapturedGeometry> CroppedPictures =
         new(MaxRetainedCroppedTriangles, geometry => geometry.Triangles.Length);
+    // Retains encoded source-local PESG chunks keyed by (SourceContentScope, ObservationKey) so resumed or
+    // repeated snapshot exports never re-encode already-published chunks.
+    private static readonly SourceLocalChunkCache EncodedChunks = new(MaxRetainedTriangles);
     // Newest revision recorded per source opening; older revisions are pruned only when this advances.
     private static readonly Dictionary<(string Key, DocumentOpenFence Fence), long> LatestRevision = new();
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
@@ -109,13 +114,17 @@ internal static class SessionAcquisition {
     }
 
     internal static bool TryGet(SourceScope scope, ObservationKey key, out LocalGeometry geometry) {
+        if (!scope.ToContentScope().IsValid) {
+            geometry = null!;
+            return false;
+        }
         lock (Sync) {
             return Geometries.TryGet((scope, key), out geometry);
         }
     }
 
     internal static bool Record(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
-        if (geometry.Outcome == AcquisitionOutcome.Failed) return false;
+        if (geometry.Outcome == AcquisitionOutcome.Failed || !scope.ToContentScope().IsValid) return false;
         lock (Sync) {
             AdvanceRevisionLocked(scope);
             Geometries.Store((scope, key), geometry);
@@ -130,6 +139,26 @@ internal static class SessionAcquisition {
             }
             Geometries.Evict();
             return Geometries.Contains((scope, key));
+        }
+    }
+
+    internal static bool TryGetEncodedChunk(SourceScope scope, ObservationKey key, out EncodedGeometryChunk chunk) {
+        var contentScope = scope.ToContentScope();
+        if (!contentScope.IsValid) {
+            chunk = null!;
+            return false;
+        }
+        lock (Sync) {
+            return EncodedChunks.TryGet(contentScope, key, out chunk);
+        }
+    }
+
+    internal static bool RecordEncodedChunk(SourceScope scope, ObservationKey key, EncodedGeometryChunk chunk) {
+        var contentScope = scope.ToContentScope();
+        if (!contentScope.IsValid || chunk is null) return false;
+        lock (Sync) {
+            AdvanceRevisionLocked(scope);
+            return EncodedChunks.Put(contentScope, key, chunk);
         }
     }
 
@@ -181,9 +210,10 @@ internal static class SessionAcquisition {
         bool curves,
         out RegionRebase? rebase
     ) {
-        RecordedRegion? match = null;
+        List<RecordedRegion>? matchedRegions = null;
         RegionRebase? matchedRebase = null;
         Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>? snapshot = null;
+        List<RecordedRegion>? exactCompatible = null;
         List<RecordedRegion>? rebasable = null;
 
         var reachBoxes = BuildReachFilterBoxes(asked.Reach, reach);
@@ -194,34 +224,66 @@ internal static class SessionAcquisition {
             if (Regions.TryGetValue(key, out var list)) {
                 for (var i = list.Count - 1; i >= 0; i--) {
                     var candidate = list[i];
-                    var gap = candidate.Region.CoverageGap(asked);
-                    if (gap is null && TryGatherLocked(candidate, reachBoxes, wholeModelAsk, curves, out var gathered)) {
-                        match = candidate;
+                    var singleGap = candidate.Region.CoverageGap(asked);
+                    if (singleGap is null && TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                        matchedRegions = [candidate];
                         snapshot = gathered;
                         break;
                     }
-                    if (gap != RegionGap.IncompleteInterval) continue;
-                    (rebasable ??= []).Add(candidate);
+                    if (!candidate.Region.Reach.Overlaps(asked.Reach)) continue;
+                    var compatGap = candidate.Region.CompatibilityGapIgnoringReach(asked);
+                    if (compatGap is null) {
+                        (exactCompatible ??= []).Add(candidate);
+                    } else if (compatGap == RegionGap.IncompleteInterval) {
+                        (rebasable ??= []).Add(candidate);
+                    }
+                }
+
+                // Multi-region exact union: reuse adjacent/overlapping compatible regions A ∪ B without bounding-box hulls.
+                if (matchedRegions is null && exactCompatible is { Count: > 1 }
+                    && BoxCoverage.IsCovered(exactCompatible.Select(c => c.Region.Reach).ToArray(), asked.Reach)
+                    && TryGatherLocked(exactCompatible, reachBoxes, wholeModelAsk, curves, out var unionGathered)) {
+                    matchedRegions = exactCompatible;
+                    snapshot = unionGathered;
                 }
             }
         }
 
-        if (match is null && rebasable is not null) {
+        if (matchedRegions is null && rebasable is not null) {
+            var unionPool = new List<RecordedRegion>(exactCompatible ?? []);
+            var unionBoxes = unionPool.Select(c => c.Region.Reach).ToList();
             foreach (var candidate in rebasable) {
                 var observed = candidate.Entries.Select(e => new ObservedRegionElement(
                     e.Placement, e.Scope.Basis.Key, e.ElementId, e.Acquisition.SubjectUniqueId, e.Category, e.HostBox)).ToArray();
                 var deltas = CollectDeltas(world, candidate);
                 var result = candidate.Region.Rebase(observed, world.Observations, deltas);
 
-                if (result.Region is { } validated && validated.CoverageGap(asked) is null) {
-                    lock (Sync) {
-                        if (TryGatherLocked(candidate, reachBoxes, wholeModelAsk, curves, out var gathered)) {
-                            // Keep entries and their region at capture time. Every validation spans
-                            // the original reading to now, including repeat hits after an earlier rebase.
-                            match = candidate;
-                            matchedRebase = result.Rebase;
-                            snapshot = gathered;
-                            break;
+                if (result.Region is { } validated && validated.CompatibilityGapIgnoringReach(asked) is null) {
+                    if (validated.Reach.Contains(asked.Reach)) {
+                        lock (Sync) {
+                            if (TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                                // Keep entries and their region at capture time. Every validation spans
+                                // the original reading to now, including repeat hits after an earlier rebase.
+                                matchedRegions = [candidate];
+                                matchedRebase = result.Rebase;
+                                snapshot = gathered;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+
+                    unionPool.Add(candidate);
+                    unionBoxes.Add(validated.Reach);
+                    matchedRebase ??= result.Rebase;
+                    if (BoxCoverage.IsCovered(unionBoxes, asked.Reach)) {
+                        lock (Sync) {
+                            if (TryGatherLocked(unionPool, reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                                matchedRegions = unionPool;
+                                matchedRebase = result.Rebase;
+                                snapshot = gathered;
+                                break;
+                            }
                         }
                     }
                     continue;
@@ -237,42 +299,45 @@ internal static class SessionAcquisition {
             }
         }
 
-        if (match is null || snapshot is null) {
+        if (matchedRegions is null || snapshot is null) {
             rebase = matchedRebase;
             return false;
         }
 
-        AdoptRegionIntoWorld(world, match, snapshot, reachBoxes, wholeModelAsk, curves);
-        world.BuiltUtc = match.AcquiredAt;
+        AdoptRegionsIntoWorld(world, matchedRegions, snapshot, reachBoxes, wholeModelAsk, curves);
+        world.BuiltUtc = matchedRegions.Max(m => m.AcquiredAt);
         world.SearchedRegion = asked.Rules.CoversBox(asked.Reach) ? asked : null;
         rebase = matchedRebase;
         return true;
     }
 
     private static bool TryGatherLocked(
-        RecordedRegion candidate,
+        IReadOnlyList<RecordedRegion> candidates,
         Aabb[] reachBoxes,
         bool wholeModelAsk,
         bool curves,
         out Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> gathered
     ) {
         gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry>();
-        foreach (var entry in candidate.Entries) {
-            if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
-            if (entry.Key is not { } obsKey) continue;
-            var lookupKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
-            if (!Geometries.TryGet((entry.Scope, lookupKey), out var cached)
-                && !Geometries.TryGet((entry.Scope, obsKey), out cached)) {
-                return false;
+        foreach (var candidate in candidates) {
+            foreach (var entry in candidate.Entries) {
+                if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
+                if (entry.Key is not { } obsKey) continue;
+                if (gathered.ContainsKey((entry.Scope, obsKey))) continue;
+                var lookupKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
+                if (!Geometries.TryGet((entry.Scope, lookupKey), out var cached)
+                    && !Geometries.TryGet((entry.Scope, obsKey), out cached)) {
+                    return false;
+                }
+                gathered[(entry.Scope, obsKey)] = cached;
             }
-            gathered[(entry.Scope, obsKey)] = cached;
         }
         return true;
     }
 
-    private static void AdoptRegionIntoWorld(
+    private static void AdoptRegionsIntoWorld(
         World world,
-        RecordedRegion match,
+        IReadOnlyList<RecordedRegion> matches,
         Dictionary<(SourceScope Scope, ObservationKey Key), LocalGeometry> snapshot,
         Aabb[] reachBoxes,
         bool wholeModelAsk,
@@ -280,39 +345,43 @@ internal static class SessionAcquisition {
     ) {
         var byPlacement = world.Partitions.ToDictionary(p => p.Placement);
         var sinks = world.Partitions.ToDictionary(p => p.Placement, _ => (Tris: new List<Tri>(), Rows: new List<PrimRow>(), Outcomes: new List<Acquisition>(), Captured: new List<CapturedElement>()));
+        var adopted = new HashSet<(Placement Placement, string SubjectUniqueId)>();
 
-        foreach (var entry in match.Entries) {
-            if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
-            if (!byPlacement.TryGetValue(entry.Placement, out var partition)) continue;
-            var bucket = sinks[entry.Placement];
-            if (entry.Key is not { } obsKey) {
-                bucket.Outcomes.Add(entry.Acquisition);
-                bucket.Captured.Add(new CapturedElement(entry.ElementId, entry.Acquisition.SubjectUniqueId, entry.Category, null, null, entry.Acquisition));
-                continue;
-            }
-            var local = snapshot[(entry.Scope, obsKey)];
-            var placed = Place(local, partition.Source, partition.Transform, includeCurves: curves);
-            var added = 0;
-            var start = 0;
-            foreach (var row in placed.Rows) {
-                if (curves || row.Kind != PrimKind.Curve2D) {
-                    var prim = bucket.Rows.Count;
-                    for (var i = start; i < start + row.Triangles; i++) {
-                        var tri = placed.Triangles[i];
-                        tri.Prim = prim;
-                        bucket.Tris.Add(tri);
-                    }
-                    bucket.Rows.Add(row);
-                    added++;
+        foreach (var match in matches) {
+            foreach (var entry in match.Entries) {
+                if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
+                if (!byPlacement.TryGetValue(entry.Placement, out var partition)) continue;
+                if (!adopted.Add((entry.Placement, entry.Acquisition.SubjectUniqueId))) continue;
+                var bucket = sinks[entry.Placement];
+                if (entry.Key is not { } obsKey) {
+                    bucket.Outcomes.Add(entry.Acquisition);
+                    bucket.Captured.Add(new CapturedElement(entry.ElementId, entry.Acquisition.SubjectUniqueId, entry.Category, null, null, entry.Acquisition));
+                    continue;
                 }
-                start += row.Triangles;
-            }
-            if (added > 0 || entry.Acquisition.Outcome != AcquisitionOutcome.Acquired) {
-                var outcome = added > 0
-                    ? entry.Acquisition
-                    : entry.Acquisition with { Outcome = AcquisitionOutcome.Empty, Reason = AcquisitionReason.None };
-                bucket.Outcomes.Add(outcome);
-                bucket.Captured.Add(new CapturedElement(entry.ElementId, outcome.SubjectUniqueId, entry.Category, obsKey, local, outcome));
+                var local = snapshot[(entry.Scope, obsKey)];
+                var placed = Place(local, partition.Source, partition.Transform, includeCurves: curves);
+                var added = 0;
+                var start = 0;
+                foreach (var row in placed.Rows) {
+                    if (curves || row.Kind != PrimKind.Curve2D) {
+                        var prim = bucket.Rows.Count;
+                        for (var i = start; i < start + row.Triangles; i++) {
+                            var tri = placed.Triangles[i];
+                            tri.Prim = prim;
+                            bucket.Tris.Add(tri);
+                        }
+                        bucket.Rows.Add(row);
+                        added++;
+                    }
+                    start += row.Triangles;
+                }
+                if (added > 0 || entry.Acquisition.Outcome != AcquisitionOutcome.Acquired) {
+                    var outcome = added > 0
+                        ? entry.Acquisition
+                        : entry.Acquisition with { Outcome = AcquisitionOutcome.Empty, Reason = AcquisitionReason.None };
+                    bucket.Outcomes.Add(outcome);
+                    bucket.Captured.Add(new CapturedElement(entry.ElementId, outcome.SubjectUniqueId, entry.Category, obsKey, local, outcome));
+                }
             }
         }
 
@@ -457,11 +526,6 @@ internal static class SessionAcquisition {
         new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen)
             .Select(w => w.Id.IntegerValue).OrderBy(id => id));
 
-    private static Vector3 Point(Transform transform, Vector3 v) {
-        var p = transform.OfPoint(new XYZ(v.X, v.Y, v.Z));
-        return new Vector3((float)p.X, (float)p.Y, (float)p.Z);
-    }
-
     private static Aabb[] BuildReachFilterBoxes(Aabb scope, IReadOnlyList<XYZ[]>? reach) {
         if (reach is null || reach.Count == 0) return [InflateForFilter(scope)];
         var boxes = new Aabb[reach.Count];
@@ -528,11 +592,14 @@ internal static class SessionAcquisition {
             && scope.Basis.Revision < current.Basis.Revision;
         Geometries.RemoveWhere(key => Older(key.Scope) && !referencedScopes.Contains(key.Scope));
         CroppedPictures.RemoveWhere(key => Older(key.Scope));
+        var pinnedContent = referencedScopes.Select(s => s.ToContentScope()).ToHashSet();
+        EncodedChunks.PruneOlderRevisions(current.ToContentScope(), pinnedContent);
     }
 
     private static void RemoveDocumentLocked(string documentKey) {
         Geometries.RemoveWhere(key => key.Scope.Basis.Key == documentKey);
         CroppedPictures.RemoveWhere(key => key.Scope.Basis.Key == documentKey || key.Placement.HostDocumentKey == documentKey);
+        EncodedChunks.RemoveDocument(documentKey);
         foreach (var source in LatestRevision.Keys.Where(k => k.Key == documentKey).ToList()) LatestRevision.Remove(source);
         var regionKeys = Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList();
         foreach (var key in regionKeys) Regions.Remove(key);

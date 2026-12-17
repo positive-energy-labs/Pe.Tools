@@ -98,7 +98,7 @@ public sealed class World {
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
-            Revision(p.SessionScope.Basis, Version(p.Doc)), Matrix(p.Transform), SceneSourceState.Loaded, p.SessionScope.Worksets))
+            Revision(p.SessionScope.Basis, Version(p.Doc)), SessionAcquisition.FrameOf(p.Transform).ToMatrix(), SceneSourceState.Loaded, p.SessionScope.Worksets))
             .Concat(SourceInventory.UnreadObservations(this.HostDocumentKey, this._unread)).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
@@ -128,16 +128,10 @@ public sealed class World {
                 topLevelTransforms[link.UniqueId] = transform;
             nodes.Add(new LinkPlacementNode<Document>(
                 link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,
-                FrameOf(transform), linked, loadedKey, isNestedInHost));
+                SessionAcquisition.FrameOf(transform), linked, loadedKey, isNestedInHost));
         }
         return nodes;
     }
-
-    private static Frame3 FrameOf(Transform t) => new(
-        new(t.Origin.X, t.Origin.Y, t.Origin.Z),
-        new(t.BasisX.X, t.BasisX.Y, t.BasisX.Z),
-        new(t.BasisY.X, t.BasisY.Y, t.BasisY.Z),
-        new(t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z));
 
     internal void BuildAll(Document host) {
         this.InitializeSources(host);
@@ -271,11 +265,6 @@ public sealed class World {
         try { using var version = Document.GetDocumentVersion(document); return version.VersionGUID == Guid.Empty ? null : version.VersionGUID.ToString("D"); }
         catch { return null; }
     }
-
-    private static IReadOnlyList<double> Matrix(Transform t) => [
-        t.BasisX.X, t.BasisX.Y, t.BasisX.Z, 0, t.BasisY.X, t.BasisY.Y, t.BasisY.Z, 0,
-        t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z, 0, t.Origin.X, t.Origin.Y, t.Origin.Z, 1
-    ];
 
     /// <summary>
     ///     Spells out the gate the verb ran under. A null axis on the filter is replaced by what the
