@@ -32,7 +32,11 @@ public sealed record SceneRequest(
     SceneContextRepresentation ContextRepresentation = SceneContextRepresentation.Overview,
     Region? Region = null,
     int? SliceMaxElements = null,
-    double? SliceMaxMilliseconds = null
+    double? SliceMaxMilliseconds = null,
+    // Host-document focus named by UniqueId, joined to ElementIds: the form a dated Space question names
+    // its focus in. Each resolves through Document.GetElement; one that does not is disclosed in
+    // UnavailableElements (ElementId 0), never dropped.
+    IReadOnlyList<string>? UniqueIds = null
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>

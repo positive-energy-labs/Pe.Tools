@@ -121,6 +121,41 @@ public sealed class SpaceSceneScopeProofTests {
         return shape;
     }
 
+    // A dated Space question names its focus by UniqueId; the host captures exactly that focus. The same
+    // element named by UniqueId or by id is the same capture, and an unknown UniqueId is disclosed.
+    [Test]
+    public void FocusByUniqueIdCapturesTheSameSceneAsFocusById(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            DirectShape focus;
+            using (var transaction = new Transaction(doc, "Create unique-id focus proof geometry")) {
+                transaction.Start();
+                focus = Cube(doc, 0);
+                _ = Cube(doc, 2);
+                transaction.Commit();
+            }
+            using var byIdBytes = new MemoryStream();
+            var byId = Scene.Write(doc, new SceneRequest([focus.Id.Value()], 4, ContextRepresentation: SceneContextRepresentation.Meshes), byIdBytes);
+            using var byUniqueIdBytes = new MemoryStream();
+            var byUniqueId = Scene.Write(doc, new SceneRequest(ContextPaddingFt: 4, ContextRepresentation: SceneContextRepresentation.Meshes,
+                UniqueIds: [focus.UniqueId]), byUniqueIdBytes);
+            Assert.That(byUniqueIdBytes.ToArray(), Is.EqualTo(byIdBytes.ToArray()), "One focus, named either way, is one capture.");
+            Assert.That(byUniqueId.Elements, Is.EqualTo(byId.Elements));
+
+            const string unknown = "00000000-0000-0000-0000-000000000000-00000000";
+            using var withUnknownBytes = new MemoryStream();
+            var withUnknown = Scene.Write(doc, new SceneRequest(FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None,
+                UniqueIds: [focus.UniqueId, unknown]), withUnknownBytes);
+            Assert.That(withUnknown.Elements.Single().Handle.UniqueId, Is.EqualTo(focus.UniqueId));
+            var missing = withUnknown.UnavailableElements.Single();
+            Assert.That((missing.ElementId, missing.UniqueId), Is.EqualTo((0L, unknown)));
+            Assert.Throws<ArgumentException>(() => Scene.Write(doc, new SceneRequest(FocusOnly: true, Bounds: new Aabb(-1, -1, -1, 2, 2, 2),
+                UniqueIds: [focus.UniqueId]), new MemoryStream()), "focusOnly still forbids bounds.");
+        } finally {
+            doc.Close(false);
+        }
+    }
+
     [Test]
     public void BoundedScenePreservesMeshesWithoutPreparingQueryWorld(UIApplication uiApplication) {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);

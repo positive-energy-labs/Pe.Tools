@@ -26,20 +26,29 @@ public static class Scene {
         if (declared is { } admitted) {
             if (request.Bounds is { } given && !admitted.Contains(given))
                 throw new ArgumentException("bounds must lie inside the region.");
-            if (request.ElementIds is not { Count: > 0 }) request = request with { Bounds = request.Bounds ?? admitted };
+            if (request.ElementIds is not { Count: > 0 } && request.UniqueIds is not { Count: > 0 })
+                request = request with { Bounds = request.Bounds ?? admitted };
         }
         if (request.Bounds is { } b && (!Finite(b.MinX, b.MinY, b.MinZ, b.MaxX, b.MaxY, b.MaxZ)
             || b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ))
             throw new ArgumentException("bounds must be finite ordered host-internal-ft bounds.");
         var ids = new HashSet<long>(request.ElementIds ?? []);
-        if (request.FocusOnly && (ids.Count == 0 || request.Bounds is not null))
-            throw new ArgumentException("focusOnly requires elementIds and cannot specify bounds.");
+        // Focus named by UniqueId resolves in this document; an unknown one is disclosed, never guessed.
+        var unresolved = new List<string>();
+        foreach (var uniqueId in (request.UniqueIds ?? []).Distinct()) {
+            if (string.IsNullOrWhiteSpace(uniqueId)) throw new ArgumentException("uniqueIds must not be blank.");
+            if (document.GetElement(uniqueId) is { } named) ids.Add(named.Id.Value());
+            else unresolved.Add(uniqueId);
+        }
+        var focusNamed = ids.Count > 0 || unresolved.Count > 0;
+        if (request.FocusOnly && (!focusNamed || request.Bounds is not null))
+            throw new ArgumentException("focusOnly requires elementIds or uniqueIds and cannot specify bounds.");
         var overview = request.ContextRepresentation == SceneContextRepresentation.Overview;
         var requestedPadding = request.ContextPaddingFt;
         var effectivePadding = overview ? requestedPadding : Math.Max(5.0, requestedPadding);
         var context = request.FocusOnly ? SceneContextRepresentation.None : request.ContextRepresentation;
-        if (context == SceneContextRepresentation.Meshes && ids.Count == 0 && request.Bounds is null)
-            throw new ArgumentException("meshes context requires elementIds or explicit bounds.");
+        if (context == SceneContextRepresentation.Meshes && !focusNamed && request.Bounds is null)
+            throw new ArgumentException("meshes context requires elementIds, uniqueIds or explicit bounds.");
         if (request.SliceMaxElements is <= 0)
             throw new ArgumentException("sliceMaxElements must be positive.");
         if (request.SliceMaxMilliseconds is { } sliceMs && (!Finite(sliceMs) || sliceMs <= 0))
@@ -94,7 +103,9 @@ public static class Scene {
         var focusMeshTris = new List<Triangle3>();
         var focusBoxes = new List<Aabb>();
         var focusRunBoxes = new List<Aabb>();
-        var extraUnavailable = new List<SceneUnavailableElement>();
+        var extraUnavailable = unresolved
+            .Select(uniqueId => new SceneUnavailableElement(0, uniqueId, null, "No element has this UniqueId in this document."))
+            .ToList();
         var focusBounds = Aabb.Empty;
         var focusCount = 0;
         var extracted = 0;
@@ -219,8 +230,9 @@ public static class Scene {
                 }
                 drawnFocusCount++;
             }
-            if (ids.Count > 0 && drawnFocusCount == 0 && request.Bounds is null)
-                throw new ArgumentException("None of the requested elementIds produced a visible host representation.");
+            if (focusNamed && drawnFocusCount == 0 && request.Bounds is null)
+                throw new ArgumentException("None of the requested focus elements produced a visible host representation"
+                    + (unresolved.Count > 0 ? $" (no element has UniqueId {string.Join(", ", unresolved)})." : "."));
 
             Aabb? crop = request.Bounds;
             var reach = new List<XYZ[]>();
