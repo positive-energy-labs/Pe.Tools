@@ -381,6 +381,51 @@ const pipe = {
 };
 const edits = [move, replace, pipe];
 
+test("A diagonal proposed pipe clears a nearby aisle and blocks it when moved across", async () => {
+  const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
+  try {
+    await h.capture();
+    const id = await h.fork(await h.point());
+    const from = [2, 5, 5];
+    const to = [28, 5, 5];
+    const question = {
+      kind: "route",
+      route: {
+        ...ROUTE,
+        corridor: [0, 0, 0, 40, 30, 12],
+        from: { ...ROUTE.from, point: from },
+        to: { ...ROUTE.to, point: to },
+        checkPolyline: [from, to],
+      },
+    };
+    const stagePipe = (revision: number, start: number[], end: number[]) =>
+      h.revise(id, revision, [
+        {
+          ...pipe,
+          shape: { ...pipe.shape, run: { ...pipe.shape.run, start, end } },
+        },
+      ]);
+    await stagePipe(0, [10, 20, 5], [15, 25, 5]);
+    const alternative = { id, revision: 1 };
+    const clear = await h.ask({ alternative, question });
+    expect(clear.answer.certified).toMatchObject([{ verdict: "CLEAR" }]);
+    for (const whole of [question, scene]) {
+      const invalid = await h.ask({
+        alternative,
+        question: { ...whole, proposalExclusions: [pipe.id] },
+      });
+      expect(invalid.gap.kind).toBe("unsupported-question");
+    }
+    await stagePipe(1, [10, 2, 3], [15, 8, 7]);
+    const crossing = await h.ask({ alternative: { id, revision: 2 }, question });
+    expect(crossing.answer.advisory).toMatchObject([
+      { verdict: "BLOCKED", obstacleProposal: pipe.id },
+    ]);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
 test("All other Space questions see the same removed duct and proposed box", async () => {
   const h = await start(join(process.env.PE_TEST_HOME_ROOT!, randomUUID()), true);
   try {
