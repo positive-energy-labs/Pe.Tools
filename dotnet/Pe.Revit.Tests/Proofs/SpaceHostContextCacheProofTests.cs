@@ -36,8 +36,8 @@ public sealed class SpaceHostContextCacheProofTests {
             }
             // Verb preparation records whole, uncropped source-local captures in session memory.
             SpaceWorld.Prepare(document);
-            var scope = SessionAcquisition.ScopeOf(document);
-            Assert.That(SessionAcquisition.TryGet(scope, SessionAcquisition.KeyOf(PeDocumentIdentity.KeyOf(document).Value, compound, includeCurves: true), out var prepared),
+            var scope = SpaceAcquisitionStore.ScopeOf(document);
+            Assert.That(SpaceAcquisitionStore.TryGet(scope, SpaceAcquisitionStore.KeyOf(PeDocumentIdentity.KeyOf(document).Value, compound, includeCurves: true), out var prepared),
                 Is.True, "Uncropped compound geometry must already be in session memory.");
             Assert.That(prepared.Triangles.Length, Is.EqualTo(24));
             using var scopedBytes = new MemoryStream();
@@ -53,8 +53,8 @@ public sealed class SpaceHostContextCacheProofTests {
             var triangles = new List<Tri>();
             var rows = new List<PrimRow>();
             Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
-            SessionAcquisition.Record(scope, SessionAcquisition.KeyOf(PeDocumentIdentity.KeyOf(document).Value, interior, includeCurves: false),
-                new SessionAcquisition.LocalGeometry(rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(),
+            SpaceAcquisitionStore.Record(scope, SpaceAcquisitionStore.KeyOf(PeDocumentIdentity.KeyOf(document).Value, interior, includeCurves: false),
+                new SpaceAcquisitionStore.LocalGeometry(rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(),
                     AcquisitionOutcome.Acquired, AcquisitionReason.None));
             var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(document).Revision);
             partition.BuildElements([interior], PeDocumentIdentity.Observe(document).Revision, new Aabb(-4, -4, -4, 5, 5, 5));

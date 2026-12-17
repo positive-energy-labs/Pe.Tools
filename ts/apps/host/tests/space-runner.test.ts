@@ -1,7 +1,18 @@
 import { SpaceRunner, SpaceRunnerError } from "@pe/host-core";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Cause, Effect, Exit, Fiber } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import {
@@ -625,11 +636,32 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         expect(err.message).toContain("product.payloads.json");
       }
 
-      // 2. Valid product.payloads.json at installed root, but missing bin/space/Pe.Space.Runner.exe -> unavailable!
-      //    Must NOT fall back to sourceRoot checkout or PATH decoy!
+      // 2a. Manifest without VersionedApp:space entry -> unavailable!
       writeFileSync(
         join(installedRoot, "product.payloads.json"),
-        JSON.stringify({ version: "0.7.43" }),
+        JSON.stringify({ version: "0.7.43", payloads: [] }),
+      );
+      const missingEntryExit = await settleExit(
+        resolveSpaceRunnerExecutable({
+          config: { lane: "installed", installedRoot, sourceRoot: REPO_ROOT },
+        }),
+      );
+      expect(Exit.isFailure(missingEntryExit)).toBe(true);
+      if (Exit.isFailure(missingEntryExit)) {
+        const err = Cause.squash(missingEntryExit.cause) as SpaceRunnerError;
+        expect(err).toBeInstanceOf(SpaceRunnerError);
+        expect(err.code).toBe("unavailable");
+        expect(err.message).toContain("VersionedApp:space");
+      }
+
+      // 2b. Valid product.payloads.json declaring VersionedApp:space, but missing binary -> unavailable!
+      //     Must NOT fall back to sourceRoot checkout or PATH decoy!
+      writeFileSync(
+        join(installedRoot, "product.payloads.json"),
+        JSON.stringify({
+          version: "0.7.43",
+          payloads: [{ type: "VersionedApp", name: "space", entry: "Pe.Space.Runner.exe" }],
+        }),
       );
       const missingExeExit = await settleExit(
         resolveSpaceRunnerExecutable({
@@ -667,5 +699,476 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       process.env.PATH = originalPath;
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test("persistent --serve reuses one PID across all replay kinds, stages PSC1 scene, and exits cleanly", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "pe-space-serve-"));
+    const stagingRoot = join(tempDir, "staging");
+    const beam = encodeSolidBoxChunk({
+      docKey: "host-doc",
+      elementId: 701,
+      uniqueId: "beam-serve-1",
+      category: "Structural Framing",
+      box: { minX: 14, minY: 6, minZ: 5.5, maxX: 16, maxY: 14, maxZ: 9.5 },
+    });
+    const reach: Aabb = { minX: 0, minY: 0, minZ: 0, maxX: 32, maxY: 20, maxZ: 12 };
+    const snapshot = {
+      schemaVersion: 1,
+      observationId: "obs-serve-all-1",
+      observedAt: OBSERVED_AT,
+      ruleVersion: "space-replay/1",
+      frame: "host-internal-ft",
+      region: {
+        hostDocumentKey: "host-doc",
+        fence: OPEN_FENCE,
+        revision: 9,
+        reach,
+        rules: {
+          sources: ["Host"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          scope: reach,
+          reach: [boxCorners(reach)],
+          representation: "native-mesh",
+          acquisitionRequested: true,
+        },
+        omissions: [],
+        sources: [hostSourceObs()],
+      },
+      coverage: [],
+      sources: [
+        {
+          sourceIndex: 0,
+          kind: "Host",
+          placement: HOST_PLACEMENT,
+          documentKey: "host-doc",
+          elements: [
+            {
+              elementId: 701,
+              subjectUniqueId: "beam-serve-1",
+              chunkSha256: beam.ref.sha256,
+              outcome: "acquired",
+              reason: "none",
+              category: "Structural Framing",
+            },
+          ],
+        },
+      ],
+      chunks: [beam.ref],
+      levels: {
+        sources: [
+          {
+            source: 0,
+            documentKey: "host-doc",
+            linkInstanceId: null,
+            name: "host-doc",
+            status: "loaded",
+            countedLevels: 1,
+            unavailableLevelIds: [],
+            reason: null,
+          },
+        ],
+        planes: [
+          {
+            point: [0, 0, 0],
+            normal: [0, 0, 1],
+            members: [
+              {
+                source: 0,
+                elementId: 10,
+                uniqueId: "lvl-1",
+                name: "Level 1",
+                projectElevationFt: 0,
+                buildingStory: true,
+                scope: null,
+              },
+            ],
+          },
+        ],
+        work: { nativeMilliseconds: 0.1, startPrivateBytes: 0, endPrivateBytes: 0 },
+      },
+    };
+
+    const spawnedPids: number[] = [];
+    const layer = desktopSpaceRunnerLayer({
+      command: { executable: RUNNER_BINARY },
+      stagingRoot,
+      onSpawn: (pid) => {
+        spawnedPids.push(pid);
+      },
+    });
+
+    try {
+      const results = (await settle(
+        Effect.gen(function* () {
+          const runner = yield* SpaceRunner;
+          const region = { kind: "box", box: [0, 0, 0, 32, 20, 12] };
+          const census = yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot,
+              question: { kind: "census", census: { box: [0, 0, 0, 32, 20, 12] } },
+            },
+            chunks: [beam.chunk],
+          });
+          const slice = yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot,
+              question: {
+                kind: "slice",
+                slice: { region, z0: 6.5, z1: 8.5, maxPieces: 50 },
+              },
+            },
+            chunks: [beam.chunk],
+          });
+          const probe = yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot,
+              question: {
+                kind: "probe",
+                probe: {
+                  region,
+                  at: [15, 10, 4],
+                  maxDistanceFt: 3.5,
+                  purpose: "Obstructions",
+                },
+              },
+            },
+            chunks: [beam.chunk],
+          });
+          const sweep = yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot,
+              question: {
+                kind: "sweep",
+                sweep: {
+                  region,
+                  polyline: [
+                    [2, 10, 7.5],
+                    [30, 10, 7.5],
+                  ],
+                  widthFt: 1,
+                  heightFt: 1,
+                  clearanceFt: 0.25,
+                },
+              },
+            },
+            chunks: [beam.chunk],
+          });
+          const scene = yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot,
+              question: {
+                kind: "scene",
+                scene: {
+                  focus: [
+                    {
+                      documentKey: "host-doc",
+                      placement: HOST_PLACEMENT,
+                      subjectUniqueId: "beam-serve-1",
+                    },
+                  ],
+                  contextPaddingFt: 4,
+                  contextRepresentation: "overview",
+                  maxTriangles: 50_000,
+                },
+              },
+            },
+            chunks: [beam.chunk],
+          });
+          return { census, slice, probe, sweep, scene };
+        }).pipe(Effect.provide(layer)),
+      )) as Record<string, any>;
+
+      // Exactly ONE persistent Pe.Space.Runner --serve process served all 5 questions.
+      expect(spawnedPids).toHaveLength(1);
+      // And scope shutdown terminated it cleanly (zero orphans).
+      expect(isProcessAlive(spawnedPids[0]!)).toBe(false);
+
+      expect(results.census.status).toBe("answered");
+      expect(results.census.census.buckets).toHaveLength(1);
+      expect(results.census.census.buckets[0].elements).toBe(1);
+
+      expect(results.slice.status).toBe("answered");
+      expect(results.slice.slice.elements).toHaveLength(1);
+      expect(results.slice.slice.pieces).toBeGreaterThan(0);
+      expect(results.slice.slice.truncated).toBe(false);
+
+      expect(results.probe.status).toBe("answered");
+      expect(results.probe.probe.ceiling).not.toBeNull();
+      expect(results.probe.probe.ceiling.distanceFt).toBeCloseTo(1.5, 2);
+
+      expect(results.sweep.status).toBe("answered");
+      expect(results.sweep.sweep.verdict).toBe("full-blocked");
+      expect(results.sweep.sweep.obstructions).toHaveLength(1);
+      expect(results.sweep.sweep.obstructions[0].subject.subjectUniqueId).toBe("beam-serve-1");
+
+      expect(results.scene.status).toBe("answered");
+      expect(results.scene.scene.artifact.evidence.staging).toBeTruthy();
+
+      const staging = results.scene.scene.artifact.evidence.staging;
+      const stagedPath = join(stagingRoot, staging.token, "scene.psc1");
+      expect(existsSync(stagedPath)).toBe(true);
+      const stagedBytes = readFileSync(stagedPath);
+      expect(stagedBytes.subarray(0, 4).toString("ascii")).toBe("PSC1");
+      expect(stagedBytes.byteLength).toBe(staging.scene.byteLength);
+      const sha = createHash("sha256").update(stagedBytes).digest("hex");
+      expect(sha).toBe(results.scene.scene.artifact.id);
+      expect(sha).toBe(staging.scene.sha256);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("persistent --serve recovers once after unexpected crash and enforces bounded crash cap", async () => {
+    const reach: Aabb = { minX: 0, minY: 0, minZ: 0, maxX: 10, maxY: 10, maxZ: 10 };
+    const snapshot = {
+      schemaVersion: 1,
+      observationId: "obs-crash-recovery-1",
+      observedAt: OBSERVED_AT,
+      ruleVersion: "space-replay/1",
+      frame: "host-internal-ft",
+      region: {
+        hostDocumentKey: "host-doc",
+        fence: OPEN_FENCE,
+        revision: 1,
+        reach,
+        rules: {
+          sources: ["Host"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          scope: reach,
+          reach: [boxCorners(reach)],
+          representation: "native-mesh",
+          acquisitionRequested: true,
+        },
+        omissions: [],
+        sources: [hostSourceObs(1)],
+      },
+      coverage: [],
+      sources: [
+        {
+          sourceIndex: 0,
+          kind: "Host",
+          placement: HOST_PLACEMENT,
+          documentKey: "host-doc",
+          elements: [],
+        },
+      ],
+      chunks: [],
+    };
+    const censusReq = {
+      request: {
+        schemaVersion: 1,
+        snapshot,
+        question: { kind: "census", census: { box: [0, 0, 0, 10, 10, 10] } },
+      },
+      chunks: [],
+    };
+
+    const pids: number[] = [];
+    const layer = desktopSpaceRunnerLayer({
+      command: { executable: RUNNER_BINARY },
+      onSpawn: (pid) => {
+        pids.push(pid);
+      },
+    });
+
+    const recovered = (await settle(
+      Effect.gen(function* () {
+        const runner = yield* SpaceRunner;
+        const first = yield* runner.replay(censusReq);
+        const killedPid = pids[0]!;
+        process.kill(killedPid, "SIGKILL");
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolveWait) => {
+              const check = () => {
+                if (!isProcessAlive(killedPid)) resolveWait();
+                else setTimeout(check, 10);
+              };
+              check();
+            }),
+        );
+        const second = yield* runner.replay(censusReq);
+        return { first, second };
+      }).pipe(Effect.provide(layer)),
+    )) as { first: Record<string, any>; second: Record<string, any> };
+
+    expect(recovered.first.status).toBe("answered");
+    expect(recovered.second.status).toBe("answered");
+    expect(pids).toHaveLength(2);
+    expect(pids[1]).not.toBe(pids[0]);
+    expect(isProcessAlive(pids[1]!)).toBe(false);
+
+    // Bounded restart limit: a crashing executable stops respawning after maxConsecutiveCrashes.
+    const crashDir = mkdtempSync(join(tmpdir(), "pe-space-crash-bin-"));
+    try {
+      const crashBin = join(crashDir, "crash-runner.sh");
+      writeFileSync(crashBin, "#!/bin/sh\nexit 1\n");
+      chmodSync(crashBin, 0o755);
+      let crashSpawns = 0;
+      const cappedLayer = desktopSpaceRunnerLayer({
+        command: { executable: crashBin },
+        maxConsecutiveCrashes: 2,
+        onSpawn: () => {
+          crashSpawns++;
+        },
+      });
+      const outcomes = await settle(
+        Effect.gen(function* () {
+          const runner = yield* SpaceRunner;
+          const e1 = yield* Effect.exit(runner.replay(censusReq));
+          const e2 = yield* Effect.exit(runner.replay(censusReq));
+          const e3 = yield* Effect.exit(runner.replay(censusReq));
+          return { e1, e2, e3 };
+        }).pipe(Effect.provide(cappedLayer)),
+      );
+      expect(crashSpawns).toBe(2);
+      expect(Exit.isFailure(outcomes.e3)).toBe(true);
+      if (Exit.isFailure(outcomes.e3)) {
+        const err = Cause.squash(outcomes.e3.cause) as SpaceRunnerError;
+        expect(err).toBeInstanceOf(SpaceRunnerError);
+        expect(err.message).toContain("bounded restart limit");
+      }
+    } finally {
+      rmSync(crashDir, { recursive: true, force: true });
+    }
+  });
+
+  test("installed product root copy runs real Pe.Space.Runner via product.payloads.json with zero checkout", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "pe-space-installed-copy-"));
+    const installedRoot = join(tempDir, "product");
+    const spaceBinDir = join(installedRoot, "bin", "space");
+    try {
+      mkdirSync(spaceBinDir, { recursive: true });
+      cpSync(dirname(RUNNER_BINARY), spaceBinDir, { recursive: true });
+
+      const entryName = process.platform === "win32" ? "Pe.Space.Runner.exe" : "Pe.Space.Runner";
+      const realManifest = JSON.parse(
+        readFileSync(join(REPO_ROOT, "product.payloads.json"), "utf8"),
+      ) as {
+        version: string;
+        payloads: Array<{ type: string; name: string; entry?: string }>;
+      };
+      const installedManifest = {
+        version: realManifest.version,
+        payloads: realManifest.payloads.map((p) =>
+          p.type === "VersionedApp" && p.name === "space" ? { ...p, entry: entryName } : p,
+        ),
+      };
+      writeFileSync(
+        join(installedRoot, "product.payloads.json"),
+        JSON.stringify(installedManifest),
+      );
+
+      const layer = desktopSpaceRunnerLayer({
+        config: { lane: "installed", installedRoot, sourceRoot: null },
+      });
+      const reach: Aabb = { minX: 0, minY: 0, minZ: 0, maxX: 10, maxY: 10, maxZ: 10 };
+      const response = (await settle(
+        Effect.gen(function* () {
+          const runner = yield* SpaceRunner;
+          return yield* runner.replay({
+            request: {
+              schemaVersion: 1,
+              snapshot: {
+                schemaVersion: 1,
+                observationId: "obs-installed-copy-1",
+                observedAt: OBSERVED_AT,
+                ruleVersion: "space-replay/1",
+                frame: "host-internal-ft",
+                region: {
+                  hostDocumentKey: "host-doc",
+                  fence: OPEN_FENCE,
+                  revision: 1,
+                  reach,
+                  rules: {
+                    sources: ["Host"],
+                    categories: [],
+                    kinds: ["Solid", "Mesh"],
+                    layers: [],
+                    exclusions: [],
+                    scope: reach,
+                    reach: [boxCorners(reach)],
+                    representation: "native-mesh",
+                    acquisitionRequested: true,
+                  },
+                  omissions: [],
+                  sources: [hostSourceObs(1)],
+                },
+                coverage: [],
+                sources: [
+                  {
+                    sourceIndex: 0,
+                    kind: "Host",
+                    placement: HOST_PLACEMENT,
+                    documentKey: "host-doc",
+                    elements: [],
+                  },
+                ],
+                chunks: [],
+              },
+              question: { kind: "census", census: { box: [0, 0, 0, 10, 10, 10] } },
+            },
+            chunks: [],
+          });
+        }).pipe(Effect.provide(layer)),
+      )) as Record<string, any>;
+
+      expect(response.status).toBe("answered");
+      expect(response.census.buckets).toEqual([]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("Pe.Space.Runner --serve exits 0 on clean EOF and nonzero with stderr on malformed/truncated frames", async () => {
+    const runRawServe = (stdinPayload: Uint8Array) =>
+      new Promise<{ code: number | null; stderr: string }>((resolveResult, reject) => {
+        const child = spawn(RUNNER_BINARY, ["--serve"], { stdio: ["pipe", "pipe", "pipe"] });
+        let stderr = "";
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        child.once("error", reject);
+        child.once("close", (code) => resolveResult({ code, stderr }));
+        if (stdinPayload.byteLength > 0) child.stdin.write(stdinPayload);
+        child.stdin.end();
+      });
+
+    // Clean EOF between frames (0 bytes) -> exit 0.
+    const cleanEof = await runRawServe(new Uint8Array(0));
+    expect(cleanEof.code).toBe(0);
+
+    // Bad magic -> exit 2 + stderr diagnostic.
+    const badMagic = await runRawServe(
+      Buffer.from("BAD!\x01\x00\x00\x00\x00\x00\x00\x00", "latin1"),
+    );
+    expect(badMagic.code).toBe(2);
+    expect(badMagic.stderr).toContain("magic");
+
+    // Truncated header (6 bytes) -> exit 2 + stderr diagnostic.
+    const truncHeader = await runRawServe(Buffer.from("PESR\x01\x00", "latin1"));
+    expect(truncHeader.code).toBe(2);
+    expect(truncHeader.stderr).toContain("Truncated");
+
+    // Truncated JSON payload -> exit 2 + stderr diagnostic.
+    const truncBody = Buffer.alloc(17);
+    truncBody.write("PESR", 0, "ascii");
+    truncBody.writeUInt32LE(1, 4);
+    truncBody.writeUInt32LE(100, 8);
+    truncBody.write("short", 12, "ascii");
+    const truncBodyResult = await runRawServe(truncBody);
+    expect(truncBodyResult.code).toBe(2);
+    expect(truncBodyResult.stderr).toContain("Truncated");
   });
 });
