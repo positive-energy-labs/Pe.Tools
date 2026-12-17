@@ -98,7 +98,7 @@ export const command = Effect.gen(function* () {
   const answer = yield* door.value({ read: "families.loaded", args: { document: doc } });
   yield* history.keep(
     doc,
-    { read: "families.loaded", argsKey: "{}", answer, inputs: { work: [], observations: [] } },
+    { read: "families.loaded", argsKey: "{}", answer, inputs: { work: [] } },
     [],
   );
   const point = yield* history.record(doc, { kind: "captured" });

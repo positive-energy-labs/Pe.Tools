@@ -7,10 +7,11 @@ export {
   historyReadOnly,
   pointSelection,
   requireLive,
+  sideOf,
   type HeaderBag,
   type HistoryHeaders,
 } from "./headers.ts";
-export { stampObservation, workContentBytes, workInput } from "./inputs.ts";
+export { workContentBytes, workInput } from "./inputs.ts";
 export {
   DesignSelectionResolver,
   basisConflicts,

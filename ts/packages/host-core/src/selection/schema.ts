@@ -7,12 +7,7 @@
  * are frozen beside it, apart from the Work a point captured. The wire shows only the label, through
  * the `space.query` operation schema; everything here is the host's own persisted shape.
  */
-import {
-  documentBasisSchema,
-  workKeySchema,
-  type DocumentBasisRef,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { workKeySchema, type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -27,23 +22,12 @@ export const workInputRefSchema = z.strictObject({
 export type WorkInputRef = z.infer<typeof workInputRefSchema>;
 
 /**
- * One Space observation as evidence. Its ID is the digest of its manifest, so it binds every source
- * placement, read basis, transform to host and searched extent; compatibility checks read them there.
+ * The inputs one answer actually consumed, frozen on its drift-checked result. Only Work today: no
+ * `ReadDoor` read consumes Space evidence, so there is no observation half to freeze.
  */
-export const observationInputRefSchema = z.strictObject({
-  observationId: sha256Schema,
-  host: documentBasisSchema,
-  observedAt: z.string(),
-});
-export type ObservationInputRef = z.infer<typeof observationInputRefSchema>;
-
-/** The inputs one answer actually consumed, frozen on its drift-checked result. */
-export const consumedInputsSchema = z.strictObject({
-  work: z.array(workInputRefSchema),
-  observations: z.array(observationInputRefSchema),
-});
+export const consumedInputsSchema = z.strictObject({ work: z.array(workInputRefSchema) });
 export type ConsumedInputs = z.infer<typeof consumedInputsSchema>;
-export const NO_INPUTS: ConsumedInputs = { work: [], observations: [] };
+export const NO_INPUTS: ConsumedInputs = { work: [] };
 
 /** Observed reality, or a rehearsal bound to its run, recipe and the Work it materialized. */
 export const selectionOriginSchema = z.discriminatedUnion("kind", [
@@ -74,6 +58,12 @@ export interface DesignSelection {
   readonly target: SelectionTarget;
   readonly intent: SelectionIntent;
   readonly origin: SelectionOrigin;
+}
+
+/** A retained side asked for its own saved answer: the only selection `ReadDoor.value` admits. */
+export interface SavedSelection extends DesignSelection {
+  readonly target: Exclude<SelectionTarget, { readonly kind: "live" }>;
+  readonly intent: "saved";
 }
 
 /** How a resolved side used evidence: always its own, plus any later evidence analysis admitted. */

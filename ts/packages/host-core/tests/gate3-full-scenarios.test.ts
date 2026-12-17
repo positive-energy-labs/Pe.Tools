@@ -6,7 +6,14 @@ import {
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import { type SelectionOrigin } from "../src/selection/index.ts";
+import {
+  HISTORY_COMPARE_HEADER,
+  HISTORY_POINT_HEADER,
+  historyHeaders,
+  pointSelection,
+  sideOf,
+  type SelectionOrigin,
+} from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
@@ -2525,7 +2532,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                   read: rooms.key,
                   argsKey: canonicalRouteInput(request.args),
                   answer,
-                  inputs: { work: [consumed], observations: [] },
+                  inputs: { work: [consumed] },
                 },
               ]);
               const replay = yield* door
@@ -2606,9 +2613,10 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               }),
             );
 
-            // Reopening point A: its membership is exactly A, and A replays with A's omissions.
+            // Reopening point A: its membership is exactly A (the last commit before its seal), and
+            // A replays with A's omissions.
             const view = Option.getOrThrow(yield* history.at(pointA.id));
-            expect(view.observations.map((m) => m.observationId)).toEqual([a.observationId]);
+            expect(view.observedThrough).toBe(a.commitSeq);
             const saved = yield* askSpace(
               host,
               runner,
@@ -2740,12 +2748,11 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               }),
               { standing: "dated" },
             )).record;
-            // The point's membership holds only observed reality.
-            expect(
-              Option.getOrThrow(yield* history.at(pointA.id)).observations.map(
-                (m) => m.observationId,
-              ),
-            ).toEqual([real.observationId]);
+            // The watermark covers the trial's commit too; membership still holds only observed
+            // reality, because the resolver admits observed origins alone (refused below).
+            expect(Option.getOrThrow(yield* history.at(pointA.id)).observedThrough).toBe(
+              trial.commitSeq,
+            );
 
             // (a) Wrong document: a point of DOC never answers for another document.
             expect(yield* refusalOf(resolver.point(savedAt(pointA.id, OTHER_DOC)))).toEqual({
@@ -2842,5 +2849,209 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
         // Not one refusal reached the runner.
         expect(asked.length).toBe(0);
       }),
+  );
+});
+
+describe("Selection review: point membership, basis under a point, saved-only door, History stop", () => {
+  effectTest(
+    "CEX1 a saved basis-only ask under point A answers from A's own capture after a later same-basis capture B",
+    () =>
+      Effect.gen(function* () {
+        const { asked, runner } = countingRunner();
+        yield* withHost({ name: "sel-cex1" }, (host) =>
+          Effect.gen(function* () {
+            const space = Context.get(host.ctx, SpaceObservations);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            const a = (yield* space.publish(
+              spaceCapture({
+                observedAt: "2026-12-17T09:00:00.000Z",
+                reach: [0, 0, 0, 10, 10, 10],
+                omissions: [SEEN_OMISSION],
+              }),
+              { standing: "dated" },
+            )).record;
+            const pointA = yield* history.record(DOC, { kind: "captured" });
+            // Same opening and revision, another region, no edit between: the newest at this basis.
+            const b = (yield* space.publish(
+              spaceCapture({
+                observedAt: "2026-12-17T10:00:00.000Z",
+                reach: [50, 50, 50, 60, 60, 60],
+                omissions: [],
+              }),
+              { standing: "dated" },
+            )).record;
+            const replayed = () =>
+              asked.map(
+                (r) =>
+                  (r.request as { snapshot: { observationId: string } }).snapshot.observationId,
+              );
+
+            const saved = yield* askSpace(
+              host,
+              runner,
+              { basis: SPACE_BASIS, question: ROUTE_QUESTION },
+              pointA.id,
+            );
+            expect([saved.status, saved.provenance?.observationId, saved.selection]).toEqual([
+              "answered",
+              a.observationId,
+              { intent: "saved", point: pointA.id, laterEvidence: [] },
+            ]);
+            // Analysis prefers the point's own member too: B is never swapped in while A matches.
+            const analysis = yield* askSpace(
+              host,
+              runner,
+              { basis: SPACE_BASIS, intent: "analysis", question: ROUTE_QUESTION },
+              pointA.id,
+            );
+            expect([analysis.provenance?.observationId, analysis.selection]).toEqual([
+              a.observationId,
+              { intent: "analysis", point: pointA.id, laterEvidence: [] },
+            ]);
+            // Live, the newest capture at the basis answers.
+            const live = yield* askSpace(
+              host,
+              runner,
+              { basis: SPACE_BASIS, question: ROUTE_QUESTION },
+              null,
+            );
+            expect(live.provenance?.observationId).toBe(b.observationId);
+            expect(replayed()).toEqual([a.observationId, a.observationId, b.observationId]);
+          }),
+        );
+      }),
+  );
+
+  effectTest(
+    "CEX3 a point's History bytes do not grow with past captures: 200 capture+point cycles fit 400 000 bytes",
+    () =>
+      Effect.gen(function* () {
+        yield* withHost({ name: "sel-cex3", core: { history: { maxBytes: 400_000 } } }, (host) =>
+          Effect.gen(function* () {
+            const space = Context.get(host.ctx, SpaceObservations);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            const total = Context.get(host.ctx, AuthorityDb)
+              .read((db) =>
+                db
+                  .select({ value: historyKv.value })
+                  .from(historyKv)
+                  .where(eq(historyKv.ns, "history_meta"))
+                  .get(),
+              )
+              .pipe(
+                Effect.orDie,
+                Effect.map((row) => Number(row?.value ?? 0)),
+              );
+            const sizes = new Map<number, number>();
+            for (let i = 1; i <= 200; i++) {
+              yield* space.publish(
+                spaceCapture({
+                  observedAt: new Date(Date.UTC(2026, 11, 17, 0, 0, i)).toISOString(),
+                  reach: [i, 0, 0, i + 1, 1, 1],
+                  omissions: [],
+                }),
+                { standing: "dated" },
+              );
+              yield* history.record(DOC, { kind: "captured" });
+              if ([1, 100, 200].includes(i)) sizes.set(i, yield* total);
+            }
+            const early = (sizes.get(100)! - sizes.get(1)!) / 99;
+            const late = (sizes.get(200)! - sizes.get(100)!) / 100;
+            expect(sizes.get(200)!).toBeLessThan(400_000);
+            // O(1) per point: the hundredth hundred costs what the first did (digit growth only).
+            expect(late).toBeLessThan(early + 4);
+            expect(Option.isNone(yield* history.stopped(DOC))).toBe(true);
+          }),
+        );
+      }),
+  );
+
+  effectTest(
+    "CEX4 ReadDoor never runs a selection live: a non-saved point intent does not compile, nor run",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* Ref.make(0);
+        const live = defineRead({
+          key: "sel.live",
+          input: z.object({ target: documentKeySchema }),
+          run: () =>
+            Effect.as(
+              Ref.update(reads, (n) => n + 1),
+              { now: "live" },
+            ),
+        });
+        yield* withHost({ name: "sel-cex4", core: { reads: [live] } }, (host) =>
+          Effect.gen(function* () {
+            const owner = yield* identifyOn(host, OWNER);
+            const point = yield* Context.get(host.ctx, CheckpointHistory).record(DOC, {
+              kind: "captured",
+            });
+            const exit = yield* Effect.exit(
+              Context.get(host.ctx, ReadDoor)
+                .value({
+                  read: live.key,
+                  args: { target: DOC },
+                  // @ts-expect-error `ReadDoor.value` takes a saved selection only (`SavedSelection`).
+                  selection: { ...savedAt(point.id), intent: "analysis" },
+                })
+                .pipe(Effect.provideService(RequestIdentity, owner)),
+            );
+            expect(exit._tag).toBe("Failure");
+            expect(yield* Ref.get(reads)).toBe(0);
+          }),
+        );
+      }),
+  );
+
+  effectTest(
+    "one side rule for every door: Compare `now` reads live while the point stays held",
+    () =>
+      Effect.sync(() => {
+        const point = { [HISTORY_POINT_HEADER]: "p-1" };
+        const compare = { ...point, [HISTORY_COMPARE_HEADER]: "now" };
+        expect(sideOf(historyHeaders(point))).toBe("p-1");
+        expect(sideOf(historyHeaders(compare))).toBeNull();
+        expect(sideOf(historyHeaders({}))).toBeNull();
+        expect(pointSelection(historyHeaders(compare), DOC)).toBeNull();
+        expect(pointSelection(historyHeaders(point), DOC)).toEqual(savedAt("p-1"));
+        // The point stays held under Compare: a write carrying it is still read-only.
+        expect(historyHeaders(compare).point).toBe("p-1");
+      }),
+  );
+
+  effectTest("a refused seal is durable History state until the document's next point seals", () =>
+    Effect.gen(function* () {
+      yield* withHost({ name: "sel-stopped", core: { history: { maxBytes: 20_000 } } }, (host) =>
+        Effect.gen(function* () {
+          const history = Context.get(host.ctx, CheckpointHistory);
+          const keep = (value: unknown) =>
+            history.keep(
+              DOC,
+              {
+                read: "sel.big",
+                argsKey: "{}",
+                answer: {
+                  value,
+                  seq: 0,
+                  deps: [],
+                  ranOn: { kind: "live", capturing: false },
+                  evaluation: "e",
+                },
+                inputs: { work: [] },
+              },
+              [],
+            );
+          yield* keep("x".repeat(30_000));
+          const refused = yield* Effect.flip(history.record(DOC, { kind: "captured" }));
+          expect(refused.problem).toBe("history.storage-full");
+          const stopped = yield* history.stopped(DOC);
+          expect(Option.getOrThrow(stopped)).toMatch(/^history\.storage-full: /);
+          expect(Option.isNone(yield* history.stopped(OTHER_DOC))).toBe(true);
+          yield* keep("small");
+          yield* history.record(DOC, { kind: "captured" });
+          expect(Option.isNone(yield* history.stopped(DOC))).toBe(true);
+        }),
+      );
+    }),
   );
 });

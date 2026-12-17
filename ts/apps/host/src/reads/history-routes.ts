@@ -284,7 +284,8 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
           return HttpServerResponse.jsonUnsafe({
             points,
             unavailable,
-            problem: null,
+            // A refused seal (byte cap, fenced store) stays visible until the next point seals.
+            problem: Option.getOrNull(yield* history.stopped(document)),
             capturing: true,
           });
         }),

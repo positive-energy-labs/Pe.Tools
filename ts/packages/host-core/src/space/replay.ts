@@ -25,7 +25,6 @@ import {
   type SpaceStagingReceipt,
 } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
-import { stampObservation } from "../selection/inputs.ts";
 import { DesignSelectionResolver, type EvidenceGap } from "../selection/resolver.ts";
 import {
   SPACE_OBSERVATION_SCHEMA,
@@ -296,11 +295,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
       provenance,
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
-  yield* stampObservation({
-    observationId: record.observationId,
-    host: record.host,
-    observedAt: record.observedAt,
-  });
   return {
     status: "answered",
     liveSession: null,

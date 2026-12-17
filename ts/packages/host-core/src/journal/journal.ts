@@ -964,6 +964,8 @@ export const makeJournal = () =>
           const oldest = recordedHistory.values().next().value;
           if (oldest !== undefined) recordedHistory.delete(oldest);
         }
+        // Never aborts the write it follows. A refusal is not swallowed: History persists it as the
+        // document's `stopped` reason (served as the History list `problem`) and logs it there.
         yield* Effect.forkIn(
           history
             .record(draft.target.key, { kind: "write", receipt: draft.id })

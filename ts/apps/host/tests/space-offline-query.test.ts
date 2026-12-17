@@ -605,6 +605,23 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-point",
         ]);
         expect(outside.json.answer).toBeNull();
+        // Compare `now` (the web's `?at=P&compare=now`): this side reads live while the point
+        // stays held, so the same ask the point refuses answers from the live store, labelled live.
+        const compared = await offline.http(
+          "/call",
+          {
+            key: "space.query",
+            request: { observationId: emptyId, question: { kind: "route", route: emptyRoute } },
+          },
+          human,
+          undefined,
+          { "x-pe-history-point": pointId, "x-pe-history-compare": "now" },
+        );
+        expect([compared.status, compared.json.status, compared.json.selection]).toEqual([
+          200,
+          "answered",
+          { intent: "live", point: null, laterEvidence: [] },
+        ]);
         // ... with the wrong basis, and against the wrong model entirely.
         const otherBasis = await atPoint("space.query", {
           observationId: occupiedId,
@@ -632,6 +649,21 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           const refused = await atPoint(key, request);
           expect([refused.status, refused.json?.error?.code]).toEqual([409, "history.read-only"]);
         }
+        // Compare reads live, yet never opens a write or a live native read under a held point.
+        const comparedNative = await offline.http(
+          "/call",
+          { key: "revit.detail.space-route", request: ROUTE },
+          human,
+          undefined,
+          {
+            "x-pe-history-point": pointId,
+            "x-pe-history-compare": "now",
+          },
+        );
+        expect([comparedNative.status, comparedNative.json?.error?.code]).toEqual([
+          409,
+          "history.read-only",
+        ]);
 
         flipLastByte(findBlob(join(offline.stateDir, "blobs"), beam.ref.sha256));
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });

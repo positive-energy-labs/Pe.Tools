@@ -24,12 +24,7 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
-import type {
-  ConsumedInputs,
-  DesignSelection,
-  ObservationInputRef,
-  WorkInputRef,
-} from "./selection/schema.ts";
+import type { ConsumedInputs, SavedSelection, WorkInputRef } from "./selection/schema.ts";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 
 import type {
@@ -403,9 +398,9 @@ export interface CapturedWork extends WorkInputRef {
 }
 /** One retained input a point names but cannot serve: scoped to that input, never the point. */
 export interface PointGap {
-  readonly role: "publication" | "work" | "consumed-work" | "observation";
+  readonly role: "publication" | "work" | "consumed-work";
   readonly reason: "missing" | "corrupt";
-  /** The read, Work address or observation ID the gap belongs to. */
+  /** The read or Work address the gap belongs to. */
   readonly subject: string;
 }
 /** Everything one point retained; each unreadable input is a scoped gap. */
@@ -413,8 +408,11 @@ export interface PointView {
   readonly point: HistoryPoint;
   readonly publications: ReadonlyArray<Publication>;
   readonly work: ReadonlyArray<CapturedWork>;
-  /** The document's observed Space evidence when the point was sealed: its membership. */
-  readonly observations: ReadonlyArray<ObservationInputRef>;
+  /**
+   * Space membership, as one watermark: the point holds exactly the document's observed captures
+   * whose `commitSeq` is at or below it (committed before the seal). Rehearsals never count.
+   */
+  readonly observedThrough: number;
   readonly gaps: ReadonlyArray<PointGap>;
 }
 export class CheckpointHistory extends Context.Service<
@@ -435,6 +433,8 @@ export class CheckpointHistory extends Context.Service<
       reason: HistoryPoint["reason"],
     ) => Effect.Effect<HistoryPoint, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<ReadonlyArray<HistoryPoint>>;
+    /** Why the document's last seal was refused, durably, until a seal of it succeeds again. */
+    readonly stopped: (document: DocumentKey) => Effect.Effect<Option.Option<string>>;
     /** Stored answers only: nothing is re-read from Revit or a home. */
     readonly at: (pointId: string) => Effect.Effect<Option.Option<PointView>>;
     /** One consumed Work document by its content digest, verified. */
@@ -444,10 +444,11 @@ export class CheckpointHistory extends Context.Service<
 
 /* ── 4. w2-read-door-and-products ─────────────────────────────────────────────────────────── */
 /** Provided by `ReadDoor` around each evaluation. Leaf services call it; product code never does. */
-/** One leaf input an evaluation consumed; Work carries its exact bytes for the seal to persist. */
-export type ConsumedInput =
-  | { readonly kind: "work"; readonly ref: WorkInputRef; readonly bytes: Uint8Array }
-  | { readonly kind: "observation"; readonly ref: ObservationInputRef };
+/** One Work input an evaluation consumed, with its exact bytes for the seal to persist. */
+export interface ConsumedInput {
+  readonly ref: WorkInputRef;
+  readonly bytes: Uint8Array;
+}
 export class FeedDeps extends Context.Service<
   FeedDeps,
   {
@@ -636,12 +637,12 @@ export class ReadDoor extends Context.Service<
   ReadDoor,
   {
     /** The one external read. `seq` is the last fact before evaluation; a dep moving mid-read
-     *  retries, then refuses `read.refresh-needed` (409). A `saved` selection answers through
-     *  `DesignSelectionResolver` from its point; anything else runs live. */
+     *  retries, then refuses `read.refresh-needed` (409). A selection is always a retained side's
+     *  saved answer, through `DesignSelectionResolver`; without one the read runs live. */
     readonly value: (request: {
       readonly read: string;
       readonly args: unknown;
-      readonly selection?: DesignSelection;
+      readonly selection?: SavedSelection;
     }) => Effect.Effect<StatelessRead, Refused, RequestIdentity>;
     /** A read inside a read: joins the shared flight and merges its deps into the caller's. */
     readonly nested: NestedRead["Service"]["get"];

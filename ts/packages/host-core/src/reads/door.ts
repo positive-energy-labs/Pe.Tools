@@ -7,9 +7,10 @@
  * - Shared flights are keyed by `(readKey, canonicalArgs, caller, seq)` via `Deferred` + `Scope`
  *   and return `Flight<A> = { value, deps }` so concurrent/late joiners receive every dep.
  * - `FactClock` drift retries up to `maxRetries` times, then fails `409 read.refresh-needed`.
- * - A `saved` selection answers solely through `DesignSelectionResolver` with zero live re-reads.
- * - Each live answer's consumed leaf inputs (exact Work revision + content SHA, observations) are
- *   frozen onto the publication it keeps, apart from the Work a point captures later.
+ * - A selection is always a retained side's saved answer (`SavedSelection`): it answers solely
+ *   through `DesignSelectionResolver` with zero live re-reads. No other intent reaches this door.
+ * - Each live answer's consumed Work (exact revision + content SHA) is frozen onto the publication
+ *   it keeps, apart from the Work a point captures later.
  * - `nested(handle, input)` joins the shared flight and merges its deps and inputs into the caller's.
  */
 import {
@@ -19,7 +20,6 @@ import {
   type FeedDep,
   type StatelessRead,
 } from "@pe/host-contracts/agent";
-import { type ConsumedInputs } from "../selection/schema.ts";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { RequestIdentity } from "../ports.ts";
 import {
@@ -33,7 +33,6 @@ import {
   Refused,
   RevitRead,
   WorkRead,
-  type ConsumedInput,
   type Flight,
   type ReadSource,
 } from "../services.ts";
@@ -76,18 +75,6 @@ const documentKeyOf = (args: unknown): DocumentKey | null => {
     return parsed.success ? parsed.data : null;
   }
   return null;
-};
-
-/** The frozen refs of what one answer consumed, and the Work bytes the seal must persist first. */
-const frozen = (inputs: ReadonlyArray<ConsumedInput>) => {
-  const refs: ConsumedInputs = { work: [], observations: [] };
-  const retained: Uint8Array[] = [];
-  for (const input of inputs)
-    if (input.kind === "work") {
-      refs.work.push(input.ref);
-      retained.push(input.bytes);
-    } else refs.observations.push(input.ref);
-  return { refs, retained };
 };
 
 /**
@@ -221,7 +208,7 @@ export const ReadDoorLive: Layer.Layer<
         const parsed = definition.input.safeParse(request.args);
         if (parsed.success) {
           normalizedArgs = parsed.data;
-        } else if (request.selection?.intent !== "saved") {
+        } else if (!request.selection) {
           return yield* new Refused({
             problem: "read.input",
             status: 400,
@@ -240,7 +227,7 @@ export const ReadDoorLive: Layer.Layer<
           message: `'${request.read}' reads another document than its selection.`,
         });
       // A saved side answers solely from its point: zero live re-reads.
-      if (selection?.intent === "saved") {
+      if (selection) {
         const argsKeys = [
           normalizedCanonical,
           canonicalArgsOf(request.args),
@@ -293,11 +280,11 @@ export const ReadDoorLive: Layer.Layer<
           // Capture off the live read path when the read addresses a document, with the exact
           // inputs this drift-checked answer consumed.
           if (docKey) {
-            const { refs, retained } = frozen(flight.inputs);
+            const inputs = { work: flight.inputs.map((input) => input.ref) };
             yield* history.keep(
               docKey,
-              { read: request.read, argsKey: normalizedCanonical, answer, inputs: refs },
-              retained,
+              { read: request.read, argsKey: normalizedCanonical, answer, inputs },
+              flight.inputs.map((input) => input.bytes),
             );
           }
           return answer;
