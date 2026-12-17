@@ -81,6 +81,7 @@ import {
   SPACE_SNAPSHOT_INPUT_SCHEMA,
   SpaceObservations,
   SpaceRunner,
+  SpaceStagingInbox,
   TransportLost,
   WorkRead,
   WorkWrite,
@@ -2428,6 +2429,8 @@ const askSpace = (
 ) =>
   querySpace(input, point).pipe(
     Effect.provideService(SpaceRunner, runner),
+    // These asks never stage a picture; a scene ask here would refuse at the inbox, not pass.
+    Effect.provide(SpaceStagingInbox.unavailable),
     Effect.provideContext(host.ctx),
   );
 

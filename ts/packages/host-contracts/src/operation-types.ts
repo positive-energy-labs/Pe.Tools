@@ -147,7 +147,7 @@ const spaceQueryCommon = {
  * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
  * validates it at its one producer; this declaration only types the arm (no runtime decode here).
  */
-interface SpaceSceneAnswer {
+export interface SpaceSceneAnswer {
   readonly artifact: RevitDetailSpaceScene.Res.Response;
   readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
 }
