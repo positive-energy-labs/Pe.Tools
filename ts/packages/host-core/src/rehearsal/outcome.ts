@@ -7,6 +7,8 @@
  * Portable: no Node module.
  */
 import { canonicalRouteInput, documentKeySchema } from "@pe/host-contracts/agent";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
+import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
 import { workInputRefSchema, type WorkInputRef } from "../selection/schema.ts";
 import { sha256Hex } from "../sha256.ts";
@@ -14,51 +16,24 @@ import { sha256Hex } from "../sha256.ts";
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 export const REHEARSAL_RECIPE_SCHEMA = "pe.rehearsal-recipe/1";
 
-export const rehearsalStateSchema = z.enum(["confirmed", "cancelled", "refused", "incident"]);
-export type RehearsalState = z.infer<typeof rehearsalStateSchema>;
-export const rehearsalMethodSchema = z.enum(["in-place", "detached-worker"]);
-export type RehearsalMethod = z.infer<typeof rehearsalMethodSchema>;
+/** The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`). */
+export type RehearsalOutcome = OpResponseOf<"rehearsal.run">;
+/** Decoded through the catalog's own response schema: no hand-written copy of the wire. */
+export const decodeRehearsalOutcome = (raw: unknown) =>
+  nativeResponseSchema("rehearsal.run").safeParse(raw);
+
+export const rehearsalStateSchema = z.enum([
+  "confirmed",
+  "cancelled",
+  "refused",
+  "incident",
+]) satisfies z.ZodType<RehearsalOutcome["state"]>;
+export type RehearsalState = RehearsalOutcome["state"];
+export type RehearsalMethod = NonNullable<RehearsalOutcome["method"]>;
 const alternativeRefSchema = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() });
 export type RehearsalAlternative = z.infer<typeof alternativeRefSchema>;
-
-/** One element or document state the rollback did not restore. */
-const residueSchema = z.looseObject({
-  elementId: z.int(),
-  uniqueId: z.string().nullish(),
-  kind: z.string().min(1),
-  detail: z.string(),
-});
-/** Revit's restoration proof: the opaque revisions around the rolled-back group and what survived. */
-const restorationSchema = z.looseObject({
-  revisionBefore: z.int().nonnegative(),
-  revisionAfter: z.int().nonnegative(),
-  /** Rolled-back groups advance `Revision` opaquely (J1 arm 3); the epoch is recorded, never trusted. */
-  opaque: z.boolean(),
-  rollbackSucceeded: z.boolean(),
-  confirmed: z.boolean(),
-  residue: z.array(residueSchema),
-  reason: z.string().nullish(),
-});
-/** One engineering system read inside the rehearsal (C# `DuctSystem`), kept as Revit read it. */
-const systemReadingSchema = z.looseObject({});
-
-/** The native outcome on the wire (`lp/native-revit` `RehearsalOutcome`). */
-export const rehearsalOutcomeWireSchema = z.looseObject({
-  run: z.uuid(),
-  recipeSha256: sha256Schema,
-  /** A rehearsal the host stores is always of one alternative revision. */
-  alternative: alternativeRefSchema,
-  documentKey: documentKeySchema,
-  method: rehearsalMethodSchema.nullish(),
-  state: rehearsalStateSchema,
-  reason: z.string().nullish(),
-  restoration: restorationSchema,
-  systems: z.array(systemReadingSchema).default([]),
-  /** The private Space staging receipt of the changed region (`SpaceStagingReceipt`), or none. */
-  region: z.unknown().nullish(),
-  createdUniqueIds: z.array(z.string().min(1)).default([]),
-});
-export type RehearsalOutcomeWire = z.output<typeof rehearsalOutcomeWireSchema>;
+/** Kept as Revit wrote it; decoded by the catalog schema before the host ever stored it. */
+const asWritten = <T>() => z.custom<T>((value) => value !== null && typeof value === "object");
 
 /** One run as the host keeps it: the native outcome bound to its document, inputs and region. */
 export const rehearsalRunSchema = z.strictObject({
@@ -69,14 +44,16 @@ export const rehearsalRunSchema = z.strictObject({
   /** The materialized Work the recipe was built from, by exact content. */
   inputs: z.array(workInputRefSchema),
   /** Null when the gate refused before choosing a method. */
-  method: rehearsalMethodSchema.nullable(),
+  method: z
+    .enum(["in-place", "detached-worker"])
+    .nullable() satisfies z.ZodType<RehearsalMethod | null>,
   /** What the host stands behind: `confirmed` only with certain restoration. */
   state: rehearsalStateSchema,
   /** What Revit reported, kept even when the host demoted it to an incident. */
   claimed: rehearsalStateSchema,
   reason: z.string().nullable(),
-  restoration: restorationSchema,
-  systems: z.array(systemReadingSchema),
+  restoration: asWritten<RehearsalOutcome["restoration"]>(),
+  systems: z.array(asWritten<RehearsalOutcome["systems"][number]>()),
   createdUniqueIds: z.array(z.string().min(1)),
   /** The region capture (`origin: rehearsal`), published before this row names it. */
   observationId: sha256Schema.nullable(),
@@ -92,7 +69,7 @@ export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
  * in Revit".
  */
 export const standingOf = (
-  outcome: RehearsalOutcomeWire,
+  outcome: RehearsalOutcome,
 ): { readonly state: RehearsalState; readonly reason: string | null } => {
   const reason = outcome.reason ?? null;
   if (outcome.state !== "confirmed") return { state: outcome.state, reason };

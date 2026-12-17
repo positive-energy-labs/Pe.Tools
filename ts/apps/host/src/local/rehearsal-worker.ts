@@ -155,7 +155,7 @@ export const makeRehearsalWorker = Effect.gen(function* () {
     return yield* refused(
       "rehearsal.worker-wedged",
       503,
-      `The rehearsal worker is wedged and its forced stop did not settle: ${"message" in classified ? classified.message : classified.kind}`,
+      `The rehearsal worker is wedged and its forced stop did not settle: ${classified.message}`,
     );
   });
 

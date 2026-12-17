@@ -12,7 +12,7 @@ import { SpaceStagingInbox } from "../contributions.ts";
 import { DesignAlternatives } from "../history/alternatives.ts";
 import { Refused } from "../services.ts";
 import { publishStagedCapture, stagingReceiptSchema } from "../space/replay.ts";
-import { rehearsalOutcomeWireSchema, rehearsalRecipeOf, standingOf } from "./outcome.ts";
+import { decodeRehearsalOutcome, rehearsalRecipeOf, standingOf } from "./outcome.ts";
 import { RehearsalOutcomes } from "./store.ts";
 
 const refused = (problem: string, status: number, message: string) =>
@@ -46,7 +46,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
   document: DocumentKey,
   raw: unknown,
 ) {
-  const decoded = rehearsalOutcomeWireSchema.safeParse(raw);
+  const decoded = decodeRehearsalOutcome(raw);
   if (!decoded.success)
     return yield* refused(
       "native.rehearsal",
@@ -54,6 +54,15 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal outcome: ${z.prettifyError(decoded.error)}`,
     );
   const outcome = decoded.data;
+  const alternative = outcome.alternative;
+  if (!alternative) {
+    yield* discardRegion(outcome.region);
+    return yield* refused(
+      "rehearsal.unbound",
+      409,
+      `Rehearsal ${outcome.run} names no design alternative; the host keeps only alternative rehearsals.`,
+    );
+  }
   if (outcome.documentKey !== document) {
     yield* discardRegion(outcome.region);
     return yield* refused(
@@ -62,7 +71,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       `Rehearsal ${outcome.run} ran on another document.`,
     );
   }
-  const recipe = yield* revisionRecipe(document, outcome.alternative).pipe(
+  const recipe = yield* revisionRecipe(document, alternative).pipe(
     Effect.tapError(() => discardRegion(outcome.region)),
   );
   if (outcome.recipeSha256 !== recipe.recipeSha256) {
@@ -70,7 +79,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
     return yield* refused(
       "rehearsal.recipe-mismatch",
       409,
-      `Rehearsal ${outcome.run} ran recipe ${outcome.recipeSha256}, not alternative ${outcome.alternative.id} revision ${outcome.alternative.revision}'s ${recipe.recipeSha256}.`,
+      `Rehearsal ${outcome.run} ran recipe ${outcome.recipeSha256}, not alternative ${alternative.id} revision ${alternative.revision}'s ${recipe.recipeSha256}.`,
     );
   }
   const observationId =
@@ -86,7 +95,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
   return yield* (yield* RehearsalOutcomes).record({
     run: outcome.run,
     document,
-    alternative: outcome.alternative,
+    alternative,
     recipeSha256: outcome.recipeSha256,
     inputs: recipe.inputs,
     method: outcome.method ?? null,

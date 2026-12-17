@@ -191,7 +191,20 @@ const outcome = (
     confirmed: true,
     residue: [],
   },
-  systems: [{ name: "PE Rehearsal SA", isWellConnected: false, sections: 3 }],
+  // The J1 Chadds `EX 1` consequence (`lp/native-revit` wire example, field names per the catalog).
+  systems: [
+    {
+      id: 10163824,
+      name: "EX 1",
+      classification: "ExhaustAir",
+      isWellConnected: false,
+      baseEquipmentId: 9668311,
+      baseEquipmentConnector: 0,
+      criticalPathLossInWg: 0,
+      criticalPath: [],
+      sections: [{ number: 1, flowCfm: 444, totalPressureLossInWg: 0.05, elementIds: [11620957] }],
+    },
+  ],
   region: null,
   createdUniqueIds: [TRIAL_DUCT],
   ...over,

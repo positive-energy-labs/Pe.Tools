@@ -53,6 +53,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { dispatchRehearsal, REHEARSAL_KEY } from "./local/rehearsal-dispatch.ts";
 import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
@@ -423,6 +424,8 @@ const nativeRead = (
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
     const target = nativeTarget(needs, named, roster);
+    // A rehearsal is bound, routed and kept by its one dispatch; its outcome never passes raw.
+    if (key === REHEARSAL_KEY) return { value: yield* dispatchRehearsal(request, target), target };
     // `/call` names no derived command: `via: null`, so Revit refuses an internal key here (D-015).
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
