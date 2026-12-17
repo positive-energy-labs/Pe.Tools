@@ -57,12 +57,15 @@ public static partial class SceneProjector {
         foreach (var row in rows) {
             var end = offset + row.Triangles;
             if (crop is null || row.Box.Overlaps(crop.Value)) {
-                var contains = row.Kind == PrimKind.Solid && focusIndex.ContainedBy(row.Box);
+                var containsMask = proximity is not null
+                    ? ContainingBodyMask(row, triangles, offset, row.Triangles, focusIndex)
+                    : null;
                 for (var i = offset; i < end; i++) {
                     var t = triangles[i].AsTriangle();
                     var pa = Triangle3.Pack(t.A);
                     var pb = Triangle3.Pack(t.B);
                     var pc = Triangle3.Pack(t.C);
+                    var contains = containsMask is not null && containsMask[i - offset];
                     if (!PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, hasRuns, padding)) continue;
                     if (proximity is null && crop is { } box && !TriBox(pa, pb, pc).Overlaps(box)) continue;
                     count++;
@@ -72,6 +75,80 @@ public static partial class SceneProjector {
         }
         return count;
     }
+
+    /// <summary>
+    ///     Evaluates solid-containment per vertex-connected body rather than across a whole compound element's
+    ///     union box, so a remote disjoint body never inherits containment from a near enclosing body (or from
+    ///     the empty gap between two remote bodies) while a single enclosing solid still survives past padding.
+    /// </summary>
+    internal static bool[]? ContainingBodyMask<T>(
+        PrimRow row,
+        IReadOnlyList<T> triangles,
+        int offset,
+        int count,
+        SceneFocusIndex focusIndex
+    ) where T : struct, ITriangle {
+        if (count <= 0 || row.Kind != PrimKind.Solid || !focusIndex.ContainedBy(row.Box))
+            return null;
+
+        var parent = new int[count];
+        for (var i = 0; i < count; i++) parent[i] = i;
+
+        int Find(int x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        }
+
+        void Union(int a, int b) {
+            var ra = Find(a);
+            var rb = Find(b);
+            if (ra != rb) parent[rb] = ra;
+        }
+
+        var vertexOwner = new Dictionary<Vector3, int>(count);
+        var triBoxes = new Aabb[count];
+        for (var i = 0; i < count; i++) {
+            var t = triangles[offset + i].AsTriangle();
+            var pa = NormalizeZero(Triangle3.Pack(t.A));
+            var pb = NormalizeZero(Triangle3.Pack(t.B));
+            var pc = NormalizeZero(Triangle3.Pack(t.C));
+            triBoxes[i] = TriBox(pa, pb, pc);
+
+            void Touch(Vector3 v) {
+                if (vertexOwner.TryGetValue(v, out var owner)) Union(i, owner);
+                else vertexOwner[v] = i;
+            }
+            Touch(pa);
+            Touch(pb);
+            Touch(pc);
+        }
+
+        var componentBoxes = new Dictionary<int, Aabb>();
+        for (var i = 0; i < count; i++) {
+            var root = Find(i);
+            componentBoxes[root] = componentBoxes.TryGetValue(root, out var existing)
+                ? existing.Union(triBoxes[i])
+                : triBoxes[i];
+        }
+
+        var containingRoots = new HashSet<int>();
+        foreach (var kv in componentBoxes) {
+            if (focusIndex.ContainedBy(kv.Value))
+                containingRoots.Add(kv.Key);
+        }
+        if (containingRoots.Count == 0) return null;
+
+        var mask = new bool[count];
+        for (var i = 0; i < count; i++)
+            mask[i] = containingRoots.Contains(Find(i));
+        return mask;
+    }
+
+    private static Vector3 NormalizeZero(Vector3 v) =>
+        new(v.X == 0f ? 0f : v.X, v.Y == 0f ? 0f : v.Y, v.Z == 0f ? 0f : v.Z);
 
     internal static bool PassesContextProximity(
         Vector3 a,
