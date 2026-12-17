@@ -61,12 +61,12 @@ internal static class PlacementBuildOps {
         transaction.SetFailureHandlingOptions(options);
 
         if (transaction.Start() != TransactionStatus.Started) {
-            var (draftRetained, residueCount) = measureAfterRollback();
+            var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             var startRecheck = PlacementBuildRules.EvaluateTargetRecheck(
                 docKey, request.ExpectedDocumentKey, levelResolved: true, systemResolved: true,
                 Array.Empty<PlacementCheckedTerminal>(), requireSystem: false, requireSystemCompatibility: false);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: null, startRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration, startRecheck,
                 PlacementFailureKind.TransactionFailed,
                 "Revit could not start the placement build transaction.",
                 blocker: null, draftRetained, residueCount,
@@ -85,33 +85,34 @@ internal static class PlacementBuildOps {
         } catch (Exception ex) {
             if (transaction.GetStatus() == TransactionStatus.Started)
                 _ = transaction.RollBack();
-            var (draftRetained, residueCount) = measureAfterRollback();
+            var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             var failRecheck = PlacementBuildRules.EvaluateTargetRecheck(
                 docKey, request.ExpectedDocumentKey, levelResolved: true, systemResolved: true,
                 Array.Empty<PlacementCheckedTerminal>(), requireSystem: false, requireSystemCompatibility: false);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: null, failRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration, failRecheck,
                 PlacementBuildRules.ClassifyFailure(ex.Message),
                 ex.Message, blocker: null, draftRetained, residueCount, ex.Message);
         }
 
         if (outcome.State == PlacementBuildState.Refused) {
-            // Roll back the outer transaction so zero residue and zero stray undo entry escape.
+            // Roll back the outer transaction so zero residue and zero stray undo entry escape,
+            // and re-read live generation + draft retention AFTER rollback so no rolled-back generation escapes.
             if (transaction.GetStatus() == TransactionStatus.Started)
                 _ = transaction.RollBack();
-            var (draftRetained, residueCount) = measureAfterRollback();
-            return outcome with { DraftRetained = draftRetained, ResidueCount = residueCount };
+            var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
+            return outcome with { Generation = liveGeneration, DraftRetained = draftRetained, ResidueCount = residueCount };
         }
 
         var commitStatus = transaction.Commit();
         if (commitStatus != TransactionStatus.Committed) {
-            var (draftRetained, residueCount) = measureAfterRollback();
+            var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             var errors = diagnostics.Where(d => d.IsError).Select(d => d.Message).ToArray();
             var reason = errors.Length > 0
                 ? $"Placement build transaction did not commit: {string.Join("; ", errors)}"
                 : $"Placement build transaction ended with status {commitStatus}.";
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, outcome.Generation, outcome.TargetRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration, outcome.TargetRecheck,
                 PlacementFailureKind.TransactionFailed, reason, blocker: null, draftRetained, residueCount,
                 report: string.IsNullOrEmpty(outcome.Report) ? reason : outcome.Report + Environment.NewLine + reason);
         }

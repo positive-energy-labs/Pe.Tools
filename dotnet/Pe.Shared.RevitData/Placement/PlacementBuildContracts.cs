@@ -1,7 +1,6 @@
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
-using Pe.Shared.RevitData.Rehearsal;
 
 namespace Pe.Shared.RevitData.Placement;
 
@@ -61,9 +60,7 @@ public sealed record PlacementBuildRequest(
     string? IntentJson = null,
     string? ExpectedDocumentKey = null,
     IReadOnlyList<long>? ExpectedTerminalIds = null,
-    string? ExpectedGeneration = null,
-    RehearsalAlternativeRef? Alternative = null,
-    string? RehearsalRunId = null
+    string? ExpectedGeneration = null
 );
 
 /// <summary>Live target recheck reading for one air terminal before any mutation opens.</summary>

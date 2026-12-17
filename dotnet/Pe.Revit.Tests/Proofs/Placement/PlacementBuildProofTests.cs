@@ -346,6 +346,83 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refusedKeep.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft));
         Assert.That(refusedKeep.DraftRetained, Is.True);
         Assert.That(f.Snapshot(), Is.EqualTo(beforeKeep));
+
+        // F1: Manual Convert refuses non-empty IntentJson before opening any transaction.
+        var manualWithIntent = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent()));
+        Assert.That(manualWithIntent.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(manualWithIntent.FailureKind, Is.EqualTo(PlacementFailureKind.TargetInvalid));
+        Assert.That(manualWithIntent.Reason, Does.Contain("Manual conversion"));
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeKeep));
+
+        // F2: ExpectedTerminalIds=[termA] against a draft targeting termB refuses pre-transaction as TargetInvalid.
+        var termA = f.Terminal(x: 6);
+        var termB = f.Terminal(x: 14);
+        var solvedB = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [termB]), ExpectedTerminalIds: [termB]));
+        Assert.That(solvedB.State, Is.EqualTo(PlacementBuildState.Drafted));
+        var beforeMismatch = f.Snapshot();
+        var mismatchedTarget = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual,
+            ExpectedTerminalIds: [termA]));
+        Assert.That(mismatchedTarget.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(mismatchedTarget.FailureKind, Is.EqualTo(PlacementFailureKind.TargetInvalid));
+        Assert.That(mismatchedTarget.TargetRecheck.Passed, Is.False);
+        Assert.That(mismatchedTarget.Reason, Does.Contain(termA.ToString()).And.Contain(termB.ToString()));
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeMismatch));
+        Assert.That(f.Port(termA).IsConnected, Is.False);
+        Assert.That(f.Port(termB).IsConnected, Is.False);
+    }
+
+    [Test]
+    public void Automatic_conversion_with_fresh_intent_rolls_back_with_zero_residue_and_keeps_when_clear_preserving_lookalike(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var lookalike = PlantLookalike(f, out _);
+        var terminalId = f.Terminal();
+        var levelKey = f.Level.Id.Value().ToString();
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+
+        // Fresh automatic build with a blocker in the corridor and no prior draft: must roll back completely
+        // (zero placeholders, zero ducts, zero fittings, Generation == null, DraftRetained == false, lookalike untouched).
+        Pipe? blocker = null;
+        f.Edit(() => blocker = f.CrossPipe(0, f.Z));
+        var beforeFresh = f.Snapshot();
+
+        var refusedFresh = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,
+            IntentJson: f.Intent(terminals: [terminalId]),
+            ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId]));
+        Assert.That(refusedFresh.State, Is.EqualTo(PlacementBuildState.Refused));
+        Assert.That(refusedFresh.Kept, Is.False);
+        Assert.That(refusedFresh.DraftRetained, Is.False);
+        Assert.That(refusedFresh.Generation, Is.Null, "rolled-back fresh automatic build must not report a dead generation");
+        Assert.That(refusedFresh.ResidueCount, Is.Zero);
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refusedFresh), Is.Empty);
+        Assert.That(f.Snapshot(), Is.EqualTo(beforeFresh));
+        Assert.That(f.Record, Is.Null);
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Fittings, Is.Empty);
+        Assert.That(f.Port(terminalId).IsConnected, Is.False);
+        lookalike("Refused fresh Automatic Convert with IntentJson");
+
+        // Remove blocker -> fresh automatic build atomically solves, converts, and keeps while preserving lookalike.
+        f.Edit(() => f.Doc.Delete(blocker!.Id));
+        var keptFresh = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Automatic,
+            IntentJson: f.Intent(terminals: [terminalId]),
+            ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId]));
+        Assert.That(keptFresh.State, Is.EqualTo(PlacementBuildState.Kept));
+        Assert.That(keptFresh.Kept, Is.True);
+        Assert.That(keptFresh.Replaceable, Is.False);
+        Assert.That(keptFresh.JointsVerified, Is.True);
+        Assert.That(keptFresh.ClearanceVerified, Is.True);
+        Assert.That(keptFresh.PlacedElementIds, Is.Not.Empty);
+        Assert.That(PlacementBuildRules.ValidateSettledDecision1(keptFresh), Is.Empty);
+        Assert.That(f.Record, Is.Null);
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
+        Assert.That(Peer(f.Port(terminalId)).Owner, Is.Not.Null);
+        lookalike("Fresh Automatic Convert + Keep with IntentJson");
     }
 
     private static Action<string> PlantLookalike(PlacementFixture f, out string uid) {

@@ -181,10 +181,12 @@ public sealed class DuctPlacer
         PlacementBuildExecutor.Preflight(doc, request);
 
     /// <summary>
-    ///     Captures pre-transaction duct, fitting, draft, and terminal state so an outer transaction owner can measure
-    ///     exact post-rollback draft retention and residue directly from the live document.
+    ///     Captures pre-transaction duct, fitting, placeholder, draft, and terminal state so an outer transaction owner
+    ///     can measure exact post-rollback draft retention, residue, and live surviving generation from the document.
     /// </summary>
-    public static Func<(bool DraftRetained, int ResidueCount)> CapturePostRollbackCheck(Document doc, PlacementBuildRequest request)
+    public static Func<(bool DraftRetained, int ResidueCount, string? LiveGeneration)> CapturePostRollbackCheck(
+        Document doc,
+        PlacementBuildRequest request)
     {
         var snapshot = PlacementBuildExecutor.CaptureResidueSnapshot(doc, request);
         return () => PlacementBuildExecutor.MeasurePostRollback(doc, snapshot);

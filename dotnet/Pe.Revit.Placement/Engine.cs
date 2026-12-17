@@ -91,6 +91,8 @@ internal static class Engine
         var bodies = new CorridorRouter(trunkRequest).Envelope(route.Polyline);
         // Accepted sibling branches are planned bodies for every branch after them, never self (Clearance.Check).
         var siblings = new List<double[]>();
+        var routeTerminals = new HashSet<SubjectExclusion>(
+            terms.Select(t => Clearance.SubjectOf(doc, t.c.Owner)));
         foreach (var t in terms)
         {
             if (Clearance.TerminalAxis(t.c) is not { } outward) { Say($"BRANCH {t.id} REFUSED: terminal connector is not axis-aligned — skipped"); continue; }
@@ -106,7 +108,22 @@ internal static class Engine
                 it.BranchDiaFt, it.BranchDiaFt, [..port.Planned, ..siblings]);
             var answer = space.Route(branchRequest, [], Clearance.Mating(doc, t.c));
             var leg = answer.Certified.FirstOrDefault(o => o.Polyline.Length - 2 <= it.MaxBends);
-            if (leg == null) { Say($"BRANCH {t.id} REFUSED: {Refusal(space, answer, it.MaxBends)} — skipped (edit constraints and re-solve)"); continue; }
+            if (leg == null)
+            {
+                var best = answer.Advisory.FirstOrDefault();
+                if (best?.Obstacle is { } obs && routeTerminals.Contains(obs))
+                {
+                    dto.IncompleteFailureKind = PlacementFailureKind.TerminalLoop;
+                    dto.IncompleteBlocker = space.Blocker(best);
+                }
+                else if (dto.IncompleteFailureKind == PlacementFailureKind.None && best?.Verdict == RouteVerdict.Blocked)
+                {
+                    dto.IncompleteFailureKind = PlacementFailureKind.Collision;
+                    dto.IncompleteBlocker = space.Blocker(best);
+                }
+                Say($"BRANCH {t.id} REFUSED: {Refusal(space, answer, it.MaxBends)} — skipped (edit constraints and re-solve)");
+                continue;
+            }
             siblings.AddRange(new CorridorRouter(branchRequest).Envelope(leg.Polyline).Select(b => b.Box));
             var points = Simplify(new[] { tap.Centre }.Concat(leg.Polyline).Append(finish));
             var p = new PathDto

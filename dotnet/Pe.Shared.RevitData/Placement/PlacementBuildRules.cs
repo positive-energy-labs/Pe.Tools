@@ -8,7 +8,64 @@ namespace Pe.Shared.RevitData.Placement;
 /// </summary>
 public static class PlacementBuildRules {
     /// <summary>
-    ///     Evaluates live pre-mutation target checks (document key, level, system, and every expected terminal).
+    ///     Validates request shape before opening any Revit transaction.
+    ///     Manual Convert operates strictly on an existing drafted increment (Solve first, then Convert pinned to the
+    ///     draft generation); only Solve and Automatic Convert accept <c>IntentJson</c>.
+    /// </summary>
+    public static string? ValidateRequestShape(PlacementBuildRequest request) {
+        if (request is null)
+            return "Placement build request is required.";
+        if (string.IsNullOrWhiteSpace(request.Level))
+            return "Placement build requires level.";
+
+        var hasIntent = !string.IsNullOrWhiteSpace(request.IntentJson);
+        if (request.Action == PlacementBuildAction.Solve && !hasIntent)
+            return "Solve requires intentJson.";
+        if (request.Action == PlacementBuildAction.Convert && request.Mode == PlacementBuildMode.Manual && hasIntent)
+            return "Manual conversion operates on an existing drafted increment and does not accept intentJson. Run Solve first, then Convert pinned to the draft generation, or use Automatic mode.";
+        if (request.Action == PlacementBuildAction.Keep && hasIntent)
+            return "Keep operates on a converted increment and does not accept intentJson.";
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Verifies that caller-supplied <paramref name="expectedTerminalIds" /> matches the actual target terminal set
+    ///     (e.g. live draft branch terminals or intent terminals) as a set. Returns null when omitted or matching.
+    /// </summary>
+    public static string? ValidateExpectedTerminalsMatchTargets(
+        IReadOnlyList<long>? expectedTerminalIds,
+        IReadOnlyList<long> actualTargetTerminalIds,
+        string targetSourceLabel = "draft"
+    ) {
+        if (expectedTerminalIds is null)
+            return null;
+
+        var expected = new SortedSet<long>();
+        for (var i = 0; i < expectedTerminalIds.Count; i++) {
+            if (expectedTerminalIds[i] != 0)
+                _ = expected.Add(expectedTerminalIds[i]);
+        }
+
+        var actual = new SortedSet<long>();
+        if (actualTargetTerminalIds is not null) {
+            for (var i = 0; i < actualTargetTerminalIds.Count; i++) {
+                if (actualTargetTerminalIds[i] != 0)
+                    _ = actual.Add(actualTargetTerminalIds[i]);
+            }
+        }
+
+        if (expected.SetEquals(actual))
+            return null;
+
+        var expectedText = expected.Count == 0 ? "none" : string.Join(", ", expected);
+        var actualText = actual.Count == 0 ? "none" : string.Join(", ", actual);
+        return $"expectedTerminalIds [{expectedText}] do not match {targetSourceLabel} target terminals [{actualText}]";
+    }
+
+    /// <summary>
+    ///     Evaluates live pre-mutation target checks (document key, level, system, expected-vs-actual terminal set,
+    ///     and every target terminal's live state).
     /// </summary>
     public static PlacementTargetRecheck EvaluateTargetRecheck(
         string actualDocumentKey,
@@ -18,7 +75,10 @@ public static class PlacementBuildRules {
         IReadOnlyList<PlacementCheckedTerminal> checkedTerminals,
         bool requireSystem = true,
         bool requireSystemCompatibility = true,
-        bool requireUnconnectedTerminals = false
+        bool requireUnconnectedTerminals = false,
+        IReadOnlyList<long>? expectedTerminalIds = null,
+        IReadOnlyList<long>? actualTargetTerminalIds = null,
+        string targetSourceLabel = "draft"
     ) {
         var key = actualDocumentKey ?? string.Empty;
         var documentMatched = string.IsNullOrWhiteSpace(expectedDocumentKey)
@@ -32,6 +92,9 @@ public static class PlacementBuildRules {
             failures.Add("level could not be resolved");
         if (requireSystem && !systemResolved)
             failures.Add("mechanical system could not be resolved");
+        if (expectedTerminalIds is not null && actualTargetTerminalIds is not null
+            && ValidateExpectedTerminalsMatchTargets(expectedTerminalIds, actualTargetTerminalIds, targetSourceLabel) is { } targetMismatch)
+            failures.Add(targetMismatch);
 
         for (var i = 0; i < terminals.Count; i++) {
             var t = terminals[i];

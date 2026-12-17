@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
 
@@ -298,6 +299,8 @@ public sealed class SolveDto
 {
     public Guid Generation { get; set; }       // one per drafted solve; part of the draft identity
     public string? Incomplete { get; set; }    // set when a requested piece could not be drafted
+    public PlacementFailureKind IncompleteFailureKind { get; set; } = PlacementFailureKind.None;
+    public string? IncompleteBlocker { get; set; }
     public string SolvedAt { get; set; } = "";
     public string IntentName { get; set; } = "";
     public string Source { get; set; } = "intent";  // intent | verbs

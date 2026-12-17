@@ -7,6 +7,7 @@ namespace Pe.Revit.Placement;
 internal sealed record PlacementResidueSnapshot(
     HashSet<long> PreRealDuctIds,
     HashSet<long> PreFittingIds,
+    HashSet<long> PrePlaceholderIds,
     Guid? PriorDraftGeneration,
     string[] PriorPlaceholderUniqueIds,
     HashSet<long> PreUnconnectedTerminalIds
@@ -44,6 +45,9 @@ internal static class PlacementBuildExecutor {
                 residueCount: 0,
                 report: "REFUSED: document is read-only.");
         }
+
+        if (PlacementBuildRules.ValidateRequestShape(request) is { } shapeError)
+            return ShapeRefusal(doc, docKey, request, level != null, shapeError);
 
         var (recheck, activeDraft, generationMismatch) = RecheckTargets(doc, docKey, request, level);
 
@@ -91,6 +95,11 @@ internal static class PlacementBuildExecutor {
             .WhereElementIsNotElementType()
             .Select(e => e.Id.Value())
             .ToHashSet();
+        var prePlaceholders = new FilteredElementCollector(doc)
+            .OfCategory(BuiltInCategory.OST_PlaceHolderDucts)
+            .WhereElementIsNotElementType()
+            .Select(e => e.Id.Value())
+            .ToHashSet();
 
         Guid? priorGeneration = null;
         var priorPlaceholderUniqueIds = Array.Empty<string>();
@@ -110,10 +119,13 @@ internal static class PlacementBuildExecutor {
                 _ = freeTerminals.Add(tid);
         }
 
-        return new PlacementResidueSnapshot(preDucts, preFittings, priorGeneration, priorPlaceholderUniqueIds, freeTerminals);
+        return new PlacementResidueSnapshot(preDucts, preFittings, prePlaceholders, priorGeneration, priorPlaceholderUniqueIds, freeTerminals);
     }
 
-    internal static (bool DraftRetained, int ResidueCount) MeasurePostRollback(Document doc, PlacementResidueSnapshot snapshot) {
+    internal static (bool DraftRetained, int ResidueCount, string? LiveGeneration) MeasurePostRollback(
+        Document doc,
+        PlacementResidueSnapshot snapshot
+    ) {
         var newDucts = new FilteredElementCollector(doc)
             .OfCategory(BuiltInCategory.OST_DuctCurves)
             .WhereElementIsNotElementType()
@@ -122,6 +134,10 @@ internal static class PlacementBuildExecutor {
             .OfCategory(BuiltInCategory.OST_DuctFitting)
             .WhereElementIsNotElementType()
             .Count(e => !snapshot.PreFittingIds.Contains(e.Id.Value()));
+        var newPlaceholders = new FilteredElementCollector(doc)
+            .OfCategory(BuiltInCategory.OST_PlaceHolderDucts)
+            .WhereElementIsNotElementType()
+            .Count(e => !snapshot.PrePlaceholderIds.Contains(e.Id.Value()));
         var newlyConnected = 0;
         foreach (var tid in snapshot.PreUnconnectedTerminalIds) {
             if (doc.GetElement(tid.ToElementId()) is FamilyInstance fi
@@ -129,13 +145,15 @@ internal static class PlacementBuildExecutor {
                 newlyConnected++;
         }
 
+        var liveDraft = SafeReadDraft(doc);
+        var liveGeneration = FormatGeneration(liveDraft);
         var draftRetained = snapshot.PriorDraftGeneration is { } expectedGen
             ? DraftIdentity.HasPlaceholderDraft(doc)
-              && DraftIdentity.Read(doc)?.Generation == expectedGen
+              && liveDraft?.Generation == expectedGen
               && snapshot.PriorPlaceholderUniqueIds.All(uid => doc.GetElement(uid) is Duct { IsPlaceholder: true })
             : DraftIdentity.HasPlaceholderDraft(doc);
 
-        return (draftRetained, newDucts + newFittings + newlyConnected);
+        return (draftRetained, newDucts + newFittings + newPlaceholders + newlyConnected, liveGeneration);
     }
 
     internal static PlacementBuildOutcome Execute(
@@ -158,6 +176,9 @@ internal static class PlacementBuildExecutor {
                 blocker: null, draftRetained: DraftIdentity.HasPlaceholderDraft(doc), residueCount: 0,
                 report: "REFUSED: document is read-only.");
         }
+
+        if (PlacementBuildRules.ValidateRequestShape(request) is { } shapeError)
+            return ShapeRefusal(doc, docKey, request, levelResolved: true, shapeError);
 
         var (recheck, activeDraft, generationMismatch) = RecheckTargets(doc, docKey, request, level);
         if (!recheck.Passed) {
@@ -189,20 +210,42 @@ internal static class PlacementBuildExecutor {
                     report: $"Unsupported placement build action '{request.Action}'.")
             };
         } catch (PlacementRefusedException ex) {
-            var (draftRetained, residueCount) = MeasurePostRollback(doc, snapshot);
+            var (draftRetained, residueCount, liveGeneration) = MeasurePostRollback(doc, snapshot);
             var kind = ex.FailureKind != PlacementFailureKind.None
                 ? ex.FailureKind
                 : PlacementBuildRules.ClassifyFailure(ex.Message, ex.Blocker);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, FormatGeneration(SafeReadDraft(doc)), recheck,
+                request.Action, request.Mode, docKey, liveGeneration, recheck,
                 kind, ex.Message, ex.Blocker, draftRetained, residueCount, ex.Message);
         } catch (Exception ex) {
-            var (draftRetained, residueCount) = MeasurePostRollback(doc, snapshot);
+            var (draftRetained, residueCount, liveGeneration) = MeasurePostRollback(doc, snapshot);
             var kind = PlacementBuildRules.ClassifyFailure(ex.Message);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, FormatGeneration(SafeReadDraft(doc)), recheck,
+                request.Action, request.Mode, docKey, liveGeneration, recheck,
                 kind, ex.Message, blocker: null, draftRetained, residueCount, ex.Message);
         }
+    }
+
+    private static PlacementBuildOutcome ShapeRefusal(
+        Document doc,
+        string docKey,
+        PlacementBuildRequest request,
+        bool levelResolved,
+        string shapeError
+    ) {
+        var shapeRecheck = new PlacementTargetRecheck(
+            Passed: false,
+            DocumentKey: docKey,
+            DocumentMatched: string.IsNullOrWhiteSpace(request.ExpectedDocumentKey)
+                             || string.Equals(docKey, request.ExpectedDocumentKey!.Trim(), StringComparison.Ordinal),
+            LevelResolved: levelResolved,
+            SystemResolved: false,
+            CheckedTerminals: Array.Empty<PlacementCheckedTerminal>(),
+            Reason: shapeError);
+        return PlacementBuildRules.RefusedOutcome(
+            request.Action, request.Mode, docKey, FormatGeneration(SafeReadDraft(doc)), shapeRecheck,
+            PlacementFailureKind.TargetInvalid, shapeError, blocker: null,
+            draftRetained: DraftIdentity.HasPlaceholderDraft(doc), residueCount: 0, report: shapeError);
     }
 
     private static PlacementBuildOutcome ExecuteSolve(
@@ -251,7 +294,10 @@ internal static class PlacementBuildExecutor {
                     if (drafted.Incomplete != null)
                         throw new PlacementRefusedException(
                             "Incomplete draft. " + drafted.Incomplete,
-                            failureKind: PlacementFailureKind.UnresolvedCheck);
+                            failureKind: drafted.IncompleteFailureKind != PlacementFailureKind.None
+                                ? drafted.IncompleteFailureKind
+                                : PlacementFailureKind.UnresolvedCheck,
+                            blocker: drafted.IncompleteBlocker);
                 }
                 var (convertedSolve, _, convertReport) = placer.ConvertDraftDetailed();
                 sb.Append(convertReport);
@@ -274,17 +320,8 @@ internal static class PlacementBuildExecutor {
                 report: report);
         }
 
-        // Settled Decision #1 (Manual): success stays replaceable until Keep; failure retains draft with zero residue.
-        var manualPrefix = string.Empty;
-        if (!string.IsNullOrWhiteSpace(request.IntentJson)) {
-            var (drafted, solveReport) = placer.SolveDraft(request.IntentJson!);
-            manualPrefix = solveReport;
-            if (drafted.Incomplete != null)
-                throw new PlacementRefusedException(
-                    "Incomplete draft. " + drafted.Incomplete,
-                    failureKind: PlacementFailureKind.UnresolvedCheck);
-        }
-
+        // Settled Decision #1 (Manual): converts strictly the existing draft; success stays replaceable until Keep;
+        // failure retains the exact editable draft with zero residue.
         var (solveDto, owned, commitReport) = DraftUnit.Run(doc, "Placement commit", placer.ConvertDraftDetailed);
         var (placedIds, placedUids) = ExtractElementIdentities(owned);
         return PlacementBuildRules.ConvertedOutcome(
@@ -293,7 +330,7 @@ internal static class PlacementBuildExecutor {
             recheck,
             placedIds,
             placedUids,
-            manualPrefix + commitReport);
+            commitReport);
     }
 
     private static PlacementBuildOutcome ExecuteKeep(
@@ -394,6 +431,11 @@ internal static class PlacementBuildExecutor {
                 SystemCompatible: compatible, Reason: terminalReason));
         }
 
+        IReadOnlyList<long> actualTargetTerminals = hasIntent
+            ? intentTerminals
+            : draftBranchByTerminal.Keys.ToList();
+        var targetSourceLabel = hasIntent ? "intent" : "draft";
+
         var recheck = PlacementBuildRules.EvaluateTargetRecheck(
             actualDocumentKey: docKey,
             expectedDocumentKey: request.ExpectedDocumentKey,
@@ -402,7 +444,10 @@ internal static class PlacementBuildExecutor {
             checkedTerminals: checkedTerminals,
             requireSystem: requireSystem,
             requireSystemCompatibility: request.Action != PlacementBuildAction.Keep,
-            requireUnconnectedTerminals: false);
+            requireUnconnectedTerminals: false,
+            expectedTerminalIds: request.ExpectedTerminalIds,
+            actualTargetTerminalIds: actualTargetTerminals,
+            targetSourceLabel: targetSourceLabel);
 
         string? generationMismatch = null;
         if (!string.IsNullOrWhiteSpace(request.ExpectedGeneration) && !hasIntent) {

@@ -94,7 +94,13 @@ internal static class DraftIdentity {
         if (draft.Members.Any(m => m is not Duct { IsPlaceholder: true }))
             throw new PlacementRefusedException("Draft already converted. Call Keep() to retain it or Solve() to replace it.", failureKind: PlacementFailureKind.StaleDraft);
         var placeholders = draft.Members.Cast<Duct>().ToArray();
-        if (draft.Solve?.Incomplete is { } incomplete) throw new PlacementRefusedException("Incomplete draft. " + incomplete, failureKind: PlacementFailureKind.UnresolvedCheck);
+        if (draft.Solve?.Incomplete is { } incomplete)
+            throw new PlacementRefusedException(
+                "Incomplete draft. " + incomplete,
+                failureKind: draft.Solve.IncompleteFailureKind != PlacementFailureKind.None
+                    ? draft.Solve.IncompleteFailureKind
+                    : PlacementFailureKind.UnresolvedCheck,
+                blocker: draft.Solve.IncompleteBlocker);
         if (draft.Solve == null || draft.Solve.LevelId != level.Id.Value() || placeholders.Length != draft.Owned.Count
             || Copies(doc, draft).Count > 0 || draft.Digest != Digest(doc, draft.Solve, placeholders))
             throw new PlacementRefusedException(
