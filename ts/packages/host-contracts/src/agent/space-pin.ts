@@ -81,7 +81,7 @@ const pinFields = spaceSceneAnswerSchema.pick({ omissions: true }).extend({
   section: sceneSectionSchema,
   camera: orbitViewportSchema,
 });
-const onPath = ({ stationFt, path }: z.output<typeof pinFields>) => {
+const onPath = ({ stationFt, path }: Pick<z.output<typeof pinFields>, "stationFt" | "path">) => {
   const length = path
     .slice(1)
     .reduce((sum, p, i) => sum + Math.hypot(...p.map((v, j) => v - path[i]![j]!)), 0);
@@ -89,7 +89,16 @@ const onPath = ({ stationFt, path }: z.output<typeof pinFields>) => {
 };
 
 export const spacePinInputSchema = pinFields
-  .extend({ measurement: z.union([sampledMeasurementSchema, derivedRequestSchema]) })
+  .extend({
+    // As with space.query, the selector names the side. Only observed pins can be stored.
+    selection: z.union([
+      pinFields.shape.selection,
+      z.strictObject({
+        alternative: z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() }),
+      }),
+    ]),
+    measurement: z.union([sampledMeasurementSchema, derivedRequestSchema]),
+  })
   .refine(onPath, "Station must lie on the path");
 
 export const spacePinSchema = pinFields
