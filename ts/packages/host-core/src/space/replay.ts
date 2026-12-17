@@ -18,6 +18,7 @@
  */
 import {
   canonicalRouteInput,
+  type DocumentBasisRef,
   documentBasisSchema,
   documentKeySchema,
   spaceElementKey,
@@ -247,6 +248,48 @@ const runnerRefusal = (error: SpaceRunnerError) =>
     error.code === "unavailable" ? 503 : error.code === "timeout" ? 504 : 502,
     error.stderr ? `${error.message} ${error.stderr.trim()}` : error.message,
   );
+
+/**
+ * Ask the spatial engine to plan a question with zero retained evidence (`snapshot: null`).
+ * Used only by a live ask when the open document's bound basis has no capture yet: the engine
+ * validates the question and returns either `outside-reach` naming `neededBox` (for the host to
+ * capture once) or a box-less gap (`outside-reach` without a box, `unsupported-question`).
+ * Zero Revit calls; fails closed if the runner ever claims `answered` without an observation.
+ */
+export const planSpaceWithoutEvidence = Effect.fn("Space.planWithoutEvidence")(function* (
+  input: SpaceQueryInput,
+  basis: DocumentBasisRef,
+) {
+  const kind = input.question.kind;
+  const response = (yield* (yield* SpaceRunner)
+    .replay({
+      request: {
+        schemaVersion: 1,
+        snapshot: null,
+        question: input.question,
+        expectedDocumentKey: basis.key,
+        expectedFence: basis.fence,
+        expectedRevision: basis.revision,
+      },
+      chunks: [],
+    })
+    .pipe(Effect.mapError(runnerRefusal))) as {
+    status?: unknown;
+    gap?: EvidenceGap | null;
+  };
+  if (response.status !== "gap")
+    return yield* refused(
+      "space.runner-invalid",
+      502,
+      "Zero-evidence replay cannot answer without an observation",
+    );
+  return gapResult(
+    kind,
+    { intent: "live", point: null, laterEvidence: [] },
+    null,
+    response.gap ?? { kind: "invalid-snapshot", reason: "No gap returned" },
+  );
+});
 
 /**
  * `space.query`: one resolved dated observation, verified, replayed. Zero Revit calls by

@@ -5,12 +5,13 @@
  * - A dated ask (exact `observationId` or `basis`, or any ask under a History point) is `querySpace`
  *   alone: zero native calls, whether Revit is open or not.
  * - A live ask names only its document. With that document open, the host binds its exact opening
- *   and revision, and asks the engine over each retained capture at that basis, newest first. Only
- *   when the engine answers `outside-reach` does the host acquire the box the engine names
- *   (`neededBox`) through `revit.detail.space-scene`, once, and ask again. Covered evidence is never
- *   re-acquired, and a basis with no capture yet has no engine plan: it stays `missing-observation`.
- *   With the document closed, a live ask selects nothing (a document alone is no selector) and
- *   `querySpace` refuses it.
+ *   and revision, and asks the engine over each retained capture at that basis, newest first (or
+ *   with zero evidence when that basis has no capture yet). Only when the engine answers
+ *   `outside-reach` with a `neededBox` does the host acquire that exact box through
+ *   `revit.detail.space-scene`, once, and ask again. Covered evidence is never re-acquired, and a
+ *   box-less gap (such as a focus-element scene with no bounds, or a removed observation) acquires
+ *   nothing and stays the answer. With the document closed, a live ask selects nothing (a document
+ *   alone is no selector) and `querySpace` refuses it.
  * - Every answer given outside a History point is kept, off the read path, as that document's
  *   saved answer to the question; the next point seals it, and that point returns it unchanged.
  *
@@ -31,6 +32,7 @@ import { sha256Hex } from "../sha256.ts";
 import { SpaceObservations } from "./observations.ts";
 import {
   ingestSpaceStaging,
+  planSpaceWithoutEvidence,
   querySpace,
   SPACE_QUERY_READ,
   spaceQuestionKey,
@@ -38,19 +40,22 @@ import {
 } from "./replay.ts";
 
 /**
- * The engine's own acquisition plan: on `outside-reach` the engine names the reach the question
- * asked (`SpaceReplayGap.NeededBox`), and the host captures exactly that box. The host plans no
- * extent of its own; a gap without a box (a basis never captured, a removed observation) acquires
- * nothing and stays the answer.
+ * The engine's own acquisition plan: on `outside-reach` (including a zero-evidence ask when the
+ * opening has no capture yet) the engine names the reach the question asked
+ * (`SpaceReplayGap.NeededBox`), and the host captures exactly that box. The host plans no extent of
+ * its own; a gap without a box (a focus-element scene with no bounds, a removed observation)
+ * acquires nothing and stays the answer.
  */
-const neededBoxSchema = z.strictObject({
-  minX: z.number(),
-  minY: z.number(),
-  minZ: z.number(),
-  maxX: z.number(),
-  maxY: z.number(),
-  maxZ: z.number(),
-});
+const neededBoxSchema = z
+  .strictObject({
+    minX: z.number(),
+    minY: z.number(),
+    minZ: z.number(),
+    maxX: z.number(),
+    maxY: z.number(),
+    maxZ: z.number(),
+  })
+  .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
 type NeededBox = z.infer<typeof neededBoxSchema>;
 
 /** Gaps that say one capture lacks the evidence, so an older capture at the basis may still hold it. */
@@ -128,9 +133,12 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
 
 const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, open: FleetDocument) {
   const basis = basisOf(open);
-  const ask = Effect.fn("Space.askAtBasis")(function* () {
+  const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
     const captures = yield* (yield* SpaceObservations).getByBasis(basis);
-    if (captures.length === 0) return yield* querySpace({ ...input, basis }, null);
+    if (captures.length === 0)
+      return allowZeroEvidencePlan
+        ? yield* planSpaceWithoutEvidence(input, basis)
+        : yield* querySpace({ ...input, basis }, null);
     let last: SpaceAnswer | null = null;
     for (const { observationId } of captures) {
       last = yield* querySpace({ ...input, basis, observationId }, null);
@@ -138,12 +146,12 @@ const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, op
     }
     return last!;
   });
-  const first = yield* ask();
+  const first = yield* ask(true);
   const needed =
     first.status === "gap" && first.gap?.kind === "outside-reach"
       ? neededBoxSchema.safeParse(first.gap.neededBox)
       : null;
   if (!needed?.success) return first;
   yield* acquire(open, needed.data);
-  return yield* ask();
+  return yield* ask(false);
 });

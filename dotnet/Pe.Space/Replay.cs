@@ -29,10 +29,18 @@ public static partial class SpaceReplay {
         if (chunks is null) throw new ArgumentNullException(nameof(chunks));
         cancellation.ThrowIfCancellationRequested();
 
+        if (request.SchemaVersion != SpaceReplayProtocol.SchemaVersion)
+            return MakeGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
+                clock, SpaceReplayGapKind.InvalidSnapshot,
+                $"Unsupported replay schema version (request={request.SchemaVersion}, supported={SpaceReplayProtocol.SchemaVersion}).");
+
         var snapshot = request.Snapshot;
-        if (snapshot is null || snapshot.Region is null)
+        if (snapshot is null)
+            return ExecuteWithoutEvidence(request, chunks, clock);
+
+        if (snapshot.Region is null)
             return MakeGap(BuildProvenance(snapshot), clock, SpaceReplayGapKind.InvalidSnapshot,
-                "Replay request is missing observation snapshot or searched region.");
+                "Replay request snapshot is missing its searched region.");
 
         if (request.AdditionalSnapshots is { Count: > 0 } additional) {
             var all = new List<SpaceObservationSnapshot>(1 + additional.Count) { snapshot };
@@ -283,5 +291,87 @@ public static partial class SpaceReplay {
             SpaceReplayQuestionKind.Sweep => ExecuteSweep(ctx, question.Sweep),
             _ => Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.")
         };
+    }
+
+    /// <summary>
+    ///     Zero-evidence replay (<see cref="SpaceReplayRequest.Snapshot" /> is null): missing evidence never implies
+    ///     clearance, so this path always returns <see cref="SpaceReplayStatus.Gap" />. Valid questions whose geometry
+    ///     determines a required host-feet box return <see cref="SpaceReplayGapKind.OutsideReach" /> naming that exact
+    ///     <see cref="SpaceReplayGap.NeededBox" />; questions that cannot name a box without evidence (such as
+    ///     focus-element scenes with no explicit bounds) return a box-less <see cref="SpaceReplayGapKind.OutsideReach" />
+    ///     gap; malformed or unsupported questions return <see cref="SpaceReplayGapKind.UnsupportedQuestion" />.
+    /// </summary>
+    private static SpaceReplayResponse ExecuteWithoutEvidence(
+        SpaceReplayRequest request,
+        IReadOnlyDictionary<string, byte[]> chunks,
+        Stopwatch clock
+    ) {
+        var provenance = BuildProvenance(null, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision);
+        SpaceReplayResponse Gap(
+            SpaceReplayGapKind kind,
+            string reason,
+            RegionGap? regionGap = null,
+            Aabb? neededBox = null
+        ) => MakeGap(provenance, clock, kind, reason, regionGap, neededBox: neededBox);
+
+        if (request.AdditionalSnapshots is { Count: > 0 })
+            return Gap(SpaceReplayGapKind.InvalidSnapshot, "AdditionalSnapshots cannot be supplied without a primary observation snapshot.");
+        if (chunks.Count > 0)
+            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Geometry chunks cannot be supplied without an observation snapshot.");
+
+        var question = request.Question;
+        if (question is null)
+            return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
+
+        SpaceReplayResponse NeedBox(Aabb box, string label) =>
+            Gap(SpaceReplayGapKind.OutsideReach,
+                $"No retained observation covers the requested {label}.",
+                RegionGap.OutsideReach,
+                neededBox: box);
+
+        switch (question.Kind) {
+            case SpaceReplayQuestionKind.Route:
+                return TryParseRoute(question.Route, out var router, out var routeErr)
+                    ? NeedBox(router!.Corridor, "route corridor")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, routeErr!);
+            case SpaceReplayQuestionKind.Clearance:
+                return TryParseClearance(question.Clearance, out _, out var clearanceSweep, out _, out var clearanceErr)
+                    ? NeedBox(clearanceSweep!.Scope, "sweep clearance reach")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, clearanceErr!);
+            case SpaceReplayQuestionKind.Sweep:
+                return TryParseSweepQuestion(question.Sweep, out _, out var sweep, out _, out var sweepErr)
+                    ? NeedBox(sweep!.Scope, "sweep reach")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, sweepErr!);
+            case SpaceReplayQuestionKind.Containment:
+                return TryParseContainment(question.Containment, out _, out var pointBox, out _, out var containErr)
+                    ? NeedBox(pointBox, "containment point")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, containErr!);
+            case SpaceReplayQuestionKind.Corridor:
+                return TryParseCorridor(question.Corridor, out var corridorBox, out _, out var corridorErr)
+                    ? NeedBox(corridorBox, "corridor box")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, corridorErr!);
+            case SpaceReplayQuestionKind.Census:
+                return TryParseCensus(question.Census, out var censusBox, out _, out var censusErr)
+                    ? NeedBox(censusBox, "census box")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, censusErr!);
+            case SpaceReplayQuestionKind.Slice:
+                return TryParseSlice(question.Slice, out _, out var slab, out _, out _, out var sliceErr)
+                    ? NeedBox(slab, "slice band")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, sliceErr!);
+            case SpaceReplayQuestionKind.Probe:
+                return TryParseProbe(question.Probe, out _, out _, out _, out var column, out _, out var probeErr)
+                    ? NeedBox(column, "vertical probe column")
+                    : Gap(SpaceReplayGapKind.UnsupportedQuestion, probeErr!);
+            case SpaceReplayQuestionKind.Scene:
+                if (!TryParseScene(question.Scene, out var sceneReq, out var sceneErr))
+                    return Gap(SpaceReplayGapKind.UnsupportedQuestion, sceneErr!);
+                return sceneReq!.Bounds is { } sceneBounds
+                    ? NeedBox(sceneBounds, "scene bounds")
+                    : Gap(SpaceReplayGapKind.OutsideReach,
+                        "No retained observation covers the requested focus elements; a focus-element scene cannot name a bounding box without evidence.",
+                        RegionGap.OutsideReach);
+            default:
+                return Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.");
+        }
     }
 }

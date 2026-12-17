@@ -3,10 +3,19 @@ using System.Diagnostics;
 namespace Pe.Space;
 
 public static partial class SpaceReplay {
+    private static bool TryParseCensus(CensusRequest? req, out Aabb box, out Filter filter, out string? error) {
+        box = default;
+        filter = Filter.Default;
+        if (req is null || !TryReadBox(req.Box, out box, strict: false)) {
+            error = "Census requires six ordered finite host-internal-feet bounds.";
+            return false;
+        }
+        return TryParseFilter(req.Filter, out filter, out error);
+    }
+
     private static SpaceReplayResponse ExecuteCensus(ReplayContext ctx, CensusRequest? req) {
-        if (req is null || !TryReadBox(req.Box, out var box, strict: false))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Census requires six ordered finite host-internal-feet bounds.");
-        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+        if (!TryParseCensus(req, out var box, out var filter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
         var askedRules = ctx.BuildAskedRules(filter, box);
         if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
@@ -48,20 +57,36 @@ public static partial class SpaceReplay {
         return ctx.Answered(census: answer);
     }
 
-    private static SpaceReplayResponse ExecuteSlice(ReplayContext ctx, SliceRequest? req) {
-        if (req is null)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice question requires a SliceRequest payload.");
-        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!);
+    private static bool TryParseSlice(
+        SliceRequest? req,
+        out Aabb regionBox,
+        out Aabb slab,
+        out int maxPieces,
+        out Filter filter,
+        out string? error
+    ) {
+        regionBox = default;
+        slab = default;
+        maxPieces = 0;
+        filter = Filter.Default;
+        if (req is null) { error = "Slice question requires a SliceRequest payload."; return false; }
+        if (!TryResolveBoxRegion(req.Region, out regionBox, out error)) return false;
         if (!ValidCoord(req.Z0) || !ValidCoord(req.Z1) || req.Z1 <= req.Z0
-            || req.Z0 < regionBox.MinZ || req.Z1 > regionBox.MaxZ)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice heights z0 < z1 must be finite and lie inside the region.");
-        var maxPieces = req.MaxPieces ?? 50_000;
-        if (maxPieces < 0)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "maxPieces must be nonnegative.");
-        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+            || req.Z0 < regionBox.MinZ || req.Z1 > regionBox.MaxZ) {
+            error = "Slice heights z0 < z1 must be finite and lie inside the region.";
+            return false;
+        }
+        maxPieces = req.MaxPieces ?? 50_000;
+        if (maxPieces < 0) { error = "maxPieces must be nonnegative."; return false; }
+        if (!TryParseFilter(req.Filter, out filter, out error)) return false;
+        slab = HorizontalSlice.Slab(req.Z0, req.Z1, regionBox);
+        return true;
+    }
 
-        var slab = HorizontalSlice.Slab(req.Z0, req.Z1, regionBox);
+    private static SpaceReplayResponse ExecuteSlice(ReplayContext ctx, SliceRequest? req) {
+        if (!TryParseSlice(req, out var regionBox, out var slab, out var maxPieces, out var filter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
+
         var askedRules = ctx.BuildAskedRules(filter, slab);
         if (ctx.VerifyCoverage(slab, askedRules) is { } coverageGap) return coverageGap;
 
@@ -79,7 +104,7 @@ public static partial class SpaceReplay {
                 var triStart = src.RowTriOffsets[i];
                 var triEnd = triStart + row.Triangles;
                 if (!filter.Wants(row, src.DocumentKey, src.Placement)
-                    || HorizontalSlice.Pieces(src.Triangles, triStart, triEnd, row.Box, req.Z0, req.Z1, regionBox) is not { } mine) {
+                    || HorizontalSlice.Pieces(src.Triangles, triStart, triEnd, row.Box, req!.Z0, req.Z1, regionBox) is not { } mine) {
                     skipped++;
                     continue;
                 }
@@ -108,25 +133,40 @@ public static partial class SpaceReplay {
         return ctx.Answered(slice: answer);
     }
 
-    private static SpaceReplayResponse ExecuteProbe(ReplayContext ctx, ProbeRequest? req) {
-        if (req is null)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe question requires a ProbeRequest payload.");
-        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!);
-        if (!TryReadPoint(req.At, out var at))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe requires a finite 3D point.");
-        if (!regionBox.Contains(at))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion,
-                $"Probe point ({at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}) lies outside the declared region.");
-        var maxDistanceFt = req.MaxDistanceFt ?? 200.0;
-        if (!IsPositive(maxDistanceFt))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "maxDistanceFt must be positive and finite.");
-        var purpose = req.Purpose ?? ProbePurpose.Obstructions;
-        if (!Enum.IsDefined(typeof(ProbePurpose), purpose))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Unknown ProbePurpose value.");
-        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+    private static bool TryParseProbe(
+        ProbeRequest? req,
+        out Vec3 at,
+        out double maxDistanceFt,
+        out ProbePurpose purpose,
+        out Aabb column,
+        out Filter filter,
+        out string? error
+    ) {
+        at = default;
+        maxDistanceFt = 0;
+        purpose = ProbePurpose.Obstructions;
+        column = default;
+        filter = Filter.Default;
+        if (req is null) { error = "Probe question requires a ProbeRequest payload."; return false; }
+        if (!TryResolveBoxRegion(req.Region, out var regionBox, out error)) return false;
+        if (!TryReadPoint(req.At, out at)) { error = "Probe requires a finite 3D point."; return false; }
+        if (!regionBox.Contains(at)) {
+            error = $"Probe point ({at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}) lies outside the declared region.";
+            return false;
+        }
+        maxDistanceFt = req.MaxDistanceFt ?? 200.0;
+        if (!IsPositive(maxDistanceFt)) { error = "maxDistanceFt must be positive and finite."; return false; }
+        purpose = req.Purpose ?? ProbePurpose.Obstructions;
+        if (!Enum.IsDefined(typeof(ProbePurpose), purpose)) { error = "Unknown ProbePurpose value."; return false; }
+        if (!TryParseFilter(req.Filter, out filter, out error)) return false;
+        column = VerticalProbe.ProbeScope(new Aabb(at.X, at.Y, 0, at.X, at.Y, 0), at.Z, maxDistanceFt);
+        return true;
+    }
 
-        var column = VerticalProbe.ProbeScope(new Aabb(at.X, at.Y, 0, at.X, at.Y, 0), at.Z, maxDistanceFt);
+    private static SpaceReplayResponse ExecuteProbe(ReplayContext ctx, ProbeRequest? req) {
+        if (!TryParseProbe(req, out var at, out var maxDistanceFt, out var purpose, out var column, out var filter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
+
         var askedRules = ctx.BuildAskedRules(filter, column);
         if (ctx.VerifyCoverage(column, askedRules) is { } coverageGap) return coverageGap;
 
@@ -181,12 +221,29 @@ public static partial class SpaceReplay {
         return ctx.Answered(probe: answer);
     }
 
-    private static SpaceReplayResponse ExecuteContainment(ReplayContext ctx, PointContainmentRequest? req) {
-        if (req is null || req.Point is not { Length: 3 } || !TryReadPoint(req.Point, out var point))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Containment question requires a finite 3D point.");
-        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+    private static bool TryParseContainment(
+        PointContainmentRequest? req,
+        out Vec3 point,
+        out Aabb pointBox,
+        out Filter filter,
+        out string? error
+    ) {
+        point = default;
+        pointBox = default;
+        filter = Filter.Default;
+        if (req is null || req.Point is not { Length: 3 } || !TryReadPoint(req.Point, out point)) {
+            error = "Containment question requires a finite 3D point.";
+            return false;
+        }
+        if (!TryParseFilter(req.Filter, out filter, out error)) return false;
+        pointBox = new Aabb(point.X, point.Y, point.Z, point.X, point.Y, point.Z);
+        return true;
+    }
 
-        var pointBox = new Aabb(point.X, point.Y, point.Z, point.X, point.Y, point.Z);
+    private static SpaceReplayResponse ExecuteContainment(ReplayContext ctx, PointContainmentRequest? req) {
+        if (!TryParseContainment(req, out var point, out var pointBox, out var filter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
+
         var askedRules = ctx.BuildAskedRules(filter, pointBox);
         if (ctx.VerifyCoverage(pointBox, askedRules) is { } coverageGap) return coverageGap;
 
@@ -205,10 +262,19 @@ public static partial class SpaceReplay {
         return ctx.Answered(containment: answer);
     }
 
+    private static bool TryParseCorridor(CorridorQueryRequest? req, out Aabb box, out Filter filter, out string? error) {
+        box = default;
+        filter = Filter.Default;
+        if (req is null || !TryReadBox(req.Box, out box, strict: true)) {
+            error = "Corridor query requires ordered finite bounds [minX,minY,minZ,maxX,maxY,maxZ] with positive volume.";
+            return false;
+        }
+        return TryParseFilter(req.Filter, out filter, out error);
+    }
+
     private static SpaceReplayResponse ExecuteCorridor(ReplayContext ctx, CorridorQueryRequest? req) {
-        if (req is null || !TryReadBox(req.Box, out var box, strict: true))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Corridor query requires ordered finite bounds [minX,minY,minZ,maxX,maxY,maxZ] with positive volume.");
-        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+        if (!TryParseCorridor(req, out var box, out var filter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
 
         var askedRules = ctx.BuildAskedRules(filter, box);
         if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
@@ -241,6 +307,15 @@ public static partial class SpaceReplay {
         return ctx.Answered(corridor: answer);
     }
 
+    private static bool TryParseScene(SceneReplayRequest? req, out SceneReplayRequest? parsed, out string? error) {
+        parsed = null;
+        if (req is null) { error = "Scene question requires a SceneReplayRequest payload."; return false; }
+        if (req.Validate() is { } validationError) { error = validationError; return false; }
+        parsed = req;
+        error = null;
+        return true;
+    }
+
     private static SpaceReplayResponse ExecuteScene(
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
@@ -250,17 +325,15 @@ public static partial class SpaceReplay {
         Stopwatch clock,
         CancellationToken cancellation
     ) {
-        if (req is null)
-            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, "Scene question requires a SceneReplayRequest payload.");
-        if (req.Validate() is { } validationError)
-            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, validationError);
+        if (!TryParseScene(req, out var sceneReq, out var error))
+            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, error!);
 
         SceneProjectionResult projected;
         using var vertices = new MemoryStream();
         try {
-            projected = SceneProjector.Project(snapshot, decodedChunks, req, vertices, cancellation);
+            projected = SceneProjector.Project(snapshot, decodedChunks, sceneReq!, vertices, cancellation);
         } catch (ArgumentException ex) {
-            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: req.Bounds);
+            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: sceneReq!.Bounds);
         } catch (InvalidOperationException ex) {
             return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         }
