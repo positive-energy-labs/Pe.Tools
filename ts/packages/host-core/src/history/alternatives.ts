@@ -8,12 +8,10 @@
  * does and the conflicts come back editable. The alternative itself is never consumed.
  */
 import {
-  alternativeEvidenceSchema,
   canonicalTargetKey,
   parameterValuesWork,
   spacePinSchema,
   PARAMETER_VALUES_ROUTE,
-  type alternativeListSchema,
   type alternativeViewSchema,
   type CanonicalTarget,
   type DocumentKey,
@@ -37,10 +35,10 @@ import { readKv } from "../space/observations.ts";
 import { parameterValuesDocSchema, type ParameterValue } from "../selection/targets.ts";
 import { mergeAdoption, type AdoptionResolution, type MergedConflict } from "./adoption.ts";
 import {
-  adoptionSchema,
   between,
   headSchema,
   insert,
+  mergeEvidence,
   NS_ADOPT,
   NS_DOC,
   NS_HEAD,
@@ -50,18 +48,21 @@ import {
   parseRow,
   revisionSchema,
   revKey,
+  summarize,
   upsert,
+  type AlternativeEvidence,
+  type AlternativeSummary,
   type Head,
   type Revision,
 } from "./alternative-rows.ts";
+
+export type { AlternativeSummary };
 
 export const MAX_ALTERNATIVES_PER_DOCUMENT = 64;
 export const MAX_ALTERNATIVE_REVISIONS = 1024;
 const ADOPT_ATTEMPTS = 3;
 
 export type AlternativeView = z.infer<typeof alternativeViewSchema>;
-export type AlternativeSummary = z.infer<typeof alternativeListSchema>["alternatives"][number];
-type AlternativeEvidence = z.infer<typeof alternativeEvidenceSchema>;
 
 /** Schedule reading bytes kept as evidence; the id is the reading's own content id. */
 export interface ReadingEvidence {
@@ -78,6 +79,8 @@ export interface ForkInput {
 }
 export interface ReviseInput {
   readonly expectedRevision: number;
+  /** The document the caller resolved its edit against; refused before any byte is kept. */
+  readonly expectedDocument?: DocumentKey;
   readonly work?: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
   readonly parameters?: ReadonlyArray<{
     readonly target: CanonicalTarget;
@@ -203,23 +206,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     return found;
   });
 
-  const summarize = (head: Head, rev: Revision, adoptions: unknown[]): AlternativeSummary => ({
-    document: head.document,
-    alternativeId: head.alternativeId,
-    name: head.name,
-    revision: rev.revision,
-    latest: head.latest,
-    basePointId: head.basePointId,
-    parent: head.parent,
-    createdAtMs: head.createdAtMs,
-    atMs: rev.atMs,
-    work: rev.work,
-    evidence: rev.evidence,
-    adoptions: adoptions.flatMap((raw) => {
-      const parsed = adoptionSchema.safeParse(raw);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  });
   const adoptionsOf = (id: string) =>
     read((db) =>
       between(db, NS_ADOPT, id).flatMap(({ value }) => {
@@ -269,16 +255,8 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       kept.push({ kind: "schedule-reading", id: reading.id, ...(yield* keep(reading.bytes)) });
     return kept;
   });
-  const mergeEvidence = (
-    before: ReadonlyArray<AlternativeEvidence>,
-    added: AlternativeEvidence[],
-  ) => {
-    const byId = new Map(before.map((e) => [`${e.kind}:${e.id}`, e]));
-    for (const e of added) byId.set(`${e.kind}:${e.id}`, e);
-    return [...byId.values()];
-  };
-
-  const fork = Effect.fn("Alternatives.fork")(function* (input: ForkInput, by: Writer) {
+  /** The History point's Work, kept again under an alternative: idempotent, never trusted unhashed. */
+  const baseOf = Effect.fn("Alternatives.baseOf")(function* (input: ForkInput) {
     const point = yield* history.at(input.point);
     if (Option.isNone(point))
       return yield* refused(
@@ -299,7 +277,6 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         409,
         `History point '${input.point}' cannot serve its Work for ${lost.map((g) => g.subject).join(", ")}`,
       );
-    // The point's Work, kept again under this alternative: idempotent, and never trusted unhashed.
     const base: Head["base"] = [];
     for (const captured of point.value.work)
       base.push({
@@ -307,22 +284,36 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         revision: captured.revision,
         ...(yield* keep(workContentBytes(captured.doc))),
       });
+    return base;
+  });
 
+  const fork = Effect.fn("Alternatives.fork")(function* (input: ForkInput, by: Writer) {
+    // A design child shares its parent's base: adoption diffs base against chosen, so a base from
+    // any other point would replay the History between the two points as the design's own edits.
+    const parent = input.parent
+      ? { ...input.parent, head: yield* loadHead(input.parent.alternativeId) }
+      : null;
+    if (parent && parent.head.document !== input.document)
+      return yield* refused(
+        "selection.document-mismatch",
+        409,
+        "A design parent must be an alternative of the same document",
+      );
+    if (parent && parent.head.basePointId !== input.point)
+      return yield* refused(
+        "alternative.parent-base",
+        409,
+        `A design child forks from its parent's point '${parent.head.basePointId}', not '${input.point}'`,
+      );
+    const base = parent ? parent.head.base : yield* baseOf(input);
     let work: Revision["work"] = base.map(({ key, sha256, sizeBytes }) => ({
       key,
       sha256,
       sizeBytes,
     }));
     let evidence: AlternativeEvidence[] = [];
-    if (input.parent) {
-      const parentHead = yield* loadHead(input.parent.alternativeId);
-      if (parentHead.document !== input.document)
-        return yield* refused(
-          "selection.document-mismatch",
-          409,
-          "A design parent must be an alternative of the same document",
-        );
-      const parentRev = yield* loadRevision(parentHead, input.parent.revision);
+    if (parent) {
+      const parentRev = yield* loadRevision(parent.head, parent.revision);
       work = parentRev.work;
       evidence = [...parentRev.evidence];
     }
@@ -344,7 +335,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       alternativeId,
       name: input.name,
       basePointId: input.point,
-      parent: input.parent ?? null,
+      parent: parent ? { alternativeId: parent.alternativeId, revision: parent.revision } : null,
       createdAtMs: atMs,
       latest: 0,
       base,
@@ -394,6 +385,12 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     by: Writer,
   ) {
     const head = yield* loadHead(id);
+    if (input.expectedDocument !== undefined && input.expectedDocument !== head.document)
+      return yield* refused(
+        "selection.document-mismatch",
+        409,
+        "The alternative is of another document",
+      );
     if (input.expectedRevision !== head.latest)
       return yield* refused(
         "alternative.stale",

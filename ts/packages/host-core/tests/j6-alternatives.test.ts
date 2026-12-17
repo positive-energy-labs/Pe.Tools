@@ -410,3 +410,75 @@ effectTest("WorkWrite.putAll publishes every Work or none", () =>
     yield* host.stop;
   }),
 );
+
+effectTest(
+  "J6 design parent: a child forks only from its parent's point, and adoption keeps later hand edits",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* boot(makeDurableStorage());
+      const run = on(host);
+      const store = yield* run(
+        Effect.gen(function* () {
+          return yield* DesignAlternatives;
+        }),
+      );
+      const record = run(
+        Effect.gen(function* () {
+          return yield* (yield* CheckpointHistory).record(DOC, { kind: "captured" });
+        }),
+      );
+      const fork = (
+        name: string,
+        point: string,
+        parent?: { alternativeId: string; revision: number },
+      ) =>
+        run(
+          Effect.flatMap(by, (w) =>
+            store.fork({ document: DOC, point, name, parent, readings: [], pins: [] }, w),
+          ),
+        );
+
+      yield* run(put(fans, { fans: { F1: { cfm: 400 } } }));
+      yield* run(put(ducts, { runs: { R1: { size: "12x10" } } }));
+      const p1 = yield* record;
+      const a = yield* fork("A", p1.id);
+      yield* run(
+        Effect.flatMap(by, (w) =>
+          store.revise(
+            a.alternativeId,
+            {
+              expectedRevision: 0,
+              work: [{ key: ducts, doc: { runs: { R1: { size: "14x10" } } } }],
+            },
+            w,
+          ),
+        ),
+      );
+      // A hand edit after P1, captured by P2.
+      yield* TestClock.adjust(10);
+      yield* run(put(fans, { fans: { F1: { cfm: 999 } } }));
+      const p2 = yield* record;
+
+      // A child on another point than its parent's is unrepresentable: refused, nothing stored.
+      const mismatch = yield* Effect.flip(
+        fork("C", p2.id, { alternativeId: a.alternativeId, revision: 1 }),
+      );
+      expect(mismatch).toMatchObject({ problem: "alternative.parent-base", status: 409 });
+      expect((yield* run(store.list(DOC))).map((alt) => alt.name)).toEqual(["A"]);
+
+      // On the parent's point, the child shares the parent's base and adopts only design edits.
+      const c = yield* fork("C", p1.id, { alternativeId: a.alternativeId, revision: 1 });
+      expect(c.basePointId).toBe(p1.id);
+      expect(c.base).toEqual((yield* run(store.get(a.alternativeId))).base);
+      const adopted = yield* run(
+        Effect.flatMap(by, (w) =>
+          store.adopt(c.alternativeId, { expectedRevision: 0, resolutions: [] }, w),
+        ),
+      );
+      expect(adopted.kind).toBe("adopted");
+      const after = yield* run(liveSnapshot);
+      expect(JSON.parse(after.fans!.json)).toEqual({ fans: { F1: { cfm: 999 } } });
+      expect(JSON.parse(after.ducts!.json)).toEqual({ runs: { R1: { size: "14x10" } } });
+      yield* host.stop;
+    }),
+);

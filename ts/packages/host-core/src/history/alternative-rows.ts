@@ -6,6 +6,7 @@
 import {
   alternativeEvidenceSchema,
   documentKeySchema,
+  type alternativeListSchema,
   workKeySchema,
 } from "@pe/host-contracts/agent";
 import { and, asc, eq, gte, lt } from "drizzle-orm";
@@ -45,13 +46,42 @@ export const revisionSchema = z.strictObject({
   work: z.array(contentSchema),
   evidence: z.array(alternativeEvidenceSchema),
 });
-export const adoptionSchema = z.strictObject({
+const adoptionSchema = z.strictObject({
   revision: z.int().nonnegative(),
   atMs: z.int(),
   published: z.array(z.strictObject({ key: workKeySchema, revision: z.int() })),
 });
 export type Head = z.infer<typeof headSchema>;
 export type Revision = z.infer<typeof revisionSchema>;
+export type AlternativeEvidence = z.infer<typeof alternativeEvidenceSchema>;
+export type AlternativeSummary = z.infer<typeof alternativeListSchema>["alternatives"][number];
+
+export const summarize = (head: Head, rev: Revision, adoptions: unknown[]): AlternativeSummary => ({
+  document: head.document,
+  alternativeId: head.alternativeId,
+  name: head.name,
+  revision: rev.revision,
+  latest: head.latest,
+  basePointId: head.basePointId,
+  parent: head.parent,
+  createdAtMs: head.createdAtMs,
+  atMs: rev.atMs,
+  work: rev.work,
+  evidence: rev.evidence,
+  adoptions: adoptions.flatMap((raw) => {
+    const parsed = adoptionSchema.safeParse(raw);
+    return parsed.success ? [parsed.data] : [];
+  }),
+});
+/** Evidence by kind and id: a later copy of one reading or pin replaces the earlier. */
+export const mergeEvidence = (
+  before: ReadonlyArray<AlternativeEvidence>,
+  added: ReadonlyArray<AlternativeEvidence>,
+) => {
+  const byId = new Map(before.map((e) => [`${e.kind}:${e.id}`, e]));
+  for (const e of added) byId.set(`${e.kind}:${e.id}`, e);
+  return [...byId.values()];
+};
 
 export const parseRow = <T>(schema: z.ZodType<T>, raw: string | undefined): T | null => {
   if (raw === undefined) return null;

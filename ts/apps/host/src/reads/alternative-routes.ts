@@ -194,18 +194,13 @@ export const alternativeRoutes = (
                 into.alternativeId,
                 {
                   expectedRevision: into.expectedRevision,
+                  expectedDocument: input.document,
                   parameters: [{ target, name, value: input.value }],
                   readings: readings.map(readingBytes),
                 },
                 by,
               )
               .pipe(Effect.mapError(asInvalid));
-            if (revised.document !== input.document)
-              return yield* new InvalidRead({
-                message: "The alternative is of another document",
-                status: 409,
-                problem: "selection.document-mismatch",
-              });
             return HttpServerResponse.jsonUnsafe({ resolution, revision: revised.revision });
           }
           const entry = input.value === null ? {} : { value: { target, name, value: input.value } };
