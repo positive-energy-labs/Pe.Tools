@@ -9,8 +9,8 @@ import { useEffect, useState } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
-import { callHostRpc } from "#/host/client";
 import { explicitPeClient } from "#/host/pe-client";
+import { askSpace } from "#/scene/scene-source";
 import {
   callExplicit,
   clearanceOf,
@@ -71,7 +71,7 @@ function OfflineSweep({ document, pin }: { document: DocumentKey; pin: Pin }) {
     setState({ busy: true });
     try {
       // The viewed point travels with this read (`hostFetch`): the host answers from the point only.
-      const answer = await callHostRpc("space.query", { documentKey: document, question });
+      const answer = await askSpace({ documentKey: document, question });
       setState({ answer });
     } catch (error) {
       setState({ error: error instanceof Error ? error.message : String(error) });
