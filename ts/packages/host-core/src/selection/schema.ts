@@ -48,8 +48,9 @@ export type SelectionTarget =
   | { readonly kind: "alternative"; readonly id: string; readonly revision: number };
 
 /**
- * `saved`: the point's own answers and evidence, unchanged. `analysis`: a new question over retained
- * evidence, labelled apart, which may use later compatible evidence. `live`: today's state.
+ * `saved`: the point's recorded answer, unchanged, or a refusal. `analysis`: a new question over
+ * retained evidence, labelled apart, which may name later evidence of the point's own model state.
+ * `live`: today's state.
  */
 export type SelectionIntent = "saved" | "analysis" | "live";
 

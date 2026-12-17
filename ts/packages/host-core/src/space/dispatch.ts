@@ -5,15 +5,17 @@
  * - A dated ask (exact `observationId` or `basis`, or any ask under a History point) is `querySpace`
  *   alone: zero native calls, whether Revit is open or not.
  * - A live ask names only its document. With that document open, the host binds its exact opening
- *   and revision, and asks the engine over each retained capture at that basis, newest first (or
- *   with zero evidence when that basis has no capture yet). Only when the engine answers
- *   `outside-reach` with a `neededBox` does the host acquire that exact box through
- *   `revit.detail.space-scene`, once, and ask again. Covered evidence is never re-acquired, and a
- *   box-less gap (such as a focus-element scene with no bounds, or a removed observation) acquires
- *   nothing and stays the answer. With the document closed, a live ask selects nothing (a document
- *   alone is no selector) and `querySpace` refuses it.
- * - Every answer given outside a History point is kept, off the read path, as that document's
- *   saved answer to the question; the next point seals it, and that point returns it unchanged.
+ *   and revision, and asks the engine once over every retained capture of the newest model state
+ *   read there (`basisId`: host plus every linked source as read), or with zero evidence when that
+ *   basis has no capture yet. Captures of an older model state are never consulted, so nothing
+ *   falls through to a stale linked model. Only when the engine answers `outside-reach` with a
+ *   `neededBox` does the host acquire that exact box through `revit.detail.space-scene`, once, and
+ *   ask again over the newest model state, which that capture now names. Covered evidence is never
+ *   re-acquired, and a box-less gap (such as a focus-element scene with no bounds, or a removed
+ *   observation) acquires nothing and stays the answer. With the document closed, a live ask
+ *   selects nothing (a document alone is no selector) and `querySpace` refuses it.
+ * - Every live answer is kept as that document's saved answer to the question, and every live gap
+ *   withdraws the older one, durably before the answer returns; the next point seals either.
  *
  * Portable: no Node module.
  */
@@ -58,10 +60,8 @@ const neededBoxSchema = z
   .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
 type NeededBox = z.infer<typeof neededBoxSchema>;
 
-/** Gaps that say one capture lacks the evidence, so an older capture at the basis may still hold it. */
-const ABSENT = new Set(["missing-observation", "outside-reach"]);
-
-const basisOf = (open: FleetDocument): DocumentBasisRef => ({
+/** The exact host basis of an open document, as the roster reports it. */
+export const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
   key: open.act.key,
   source: open.source,
   fence: open.act.fence,
@@ -82,13 +82,24 @@ const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, bound
 
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
 
-/** Keep an answer as its document's saved answer to the question (the next point seals it). */
-const keep = Effect.fn("Space.keep")(function* (input: SpaceQueryInput, result: SpaceAnswer) {
-  const document = documentKeySchema.safeParse(result.provenance?.basis.key);
-  if (result.status !== "answered" || !document.success) return;
+/**
+ * Keep a live answer as its document's saved answer to the question, or withdraw the older one on a
+ * gap, and return once that is durable: a restart or a later gap never revives a superseded answer.
+ */
+const keep = Effect.fn("Space.keep")(function* (
+  open: FleetDocument,
+  input: SpaceQueryInput,
+  result: SpaceAnswer,
+) {
+  const document = open.act.key;
   const argsKey = spaceQuestionKey(input.question);
-  yield* (yield* CheckpointHistory).keep(
-    document.data,
+  const history = yield* CheckpointHistory;
+  if (result.status !== "answered") {
+    yield* history.withdraw(document, SPACE_QUERY_READ, argsKey);
+    return yield* history.settled;
+  }
+  yield* history.keep(
+    document,
     {
       read: SPACE_QUERY_READ,
       argsKey,
@@ -104,6 +115,7 @@ const keep = Effect.fn("Space.keep")(function* (input: SpaceQueryInput, result: 
     },
     [],
   );
+  yield* history.settled;
 });
 
 /**
@@ -127,24 +139,17 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
       : undefined;
   if (!open) return yield* querySpace(input, point);
   const result = yield* askLive(input, open);
-  yield* keep(input, result);
+  yield* keep(open, input, result);
   return result;
 });
 
 const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, open: FleetDocument) {
-  const basis = basisOf(open);
+  const basis = basisOfOpen(open);
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
-    const captures = yield* (yield* SpaceObservations).getByBasis(basis);
-    if (captures.length === 0)
-      return allowZeroEvidencePlan
-        ? yield* planSpaceWithoutEvidence(input, basis)
-        : yield* querySpace({ ...input, basis }, null);
-    let last: SpaceAnswer | null = null;
-    for (const { observationId } of captures) {
-      last = yield* querySpace({ ...input, basis, observationId }, null);
-      if (last.status === "answered" || !ABSENT.has(String(last.gap?.kind))) break;
-    }
-    return last!;
+    const captured = (yield* (yield* SpaceObservations).getByBasis(basis)).length > 0;
+    return !captured && allowZeroEvidencePlan
+      ? yield* planSpaceWithoutEvidence(input, basis)
+      : yield* querySpace({ ...input, basis }, null);
   });
   const first = yield* ask(true);
   const needed =

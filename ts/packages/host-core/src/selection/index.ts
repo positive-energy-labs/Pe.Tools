@@ -19,5 +19,6 @@ export {
   makeDesignSelectionResolver,
   type EvidenceAsk,
   type EvidenceGap,
+  type EvidenceSet,
   type ResolvedEvidence,
 } from "./resolver.ts";

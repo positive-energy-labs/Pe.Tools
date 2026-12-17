@@ -133,7 +133,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   // The picture: the observation's own retained scene, or a projection the host itself published
   // for this observation, with its retained receipt. Either must draw the subject as focus.
   const observed = manifest.scene?.sha256 === input.scene;
-  const projectionId = spaceProjectionId(observationId, input.scene);
+  const projectionId = spaceProjectionId([observationId], input.scene);
   const projection = observed ? Option.none() : yield* readSpaceProjection(projectionId);
   const bytes = observed
     ? scene

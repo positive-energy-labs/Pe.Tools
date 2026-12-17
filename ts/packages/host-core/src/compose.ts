@@ -11,7 +11,7 @@
  * - `RevitFleet.events` and `ContentStore.changes` → `FactClock`: here (`factFeedLayer`). Neither
  *   source knows the read door exists; the composition root is where they meet.
  */
-import type { FeedDep } from "@pe/host-contracts/agent";
+import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
@@ -21,6 +21,7 @@ import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fle
 import {
   checkpointHistoryLayer,
   checkpointHistoryLayerWith,
+  HistoryOpening,
   type CheckpointHistoryLimitsConfig,
 } from "./history/index.ts";
 import {
@@ -32,7 +33,7 @@ import {
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
-import { spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
+import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import {
   AuthorityDb,
@@ -241,9 +242,21 @@ export function hostCoreLayer(
   // One Work route registry: the journal checks puts against it and history reads stamps with it.
   // History seals the document's observed Space evidence as point membership; the one selection
   // resolver reads both, so every door resolves a side through the same owners.
+  // A point records the model state its document's live opening was read at: the roster names it.
+  const historyOpening = Layer.effect(
+    HistoryOpening,
+    Effect.gen(function* () {
+      const revit = yield* RevitFleet;
+      return (document: DocumentKey) =>
+        Effect.map(revit.roster, ({ documents }) => {
+          const open = documents.find((d) => d.act.key === document);
+          return open ? basisOfOpen(open) : null;
+        });
+    }),
+  ).pipe(Layer.provide(fleet));
   const historyAndSpace = (
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
-  ).pipe(Layer.provideMerge(spaceObservationsLayer));
+  ).pipe(Layer.provide(historyOpening), Layer.provideMerge(spaceObservationsLayer));
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),

@@ -3,12 +3,15 @@
  * answers, a point's Work and Space evidence all resolve here, against `CheckpointHistory` and
  * `SpaceObservations` in authority. Every refusal happens here, before any replay, runner spawn or
  * write: a wrong document, a rehearsal offered as reality, evidence of another model, basis or point.
+ *
+ * Space evidence resolves to a set of captures of exactly one model state (`basisId`), never one
+ * capture picked from several: Pe.Space composes the set and alone decides whether it answers.
+ * - exact `observationId`: that capture alone, or a gap.
+ * - a point: every capture of `point.basisId` committed before its seal; none when the point was
+ *   sealed with no attested model state.
+ * - a host basis (live or dated): every capture of the newest model state read at that basis.
  */
-import {
-  canonicalRouteInput,
-  type DocumentBasisRef,
-  type DocumentKey,
-} from "@pe/host-contracts/agent";
+import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
 import { type DesignSelection, type SelectionLabel } from "./schema.ts";
 import { Context, Effect, Layer, Option } from "effect";
 import {
@@ -19,8 +22,8 @@ import {
   type Publication,
 } from "../services.ts";
 import {
+  lastCommitted,
   SpaceObservations,
-  type SpaceObservationManifest,
   type SpaceObservationRecord,
 } from "../space/observations.ts";
 
@@ -37,10 +40,13 @@ export interface EvidenceGap {
   readonly reason: string;
   readonly [detail: string]: unknown;
 }
+/** At least one capture, newest first; all of one `basisId`. */
+export type EvidenceSet = readonly [SpaceObservationRecord, ...SpaceObservationRecord[]];
 export type ResolvedEvidence =
   | {
       readonly kind: "resolved";
-      readonly record: SpaceObservationRecord;
+      readonly basisId: string;
+      readonly records: EvidenceSet;
       readonly label: SelectionLabel;
     }
   | {
@@ -55,9 +61,12 @@ export class DesignSelectionResolver extends Context.Service<
   {
     /** A point side's retained view, once its document is the selection's own. */
     readonly point: (selection: DesignSelection) => Effect.Effect<PointView, Refused>;
-    /** The saved answer for `(read, args)` inside this selection's point, never another. */
+    /**
+     * The saved answer for `(read, args)` inside this selection's point, never another. A null
+     * document reads the point's own.
+     */
     readonly savedAnswer: (
-      selection: DesignSelection,
+      selection: Omit<DesignSelection, "document"> & { readonly document: DocumentKey | null },
       read: string,
       argsKeys: ReadonlyArray<string>,
     ) => Effect.Effect<Publication, Refused>;
@@ -66,7 +75,7 @@ export class DesignSelectionResolver extends Context.Service<
       selection: DesignSelection,
       route: string,
     ) => Effect.Effect<CapturedWork, Refused>;
-    /** One observation for a Space question, refused or gapped before anything replays. */
+    /** One model state's captures for a Space question, refused or gapped before anything replays. */
     readonly evidence: (ask: EvidenceAsk) => Effect.Effect<ResolvedEvidence, Refused>;
   }
 >()("pe/DesignSelectionResolver") {}
@@ -93,37 +102,14 @@ export const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =
     asked.revision !== own.revision && "revision",
   ].filter((field): field is string => field !== false);
 
-/** A point holds exactly its document's observed captures committed before its seal. */
-const memberOf = (view: PointView, record: SpaceObservationRecord) =>
+/**
+ * Committed before the point's seal: an upper bound across every opening the document had. It
+ * admits an exactly named capture; it never chooses a model state (`point.basisId` does).
+ */
+const sealedBy = (view: PointView, record: SpaceObservationRecord) =>
   record.origin.kind === "observed" &&
   record.document === view.point.document &&
   record.commitSeq <= view.observedThrough;
-
-/** What makes later evidence usable for an earlier point: each shared source read the same way. */
-const sourceReading = (s: SpaceObservationManifest["sources"][number]) =>
-  canonicalRouteInput([s.basis, s.availability]);
-const sourceFrame = (s: SpaceObservationManifest["sources"][number]) =>
-  canonicalRouteInput([s.toHost, s.openWorksets]);
-
-/**
- * Later evidence is compatible with retained evidence when the hosts were read at one basis and
- * every source placement the later one searched sat at the same revision and transform. Returns the
- * differing aspects, empty when compatible.
- */
-const incompatibility = (later: SpaceObservationManifest, retained: SpaceObservationManifest) => {
-  if (canonicalRouteInput(later.host) !== canonicalRouteInput(retained.host)) return ["host-basis"];
-  const own = new Map(retained.sources.map((s) => [canonicalRouteInput(s.placement), s]));
-  const fields = new Set<string>();
-  for (const source of later.sources) {
-    const match = own.get(canonicalRouteInput(source.placement));
-    if (!match) fields.add("source");
-    else {
-      if (sourceReading(source) !== sourceReading(match)) fields.add("revision");
-      if (sourceFrame(source) !== sourceFrame(match)) fields.add("transform");
-    }
-  }
-  return [...fields];
-};
 
 export const makeDesignSelectionResolver = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
@@ -156,11 +142,11 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
   const point = (selection: DesignSelection) => open(selection.target, selection.document);
 
   const savedAnswer = Effect.fn("Selection.savedAnswer")(function* (
-    selection: DesignSelection,
+    selection: Omit<DesignSelection, "document"> & { readonly document: DocumentKey | null },
     read: string,
     argsKeys: ReadonlyArray<string>,
   ) {
-    const view = yield* point(selection);
+    const view = yield* open(selection.target, selection.document);
     const matched = view.publications.find(
       (pub) => pub.read === read && argsKeys.includes(pub.argsKey),
     );
@@ -194,13 +180,6 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     );
   });
 
-  const manifestOf = (id: string) =>
-    Effect.map(observations.readVerifiedObservation(id), (found) =>
-      Option.isSome(found) && found.value.kind === "verified"
-        ? Option.some(found.value.manifest)
-        : Option.none(),
-    );
-
   const evidence = Effect.fn("Selection.evidence")(function* (
     ask: EvidenceAsk,
   ): Effect.fn.Return<ResolvedEvidence, Refused> {
@@ -220,41 +199,63 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       label,
       gap: found,
     });
+    const missing = (reason: string) => gap(null, { kind: "missing-observation", reason });
+    /** A requested host basis is all four of each capture's own fields; key first. */
+    const offBasis = (record: SpaceObservationRecord) => {
+      const conflicts = ask.basis ? basisConflicts(ask.basis, record.host) : [];
+      return conflicts.length === 0
+        ? null
+        : gap(record, {
+            kind: conflicts[0] === "key" ? "other-document" : "other-basis",
+            reason: `Observation ${record.observationId} was taken at another basis (${conflicts.join(", ")}).`,
+            fields: conflicts,
+          });
+    };
+    const resolved = (
+      records: ReadonlyArray<SpaceObservationRecord>,
+      later: ReadonlyArray<string> = [],
+    ): ResolvedEvidence => {
+      const [first, ...rest] = records;
+      if (!first) return missing("No dated observation matches this selection.");
+      const mismatch = records.map(offBasis).find((found) => found !== null);
+      if (mismatch) return mismatch;
+      return {
+        kind: "resolved",
+        basisId: first.basisId,
+        records: [first, ...rest],
+        label: { ...label, laterEvidence: later },
+      };
+    };
 
-    const found =
-      ask.observationId !== undefined
-        ? // Exact: a miss is a gap, never another capture.
-          yield* observations.getById(ask.observationId)
-        : ask.basis !== undefined
-          ? // Every capture of one exact opening and revision, newest first (rehearsals are never
-            // indexed here). Under a point its own capture comes first; a later one only as analysis.
-            yield* Effect.map(observations.getByBasis(ask.basis), (atBasis) =>
-              Option.fromUndefinedOr(
-                (view && atBasis.find((record) => memberOf(view, record))) ?? atBasis[0],
-              ),
-            )
-          : view
-            ? // A point names its own evidence: its newest observed capture of the document.
-              yield* Effect.map(observations.listForDocument(view.point.document), (records) =>
-                Option.fromUndefinedOr(
-                  records
-                    .filter((record) => memberOf(view, record))
-                    .toSorted((a, b) => b.commitSeq - a.commitSeq)[0],
-                ),
-              )
-            : yield* refused(
-                "read.invalid",
-                400,
-                "space.query needs observationId or basis inside its input; a document alone selects nothing",
-              );
+    if (ask.observationId === undefined) {
+      if (view) {
+        // A point reads exactly the model state it was sealed at; with none attested, nothing.
+        if (view.point.basisId === null)
+          return gap(null, {
+            kind: "point-without-basis",
+            reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
+          });
+        return resolved(
+          (yield* observations.getByBasisId(view.point.basisId)).filter((r) => sealedBy(view, r)),
+        );
+      }
+      if (ask.basis === undefined)
+        return yield* refused(
+          "read.invalid",
+          400,
+          "space.query needs observationId or basis inside its input; a document alone selects nothing",
+        );
+      // The model state this host last learned at this basis (commit order, never a producer's
+      // clock), whole: never an older one's captures.
+      const atBasis = yield* observations.getByBasis(ask.basis);
+      const newest = lastCommitted(atBasis)?.basisId;
+      return resolved(atBasis.filter((r) => r.basisId === newest));
+    }
+
+    // Exact: a miss is a gap, never another capture.
+    const found = yield* observations.getById(ask.observationId);
     if (Option.isNone(found))
-      return gap(null, {
-        kind: "missing-observation",
-        reason:
-          ask.observationId !== undefined
-            ? `No observation ${ask.observationId} is stored; none other is substituted.`
-            : "No dated observation matches this exact basis.",
-      });
+      return missing(`No observation ${ask.observationId} is stored; none other is substituted.`);
     const record = found.value;
 
     // Excluded at resolution as well as at indexing: only an exact rehearsal side reads its own trial.
@@ -266,52 +267,29 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         origin.recipeSha256 !== record.origin.recipeSha256)
     )
       return yield* trialNotReality(record.observationId);
-
     // An exact ID never overrides a basis: every one of its four fields is the observation's own.
-    const conflicts = ask.basis ? basisConflicts(ask.basis, record.host) : [];
-    if (conflicts.length > 0)
-      return gap(record, {
-        kind: conflicts[0] === "key" ? "other-document" : "other-basis",
-        reason: `Observation ${record.observationId} was taken at another basis (${conflicts.join(", ")}).`,
-        fields: conflicts,
-      });
+    const mismatch = offBasis(record);
+    if (mismatch) return mismatch;
     if (document !== null && document !== record.document)
       return gap(record, {
         kind: "other-document",
         reason: `Observation ${record.observationId} is of another document.`,
       });
-    if (!view || memberOf(view, record)) return { kind: "resolved", record, label };
+    if (!view || sealedBy(view, record)) return resolved([record]);
 
-    // Outside the point. Saved evidence stays exactly the point's own; only analysis may look later.
+    // Outside the point. Saved evidence stays exactly the point's own; only an analysis naming
+    // later evidence of the point's own model state (full `basisId` equality, never a subset).
     if (selection.intent !== "analysis")
       return gap(record, {
         kind: "outside-point",
         reason: `Observation ${record.observationId} is not evidence of point ${view.point.id}; ask an analysis to use later evidence.`,
       });
-    const later = yield* manifestOf(record.observationId);
-    if (Option.isNone(later))
-      return gap(record, { kind: "corrupt-observation", reason: "Later evidence is unreadable." });
-    const members = (yield* observations.listForDocument(view.point.document)).filter((member) =>
-      memberOf(view, member),
-    );
-    const differences: string[][] = [];
-    for (const member of members) {
-      const retained = yield* manifestOf(member.observationId);
-      if (Option.isNone(retained)) continue;
-      const fields = incompatibility(later.value, retained.value);
-      if (fields.length === 0)
-        return {
-          kind: "resolved",
-          record,
-          label: { ...label, laterEvidence: [record.observationId] },
-        };
-      differences.push(fields);
-    }
-    return gap(record, {
-      kind: "incompatible-evidence",
-      reason: `Observation ${record.observationId} was read at another source revision or transform than point ${view.point.id}'s evidence.`,
-      fields: [...new Set(differences.flat())].sort(),
-    });
+    if (view.point.basisId === null || record.basisId !== view.point.basisId)
+      return gap(record, {
+        kind: "incompatible-evidence",
+        reason: `Observation ${record.observationId} read another model state (host or linked source revision, transform, availability or worksets) than point ${view.point.id}.`,
+      });
+    return resolved([record], [record.observationId]);
   });
 
   return DesignSelectionResolver.of({ point, savedAnswer, savedWork, evidence });

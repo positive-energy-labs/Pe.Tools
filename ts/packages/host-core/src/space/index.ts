@@ -1,12 +1,12 @@
-export { answerSpace } from "./dispatch.ts";
+export { answerSpace, basisOfOpen } from "./dispatch.ts";
 export { saveSpacePin, readSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
+  evidenceBasisIdOf,
   makeSpaceObservations,
   spaceObservationManifestSchema,
   spaceObservationsLayer,
-  type PublishStanding,
   type Published,
   type SpaceCapture,
   type SpaceObservationChunk,
