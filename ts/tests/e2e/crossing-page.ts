@@ -148,7 +148,7 @@ export const drawn = (page: BrowserPage) =>
 
 const mouse = (page: BrowserPage, type: string, x: number, y: number, extra: object = {}) =>
   page.sendRaw("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...extra });
-export async function clickAt(page: BrowserPage, x: number, y: number) {
+async function clickAt(page: BrowserPage, x: number, y: number) {
   await mouse(page, "mouseMoved", x, y, { button: "none" });
   await mouse(page, "mousePressed", x, y, { buttons: 1 });
   await mouse(page, "mouseReleased", x, y);
