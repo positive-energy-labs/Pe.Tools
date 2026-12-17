@@ -1,9 +1,9 @@
 /**
- * Honest recalculation & freshness assessment over stamped `Publication.inputs.work` (J7).
+ * Single owner of saved-answer Work freshness assessment (History / J7).
  *
- * A saved answer always keeps the exact inputs it consumed. Comparing those consumed Work refs
- * against a point's or live document's current Work distinguishes `current` from
- * `recalculation-needed` without ever mutating or silently substituting the prior calculation.
+ * A saved answer always keeps the exact Work inputs it consumed. Comparing those consumed refs
+ * against a checkpoint's captured Work (or live Work) distinguishes `current` from
+ * `refresh-needed` without ever mutating or silently substituting the prior answer.
  */
 import { canonicalRouteInput, type WorkKey } from "@pe/host-contracts/agent";
 import { workContentBytes } from "../selection/inputs.ts";
@@ -21,34 +21,23 @@ export interface WorkRevisionDrift {
   readonly currentSha256: string | null;
 }
 
-export type AnswerRecalculationStatus =
+export type AnswerFreshness =
   | { readonly state: "current"; readonly drift: readonly [] }
   | {
-      readonly state: "recalculation-needed";
+      readonly state: "refresh-needed";
       readonly reason: string;
       readonly drift: ReadonlyArray<WorkRevisionDrift>;
     };
 
-/** Canonical map of `{ [route]: revision }` consumed by a saved publication. */
-export function consumedWorkRevisions(
-  publication: Pick<Publication, "inputs">,
-): Readonly<Record<string, number>> {
-  return Object.fromEntries(
-    publication.inputs.work
-      .map((input) => [input.key.route, input.revision] as const)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  );
-}
-
 /**
- * Assess whether a saved publication agrees with `currentWork` (either live Work or a checkpoint's
- * captured Work). Any revision or content-SHA divergence marks the answer `recalculation-needed`
- * while preserving the original answer and its consumed inputs verbatim.
+ * Assess whether a saved publication agrees with `currentWork` (a checkpoint's captured Work or
+ * live Work). Any revision or content-SHA divergence marks the answer `refresh-needed` while
+ * preserving the original answer and its consumed inputs verbatim.
  */
 export function assessAnswerFreshness(
   publication: Pick<Publication, "inputs">,
   currentWork: ReadonlyArray<Pick<CapturedWork, "key" | "revision" | "sha256">>,
-): AnswerRecalculationStatus {
+): AnswerFreshness {
   const drift: WorkRevisionDrift[] = [];
   for (const input of publication.inputs.work) {
     const targetKey = canonicalRouteInput(input.key);
@@ -66,13 +55,17 @@ export function assessAnswerFreshness(
     });
   }
   if (drift.length === 0) return { state: "current", drift: [] };
-  const details = drift.map((entry) =>
-    entry.currentRevision === null
-      ? `${entry.key.route} revision ${entry.consumedRevision} (not present)`
-      : `${entry.key.route} revision ${entry.consumedRevision} (current holds ${entry.currentRevision})`,
-  );
+  const details = drift.map((entry) => {
+    if (entry.currentRevision === null) {
+      return `${entry.key.route} revision ${entry.consumedRevision} (not captured)`;
+    }
+    if (entry.currentRevision === entry.consumedRevision) {
+      return `${entry.key.route} revision ${entry.consumedRevision} (content changed)`;
+    }
+    return `${entry.key.route} revision ${entry.consumedRevision} (point holds ${entry.currentRevision})`;
+  });
   return {
-    state: "recalculation-needed",
+    state: "refresh-needed",
     reason: `Answered from ${details.join(", ")}`,
     drift,
   };
