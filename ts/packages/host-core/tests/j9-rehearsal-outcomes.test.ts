@@ -295,7 +295,7 @@ effectTest(
               residue: [
                 { elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" },
               ],
-              checksPerformed: ["rollback-status", "modified-element-digests"],
+              checksPerformed: ["rollback-status", "modified-element-geometry"],
             },
           }),
         ),
@@ -308,7 +308,10 @@ effectTest(
       for (const [restoration, doubt] of [
         [{ ...certain, opened: false }, "no rehearsal group opened"],
         [{ ...certain, rollbackSucceeded: null }, "rollback not proven"],
-        [{ ...certain, checksPerformed: ["rollback-status"] }, "no modified-element-digests check"],
+        [
+          { ...certain, checksPerformed: ["rollback-status"] },
+          "no modified-element-geometry check",
+        ],
       ] as const) {
         const doubted = yield* run(
           ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A, { restoration, createdUniqueIds: [] })),

@@ -67,13 +67,16 @@ export const rehearsalRunSchema = z.strictObject({
 });
 export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
 
-/** The restoration check that measures modified existing elements; without it nothing is proven. */
-const ELEMENT_DIGESTS = "modified-element-digests";
+/**
+ * The restoration check that measures modified existing elements (identity, version and geometry;
+ * not untracked parameter values). Without it, nothing about modified elements is proven.
+ */
+const ELEMENT_GEOMETRY = "modified-element-geometry";
 
 /**
  * What the host stands behind. A confirmed claim stands only on real restoration evidence: a group
  * that opened, a rollback that succeeded, Revit's own confirmation, no residue and the modified
- * element digests measured. Anything less is an incident: uncertain restoration never earns
+ * element geometry measured. Anything less is an incident: uncertain restoration never earns
  * "checked in Revit".
  */
 export const standingOf = (
@@ -86,7 +89,7 @@ export const standingOf = (
     !r.opened && "no rehearsal group opened",
     r.rollbackSucceeded !== true && "rollback not proven",
     !r.confirmed && "restoration not confirmed",
-    !r.checksPerformed.includes(ELEMENT_DIGESTS) && `no ${ELEMENT_DIGESTS} check`,
+    !r.checksPerformed.includes(ELEMENT_GEOMETRY) && `no ${ELEMENT_GEOMETRY} check`,
     ...r.residue.map((x) => `${x.kind} ${x.elementId}`),
   ].filter((d): d is string => d !== false);
   if (doubt.length === 0) return { state: "confirmed", reason };

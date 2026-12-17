@@ -46,7 +46,7 @@ export const rehearsalOutcome = (
       "document-not-modifiable",
       "added-absent",
       "deleted-present",
-      "modified-element-digests",
+      "modified-element-geometry",
     ],
   },
   systems: [EX1_SYSTEM],
