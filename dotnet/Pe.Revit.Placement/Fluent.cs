@@ -122,16 +122,15 @@ public sealed class VerbRoute
             p.Points3.Add(new[] { o.X, o.Y, segZ });
             p.Points.Add(new[] { o.X, o.Y });
             if (Math.Abs(o.Z - segZ) > 0.05)
-                p.Riser = new RiserDto { X = o.X, Y = o.Y, Z0 = segZ, Z1 = o.Z + Math.Sign(segZ - o.Z) * sb };
+                p.Riser = new RiserDto { X = o.X, Y = o.Y, Z0 = segZ, Z1 = o.Z + Math.Sign(d.Z) * sb };
         }
         else
         {
+            // Always depart along the connector's true outward normal (d.X, d.Y); never flip into the terminal body (FE #4).
             double ux = d.X, uy = d.Y;
-            double ul = Math.Sqrt(ux * ux + uy * uy); ux /= ul; uy /= ul;
-            // approach from the trunk side
-            double d1 = Math.Pow(o.X + ux * stubFt - tkx, 2) + Math.Pow(o.Y + uy * stubFt - tky, 2);
-            double d2 = Math.Pow(o.X - ux * stubFt - tkx, 2) + Math.Pow(o.Y - uy * stubFt - tky, 2);
-            if (d2 < d1) { ux = -ux; uy = -uy; }
+            double ul = Math.Sqrt(ux * ux + uy * uy);
+            if (ul < 1e-9) { W(Dto.Incomplete = $"  BRANCH {terminalId} SKIPPED: degenerate horizontal connector normal"); return this; }
+            ux /= ul; uy /= ul;
             double gx = o.X + ux * stubFt, gy = o.Y + uy * stubFt;
             p.Points3.Add(new[] { gx, gy, segZ });
             p.Points.Add(new[] { gx, gy });
