@@ -335,11 +335,11 @@ public static partial class SpaceReplay {
                     ? NeedBox(router!.Corridor, "route corridor")
                     : Gap(SpaceReplayGapKind.UnsupportedQuestion, routeErr!);
             case SpaceReplayQuestionKind.Clearance:
-                return TryParseClearance(question.Clearance, out _, out var clearanceSweep, out _, out var clearanceErr)
+                return TryParseClearance(question.Clearance, out _, out var clearanceSweep, out _, out _, out var clearanceErr)
                     ? NeedBox(clearanceSweep!.Scope, "sweep clearance reach")
                     : Gap(SpaceReplayGapKind.UnsupportedQuestion, clearanceErr!);
             case SpaceReplayQuestionKind.Sweep:
-                return TryParseSweepQuestion(question.Sweep, out _, out var sweep, out _, out var sweepErr)
+                return TryParseSweepQuestion(question.Sweep, out _, out var sweep, out _, out _, out var sweepErr)
                     ? NeedBox(sweep!.Scope, "sweep reach")
                     : Gap(SpaceReplayGapKind.UnsupportedQuestion, sweepErr!);
             case SpaceReplayQuestionKind.Containment:

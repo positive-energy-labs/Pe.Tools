@@ -35,9 +35,10 @@ const sampledMeasurementSchema = z.strictObject({
 });
 
 /**
- * The swept profile, and nothing else. The host sweeps it along the pin's own `path` over the whole
- * pinned observation: no caller filter, exclusion or extra key can narrow what the engine sees, so a
- * host verdict is always over the unfiltered world (r-host-derive-filter-launders).
+ * The swept profile, and nothing else. `launchElement` is a public geometric start-cap option on
+ * `space.query` clearance/sweep questions, but on pins the host always binds it to the pin's own
+ * verified subject and sweeps over the whole pinned observation: no caller filter, exclusion,
+ * launch element, or extra key is accepted on pin requests (r-host-derive-filter-launders).
  */
 const sweptProfileSchema = z.strictObject({
   widthFt: z.number().positive(),
