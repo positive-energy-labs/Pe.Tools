@@ -81,7 +81,7 @@ public sealed class SpaceIncrementalCoverageTests {
             [],
             reach,
             [BoxCoverage.BoxCorners(reach)],
-            "native-mesh",
+            SpaceRepresentations.NativeMesh,
             AcquisitionRequested: true);
         var region = new SearchedRegion("host-doc", f, revision, reach, rules, omissions ?? [], srcObs);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
@@ -646,7 +646,7 @@ public sealed class SpaceIncrementalCoverageTests {
     }
 
     private static SearchedRegion AskAllCategories(Aabb reach) => new("host-doc", OpenFence, 9, reach,
-        new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], "native-mesh", true),
+        new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.NativeMesh, true),
         [], [HostObs()]);
 
     [Test]

@@ -85,7 +85,7 @@ public sealed class SpaceRegionTests {
         foreach (var broader in new[] {
             Rules with { Categories = ["Ducts", "Walls", "Beams"] },
             Rules with { Exclusions = [] },
-            Rules with { Representation = nameof(SceneContextRepresentation.Overview) },
+            Rules with { Representation = SpaceRepresentations.For(SceneContextRepresentation.Overview) },
             Rules with { Kinds = [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D] }
         }) Assert.That(Searched.CoverageGap(Searched with { Rules = broader }), Is.EqualTo(RegionGap.BroaderRules));
     }

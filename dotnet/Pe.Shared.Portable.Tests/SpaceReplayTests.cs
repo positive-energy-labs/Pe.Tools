@@ -96,7 +96,7 @@ public sealed class SpaceReplayTests {
             [],
             box,
             [Corners(box)],
-            "native-mesh",
+            SpaceRepresentations.NativeMesh,
             AcquisitionRequested: true);
         var region = new SearchedRegion("host-doc", OpenFence, revision, box, rules, omissions ?? [], srcObs);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
@@ -413,7 +413,7 @@ public sealed class SpaceReplayTests {
         Assert.That(wsGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.IncompatibleRevision));
 
         // 5. Overview/proxy representation cannot certify clearance -> BroaderRules gap.
-        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.Region.Rules with { Representation = "overview" });
+        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.Region.Rules with { Representation = SpaceRepresentations.For(SceneContextRepresentation.Overview) });
         var overviewGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overviewSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);
