@@ -43,7 +43,8 @@ public enum RouteVerdict {
 /// Index is zero-based, naming the segment or the vertex for a bend. ObstacleProposal names the proposed edit
 /// whose geometry the obstacle is; an added shape's Obstacle has an empty UniqueId.</summary>
 public sealed record RouteOption(double[][] Polyline, double LengthFt, RouteVerdict Verdict,
-    string? Reason, int? Index, SubjectExclusion? Obstacle, int? KeepOutIndex, string? ObstacleProposal = null);
+    string? Reason, int? Index, SubjectExclusion? Obstacle, int? KeepOutIndex,
+    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] string? ObstacleProposal = null);
 
 /// <summary>Only Certified paths cleared the specified sweep and bend envelopes on this observation.
 /// Recheck any edit, including changes to the document, before using a path. When the search is boxed in

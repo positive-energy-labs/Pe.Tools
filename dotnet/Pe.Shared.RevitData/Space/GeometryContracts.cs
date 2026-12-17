@@ -97,7 +97,7 @@ public sealed record Handle(
     Extrusion? Extrusion = null,
     HeightRole HeightRole = HeightRole.None,
     string? LinkInstanceUniqueId = null,
-    string? Proposal = null
+    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] string? Proposal = null
 );
 
 /// <summary>
@@ -116,7 +116,7 @@ public sealed record Resolved(
     IReadOnlyList<IReadOnlyList<double>>? Reach = null,
     SpaceDetail Detail = SpaceDetail.Mesh,
     bool AcquisitionRequested = true,
-    IReadOnlyList<string>? ProposalExclusions = null
+    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 );
 
 /// <summary>What a verb is allowed to look at. Null means no restriction on that axis.
@@ -128,7 +128,7 @@ public sealed record Filter(
     IReadOnlyList<PrimKind>? Kinds = null,
     IReadOnlyList<string>? Layers = null,
     IReadOnlyList<SubjectExclusion>? Exclusions = null,
-    IReadOnlyList<string>? ProposalExclusions = null
+    [property: Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)] IReadOnlyList<string>? ProposalExclusions = null
 ) {
     public static readonly Filter Default = new();
 
