@@ -239,6 +239,50 @@ public sealed class SpaceProposalTests {
     }
 
     [Test]
+    public void ObliqueProposedSolidsPassTheRoutersExactConvexityProof() {
+        // An empty observed room and a straight route along y=5, z=5: each shape sits well away from it, or crosses it.
+        var room = ProposalFixture.Snapshot([ProposalFixture.HostObs()],
+            [new PlacedSourceSnapshot(0, SourceKind.Host, ProposalFixture.Host, "host-doc", [])], [], new Aabb(0, 0, 0, 40, 30, 12));
+        var route = new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: new RouteRequest([0, 0, 0, 40, 30, 12],
+            new([2, 5, 5], [1, 0, 0], 1), new([28, 5, 5], [-1, 0, 0], 1), 1, 1, 0.2, 0.5, 1, CheckPolyline: [[2, 5, 5], [28, 5, 5]]));
+        RouteOption Ask(SpaceProposalShape shape) {
+            var answer = ProposalFixture.Ask(route, new SpaceProposals([new SpaceProposalEdit("shape", SpaceProposalEditKind.Add, Shape: shape)]), room);
+            return answer.Route!.Certified.Concat(answer.Route.Advisory).Single();
+        }
+        SpaceProposalShape Round(double[] start, double[] end) => ProposalFixture.RoundRun("Pipes", start, end, 0.5);
+        var (c30, s30) = (Math.Cos(Math.PI / 6), Math.Sin(Math.PI / 6));
+        var tilt = 1 / Math.Sqrt(2);
+
+        var away = new Dictionary<string, SpaceProposalShape> {
+            ["45-degree round run"] = Round([10, 20, 5], [15, 25, 5]),
+            ["round run oblique in all three axes"] = Round([10, 18, 2], [17, 24, 9]),
+            ["45-degree rect run"] = new("Ducts", new SpaceProposalRun([10, 20, 5], [15, 25, 5],
+                new SpaceProposalProfile(SpaceProposalProfileKind.Rect, WidthFt: 1, HeightFt: 1, Up: [0, 0, 1]))),
+            ["box turned on two axes"] = new("Mechanical Equipment", Box: new SpaceProposalBox([15, 20, 5],
+                [c30 * tilt, s30 * tilt, tilt], [-s30, c30, 0], [-c30 * tilt, -s30 * tilt, tilt], [1, 1, 1]))
+        };
+        // The old failure hung on rounding luck, so sweep seeded random directions and sizes too.
+        var random = new Random(8785);
+        for (var i = 0; i < 48; i++) {
+            var (dx, dy, dz) = (random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1);
+            var length = 1 + random.NextDouble() * 4;
+            var norm = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double[] centre = [20 + random.NextDouble() * 10, 20 + random.NextDouble() * 4, 6];
+            away[$"random run {i}"] = ProposalFixture.RoundRun("Pipes",
+                [centre[0] - dx / norm * length, centre[1] - dy / norm * length, centre[2] - dz / norm * length],
+                [centre[0] + dx / norm * length, centre[1] + dy / norm * length, centre[2] + dz / norm * length], 0.1 + random.NextDouble());
+        }
+        foreach (var (name, shape) in away) {
+            var option = Ask(shape);
+            Assert.That(option.Verdict, Is.EqualTo(RouteVerdict.Clear), $"{name}: {option.Reason}");
+        }
+
+        // The same proof blocks honestly: a 45-degree pipe across the route is a verified obstacle named by its edit.
+        var crossing = Ask(Round([10, 2, 3], [15, 8, 7]));
+        Assert.That((crossing.Verdict, crossing.ObstacleProposal), Is.EqualTo((RouteVerdict.Blocked, (string?)"shape")), crossing.Reason);
+    }
+
+    [Test]
     public void SceneDrawsTheEditedWorldAndFlagsEveryProposedElement() {
         var aisle = new Aabb(0, 0, 0, 30, 25, 12);
         var observed = ProposalFixture.Scene(null, aisle);

@@ -97,7 +97,7 @@ public sealed partial class CorridorRouter {
                 if (uncertain != null) continue;
                 if (row.Kind != PrimKind.Solid || row.Layer != null || row.Extrusion != null
                     || !ClosedConvex(run, bounds, ref supportBudget))
-                    uncertain ??= $"Unverified solid for {row.UniqueId}.";
+                    uncertain ??= row.Proposal is { } edit && row.UniqueId.Length == 0 ? $"Unverified solid for proposed {edit}." : $"Unverified solid for {row.UniqueId}.";
                 foreach (var port in new[] { this._from, this._to }) {
                     if (port.Connection != subject) continue;
                     if (packed || !run.Any(t => Geom.PointTriangle(port.Point, t.AsTriangle()) == 0))
