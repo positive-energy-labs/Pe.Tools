@@ -243,6 +243,8 @@ async function press(
   );
 }
 const shot = async (page: BrowserPage, name: string) => {
+  // Evidence only: SwiftShader paints a few seconds after the state settles; the asserts read state.
+  await new Promise((r) => setTimeout(r, 2500));
   const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
     data: string;
   };
