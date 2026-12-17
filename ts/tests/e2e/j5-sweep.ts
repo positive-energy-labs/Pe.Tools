@@ -67,7 +67,7 @@ const seed = JSON.parse(
   document: string;
   boxes: Record<"duct-a" | "beam-b" | "pipe-c", Box>;
 };
-const selection = { basis: seed.basis, observationId: seed.observationId };
+const selection = { basis: seed.basis, observationIds: [seed.observationId] };
 const PROFILE = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
 log(`seed observation ${seed.observationId}`);
 

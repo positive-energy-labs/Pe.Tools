@@ -102,8 +102,8 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const sceneId = saved?.scene ?? scene.receipt?.id ?? null;
   const selection: PinSelection | null =
     saved?.selection ??
-    (scene.receipt?.basis && scene.receipt?.observationId
-      ? { basis: scene.receipt.basis, observationId: scene.receipt.observationId }
+    (scene.receipt?.basis && scene.receipt?.observationIds?.length
+      ? { basis: scene.receipt.basis, observationIds: [...scene.receipt.observationIds] }
       : null);
 
   // Interactive state, replaced wholesale by a pin on reopen.

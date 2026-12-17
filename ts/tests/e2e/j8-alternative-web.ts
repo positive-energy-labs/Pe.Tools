@@ -77,7 +77,7 @@ const seed = JSON.parse(
 ) as {
   stateDir: string;
   document: string;
-  observationId: string;
+  observationIds: string[];
   basis: { key: string };
   point: string;
   alternatives: { A: Ref; B: Ref };
@@ -85,7 +85,7 @@ const seed = JSON.parse(
 };
 save("j8w-seed.json", seed);
 log(
-  `seed observation ${seed.observationId}; B ${seed.alternatives.B.id} r${seed.alternatives.B.revision}`,
+  `seed observations ${seed.observationIds.join(", ")}; B ${seed.alternatives.B.id} r${seed.alternatives.B.revision}`,
 );
 
 /**
@@ -137,6 +137,7 @@ type Obstruction = {
   distanceFt: number;
 };
 type SpaceResult = {
+  provenance: { observationIds: string[] };
   status: string;
   gap: unknown;
   selection: { origin: string; alternative: (Ref & { proposalsSha256: string | null }) | null };
@@ -254,10 +255,11 @@ try {
       contextRepresentation: "meshes",
     },
   };
-  const observedAsk = { observationId: seed.observationId, basis: seed.basis, question: scene };
+  const observedAsk = { basis: seed.basis, question: scene };
   const observedScene = await peaCli(hostOrigin, observedAsk, "observed-scene");
   assert.equal(observedScene.status, "answered", JSON.stringify(observedScene.gap));
   assert.equal(observedScene.selection.origin, "observed");
+  assert.deepEqual(observedScene.provenance.observationIds, seed.observationIds);
   const observedDigest: string = observedScene.answer.artifact.id;
   const crossingUrl = `${origin}/crossing?ask=${encodeURIComponent(JSON.stringify(observedAsk))}`;
   await page.send("Page.navigate", { url: crossingUrl });
@@ -307,7 +309,7 @@ try {
   });
   const peaObserved = await peaCli(
     hostOrigin,
-    { observationId: seed.observationId, basis: seed.basis, question: sweepAsk(path) },
+    { observationIds: seed.observationIds, basis: seed.basis, question: sweepAsk(path) },
     "observed-sweep",
   );
   assert.equal(peaObserved.selection.origin, "observed");
@@ -528,6 +530,26 @@ try {
     proposed: withoutTimings(proposedAgain.sweep!.answer),
   };
 
+  // The same composed observed picture can be cut, pinned and re-swept by the person.
+  await press(page, {
+    role: "radio",
+    name: "Observed reality",
+    within: `${SEEN} [aria-label="Design"]`,
+  });
+  await until("observed picture for pin", async () => (await read(page)).scene === observedDigest);
+  await press(page, { role: "radio", name: "box", within: `${SEEN} [aria-label="Section"]` });
+  await until("section for pin", async () => !!(await read(page)).section);
+  await press(page, { role: "button", name: "Pin crossing", within: SEEN });
+  const pinned = await until("composed pin", async () => {
+    const now = await read(page);
+    return now.mode === "pinned" && !now.busy && now.canvas ? now : false;
+  });
+  assert.equal(pinned.scene, observedDigest);
+  assert.deepEqual(pinned.gaps, []);
+  await press(page, { role: "button", name: "Sweep", within: SEEN });
+  const pinnedSweep = await sweepOf(1);
+  assert.deepEqual(withoutTimings(pinnedSweep.sweep!.answer), withoutTimings(peaObserved.answer));
+  verdict.pin = { url: pinned.url, measurement: pinned.measurement, sweep: pinnedSweep.sweep };
   verdict.pageErrors = opened.errors;
   verdict.outcome = "pass";
   log("J8 web PASS");

@@ -5,12 +5,13 @@
  * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
  *   uses only retained evidence, regardless of which documents are open.
  * - A live ask names only its document. With that document open, the host binds its exact opening
- *   and revision, and asks the engine over every retained capture of the newest model state read
+ *   and revision, and asks the engine over every active capture of the newest model state read
  *   there (`basisId`: host plus every linked source as read), or with zero evidence when that basis
  *   has no capture yet. Captures of an older model state are never consulted. When the engine
  *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
  *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
- *   cancelled, or terminal no-progress) and asks again. Covered evidence is never re-acquired.
+ *   cancelled, or terminal no-progress) and asks again. A digest conflict authorizes one new read of
+ *   this question, replacing only the conflicting captures at the same model state.
  * - Every live answer is kept as that document's saved answer to the question, and every live gap
  *   withdraws the older one, durably before the answer returns; the next point seals either.
  *
@@ -21,6 +22,7 @@ import {
   type DocumentBasisRef,
   documentKeySchema,
 } from "@pe/host-contracts/agent";
+import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
@@ -54,7 +56,6 @@ const neededBoxSchema = z
     maxZ: z.number(),
   })
   .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
-type NeededBox = z.infer<typeof neededBoxSchema>;
 
 const neededDetailSchema = z.enum(["outline", "mesh", "mesh-with-curves"]);
 
@@ -89,13 +90,7 @@ const sliceCompletenessSchema = z.looseObject({
     .nullish(),
 });
 
-type CaptureRequest = {
-  readonly bounds?: NeededBox;
-  readonly uniqueIds?: ReadonlyArray<string>;
-  readonly contextPaddingFt?: number;
-  readonly focusOnly?: boolean;
-  readonly contextRepresentation: "overview" | "none" | "meshes";
-};
+type CaptureRequest = OpRequestOf<"revit.detail.space-scene">;
 
 /** The exact host basis of an open document, as the roster reports it. */
 export const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
@@ -118,19 +113,20 @@ function captureRequestFromGap(
 
   if (parsedFocus.success) {
     const focus = parsedFocus.data;
+    const subjects = focus.subjects.filter((s) => s.placement.hostDocumentKey === open.act.key);
     const uniqueIds = [
       ...new Set(
-        focus.subjects
-          .filter(
-            (s) => s.placement.linkUniqueId == null && s.placement.hostDocumentKey === open.act.key,
-          )
+        subjects
+          .filter((s) => s.placement.linkUniqueId == null && s.documentKey === open.act.key)
           .map((s) => s.subjectUniqueId),
       ),
     ];
-    if (uniqueIds.length > 0) {
+    const linkedFocus = subjects.filter((s) => s.placement.linkUniqueId != null);
+    if (uniqueIds.length || linkedFocus.length) {
       const focusOnly = focus.contextRepresentation === "none" && !bounds;
       return {
-        uniqueIds,
+        ...(uniqueIds.length ? { uniqueIds } : {}),
+        ...(linkedFocus.length ? { linkedFocus } : {}),
         contextPaddingFt: focus.contextPaddingFt,
         contextRepresentation: focus.contextRepresentation,
         ...(focusOnly ? { focusOnly: true } : {}),
@@ -153,6 +149,7 @@ function captureRequestFromGap(
 const acquire = Effect.fn("Space.acquire")(function* (
   open: FleetDocument,
   request: CaptureRequest,
+  supersedes: readonly string[],
 ) {
   const read = yield* RevitRead;
   let prevDeferred: number | null = null;
@@ -164,11 +161,11 @@ const acquire = Effect.fn("Space.acquire")(function* (
           ...request,
           sliceMaxElements: SLICE_MAX_ELEMENTS,
           sliceMaxMilliseconds: SLICE_MAX_MILLISECONDS,
-        } as never,
+        },
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
       .pipe(Effect.provide(FeedDepsNoopLayer));
-    yield* ingestSpaceStaging(answer.body as unknown);
+    yield* ingestSpaceStaging(answer.body as unknown, supersedes);
 
     const parsed = sliceCompletenessSchema.safeParse(answer.body);
     const completeness = parsed.success ? parsed.data.scene?.completeness : null;
@@ -235,6 +232,7 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
     live &&
     !input.alternative &&
     input.observationId === undefined &&
+    input.observationIds === undefined &&
     input.basis === undefined
       ? (yield* (yield* RevitFleet).roster).documents.find(
           (d) => key.success && d.act.key === key.data,
@@ -257,14 +255,25 @@ const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, op
 
   let current = yield* ask(true);
   const attempted = new Set<string>();
+  let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
     if (current.status === "answered") return current;
-    const capture = captureRequestFromGap(open, current.gap as Record<string, unknown> | null);
+    // Only the engine can identify a digest conflict. Re-plan the question once from
+    // scratch. Never pick a winner by age or retry malformed evidence.
+    const conflict =
+      current.gap?.kind === "invalid-snapshot" && !repaired
+        ? z.array(z.string()).min(2).safeParse(current.gap.conflictingObservationIds).data
+        : undefined;
+    if (conflict && !conflict.every((id) => current.provenance?.observationIds.includes(id)))
+      return current;
+    const plan = conflict ? yield* planSpaceWithoutEvidence(input, basis) : current;
+    const capture = captureRequestFromGap(open, plan.gap);
     if (!capture) return current;
     const key = canonicalRouteInput(capture);
-    if (attempted.has(key)) return current;
+    if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
-    yield* acquire(open, capture);
+    if (conflict) repaired = true;
+    yield* acquire(open, capture, conflict ?? []);
     current = yield* ask(false);
   }
   return current;

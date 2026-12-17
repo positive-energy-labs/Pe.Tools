@@ -25,6 +25,14 @@ public static partial class SpaceReplay {
             string? subjectUniqueId = null
         ) => new(null, new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId));
 
+        SpaceSnapshotComposeResult Conflict(string reason, string sha, Func<SpaceObservationSnapshot, bool> involved,
+            Placement? placement = null, string? uid = null) =>
+            new(null, new SpaceReplayGap(SpaceReplayGapKind.InvalidSnapshot, reason,
+                ChunkSha256: sha, Placement: placement, SubjectUniqueId: uid) {
+                ConflictingObservationIds = snapshots.Where(s => s is not null && involved(s))
+                    .Select(s => s.ObservationId).ToArray()
+            });
+
         static bool HasRequiredFields(SpaceObservationSnapshot? s) =>
             s is not null && s.Basis is not null && s.SearchedBoxes is not null
             && s.SchemaVersion == SpaceReplayProtocol.SchemaVersion
@@ -135,9 +143,9 @@ public static partial class SpaceReplay {
                         return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Conflicting chunk metadata for digest '{sha}'.", chunkSha: sha);
                 } else {
                     if (shaByKey.TryGetValue(chunk.Key, out var otherSha) && !string.Equals(otherSha, sha, StringComparison.OrdinalIgnoreCase))
-                        return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                        return Conflict(
                             $"ObservationKey '{chunk.Key.SourceDocumentKey}/{chunk.Key.UniqueId}' maps to conflicting chunk digests '{otherSha}' and '{sha}'.",
-                            chunkSha: sha);
+                            sha, s => s.Chunks?.Any(c => c?.Key == chunk.Key) == true);
                     chunksBySha[sha] = chunk;
                     shaByKey[chunk.Key] = sha;
                 }
@@ -172,10 +180,15 @@ public static partial class SpaceReplay {
                                 $"Conflicting ElementId for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.",
                                 placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
                         if (prev.Outcome == AcquisitionOutcome.Acquired && el.Outcome == AcquisitionOutcome.Acquired
-                            && !string.Equals(prev.ChunkSha256, el.ChunkSha256, StringComparison.OrdinalIgnoreCase))
-                            return Fail(SpaceReplayGapKind.InvalidSnapshot,
-                                $"Conflicting chunk digest for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.",
-                                chunkSha: el.ChunkSha256, placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+                            && !string.Equals(prev.ChunkSha256, el.ChunkSha256, StringComparison.OrdinalIgnoreCase)) {
+                            var reason = $"Conflicting chunk digest for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.";
+                            return prev.ChunkSha256 is { Length: > 0 } && el.ChunkSha256 is { Length: > 0 } current
+                                ? Conflict(reason, current, s => s.Sources?.Any(source =>
+                                    source?.Placement == src.Placement && source?.Elements?.Any(e =>
+                                        e?.Outcome == AcquisitionOutcome.Acquired && e.SubjectUniqueId == el.SubjectUniqueId) == true
+                                ) == true, src.Placement, el.SubjectUniqueId)
+                                : Fail(SpaceReplayGapKind.InvalidSnapshot, reason, placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+                        }
 
                         // At the same attested EvidenceBasis, Failed/Partial still fail closed, while a verified
                         // Acquired chunk dominates an earlier Approximate/Deferred reading of the same element.

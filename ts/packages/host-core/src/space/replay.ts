@@ -146,7 +146,10 @@ const evidenceOf = (value: unknown): Record<string, unknown> | null => {
  * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
  * A PSC1 picture without a capture goes only to the disposable cache.
  */
-export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (value: unknown) {
+export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (
+  value: unknown,
+  supersedes: readonly string[] = [],
+) {
   const evidence = evidenceOf(value);
   if (!evidence || evidence.staging == null) return value;
   const parsed = stagingReceiptSchema.safeParse(evidence.staging);
@@ -166,6 +169,7 @@ export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (va
     });
     const published = yield* (yield* SpaceObservations).publish({
       manifest,
+      supersedes,
       chunks: staged.chunks,
       scene: staged.scene,
     });
@@ -282,6 +286,12 @@ export const querySpace = Effect.fn("Space.query")(function* (
       400,
       "An alternative cannot be combined with a History point or basis.",
     );
+  if (input.observationIds && (input.observationId !== undefined || input.alternative))
+    return yield* refused(
+      "read.invalid",
+      400,
+      "An exact set cannot also name a capture or alternative.",
+    );
   const doc = documentKeySchema.optional().safeParse(input.documentKey);
   const parsedBasis = documentBasisSchema.optional().safeParse(input.basis);
   if (!doc.success || !parsedBasis.success)
@@ -325,6 +335,8 @@ export const querySpace = Effect.fn("Space.query")(function* (
       if (
         (input.observationId === undefined ||
           (ids.length === 1 && ids[0] === input.observationId)) &&
+        (!input.observationIds ||
+          canonicalRouteInput(ids) === canonicalRouteInput(input.observationIds.toSorted())) &&
         (!basis || (own !== null && basisConflicts(basis, own.basis as typeof basis).length === 0))
       ) {
         const selection = observedLabel("saved", point);
@@ -356,6 +368,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
       origin: OBSERVED,
     },
     observationId: input.observationId,
+    observationIds: input.observationIds,
     basis,
   });
   // Nothing replayed now is a saved answer: at a point it is an analysis, named as one.

@@ -53,6 +53,18 @@ public sealed class SpaceSymbolGeometryProofTests {
             using (var geometry = subject.get_Geometry(options))
                 Assert.That(geometry!.OfType<GeometryInstance>().Any(), Is.True, "Fixture must exercise actual mapped GeometryInstance.");
 
+            // A verb can warm the same native mesh key that a later scene stages. After
+            // eviction, a cold scene must produce exactly the same bytes at this revision.
+            var source = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity);
+            source.Build(0, [subject], includeCurves: false);
+            var request = new SceneRequest([subject.Id.Value()], ContextRepresentation: SceneContextRepresentation.Meshes);
+            var warmed = Scene.Capture(document, request);
+            Assert.That(warmed.Work.SessionHits, Is.GreaterThan(0));
+            SpaceAcquisitionStore.Closed(source.DocumentKey);
+            var cold = Scene.Capture(document, request);
+            Assert.That(cold.Export.Chunks.Single().Ref.Sha256, Is.EqualTo(warmed.Export.Chunks.Single().Ref.Sha256));
+            Assert.That(cold.Work.SessionHits, Is.Zero);
+
             using var rotationToHost = Transform.CreateRotation(XYZ.BasisZ, 0.43);
             using var translationToHost = Transform.CreateTranslation(new XYZ(-31, 17, 4));
             using var hostFrame = translationToHost.Multiply(rotationToHost);

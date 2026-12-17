@@ -69,11 +69,17 @@ export const spacePinMeasurementSchema = z.discriminatedUnion("by", [
 
 /**
  * Host internal feet. A pin saves the evaluated picture, independent of subsequent Page changes.
- * Pinning is a live-view act: the exact `observationId` (with its basis) names the evidence, and a
+ * Pinning is a live-view act: the exact `observationIds` set (with its basis) names the evidence, and a
  * History point is named only by the request header, where every write (this one included) is refused.
  */
 const pinFields = spaceSceneAnswerSchema.pick({ omissions: true }).extend({
-  selection: z.strictObject({ basis: documentBasisSchema, observationId: spaceSceneSchema }),
+  selection: z.strictObject({
+    basis: documentBasisSchema,
+    observationIds: z
+      .array(spaceSceneSchema)
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length),
+  }),
   scene: spaceSceneSchema,
   subject: spaceElementKeySchema,
   path: z.array(z.tuple([z.number(), z.number(), z.number()])).min(2),

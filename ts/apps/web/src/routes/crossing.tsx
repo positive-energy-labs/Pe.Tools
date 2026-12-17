@@ -1,7 +1,7 @@
 /**
  * /crossing?pin=<id> reopens a saved pin via one pin ID, naming any missing/corrupt input;
  * /crossing?ask=<json> asks the host ONE dated `space.query` scene question so the host itself
- * binds picture digest, selection (basis + observationId), and omissions as one unit — the URL can
+ * binds picture digest, selection (basis + observationIds), and omissions as one unit — the URL can
  * never pair an arbitrary scene digest with an independent selection (`own-astra-crossing-pair`).
  */
 import { createFileRoute } from "@tanstack/react-router";
@@ -29,6 +29,10 @@ const crossingAskSchema = z.strictObject({
   observationId: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  observationIds: z
+    .array(z.string().regex(/^[0-9a-f]{64}$/))
+    .min(1)
     .optional(),
   basis: documentBasisSchema.optional(),
   intent: z.enum(["saved", "analysis"]).optional(),

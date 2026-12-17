@@ -142,7 +142,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         const pin = {
           selection: {
             basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
-            observationId: occupiedId,
+            observationIds: [occupiedId],
           },
           scene: sha(scenePsc1),
           subject: "UniqueId:beam-shared@doc-space-offline/inst-reflected",
