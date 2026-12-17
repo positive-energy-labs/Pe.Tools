@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -203,6 +204,7 @@ public sealed record SceneReplayRequest(
     IReadOnlyList<SubjectExclusion> Focus,
     double ContextPaddingFt,
     SceneContextRepresentation ContextRepresentation,
+    [property: DefaultValue(SceneReplayRequest.DefaultMaxTriangles), JsonProperty(DefaultValueHandling = DefaultValueHandling.Populate)]
     int MaxTriangles = SceneReplayRequest.DefaultMaxTriangles,
     Aabb? Bounds = null
 ) {
@@ -245,16 +247,12 @@ public sealed record SceneReplayRequest(
     }
 }
 
-/// <summary>Bounded receipt, explicit coverage/projection gaps, and focus verification for host pin binding.
-/// Artifact.Evidence.Staging carries the private PSC1 handoff.</summary>
+/// <summary>Bounded receipt and explicit coverage/projection gaps for host pin binding.
+/// Artifact.Evidence.Staging carries the private PSC1 handoff; focus membership is carried in the
+/// PSC1 header elements (and missing focus disclosed in Omissions and Artifact.Scene.UnavailableElements).</summary>
 public sealed record SceneReplayAnswer(
     SceneArtifact Artifact,
-    IReadOnlyList<CoverageGap> Omissions,
-    IReadOnlyList<SubjectExclusion>? DrawnFocus = null,
-    IReadOnlyList<SubjectExclusion>? MissingFocus = null,
-    bool AllFocusDrawn = false,
-    bool Truncated = false,
-    string? LimitReason = null
+    IReadOnlyList<CoverageGap> Omissions
 );
 
 /// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
@@ -271,14 +269,17 @@ public sealed record SpaceReplayQuestion(
     SceneReplayRequest? Scene = null
 );
 
-/// <summary>Named refusal describing why an offline replay could not certify an answer.</summary>
+/// <summary>Named refusal describing why an offline replay could not certify an answer.
+/// When <see cref="Kind" /> is <see cref="SpaceReplayGapKind.OutsideReach" />, <see cref="NeededBox" />
+/// carries the host-internal-ft bounding box the engine needs covered so the host can acquire it directly.</summary>
 public sealed record SpaceReplayGap(
     SpaceReplayGapKind Kind,
     string Reason,
     RegionGap? RegionGap = null,
     string? ChunkSha256 = null,
     Placement? Placement = null,
-    string? SubjectUniqueId = null
+    string? SubjectUniqueId = null,
+    Aabb? NeededBox = null
 );
 
 /// <summary>Dated provenance preserved on every replay response, including gaps.</summary>

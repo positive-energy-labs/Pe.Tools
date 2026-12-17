@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
@@ -193,6 +194,7 @@ public sealed class SpaceEngineWave2Tests {
             chunks);
         Assert.That(outsideCensus.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(outsideCensus.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+        Assert.That(outsideCensus.Gap.NeededBox, Is.EqualTo(new Aabb(0, 0, -1, 35, 20, 12)));
 
         // 2. Slice parity with HorizontalSlice.Pieces + MaxPieces truncation.
         var sliceResp = SpaceReplay.Execute(
@@ -377,10 +379,9 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(offlineBytes, Is.Not.Null);
         Assert.That(offlineBytes, Is.EqualTo(directBytes)); // Byte-for-byte identical PSC1!
         Assert.That(offlineResp.Scene!.Artifact.Id, Is.EqualTo(directSha));
-        Assert.That(offlineResp.Scene.AllFocusDrawn, Is.True);
-        Assert.That(offlineResp.Scene.MissingFocus, Is.Empty);
         Assert.That(offlineResp.Scene.Omissions.Any(g => g.Reason == CoverageReason.SourceUnread), Is.True);
         Assert.That(offlineResp.Scene.Artifact.Scene.Completeness.Complete, Is.False);
+        Assert.That(offlineResp.Scene.Artifact.Scene.UnavailableElements, Is.EqualTo(0));
     }
 
     [Test]
@@ -392,6 +393,17 @@ public sealed class SpaceEngineWave2Tests {
         Assert.That(new SceneReplayRequest([focus], 5, SceneContextRepresentation.Meshes, MaxTriangles: 3_000_001).Validate(), Is.Not.Null);
         Assert.That(new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, Bounds: null).Validate(), Is.Not.Null);
         Assert.That(new SceneReplayRequest([focus], 1000, SceneContextRepresentation.Overview, MaxTriangles: 3_000_000).Validate(), Is.Null);
+
+        // JSON deserialization with omitted maxTriangles populates 1,500,000; explicit 0 still fails validation.
+        var jsonSettings = SpaceReplayProtocol.CreateJsonSettings();
+        var omittedJson = """{"focus":[{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc","linkUniqueId":null},"subjectUniqueId":"el-1"}],"contextPaddingFt":5,"contextRepresentation":"meshes"}""";
+        var omittedReq = JsonConvert.DeserializeObject<SceneReplayRequest>(omittedJson, jsonSettings)!;
+        Assert.That(omittedReq.MaxTriangles, Is.EqualTo(SceneReplayRequest.DefaultMaxTriangles));
+        Assert.That(omittedReq.Validate(), Is.Null);
+        var zeroJson = """{"focus":[{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc","linkUniqueId":null},"subjectUniqueId":"el-1"}],"contextPaddingFt":5,"contextRepresentation":"meshes","maxTriangles":0}""";
+        var zeroReq = JsonConvert.DeserializeObject<SceneReplayRequest>(zeroJson, jsonSettings)!;
+        Assert.That(zeroReq.MaxTriangles, Is.EqualTo(0));
+        Assert.That(zeroReq.Validate(), Is.Not.Null);
 
         var focusBeam = EncodeSolidBox("host-doc", 401, "beam-present", "Structural Framing", new Aabb(5, 5, 5, 7, 7, 7));
         var ctxBox = EncodeSolidBox("host-doc", 402, "ctx-extra", "Walls", new Aabb(6, 8, 5, 8, 9, 7));
@@ -416,20 +428,34 @@ public sealed class SpaceEngineWave2Tests {
         };
 
         var missingSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-absent");
+        var truncSceneReq = new SceneReplayRequest(
+            [new SubjectExclusion("host-doc", HostPlacement, "beam-present"), missingSubject],
+            5.0, SceneContextRepresentation.Meshes, MaxTriangles: 14);
         var resp = SpaceReplay.Execute(
             new SpaceReplayRequest(1, snapshot,
-                new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
-                    Scene: new SceneReplayRequest(
-                        [new SubjectExclusion("host-doc", HostPlacement, "beam-present"), missingSubject],
-                        5.0, SceneContextRepresentation.Meshes, MaxTriangles: 14))),
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: truncSceneReq)),
             chunks);
 
         Assert.That(resp.Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        Assert.That(resp.Scene!.AllFocusDrawn, Is.False);
-        Assert.That(resp.Scene.MissingFocus!.Select(m => m.SubjectUniqueId), Is.EqualTo(new[] { "beam-absent" }));
-        Assert.That(resp.Scene.Truncated, Is.True);
-        Assert.That(resp.Scene.LimitReason, Is.EqualTo("output-budget"));
+        Assert.That(resp.Scene!.Artifact.Scene.UnavailableElements, Is.GreaterThanOrEqualTo(1));
+        Assert.That(resp.Scene.Artifact.Scene.Completeness.LimitReason, Is.EqualTo("output-budget"));
+        Assert.That(resp.Scene.Artifact.Scene.OmittedElements, Is.GreaterThan(0));
         Assert.That(resp.Scene.Omissions.Any(g => g.Reason == CoverageReason.Deferred), Is.True);
+        Assert.That(resp.Scene.Omissions.Any(g => g.SubjectUniqueId == "beam-absent" && g.Reason == CoverageReason.FailedGeometry), Is.True);
+
+        // Verify SceneProjector.Project directly reports DrawnFocus/MissingFocus/AllFocusDrawn/Truncated.
+        using var directVerts = new MemoryStream();
+        var directRes = SceneProjector.Project(snapshot,
+            new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
+                [focusBeam.Ref.Sha256] = focusBeam.Decoded,
+                [ctxBox.Ref.Sha256] = ctxBox.Decoded
+            },
+            truncSceneReq, directVerts);
+        Assert.That(directRes.AllFocusDrawn, Is.False);
+        Assert.That(directRes.MissingFocus.Select(m => m.SubjectUniqueId), Is.EqualTo(new[] { "beam-absent" }));
+        Assert.That(directRes.DrawnFocus.Select(d => d.SubjectUniqueId), Is.EqualTo(new[] { "beam-present" }));
+        Assert.That(directRes.Truncated, Is.True);
+        Assert.That(directRes.LimitReason, Is.EqualTo("output-budget"));
     }
 
     [Test]

@@ -651,6 +651,16 @@ public static class SpaceReplay {
         CancellationToken cancellation = default
     ) => Execute(request, chunks, cache: null, stageScene: null, cancellation);
 
+    private delegate SpaceReplayResponse GapFactory(
+        SpaceReplayGapKind kind,
+        string reason,
+        RegionGap? regionGap = null,
+        string? chunkSha = null,
+        Placement? placement = null,
+        string? subjectUniqueId = null,
+        Aabb? neededBox = null
+    );
+
     /// <summary>
     ///     Single replay dispatcher shared by in-process callers, one-shot CLI, and persistent <c>--serve</c>.
     ///     When <paramref name="cache" /> is provided, chunk bytes are still SHA-256 verified before any cache reuse.
@@ -714,12 +724,13 @@ public static class SpaceReplay {
             RegionGap? regionGap = null,
             string? chunkSha = null,
             Placement? placement = null,
-            string? subjectUniqueId = null
+            string? subjectUniqueId = null,
+            Aabb? neededBox = null
         ) => new(
             SpaceReplayProtocol.SchemaVersion,
             SpaceReplayStatus.Gap,
             provenance,
-            new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId),
+            new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId, neededBox),
             ReplayMs: clock.Elapsed.TotalMilliseconds);
 
         if (request.SchemaVersion != SpaceReplayProtocol.SchemaVersion || snapshot.SchemaVersion != SpaceReplayProtocol.SchemaVersion)
@@ -971,7 +982,7 @@ public static class SpaceReplay {
         List<ReplayedSource> replayedSources,
         RouteRequest? routeRequest,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (routeRequest is null)
@@ -1093,7 +1104,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         SweepClearanceRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
@@ -1112,7 +1123,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         SweepRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
@@ -1139,7 +1150,7 @@ public static class SpaceReplay {
         FilterRequest? filterRequest,
         bool asSweepKind,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (polyline is not { Length: >= 2 } || !TryReadPoints(polyline, out var points)
@@ -1303,7 +1314,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         CensusRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null || !TryReadOrderedBox(req.Box, out var box))
@@ -1368,7 +1379,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         SliceRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
@@ -1451,7 +1462,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         ProbeRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
@@ -1546,7 +1557,7 @@ public static class SpaceReplay {
         SceneReplayRequest? req,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null)
@@ -1559,9 +1570,9 @@ public static class SpaceReplay {
         try {
             projected = SceneProjector.Project(snapshot, decodedChunks, req, vertices, cancellation);
         } catch (ArgumentException ex) {
-            return gap(SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, null, null, null);
+            return gap(SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: req.Bounds);
         } catch (InvalidOperationException ex) {
-            return gap(SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted, null, null, null);
+            return gap(SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         }
 
         vertices.Position = 0;
@@ -1585,14 +1596,7 @@ public static class SpaceReplay {
             }
         };
 
-        var answer = new SceneReplayAnswer(
-            artifact,
-            projected.Omissions,
-            projected.DrawnFocus,
-            projected.MissingFocus,
-            projected.AllFocusDrawn,
-            projected.Truncated,
-            projected.LimitReason);
+        var answer = new SceneReplayAnswer(artifact, projected.Omissions);
 
         return new SpaceReplayResponse(
             SpaceReplayProtocol.SchemaVersion,
@@ -1611,7 +1615,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         PointContainmentRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null || req.Point is not { Length: 3 } || !TryReadPoint(req.Point, out var point))
@@ -1661,7 +1665,7 @@ public static class SpaceReplay {
         List<Acquisition> allAcquisitions,
         CorridorQueryRequest? req,
         Stopwatch clock,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap,
+        GapFactory gap,
         CancellationToken cancellation
     ) {
         if (req is null || !TryReadBox(req.Box, out var box))
@@ -1713,7 +1717,7 @@ public static class SpaceReplay {
         List<ReplayedSource> replayedSources,
         Aabb askedReach,
         Resolved askedRules,
-        Func<SpaceReplayGapKind, string, RegionGap?, string?, Placement?, string?, SpaceReplayResponse> gap
+        GapFactory gap
     ) {
         var asked = new SearchedRegion(
             region.HostDocumentKey,
@@ -1734,7 +1738,7 @@ public static class SpaceReplay {
                 RegionGap.IncompleteInterval => (SpaceReplayGapKind.IncompatibleRevision, "Persisted observation lacks matching complete source basis."),
                 _ => (SpaceReplayGapKind.InvalidSnapshot, $"Region coverage gap: {regionGap}.")
             };
-            return gap(kind, reason, regionGap, null, null, null);
+            return gap(kind, reason, regionGap, neededBox: regionGap == RegionGap.OutsideReach ? askedReach : null);
         }
 
         if (region.HasWithholdingOmission(askedReach)) {

@@ -510,23 +510,9 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           return res.json as Record<string, any>;
         };
         for (const kind of ["census", "slice", "probe", "sweep", "scene"]) {
-          const payload =
-            kind === "scene"
-              ? {
-                  focus: [
-                    {
-                      documentKey: LINK,
-                      placement: { hostDocumentKey: DOC, linkUniqueId: "inst-reflected" },
-                      subjectUniqueId: "beam-shared",
-                    },
-                  ],
-                  contextPaddingFt: 5,
-                  contextRepresentation: "meshes",
-                }
-              : {};
           const result = await viaHttp({
             observationId: occupiedId,
-            question: { kind, [kind]: payload },
+            question: { kind, [kind]: {} },
           });
           expect(result).toMatchObject({
             status: "gap",
@@ -534,6 +520,36 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
             answer: null,
           });
         }
+        // Valid scene projection (with omitted maxTriangles defaulting to 1.5M) answers offline,
+        // stages PSC1 privately, and publishes verified bytes to the host cache with zero Revit calls.
+        const projected = await viaHttp({
+          observationId: occupiedId,
+          question: {
+            kind: "scene",
+            scene: {
+              focus: [
+                {
+                  documentKey: LINK,
+                  placement: { hostDocumentKey: DOC, linkUniqueId: "inst-reflected" },
+                  subjectUniqueId: "beam-shared",
+                },
+              ],
+              contextPaddingFt: 5,
+              contextRepresentation: "meshes",
+            },
+          },
+        });
+        expect(projected.status).toBe("answered");
+        expect(projected.answer.artifact.id).toMatch(/^[0-9a-f]{64}$/);
+        expect(projected.answer.artifact.evidence.staging).toBeUndefined();
+        expect(projected.answer.artifact.evidence.observationId).toBe(occupiedId);
+        expect(projected.answer.omissions).toEqual([]);
+        const fetchedProjected = await offline.get(
+          `/pe/space/scenes/${projected.answer.artifact.id}/artifact`,
+          human,
+        );
+        expect(fetchedProjected.status).toBe(200);
+        expect(Buffer.from(fetchedProjected.bytes.subarray(0, 4)).toString("ascii")).toBe("PSC1");
         const mcp = await offline.mcp();
         const viaMcp = async (input: unknown) => {
           const res = await mcp.callTool("pe_read", { key: "op:space.query", input });
@@ -656,6 +672,14 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         });
         expect(crossing.status).toBe("gap");
         expect(crossing.gap.kind).toBe("outside-reach");
+        expect(crossing.gap.neededBox).toEqual({
+          minX: 0,
+          minY: 0,
+          minZ: 0.5,
+          maxX: 45,
+          maxY: 20,
+          maxZ: 11.5,
+        });
         expect(crossing.answer).toBeNull();
         const unloadedGap = await viaHttp({ observationId: sceneOnlyId, question: route });
         expect(unloadedGap.gap.kind).toBe("unloaded-source");

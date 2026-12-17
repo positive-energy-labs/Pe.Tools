@@ -111,9 +111,6 @@ public sealed record Region(string Kind, string? UniqueId = null, double[]? Box 
 /// <summary>Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.</summary>
 public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
 
-/// <summary>Read Source's BVH through MaxDepth inclusive. Source defaults to host (0), depth to 8.</summary>
-public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null);
-
 /// <summary>Count rows overlapping Box, six ordered host-internal-feet bounds, under Filter.</summary>
 public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
 
@@ -191,23 +188,6 @@ public sealed record RowsAnswer(
     double[] Box,
     double Ms
 ) : IEvidenced<SpatialEvidence>;
-
-/// <summary>
-///     A <see cref="SliceAnswer" /> cut to a piece budget, whole elements or nothing, for the
-///     browser frame budget: a knee band across a whole storey is 164 k pieces. <see cref="Total" /> is what the slice found regardless.
-/// </summary>
-public sealed record SliceCapped(
-    SpatialEvidence Evidence,
-    Searched Searched,
-    IReadOnlyList<SliceElement> Elements,
-    int Pieces,
-    int Total,
-    bool Truncated,
-    double Ms
-) : IEvidenced<SpatialEvidence>;
-
-/// <summary>One source BVH, through MaxDepth inclusive, in post-order with the root last.</summary>
-public sealed record TreeAnswer(SpatialEvidence Evidence, int Source, int MaxDepth, IReadOnlyList<BvhNode> Nodes, double Ms) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One BVH node: its index, depth, leaf flag, subtree triangle count, and six host-feet bounds.</summary>
 public readonly record struct BvhNode(int Index, int Depth, bool Leaf, int Triangles, float[] Box);

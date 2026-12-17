@@ -910,8 +910,6 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       expect(results.sweep.sweep.obstructions[0].subject.subjectUniqueId).toBe("beam-serve-1");
 
       expect(results.scene.status).toBe("answered");
-      expect(results.scene.scene.allFocusDrawn).toBe(true);
-      expect(results.scene.scene.missingFocus).toEqual([]);
       expect(results.scene.scene.artifact.evidence.staging).toBeTruthy();
 
       const staging = results.scene.scene.artifact.evidence.staging;
