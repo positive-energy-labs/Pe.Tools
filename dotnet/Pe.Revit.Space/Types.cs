@@ -63,9 +63,23 @@ internal static class NativeGeometry {
 
     internal static bool Within(this Bvh tree, Tri t, double radius) => tree.WithinPackedTriangle(t.A, t.B, t.C, radius);
 
-    internal static XYZ[] Corners(this Aabb box) =>
-        [.. from x in new[] { box.MinX, box.MaxX } from y in new[] { box.MinY, box.MaxY } from z in new[] { box.MinZ, box.MaxZ }
-            select new XYZ(x, y, z)];
+    internal static XYZ[] Corners(this Aabb box) => SpatialBounds.Corners(box).Select(v => v.AsXyz()).ToArray();
+
+    internal static Aabb? ElementBounds(this Element element, Transform transform) {
+        try {
+            using var bounds = element.get_BoundingBox(null);
+            if (bounds is null) return null;
+            using var toHost = transform.Multiply(bounds.Transform);
+            var box = Aabb.Empty;
+            foreach (var x in new[] { bounds.Min.X, bounds.Max.X })
+            foreach (var y in new[] { bounds.Min.Y, bounds.Max.Y })
+            foreach (var z in new[] { bounds.Min.Z, bounds.Max.Z }) {
+                var point = toHost.OfPoint(new XYZ(x, y, z));
+                box = box.Include(new Vector3((float)point.X, (float)point.Y, (float)point.Z));
+            }
+            return BoxCoverage.IsValid(box) ? box : null;
+        } catch { return null; }
+    }
 }
 
 /// <summary>One original CAD curve in host internal feet, before ribbon extrusion.</summary>

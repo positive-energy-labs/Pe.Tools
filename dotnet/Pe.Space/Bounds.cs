@@ -33,6 +33,13 @@ public static class SpatialBounds {
             Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),
             Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
 
+    public static Vec3[] Corners(this Aabb box) => [
+        new(box.MinX, box.MinY, box.MinZ), new(box.MinX, box.MinY, box.MaxZ),
+        new(box.MinX, box.MaxY, box.MinZ), new(box.MinX, box.MaxY, box.MaxZ),
+        new(box.MaxX, box.MinY, box.MinZ), new(box.MaxX, box.MinY, box.MaxZ),
+        new(box.MaxX, box.MaxY, box.MinZ), new(box.MaxX, box.MaxY, box.MaxZ)
+    ];
+
     public static Aabb Bounds(this SceneOrientedBox box) {
         var c = box.Center; var h = box.HalfSize;
         double E(int i) => Math.Abs(box.AxisX[i]) * h[0] + Math.Abs(box.AxisY[i]) * h[1] + Math.Abs(box.AxisZ[i]) * h[2];

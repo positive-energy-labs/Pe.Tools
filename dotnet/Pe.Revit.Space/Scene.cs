@@ -65,7 +65,7 @@ public static class Scene {
         foreach (var id in ids) {
             if (document.GetElement(id.ToElementId()) is not { } element || host.SceneBounds(element) is not { } box) continue;
             var run = ReadRun(element, Transform.Identity);
-            if (run is not null) box = Oriented.Bounds(run);
+            if (run is not null) box = run.Bounds();
             plannedMembers.Add((id, box, run is null
                 ? box.Expand(effectivePadding).Corners()
                 : SceneProjector.RunReachCorners(run, effectivePadding).Select(v => v.AsXyz()).ToArray()));
@@ -103,22 +103,8 @@ public static class Scene {
         SpaceAcquisitionStore.CapturedGeometry CaptureWhole(Partition partition, Element element, Aabb? elementBounds = null) {
             SpaceAcquisitionStore.CapturedGeometry captured;
             try {
-                if (partition.CanUseSession) {
-                    captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit);
-                    if (hit) sessionHits++;
-                } else {
-                    var rows = new List<PrimRow>();
-                    var mesh = new List<Tri>();
-                    var read = new GeometryRead();
-                    Ingest.Element(element, 0, 0, mesh, Transform.Identity, rows, read,
-                        includeCurves: false, region: null, budget: budget, symbols: oriented.Meshes, ledger: partition.Ledger);
-                    var outcome = read.Finish(partition.Placement, element.UniqueId, rows.Count);
-                    var local = new SpaceAcquisitionStore.LocalGeometry(rows.ToArray(), mesh.ToArray(), outcome.Outcome, outcome.Reason);
-                    var key = SpaceAcquisitionStore.KeyOf(partition.DocumentKey, element, includeCurves: false);
-                    captured = SpaceAcquisitionStore.PlaceForScene(local, partition.Source, partition.Placement, partition.Transform, key.UniqueId);
-                    partition.Captured.Add(new CapturedElement(element.Id.Value(), key.UniqueId, element.Category?.Name, key, local,
-                        captured.Acquisition, element.Category?.Id.Value(), HeightRoles.Of(element.Category?.Id.Value(), element is ImportInstance)));
-                }
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit);
+                if (hit) sessionHits++;
             } catch (SceneLimitException) {
                 partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                 if (elementBounds is { } deferredBox) partition.RecordKnownBounds(element.UniqueId, deferredBox);
@@ -128,13 +114,12 @@ public static class Scene {
             if (elementBounds is { } knownBox) partition.RecordKnownBounds(captured.Acquisition.SubjectUniqueId, knownBox);
             extracted++;
             extractedTriangles += captured.Triangles.Length;
-            partition.RecordScene(captured);
             budget.Retained(focusCount + captured.Triangles.Length + oriented.Meshes.TriangleCount);
             return captured;
         }
 
         void RecordPrimitive(Partition partition, Element element, Aabb bounds, SceneRun? run, SceneOrientedBox? box) {
-            var repBounds = run is not null ? Oriented.Bounds(run) : box is not null ? Oriented.Bounds(box) : bounds;
+            var repBounds = run is not null ? run.Bounds() : box is not null ? box.Bounds() : bounds;
             var approx = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported);
             partition.Outcomes.Add(approx);
             partition.RecordKnownBounds(element.UniqueId, repBounds);
@@ -142,9 +127,6 @@ public static class Scene {
             var role = HeightRoles.Of(catId, element is ImportInstance);
             partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null,
                 approx, catId, role, run, box));
-            partition.RecordScene(new SpaceAcquisitionStore.CapturedGeometry(
-                [new PrimRow(partition.Source, element.Id.Value(), element.UniqueId, element.Category?.Name ?? "<none>", PrimKind.Element, repBounds, 0, HeightRole: role)],
-                [], approx));
         }
 
         try {
@@ -162,7 +144,7 @@ public static class Scene {
                 var bounds = host.SceneBounds(element);
                 var run = bounds is not null ? ReadRun(element, host.Transform) : null;
                 if (run is not null && bounds is not null) {
-                    var repBounds = Oriented.Bounds(run);
+                    var repBounds = run.Bounds();
                     RecordPrimitive(host, element, repBounds, run, null);
                     focusSubjects.Add(subject);
                     focusBoxes.Add(repBounds);
@@ -283,7 +265,8 @@ public static class Scene {
                             Cut(candidate.Source);
                         } else {
                             // Count only triangles that survive focus proximity / crop so remote compound bodies never prematurely trip MaxTriangles.
-                            projectedTriangles += CountSurvivingTriangles(captured, crop, proximity, focusIndex, runIndex, focusRunBoxes.Count > 0, effectivePadding);
+                            projectedTriangles += SceneProjector.CountSurvivingTriangles(captured.Rows, captured.Triangles,
+                                crop, proximity, focusIndex, runIndex, focusRunBoxes.Count > 0, effectivePadding);
                         }
                     } catch (SceneLimitException ex) {
                         limited++;
@@ -364,45 +347,6 @@ public static class Scene {
             oriented.Meshes.Entries.Clear();
         }
     }
-
-    private static int CountSurvivingTriangles(
-        SpaceAcquisitionStore.CapturedGeometry captured,
-        Aabb? crop,
-        Bvh<Triangle3>? proximity,
-        SceneFocusIndex focusIndex,
-        SceneFocusIndex runIndex,
-        bool hasRuns,
-        double padding
-    ) {
-        var count = 0;
-        var offset = 0;
-        foreach (var row in captured.Rows) {
-            var end = offset + row.Triangles;
-            if (crop is null || row.Box.Overlaps(crop.Value)) {
-                var contains = row.Kind == PrimKind.Solid && focusIndex.ContainedBy(row.Box);
-                for (var i = offset; i < end; i++) {
-                    var t = captured.Triangles[i];
-                    if (!contains && proximity is not null
-                        && !proximity.WithinPackedTriangle(t.A, t.B, t.C, padding)
-                        && !(hasRuns && runIndex.Overlaps(TriBox(t), padding)))
-                        continue;
-                    if (proximity is null && crop is { } box && !TriBox(t).Overlaps(box)) continue;
-                    count++;
-                }
-            }
-            offset = end;
-        }
-        return count;
-    }
-
-    private static Aabb TriBox(Tri t) => new(
-        Math.Min(t.A.X, Math.Min(t.B.X, t.C.X)), Math.Min(t.A.Y, Math.Min(t.B.Y, t.C.Y)), Math.Min(t.A.Z, Math.Min(t.B.Z, t.C.Z)),
-        Math.Max(t.A.X, Math.Max(t.B.X, t.C.X)), Math.Max(t.A.Y, Math.Max(t.B.Y, t.C.Y)), Math.Max(t.A.Z, Math.Max(t.B.Z, t.C.Z)));
-
-    /// <summary>Sized runs include the duct or pipe host's insulation thickness. Mesh context keeps separate insulation geometry.</summary>
-    public static double? InsulationThicknessFt(Element host) =>
-        host.get_Parameter(BuiltInParameter.RBS_REFERENCE_INSULATION_THICKNESS) is { HasValue: true } p
-        && p.AsDouble() is var t and > 0 ? t : null;
 
     internal static SceneRun? ReadRun(Element element, Transform transform) => Oriented.Run(element, transform);
 

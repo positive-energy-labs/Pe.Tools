@@ -1,0 +1,296 @@
+using System.Diagnostics;
+
+namespace Pe.Space;
+
+public static partial class SpaceReplay {
+    private static SpaceReplayResponse ExecuteCensus(ReplayContext ctx, CensusRequest? req) {
+        if (req is null || !TryReadBox(req.Box, out var box, strict: false))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Census requires six ordered finite host-internal-feet bounds.");
+        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+
+        var askedRules = ctx.BuildAskedRules(filter, box);
+        if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
+
+        var activeSources = ctx.ActiveSources(filter);
+        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?), (int Elements, int Triangles)>();
+        var top = new List<CensusTop>();
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int candidates = 0, examined = 0, skipped = 0;
+
+        foreach (var src in activeSources) {
+            ctx.Cancellation.ThrowIfCancellationRequested();
+            foreach (var row in src.Rows) {
+                candidates++;
+                if (!filter.Wants(row, src.DocumentKey, src.Placement) || !row.Box.Overlaps(box)) {
+                    skipped++;
+                    continue;
+                }
+                examined++;
+                cats.Add(row.Category);
+                var key = (src.Kind, row.Category, row.Kind, row.Layer);
+                var cur = buckets.TryGetValue(key, out var v) ? v : (0, 0);
+                buckets[key] = (cur.Item1 + 1, cur.Item2 + row.Triangles);
+                top.Add(new CensusTop(src.HandleFor(row), row.Triangles));
+            }
+        }
+
+        var queryEvidence = ctx.BuildEvidence(box,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() })
+            .Summarize();
+        var answer = new CensusAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
+            buckets.Select(kv => new CensusBucket(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Elements,
+                    kv.Value.Triangles, kv.Key.Item4))
+                .OrderByDescending(b => b.Triangles).ToList(),
+            top.OrderByDescending(t => t.Triangles).Take(10).ToList(),
+            Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3));
+        return ctx.Answered(census: answer);
+    }
+
+    private static SpaceReplayResponse ExecuteSlice(ReplayContext ctx, SliceRequest? req) {
+        if (req is null)
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice question requires a SliceRequest payload.");
+        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!);
+        if (!ValidCoord(req.Z0) || !ValidCoord(req.Z1) || req.Z1 <= req.Z0
+            || req.Z0 < regionBox.MinZ || req.Z1 > regionBox.MaxZ)
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Slice heights z0 < z1 must be finite and lie inside the region.");
+        var maxPieces = req.MaxPieces ?? 50_000;
+        if (maxPieces < 0)
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "maxPieces must be nonnegative.");
+        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+
+        var slab = HorizontalSlice.Slab(req.Z0, req.Z1, regionBox);
+        var askedRules = ctx.BuildAskedRules(filter, slab);
+        if (ctx.VerifyCoverage(slab, askedRules) is { } coverageGap) return coverageGap;
+
+        var activeSources = ctx.ActiveSources(filter);
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var kept = new List<SliceElement>();
+        int candidates = 0, examined = 0, skipped = 0, totalPieces = 0, keptPieces = 0;
+        var truncated = false;
+
+        foreach (var src in activeSources) {
+            ctx.Cancellation.ThrowIfCancellationRequested();
+            for (var i = 0; i < src.Rows.Length; i++) {
+                candidates++;
+                var row = src.Rows[i];
+                var triStart = src.RowTriOffsets[i];
+                var triEnd = triStart + row.Triangles;
+                if (!filter.Wants(row, src.DocumentKey, src.Placement)
+                    || HorizontalSlice.Pieces(src.Triangles, triStart, triEnd, row.Box, req.Z0, req.Z1, regionBox) is not { } mine) {
+                    skipped++;
+                    continue;
+                }
+                examined++;
+                totalPieces += mine.Count;
+                cats.Add(row.Category);
+                if (!truncated) {
+                    if (keptPieces + mine.Count > maxPieces) {
+                        truncated = true;
+                    } else {
+                        kept.Add(new SliceElement(src.HandleFor(row), mine));
+                        keptPieces += mine.Count;
+                    }
+                }
+            }
+        }
+
+        var queryEvidence = ctx.BuildEvidence(slab,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() })
+            .Summarize();
+        var answer = new SliceAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
+            kept, keptPieces, Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3),
+            Total: totalPieces, Truncated: truncated);
+        return ctx.Answered(slice: answer);
+    }
+
+    private static SpaceReplayResponse ExecuteProbe(ReplayContext ctx, ProbeRequest? req) {
+        if (req is null)
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe question requires a ProbeRequest payload.");
+        if (!TryResolveBoxRegion(req.Region, out var regionBox, out var regionError))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!);
+        if (!TryReadPoint(req.At, out var at))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Probe requires a finite 3D point.");
+        if (!regionBox.Contains(at))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion,
+                $"Probe point ({at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}) lies outside the declared region.");
+        var maxDistanceFt = req.MaxDistanceFt ?? 200.0;
+        if (!IsPositive(maxDistanceFt))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "maxDistanceFt must be positive and finite.");
+        var purpose = req.Purpose ?? ProbePurpose.Obstructions;
+        if (!Enum.IsDefined(typeof(ProbePurpose), purpose))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Unknown ProbePurpose value.");
+        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+
+        var column = VerticalProbe.ProbeScope(new Aabb(at.X, at.Y, 0, at.X, at.Y, 0), at.Z, maxDistanceFt);
+        var askedRules = ctx.BuildAskedRules(filter, column);
+        if (ctx.VerifyCoverage(column, askedRules) is { } coverageGap) return coverageGap;
+
+        IReadOnlyList<double> levelZs = [];
+        if (purpose == ProbePurpose.RoomHeights) {
+            if (ctx.Snapshot.Levels is not { } levels)
+                return ctx.Gap(SpaceReplayGapKind.Omitted,
+                    "RoomHeights probe requires host levels in the persisted observation snapshot.", RegionGap.Omitted);
+            var hostLevelSource = levels.Sources.FirstOrDefault(s => s.Source == 0);
+            if (hostLevelSource is null || hostLevelSource.Status != "loaded" || hostLevelSource.UnavailableLevelIds.Count > 0)
+                return ctx.Gap(SpaceReplayGapKind.Omitted,
+                    "Host levels in the persisted snapshot are incomplete or unavailable for RoomHeights probe.", RegionGap.Omitted);
+            levelZs = levels.Planes
+                .SelectMany(p => p.Members)
+                .Where(m => m.Source == 0)
+                .Select(m => m.ProjectElevationFt)
+                .Distinct()
+                .OrderBy(z => z)
+                .ToArray();
+        }
+
+        var activeSources = ctx.ActiveSources(filter);
+        var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = 0;
+        ProbeHit? down = null, up = null;
+
+        foreach (var src in activeSources) {
+            ctx.Cancellation.ThrowIfCancellationRequested();
+            candidates += src.Rows.Length;
+            var tree = Bvh<Triangle3>.Build(src.Triangles);
+            bool Wants(int pi) => filter.Wants(src.Rows[pi], src.DocumentKey, src.Placement);
+            var (below, above) = tree.Probe(at, maxDistanceFt, Wants, purpose, pi => src.Rows[pi].HeightRole, levelZs);
+            if (below is { } floor && (down is null || floor.DistanceFt < down.DistanceFt))
+                down = Report(src, floor);
+            if (above is { } ceiling && (up is null || ceiling.DistanceFt < up.DistanceFt))
+                up = Report(src, ceiling);
+
+            ProbeHit Report(ReplayedSource s, RayHit hit) {
+                var row = s.Rows[hit.Prim];
+                cats.Add(row.Category);
+                return new ProbeHit(s.HandleFor(row), Math.Round(hit.DistanceFt, 6), Math.Round(hit.Z, 6));
+            }
+        }
+
+        var queryEvidence = ctx.BuildEvidence(column,
+            askedRules with { Categories = cats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() })
+            .Summarize();
+        var answer = new ProbeAnswer(
+            queryEvidence,
+            new Searched(activeSources.Count, cats.Count, candidates, (down is null ? 0 : 1) + (up is null ? 0 : 1), 0),
+            down, up, maxDistanceFt, Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3), purpose);
+        return ctx.Answered(probe: answer);
+    }
+
+    private static SpaceReplayResponse ExecuteContainment(ReplayContext ctx, PointContainmentRequest? req) {
+        if (req is null || req.Point is not { Length: 3 } || !TryReadPoint(req.Point, out var point))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Containment question requires a finite 3D point.");
+        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+
+        var pointBox = new Aabb(point.X, point.Y, point.Z, point.X, point.Y, point.Z);
+        var askedRules = ctx.BuildAskedRules(filter, pointBox);
+        if (ctx.VerifyCoverage(pointBox, askedRules) is { } coverageGap) return coverageGap;
+
+        var activeSources = ctx.ActiveSources(filter);
+        var result = ctx.ClassifyPoints(activeSources, filter, [point]);
+        var categories = activeSources.SelectMany(s => s.Rows)
+            .Where(r => r.Box.Contains(point))
+            .Select(r => r.Category)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var queryEvidence = ctx.BuildEvidence(pointBox, askedRules with { Categories = categories });
+        var answer = new PointContainmentAnswer(
+            queryEvidence, result.Verdict, result.Subject, result.Handle, result.Reason, ctx.Clock.Elapsed.TotalMilliseconds);
+        return ctx.Answered(containment: answer);
+    }
+
+    private static SpaceReplayResponse ExecuteCorridor(ReplayContext ctx, CorridorQueryRequest? req) {
+        if (req is null || !TryReadBox(req.Box, out var box, strict: true))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Corridor query requires ordered finite bounds [minX,minY,minZ,maxX,maxY,maxZ] with positive volume.");
+        if (!ctx.TryParseFilter(req.Filter, out var filter, out var filterError)) return filterError!;
+
+        var askedRules = ctx.BuildAskedRules(filter, box);
+        if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
+
+        var activeSources = ctx.ActiveSources(filter);
+        var obstacles = new List<CorridorObstacle>();
+        var categories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = 0;
+        var skipped = 0;
+
+        foreach (var src in activeSources) {
+            ctx.Cancellation.ThrowIfCancellationRequested();
+            foreach (var row in src.Rows) {
+                if (!filter.Wants(row, src.DocumentKey, src.Placement)) {
+                    skipped++;
+                    continue;
+                }
+                candidates++;
+                if (!row.Box.Overlaps(box)) continue;
+                categories.Add(row.Category);
+                obstacles.Add(new CorridorObstacle(src.HandleFor(row), src.Placement, row.Box, row.Triangles));
+            }
+        }
+
+        var queryEvidence = ctx.BuildEvidence(box,
+            askedRules with { Categories = categories.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray() });
+        var answer = new CorridorQueryAnswer(
+            queryEvidence, new Searched(activeSources.Count, categories.Count, candidates, candidates, skipped),
+            obstacles, ctx.Clock.Elapsed.TotalMilliseconds);
+        return ctx.Answered(corridor: answer);
+    }
+
+    private static SpaceReplayResponse ExecuteScene(
+        SpaceObservationSnapshot snapshot,
+        SpaceReplayProvenance provenance,
+        Dictionary<string, DecodedGeometryChunk> decodedChunks,
+        SceneReplayRequest? req,
+        Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
+        Stopwatch clock,
+        CancellationToken cancellation
+    ) {
+        if (req is null)
+            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, "Scene question requires a SceneReplayRequest payload.");
+        if (req.Validate() is { } validationError)
+            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, validationError);
+
+        SceneProjectionResult projected;
+        using var vertices = new MemoryStream();
+        try {
+            projected = SceneProjector.Project(snapshot, decodedChunks, req, vertices, cancellation);
+        } catch (ArgumentException ex) {
+            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: req.Bounds);
+        } catch (InvalidOperationException ex) {
+            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
+        }
+
+        vertices.Position = 0;
+        SpaceStagedFile staged;
+        SpaceStagingReceipt? receipt;
+        if (stageScene is not null) {
+            (staged, receipt) = stageScene(output => SceneEncoder.Write(projected.Metadata, vertices, output));
+        } else {
+            using var psc1 = new MemoryStream();
+            SceneEncoder.Write(projected.Metadata, vertices, psc1);
+            var bytes = psc1.ToArray();
+            staged = new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
+            receipt = null;
+        }
+
+        var artifact = SceneEncoder.Receipt(projected.Metadata, staged);
+        artifact = artifact with {
+            Evidence = artifact.Evidence with {
+                ObservationId = snapshot.ObservationId,
+                Staging = receipt
+            }
+        };
+
+        return new SpaceReplayResponse(
+            SpaceReplayProtocol.SchemaVersion,
+            SpaceReplayStatus.Answered,
+            provenance,
+            Scene: new SceneReplayAnswer(artifact, projected.Omissions),
+            ReplayMs: clock.Elapsed.TotalMilliseconds);
+    }
+}

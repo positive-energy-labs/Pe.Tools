@@ -30,12 +30,6 @@ internal static class Ingest {
         IncludeNonVisibleObjects = false,
     };
 
-    private static readonly Options CoarseOpts = new() {
-        DetailLevel = ViewDetailLevel.Coarse,
-        ComputeReferences = false,
-        IncludeNonVisibleObjects = false,
-    };
-
     /// <summary>The retry for missing or incomplete bodies. Proven on Chadds 2026-09-26: all
     /// 4,707 pipe fittings, 72 plumbing fixtures and 50 conduit fittings have a Solid only at Fine.</summary>
     private static readonly Options FineOpts = new() {
@@ -60,10 +54,10 @@ internal static class Ingest {
     ///     layer, so a filter can name a layer and a Handle can report one. Returns the row count.
     /// </summary>
     public static int Element(Element e, int source, int firstPrim, List<Tri> sink, Transform xf, List<PrimRow> rows, GeometryRead read,
-        bool includeCurves = true, Aabb? region = null, SceneBudget? budget = null, bool coarse = false, SymbolMeshes? symbols = null,
+        bool includeCurves = true, SceneBudget? budget = null, SymbolMeshes? symbols = null,
         GeometryLedger.SourceLedger? ledger = null) {
         var added = 0;
-        var solid = Faces(e, source, firstPrim, sink, xf, region, budget, coarse, symbols, read, ledger);
+        var solid = Faces(e, source, firstPrim, sink, xf, budget, symbols, read, ledger);
         if (solid is not null) {
             rows.Add(solid);
             added++;
@@ -74,18 +68,18 @@ internal static class Ingest {
     }
 
     /// <summary>The solid and mesh half: one row, or null when the element tessellates to nothing.</summary>
-    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, Aabb? region, SceneBudget? budget, bool coarse, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
+    private static PrimRow? Faces(Element e, int source, int prim, List<Tri> sink, Transform xf, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
         var start = sink.Count;
         var sawSolid = false;
-        Read(e, coarse ? CoarseOpts : Opts, xf, prim, sink, ref sawSolid, region, budget, symbols, miss, ledger);
+        Read(e, Opts, xf, prim, sink, ref sawSolid, budget, symbols, miss, ledger);
         var box = TriangleBounds(sink, start);
-        var body = sink.Count > start ? ElementBounds(e, xf) : null;
-        // A cuff is a solid too. Retry when it spans less than half the body's longest axis;
-        // a region-rejected solid still avoids the second walk. Keep Medium if Fine is worse or absent.
-        if (!coarse && (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5)) {
+        var body = sink.Count > start ? e.ElementBounds(xf) : null;
+        // A cuff is a solid too. Retry when it spans less than half the body's longest axis.
+        // Keep Medium if Fine is worse or absent.
+        if (sink.Count == start ? !sawSolid : body is { } b && b.CoverageBy(box) < 0.5) {
             var fine = new List<Tri>();
             var fineSolid = false;
-            Read(e, FineOpts, xf, prim, fine, ref fineSolid, region, budget, symbols, miss, ledger);
+            Read(e, FineOpts, xf, prim, fine, ref fineSolid, budget, symbols, miss, ledger);
             var fineBox = TriangleBounds(fine, 0);
             if (fine.Count > 0 && (sink.Count == start || body is { } full && full.CoverageBy(fineBox) > full.CoverageBy(box))) {
                 sink.RemoveRange(start, sink.Count - start);
@@ -108,7 +102,7 @@ internal static class Ingest {
             HeightRole: HeightRoles.Of(e.Category?.Id.Value(), e is ImportInstance));
     }
 
-    private static void Read(Element e, Options o, Transform xf, int prim, List<Tri> sink, ref bool sawSolid, Aabb? region, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
+    private static void Read(Element e, Options o, Transform xf, int prim, List<Tri> sink, ref bool sawSolid, SceneBudget? budget, SymbolMeshes? symbols, GeometryRead miss, GeometryLedger.SourceLedger? ledger) {
         GeometryElement? ge;
         budget?.Geometry();
         try {
@@ -123,7 +117,7 @@ internal static class Ingest {
         try { using (ge) {
             budget?.AfterNative();
             // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
-            if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, region, false, budget, symbols,
+            if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, false, budget, symbols,
                 symbols is null ? "" : ledger?.DocumentKey ?? PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
         catch (OperationCanceledException) { throw; }
@@ -141,7 +135,7 @@ internal static class Ingest {
     // Joined instance-specific bodies arrive as direct Solids and keep the same path.
     // ponytail: loose curves outside a DWG import, and points, are still dropped. Only an
     // ImportInstance raises its curves into ribbons, because only there does a layer name exist.
-    private static void Walk(GeometryElement ge, Transform xf, int prim, List<Tri> outp, ref bool sawSolid, Aabb? region, bool reverseWinding, SceneBudget? budget,
+    private static void Walk(GeometryElement ge, Transform xf, int prim, List<Tri> outp, ref bool sawSolid, bool reverseWinding, SceneBudget? budget,
         SymbolMeshes? symbols, string document, ViewDetailLevel detail, GeometryRead miss) {
         // Native symbol hierarchies are acyclic; unlike copied geometry, nested symbols are not flattened.
         foreach (var go in ge) {
@@ -152,7 +146,6 @@ internal static class Ingest {
                     budget?.AfterNative();
                     if (faces.Size == 0) break;
                     sawSolid = true;
-                    if (region is { } bounds && !Overlaps(s, xf, bounds)) { miss.Outside = true; break; }
                     foreach (Face f in faces) {
                         using (f) {
                         Mesh? m;
@@ -201,12 +194,12 @@ internal static class Ingest {
                     budget?.AfterNative();
                     if (inner is not null) {
                         if (symbols is null)
-                            Walk(inner, toHost, prim, outp, ref sawSolid, region, reverseWinding ^ local.HasReflection, budget, null, document, detail, miss);
+                            Walk(inner, toHost, prim, outp, ref sawSolid, reverseWinding ^ local.HasReflection, budget, null, document, detail, miss);
                         else {
                             var triangles = new List<Tri>();
                             var solid = false;
                             var symbolMiss = new GeometryRead();
-                            Walk(inner, Transform.Identity, 0, triangles, ref solid, null, false, budget, symbols, document, detail, symbolMiss);
+                            Walk(inner, Transform.Identity, 0, triangles, ref solid, false, budget, symbols, document, detail, symbolMiss);
                             miss.Failed |= symbolMiss.Failed;
                             if (symbolMiss.Failed) miss.Reason = symbolMiss.Reason;
                             var value = triangles.ToArray();
@@ -233,35 +226,11 @@ internal static class Ingest {
         });
     }
 
-    private static Aabb? ElementBounds(Element element, Transform xf) {
-        try { return element.get_BoundingBox(null) is { } bounds ? Bounds(bounds, xf) : null; }
-        catch { return null; }
-    }
-
     private static Aabb TriangleBounds(List<Tri> triangles, int start) {
         var box = Aabb.Empty;
         for (var i = start; i < triangles.Count; i++)
             box = box.Include(triangles[i].A).Include(triangles[i].B).Include(triangles[i].C);
         return box;
-    }
-
-    private static Aabb Bounds(BoundingBoxXYZ bounds, Transform transform) {
-        var toHost = transform.Multiply(bounds.Transform);
-        var box = Aabb.Empty;
-        foreach (var x in new[] { bounds.Min.X, bounds.Max.X })
-        foreach (var y in new[] { bounds.Min.Y, bounds.Max.Y })
-        foreach (var z in new[] { bounds.Min.Z, bounds.Max.Z })
-            box = box.Include(P(toHost, new XYZ(x, y, z)));
-        return box;
-    }
-
-    private static bool Overlaps(Solid solid, Transform transform, Aabb region) {
-        try {
-            return Bounds(solid.GetBoundingBox(), transform).Overlaps(region);
-        } catch {
-            // Missing native bounds must retain the geometry, never erase context.
-            return true;
-        }
     }
 
     private static void Emit(Mesh m, Transform xf, int prim, List<Tri> outp, bool reverseWinding, SceneBudget? budget) {
