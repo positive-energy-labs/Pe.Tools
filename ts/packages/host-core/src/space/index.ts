@@ -21,10 +21,12 @@ export {
   ingestSpaceStaging,
   manifestOfSnapshot,
   querySpace,
-  readSpaceProjection,
   readSpaceScene,
+  type SpaceQueryInput,
+} from "./replay.ts";
+export {
+  readSpaceProjection,
   spaceProjectionId,
   spaceSceneCacheKey,
   type SpaceProjection,
-  type SpaceQueryInput,
-} from "./replay.ts";
+} from "./recipes.ts";

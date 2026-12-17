@@ -77,19 +77,16 @@ export interface ForkInput {
   readonly readings: ReadonlyArray<ReadingEvidence>;
   readonly pins: ReadonlyArray<string>;
 }
-export interface ReviseInput {
+export type ReviseInput = {
   readonly expectedRevision: number;
-  /** The document the caller resolved its edit against; refused before any byte is kept. */
-  readonly expectedDocument?: DocumentKey;
   readonly work?: ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown }>;
-  readonly parameters?: ReadonlyArray<{
-    readonly target: CanonicalTarget;
-    readonly name: string | null;
-    /** Null withdraws the staged value. */
-    readonly value: ParameterValue | null;
-  }>;
   readonly readings?: ReadonlyArray<ReadingEvidence>;
-}
+} & ( // Parameters stage only into the document they were resolved in; Work keys name their own.
+  | { readonly expectedDocument: DocumentKey; readonly parameters: ReadonlyArray<StagedValue> }
+  | { readonly expectedDocument?: DocumentKey; readonly parameters?: undefined }
+);
+/** Null `value` withdraws the staged value. */
+type StagedValue = { target: CanonicalTarget; name: string | null; value: ParameterValue | null };
 export type AdoptResult =
   | {
       readonly kind: "adopted";
@@ -385,7 +382,9 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     by: Writer,
   ) {
     const head = yield* loadHead(id);
-    if (input.expectedDocument !== undefined && input.expectedDocument !== head.document)
+    // The document the caller resolved its edit against, refused before any byte is kept.
+    const claimed = input.expectedDocument ?? (input.parameters ? null : head.document);
+    if (claimed !== head.document)
       return yield* refused(
         "selection.document-mismatch",
         409,

@@ -25,12 +25,15 @@ export const padSeq = (seq: number): string =>
 const textEncoder = new TextEncoder();
 const rowBytes = (value: string) => textEncoder.encode(value).byteLength;
 
-const docRange = (document: string) =>
-  and(
+/** A document's rows, or only those of one read. */
+const docRange = (document: string, read?: string) => {
+  const head = read === undefined ? document : `${document}\0${read}`;
+  return and(
     eq(historyKv.ns, NS_ANSWER),
-    gte(historyKv.key, `${document}\0`),
-    lt(historyKv.key, `${document}\x01`),
+    gte(historyKv.key, `${head}\0`),
+    lt(historyKv.key, `${head}\x01`),
   );
+};
 const slotOf = (document: string, read: string, argsKey: string) =>
   `${document}\0${read}\0${argsKey}\0`;
 export const answerKey = (document: string, read: string, argsKey: string, seq: number) =>
@@ -64,12 +67,12 @@ const rowOf = (document: string, key: string, value: string): AnswerRow => {
   };
 };
 
-/** Every row of `document`, oldest first within each question. */
-export const documentRows = (db: CoreDb, document: string): AnswerRow[] =>
+/** Every row of `document` (or of its one `read`), oldest first within each question. */
+export const documentRows = (db: CoreDb, document: string, read?: string): AnswerRow[] =>
   db
     .select({ key: historyKv.key, value: historyKv.value })
     .from(historyKv)
-    .where(docRange(document))
+    .where(docRange(document, read))
     .orderBy(asc(historyKv.key))
     .all()
     .map((row) => rowOf(document, row.key, row.value));
