@@ -95,7 +95,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
             [new PrimRow(0, 7, "element", "Generic Models", PrimKind.Solid, new Aabb(0, 0, 0, 2, 2, 0), 1)],
             [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))], GeometryCoordinatePrecision.Float32);
         var region = new SearchedRegion("host", fence, 3, reach,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, null, "native-mesh", true), [], []);
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, null, SpaceRepresentations.NativeMesh, true), [], []);
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", DateTime.UtcNow, SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt, region, [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, placement, "host",

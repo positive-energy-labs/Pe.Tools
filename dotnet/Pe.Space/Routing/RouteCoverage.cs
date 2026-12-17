@@ -26,7 +26,7 @@ public sealed partial class CorridorRouter {
             return "No complete matching corridor search.";
         var categories = new HashSet<string>(gate.Categories, StringComparer.OrdinalIgnoreCase);
         var uncertain = evidence.Coverage.Count != 0 || evidence.Sources.Any(s => s.Availability != SceneSourceState.Loaded)
-            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != "native-mesh"
+            || gate.Exclusions.Count != 0 || gate.Layers.Count != 0 || gate.Representation != SpaceRepresentations.NativeMesh
             || !gate.Kinds.Contains(PrimKind.Solid) || !gate.Kinds.Contains(PrimKind.Mesh)
             || !categories.SetEquals(sources.SelectMany(s => s.Rows).Select(row => row.Category))
             || !new HashSet<SourceKind>(gate.Sources).SetEquals(sources.Select(s => s.Kind))

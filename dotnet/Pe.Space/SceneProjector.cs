@@ -14,7 +14,9 @@ public sealed record SceneLiveProjectionContext(
     SceneWork? Work = null,
     int? DeferredCandidates = null,
     int AcquisitionLimitedElements = 0,
-    string? AcquisitionLimitReason = null
+    string? AcquisitionLimitReason = null,
+    GeometryCost? GeometryCost = null,
+    bool Reused = false
 );
 
 /// <summary>Result of projecting a <see cref="SpaceObservationSnapshot" /> into a PSC1 scene.</summary>
@@ -462,7 +464,7 @@ public static partial class SceneProjector {
             [], [],
             crop ?? writtenBounds,
             resolvedReach,
-            contextMode.ToString(),
+            SpaceRepresentations.For(contextMode),
             AcquisitionRequested: !overview);
 
         var evidence = new SpatialEvidence(
@@ -474,9 +476,11 @@ public static partial class SceneProjector {
             snapshot.Region.Sources,
             SpatialEvidenceRules.DeduplicateAcquisitions(acquisitions),
             omissions) {
+            GeometryCost = live?.GeometryCost,
             SearchedRegion = !overview && contextMode != SceneContextRepresentation.None && proximity is null
                 ? snapshot.Region
                 : null,
+            Reused = live?.Reused ?? false,
             ObservationId = string.IsNullOrWhiteSpace(snapshot.ObservationId) ? null : snapshot.ObservationId
         };
 

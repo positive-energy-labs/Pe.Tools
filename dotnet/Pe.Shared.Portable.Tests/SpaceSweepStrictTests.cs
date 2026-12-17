@@ -60,7 +60,7 @@ public sealed class SpaceSweepStrictTests {
             Identity, SceneSourceState.Loaded, "");
         var region = new SearchedRegion("host-doc", OpenFence, 3, WorldReach,
             new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], WorldReach,
-                [BoxCoverage.BoxCorners(WorldReach)], "native-mesh", true),
+                [BoxCoverage.BoxCorners(WorldReach)], SpaceRepresentations.NativeMesh, true),
             [], [hostObs]);
         var snap = new SpaceObservationSnapshot(1, "obs-strict", FixedObservedAt, "space-replay/1",
             SpatialEvidence.HostInternalFt, region, [],

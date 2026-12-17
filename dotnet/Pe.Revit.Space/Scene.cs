@@ -343,7 +343,7 @@ public static class Scene {
             // 3. Build canonical snapshot once and project PSC1 once through SceneProjector.
             world.QuestionScope = crop;
             world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
-            world.Representation = context.ToString();
+            world.Representation = SpaceRepresentations.For(context);
             world.AcquisitionRequested = !overview;
             world.Reused = sessionHits > 0 && budget.GeometryCalls == 0;
             if (!overview && context != SceneContextRepresentation.None && proximity is null && crop is { } sceneScope) {
@@ -391,7 +391,9 @@ public static class Scene {
                 Work: work,
                 DeferredCandidates: deferred,
                 AcquisitionLimitedElements: limited,
-                AcquisitionLimitReason: limit);
+                AcquisitionLimitReason: limit,
+                GeometryCost: evidence.GeometryCost,
+                Reused: evidence.Reused);
 
             var projected = SceneProjector.Project(export.Snapshot, decodedChunks, replayRequest, vertices, cancellationToken, liveContext);
             var m = projected.Metadata;
