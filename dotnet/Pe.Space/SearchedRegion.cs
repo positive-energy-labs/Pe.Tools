@@ -123,32 +123,6 @@ public static class SearchedRegionExtensions {
         searched.Omissions.Any(o => o.Reason == CoverageReason.PartialGeometry
             || o.Box is not { } box || box.Overlaps(askedReach));
 
-    /// <summary>
-    ///     Removes <paramref name="cut" /> from <paramref name="region" />, returning 0 to 6 exact disjoint
-    ///     <see cref="SearchedRegion" /> pieces whose union equals <c>region.Reach \ cut</c>.
-    /// </summary>
-    public static IReadOnlyList<SearchedRegion> Subtract(this SearchedRegion region, Aabb cut) {
-        var remaining = BoxCoverage.Subtract(region.Reach, cut);
-        if (remaining.Count == 0) return [];
-        var result = new SearchedRegion[remaining.Count];
-        for (var i = 0; i < remaining.Count; i++) {
-            var sub = remaining[i];
-            result[i] = region with {
-                Reach = sub,
-                Rules = region.Rules with { Scope = sub, Reach = [BoxCoverage.BoxCorners(sub)] }
-            };
-        }
-        return result;
-    }
-
-    /// <summary>Removes <paramref name="cut" /> from every region in <paramref name="regions" />.</summary>
-    public static IReadOnlyList<SearchedRegion> Subtract(this IReadOnlyList<SearchedRegion> regions, Aabb cut) {
-        if (regions is null || regions.Count == 0) return [];
-        var result = new List<SearchedRegion>(regions.Count);
-        foreach (var region in regions) result.AddRange(region.Subtract(cut));
-        return result;
-    }
-
     private static bool HasBasis(this SearchedRegion region) =>
         SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence)
         && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);

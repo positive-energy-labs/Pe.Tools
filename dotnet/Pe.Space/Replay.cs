@@ -537,7 +537,6 @@ public static class SpaceReplay {
 
         var boxes = constituentRegions.Select(r => r.Reach).ToArray();
         var unionReach = boxes.Aggregate(Aabb.Empty, static (acc, b) => acc.Union(b));
-        var fillsUnion = BoxCoverage.IsCovered(boxes, unionReach);
 
         var commonSources = constituentRegions
             .Select(r => r.Rules.Sources)
@@ -545,19 +544,23 @@ public static class SpaceReplay {
         var commonKinds = constituentRegions
             .Select(r => r.Rules.Kinds)
             .Aggregate((a, b) => a.Where(b.Contains).Distinct().ToArray());
-        var restrictedCategories = constituentRegions.Where(r => r.Rules.Categories.Count > 0).ToList();
-        var commonCategories = restrictedCategories.Count == 0
-            ? Array.Empty<string>()
-            : restrictedCategories
-                .Select(r => r.Rules.Categories)
-                .Aggregate((a, b) => a.Where(c => b.Contains(c, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        // An empty Categories/Layers list means unrestricted, so disjoint restrictions must never collapse to [].
+        var restrictedCategories = constituentRegions.Select(r => r.Rules.Categories).Where(c => c.Count > 0).ToList();
+        IReadOnlyList<string> commonCategories = restrictedCategories.Count == 0
+            ? []
+            : restrictedCategories.Aggregate((a, b) => a.Where(c => b.Contains(c, StringComparer.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        if (restrictedCategories.Count > 0 && commonCategories.Count == 0)
+            return Fail(SpaceReplayGapKind.BroaderRules, "Constituent regions restrict to disjoint categories.", RegionGap.BroaderRules);
+        var restrictedLayers = constituentRegions.Select(r => r.Rules.Layers).Where(l => l.Count > 0).ToList();
+        if (restrictedLayers.Any(l => !l.SequenceEqual(restrictedLayers[0])))
+            return Fail(SpaceReplayGapKind.BroaderRules, "Constituent regions restrict to different layers.", RegionGap.BroaderRules);
+        IReadOnlyList<string> commonLayers = restrictedLayers.Count == 0 ? [] : restrictedLayers[0];
         var commonExclusions = constituentRegions.SelectMany(r => r.Rules.Exclusions).Distinct().ToArray();
-        var commonLayers = constituentRegions.All(r => r.Rules.Layers.SequenceEqual(baseRegion.Rules.Layers))
-            ? baseRegion.Rules.Layers
-            : [];
-        IReadOnlyList<IReadOnlyList<double>> summaryReach = fillsUnion
-            ? [BoxCoverage.BoxCorners(unionReach)]
-            : boxes.Select(b => (IReadOnlyList<double>)BoxCoverage.BoxCorners(b)).ToArray();
+        // Regions is the sole coverage authority once composed: one reach box per constituent keeps the summary
+        // Region structurally non-covering (CoversBox needs exactly one box), so a caller that drops Regions gets a Gap.
+        IReadOnlyList<IReadOnlyList<double>> summaryReach =
+            boxes.Select(b => (IReadOnlyList<double>)BoxCoverage.BoxCorners(b)).ToArray();
 
         var summaryRules = new Resolved(
             commonSources,
