@@ -4,34 +4,8 @@ using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
-/// <summary>Native witnesses for PI-P1: an unread placement and absent surfaces never certify clearance.</summary>
+/// <summary>Native witnesses for PI-P1: an unread placement never certifies. Clearance itself answers in Pe.Space.</summary>
 public sealed class SpaceCoverageProofTests {
-    [Test]
-    public void Contained_profile_without_a_surface_witness_reports_unknown(UIApplication uiApplication) {
-        var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        try {
-            using (var transaction = new Transaction(document, "Closed box around sweep")) {
-                transaction.Start();
-                Block(document, 0, 20);
-                transaction.Commit();
-            }
-            var answer = Verbs.Sweep(document, [new XYZ(8, 10, 10), new XYZ(12, 10, 10)], 1, 1, 1);
-            var segment = answer.Segments.Single();
-            Assert.Multiple(() => {
-                Assert.That(answer.Evidence.Acquisition.Single().Outcome, Is.EqualTo(AcquisitionOutcome.Acquired));
-                Assert.That(answer.Evidence.Coverage, Is.Empty);
-                Assert.That(segment.Verdict, Is.EqualTo("UNKNOWN"));
-                Assert.That(segment.MinGapFt, Is.Null);
-                Assert.That(segment.SurfaceObservation, Is.EqualTo("none-observed"));
-                Assert.That(segment.ClearanceReason, Is.EqualTo("containment-unsupported"));
-            });
-            var witness = Verbs.Sweep(document, [new XYZ(-2, 10, 10), new XYZ(2, 10, 10)], 1, 1, 1).Segments.Single();
-            Assert.That(witness.Nearest, Is.Not.Null);
-            Assert.That(witness.MinGapFt, Is.Not.Null);
-            Assert.That(witness.SurfaceObservation, Is.EqualTo("observed"));
-        } finally { document.Close(false); }
-    }
-
     [Test]
     public void Qualified_exclusion_keeps_both_link_placements_and_unread_sources(UIApplication uiApplication) {
         var path = Path.Combine(Path.GetTempPath(), "evidence-placement-" + Guid.NewGuid().ToString("N") + ".rvt");
@@ -58,12 +32,18 @@ public sealed class SpaceCoverageProofTests {
                 transaction.Commit();
             }
             var filter = new Filter(Exclusions: [new(PeDocumentIdentity.KeyOf(document).Value, new(PeDocumentIdentity.KeyOf(document).Value, null), host.UniqueId)]);
-            var census = Verbs.Census(document, new Aabb(-1, -1, -1, 8, 4, 4), filter);
-            Assert.That(census.Top.Select(t => t.Handle.LinkInstanceUniqueId), Is.EquivalentTo(new[] { first.UniqueId, second.UniqueId }));
-            Assert.That(census.Evidence.Sources.Count, Is.EqualTo(3));
-            Assert.That(census.Evidence.Resolved.Exclusions.Single().SubjectUniqueId, Is.EqualTo(host.UniqueId));
+            var box = new Aabb(-1, -1, -1, 8, 4, 4);
+            var world = SpaceWorld.Prepare(document, box);
+            var kept = world.Partitions.SelectMany(p => p.Prims
+                .Where(row => p.Wants(filter, row) && row.Box.Overlaps(box))
+                .Select(row => p.HandleFor(row).LinkInstanceUniqueId));
+            var evidence = world.EvidenceFor(world.Partitions, filter);
+            Assert.That(kept, Is.EquivalentTo(new[] { first.UniqueId, second.UniqueId }));
+            Assert.That(evidence.Sources.Count, Is.EqualTo(3));
+            Assert.That(evidence.Resolved.Exclusions.Single().SubjectUniqueId, Is.EqualTo(host.UniqueId));
             ((RevitLinkType)document.GetElement(type)).Unload(null);
-            var unread = Verbs.Census(document, new Aabb(-1, -1, -1, 8, 4, 4));
+            var unreadWorld = SpaceWorld.Prepare(document, box);
+            var unread = new { Evidence = unreadWorld.EvidenceFor(unreadWorld.Partitions, Filter.Default) };
             var status = SpaceView.Status(document);
             Assert.That(unread.Evidence.Sources.Where(s => s.Availability != SceneSourceState.Loaded).Select(s => s.Placement.LinkUniqueId),
                 Is.EquivalentTo(new[] { first.UniqueId, second.UniqueId }));

@@ -27,13 +27,18 @@ export const nativeResponseSchema = <K extends HostOperationKey>(
   key: K,
 ): z.ZodType<OpResponseOf<K>> => generatedSchema(key, "response") as z.ZodType<OpResponseOf<K>>;
 
-/** Decode a content-addressed record using the definition emitted with its C# response. */
+/**
+ * Decode a content-addressed record using the definition emitted with its C# response, or (`from:
+ * "artifact"`) with the artifact metadata its operation declares.
+ */
 export function nativeResponseDefinitionSchema<T>(
   key: HostOperationKey,
   definition: string,
+  from: "response" | "artifact" = "response",
 ): z.ZodType<T> {
-  const json = hostOpCatalog.find((op) => op.key === key)?.responseSchemaJson;
-  if (!json) throw Error(`Missing generated response schema for ${key}`);
+  const op = hostOpCatalog.find((op) => op.key === key);
+  const json = from === "response" ? op?.responseSchemaJson : op?.artifactSchemaJson;
+  if (!json) throw Error(`Missing generated ${from} schema for ${key}`);
   const root = JSON.parse(json);
   if (!root.definitions?.[definition]) throw Error(`Missing generated definition ${definition}`);
   return generatedJsonSchema({ ...root, ...root.definitions[definition] }) as z.ZodType<T>;

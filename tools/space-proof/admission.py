@@ -11,7 +11,7 @@ finish unless `git diff HEAD` is empty afterwards. Requests are verbs.py's (pinn
 Per request: pass 1 (first touch) and pass 2 (repeat); wall s, host ms, Revit private bytes before/after and 4 Hz peak. A refusal or
 error is recorded as the answer (A must be able to refuse a Curve2D sweep) and does not stop the run; any IsModified does.
 --extras overview,meshes,ladder (Chadds): the read-cost ladder, one kind per process so each first touch is cold. overview: SA 7 and SA 7 + EX 7 scenes under
-overview; meshes: SA 7 meshes at 2, 5, 10, 15 ft; ladder: nested boxes through space-census (count, time, memory).
+overview; meshes: SA 7 meshes at 2, 5, 10, 15 ft; ladder: nested live census asks through space.query (count, time, memory).
 """
 import argparse, json, os, subprocess, sys, time
 from pathlib import Path
@@ -69,14 +69,16 @@ def budget_lines(since):
 
 
 def call(s, ps, ev, tag, key, request, extra_args=()):
-    """One host call with its memory envelope. Errors are answers: the response (or its refusal) is kept."""
+    """One host call with its memory envelope. Errors are answers: the response (or its refusal) is kept.
+    `space.query` names its document in the body; a native read names it on the command line."""
     logged = log_size()
     reqf = ev / f"req-{tag}.json"
     reqf.write_text(json.dumps(request), encoding="utf8")
     before = ps.memory_info().private
     peak = R.Peak(s.pid)
     peak.start()
-    code, resp, wall = s.pea(tag, ["host", "call", "--key", key, "--document-key", s.doc, "--request-file", str(reqf), "--verbosity", "full", *extra_args])
+    target = [] if key == "space.query" else ["--document-key", s.doc]
+    code, resp, wall = s.pea(tag, ["host", "call", "--key", key, *target, "--request-file", str(reqf), "--verbosity", "full", *extra_args])
     peak.stop_ = True
     after = ps.memory_info().private
     mod = s.modified()
@@ -92,15 +94,15 @@ def call(s, ps, ev, tag, key, request, extra_args=()):
 
 
 def ladder(s, ps, ev, proc, centre, cap_cost):
-    """Nested boxes round the pinned SA 7 neighbourhood through space-census (a Verbs.Census prepare): count, time, memory per box."""
+    """Nested boxes round the pinned SA 7 neighbourhood through a live census ask: count, time, memory per box."""
     cx, cy = centre
     for half in [10, 20, 40, 60, 80, 120, 160]:
         box = [cx - half, cy - half, -20, cx + half, cy + half, 60]
-        read, resp = call(s, ps, ev, f"ladder-{half}", "revit.detail.space-census", {"box": box})
+        read, resp = call(s, ps, ev, f"ladder-{half}", "space.query", V.space_ask(s.doc, "census", {"box": box}))
         read["half"] = half
         read["box"] = box
-        if resp and "response" in resp:
-            a = resp["response"]
+        a = V.space_answer(resp)
+        if a is not None:
             read["candidates"] = a["searched"]["candidates"]
             read["examined"] = a["searched"]["examined"]
             read["sources"] = [{"source": x.get("kind"), "elements": x.get("elements")} for x in a["stamp"]["sources"]]
@@ -188,7 +190,7 @@ def run_variant(variant, model, args, out, results, pins):
         for pas in range(1, (0 if args.no_repeat else 1) + 2):
             for r in reqs:
                 tag = f"{r['id']}-p{pas}"
-                read, resp = call(s, ps, ev, tag, f"revit.detail.space-{r['verb']}", r["request"])
+                read, resp = call(s, ps, ev, tag, "space.query", V.space_ask(s.doc, r["verb"], r["request"]))
                 read.update({"verb": r["verb"], "pass": pas, "reqId": r["id"]})
                 proc["reads"].append(read)
         extras = (args.extras or "").split(",")

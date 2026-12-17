@@ -245,7 +245,17 @@ export type PeOwnerRouteHandler = (
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const HISTORICAL_PE_ROUTES = new Set(["reads.value", "features.get", "capabilities.list"]);
+/**
+ * Pe routes a viewed History point admits. Pin and scene reads are addressed by UUID or digest and
+ * never depend on the viewed point; pin creation is a live-view act and stays refused here.
+ */
+const HISTORICAL_PE_ROUTES = new Set([
+  "reads.value",
+  "features.get",
+  "capabilities.list",
+  "space.pin-read",
+  "space.scene-artifact",
+]);
 const asInvalidRead = (error: Refused) =>
   new InvalidRead({ message: error.message, status: error.status, problem: error.problem });
 
