@@ -35,7 +35,8 @@ import {
 } from "../services.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
-import { lastCommitted, SpaceObservations } from "../space/observations.ts";
+import { newestRead, SpaceObservations } from "../space/observations.ts";
+import { SPACE_QUERY_READ } from "../space/replay.ts";
 import {
   answerKey,
   documentRows,
@@ -147,6 +148,8 @@ const pendingSchema = z.union([
     blobSha: sha256Schema,
     sizeBytes: z.number().int().nonnegative(),
     inputs: consumedInputsSchema,
+    /** A Space answer's model state (`spaceBasisOf`); absent for every other read. */
+    basisId: sha256Schema.optional(),
   }),
   z.strictObject({ at: z.number().int().nonnegative(), withdrawn: z.literal(true) }),
   z.strictObject({ every: z.literal(true) }),
@@ -180,6 +183,26 @@ const storedPublicationRefSchema = z.object({
   blobSha: sha256Schema,
   sizeBytes: z.number().int().nonnegative(),
   inputs: consumedInputsSchema,
+  basisId: sha256Schema.optional(),
+});
+
+/**
+ * A Space answer stands at a point only when it was given at that point's own model state
+ * (`rev-s1-saved-other-basis`): one given from another state (or an unknown one) is withdrawn there,
+ * so `saved` refuses and an analysis reads the point's own evidence. Earlier points keep theirs.
+ */
+const standsAt = (read: string, answerBasis: string | undefined, pointBasis: string | null) =>
+  read !== SPACE_QUERY_READ || (pointBasis !== null && answerBasis === pointBasis);
+/** A stored answer ref's model state; an unreadable ref has none. */
+const refBasisOf = (value: string) => {
+  try {
+    return storedPublicationRefSchema.safeParse(JSON.parse(value)).data?.basisId;
+  } catch {
+    return undefined;
+  }
+};
+const answerProvenanceSchema = z.looseObject({
+  provenance: z.looseObject({ observationId: z.string() }),
 });
 
 const storedWorkRefSchema = z.object({
@@ -359,6 +382,17 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       );
 
+  /** The `basisId` of the capture a Space answer's provenance names, or none when unknown. */
+  const spaceBasisOf = (answer: unknown) => {
+    const parsed = answerProvenanceSchema.safeParse(answer);
+    return parsed.success
+      ? observations.getById(parsed.data.provenance.observationId).pipe(
+          Effect.map(Option.map((record) => record.basisId)),
+          Effect.orElseSucceed(() => Option.none<Sha256>()),
+        )
+      : Effect.succeed(Option.none<Sha256>());
+  };
+
   /**
    * One ask, durably: its answer's bytes and consumed Work land in the store before the row names
    * them. Re-asking a question replaces its row; staged bytes past the document's budget are let go
@@ -374,14 +408,28 @@ export const makeCheckpointHistory: Effect.Effect<
     }>,
   ) {
     const slot = slotKey(read, argsKey);
-    let staged: { blobSha: Sha256; sizeBytes: number; inputs: Publication["inputs"] } | null = null;
+    let staged: {
+      blobSha: Sha256;
+      sizeBytes: number;
+      inputs: Publication["inputs"];
+      basisId?: Sha256;
+    } | null = null;
     if (Option.isSome(kept)) {
       const { publication, retained } = kept.value;
+      // A Space answer is kept with the model state its evidence was read at; unknown, not at all.
+      const basisId =
+        read === SPACE_QUERY_READ
+          ? yield* spaceBasisOf(publication.answer.value)
+          : Option.some(undefined);
       const encoded = yield* Effect.try({
         try: () => encodeJsonBytes(publication.answer),
         catch: () => undefined,
       }).pipe(Effect.option);
-      if (Option.isSome(encoded) && encoded.value.byteLength <= stagedBudget) {
+      if (
+        Option.isSome(basisId) &&
+        Option.isSome(encoded) &&
+        encoded.value.byteLength <= stagedBudget
+      ) {
         const landed = yield* Effect.forEach([encoded.value, ...retained], (bytes) =>
           blobs.put(bytes, true),
         ).pipe(Effect.option);
@@ -390,6 +438,7 @@ export const makeCheckpointHistory: Effect.Effect<
             blobSha: landed.value[0]!.sha256,
             sizeBytes: encoded.value.byteLength,
             inputs: publication.inputs,
+            ...(basisId.value ? { basisId: basisId.value } : {}),
           };
       }
     }
@@ -468,7 +517,7 @@ export const makeCheckpointHistory: Effect.Effect<
       uncertain.has(document) || pending.some((row) => "every" in row.pending)
         ? "every"
         : new Set(pending.map((row) => row.slot));
-    const pubEntries = pending.flatMap(({ slot, pending: row }) => {
+    const keptEntries = pending.flatMap(({ slot, pending: row }) => {
       if (!("blobSha" in row)) return [];
       const split = slot.indexOf("\0");
       return [
@@ -478,14 +527,10 @@ export const makeCheckpointHistory: Effect.Effect<
           inputs: row.inputs,
           blobSha: row.blobSha,
           sizeBytes: row.sizeBytes,
+          basisId: row.basisId,
         },
       ];
     });
-    const sealing = new Set(pubEntries.map((entry) => slotKey(entry.read, entry.argsKey)));
-    // Consumed Work bytes landed durably with their keep, before its row named them.
-    const consumedRefs = pubEntries.flatMap((entry) =>
-      entry.inputs.work.map((w) => ({ blobSha: w.sha256 as Sha256, sizeBytes: w.sizeBytes })),
-    );
 
     // Membership is one watermark, O(1) per point: the document's observed captures committed
     // before this seal. The resolver applies it (document, observed origin, `commitSeq`).
@@ -499,8 +544,8 @@ export const makeCheckpointHistory: Effect.Effect<
           }),
       ),
     );
-    // The model state the point was sealed at: the last capture committed at or below the
-    // watermark in the document's live opening. None open, or none captured there, attests none.
+    // The model state the point was sealed at: the capture Revit read last, among those committed at
+    // or below the watermark in the document's live opening. None open or captured attests none.
     const opening = yield* openingOf(document);
     const atOpening =
       opening === null
@@ -516,7 +561,14 @@ export const makeCheckpointHistory: Effect.Effect<
             ),
           );
     const basisId =
-      lastCommitted(atOpening.filter((r) => r.commitSeq <= observedThrough))?.basisId ?? null;
+      newestRead(atOpening.filter((r) => r.commitSeq <= observedThrough))?.basisId ?? null;
+    // Asked, but given at another model state: not sealed, so its older answer is withdrawn too.
+    const pubEntries = keptEntries.filter((entry) => standsAt(entry.read, entry.basisId, basisId));
+    const sealing = new Set(pubEntries.map((entry) => slotKey(entry.read, entry.argsKey)));
+    // Consumed Work bytes landed durably with their keep, before its row named them.
+    const consumedRefs = pubEntries.flatMap((entry) =>
+      entry.inputs.work.map((w) => ({ blobSha: w.sha256 as Sha256, sizeBytes: w.sizeBytes })),
+    );
 
     // Read current document Work from AuthorityDb (zero Revit/home re-reads), through its owner.
     const currentWork = yield* authority
@@ -546,6 +598,7 @@ export const makeCheckpointHistory: Effect.Effect<
         blobSha: entry.blobSha,
         sizeBytes: entry.sizeBytes,
         inputs: entry.inputs,
+        basisId: entry.basisId,
       }),
     );
     const workRefJsons = workEntries.map((entry) =>
@@ -781,13 +834,19 @@ export const makeCheckpointHistory: Effect.Effect<
         const oldest = firstRetained
           ? Number.parseInt(firstRetained.key.slice(docPrefixStart.length), 10)
           : seq;
+        // A standing Space answer given at another model state than this point's ends here, as if
+        // asked again with no answer kept.
+        const foreign = standingAt(documentRows(tx, document, SPACE_QUERY_READ), seq - 1)
+          .filter((row) => !standsAt(SPACE_QUERY_READ, refBasisOf(row.value), basisId))
+          .map((row) => row.slot);
+        const asked = askedSlots === "every" ? "every" : new Set([...askedSlots, ...foreign]);
         const answerRows =
           evictTargets.length > 0 ||
-          askedSlots === "every" ||
-          [...askedSlots].some((slot) => !sealing.has(slot))
+          asked === "every" ||
+          [...asked].some((slot) => !sealing.has(slot))
             ? documentRows(tx, document)
             : [];
-        const withdrawn = withdrawals(answerRows, askedSlots, seq, sealing);
+        const withdrawn = withdrawals(answerRows, asked, seq, sealing);
         const deadAnswers =
           evictTargets.length > 0
             ? prunable(

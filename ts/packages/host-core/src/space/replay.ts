@@ -26,12 +26,7 @@ import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-typ
 import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import {
-  HEAVY_READ_KINDS,
-  bytesCacheCodec,
-  cacheKey,
-  jsonCacheCodec,
-} from "../cache/heavy-read-cache.ts";
+import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   SpaceRunner,
@@ -52,6 +47,15 @@ import {
   type SpaceObservationManifest,
   type VerifiedSpaceObservation,
 } from "./observations.ts";
+import {
+  materializePicture,
+  missingPicture,
+  projectionKey,
+  spaceProjectionCodec,
+  spaceProjectionId,
+  spaceSceneCacheKey,
+  withRecipe,
+} from "./recipes.ts";
 
 /** The `inputSchema` of a manifest whose `replay` is a C# `SpaceObservationSnapshot` v1. */
 export const SPACE_SNAPSHOT_INPUT_SCHEMA = "pe.space-snapshot/1";
@@ -143,28 +147,6 @@ const evidenceOf = (value: unknown): Record<string, unknown> | null => {
   const evidence = (value as { evidence?: unknown }).evidence;
   return evidence && typeof evidence === "object" ? (evidence as Record<string, unknown>) : null;
 };
-
-/** The disposable cache key of a PSC1 picture with no retained capture, by its own digest. */
-export const spaceSceneCacheKey = (sha256: string) =>
-  cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
-
-/** Cache ids are unique per kind: an evidence set (IDs in replay order) projects many scenes. */
-export const spaceProjectionId = (observationIds: ReadonlyArray<string>, scene: string) =>
-  sha256Hex(JSON.stringify([...observationIds, scene]));
-
-/** A projection's public answer (receipt and its own omissions), retained beside its bytes. */
-export type SpaceProjection = z.output<typeof spaceSceneAnswerSchema>;
-const spaceProjectionCodec = jsonCacheCodec((raw) => spaceSceneAnswerSchema.parse(raw));
-const projectionKey = (id: string) => cacheKey(HEAVY_READ_KINDS.spaceProjection, "projection", id);
-
-/** The retained public answer of one projection, or none once evicted. */
-export const readSpaceProjection = Effect.fn("Space.readProjection")(function* (id: string) {
-  return yield* (yield* HeavyReadCache).byId(
-    HEAVY_READ_KINDS.spaceProjection,
-    id,
-    spaceProjectionCodec,
-  );
-});
 
 /**
  * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
@@ -345,11 +327,14 @@ export const querySpace = Effect.fn("Space.query")(function* (
         (input.observationId === undefined ||
           (ids.length === 1 && ids[0] === input.observationId)) &&
         (!basis || (own !== null && basisConflicts(basis, own.basis as typeof basis).length === 0))
-      )
-        return {
-          ...original,
-          selection: { intent: "saved", point, laterEvidence: [] },
-        } satisfies SpaceQueryResult;
+      ) {
+        const selection = { intent: "saved", point, laterEvidence: [] } as const;
+        // A saved picture stands only while its exact bytes can still be served or re-drawn.
+        const gone =
+          original.kind === "scene" ? yield* missingPicture(original.answer, redraw) : null;
+        if (gone) return gapResult(kind, selection, own, gone);
+        return { ...original, selection } satisfies SpaceQueryResult;
+      }
       if (input.intent === "saved")
         return yield* refused(
           "history.unavailable",
@@ -380,8 +365,17 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.record ? provenanceOf([resolution.record], null) : null,
       resolution.gap,
     );
-  return yield* replaySet(input, resolution.records, label);
+  const result = yield* replaySet(input, resolution.records, label);
+  // Picture bytes are disposable: what re-draws them is durable before the answer is given.
+  return yield* withRecipe(input.question, resolution.records, result);
 });
+
+/** A recipe re-drawn over exactly its captures (no selection, no Revit): the digest drawn now. */
+const redraw = (records: EvidenceSet, question: SpaceQueryInput["question"]) =>
+  Effect.map(replaySet({ question } as SpaceQueryInput, records, OBSERVED_LABEL), (r) =>
+    r.kind === "scene" && r.answer ? r.answer.artifact.id : null,
+  );
+const OBSERVED_LABEL: SelectionLabel = { intent: "saved", point: null, laterEvidence: [] };
 
 /** Every capture verified, then one replay: Pe.Space composes the set against its sources. */
 const replaySet = Effect.fn("Space.replaySet")(function* (
@@ -582,17 +576,17 @@ export const drawsFocus = (header: Psc1Header, subject: string) =>
   });
 
 /**
- * One PSC1 picture by digest: the retained capture's verified bytes first, then the disposable
- * cache. A retained byte that fails its digest is `corrupt` (never served, never replaced from
- * the cache); bytes that are not a PSC1 picture are not a scene.
+ * One PSC1 picture by digest: the retained capture's verified bytes first, then the projected
+ * picture's one materializer (cached, else re-drawn from its recipe). A retained byte that fails its
+ * digest is `corrupt` (never served, never replaced); bytes that are not a PSC1 picture are not a scene.
  */
 export const readSpaceScene = Effect.fn("Space.readScene")(function* (sha256: string) {
   const retained = yield* (yield* SpaceObservations).readVerifiedBlob(sha256 as never);
   if (retained.kind === "corrupt") return retained;
   if (retained.kind === "verified")
     return isPsc1(retained.bytes) ? retained : ({ kind: "missing" } as const);
-  const cached = yield* (yield* HeavyReadCache).get(spaceSceneCacheKey(sha256), bytesCacheCodec);
-  return Option.isSome(cached) && cached.value.blob.sha256 === sha256 && isPsc1(cached.value.value)
-    ? ({ kind: "verified", bytes: cached.value.value } as const)
+  const drawn = yield* materializePicture(sha256, redraw);
+  return Option.isSome(drawn) && isPsc1(drawn.value)
+    ? ({ kind: "verified", bytes: drawn.value } as const)
     : ({ kind: "missing" } as const);
 });

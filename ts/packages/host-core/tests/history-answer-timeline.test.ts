@@ -27,6 +27,11 @@ import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer } from "./in-memory-layer.ts";
 
 const DOC = documentKeySchema.parse("project:answer-timeline");
+/**
+ * A read with no Space model state: these pin History's timeline itself. A `space.query` answer is
+ * also kept only with the model state its evidence was read at (host `scene-seam-s4` tests).
+ */
+const READ = "timeline.read";
 const OTHER = documentKeySchema.parse("project:answer-timeline-other");
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -54,7 +59,7 @@ const keepAnswer = (argsKey: string, i: number) =>
   Effect.gen(function* () {
     yield* (yield* CheckpointHistory).keep(
       DOC,
-      { read: "space.query", argsKey, answer: answer(i), inputs: NO_INPUTS },
+      { read: READ, argsKey, answer: answer(i), inputs: NO_INPUTS },
       [],
     );
     // Keeps are off the read path (a full queue drops them); here asks arrive one at a time.
@@ -188,7 +193,7 @@ effectTest("R2-f a re-ask the full keep queue drops never resurrects its older a
     const small = (argsKey: string, i: number) =>
       history.keep(
         DOC,
-        { read: "space.query", argsKey, answer: { ...answer(i), value: i }, inputs: NO_INPUTS },
+        { read: READ, argsKey, answer: { ...answer(i), value: i }, inputs: NO_INPUTS },
         [],
       );
     yield* Effect.forEach(

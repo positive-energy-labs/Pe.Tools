@@ -200,10 +200,19 @@ const recordSchema = z.strictObject({
   commitSeq: z.int().positive(),
 });
 export type SpaceObservationRecord = z.output<typeof recordSchema>;
-/** The capture this host committed last among `records`: its newest learned model state. */
-export const lastCommitted = (records: ReadonlyArray<SpaceObservationRecord>) =>
-  records.reduce<SpaceObservationRecord | undefined>(
-    (last, r) => (last === undefined || r.commitSeq > last.commitSeq ? r : last),
+/**
+ * The newest model state among captures of ONE opening: the capture Revit read last. One opening is
+ * one Revit process and one clock, so its read time orders it truly; commit order does not (two
+ * ingests race), and only breaks an exact tie. Never across openings (`rev-s1-commit-order-newest`).
+ */
+export const newestRead = (atOpening: ReadonlyArray<SpaceObservationRecord>) =>
+  atOpening.reduce<SpaceObservationRecord | undefined>(
+    (last, r) =>
+      last === undefined ||
+      r.observedAt > last.observedAt ||
+      (r.observedAt === last.observedAt && r.commitSeq > last.commitSeq)
+        ? r
+        : last,
     undefined,
   );
 
