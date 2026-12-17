@@ -233,15 +233,16 @@ describe("a live scene question's own capture", () => {
           503,
           "revit.busy",
         ]);
-        // The web reads the problem exactly as its host client does, then decides with the shared rule.
+        // Read exactly as the web's host client reads it: the problem's `refusal.code` is the field
+        // the Picture's retry (`scene-source.ts`) compares with the shared code.
         const failure = await readPeError(
           new Response(refused.text, {
             status: refused.status,
             headers: { "content-type": "application/problem+json" },
           }),
         );
-        const { isRevitBusy } = await import("@pe/host-contracts/operation-types");
-        expect(isRevitBusy(failure.details), "the caller's retry rule fires").toBe(true);
+        const { REVIT_BUSY } = await import("@pe/host-contracts/operation-types");
+        expect((failure.details as { refusal?: { code?: string } }).refusal?.code).toBe(REVIT_BUSY);
         busy = false;
         const answered = await ask(sceneQuestion(["duct-a"], "meshes"));
         expect(answered.json.status, JSON.stringify(answered.json.gap)).toBe("answered");

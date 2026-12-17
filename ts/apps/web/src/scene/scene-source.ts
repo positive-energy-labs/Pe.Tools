@@ -9,7 +9,7 @@
  * included; an inactive source holds neither buffers nor request descriptors.
  */
 import { useMemo, useSyncExternalStore } from "react";
-import { HostCallError, isRevitBusy, type OpRequestOf } from "@pe/host-contracts/operation-types";
+import { HostCallError, REVIT_BUSY, type OpRequestOf } from "@pe/host-contracts/operation-types";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { callHostRpc } from "#/host/client";
@@ -45,7 +45,9 @@ const PENDING: Snapshot = { state: "pending" };
  * other refusal or failure is final. */
 const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
-const isBusy = (error: unknown) => error instanceof HostCallError && isRevitBusy(error.problem);
+const isBusy = (error: unknown) =>
+  error instanceof HostCallError &&
+  (error.problem?.refusal as { code?: unknown } | undefined)?.code === REVIT_BUSY;
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done, fail) => {
     const timer = setTimeout(done, ms);

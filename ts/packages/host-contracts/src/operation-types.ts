@@ -1143,12 +1143,10 @@ const hostProblemDetailsSchema = Schema.Record(Schema.String, Schema.Unknown);
 
 type HostProblemDetails = Schema.Schema.Type<typeof hostProblemDetailsSchema>;
 
-/** The one transient refusal: Revit's queue would not take the call now (never dispatched), so the
- * same call may be asked again later. Every other refusal is final. */
+/** The one transient refusal (a `/call` problem's `refusal.code`): Revit's queue would not take
+ * the call now (never dispatched), so the same call may be asked again later. Every other refusal
+ * is final. */
 export const REVIT_BUSY = "revit.busy";
-/** Whether a `/call` problem (the error details a client reads) is Revit's busy refusal. */
-export const isRevitBusy = (problem: unknown) =>
-  (problem as { refusal?: { code?: unknown } } | null | undefined)?.refusal?.code === REVIT_BUSY;
 
 export class HostCallError extends Error {
   readonly status: number;

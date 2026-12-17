@@ -216,8 +216,11 @@ try {
     p[2]! >= b.minZ - 0.01 &&
     p[2]! <= b.maxZ + 0.01;
   /* ── 2. Pick the duct, then the beam ────────────────────────────────────────────────────── */
-  const pickDuct = () =>
-    pick(page, sceneBounds, [seed.boxes["duct-a"]], (now) => now.subject === seed.subject);
+  // Aim at the duct's top face, clear of the beam above it: a crossing up to the beam starts off the
+  // face that looks at it (from a side face the path would climb back over the duct's edge).
+  const duct = seed.boxes["duct-a"];
+  const ductTop = { ...duct, minX: 1, maxX: 4, minZ: duct.maxZ };
+  const pickDuct = () => pick(page, sceneBounds, [ductTop], (now) => now.subject === seed.subject);
   s = await pickDuct();
   // The duct is drawn over much of the beam: a pick that lands on the duct again is undone.
   s = await pick(
@@ -232,7 +235,7 @@ try {
   );
   const path = s.path as number[][];
   log(`path ${JSON.stringify(path)}`);
-  assert.ok(!on(seed.boxes["duct-a"], path[0]!), "the path starts in free air, off the duct");
+  assert.ok(path[0]![2]! > duct.maxZ, "the path starts in free air, above the duct's top face");
 
   /* ── 3. Sweep: the engine's answer, and Pea's for the same path ─────────────────────────── */
   await press(page, { role: "button", name: "Sweep", within: SEEN });
