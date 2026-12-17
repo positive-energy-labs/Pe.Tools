@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
+import { Route as CrossingRouteImport } from "./routes/crossing";
 import { Route as DesignSystemRouteImport } from "./routes/design-system";
 import { Route as DuctLossRouteImport } from "./routes/duct-loss";
 import { Route as DuctSystemsRouteImport } from "./routes/duct-systems";
@@ -35,6 +36,11 @@ const IndexRoute = IndexRouteImport.update({
 const ChangePictureRoute = ChangePictureRouteImport.update({
   id: "/change-picture",
   path: "/change-picture",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const CrossingRoute = CrossingRouteImport.update({
+  id: "/crossing",
+  path: "/crossing",
   getParentRoute: () => rootRouteImport,
 } as any);
 const DesignSystemRoute = DesignSystemRouteImport.update({
@@ -116,6 +122,7 @@ const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/crossing": typeof CrossingRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
   "/duct-systems": typeof DuctSystemsRoute;
@@ -135,6 +142,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/crossing": typeof CrossingRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
   "/duct-systems": typeof DuctSystemsRoute;
@@ -155,6 +163,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/crossing": typeof CrossingRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
   "/duct-systems": typeof DuctSystemsRoute;
@@ -176,6 +185,7 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/change-picture"
+    | "/crossing"
     | "/design-system"
     | "/duct-loss"
     | "/duct-systems"
@@ -195,6 +205,7 @@ export interface FileRouteTypes {
   to:
     | "/"
     | "/change-picture"
+    | "/crossing"
     | "/design-system"
     | "/duct-loss"
     | "/duct-systems"
@@ -214,6 +225,7 @@ export interface FileRouteTypes {
     | "__root__"
     | "/"
     | "/change-picture"
+    | "/crossing"
     | "/design-system"
     | "/duct-loss"
     | "/duct-systems"
@@ -234,6 +246,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
+  CrossingRoute: typeof CrossingRoute;
   DesignSystemRoute: typeof DesignSystemRoute;
   DuctLossRoute: typeof DuctLossRoute;
   DuctSystemsRoute: typeof DuctSystemsRoute;
@@ -265,6 +278,13 @@ declare module "@tanstack/react-router" {
       path: "/change-picture";
       fullPath: "/change-picture";
       preLoaderRoute: typeof ChangePictureRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/crossing": {
+      id: "/crossing";
+      path: "/crossing";
+      fullPath: "/crossing";
+      preLoaderRoute: typeof CrossingRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/design-system": {
@@ -378,6 +398,7 @@ declare module "@tanstack/react-router" {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChangePictureRoute: ChangePictureRoute,
+  CrossingRoute: CrossingRoute,
   DesignSystemRoute: DesignSystemRoute,
   DuctLossRoute: DuctLossRoute,
   DuctSystemsRoute: DuctSystemsRoute,

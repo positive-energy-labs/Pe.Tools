@@ -64,8 +64,8 @@ async function psc1Metadata(url: string, headers: Record<string, string>) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-// use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-data.ts:110-123,
-// scene/artifact.ts:7. Record all HTTP, including streams and boot failures. Only picture work
+// use-read.ts:135-159, host-read.ts:64-77, host/client.ts:32-49, scene/scene-source.ts (`fetchScene`,
+// `Source.resolve`). Record all HTTP, including streams and boot failures. Only picture work
 // gates quiescence. A long-lived feed is reported in flight, never awaited.
 export function record(page: BrowserPage, target: string) {
   const calls: Call[] = [];
