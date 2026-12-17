@@ -3,7 +3,10 @@
  * Zero mocks: a real desktop host (real `pe.db`, CAS, HTTP, MCP and Page doors) over a scripted Revit
  * transport, and the real built Linux `Pe.Space.Runner`.
  *
- * 1. Live, before any capture: a document-only ask has no engine plan, so it acquires nothing.
+ * 1. Live, before any capture: a focus-element scene ask without bounds cannot name a box and
+ *    returns a box-less `outside-reach` gap with zero Revit calls; the first live ask on a
+ *    never-captured opening consults the engine with zero evidence, acquires the engine's
+ *    `neededBox` once, and answers; repeating that ask makes zero Revit calls.
  * 2. A focus-element request (`revit.detail.space-scene`) leaves reusable evidence in host blobs.
  * 3. Live asks inside that capture answer with zero Revit calls and are kept as saved answers.
  * 4. Live asks outside it: the engine answers `outside-reach` naming `neededBox`, and the host
@@ -141,14 +144,50 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           return res.json as Record<string, any>;
         };
 
-        // 1. Nothing retained at this opening: the engine has no reach to name, so nothing is acquired.
-        const none = await liveAsk(QUESTIONS.census(0));
-        expect([none.status, none.gap?.kind, none.gap?.neededBox ?? null]).toEqual([
-          "gap",
-          "missing-observation",
-          null,
+        // 1. Nothing retained at this opening yet:
+        // (a) A focus-element scene ask without bounds cannot name a box without evidence: box-less
+        //     gap, zero Revit calls.
+        const focusSceneGap = await liveAsk({
+          kind: "scene",
+          scene: {
+            focus: [
+              {
+                documentKey: DOC,
+                placement: { hostDocumentKey: DOC, linkUniqueId: null },
+                subjectUniqueId: "beam-shared",
+              },
+            ],
+            contextPaddingFt: 15,
+            contextRepresentation: "meshes",
+          },
+        });
+        expect([
+          focusSceneGap.status,
+          focusSceneGap.gap?.kind,
+          focusSceneGap.gap?.neededBox ?? null,
+          focusSceneGap.provenance,
+        ]).toEqual(["gap", "outside-reach", null, null]);
+        expect(live.wire.keys(), "focus-element scene without bounds acquires nothing").toEqual([]);
+
+        // (b) First live ask on a never-captured opening: the engine names the exact required box
+        //     (here a slice band z0..z1, never the whole region), the host captures it once, and
+        //     answers; asking a second time makes zero Revit calls.
+        const firstQuestion = QUESTIONS.slice(-100);
+        const firstAnswer = await liveAsk(firstQuestion);
+        expect(asked, "first live ask captures the engine's slice band once").toEqual([
+          { minX: -100, minY: 0, minZ: 6.5, maxX: -68, maxY: 20, maxZ: 8.5 },
         ]);
-        expect(live.wire.keys(), "no engine plan, no acquisition").toEqual([]);
+        expect(firstAnswer.status, JSON.stringify(firstAnswer.gap)).toBe("answered");
+        expect(firstAnswer.provenance?.observationId).toMatch(/^[0-9a-f]{64}$/);
+        const wireAfterFirst = live.wire.count();
+        const secondAnswer = await liveAsk(firstQuestion);
+        expect([secondAnswer.status, secondAnswer.provenance?.observationId]).toEqual([
+          "answered",
+          firstAnswer.provenance.observationId,
+        ]);
+        expect(live.wire.count() - wireAfterFirst, "second live ask makes zero Revit calls").toBe(
+          0,
+        );
 
         // 2. A focus-element request: its staged capture becomes reusable evidence in host blobs.
         const occupied = stage(live.stateDir, {
@@ -393,4 +432,73 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
       rmSync(stateRoot, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("first live ask on a never-captured opening acquires the engine's box once and reuses it", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-space-first-ask-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    try {
+      const asked: Array<Record<string, number>> = [];
+      const live = await bootSpaceHost({
+        stateRoot,
+        doc: DOC,
+        fence: FENCE,
+        sessions: true,
+        reply: (key, body) => {
+          if (key !== "revit.detail.space-scene") return null;
+          const bounds = (body as { bounds?: Record<string, number> }).bounds;
+          if (!bounds) return null;
+          asked.push(bounds);
+          const staged = stage(live.stateDir, {
+            snapshot: snapshotOf({
+              token: `first-${asked.length}`,
+              revision: 9,
+              observedAt: "2026-12-16T11:00:00Z",
+              reach: bounds as unknown as Aabb,
+              sources: [hostSource(9)],
+              placed: [],
+              chunks: [],
+            }),
+          });
+          return { evidence: { documentKey: DOC, staging: staged.receipt } };
+        },
+      });
+      try {
+        const liveAsk = async (question: unknown) => {
+          const res = await live.http(
+            "/call",
+            { key: "space.query", request: { documentKey: DOC, question } },
+            human,
+            { document: DOC },
+          );
+          expect(res.status, res.text).toBe(200);
+          return res.json as Record<string, any>;
+        };
+
+        // First live ask on a brand-new opening with zero retained captures: engine plans the
+        // exact corridor box, host captures it once, answers, and reuses it on repeat.
+        const question = QUESTIONS.route(0);
+        const first = await liveAsk(question);
+        expect(asked, "first live ask captures the engine's route corridor once").toEqual([
+          { minX: 0, minY: 0, minZ: 0.5, maxX: 32, maxY: 20, maxZ: 11.5 },
+        ]);
+        expect(first.status, JSON.stringify(first.gap)).toBe("answered");
+        expect(first.provenance?.observationId).toMatch(/^[0-9a-f]{64}$/);
+
+        const wireAfterFirst = live.wire.count();
+        const second = await liveAsk(question);
+        expect([second.status, second.provenance?.observationId]).toEqual([
+          "answered",
+          first.provenance.observationId,
+        ]);
+        expect(live.wire.count() - wireAfterFirst, "second live ask makes zero Revit calls").toBe(
+          0,
+        );
+      } finally {
+        await live.close();
+      }
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

@@ -295,11 +295,14 @@ public sealed record SpaceReplayProvenance(
 );
 
 /// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.
+/// When <see cref="Snapshot" /> is null, the engine answers with zero evidence: it validates <see cref="Question" /> and always
+/// returns <see cref="SpaceReplayStatus.Gap" /> (<see cref="SpaceReplayGapKind.OutsideReach" /> naming the question's required
+/// <see cref="SpaceReplayGap.NeededBox" />, or a box-less gap when a question cannot name a box without evidence).
 /// Optional <see cref="AdditionalSnapshots" /> are composed with <see cref="Snapshot" /> only when all bases, transforms,
 /// worksets, and rules are proven compatible.</summary>
 public sealed record SpaceReplayRequest(
     int SchemaVersion,
-    SpaceObservationSnapshot Snapshot,
+    SpaceObservationSnapshot? Snapshot,
     SpaceReplayQuestion Question,
     string? ExpectedDocumentKey = null,
     DocumentOpenFence? ExpectedFence = null,
