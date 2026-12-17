@@ -11,6 +11,9 @@ namespace Pe.Space.Runner;
 /// Reads one versioned length-framed binary stdin payload, verifies sizes and SHA-256 digests,
 /// executes <see cref="SpaceReplay.Execute" />, writes typed JSON response to stdout, and writes
 /// structured diagnostics to stderr. Zero Revit dependencies.</summary>
+/// <remarks>Planned <c>--serve</c> contract: repeat the same PESR v1 requests on stdin until EOF between
+/// frames. Flush exactly one PESR v1 response per request, in order (UTF-8 response JSON and zero chunks).
+/// Malformed or truncated frames end the process with a nonzero exit and a stderr diagnostic.</remarks>
 public static class Program {
     private const int ExitOk = 0;
     private const int ExitInternalError = 1;
