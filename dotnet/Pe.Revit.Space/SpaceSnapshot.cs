@@ -1,83 +1,116 @@
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 
 namespace Pe.Revit.Space;
 
-/// <summary>One element an operation read: its outcome, and its whole source-local capture when it has one.</summary>
+/// <summary>One element an operation read: its outcome, whole source-local capture when it has one, and scene representation metadata.</summary>
 internal sealed record CapturedElement(
     long ElementId,
     string UniqueId,
     string? Category,
     ObservationKey? Key,
-    SessionAcquisition.LocalGeometry? Local,
-    Acquisition Acquisition
+    SpaceAcquisitionStore.LocalGeometry? Local,
+    Acquisition Acquisition,
+    long? CategoryId = null,
+    HeightRole? HeightRole = null,
+    SceneRun? Run = null,
+    SceneOrientedBox? OrientedBox = null
 );
 
 /// <summary>
 ///     The immutable, replayable record of what one live acquisition actually searched (<see cref="SpaceObservationSnapshot" />),
 ///     taken from the operation's own world during that acquisition. Never inferred from visible rows, a union box or a later
-///     lookup in evictable session memory. An element read without a whole source-local capture (cropped, or a document
-///     inside a transaction) is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
+///     lookup in evictable session memory. An element read without a whole source-local capture (inside a transaction)
+///     is exported as <see cref="AcquisitionOutcome.Partial" />, so replay treats it as a gap.
 /// </summary>
 internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
     /// <summary>Null when the acquisition searched no complete region: nothing is replayable, and nothing is claimed.</summary>
-    internal static Export? From(World world, SpatialEvidence evidence) {
-        if (evidence.SearchedRegion is not { } region) return null;
+    internal static Export? From(World world, SpatialEvidence evidence, SceneLevels? levels = null) =>
+        evidence.SearchedRegion is { } region
+            ? Build(world, region, evidence.ObservedAt, evidence.Coverage, levels)
+            : null;
+
+    /// <summary>Builds a snapshot export for unified <see cref="SceneProjector" /> execution even when the scene did not
+    ///     cover one complete region (focus-only or proximity); caller still stages <c>snapshot.json</c> only when
+    ///     <c>evidence.SearchedRegion is not null</c>.</summary>
+    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels, Aabb projectionBounds) =>
+        Build(world, evidence.SearchedRegion ?? world.AskedRegion(projectionBounds, curves: false),
+            evidence.ObservedAt, evidence.Coverage, levels);
+
+    private static Export Build(
+        World world,
+        SearchedRegion region,
+        DateTime observedAt,
+        IReadOnlyList<CoverageGap> coverage,
+        SceneLevels? levels
+    ) {
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
         var sources = new List<PlacedSourceSnapshot>(region.Sources.Count);
         for (var index = 0; index < region.Sources.Count; index++) {
             var observed = region.Sources[index];
             var partition = world.Partitions.FirstOrDefault(p => p.Placement == observed.Placement);
             if (partition is null) {
-                // An unread placement: replay refuses it as an unloaded source before reading any element.
-                sources.Add(new PlacedSourceSnapshot(index, SourceKind.RevitLink, observed.Placement, observed.DocumentKey, []));
+                var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == observed.Placement.LinkUniqueId);
+                sources.Add(new PlacedSourceSnapshot(index, SourceKind.RevitLink, observed.Placement, observed.DocumentKey, [],
+                    unread?.LinkInstanceId, unread?.Name, null));
                 continue;
             }
             var captured = new Dictionary<string, CapturedElement>(StringComparer.Ordinal);
             foreach (var c in partition.Captured)
-                if (!captured.TryGetValue(c.UniqueId, out var seen) || seen.Local is null) captured[c.UniqueId] = c;
+                if (!captured.TryGetValue(c.UniqueId, out var seen) || (seen.Local is null && seen.Run is null && seen.OrientedBox is null))
+                    captured[c.UniqueId] = c;
             var elements = new List<PlacedElementRef>();
             foreach (var subject in partition.Outcomes.GroupBy(a => a.SubjectUniqueId, StringComparer.Ordinal)) {
                 var worst = subject.OrderBy(Severity).First();
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);
+                var category = c?.Category;
+                var categoryId = c?.CategoryId;
+                var heightRole = c?.HeightRole;
+                var run = c?.Run;
+                var orientedBox = c?.OrientedBox;
+
                 if (worst.Outcome != AcquisitionOutcome.Acquired || worst.Reason != AcquisitionReason.None) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, worst.Outcome, worst.Reason,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
                 if (c?.Local is not { } local || c.Key is not { } key) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Partial, AcquisitionReason.None, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Partial, AcquisitionReason.None,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
                 if (local.Rows.Length == 0) {
-                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Empty, AcquisitionReason.None, hostBox));
+                    elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Empty, AcquisitionReason.None,
+                        hostBox, category, categoryId, heightRole, run, orientedBox));
                     continue;
                 }
-                // One chunk per source-local element version: reuse already-encoded PESG bytes across placements and resumed slices.
+                // One chunk per source-local element version, lazily memoized on the single SpaceAcquisitionStore entry.
                 if (!byKey.TryGetValue(key, out var chunk)) {
-                    if (partition.CanUseSession && SessionAcquisition.TryGetEncodedChunk(partition.SessionScope, key, out var cachedChunk)) {
-                        chunk = cachedChunk;
-                    } else {
-                        chunk = SpaceGeometryChunkCodec.Encode(key, c.Category ?? local.Rows[0].Category, local.Rows,
-                            local.Triangles.Select(t => t.AsTriangle()).ToArray(), GeometryCoordinatePrecision.Float32);
-                        if (partition.CanUseSession)
-                            SessionAcquisition.RecordEncodedChunk(partition.SessionScope, key, chunk);
-                    }
+                    chunk = SpaceAcquisitionStore.GetOrEncodeChunk(
+                        partition.SessionScope,
+                        key,
+                        category ?? local.Rows[0].Category,
+                        local,
+                        partition.CanUseSession);
                     byKey[key] = chunk;
                 }
-                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, hostBox));
+                elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None,
+                    hostBox, category ?? local.Rows[0].Category, categoryId, heightRole, run, orientedBox));
             }
-            sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements));
+            sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements,
+                partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
-        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray());
+        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", observedAt,
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels);
         return new Export(snapshot, chunks);
     }
 

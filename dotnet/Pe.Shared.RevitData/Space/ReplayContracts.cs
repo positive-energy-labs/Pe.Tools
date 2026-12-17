@@ -94,14 +94,20 @@ public sealed record GeometryChunkRef(
     int FormatVersion = SpaceReplayProtocol.ChunkFormatVersion
 );
 
-/// <summary>One element observed under a specific placement, referencing a content-addressed local geometry chunk when acquired.</summary>
+/// <summary>One element observed under a specific placement, referencing a content-addressed local geometry chunk when acquired,
+/// or carrying its parametric run / oriented-box representation for unified scene projection.</summary>
 public sealed record PlacedElementRef(
     long ElementId,
     string SubjectUniqueId,
     string? ChunkSha256,
     AcquisitionOutcome Outcome,
     AcquisitionReason Reason,
-    Aabb? HostBox = null
+    Aabb? HostBox = null,
+    string? Category = null,
+    long? CategoryId = null,
+    HeightRole? HeightRole = null,
+    SceneRun? Run = null,
+    SceneOrientedBox? OrientedBox = null
 );
 
 /// <summary>All elements observed through one placement (host or linked document instance).</summary>
@@ -110,7 +116,10 @@ public sealed record PlacedSourceSnapshot(
     SourceKind Kind,
     Placement Placement,
     string? DocumentKey,
-    IReadOnlyList<PlacedElementRef> Elements
+    IReadOnlyList<PlacedElementRef> Elements,
+    long? LinkInstanceId = null,
+    string? Name = null,
+    string? SdkSource = null
 );
 
 /// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
@@ -128,7 +137,8 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
-    IReadOnlyList<SearchedRegion>? Regions = null
+    IReadOnlyList<SearchedRegion>? Regions = null,
+    SceneLevels? Levels = null
 );
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
@@ -187,12 +197,65 @@ public sealed record CorridorQueryAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
-/// <summary>Focus by placed subject (source document, host/link placement and UniqueId), in host feet.</summary>
-public sealed record SceneReplayRequest(IReadOnlyList<SubjectExclusion> Focus, double ContextPaddingFt,
-    SceneContextRepresentation ContextRepresentation, int MaxTriangles = 1500000);
+/// <summary>Focus by placed subject (source document, host/link placement and UniqueId), or explicit bounds, in host feet.
+/// C# owns the validation bounds so TypeScript never hand-rolls a second copy.</summary>
+public sealed record SceneReplayRequest(
+    IReadOnlyList<SubjectExclusion> Focus,
+    double ContextPaddingFt,
+    SceneContextRepresentation ContextRepresentation,
+    int MaxTriangles = SceneReplayRequest.DefaultMaxTriangles,
+    Aabb? Bounds = null
+) {
+    public const int MinTriangles = 1;
+    public const int DefaultMaxTriangles = 1_500_000;
+    public const int MaxAllowedTriangles = 3_000_000;
+    public const double MinContextPaddingFt = 0;
+    public const double MaxContextPaddingFt = 1_000;
 
-/// <summary>Bounded receipt and explicit coverage gaps. Artifact.Evidence.Staging carries the private PSC1 handoff.</summary>
-public sealed record SceneReplayAnswer(SceneArtifact Artifact, IReadOnlyList<CoverageGap> Omissions);
+    public string? Validate() {
+        if (this.MaxTriangles is < MinTriangles or > MaxAllowedTriangles)
+            return $"maxTriangles must be between {MinTriangles} and {MaxAllowedTriangles}.";
+        if (!Enum.IsDefined(typeof(SceneContextRepresentation), this.ContextRepresentation))
+            return "contextRepresentation must be overview, none or meshes.";
+        if (double.IsNaN(this.ContextPaddingFt) || double.IsInfinity(this.ContextPaddingFt)
+            || this.ContextPaddingFt < MinContextPaddingFt || this.ContextPaddingFt > MaxContextPaddingFt)
+            return $"contextPaddingFt must be between {MinContextPaddingFt} and {MaxContextPaddingFt}.";
+        if (this.Bounds is { } b) {
+            if (double.IsNaN(b.MinX) || double.IsInfinity(b.MinX)
+                || double.IsNaN(b.MinY) || double.IsInfinity(b.MinY)
+                || double.IsNaN(b.MinZ) || double.IsInfinity(b.MinZ)
+                || double.IsNaN(b.MaxX) || double.IsInfinity(b.MaxX)
+                || double.IsNaN(b.MaxY) || double.IsInfinity(b.MaxY)
+                || double.IsNaN(b.MaxZ) || double.IsInfinity(b.MaxZ)
+                || b.MinX >= b.MaxX || b.MinY >= b.MaxY || b.MinZ >= b.MaxZ)
+                return "bounds must be finite ordered host-internal-ft bounds.";
+        }
+        var hasFocus = this.Focus is { Count: > 0 };
+        if (!hasFocus && this.Bounds is null)
+            return "Scene projection requires at least one focus subject or explicit bounds.";
+        if (hasFocus) {
+            foreach (var f in this.Focus) {
+                if (f is null || string.IsNullOrWhiteSpace(f.DocumentKey)
+                    || f.Placement is null || string.IsNullOrWhiteSpace(f.Placement.HostDocumentKey)
+                    || string.IsNullOrWhiteSpace(f.SubjectUniqueId))
+                    return "Every focus subject must name a documentKey, placement, and subjectUniqueId.";
+            }
+        }
+        return null;
+    }
+}
+
+/// <summary>Bounded receipt, explicit coverage/projection gaps, and focus verification for host pin binding.
+/// Artifact.Evidence.Staging carries the private PSC1 handoff.</summary>
+public sealed record SceneReplayAnswer(
+    SceneArtifact Artifact,
+    IReadOnlyList<CoverageGap> Omissions,
+    IReadOnlyList<SubjectExclusion>? DrawnFocus = null,
+    IReadOnlyList<SubjectExclusion>? MissingFocus = null,
+    bool AllFocusDrawn = false,
+    bool Truncated = false,
+    string? LimitReason = null
+);
 
 /// <summary>Tagged question union executed by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>
 public sealed record SpaceReplayQuestion(

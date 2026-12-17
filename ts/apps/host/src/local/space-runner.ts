@@ -1,4 +1,3 @@
-import { productInstallLayout } from "@pe/host-contracts/contracts";
 import {
   SpaceRunner,
   SpaceRunnerError,
@@ -7,8 +6,8 @@ import {
 } from "@pe/host-core";
 import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { Effect, Layer } from "effect";
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 
 const FRAME_MAGIC = new Uint8Array([0x50, 0x45, 0x53, 0x52]); // "PESR"
@@ -18,11 +17,11 @@ const MAX_JSON_BYTES = 32 * 1024 * 1024;
 const MAX_CHUNK_COUNT = 100_000;
 const MAX_SINGLE_CHUNK_BYTES = 64 * 1024 * 1024;
 const MAX_TOTAL_PAYLOAD_BYTES = 256 * 1024 * 1024;
-const MAX_STDOUT_BYTES = 32 * 1024 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 250;
 const KILL_DEADLINE_MS = 5_000;
+const MAX_CONSECUTIVE_CRASHES = 3;
 
 const textEncoder = new TextEncoder();
 
@@ -33,23 +32,87 @@ export interface SpaceRunnerCommand {
 
 export interface DesktopSpaceRunnerOptions {
   /** Desktop host lane and roots for verified installed-root binary resolution. */
-  readonly config?: Pick<DesktopHostConfigValue, "lane" | "installedRoot" | "sourceRoot">;
+  readonly config?: Pick<DesktopHostConfigValue, "lane" | "installedRoot" | "sourceRoot"> & {
+    readonly rootPath?: string;
+  };
   /** Explicit runner command override for dev/test harnesses (never searched via PATH or cwd). */
   readonly command?: SpaceRunnerCommand;
+  /** Optional private staging directory passed to `Pe.Space.Runner --serve --staging-root`. */
+  readonly stagingRoot?: string;
   /** Default per-request execution timeout in milliseconds (bounded; defaults to 30_000). */
   readonly defaultTimeoutMs?: number;
+  /** Maximum consecutive unexpected crashes before failing closed (defaults to 3). */
+  readonly maxConsecutiveCrashes?: number;
   /** Optional hook invoked immediately after child spawn with the OS child PID (for observability/tests). */
   readonly onSpawn?: (pid: number) => void;
+}
+
+interface PayloadsManifest {
+  readonly payloads?: ReadonlyArray<{
+    readonly type?: unknown;
+    readonly name?: unknown;
+    readonly entry?: unknown;
+  }>;
+}
+
+const runnerErr = (
+  code: SpaceRunnerError["code"],
+  message: string,
+  extra?: { stderr?: string; exitCode?: number },
+) => new SpaceRunnerError({ code, message, ...extra });
+
+function isExistingFile(filePath: string): boolean {
+  try {
+    return existsSync(filePath) && statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveInstalledEntryFromManifest(
+  root: string,
+  manifestPath: string,
+): string | SpaceRunnerError {
+  let manifest: PayloadsManifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as PayloadsManifest;
+  } catch (error) {
+    return runnerErr(
+      "unavailable",
+      `Installed root '${root}' has unreadable product.payloads.json: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const spacePayload = Array.isArray(manifest.payloads)
+    ? manifest.payloads.find((p) => p?.type === "VersionedApp" && p?.name === "space")
+    : undefined;
+  const entry = typeof spacePayload?.entry === "string" ? spacePayload.entry.trim() : "";
+  if (
+    !entry ||
+    isAbsolute(entry) ||
+    entry.includes("..") ||
+    entry.includes("/") ||
+    entry.includes("\\")
+  ) {
+    return runnerErr(
+      "unavailable",
+      `Installed root '${root}' product.payloads.json is missing a valid VersionedApp:space entry.`,
+    );
+  }
+  const installedExe = resolve(root, "bin", "space", entry);
+  const rel = relative(root, installedExe);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    return runnerErr("unavailable", `Resolved space runner path escapes installed root '${root}'.`);
+  }
+  return installedExe;
 }
 
 /**
  * Resolve the `Pe.Space.Runner` executable without EVER falling back to `cwd`, `PATH`, or an
  * unverified checkout.
  * - Explicit `command` (dev/test harnesses): requires an absolute path to an existing file.
- * - Installed lane: verifies `<installedRoot>/product.payloads.json` exists and resolves ONLY
- *   `<installedRoot>/<productInstallLayout["VersionedApp:space"]>` (`bin/space/Pe.Space.Runner.exe`).
- * - Dev lane without explicit `command`: checks only the checkout's own built runner under
- *   `<sourceRoot>/dotnet/Pe.Space.Runner/bin/...`.
+ * - Installed lane: reads `<installedRoot>/product.payloads.json` and resolves ONLY its declared
+ *   `VersionedApp` `"space"` entry under `<installedRoot>/bin/space/<entry>` — zero repo-relative paths.
+ * - Dev lane without explicit `command`: checks only `<sourceRoot>/dotnet/Pe.Space.Runner/bin/...`.
  */
 export function resolveSpaceRunnerExecutable(
   options: Pick<DesktopSpaceRunnerOptions, "config" | "command">,
@@ -58,105 +121,73 @@ export function resolveSpaceRunnerExecutable(
     if (options.command) {
       const exe = options.command.executable;
       if (!exe || !isAbsolute(exe)) {
-        return {
-          ok: false as const,
-          error: new SpaceRunnerError({
-            code: "unavailable",
-            message: `Space runner command must be an absolute path, got '${exe}'.`,
-          }),
-        };
+        return runnerErr(
+          "unavailable",
+          `Space runner command must be an absolute path, got '${exe}'.`,
+        );
       }
       if (!isExistingFile(exe)) {
-        return {
-          ok: false as const,
-          error: new SpaceRunnerError({
-            code: "unavailable",
-            message: `Space runner executable not found at '${exe}'.`,
-          }),
-        };
+        return runnerErr("unavailable", `Space runner executable not found at '${exe}'.`);
       }
-      return {
-        ok: true as const,
-        value: { executable: exe, args: options.command.args ?? [] } satisfies SpaceRunnerCommand,
-      };
+      return { executable: exe, args: options.command.args ?? [] } satisfies SpaceRunnerCommand;
     }
 
     const config = options.config;
     if (!config) {
-      return {
-        ok: false as const,
-        error: new SpaceRunnerError({
-          code: "unavailable",
-          message: "Desktop host configuration is required to locate Pe.Space.Runner.",
-        }),
-      };
+      return runnerErr(
+        "unavailable",
+        "Desktop host configuration is required to locate Pe.Space.Runner.",
+      );
     }
 
     if (config.lane === "installed") {
       if (!config.installedRoot || !isAbsolute(config.installedRoot)) {
-        return {
-          ok: false as const,
-          error: new SpaceRunnerError({
-            code: "unavailable",
-            message: "Installed host has no verified installed root for Pe.Space.Runner.",
-          }),
-        };
+        return runnerErr(
+          "unavailable",
+          "Installed host has no verified installed root for Pe.Space.Runner.",
+        );
       }
       const root = resolve(config.installedRoot);
       const manifestPath = join(root, "product.payloads.json");
       if (!isExistingFile(manifestPath)) {
-        return {
-          ok: false as const,
-          error: new SpaceRunnerError({
-            code: "unavailable",
-            message: `Installed root '${root}' is missing product.payloads.json; refusing to search PATH or cwd.`,
-          }),
-        };
+        return runnerErr(
+          "unavailable",
+          `Installed root '${root}' is missing product.payloads.json; refusing to search PATH or cwd.`,
+        );
       }
-      const installedExe = join(root, productInstallLayout["VersionedApp:space"]);
-      if (!isExistingFile(installedExe)) {
-        return {
-          ok: false as const,
-          error: new SpaceRunnerError({
-            code: "unavailable",
-            message: `Installed Pe.Space.Runner not found at '${installedExe}'.`,
-          }),
-        };
+      const resolvedExe = resolveInstalledEntryFromManifest(root, manifestPath);
+      if (resolvedExe instanceof SpaceRunnerError) return resolvedExe;
+      if (!isExistingFile(resolvedExe)) {
+        return runnerErr("unavailable", `Installed Pe.Space.Runner not found at '${resolvedExe}'.`);
       }
-      return { ok: true as const, value: { executable: installedExe, args: [] } };
+      return { executable: resolvedExe, args: [] } satisfies SpaceRunnerCommand;
     }
 
     if (config.sourceRoot && isAbsolute(config.sourceRoot)) {
       const binaryName = process.platform === "win32" ? "Pe.Space.Runner.exe" : "Pe.Space.Runner";
-      const candidates = [
-        join(
+      for (const cfg of ["Release", "Debug"]) {
+        const candidate = join(
           config.sourceRoot,
           "dotnet",
           "Pe.Space.Runner",
           "bin",
-          "Release",
+          cfg,
           "net8.0",
           binaryName,
-        ),
-        join(config.sourceRoot, "dotnet", "Pe.Space.Runner", "bin", "Debug", "net8.0", binaryName),
-      ];
-      for (const candidate of candidates) {
+        );
         if (isExistingFile(candidate)) {
-          return { ok: true as const, value: { executable: candidate, args: [] } };
+          return { executable: candidate, args: [] } satisfies SpaceRunnerCommand;
         }
       }
     }
 
-    return {
-      ok: false as const,
-      error: new SpaceRunnerError({
-        code: "unavailable",
-        message: "Built Pe.Space.Runner binary was not found in the configured checkout.",
-      }),
-    };
+    return runnerErr(
+      "unavailable",
+      "Built Pe.Space.Runner binary was not found in the configured checkout.",
+    );
   }).pipe(
     Effect.flatMap((result) =>
-      result.ok ? Effect.succeed(result.value) : Effect.fail(result.error),
+      result instanceof SpaceRunnerError ? Effect.fail(result) : Effect.succeed(result),
     ),
   );
 }
@@ -173,58 +204,50 @@ export function encodeSpaceReplayFrame(
   return Effect.try({
     try: () => {
       if (chunks.length > MAX_CHUNK_COUNT) {
-        throw new SpaceRunnerError({
-          code: "invalid",
-          message: `Chunk count ${chunks.length} exceeds maximum ${MAX_CHUNK_COUNT}.`,
-        });
+        throw runnerErr(
+          "invalid",
+          `Chunk count ${chunks.length} exceeds maximum ${MAX_CHUNK_COUNT}.`,
+        );
       }
-
       const jsonText = JSON.stringify(request);
       if (typeof jsonText !== "string" || jsonText.length === 0) {
-        throw new SpaceRunnerError({
-          code: "invalid",
-          message: "Space replay request must serialize to a non-empty JSON document.",
-        });
+        throw runnerErr(
+          "invalid",
+          "Space replay request must serialize to a non-empty JSON document.",
+        );
       }
       const jsonBytes = textEncoder.encode(jsonText);
       if (jsonBytes.byteLength > MAX_JSON_BYTES) {
-        throw new SpaceRunnerError({
-          code: "invalid",
-          message: `Request JSON length ${jsonBytes.byteLength} exceeds maximum ${MAX_JSON_BYTES}.`,
-        });
+        throw runnerErr(
+          "invalid",
+          `Request JSON length ${jsonBytes.byteLength} exceeds maximum ${MAX_JSON_BYTES}.`,
+        );
       }
 
       const seen = new Set<string>();
       const prepared: Array<{ readonly shaBytes: Uint8Array; readonly bytes: Uint8Array }> = [];
-      let totalBytes = 12 + jsonBytes.byteLength + 4;
+      let totalBytes = 16 + jsonBytes.byteLength;
 
       for (const chunk of chunks) {
         if (!SHA256_HEX_RE.test(chunk.sha256)) {
-          throw new SpaceRunnerError({
-            code: "invalid",
-            message: `Invalid chunk SHA-256 digest '${chunk.sha256}'.`,
-          });
+          throw runnerErr("invalid", `Invalid chunk SHA-256 digest '${chunk.sha256}'.`);
         }
         const sha = chunk.sha256.toLowerCase();
-        if (seen.has(sha)) {
-          throw new SpaceRunnerError({
-            code: "invalid",
-            message: `Duplicate chunk SHA-256 '${sha}' in replay request.`,
-          });
-        }
+        if (seen.has(sha))
+          throw runnerErr("invalid", `Duplicate chunk SHA-256 '${sha}' in replay request.`);
         seen.add(sha);
         if (chunk.bytes.byteLength > MAX_SINGLE_CHUNK_BYTES) {
-          throw new SpaceRunnerError({
-            code: "invalid",
-            message: `Chunk '${sha}' length ${chunk.bytes.byteLength} exceeds maximum ${MAX_SINGLE_CHUNK_BYTES}.`,
-          });
+          throw runnerErr(
+            "invalid",
+            `Chunk '${sha}' length ${chunk.bytes.byteLength} exceeds maximum ${MAX_SINGLE_CHUNK_BYTES}.`,
+          );
         }
-        totalBytes += 4 + 64 + 4 + chunk.bytes.byteLength;
+        totalBytes += 72 + chunk.bytes.byteLength;
         if (totalBytes > MAX_TOTAL_PAYLOAD_BYTES) {
-          throw new SpaceRunnerError({
-            code: "invalid",
-            message: `Total replay payload (${totalBytes} bytes) exceeds maximum ${MAX_TOTAL_PAYLOAD_BYTES}.`,
-          });
+          throw runnerErr(
+            "invalid",
+            `Total replay payload (${totalBytes} bytes) exceeds maximum ${MAX_TOTAL_PAYLOAD_BYTES}.`,
+          );
         }
         prepared.push({ shaBytes: textEncoder.encode(sha), bytes: chunk.bytes });
       }
@@ -232,47 +255,70 @@ export function encodeSpaceReplayFrame(
       const frame = new Uint8Array(totalBytes);
       const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
       let offset = 0;
-
       frame.set(FRAME_MAGIC, offset);
-      offset += 4;
-      view.setUint32(offset, PROTOCOL_VERSION, true);
-      offset += 4;
-      view.setUint32(offset, jsonBytes.byteLength, true);
-      offset += 4;
+      view.setUint32(offset + 4, PROTOCOL_VERSION, true);
+      view.setUint32(offset + 8, jsonBytes.byteLength, true);
+      offset += 12;
       frame.set(jsonBytes, offset);
       offset += jsonBytes.byteLength;
-
       view.setUint32(offset, prepared.length, true);
       offset += 4;
-
       for (const entry of prepared) {
         view.setUint32(offset, entry.shaBytes.byteLength, true);
-        offset += 4;
-        frame.set(entry.shaBytes, offset);
-        offset += entry.shaBytes.byteLength;
+        frame.set(entry.shaBytes, offset + 4);
+        offset += 4 + entry.shaBytes.byteLength;
         view.setUint32(offset, entry.bytes.byteLength, true);
-        offset += 4;
-        frame.set(entry.bytes, offset);
-        offset += entry.bytes.byteLength;
+        frame.set(entry.bytes, offset + 4);
+        offset += 4 + entry.bytes.byteLength;
       }
-
       return frame;
     },
     catch: (error) =>
       error instanceof SpaceRunnerError
         ? error
-        : new SpaceRunnerError({
-            code: "invalid",
-            message: `Failed to encode Space replay frame: ${error instanceof Error ? error.message : String(error)}`,
-          }),
+        : runnerErr(
+            "invalid",
+            `Failed to encode Space replay frame: ${error instanceof Error ? error.message : String(error)}`,
+          ),
   });
 }
 
-function isExistingFile(filePath: string): boolean {
+async function raceWithTimeout(
+  promise: Promise<void>,
+  ms: number,
+  onTimeout?: () => void,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return existsSync(filePath) && statSync(filePath).isFile();
+    await Promise.race([
+      promise,
+      new Promise<void>((r) => {
+        timer = setTimeout(() => {
+          onTimeout?.();
+          r();
+        }, ms);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function signalProcessGroup(child: ChildProcess, sig: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid && process.platform !== "win32") {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch {
+      // Fall through to direct child signal.
+    }
+  }
+  try {
+    child.kill(sig);
   } catch {
-    return false;
+    // Already exited.
   }
 }
 
@@ -281,374 +327,445 @@ async function terminateChildProcess(child: ChildProcess, exited: Promise<void>)
     await exited;
     return;
   }
-  const pid = child.pid;
-  if (pid && process.platform === "win32") {
-    await execHostFile("taskkill", ["/pid", String(pid), "/T", "/F"], {
+  if (child.pid && process.platform === "win32") {
+    await execHostFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
       windowsHide: true,
       timeout: KILL_DEADLINE_MS,
-    }).catch(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Already exited.
-      }
-    });
-  } else if (pid) {
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Already exited.
-      }
-    }
-    let escalate: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        exited,
-        new Promise<void>((resolveWait) => {
-          escalate = setTimeout(() => {
-            try {
-              process.kill(-pid, "SIGKILL");
-            } catch {
-              try {
-                child.kill("SIGKILL");
-              } catch {
-                // Already exited.
-              }
-            }
-            resolveWait();
-          }, KILL_GRACE_MS);
-          escalate.unref();
-        }),
-      ]);
-    } finally {
-      clearTimeout(escalate);
-    }
+    }).catch(() => signalProcessGroup(child, "SIGKILL"));
+  } else if (child.pid) {
+    signalProcessGroup(child, "SIGTERM");
+    await raceWithTimeout(exited, KILL_GRACE_MS, () => signalProcessGroup(child, "SIGKILL"));
   } else {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Already exited.
-    }
+    signalProcessGroup(child, "SIGKILL");
   }
-
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      exited,
-      new Promise<void>((resolveWait) => {
-        deadline = setTimeout(resolveWait, KILL_DEADLINE_MS);
-        deadline.unref();
-      }),
-    ]);
-  } finally {
-    clearTimeout(deadline);
-  }
+  await raceWithTimeout(exited, KILL_DEADLINE_MS);
 }
 
-function parseReplayResponse(
-  stdout: string,
-  stderr: string,
-): Effect.Effect<unknown, SpaceRunnerError> {
-  return Effect.try({
-    try: () => {
-      const parsed: unknown = JSON.parse(stdout);
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        Array.isArray(parsed) ||
-        (parsed as { schemaVersion?: unknown }).schemaVersion !== PROTOCOL_VERSION ||
-        ((parsed as { status?: unknown }).status !== "answered" &&
-          (parsed as { status?: unknown }).status !== "gap")
-      ) {
-        throw new SpaceRunnerError({
-          code: "invalid",
-          message:
-            "Pe.Space.Runner returned a JSON payload that does not match SpaceReplayResponse v1.",
-          stderr: stderr || undefined,
+function parseReplayResponseJson(stdout: string, stderr: string): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (error) {
+    throw runnerErr(
+      "invalid",
+      `Pe.Space.Runner stdout was not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      { stderr: stderr || undefined },
+    );
+  }
+  const obj = parsed as { schemaVersion?: unknown; status?: unknown } | null;
+  if (
+    typeof obj !== "object" ||
+    obj === null ||
+    Array.isArray(obj) ||
+    obj.schemaVersion !== PROTOCOL_VERSION ||
+    (obj.status !== "answered" && obj.status !== "gap")
+  ) {
+    throw runnerErr(
+      "invalid",
+      "Pe.Space.Runner returned a JSON payload that does not match SpaceReplayResponse v1.",
+      {
+        stderr: stderr || undefined,
+      },
+    );
+  }
+  return parsed;
+}
+
+type FrameOutcome =
+  | { readonly ok: true; readonly json: string; readonly stderr: string }
+  | { readonly ok: false; readonly error: SpaceRunnerError };
+
+interface ServeProcess {
+  readonly isClosed: () => boolean;
+  readonly sendRequest: (
+    frame: Uint8Array,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ) => { readonly promise: Promise<FrameOutcome>; readonly cancel: () => Promise<void> };
+  readonly closeGracefully: () => Promise<void>;
+}
+
+function spawnServeProcess(
+  command: SpaceRunnerCommand,
+  stagingRoot: string | undefined,
+  onSpawn?: (pid: number) => void,
+): ServeProcess {
+  const baseArgs = command.args ?? [];
+  const args = [
+    ...baseArgs,
+    ...(baseArgs.includes("--serve") ? [] : ["--serve"]),
+    ...(stagingRoot && !baseArgs.includes("--staging-root") ? ["--staging-root", stagingRoot] : []),
+  ];
+
+  let closed = false;
+  let exitCode: number | null = null;
+  let exitSignal: NodeJS.Signals | null = null;
+  let stderrText = "";
+  let buffer: Buffer = Buffer.alloc(0);
+  let inflight: {
+    readonly resolve: (outcome: FrameOutcome) => void;
+    readonly cleanup: () => void;
+    settled: boolean;
+    terminating: { code: "timeout" | "cancelled"; message: string } | null;
+  } | null = null;
+
+  const child = spawnHostChild(
+    "Pe.Space.Runner",
+    command.executable,
+    args,
+    { windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] },
+    (streamError) => {
+      const code = (streamError as NodeJS.ErrnoException).code;
+      if (code !== "EPIPE" && code !== "ERR_STREAM_DESTROYED") {
+        stderrText = `${stderrText}\n${streamError.message}`.slice(-MAX_STDERR_BYTES);
+      }
+    },
+  );
+  if (child.pid !== undefined) onSpawn?.(child.pid);
+
+  const settleInflight = (outcome: FrameOutcome) => {
+    const active = inflight;
+    if (!active || active.settled) return;
+    active.settled = true;
+    inflight = null;
+    active.cleanup();
+    active.resolve(outcome);
+  };
+
+  const failProtocol = (message: string) => {
+    const stderr = stderrText.trim() || undefined;
+    void terminateChildProcess(child, exited);
+    settleInflight({ ok: false, error: runnerErr("invalid", message, { stderr }) });
+  };
+
+  const tryDrainFrame = () => {
+    if (!inflight || inflight.settled || inflight.terminating || buffer.byteLength < 12) return;
+    if (
+      buffer[0] !== FRAME_MAGIC[0] ||
+      buffer[1] !== FRAME_MAGIC[1] ||
+      buffer[2] !== FRAME_MAGIC[2] ||
+      buffer[3] !== FRAME_MAGIC[3]
+    ) {
+      failProtocol("Pe.Space.Runner --serve stdout had invalid PESR frame magic.");
+      return;
+    }
+    const version = buffer.readUInt32LE(4);
+    if (version !== PROTOCOL_VERSION) {
+      failProtocol(
+        `Pe.Space.Runner --serve stdout returned unsupported protocol version ${version}.`,
+      );
+      return;
+    }
+    const jsonLen = buffer.readUInt32LE(8);
+    if (jsonLen === 0 || jsonLen > MAX_JSON_BYTES) {
+      failProtocol(`Pe.Space.Runner --serve response JSON length ${jsonLen} is out of bounds.`);
+      return;
+    }
+    const frameLen = 12 + jsonLen + 4;
+    if (buffer.byteLength < frameLen) return;
+    const chunkCount = buffer.readUInt32LE(12 + jsonLen);
+    if (chunkCount !== 0) {
+      failProtocol(`Pe.Space.Runner --serve response expected 0 chunks, got ${chunkCount}.`);
+      return;
+    }
+    const json = buffer.subarray(12, 12 + jsonLen).toString("utf8");
+    buffer = buffer.subarray(frameLen);
+    const stderr = stderrText.trim();
+    stderrText = "";
+    settleInflight({ ok: true, json, stderr });
+  };
+
+  child.stdout?.on("data", (chunk: Buffer) => {
+    if (buffer.byteLength + chunk.byteLength > MAX_JSON_BYTES + 16) {
+      failProtocol(`Pe.Space.Runner stdout exceeded maximum ${MAX_JSON_BYTES} bytes.`);
+      return;
+    }
+    buffer = buffer.byteLength === 0 ? chunk : Buffer.concat([buffer, chunk]);
+    tryDrainFrame();
+  });
+
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+    stderrText = (stderrText + chunk).slice(-MAX_STDERR_BYTES);
+  });
+
+  const exited = new Promise<void>((resolveExit) => {
+    child.once("close", (code, sig) => {
+      closed = true;
+      exitCode = code;
+      exitSignal = sig;
+      const stderr = stderrText.trim() || undefined;
+      if (inflight?.terminating) {
+        const { code: termCode, message } = inflight.terminating;
+        settleInflight({ ok: false, error: runnerErr(termCode, message, { stderr }) });
+      } else {
+        const runnerCode = code === 2 || code === 3 || code === 4 ? "invalid" : "failed";
+        const message =
+          code !== null
+            ? `Pe.Space.Runner exited with code ${code}.`
+            : `Pe.Space.Runner terminated by signal ${sig ?? "unknown"}.`;
+        settleInflight({
+          ok: false,
+          error: runnerErr(runnerCode, message, { stderr, exitCode: code ?? undefined }),
         });
       }
-      return parsed;
-    },
-    catch: (error) =>
-      error instanceof SpaceRunnerError
-        ? error
-        : new SpaceRunnerError({
-            code: "invalid",
-            message: `Pe.Space.Runner stdout was not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-            stderr: stderr || undefined,
-          }),
+      resolveExit();
+    });
+    child.once("error", (spawnError) => {
+      if (child.pid === undefined) {
+        closed = true;
+        resolveExit();
+      }
+      settleInflight({
+        ok: false,
+        error: runnerErr("failed", `Failed to spawn Pe.Space.Runner: ${spawnError.message}`, {
+          stderr: stderrText.trim() || undefined,
+        }),
+      });
+    });
   });
-}
 
-function executeSpaceRunner(
-  options: DesktopSpaceRunnerOptions,
-  request: SpaceRunnerRequest,
-): Effect.Effect<unknown, SpaceRunnerError> {
-  return Effect.gen(function* () {
-    const timeoutMs = request.timeoutMs ?? options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return yield* new SpaceRunnerError({
-        code: "invalid",
-        message: `Space runner timeout must be a positive finite number, got ${timeoutMs}.`,
-      });
-    }
-    if (request.signal?.aborted) {
-      return yield* new SpaceRunnerError({
-        code: "cancelled",
-        message: "Space replay request was aborted before spawning Pe.Space.Runner.",
-      });
-    }
-
-    const command = yield* resolveSpaceRunnerExecutable(options);
-    const frame = yield* encodeSpaceReplayFrame(request.request, request.chunks);
-
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const running = yield* Effect.acquireRelease(
-          Effect.try({
-            try: () => {
-              let settled = false;
-              let closed = false;
-              let timedOut = false;
-              let aborted = false;
-              let stdoutBytes = 0;
-              const stdoutChunks: Buffer[] = [];
-              let stdoutOverflow = false;
-              let stderrText = "";
-
-              const child = spawnHostChild(
-                "Pe.Space.Runner",
-                command.executable,
-                command.args ?? [],
-                {
-                  windowsHide: true,
-                  detached: process.platform !== "win32",
-                  stdio: ["pipe", "pipe", "pipe"],
-                },
-                (streamError) => {
-                  // Expected EPIPE when child exits early on malformed input is handled via close/exitCode.
-                  const code = (streamError as NodeJS.ErrnoException).code;
-                  if (code !== "EPIPE" && code !== "ERR_STREAM_DESTROYED") {
-                    stderrText = `${stderrText}\n${streamError.message}`.slice(-MAX_STDERR_BYTES);
-                  }
-                },
-              );
-              if (child.pid !== undefined) {
-                options.onSpawn?.(child.pid);
-              }
-
-              child.stdout?.on("data", (chunk: Buffer) => {
-                stdoutBytes += chunk.byteLength;
-                if (stdoutBytes > MAX_STDOUT_BYTES) {
-                  stdoutOverflow = true;
-                  child.kill("SIGKILL");
-                  return;
-                }
-                stdoutChunks.push(chunk);
-              });
-              child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-                stderrText = (stderrText + chunk).slice(-MAX_STDERR_BYTES);
-              });
-
-              const exited = new Promise<void>((resolveExit) => {
-                child.once("close", () => {
-                  closed = true;
-                  resolveExit();
-                });
-                child.once("error", () => {
-                  if (child.pid === undefined) {
-                    closed = true;
-                    resolveExit();
-                  }
-                });
-              });
-
-              const outcome = new Promise<
-                | { readonly ok: true; readonly stdout: string; readonly stderr: string }
-                | { readonly ok: false; readonly error: SpaceRunnerError }
-              >((resolveOutcome) => {
-                const finish = (
-                  value:
-                    | { readonly ok: true; readonly stdout: string; readonly stderr: string }
-                    | { readonly ok: false; readonly error: SpaceRunnerError },
-                ) => {
-                  if (settled) return;
-                  settled = true;
-                  clearTimeout(timer);
-                  request.signal?.removeEventListener("abort", onAbort);
-                  resolveOutcome(value);
-                };
-
-                const onAbort = () => {
-                  aborted = true;
-                  void terminateChildProcess(child, exited).then(() =>
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code: "cancelled",
-                        message: "Space replay was cancelled by caller signal.",
-                        stderr: stderrText.trim() || undefined,
-                      }),
-                    }),
-                  );
-                };
-
-                const timer = setTimeout(() => {
-                  timedOut = true;
-                  void terminateChildProcess(child, exited).then(() =>
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code: "timeout",
-                        message: `Pe.Space.Runner timed out after ${timeoutMs} ms and was terminated.`,
-                        stderr: stderrText.trim() || undefined,
-                      }),
-                    }),
-                  );
-                }, timeoutMs);
-                timer.unref();
-
-                if (request.signal) {
-                  if (request.signal.aborted) {
-                    onAbort();
-                  } else {
-                    request.signal.addEventListener("abort", onAbort, { once: true });
-                  }
-                }
-
-                child.once("error", (spawnError) => {
-                  finish({
-                    ok: false,
-                    error: new SpaceRunnerError({
-                      code: "failed",
-                      message: `Failed to spawn Pe.Space.Runner: ${spawnError.message}`,
-                      stderr: stderrText.trim() || undefined,
-                    }),
-                  });
-                });
-
-                child.once("close", (exitCode, signal) => {
-                  const trimmedStderr = stderrText.trim();
-                  if (aborted) {
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code: "cancelled",
-                        message: "Space replay was cancelled by caller signal.",
-                        stderr: trimmedStderr || undefined,
-                      }),
-                    });
-                    return;
-                  }
-                  if (timedOut) {
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code: "timeout",
-                        message: `Pe.Space.Runner timed out after ${timeoutMs} ms and was terminated.`,
-                        stderr: trimmedStderr || undefined,
-                      }),
-                    });
-                    return;
-                  }
-                  if (stdoutOverflow) {
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code: "invalid",
-                        message: `Pe.Space.Runner stdout exceeded maximum ${MAX_STDOUT_BYTES} bytes.`,
-                        stderr: trimmedStderr || undefined,
-                      }),
-                    });
-                    return;
-                  }
-                  if (exitCode !== 0) {
-                    const code =
-                      exitCode === 2 || exitCode === 3 || exitCode === 4 ? "invalid" : "failed";
-                    finish({
-                      ok: false,
-                      error: new SpaceRunnerError({
-                        code,
-                        message:
-                          exitCode !== null
-                            ? `Pe.Space.Runner exited with code ${exitCode}.`
-                            : `Pe.Space.Runner terminated by signal ${signal ?? "unknown"}.`,
-                        stderr: trimmedStderr || undefined,
-                        exitCode: exitCode ?? undefined,
-                      }),
-                    });
-                    return;
-                  }
-                  finish({
-                    ok: true,
-                    stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-                    stderr: trimmedStderr,
-                  });
-                });
-              });
-
-              // Write binary frame and close stdin so runner sees clean EOF.
-              child.stdin?.end(frame);
-
-              return {
-                child,
-                exited,
-                outcome,
-                cancel: () => {
-                  aborted = true;
-                },
-                isClosed: () => closed,
-              };
-            },
-            catch: (error) =>
-              new SpaceRunnerError({
-                code: "failed",
-                message: `Failed to start Pe.Space.Runner: ${error instanceof Error ? error.message : String(error)}`,
-              }),
+  return {
+    isClosed: () => closed,
+    sendRequest(frame, timeoutMs, signal) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      };
+      const abortWith = (code: "timeout" | "cancelled", message: string) => {
+        if (inflight && !inflight.terminating) inflight.terminating = { code, message };
+        void terminateChildProcess(child, exited).then(() =>
+          settleInflight({
+            ok: false,
+            error: runnerErr(code, message, { stderr: stderrText.trim() || undefined }),
           }),
-          (state) =>
-            // Release finalizer guarantees zero orphan processes on Effect interruption, timeout, or failure.
-            Effect.promise(() =>
-              state.isClosed() ? state.exited : terminateChildProcess(state.child, state.exited),
-            ),
         );
+      };
 
-        const result = yield* Effect.callback<
-          | { readonly ok: true; readonly stdout: string; readonly stderr: string }
-          | { readonly ok: false; readonly error: SpaceRunnerError }
-        >((resume) => {
-          void running.outcome.then((value) => resume(Effect.succeed(value)));
-          return Effect.promise(() => {
-            running.cancel();
-            return running.isClosed()
-              ? running.exited
-              : terminateChildProcess(running.child, running.exited);
+      const promise = new Promise<FrameOutcome>((resolveOutcome) => {
+        if (closed) {
+          resolveOutcome({
+            ok: false,
+            error: runnerErr(
+              "failed",
+              `Pe.Space.Runner exited before request (code=${exitCode ?? "null"}, signal=${exitSignal ?? "none"}).`,
+              { stderr: stderrText.trim() || undefined, exitCode: exitCode ?? undefined },
+            ),
           });
-        });
-        if (!result.ok) {
-          return yield* result.error;
+          return;
         }
-        return yield* parseReplayResponse(result.stdout, result.stderr);
-      }),
-    );
-  });
+        inflight = { resolve: resolveOutcome, cleanup, settled: false, terminating: null };
+        onAbort = () => abortWith("cancelled", "Space replay was cancelled by caller signal.");
+        timer = setTimeout(
+          () =>
+            abortWith(
+              "timeout",
+              `Pe.Space.Runner timed out after ${timeoutMs} ms and was terminated.`,
+            ),
+          timeoutMs,
+        );
+        timer.unref();
+
+        if (signal) {
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        if (!child.stdin || child.stdin.destroyed) {
+          void terminateChildProcess(child, exited).then(() =>
+            settleInflight({
+              ok: false,
+              error: runnerErr("failed", "Pe.Space.Runner stdin is closed.", {
+                stderr: stderrText.trim() || undefined,
+              }),
+            }),
+          );
+          return;
+        }
+        child.stdin.write(frame);
+      });
+
+      return {
+        promise,
+        cancel: async () => {
+          cleanup();
+          await terminateChildProcess(child, exited);
+          settleInflight({
+            ok: false,
+            error: runnerErr("cancelled", "Space replay was interrupted.", {
+              stderr: stderrText.trim() || undefined,
+            }),
+          });
+        },
+      };
+    },
+    async closeGracefully() {
+      if (closed) {
+        await exited;
+        return;
+      }
+      try {
+        child.stdin?.end();
+      } catch {
+        // Ignore broken pipe during shutdown.
+      }
+      await raceWithTimeout(exited, KILL_GRACE_MS);
+      if (!closed) await terminateChildProcess(child, exited);
+    },
+  };
 }
 
-/** Desktop `SpaceRunner` Layer spawning one bounded `Pe.Space.Runner` process per offline replay request. */
+function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
+  let active: ServeProcess | null = null;
+  let consecutiveCrashes = 0;
+  let queue: Promise<void> = Promise.resolve();
+  let closed = false;
+  const maxCrashes = options.maxConsecutiveCrashes ?? MAX_CONSECUTIVE_CRASHES;
+  const stagingRoot =
+    options.stagingRoot ??
+    (options.config?.rootPath
+      ? join(options.config.rootPath, "cache", "space-staging")
+      : undefined);
+
+  const replay = (request: SpaceRunnerRequest): Effect.Effect<unknown, SpaceRunnerError> =>
+    Effect.gen(function* () {
+      const timeoutMs = request.timeoutMs ?? options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+        return yield* runnerErr(
+          "invalid",
+          `Space runner timeout must be a positive finite number, got ${timeoutMs}.`,
+        );
+      }
+      if (request.signal?.aborted) {
+        return yield* runnerErr(
+          "cancelled",
+          "Space replay request was aborted before spawning Pe.Space.Runner.",
+        );
+      }
+      if (closed) {
+        return yield* runnerErr("unavailable", "Desktop SpaceRunner layer has been shut down.");
+      }
+
+      const command = yield* resolveSpaceRunnerExecutable(options);
+      const frame = yield* encodeSpaceReplayFrame(request.request, request.chunks);
+
+      const outcome = yield* Effect.callback<FrameOutcome>((resume) => {
+        let cancelCurrent: (() => Promise<void>) | null = null;
+        let interrupted = false;
+
+        const run = async (): Promise<void> => {
+          if (interrupted || closed) return;
+          if (request.signal?.aborted) {
+            resume(
+              Effect.succeed({
+                ok: false,
+                error: runnerErr("cancelled", "Space replay was cancelled before dispatch."),
+              }),
+            );
+            return;
+          }
+
+          for (let attempt = 0; attempt < 2; attempt++) {
+            if (active?.isClosed()) {
+              active = null;
+              consecutiveCrashes++;
+            }
+            const reusedIdle = active !== null;
+            if (!active) {
+              if (consecutiveCrashes >= maxCrashes) {
+                resume(
+                  Effect.succeed({
+                    ok: false,
+                    error: runnerErr(
+                      "failed",
+                      `Pe.Space.Runner exceeded bounded restart limit (${maxCrashes} consecutive crashes).`,
+                    ),
+                  }),
+                );
+                return;
+              }
+              active = spawnServeProcess(command, stagingRoot, options.onSpawn);
+            }
+
+            const proc = active;
+            const call = proc.sendRequest(frame, timeoutMs, request.signal);
+            cancelCurrent = async () => {
+              if (active === proc) active = null;
+              await call.cancel();
+            };
+            const result = await call.promise;
+            if (interrupted) return;
+
+            if (result.ok) {
+              consecutiveCrashes = 0;
+              resume(Effect.succeed(result));
+              return;
+            }
+            if (active === proc) active = null;
+            if (result.error.code === "failed" || result.error.code === "invalid") {
+              consecutiveCrashes++;
+            }
+            const canRetryDeadIdle =
+              attempt === 0 &&
+              reusedIdle &&
+              result.error.code === "failed" &&
+              proc.isClosed() &&
+              consecutiveCrashes < maxCrashes &&
+              !request.signal?.aborted &&
+              !closed;
+            if (!canRetryDeadIdle) {
+              resume(Effect.succeed(result));
+              return;
+            }
+          }
+        };
+
+        queue = queue.then(run, run);
+        return Effect.promise(async () => {
+          interrupted = true;
+          if (cancelCurrent) await cancelCurrent();
+        });
+      });
+
+      if (!outcome.ok) return yield* outcome.error;
+      return yield* Effect.try({
+        try: () => parseReplayResponseJson(outcome.json, outcome.stderr),
+        catch: (error) =>
+          error instanceof SpaceRunnerError
+            ? error
+            : runnerErr("invalid", `Failed to parse Pe.Space.Runner response: ${String(error)}`),
+      });
+    });
+
+  const shutdown = async (): Promise<void> => {
+    closed = true;
+    const proc = active;
+    active = null;
+    if (proc) await proc.closeGracefully();
+  };
+
+  return { replay, shutdown };
+}
+
+/** Desktop `SpaceRunner` Layer backed by one persistent `Pe.Space.Runner --serve` child process with bounded crash recovery. */
 export function desktopSpaceRunnerLayer(
   options: DesktopSpaceRunnerOptions,
 ): Layer.Layer<SpaceRunner> {
-  return Layer.succeed(
+  return Layer.effect(
     SpaceRunner,
-    SpaceRunner.of({
-      replay: Effect.fn("DesktopSpaceRunner.replay")(function* (
-        request: SpaceRunnerRequest,
-      ): Effect.fn.Return<unknown, SpaceRunnerError> {
-        return yield* executeSpaceRunner(options, request);
-      }),
+    Effect.gen(function* () {
+      const worker = createPersistentSpaceRunnerWorker(options);
+      yield* Effect.addFinalizer(() => Effect.promise(() => worker.shutdown()));
+      return SpaceRunner.of({
+        replay: Effect.fn("DesktopSpaceRunner.replay")(function* (
+          request: SpaceRunnerRequest,
+        ): Effect.fn.Return<unknown, SpaceRunnerError> {
+          return yield* worker.replay(request);
+        }),
+      });
     }),
   );
 }

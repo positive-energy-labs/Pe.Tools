@@ -105,21 +105,8 @@ internal sealed class Oriented(SceneBudget budget) {
         } catch { return null; } // No inferred frame: unsupported runs use their native mesh.
     }
 
-    internal static Aabb Bounds(SceneOrientedBox box) {
-        var c = box.Center; var h = box.HalfSize;
-        double E(int i) => Math.Abs(box.AxisX[i]) * h[0] + Math.Abs(box.AxisY[i]) * h[1] + Math.Abs(box.AxisZ[i]) * h[2];
-        return new Aabb(c[0] - E(0), c[1] - E(1), c[2] - E(2), c[0] + E(0), c[1] + E(1), c[2] + E(2));
-    }
-
-    internal static Aabb Bounds(SceneRun run) {
-        var a = P(run.Start); var b = P(run.End); var x = P(run.CrossSectionXAxis);
-        var z = (b - a).Normalize(); var y = z.CrossProduct(x).Normalize();
-        var halfX = (run.DiameterFt ?? run.WidthFt)!.Value / 2;
-        var halfY = (run.DiameterFt ?? run.HeightFt)!.Value / 2;
-        var overdraw = Math.Min(halfX, halfY) * run.RadialOverdrawFraction;
-        return Bounds(new SceneOrientedBox(V((a + b) * 0.5), V(x), V(y), V(z),
-            [halfX + overdraw, halfY + overdraw, a.DistanceTo(b) / 2]));
-    }
+    internal static Aabb Bounds(SceneOrientedBox box) => SceneProjector.OrientedBounds(box);
+    internal static Aabb Bounds(SceneRun run) => SceneProjector.OrientedBounds(run);
 
     private static bool UnitFrame(XYZ x, XYZ y, XYZ z) =>
         new[] { x, y, z }.All(v => Math.Abs(v.GetLength() - 1) < 1e-6)

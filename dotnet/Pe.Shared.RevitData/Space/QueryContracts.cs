@@ -1,4 +1,30 @@
+using System.Runtime.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+
 namespace Pe.Shared.RevitData.Space;
+
+/// <summary>Host-derivable sweep clearance verdict matching Space pin verdicts.
+/// <see cref="FullClear" /> is emitted only over complete coverage with verified closed-solid containment;
+/// <see cref="SampledGap" /> stays distinct and never promotes to full clearance.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SweepClearanceVerdict {
+    [EnumMember(Value = "full-clear")] FullClear,
+    [EnumMember(Value = "full-blocked")] FullBlocked,
+    [EnumMember(Value = "sampled-gap")] SampledGap,
+    [EnumMember(Value = "unknown")] Unknown
+}
+
+/// <summary>One distinct obstructing subject observed within clearance along a swept polyline.</summary>
+public sealed record SweepObstruction(
+    int SegmentIndex,
+    SubjectExclusion Subject,
+    Handle Handle,
+    string Verdict,
+    double DistanceFt,
+    double[]? ClosestPoint,
+    string SurfaceObservation
+);
 
 /// <summary>One segment of a swept profile and what it found.</summary>
 public sealed record SweepSegment(
@@ -11,8 +37,17 @@ public sealed record SweepSegment(
     string ClearanceReason
 );
 
-/// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting and elapsed milliseconds.</summary>
-public sealed record SweepAnswer(SpatialEvidence Evidence, Searched Searched, IReadOnlyList<SweepSegment> Segments, double Ms) : IEvidenced<SpatialEvidence>;
+/// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting,
+/// aggregate host-derivable verdict, minimum clearance distance, and distinct obstructing subjects.</summary>
+public sealed record SweepAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<SweepSegment> Segments,
+    double Ms,
+    SweepClearanceVerdict? Verdict = null,
+    double? MinClearanceFt = null,
+    IReadOnlyList<SweepObstruction>? Obstructions = null
+) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One census row. <see cref="Layer" /> is the DWG layer on a Curve2D bucket, null otherwise.</summary>
 /// <summary>
@@ -27,7 +62,9 @@ public sealed record SliceAnswer(
     Searched Searched,
     IReadOnlyList<SliceElement> Elements,
     int Pieces,
-    double Ms
+    double Ms,
+    int? Total = null,
+    bool Truncated = false
 ) : IEvidenced<SpatialEvidence>;
 
 /// <summary>What a vertical probe met, and how far away it was.</summary>

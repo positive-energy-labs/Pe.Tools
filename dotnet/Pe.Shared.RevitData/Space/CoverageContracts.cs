@@ -140,9 +140,14 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     Resolved Resolved, IReadOnlyList<SourceObservation> Sources, IReadOnlyList<Acquisition> Acquisition,
     IReadOnlyList<CoverageGap> Coverage) : IObserved {
     public const string HostInternalFt = "host-internal-ft";
+    public const int DefaultMaxSummaryGaps = 16;
+    private const int MaxSummaryReach = 8;
     public GeometryCost? GeometryCost { get; init; }
-    /// <summary>Null unless the acquisition searched one complete box under the recorded rules.</summary>
+    /// <summary>Null unless the acquisition searched one complete box under the recorded rules. A bounded projection
+    ///     (<see cref="Summarize" />) carries only its reach, as <see cref="SpatialEvidenceSummary.SearchedReach" />.</summary>
     public SearchedRegion? SearchedRegion { get; init; }
+    /// <summary>Set only by <see cref="Summarize" />: the exact totals of everything the bounded projection dropped.</summary>
+    public SpatialEvidenceSummary? Summary { get; init; }
     /// <summary>True when this answer reused an existing covering session acquisition instead of re-reading Revit geometry.</summary>
     public bool Reused { get; init; }
     /// <summary>Result of rebasing a prior searched region across SDK document changes, when a prior covering region existed.</summary>
@@ -153,16 +158,97 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
     ///     staging folder, strips this receipt and stamps <see cref="ObservationId" />; no caller ever sees it.</summary>
     public SpaceStagingReceipt? Staging { get; init; }
 
+    /// <summary>
+    ///     True only when acquisition was requested, every source is loaded, no coverage gap or searched-region omission exists,
+    ///     and nothing was read partially, failed, deferred or approximated. Reads the rows still inline and the sealed
+    ///     <see cref="Summary" />, so neither a bounded projection nor a later <c>with</c> edit can claim completeness it lacks.
+    /// </summary>
+    public bool HasCompleteCoverage() => SpatialEvidenceSummary.From(this).Complete && this.Summary?.Complete != false;
+
+    /// <summary>
+    ///     The bounded projection a caller reads: sources, the resolved gate and cost stay; per-element
+    ///     <see cref="Acquisition" /> rows become counts, <see cref="Coverage" /> keeps its <paramref name="maxGaps" /> worst
+    ///     gaps, the searched region keeps its reach and a rebase its first subjects. Every total is exact in
+    ///     <see cref="Summary" />; <paramref name="fullEvidenceRef" /> names where the dropped rows were kept.
+    ///     A bounded projection carries no basis: <see cref="RequireBasis" /> refuses it.
+    /// </summary>
+    public SpatialEvidence Summarize(int maxGaps = DefaultMaxSummaryGaps, string? fullEvidenceRef = null) {
+        if (maxGaps < 0) throw new ArgumentOutOfRangeException(nameof(maxGaps));
+        if (this.Summary is { } done)
+            return fullEvidenceRef is null ? this : this with { Summary = done with { FullEvidenceRef = fullEvidenceRef } };
+        static int Severity(CoverageReason reason) => reason switch {
+            CoverageReason.SourceUnread => 0, CoverageReason.Nested => 1, CoverageReason.FailedGeometry => 2,
+            CoverageReason.PartialGeometry => 3, CoverageReason.Deferred => 4, _ => 5
+        };
+        var reach = this.Resolved.Reach;
+        var subjects = (this.Rebase?.Entrants.Count ?? 0) + (this.Rebase?.Departures.Count ?? 0);
+        var rebase = this.Rebase is { } r && subjects > maxGaps
+            ? r with { Entrants = r.Entrants.Take(maxGaps).ToArray(), Departures = r.Departures.Take(Math.Max(0, maxGaps - r.Entrants.Count)).ToArray() }
+            : this.Rebase;
+        return this with {
+            Resolved = reach is { Count: > MaxSummaryReach } ? this.Resolved with { Reach = reach.Take(MaxSummaryReach).ToArray() } : this.Resolved,
+            Acquisition = [],
+            Coverage = this.Coverage.Count <= maxGaps ? this.Coverage : this.Coverage.OrderBy(g => Severity(g.Reason)).Take(maxGaps).ToArray(),
+            SearchedRegion = null,
+            Rebase = rebase,
+            Summary = SpatialEvidenceSummary.From(this) with {
+                OmittedGaps = Math.Max(0, this.Coverage.Count - maxGaps),
+                OmittedReach = Math.Max(0, (reach?.Count ?? 0) - MaxSummaryReach),
+                OmittedRebaseSubjects = Math.Max(0, subjects - maxGaps),
+                FullEvidenceRef = fullEvidenceRef
+            }
+        };
+    }
+
     /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
         if (this.DocumentKey != documentKey || this.Revision != revision || this.ObservedAt == default
-            || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested
+            || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested || this.Summary is not null
             || !SourceObservations.HasBasis(this.Sources, documentKey, revision, opening)
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
             throw new InvalidOperationException("Space evidence has no matching observed document basis.");
     }
 }
+
+/// <summary>Fixed-size account of one <see cref="SpatialEvidence" />: exact source, acquisition and coverage totals, and
+///     what a bounded projection left out. <see cref="Complete" /> is the only reading that can certify clearance.
+///     SearchedReach is the one complete box the acquisition searched, null when it searched none.</summary>
+public sealed record SpatialEvidenceSummary(
+    bool Complete,
+    SceneSourceCounts Sources,
+    SceneAcquisitionCounts Acquisition,
+    SpatialCoverageSummary Coverage,
+    Aabb? SearchedReach = null,
+    int OmittedGaps = 0,
+    int OmittedReach = 0,
+    int OmittedRebaseSubjects = 0,
+    string? FullEvidenceRef = null
+) {
+    public static SpatialEvidenceSummary From(SpatialEvidence evidence) {
+        int Outcome(AcquisitionOutcome outcome) => evidence.Acquisition.Count(a => a.Outcome == outcome);
+        int Gap(CoverageReason reason) => evidence.Coverage.Where(g => g.Reason == reason).Sum(g => g.Count);
+        var sources = new SceneSourceCounts(
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Loaded),
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Unloaded),
+            evidence.Sources.Count(s => s.Availability == SceneSourceState.Unavailable));
+        var acquisition = new SceneAcquisitionCounts(Outcome(AcquisitionOutcome.Acquired), Outcome(AcquisitionOutcome.Empty),
+            Outcome(AcquisitionOutcome.Partial), Outcome(AcquisitionOutcome.Failed), Outcome(AcquisitionOutcome.Deferred),
+            Outcome(AcquisitionOutcome.Approximate), Outcome(AcquisitionOutcome.OutsideScope));
+        var complete = evidence.Resolved.AcquisitionRequested && sources is { Loaded: > 0, Unloaded: 0, Unavailable: 0 }
+            && evidence.Coverage.Count == 0
+            && (evidence.SearchedRegion is null || evidence.SearchedRegion.Omissions.Count == 0)
+            && acquisition is { Partial: 0, Failed: 0, Deferred: 0, Approximate: 0 };
+        return new SpatialEvidenceSummary(complete, sources, acquisition,
+            new SpatialCoverageSummary(evidence.Coverage.Count, Gap(CoverageReason.SourceUnread), Gap(CoverageReason.PartialGeometry),
+                Gap(CoverageReason.FailedGeometry), Gap(CoverageReason.Deferred), Gap(CoverageReason.Approximate), Gap(CoverageReason.Nested)),
+            evidence.SearchedRegion?.Reach);
+    }
+}
+
+/// <summary>Every coverage gap counted: <see cref="TotalGaps" /> rows, and the subjects behind them by reason.</summary>
+public sealed record SpatialCoverageSummary(int TotalGaps, int SourceUnread, int PartialGeometry, int FailedGeometry,
+    int Deferred, int Approximate, int Nested);
 
 /// <summary>Full scene evidence lives in PSC1. Both RPC evidence projections carry only these fixed counts and its reference.</summary>
 public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
