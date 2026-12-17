@@ -40,9 +40,10 @@ public enum RouteVerdict {
 }
 
 /// <summary>A proposal and the first obstruction or uncertainty found on it.
-/// Index is zero-based, naming the segment or the vertex for a bend.</summary>
+/// Index is zero-based, naming the segment or the vertex for a bend. ObstacleProposal names the proposed edit
+/// whose geometry the obstacle is; an added shape's Obstacle has an empty UniqueId.</summary>
 public sealed record RouteOption(double[][] Polyline, double LengthFt, RouteVerdict Verdict,
-    string? Reason, int? Index, SubjectExclusion? Obstacle, int? KeepOutIndex);
+    string? Reason, int? Index, SubjectExclusion? Obstacle, int? KeepOutIndex, string? ObstacleProposal = null);
 
 /// <summary>Only Certified paths cleared the specified sweep and bend envelopes on this observation.
 /// Recheck any edit, including changes to the document, before using a path. When the search is boxed in

@@ -72,7 +72,10 @@ public enum SpaceReplayGapKind {
     [EnumMember(Value = "missing-chunk")] MissingChunk,
     [EnumMember(Value = "corrupt-chunk")] CorruptChunk,
     [EnumMember(Value = "invalid-snapshot")] InvalidSnapshot,
-    [EnumMember(Value = "unsupported-question")] UnsupportedQuestion
+    [EnumMember(Value = "unsupported-question")] UnsupportedQuestion,
+    /// <summary>A proposed edit could not be resolved over the evidence: its subject is absent, present but not acquired,
+    /// or ambiguous, or its delta is not a proper rigid motion. <see cref="SpaceReplayGap.Proposal" /> names the edit.</summary>
+    [EnumMember(Value = "proposal-unresolved")] ProposalUnresolved
 }
 
 /// <summary>Point containment verdict against closed solids in a replayed region.</summary>
@@ -110,7 +113,11 @@ public sealed record PlacedElementRef(
     HeightRole? HeightRole = null,
     SceneRun? Run = null,
     SceneOrientedBox? OrientedBox = null
-);
+) {
+    /// <summary>Engine-only tag: the edit that put this element in the replayed world. Never on the wire, so observed
+    /// evidence cannot carry it.</summary>
+    [JsonIgnore] public string? Proposal { get; init; }
+}
 
 /// <summary>All elements observed through one placement (host or linked document instance).</summary>
 public sealed record PlacedSourceSnapshot(
@@ -301,6 +308,8 @@ public sealed record SpaceReplayGap {
     public string? SubjectUniqueId { get; init; }
     public SpaceReplayNeededFocus? NeededFocus { get; init; }
     public SpaceDetail? NeededDetail { get; init; }
+    /// <summary>The <see cref="SpaceProposalEdit.Id" /> a proposal gap refers to.</summary>
+    public string? Proposal { get; init; }
 
     public Aabb? NeededBox {
         get => this._neededBox;
@@ -322,7 +331,8 @@ public sealed record SpaceReplayGap {
         string? SubjectUniqueId = null,
         Aabb? NeededBox = null,
         SpaceReplayNeededFocus? NeededFocus = null,
-        SpaceDetail? NeededDetail = null
+        SpaceDetail? NeededDetail = null,
+        string? Proposal = null
     ) {
         this.Kind = Kind;
         this.Reason = Reason;
@@ -333,6 +343,7 @@ public sealed record SpaceReplayGap {
         this.NeededBox = NeededBox;
         this.NeededFocus = NeededFocus;
         this.NeededDetail = NeededDetail;
+        this.Proposal = Proposal;
     }
 
     /// <summary>Normalizes any finite ordered reach (<c>Min &lt;= Max</c>) into a strictly ordered capture box
@@ -361,6 +372,7 @@ public sealed record SpaceReplayGap {
 }
 
 /// <summary>Dated provenance preserved on every replay response, including gaps.</summary>
+/// <param name="ProposalsSha256">Echo of <see cref="SpaceProposals.Sha256" /> for the request's proposals; null without proposals.</param>
 public sealed record SpaceReplayProvenance(
     string ObservationId,
     DateTime ObservedAt,
@@ -369,7 +381,8 @@ public sealed record SpaceReplayProvenance(
     long Revision,
     string RuleVersion,
     int SchemaVersion,
-    IReadOnlyList<SourceObservation> Sources
+    IReadOnlyList<SourceObservation> Sources,
+    string? ProposalsSha256 = null
 );
 
 /// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.
@@ -377,7 +390,8 @@ public sealed record SpaceReplayProvenance(
 /// returns <see cref="SpaceReplayStatus.Gap" /> (<see cref="SpaceReplayGapKind.OutsideReach" /> naming the question's required
 /// <see cref="SpaceReplayGap.NeededBox" />, or a box-less gap when a question cannot name a box without evidence).
 /// Optional <see cref="AdditionalSnapshots" /> are composed with <see cref="Snapshot" /> only when all bases, transforms,
-/// worksets, and rules are proven compatible.</summary>
+/// worksets, and rules are proven compatible. Optional <see cref="Proposals" /> are a design alternative's edits, applied once
+/// over the verified evidence before any question reads it.</summary>
 public sealed record SpaceReplayRequest(
     int SchemaVersion,
     SpaceObservationSnapshot? Snapshot,
@@ -386,7 +400,8 @@ public sealed record SpaceReplayRequest(
     DocumentOpenFence? ExpectedFence = null,
     long? ExpectedRevision = null,
     IReadOnlyList<SourceObservation>? ExpectedSources = null,
-    IReadOnlyList<SpaceObservationSnapshot>? AdditionalSnapshots = null
+    IReadOnlyList<SpaceObservationSnapshot>? AdditionalSnapshots = null,
+    SpaceProposals? Proposals = null
 );
 
 /// <summary>Versioned replay response emitted by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>

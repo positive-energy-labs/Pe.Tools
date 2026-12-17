@@ -21,7 +21,7 @@ public static partial class SpaceReplay {
         if (ctx.VerifyCoverage(box, askedRules) is { } coverageGap) return coverageGap;
 
         var activeSources = ctx.ActiveSources(filter);
-        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?), (int Elements, int Triangles)>();
+        var buckets = new Dictionary<(SourceKind, string, PrimKind, string?, string?), (int Elements, int Triangles)>();
         var top = new List<CensusTop>();
         var cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int candidates = 0, examined = 0, skipped = 0;
@@ -36,7 +36,7 @@ public static partial class SpaceReplay {
                 }
                 examined++;
                 cats.Add(row.Category);
-                var key = (src.Kind, row.Category, row.Kind, row.Layer);
+                var key = (src.Kind, row.Category, row.Kind, row.Layer, row.Proposal);
                 var cur = buckets.TryGetValue(key, out var v) ? v : (0, 0);
                 buckets[key] = (cur.Item1 + 1, cur.Item2 + row.Triangles);
                 top.Add(new CensusTop(src.HandleFor(row), row.Triangles));
@@ -50,7 +50,7 @@ public static partial class SpaceReplay {
             queryEvidence,
             new Searched(activeSources.Count, cats.Count, candidates, examined, skipped),
             buckets.Select(kv => new CensusBucket(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Elements,
-                    kv.Value.Triangles, kv.Key.Item4))
+                    kv.Value.Triangles, kv.Key.Item4, kv.Key.Item5))
                 .OrderByDescending(b => b.Triangles).ToList(),
             top.OrderByDescending(t => t.Triangles).Take(10).ToList(),
             Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3));
