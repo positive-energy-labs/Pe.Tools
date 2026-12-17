@@ -571,8 +571,10 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
           question: route,
         });
-        expect(exactBasis.provenance.observationId).toBe(emptyId); // newest at that exact basis
-        expect(exactBasis.gap?.kind).toBe("outside-reach"); // the empty region never saw this corridor
+        // The newest model state at that basis is the last one the host committed (the unloaded
+        // link), not the latest Revit clock: it cannot certify, and nothing older stands in for it.
+        expect(exactBasis.provenance.observationId).toBe(sceneOnlyId);
+        expect(exactBasis.gap?.kind).toBe("unloaded-source");
 
         // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
@@ -670,12 +672,13 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           question: never,
         });
         expect([notSaved.status, notSaved.json?.error?.code]).toEqual([409, "history.unavailable"]);
-        // Without the document named there is no saved answer to match: the route replays.
+        // Without the document named the point names its own: its saved route answer, given from
+        // exactly the named capture, is returned unchanged rather than replayed.
         const replayed = await atPoint("space.query", {
           observationId: occupiedId,
           question: route,
         });
-        expect(replayed.json.selection).toEqual(pointLabel("analysis"));
+        expect(replayed.json.selection).toEqual(pointLabel("saved"));
         expect(withoutTimings(replayed.json.answer)).toEqual(withoutTimings(want.route));
         // (c) Crossing the retained boundary is a named gap. The empty corridor was asked live only
         // after the point: the point's own capture never reached it, and nothing is acquired.
@@ -687,16 +690,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-reach",
         ]);
         expect(unreached.json.selection).toEqual(pointLabel("analysis"));
-        // Only an explicit analysis may cross to later evidence, and it says it did.
+        // Even an explicit analysis crosses only to later evidence of the point's own model state:
+        // the empty capture saw the host without its two links, so it never stands in for them.
         const later = await atPoint("space.query", {
           documentKey: DOC,
           observationId: emptyId,
           intent: "analysis",
           question: beyond,
         });
-        expect([later.json.status, later.json.selection]).toEqual([
-          "answered",
-          pointLabel("analysis", [emptyId]),
+        expect([later.json.status, later.json.gap?.kind, later.json.answer]).toEqual([
+          "gap",
+          "incompatible-evidence",
+          null,
         ]);
         // r-host-page-door-point: the point a Pod views travels on to /call, never stripped. History
         // is local (a local person or Pea), so a Page at a point is refused there, never answered live.
@@ -837,12 +842,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
-        // A live ask over covered evidence answers from it; Compare under a held point never acquires.
+        // A live ask reads the newest model state the host committed: its link was left unloaded,
+        // so it names that gap rather than certify from the older host-only capture, and never
+        // acquires. Compare under a held point never acquires either.
         const covered = await viaHttp({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
         });
-        expect([covered.status, covered.provenance.observationId]).toEqual(["answered", emptyId]);
+        expect([covered.status, covered.gap?.kind, covered.provenance.observationId]).toEqual([
+          "gap",
+          "unloaded-source",
+          sceneOnlyId,
+        ]);
         const comparedLive = await offline.http(
           "/call",
           { key: "space.query", request: { documentKey: DOC, question: route } },

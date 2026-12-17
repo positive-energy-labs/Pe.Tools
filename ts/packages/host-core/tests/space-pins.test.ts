@@ -70,7 +70,7 @@ effectTest(
         expect(answer.artifact.evidence.observationId).toBe(record.observationId);
         expect(answer.artifact.evidence.staging).toBeUndefined();
         expect(answer.omissions).toEqual([approximate]);
-        const id = spaceProjectionId(record.observationId, scene);
+        const id = spaceProjectionId([record.observationId], scene);
         const retained = yield* readSpaceProjection(id);
         expect(Option.getOrThrow(retained).value).toEqual(answer);
 
@@ -88,7 +88,7 @@ effectTest(
           bytesCacheCodec,
           stray,
           {
-            id: spaceProjectionId(record.observationId, sha256Hex(stray)),
+            id: spaceProjectionId([record.observationId], sha256Hex(stray)),
             capturedAt: record.observedAt,
           },
         );

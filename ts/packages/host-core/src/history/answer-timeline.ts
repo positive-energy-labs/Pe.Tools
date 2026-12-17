@@ -121,4 +121,9 @@ export const prunable = (
 };
 
 export const slotKey = (read: string, argsKey: string) => `${read}\0${argsKey}`;
+/** A document's pending row for one question slot (`slotKey`), before any point seals it. */
+export const pendingKey = (document: string, slot: string) => `${document}\0${slot}`;
+/** Every key `pendingKey(document, …)` spells, for one document. */
+export const pendingRange = (document: string) =>
+  and(gte(historyKv.key, `${document}\0`), lt(historyKv.key, `${document}\x01`));
 export const sizeOf = rowBytes;

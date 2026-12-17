@@ -16,7 +16,6 @@ type ScheduleCellBinding = ScheduleGridSnapshot["rows"][number]["bindings"][numb
 const MCA = 9001;
 const FILTER = 9002;
 const TAG = 9003;
-const COP47 = 9004;
 const NOTES = 9100;
 
 const typeTarget = (elementId: number, uniqueId: string, parameterId: number, raw: string) => ({

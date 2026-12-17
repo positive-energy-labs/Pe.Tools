@@ -321,13 +321,18 @@ const settle = <E, R, E2 = never, R2 = never>(
     return yield* Effect.die(new Error("Gate 3 condition never settled"));
   });
 
-const openDocument = (host: ComposedHost, pid: number, title = "Hospital.rvt") =>
+const openDocument = (
+  host: ComposedHost,
+  pid: number,
+  title = "Hospital.rvt",
+  changeRevision = 1,
+) =>
   Effect.gen(function* () {
     const fleet = Context.get(host.ctx, RevitFleet);
     yield* host.controls.revit.addSession(makeSession(SESSION, pid));
     yield* settle(
       Effect.map(fleet.roster, (r) => r.documents.length === 1),
-      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, 1, { title })),
+      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, changeRevision, { title })),
     );
   });
 
@@ -2358,6 +2363,30 @@ const spaceCapture = (o: {
     reach: o.reach,
     rules: { kinds: ["Solid"] },
     omissions: o.omissions,
+    // C# `SourceObservation`s: the model state (`basisId`) this capture read.
+    sources: [
+      {
+        placement: { hostDocumentKey: DOC },
+        documentKey: DOC,
+        revision: { kind: "observed", changeRevision: 9, opening: FENCE, basis: SPACE_BASIS },
+        toHost: IDENTITY_16,
+        availability: "loaded",
+        openWorksets: "",
+      },
+      {
+        placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
+        documentKey: LINK_DOC,
+        revision: {
+          kind: "observed",
+          changeRevision: linkBasis.revision,
+          opening: FENCE,
+          basis: linkBasis,
+        },
+        toHost: o.linkToHost ?? LINK_AT,
+        availability: "loaded",
+        openWorksets: "",
+      },
+    ],
   };
   return {
     manifest: {
@@ -2409,11 +2438,16 @@ const countingRunner = () => {
     replay: (request) =>
       Effect.sync(() => {
         asked.push(request);
-        const snapshot = (request.request as { snapshot: { observationId: string } }).snapshot;
+        const { snapshot, additionalSnapshots = [] } = request.request as {
+          snapshot: { observationId: string };
+          additionalSnapshots?: ReadonlyArray<{ observationId: string }>;
+        };
+        // As Pe.Space names a composed set: the digest of its constituent IDs, in order.
+        const ids = [snapshot, ...additionalSnapshots].map((s) => s.observationId);
         return {
           status: "answered",
           gap: null,
-          provenance: { observationId: snapshot.observationId },
+          provenance: { observationId: ids.length === 1 ? ids[0] : sha256Hex(ids.join("|")) },
           route: { replayed: snapshot.observationId },
         };
       }),
@@ -2581,10 +2615,12 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
         const { asked, runner } = countingRunner();
         yield* withHost({ name: "j2-evidence" }, (host) =>
           Effect.gen(function* () {
+            // Open at the captures' basis: point A is sealed at their attested model state.
+            yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
             const publish = (capture: SpaceCapture) =>
-              Effect.map(space.publish(capture, { standing: "dated" }), (p) => p.record);
+              Effect.map(space.publish(capture), (p) => p.record);
             const a = yield* publish(
               spaceCapture({
                 observedAt: "2026-12-17T09:00:00.000Z",
@@ -2671,10 +2707,8 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             expect(asked.length).toBe(before + 1);
 
             // ... but never evidence read at another link revision or transform.
-            for (const [later, field] of [
-              [laterRevision, "revision"],
-              [moved, "transform"],
-            ] as const) {
+            // Another link revision or transform is another model state: never this point's.
+            for (const later of [laterRevision, moved]) {
               const refused = yield* askSpace(
                 host,
                 runner,
@@ -2685,11 +2719,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                 },
                 pointA.id,
               );
-              expect([refused.status, refused.gap?.kind, refused.gap?.fields]).toEqual([
-                "gap",
-                "incompatible-evidence",
-                [field],
-              ]);
+              expect([refused.status, refused.gap?.kind]).toEqual(["gap", "incompatible-evidence"]);
             }
             expect(asked.length).toBe(before + 1);
             // Point A still shows A's original omissions after all of it.
@@ -2732,13 +2762,12 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
             const resolver = Context.get(host.ctx, DesignSelectionResolver);
-            const real = (yield* space.publish(capture(), { standing: "dated" })).record;
+            const real = (yield* space.publish(capture())).record;
             // Identical geometry, rehearsal origin: a distinct record no real lookup reaches.
-            const trial = (yield* space.publish(capture(trialOrigin), { standing: "dated" }))
-              .record;
+            const trial = (yield* space.publish(capture(trialOrigin))).record;
             expect(trial.observationId).not.toBe(real.observationId);
             expect(trial.origin).toEqual(trialOrigin);
-            expect((yield* space.listForDocument(DOC)).map((r) => r.observationId)).toEqual([
+            expect((yield* space.getByBasisId(real.basisId)).map((r) => r.observationId)).toEqual([
               real.observationId,
             ]);
             expect((yield* space.getByBasis(SPACE_BASIS)).map((r) => r.observationId)).toEqual([
@@ -2751,7 +2780,6 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                 reach: [0, 0, 0, 20, 20, 20],
                 omissions: [],
               }),
-              { standing: "dated" },
             )).record;
             // The watermark covers the trial's commit too; membership still holds only observed
             // reality, because the resolver admits observed origins alone (refused below).
@@ -2819,7 +2847,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
                   ),
                 ),
               ).toEqual({ status: 409, problem: "selection.trial-not-reality" });
-            expect((yield* space.listForDocument(DOC)).map((r) => r.observationId)).toEqual([
+            expect((yield* space.getByBasisId(real.basisId)).map((r) => r.observationId)).toEqual([
               later.observationId,
               real.observationId,
             ]);
@@ -2865,6 +2893,8 @@ describe("Selection review: point membership, basis under a point, saved-only do
         const { asked, runner } = countingRunner();
         yield* withHost({ name: "sel-cex1" }, (host) =>
           Effect.gen(function* () {
+            // Open at the captures' basis: point A is sealed at their attested model state.
+            yield* openDocument(host, 9102, "Hospital.rvt", SPACE_BASIS.revision);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
             const a = (yield* space.publish(
@@ -2873,7 +2903,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
                 reach: [0, 0, 0, 10, 10, 10],
                 omissions: [SEEN_OMISSION],
               }),
-              { standing: "dated" },
             )).record;
             const pointA = yield* history.record(DOC, { kind: "captured" });
             // Same opening and revision, another region, no edit between: the newest at this basis.
@@ -2883,7 +2912,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
                 reach: [50, 50, 50, 60, 60, 60],
                 omissions: [],
               }),
-              { standing: "dated" },
             )).record;
             const replayed = () =>
               asked.map(
@@ -2956,7 +2984,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
                   reach: [i, 0, 0, i + 1, 1, 1],
                   omissions: [],
                 }),
-                { standing: "dated" },
               );
               yield* history.record(DOC, { kind: "captured" });
               if ([1, 100, 200].includes(i)) sizes.set(i, yield* total);

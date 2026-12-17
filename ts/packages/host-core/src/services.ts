@@ -379,6 +379,12 @@ export interface HistoryPoint {
   readonly document: DocumentKey;
   readonly seq: number;
   readonly atMs: number;
+  /**
+   * The Space model state (`basisId`) the document's live opening was attested at when sealed, or
+   * null when it was sealed with none (closed, or no capture of that opening): its Space questions
+   * then answer only from an exactly named observation.
+   */
+  readonly basisId: string | null;
   readonly reason:
     | { readonly kind: "captured" }
     | { readonly kind: "write"; readonly receipt: string }
@@ -420,13 +426,25 @@ export class CheckpointHistory extends Context.Service<
   {
     /**
      * Off the read path: returns once queued, never delays or fails the live answer. `retained` is
-     * the consumed Work bytes the seal persists before naming them.
+     * the consumed Work bytes. Taken in order with seals, it lands as a durable pending row (bytes
+     * before the row) that the document's next point seals; a restart keeps it.
      */
     readonly keep: (
       document: DocumentKey,
       publication: Publication,
       retained: ReadonlyArray<Uint8Array>,
     ) => Effect.Effect<void>;
+    /**
+     * The question was asked again and gave no answer to keep (a gap): queued like `keep`, it ends
+     * the older answer's standing at the next point, durably, so nothing revives it.
+     */
+    readonly withdraw: (
+      document: DocumentKey,
+      read: string,
+      argsKey: string,
+    ) => Effect.Effect<void>;
+    /** Resolves once every `keep` and `withdraw` queued before it is durable (or let go). */
+    readonly settled: Effect.Effect<void>;
     /** Seals what was kept, plus the document's Work and observed evidence, into a point. */
     readonly record: (
       document: DocumentKey,

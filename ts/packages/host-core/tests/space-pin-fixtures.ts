@@ -100,10 +100,7 @@ export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = 
       snapshot(options.coverage),
       scene ? { sha256: sha256Hex(scene), byteLength: scene.byteLength } : null,
     );
-    const { record } = yield* (yield* SpaceObservations).publish(
-      { manifest, chunks: [], scene },
-      { standing: "dated" },
-    );
+    const { record } = yield* (yield* SpaceObservations).publish({ manifest, chunks: [], scene });
     return record;
   });
 

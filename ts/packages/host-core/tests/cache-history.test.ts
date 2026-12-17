@@ -683,40 +683,42 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
           revision: 4,
         };
         const scene = new TextEncoder().encode("PSC1 shared");
-        const { record } = yield* store.publish(
-          {
-            manifest: {
-              schema: SPACE_OBSERVATION_SCHEMA,
-              origin: { kind: "observed" },
-              inputSchema: "pe.space-capture/1",
-              ruleVersion: "space-rules/1",
-              observedAt: "2026-12-16T10:00:00.000Z",
-              host: basis,
-              sources: [
-                {
-                  placement: { hostDocumentKey: host, linkUniqueId: null },
-                  basis,
-                  availability: "loaded",
-                  toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-                  openWorksets: "",
-                },
-              ],
-              regions: [],
-              chunks: [],
-              scene: { sha256: sha256Hex(scene), sizeBytes: scene.byteLength },
-              replay: {
-                schemaVersion: 1,
-                observedAt: "2026-12-16T10:00:00.000Z",
-                ruleVersion: "space-rules/1",
-                region: { hostDocumentKey: host, fence: basis.fence, revision: 4 },
-                chunks: [],
+        const { record } = yield* store.publish({
+          manifest: {
+            schema: SPACE_OBSERVATION_SCHEMA,
+            origin: { kind: "observed" },
+            inputSchema: "pe.space-capture/1",
+            ruleVersion: "space-rules/1",
+            observedAt: "2026-12-16T10:00:00.000Z",
+            host: basis,
+            sources: [
+              {
+                placement: { hostDocumentKey: host, linkUniqueId: null },
+                basis,
+                availability: "loaded",
+                toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                openWorksets: "",
               },
-            },
+            ],
+            regions: [],
             chunks: [],
-            scene,
+            scene: { sha256: sha256Hex(scene), sizeBytes: scene.byteLength },
+            replay: {
+              schemaVersion: 1,
+              observedAt: "2026-12-16T10:00:00.000Z",
+              ruleVersion: "space-rules/1",
+              region: {
+                hostDocumentKey: host,
+                fence: basis.fence,
+                revision: 4,
+                sources: [{ placement: { hostDocumentKey: host }, documentKey: host }],
+              },
+              chunks: [],
+            },
           },
-          { standing: "dated" },
-        );
+          chunks: [],
+          scene,
+        });
         const key = cacheKey(HEAVY_READ_KINDS.spaceScene, host, sha256Hex(scene));
         yield* cache.put(key, bytesCacheCodec, scene);
         expect(yield* cache.get(key, bytesCacheCodec)).toEqual(Option.none());
