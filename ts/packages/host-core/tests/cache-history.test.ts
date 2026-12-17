@@ -42,6 +42,7 @@ import {
   spaceObservationsLayer,
   type CacheCodec,
   type CacheKey,
+  FactClock,
 } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { HISTORY_POINT_HEADER, NO_INPUTS, requireLive } from "../src/selection/index.ts";
@@ -64,7 +65,7 @@ const bootTwoInstances = Effect.gen(function* () {
   const servicesLayer = Layer.mergeAll(
     heavyReadCacheLayer,
     checkpointHistoryLayer.pipe(Layer.provideMerge(spaceObservationsLayer)),
-  ).pipe(Layer.provide(workRoutesLayer));
+  ).pipe(Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())));
   const fullA = servicesLayer.pipe(Layer.provideMerge(a.layer));
   const fullB = servicesLayer.pipe(Layer.provideMerge(b.layer));
   const [ctxA, ctxB] = yield* Effect.all([Layer.build(fullA), Layer.build(fullB)], {
@@ -506,6 +507,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
               Layer.succeed(AuthorityDb, Context.get(baseCtx, AuthorityDb)),
               flakyBlobsLayer,
               workRoutesLayer,
+              FactClock.layer(),
             ),
           ),
         );
@@ -555,7 +557,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const pruneBase = createInMemoryTestLayer({ serviceName: "prune-cap" });
         const pruneLayer = checkpointHistoryLayerWith({ maxPointsPerDocument: 3 }).pipe(
           Layer.provide(spaceObservationsLayer),
-          Layer.provide(workRoutesLayer),
+          Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
           Layer.provideMerge(pruneBase.layer),
         );
         const pruneCtx = yield* Layer.build(pruneLayer);
@@ -593,7 +595,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           maxPointsPerDocument: 100,
         }).pipe(
           Layer.provide(spaceObservationsLayer),
-          Layer.provide(workRoutesLayer),
+          Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
           Layer.provideMerge(byteBase.layer),
         );
         const byteCtx = yield* Layer.build(byteLayer);

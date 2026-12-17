@@ -15,7 +15,7 @@ import type { DocumentKey, FeedDep } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { max } from "drizzle-orm";
 import { hostFact } from "../../host-internal/src/sqlite/schema-facts.ts";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Stream } from "effect";
 import { buildReceiptsLayer, type BuildReceipts } from "./build/index.ts";
 import { heavyReadCacheLayer } from "./cache/index.ts";
 import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fleet/index.ts";
@@ -35,7 +35,7 @@ import {
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
-import { makePublishMoved } from "./reads/reading-facts.ts";
+import { makeMovedFacts } from "./reads/reading-facts.ts";
 import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
@@ -139,8 +139,17 @@ const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const fleet = yield* RevitFleet;
     const content = yield* ContentStore;
-    const publish = yield* makePublishMoved;
-    const commit = (deps: Iterable<FeedDep>) => publish([...deps]);
+    const db = yield* AuthorityDb;
+    const clock = yield* FactClock;
+    const moved = yield* makeMovedFacts;
+    /** A failed fact write still moves the clock: in-flight reads retry; the feed re-reads later. */
+    const commit = (deps: ReadonlyArray<FeedDep>) =>
+      deps.length === 0
+        ? Effect.void
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((nowMs) => db.tx("reading-facts.moved", (tx) => moved(tx, deps, nowMs))),
+            Effect.catch(() => Effect.sync(() => deps.forEach((dep) => clock.commitSync(dep)))),
+          );
 
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.
@@ -253,11 +262,12 @@ export function hostCoreLayer(
     Layer.provide(historyOpening),
     Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
   );
+  // History, rehearsal and pins move the same `clock` inside their own commits (`makeMovedFacts`).
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     buildReceiptsLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
-  ).pipe(Layer.provideMerge(workRoutesLayer));
+  ).pipe(Layer.provideMerge(workRoutesLayer), Layer.provideMerge(clock));
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );

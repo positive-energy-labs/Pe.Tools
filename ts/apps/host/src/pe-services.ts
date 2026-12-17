@@ -29,6 +29,7 @@ import {
   CheckpointHistory,
   DesignSelectionResolver,
   ContentStore,
+  FactClock,
   HeavyReadCache,
   HomeRead,
   HomesService,
@@ -105,7 +106,8 @@ export type SpaceServices =
   | BlobStore
   | HeavyReadCache
   | DesignSelectionResolver
-  | RehearsalOutcomes;
+  | RehearsalOutcomes
+  | FactClock;
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
 export type ThreadPresence = z.infer<typeof threadPresenceSchema>;
@@ -574,7 +576,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.journal = journal;
   readRuntime.fleet = fleet;
   readRuntime.openDocuments = navigationSources.documents;
-  readRuntime.shellTimeline = async (rawArgs) => {
+  readRuntime.shellTimeline = async (rawArgs, access) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
     const keys = new Set([document]);
@@ -593,7 +595,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     );
     const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
     // History points, alternatives and pins, joined by ID from their durable owners (zero Revit).
-    const design = await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)));
+    // They are local History: a caller who may not keep it sees the Timeline without them.
+    const design = access.localHistory
+      ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
+      : undefined;
     return {
       view: projectShellTimeline(document, workHistory.flat(), entries, [], syncs, design),
       documents: [...keys],

@@ -6,20 +6,23 @@
  * then syncs bring the beam (revision 10) and the same content again (revision 11).
  *
  * - F3: a named capture of another revision is a gap, never `full-clear`; another local without a
- *   sync of this central refuses.
+ *   sync of this central, or a starting sync of another model (Source), refuses.
+ * - F8: live against live on a route differs only in elapsed time: no change.
+ * - F16: a caller who may not keep local History gets none of it, on `/call` or the Timeline.
  * - F4: A's proposal bytes lost from the CAS make A unknown, never unaffected.
  * - F11/F12: a box, a rectangular run and a caller-measured pin are unknowns, never unaffected.
  * - F13: a retained digest lost from the CAS is a gap on the Timeline, as in Compare, and is no
  *   baseline for the next sync's content.
  * - F9: an alternative forked with Revit closed moves the document's feed dep at once.
  */
-import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
+import { bindWork, documentKeySchema, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
 import { createCasStore } from "@pe/host-internal/cas";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import {
   at,
   boot,
@@ -34,10 +37,12 @@ import {
 } from "./j10-door.ts";
 import { AFTER, BEFORE, CROSSING, PIPE, beam, capture, ductPicture } from "./j10-world.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
-import { sha } from "./space-snapshot-fixtures.ts";
+import { ROUTE, sha } from "./space-snapshot-fixtures.ts";
 import { basis, digestOf, duct, local1, local2, spool } from "./sync-spool-fixtures.ts";
 
 const DOC = local2;
+/** Another model: its own Source, the same element IDs as revision 10. */
+const UNRELATED = documentKeySchema.parse("doc:unrelated");
 const proposals = bindWork(SPACE_PROPOSALS_ROUTE, DOC);
 const BOX = {
   id: "box-d",
@@ -105,6 +110,8 @@ interface World {
   readonly s1: string;
   readonly s2: string;
   readonly s3: string;
+  readonly sUnrelated: string;
+  readonly sSibling: string;
   readonly obs9: string;
   readonly obs10: string;
   readonly sampledPin: string;
@@ -167,6 +174,17 @@ beforeAll(async () => {
     after: basis(11, DOC),
     digest: digestOf(AFTER, 11, DOC),
   });
+  // Another model's sync of the same elements, and a local 1 sync of this central (its Source).
+  const sUnrelated = spool(spoolOf(state), {
+    at: at(2),
+    after: basis(9, UNRELATED),
+    digest: digestOf(AFTER, 9, UNRELATED),
+  });
+  const sSibling = spool(spoolOf(state), {
+    at: at(2),
+    after: { ...basis(9, local1), source: DOC },
+    digest: { ...digestOf(BEFORE, 9, local1), source: DOC },
+  });
   host = await boot(root, DOC, true, () => pending);
   await imported(state);
   pending = capture(state, DOC, 10, AFTER);
@@ -179,6 +197,8 @@ beforeAll(async () => {
     s1,
     s2,
     s3,
+    sUnrelated,
+    sSibling,
     obs9,
     obs10,
     sampledPin: sampled.id,
@@ -245,8 +265,64 @@ test("F3: revision 9's capture named as the post-sync world is a gap, never full
 });
 
 test("F3: another local with no sync of this central refuses, never compares", async () => {
-  const foreign = await impact({ document: local1 }, 409);
+  // Local 1 holds a sync of this central (`sSibling`); local 3 holds none.
+  const foreign = await impact({ document: documentKeySchema.parse("doc:central-local-3") }, 409);
   expect(foreign.error.code).toBe("selection.document-mismatch");
+});
+
+test("F3: a starting sync of another model refuses; a local of this central still joins", async () => {
+  const foreign = await impact({ before: world.sUnrelated }, 409);
+  expect(foreign.error.code).toBe("selection.document-mismatch");
+  const sibling = await impact({ before: world.sSibling });
+  expect(sibling.arrived.map((e: any) => e.uniqueId)).toEqual([beam.uniqueId]);
+  expect(sibling.affectedAlternatives.map((x: any) => x.alternative.name)).toEqual(["A"]);
+});
+
+test("F8: live against live on a route differs only in elapsed time: no change", async () => {
+  const live = { kind: "live" } as const;
+  const same = await call(world.host, "decision.compare", {
+    document: DOC,
+    left: live,
+    right: live,
+    question: { kind: "route", route: ROUTE },
+  });
+  // Both sides are real route answers, each stamped with its own search time.
+  for (const side of [same.left, same.right])
+    expect([side.spatialAnswer.status, typeof side.spatialAnswer.answer.searchMs]).toEqual([
+      "answered",
+      "number",
+    ]);
+  expect(same.diff.measurementChanges.find((m: any) => m.kind === "spatial").changed).toBe(false);
+});
+
+test("F16: a caller who may not keep local History gets none of it, on any door", async () => {
+  const anonymous = mintContext({ kind: "anonymous" });
+  const design = new Set([
+    "history-point",
+    "alternative-fork",
+    "alternative-adopted",
+    "crossing-pin",
+  ]);
+  try {
+    for (const [key, request] of [
+      ["decision.compare", { document: DOC, left: { kind: "live" }, right: { kind: "live" } }],
+      ["document.sync.impact", { document: DOC, before: world.s1, after: world.s2 }],
+    ] as const) {
+      const res = await world.host.http("/call", { key, request }, anonymous);
+      expect([res.status, res.json.error.code], res.text).toEqual([403, "history.local-only"]);
+    }
+    const read = { read: "shell.timeline", args: { document: DOC } };
+    const res = await world.host.http("/pe/reads/value", read, anonymous);
+    expect(res.status, res.text).toBe(200);
+    const kinds: string[] = res.json.value.events.map((e: any) => e.kind);
+    expect(kinds.filter((kind) => design.has(kind))).toEqual([]);
+    // The rest of the Timeline stands, and a person here still sees the design history.
+    expect(kinds).toContain("document-sync");
+    const local = (await timeline(world.host, DOC)).map((e) => e.kind);
+    expect([...design].filter((kind) => !local.includes(kind))).toEqual(["alternative-adopted"]);
+  } finally {
+    retireContext(anonymous);
+  }
 });
 
 test("F4: A's proposal bytes lost from the CAS make A unknown, never nothing-to-check", async () => {

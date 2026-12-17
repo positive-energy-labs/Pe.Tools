@@ -67,9 +67,13 @@ export interface DesktopReadRuntime {
   journal?: ActionJournal["Service"];
   fleet?: RevitFleet["Service"];
   openDocuments?: () => Promise<readonly DocumentRow[]>;
-  /** The Timeline, and every document key it consulted (the asked one and those it moved to). */
+  /**
+   * The Timeline, and every document key it consulted (the asked one and those it moved to). Local
+   * History's design events (points, alternatives, pins) only for a caller who keeps local History.
+   */
   shellTimeline?: (
     args: unknown,
+    access: { readonly localHistory: boolean },
   ) => Promise<{ readonly view: ShellTimeline; readonly documents: ReadonlyArray<DocumentKey> }>;
 }
 /** A Work and, when it is bound to a document, that document's observation. */

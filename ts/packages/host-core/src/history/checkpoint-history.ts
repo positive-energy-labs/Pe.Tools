@@ -37,7 +37,8 @@ import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { newestRead, SpaceObservations } from "../space/observations.ts";
 import { pinsCommittedThrough } from "../space/pin-seq.ts";
-import { makePublishMoved } from "../reads/reading-facts.ts";
+import type { FactClock } from "../reads/fact-clock.ts";
+import { makeMovedFacts } from "../reads/reading-facts.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { SPACE_QUERY_READ } from "../space/replay.ts";
 import {
@@ -338,14 +339,14 @@ type WorkerCommand =
 export const makeCheckpointHistory: Effect.Effect<
   CheckpointHistory["Service"],
   never,
-  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations | Scope.Scope
+  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations | Scope.Scope
 > = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const workRoutes = yield* WorkRoutes;
   const observations = yield* SpaceObservations;
   const blobs = yield* BlobStore;
   // A sealed point moves its document's Timeline (`feedDep.document`).
-  const publishMoved = yield* makePublishMoved;
+  const moved = yield* makeMovedFacts;
   const rawLimits = yield* CheckpointHistoryLimits;
   const openingOf = yield* HistoryOpening;
   const maxBytes = Math.max(0, Math.trunc(rawLimits.maxBytes));
@@ -1005,6 +1006,7 @@ export const makeCheckpointHistory: Effect.Effect<
         }
 
         writeTotalBytes(tx, nextTotalBytes);
+        moved(tx, [feedDep.document(document)], atMs);
 
         return { ok: true, point };
       })
@@ -1028,7 +1030,6 @@ export const makeCheckpointHistory: Effect.Effect<
     }
     // The point now holds them; the next point inherits them through `at` rather than storing them again.
     yield* Effect.sync(() => uncertain.delete(document));
-    yield* publishMoved([feedDep.document(document)]);
     return commitResult.point;
   });
 
@@ -1374,7 +1375,7 @@ export const makeCheckpointHistory: Effect.Effect<
 export const checkpointHistoryLayer: Layer.Layer<
   CheckpointHistory,
   never,
-  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations
+  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations
 > = Layer.effect(CheckpointHistory, makeCheckpointHistory);
 
 /** Build a `CheckpointHistory` Layer with explicit retention / byte-cap overrides. */
@@ -1383,7 +1384,7 @@ export const checkpointHistoryLayerWith = (
 ): Layer.Layer<
   CheckpointHistory,
   never,
-  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations
+  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations
 > =>
   checkpointHistoryLayer.pipe(
     Layer.provide(

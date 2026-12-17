@@ -8,6 +8,7 @@ import { Effect, Layer, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { checkpointHistoryLayerWith, historyKv } from "../src/history/index.ts";
+import { FactClock } from "../src/reads/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { AuthorityDb } from "../src/ports.ts";
 import { NO_INPUTS } from "../src/selection/schema.ts";
@@ -29,7 +30,7 @@ const layer = checkpointHistoryLayerWith({
   maxPointsPerDocument: 10_000,
 }).pipe(
   Layer.provide(spaceObservationsLayer),
-  Layer.provide(workRoutesLayer),
+  Layer.provide(Layer.mergeAll(workRoutesLayer, FactClock.layer())),
   Layer.provideMerge(createInMemoryTestLayer().layer),
 );
 

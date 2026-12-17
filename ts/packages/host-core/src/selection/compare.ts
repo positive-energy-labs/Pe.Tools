@@ -407,12 +407,16 @@ const standing = (view: View): JsonValue => {
     ? { run: answering.run, state: answering.state, reason: answering.reason }
     : { run: null, state: "none", reason: null };
 };
-/** Elapsed-time fields Pe.Space stamps on every answer: never a difference between two sides. */
-const TIMING = new Set(["ms", "totalMs", "replayMs"]);
+/**
+ * Elapsed-time fields Pe.Space stamps on its answers (`ms`, `totalMs`, `replayMs`, a route's
+ * `acquisitionMs`, `searchMs`, `verificationMs`, …): never a difference between two sides. Every
+ * Space contract names a duration `ms` or `<phase>Ms`, so the class is matched, not a list.
+ */
+const TIMING = /^(?:ms|.*Ms)$/;
 const withoutTiming = (value: unknown): JsonValue =>
   jsonValue.parse(
     JSON.parse(
-      JSON.stringify(value ?? null, (key, v: unknown) => (TIMING.has(key) ? undefined : v)),
+      JSON.stringify(value ?? null, (key, v: unknown) => (TIMING.test(key) ? undefined : v)),
     ),
   );
 /** The substantive answer of any question kind: status, gap and the whole answer minus timings. */

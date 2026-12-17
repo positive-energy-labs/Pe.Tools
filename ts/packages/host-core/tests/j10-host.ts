@@ -6,7 +6,14 @@
 import type { WorkKey } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect } from "vite-plus/test";
-import { hostCoreLayer, RunRegistry, WorkRead, WorkWrite, writer } from "../src/index.ts";
+import {
+  hostCoreLayer,
+  RunRegistry,
+  WorkRead,
+  WorkWrite,
+  writer,
+  type HostCoreOptions,
+} from "../src/index.ts";
 import type { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { FeedDeps, RevitFleet } from "../src/services.ts";
 import { createInMemoryTestLayer, makeDurableStorage } from "./in-memory-layer.ts";
@@ -34,12 +41,17 @@ const docFrame = JSON.stringify({
   ],
 });
 
-export const boot = (engine: Layer.Layer<SpaceRunner | SpaceStagingInbox>) =>
+export const boot = (
+  engine: Layer.Layer<SpaceRunner | SpaceStagingInbox>,
+  reads: HostCoreOptions["reads"] = [],
+) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({ serviceName: "j10", durable: makeDurableStorage() });
     const scope = yield* Scope.make();
     const ctx = yield* Layer.buildWithScope(
-      Layer.mergeAll(hostCoreLayer(), feedSink, engine).pipe(Layer.provideMerge(memory.layer)),
+      Layer.mergeAll(hostCoreLayer({ reads }), feedSink, engine).pipe(
+        Layer.provideMerge(memory.layer),
+      ),
       scope,
     );
     yield* memory.controls.revit.addSession({

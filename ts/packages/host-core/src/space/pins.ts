@@ -15,7 +15,7 @@ import { DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
 import { commitPinSeq, pinSeqOf } from "./pin-seq.ts";
-import { makePublishMoved } from "../reads/reading-facts.ts";
+import { makeMovedFacts } from "../reads/reading-facts.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { materializePicture, recipesOf } from "./recipes.ts";
 import { drawsFocus, readPsc1Header } from "./psc1.ts";
@@ -212,6 +212,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   const after = yield* db.fence.pipe(Effect.mapError(unavailable));
   if (!after.open || after.discardedAt !== before.discardedAt)
     return yield* refuse("Authority changed during pinning");
+  const moved = yield* makeMovedFacts;
   yield* db
     .tx("space.pin", (tx) => {
       tx.insert(historyKv)
@@ -219,10 +220,10 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
         .returning({ key: historyKv.key })
         .all();
       commitPinSeq(tx, pin.id);
+      // The pin's document Timeline moved.
+      moved(tx, [feedDep.document(pin.selection.basis.key)], pin.pinnedAtMs);
     })
     .pipe(Effect.mapError(unavailable));
-  // The pin's document Timeline moved.
-  yield* (yield* makePublishMoved)([feedDep.document(pin.selection.basis.key)]);
   return pin;
 });
 

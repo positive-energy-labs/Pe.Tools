@@ -7,7 +7,7 @@ import { Effect, Layer } from "effect";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
-import { sha256Hex } from "../src/index.ts";
+import { FactClock, sha256Hex } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
@@ -74,7 +74,9 @@ export const boot = (
         services,
       ),
     ),
-    Layer.provideMerge(createInMemoryTestLayer({ durable }).layer),
+    Layer.provideMerge(
+      Layer.mergeAll(createInMemoryTestLayer({ durable }).layer, FactClock.layer()),
+    ),
   );
 
 const snapshot = (coverage: unknown[] = []) => ({

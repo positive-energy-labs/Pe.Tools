@@ -181,7 +181,9 @@ function makeTestReadHost(options: {
     }),
   );
 
-  // The real History, Space store and selection resolver over the same in-memory authority.
+  // The real History, Space store and selection resolver over the same in-memory authority, moving
+  // the door's own clock.
+  const clock = FactClock.layer();
   const historyLayer = designSelectionResolverLayer.pipe(
     Layer.provideMerge(
       checkpointHistoryLayer.pipe(
@@ -189,6 +191,7 @@ function makeTestReadHost(options: {
       ),
     ),
     Layer.provideMerge(workRoutesLayer),
+    Layer.provideMerge(clock),
   );
 
   const depsLayer = Layer.mergeAll(
@@ -197,7 +200,7 @@ function makeTestReadHost(options: {
     homeReadLayer,
     heavyReadCacheLayer,
     historyLayer,
-    FactClock.layer(),
+    clock,
     ReadRegistry.from(options.definitions),
   ).pipe(Layer.provideMerge(mem.layer));
 

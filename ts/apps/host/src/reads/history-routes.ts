@@ -59,10 +59,13 @@ const mapRefused = (error: Refused) =>
     problem: error.problem,
   });
 
+/** Who keeps local History: Pea, or a person here (`local` or `cli`); never a remote/shared caller. */
+export const keepsLocalHistory = (caller: Caller): boolean =>
+  caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via));
+
 /** Local History requires a local/cli human caller or Pea; remote/shared callers are refused. */
 export function localHistory(caller: Caller): Effect.Effect<void, InvalidRead> {
-  if (caller.kind === "pea" || (caller.kind === "human" && ["local", "cli"].includes(caller.via)))
-    return Effect.void;
+  if (keepsLocalHistory(caller)) return Effect.void;
   return Effect.fail(
     new InvalidRead({
       message: "History is local; sharing a checkpoint needs explicit publication",

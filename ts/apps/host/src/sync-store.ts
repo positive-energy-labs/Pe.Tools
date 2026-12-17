@@ -178,7 +178,8 @@ export type SyncCompareResult =
 
 /**
  * Compare two sync captures by occurrence ID, from host storage only (zero Revit calls). A side whose
- * capture was not retained or whose bytes are missing or corrupt is a dated gap; mixed scopes refuse.
+ * capture was not retained or whose bytes are missing or corrupt is a dated gap; syncs of two Sources
+ * (two central models) and mixed scopes refuse.
  */
 export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function* (
   beforeId: string,
@@ -186,8 +187,22 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
 ): Effect.fn.Return<SyncCompareResult, Refused, AuthorityDb | BlobStore> {
   const sides: Array<{ record: SyncOccurrence; digest: ElementVersionDigest }> = [];
   const gaps: SyncCompareGap[] = [];
-  for (const id of [beforeId, afterId]) {
-    const found = yield* getSyncOccurrence(id);
+  const records = [
+    [beforeId, yield* getSyncOccurrence(beforeId)],
+    [afterId, yield* getSyncOccurrence(afterId)],
+  ] as const;
+  // Unique IDs join only inside one model: two locals of one central share its Source; an unrelated
+  // document's identical IDs are not the same elements.
+  const [first, second] = records.flatMap(([, found]) =>
+    Option.isSome(found) ? [found.value] : [],
+  );
+  if (first && second && first.after.source !== second.after.source)
+    return yield* refused(
+      "selection.document-mismatch",
+      409,
+      `Sync ${beforeId} is of Source ${first.after.source} and sync ${afterId} of Source ${second.after.source}: two models' syncs do not compare.`,
+    );
+  for (const [id, found] of records) {
     if (Option.isNone(found)) {
       gaps.push({
         occurrenceId: id,

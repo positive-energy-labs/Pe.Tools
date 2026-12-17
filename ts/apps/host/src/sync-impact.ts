@@ -3,7 +3,8 @@
  * host storage only (zero Revit calls):
  *
  * 1. `compareSyncOccurrences` diffs the two retained captures by element `uniqueId` (two locals of one
- *    central join there, never by document key or element id). A missed capture is the honest gap.
+ *    central join there, never by document key or element id); syncs of two Sources refuse. A missed
+ *    capture is the honest gap.
  * 2. The alternatives' document must be the later sync's document or a local of the same central
  *    (its own syncs name the same Source); anything else refuses before a byte is read.
  * 3. The post-sync world resolves through `DesignSelectionResolver` against the later sync's whole
@@ -16,8 +17,8 @@
  * 5. Scope `observed-post-sync-path`: each kept pin's path and each proposed round run is swept alone
  *    through `querySpace` over the observed post-sync capture. Other proposed edits are not applied
  *    there, so they are disclosed as unchecked. Only Pe.Space's conclusive `full-clear` (complete
- *    coverage) proves an element left a path; any other verdict, a capped witness list or a pin the
- *    host never measured is an unknown, never `now-clears` or `unaffected`.
+ *    coverage) proves an element left a path; any other verdict, a witness list capped now or when
+ *    pinned, or a pin the host never measured is an unknown, never `now-clears` or `unaffected`.
  */
 import {
   documentKeySchema,
@@ -266,6 +267,12 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
       }
       sweepable = true;
       const recorded = hostObstructions(measured.obstructions);
+      // A capped list when pinned is not every obstruction then: a departed element beyond it, or one
+      // a clear path today no longer meets, cannot be ruled out of the pin's past.
+      if (measured.obstructions.length >= MAX_WITNESSES)
+        unknowns.push(
+          `pin ${pin.id}: Pe.Space named only its nearest ${MAX_WITNESSES} obstructions when it was pinned; a synced element beyond them is not seen.`,
+        );
       for (const uid of recorded) {
         const s = synced.get(uid);
         if (s)

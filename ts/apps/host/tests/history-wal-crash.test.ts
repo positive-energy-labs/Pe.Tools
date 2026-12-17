@@ -21,6 +21,7 @@ import {
   Refused,
   sha256Hex,
   type Sha256,
+  FactClock,
 } from "@pe/host-core";
 import {
   HEAVY_READ_KINDS,
@@ -79,6 +80,7 @@ const desktopServicesLayer = (
     desktopCacheDbLayer(cachePath),
     desktopBlobStoreLayer(dir),
     workRoutesLayer,
+    FactClock.layer(),
   );
   const history = (
     historyLimits ? checkpointHistoryLayerWith(historyLimits) : checkpointHistoryLayer
@@ -432,7 +434,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
       import { documentKeySchema } from "@pe/host-contracts/agent";
       import { NO_INPUTS } from "@pe/host-core/selection";
       import { spaceObservationsLayer } from "@pe/host-core/space";
-      import { CheckpointHistory } from "@pe/host-core";
+      import { CheckpointHistory, FactClock } from "@pe/host-core";
       import { checkpointHistoryLayer } from "@pe/host-core/history";
       import { workRoutesLayer } from "@pe/host-core/journal";
       import { desktopAuthorityDbLayer } from "./src/local/authority-db.ts";
@@ -450,6 +452,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             desktopAuthorityDbLayer(join(dir, "pe.db"), { walCheckpointInterval: "50 millis" }),
             desktopBlobStoreLayer(dir),
             workRoutesLayer,
+            FactClock.layer(),
           ),
         ),
       );

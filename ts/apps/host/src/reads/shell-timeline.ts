@@ -15,7 +15,12 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
-import { CheckpointHistory, listSpacePins, type HistoryPoint } from "@pe/host-core";
+import {
+  CheckpointHistory,
+  listSpacePins,
+  RequestIdentity,
+  type HistoryPoint,
+} from "@pe/host-core";
 import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
 import { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import { keptPins, obstructionIds } from "@pe/host-core/selection";
@@ -28,6 +33,7 @@ import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
 import { DateTime, Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
+import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
 
 import { receiptHold } from "../runs.ts";
@@ -54,7 +60,11 @@ export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
         feedDep.document(document),
       ]);
       if (!runtime.shellTimeline) return projectShellTimeline(document, [], [], []);
-      const { view, documents } = yield* readPromise(() => runtime.shellTimeline!({ document }));
+      const { caller } = yield* RequestIdentity;
+      const access = { localHistory: keepsLocalHistory(caller) };
+      const { view, documents } = yield* readPromise(() =>
+        runtime.shellTimeline!({ document }, access),
+      );
       yield* recordFeedDeps(documents.map((key) => feedDep.document(key)));
       return view;
     }),
