@@ -15,7 +15,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import type { HostFactEntry } from "../host-facts.ts";
-import type { SyncOccurrence } from "../sync-handoff.ts";
+import type { SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";

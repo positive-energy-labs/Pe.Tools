@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
 import { contentIdOf, decodeDigest, type ElementVersionDigest } from "../src/sync-digest.ts";
-import { importSyncSpool, listSyncOccurrences } from "../src/sync-handoff.ts";
+import { importSyncSpool } from "../src/sync-handoff.ts";
+import { listSyncOccurrences } from "../src/sync-store.ts";
 import {
   basis,
   digestOf,

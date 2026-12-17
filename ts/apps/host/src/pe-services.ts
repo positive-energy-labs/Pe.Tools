@@ -87,7 +87,8 @@ import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
-import { syncImporter, timelineSyncs } from "./sync-handoff.ts";
+import { syncImporter } from "./sync-handoff.ts";
+import { timelineSyncs } from "./sync-store.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 

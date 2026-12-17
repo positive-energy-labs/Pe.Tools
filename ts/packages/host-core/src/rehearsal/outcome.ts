@@ -104,7 +104,8 @@ export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
  * named (never a spread of the row, so a host column can never ride along), no region receipt.
  */
 export const keptAnswer = (row: RehearsalRun): RehearsalAnswer => {
-  const every = {
+  const { epoch, ductHeal, ductAssignFan, placementReport } = row;
+  const answer = {
     run: row.run,
     recipeSha256: row.recipeSha256,
     alternative: row.alternative,
@@ -118,17 +119,18 @@ export const keptAnswer = (row: RehearsalRun): RehearsalAnswer => {
     region: null,
     createdUniqueIds: row.createdUniqueIds,
     createdElementIds: row.createdElementIds,
-    epoch: row.epoch,
     reason: row.reason,
-    ductHeal: row.ductHeal,
-    ductAssignFan: row.ductAssignFan,
-    placementReport: row.placementReport,
-  } satisfies Record<keyof RehearsalAnswer, unknown>;
-  const answer: RehearsalAnswer = every;
-  // An answer omits what Revit omitted: `/pe/do` checks it as JSON, which has no `undefined`.
-  return Object.fromEntries(
-    Object.entries(answer).filter(([, v]) => v !== undefined),
-  ) as unknown as RehearsalAnswer;
+    // An answer omits what Revit omitted: `/pe/do` checks it as JSON, which has no `undefined`.
+    ...(epoch === undefined ? {} : { epoch }),
+    ...(ductHeal === undefined ? {} : { ductHeal }),
+    ...(ductAssignFan === undefined ? {} : { ductAssignFan }),
+    ...(placementReport === undefined ? {} : { placementReport }),
+  } satisfies RehearsalAnswer;
+  // Every answer member is named: a member the catalog adds fails here until it is kept.
+  const named: [Exclude<keyof RehearsalAnswer, keyof typeof answer>] extends [never]
+    ? true
+    : never = true;
+  return named && answer;
 };
 
 /**

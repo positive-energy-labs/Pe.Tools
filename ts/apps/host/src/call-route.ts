@@ -59,7 +59,7 @@ import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
-import { compareSyncOccurrences } from "./sync-handoff.ts";
+import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
