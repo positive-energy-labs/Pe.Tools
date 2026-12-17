@@ -526,7 +526,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
         });
 
         // Verify SQLite integrity after SIGKILL and read stored publication refs for refusal checks.
-        const pubShaByPoint = new Map<string, Sha256>();
+        const pubShaBySeq = new Map<number, Sha256>();
         const peDb = openPeDb(join(dir, "pe.db"));
         try {
           const check = peDb.raw.prepare("PRAGMA integrity_check").get() as
@@ -537,14 +537,13 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           const pubRows = peDb.db
             .select({ key: historyKv.key, value: historyKv.value })
             .from(historyKv)
-            .where(eq(historyKv.ns, "history_publication"))
+            .where(eq(historyKv.ns, "history_answer"))
             .all();
+          // Answer keys end in the zero-padded seq of the point that first showed the answer.
           for (const row of pubRows) {
-            const sep = row.key.indexOf(":");
-            if (sep <= 0) continue;
-            const pointId = row.key.slice(0, sep);
+            const seq = Number(row.key.slice(row.key.lastIndexOf("\0") + 1));
             const parsed = JSON.parse(row.value) as { readonly blobSha?: string };
-            if (parsed.blobSha) pubShaByPoint.set(pointId, parsed.blobSha as Sha256);
+            if (parsed.blobSha) pubShaBySeq.set(seq, parsed.blobSha as Sha256);
           }
         } finally {
           peDb.close();
@@ -563,7 +562,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
                 totalPointsChecked++;
                 const snap = yield* history.at(pt.id);
                 if (Option.isNone(snap)) {
-                  const sha = pubShaByPoint.get(pt.id);
+                  const sha = pubShaBySeq.get(pt.seq);
                   if (!sha) {
                     totalCorruptServed++;
                     continue;
@@ -717,10 +716,11 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             ),
           )
           .all();
-        const pubRows = peDb.db
+        // One answer row per kept point; a refused seal writes none, not even a `withdrawn` one.
+        const answerRows = peDb.db
           .select({ key: historyKv.key })
           .from(historyKv)
-          .where(eq(historyKv.ns, "history_publication"))
+          .where(eq(historyKv.ns, "history_answer"))
           .all();
         const seqRow = peDb.db
           .select({ value: historyKv.value })
@@ -730,7 +730,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           .get();
         expect(pointRows).toHaveLength(kept);
         expect(docPointRows).toHaveLength(kept);
-        expect(pubRows).toHaveLength(kept);
+        expect(answerRows).toHaveLength(kept);
         expect(seqRow?.value).toBe(String(kept));
       } finally {
         peDb.close();

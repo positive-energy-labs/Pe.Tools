@@ -53,7 +53,7 @@ const ledger = Effect.gen(function* () {
     pubs: db
       .select({ key: historyKv.key })
       .from(historyKv)
-      .where(eq(historyKv.ns, "history_publication"))
+      .where(eq(historyKv.ns, "history_answer"))
       .all().length,
   }));
 });
