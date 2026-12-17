@@ -93,6 +93,12 @@ export const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =
     asked.revision !== own.revision && "revision",
   ].filter((field): field is string => field !== false);
 
+/** A point holds exactly its document's observed captures committed before its seal. */
+const memberOf = (view: PointView, record: SpaceObservationRecord) =>
+  record.origin.kind === "observed" &&
+  record.document === view.point.document &&
+  record.commitSeq <= view.observedThrough;
+
 /** What makes later evidence usable for an earlier point: each shared source read the same way. */
 const sourceReading = (s: SpaceObservationManifest["sources"][number]) =>
   canonicalRouteInput([s.basis, s.availability]);
@@ -220,8 +226,13 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         ? // Exact: a miss is a gap, never another capture.
           yield* observations.getById(ask.observationId)
         : ask.basis !== undefined
-          ? // Every capture of one exact opening and revision; rehearsals are never indexed here.
-            Option.fromUndefinedOr((yield* observations.getByBasis(ask.basis))[0])
+          ? // Every capture of one exact opening and revision, newest first (rehearsals are never
+            // indexed here). Under a point its own capture comes first; a later one only as analysis.
+            yield* Effect.map(observations.getByBasis(ask.basis), (atBasis) =>
+              Option.fromUndefinedOr(
+                (view && atBasis.find((record) => memberOf(view, record))) ?? atBasis[0],
+              ),
+            )
           : yield* refused(
               "read.invalid",
               400,
@@ -260,8 +271,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         kind: "other-document",
         reason: `Observation ${record.observationId} is of another document.`,
       });
-    if (!view || view.observations.some((m) => m.observationId === record.observationId))
-      return { kind: "resolved", record, label };
+    if (!view || memberOf(view, record)) return { kind: "resolved", record, label };
 
     // Outside the point. Saved evidence stays exactly the point's own; only analysis may look later.
     if (selection.intent !== "analysis")
@@ -272,8 +282,11 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
     const later = yield* manifestOf(record.observationId);
     if (Option.isNone(later))
       return gap(record, { kind: "corrupt-observation", reason: "Later evidence is unreadable." });
+    const members = (yield* observations.listForDocument(view.point.document)).filter((member) =>
+      memberOf(view, member),
+    );
     const differences: string[][] = [];
-    for (const member of view.observations) {
+    for (const member of members) {
       const retained = yield* manifestOf(member.observationId);
       if (Option.isNone(retained)) continue;
       const fields = incompatibility(later.value, retained.value);

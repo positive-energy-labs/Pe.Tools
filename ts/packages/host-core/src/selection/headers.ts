@@ -3,7 +3,7 @@
  * reads the viewed point here, so no door drops, renames or re-derives it.
  */
 import { type DocumentKey } from "@pe/host-contracts/agent";
-import { OBSERVED, type DesignSelection } from "./schema.ts";
+import { OBSERVED, type SavedSelection } from "./schema.ts";
 import { Effect } from "effect";
 import { Refused } from "../services.ts";
 
@@ -43,15 +43,23 @@ export const historyHeaders = (headers: HeaderBag | undefined): HistoryHeaders =
   };
 };
 
+/**
+ * The one rule for which side a request reads: the viewed point it answers from, or null when it
+ * reads live (no point, or Compare `now` with the point still held for the other side). Every door
+ * spells its side through this; admission (what a held point lets through) stays the door's own.
+ */
+export const sideOf = (held: HistoryHeaders): string | null => (held.compare ? null : held.point);
+
 /** The saved side of a viewed point for one document, or null when this side reads live. */
 export const pointSelection = (
   held: HistoryHeaders,
   document: DocumentKey,
-  intent: "saved" | "analysis" = "saved",
-): DesignSelection | null =>
-  held.point === null || held.compare
+): SavedSelection | null => {
+  const point = sideOf(held);
+  return point === null
     ? null
-    : { document, target: { kind: "point", id: held.point }, intent, origin: OBSERVED };
+    : { document, target: { kind: "point", id: point }, intent: "saved", origin: OBSERVED };
+};
 
 export const historyReadOnly = () =>
   new Refused({

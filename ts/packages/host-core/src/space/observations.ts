@@ -29,6 +29,9 @@ const NS_RECORD = "space_obs";
 const NS_DOCUMENT = "space_obs_doc";
 const NS_BASIS = "space_obs_basis";
 const NS_CURRENT = "space_obs_current";
+/** The store's one commit counter: every new record takes the next value in its own transaction. */
+const NS_SEQ = "space_obs_seq";
+const SEQ_KEY = "commit";
 
 const sha256Schema = z
   .string()
@@ -175,6 +178,8 @@ const recordSchema = z.strictObject({
   origin: selectionOriginSchema,
   manifestSizeBytes: z.int().nonnegative(),
   committedMs: z.int().nonnegative(),
+  /** Strictly increasing in commit order across the store; a History point keeps one watermark. */
+  commitSeq: z.int().positive(),
 });
 export type SpaceObservationRecord = z.output<typeof recordSchema>;
 
@@ -254,6 +259,8 @@ export class SpaceObservations extends Context.Service<
     readonly getByBasis: (
       basis: DocumentBasisRef,
     ) => Effect.Effect<ReadonlyArray<SpaceObservationRecord>, Refused>;
+    /** The last `commitSeq` committed: every record at or below it is already stored. */
+    readonly committedThrough: Effect.Effect<number, Refused>;
     readonly readVerifiedObservation: (
       observationId: string,
     ) => Effect.Effect<Option.Option<VerifiedSpaceObservation>, Refused>;
@@ -426,6 +433,7 @@ export const makeSpaceObservations: Effect.Effect<
           if (!newer && standing.stillCurrent(manifest.host)) kept = "current";
           else if (standing.onStale === "refuse") return "stale";
         }
+        const commitSeq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
         const record: SpaceObservationRecord = {
           observationId,
           document,
@@ -435,6 +443,7 @@ export const makeSpaceObservations: Effect.Effect<
           origin: manifest.origin,
           manifestSizeBytes: manifestRef.sizeBytes,
           committedMs,
+          commitSeq,
         };
         const recordRow = { ns: NS_RECORD, key: observationId, value: JSON.stringify(record) };
         // Excluded at indexing: a rehearsal has its record (so an exact ID is refused by name) and
@@ -455,6 +464,14 @@ export const makeSpaceObservations: Effect.Effect<
             ]
           : [recordRow];
         tx.insert(historyKv).values(rows).returning({ key: historyKv.key }).all();
+        tx.insert(historyKv)
+          .values({ ns: NS_SEQ, key: SEQ_KEY, value: String(commitSeq) })
+          .onConflictDoUpdate({
+            target: [historyKv.ns, historyKv.key],
+            set: { value: String(commitSeq) },
+          })
+          .returning({ key: historyKv.key })
+          .all();
         if (kept === "current")
           tx.insert(historyKv)
             .values({ ns: NS_CURRENT, key: docHead(document), value: observationId })
@@ -490,6 +507,10 @@ export const makeSpaceObservations: Effect.Effect<
     read("Space observation lookup failed", (db) =>
       recordsOf(db, idsUnder(db, NS_BASIS, basisHead(basis))),
     );
+
+  const committedThrough = read("Space observation sequence could not be read", (db) =>
+    Number(readKv(db, NS_SEQ, SEQ_KEY) ?? 0),
+  );
 
   const readVerifiedObservation = Effect.fn("SpaceObservations.readVerifiedObservation")(function* (
     observationId: string,
@@ -555,6 +576,7 @@ export const makeSpaceObservations: Effect.Effect<
     getById,
     listForDocument,
     getByBasis,
+    committedThrough,
     readVerifiedObservation,
     readVerifiedBlob: (sha256, expectedSizeBytes) => readVerifiedBlob(sha256, expectedSizeBytes),
   });

@@ -50,10 +50,8 @@ export const collectFeedDeps = <A, E, R>(
     return { value, deps, inputs };
   });
 
-const inputIdentity = (input: ConsumedInput): string =>
-  input.kind === "work"
-    ? canonicalRouteInput(["work", input.ref.key, input.ref.revision, input.ref.sha256])
-    : canonicalRouteInput(["observation", input.ref.observationId]);
+const inputIdentity = ({ ref }: ConsumedInput): string =>
+  canonicalRouteInput([ref.key, ref.revision, ref.sha256]);
 
 /** Record a single dep into the current evaluation's `FeedDeps`. */
 export const recordFeedDep = (dep: FeedDep): Effect.Effect<void, never, FeedDeps> =>

@@ -53,7 +53,7 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { historyHeaders, historyReadOnly, requireLive } from "@pe/host-core/selection";
+import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
 import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
 import { compareSyncOccurrences } from "./sync-handoff.ts";
@@ -1078,14 +1078,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     });
     const { key, request } = yield* callBody(req);
     // A viewed point admits only its declared point reads; live native reads and every write stay
-    // closed. The point travels on, never stripped.
+    // closed. The point travels on, never stripped; Compare `now` makes this side read live.
     if (held.point !== null) {
       if (!Object.hasOwn(pointReadEntries, key)) return yield* historyReadOnly();
       yield* localHistory(identity.caller).pipe(
         Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
       );
     }
-    const point = held.point ?? undefined;
+    const point = sideOf(held) ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =

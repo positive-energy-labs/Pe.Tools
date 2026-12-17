@@ -8,9 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import {
   consumedInputsSchema,
-  observationInputRefSchema,
   type ConsumedInputs,
-  type ObservationInputRef,
   type WorkInputRef,
 } from "../selection/schema.ts";
 import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
@@ -78,8 +76,8 @@ const NS_POINT = "history_point";
 const NS_DOC_POINT = "history_doc_point";
 const NS_PUBLICATION = "history_publication";
 const NS_WORK = "history_work";
-/** The document's observed Space evidence at seal: the point's membership. */
-const NS_OBSERVATION = "history_observation";
+/** Per document: why its last seal was refused. Cleared by its next sealed point; one small row. */
+const NS_STOPPED = "history_stopped";
 const NS_DOC_SEQ = "history_doc_seq";
 const NS_DOC_COUNT = "history_doc_count";
 const NS_BLOB_REF = "history_blob_ref";
@@ -106,6 +104,8 @@ const storedPointSchema = z.object({
   seq: z.number().int().positive(),
   atMs: z.number().int().nonnegative(),
   reason: reasonSchema,
+  /** Space membership watermark: the observation store's `committedThrough` at seal. */
+  observedThrough: z.number().int().nonnegative(),
 });
 
 const storedPublicationRefSchema = z.object({
@@ -326,19 +326,18 @@ export const makeCheckpointHistory: Effect.Effect<
         status: 503,
       });
 
-    // Membership: the document's observed evidence now. Rehearsals are never indexed, so never here.
-    const membership: ReadonlyArray<ObservationInputRef> = (yield* observations
-      .listForDocument(document)
-      .pipe(
-        Effect.mapError(
-          () =>
-            new Refused({
-              problem: "history.unavailable",
-              message: "Failed to read the document's Space evidence for checkpoint",
-              status: 503,
-            }),
-        ),
-      )).map((r) => ({ observationId: r.observationId, host: r.host, observedAt: r.observedAt }));
+    // Membership is one watermark, O(1) per point: the document's observed captures committed
+    // before this seal. The resolver applies it (document, observed origin, `commitSeq`).
+    const observedThrough = yield* observations.committedThrough.pipe(
+      Effect.mapError(
+        () =>
+          new Refused({
+            problem: "history.unavailable",
+            message: "Failed to read the Space evidence watermark for checkpoint",
+            status: 503,
+          }),
+      ),
+    );
 
     // Read current document Work from AuthorityDb (zero Revit/home re-reads), through its owner.
     const currentWork = yield* authority
@@ -378,13 +377,12 @@ export const makeCheckpointHistory: Effect.Effect<
         sizeBytes: entry.sizeBytes,
       }),
     );
-    const observationJsons = membership.map((ref) => JSON.stringify(ref));
     const allBlobRefs: ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> = [
       ...pubEntries,
       ...consumedRefs,
       ...workEntries,
     ];
-    const refMetaBytes = [...pubRefJsons, ...workRefJsons, ...observationJsons].reduce(
+    const refMetaBytes = [...pubRefJsons, ...workRefJsons].reduce(
       (sum, json) => sum + utf8ByteLength(json),
       0,
     );
@@ -523,7 +521,7 @@ export const makeCheckpointHistory: Effect.Effect<
           atMs,
           reason,
         };
-        const pointJson = JSON.stringify(point);
+        const pointJson = JSON.stringify({ ...point, observedThrough });
 
         // Identify oldest points to prune if retention exceeds `maxPointsPerDocument`.
         const excess = Math.max(0, docCount + 1 - maxPointsPerDocument);
@@ -574,7 +572,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
           const evictPrefixStart = `${evictPointId}:`;
           const evictPrefixEnd = `${evictPointId};`;
-          for (const ns of [NS_PUBLICATION, NS_WORK, NS_OBSERVATION] as const) {
+          for (const ns of [NS_PUBLICATION, NS_WORK] as const) {
             const childRows = tx
               .select({ value: historyKv.value })
               .from(historyKv)
@@ -626,17 +624,7 @@ export const makeCheckpointHistory: Effect.Effect<
               .where(and(eq(historyKv.ns, NS_POINT), eq(historyKv.key, target.pointId)))
               .returning({ key: historyKv.key })
               .all();
-            tx.delete(historyKv)
-              .where(
-                and(
-                  eq(historyKv.ns, NS_PUBLICATION),
-                  gte(historyKv.key, evictPrefixStart),
-                  lt(historyKv.key, evictPrefixEnd),
-                ),
-              )
-              .returning({ key: historyKv.key })
-              .all();
-            for (const ns of [NS_WORK, NS_OBSERVATION] as const)
+            for (const ns of [NS_PUBLICATION, NS_WORK] as const)
               tx.delete(historyKv)
                 .where(
                   and(
@@ -690,15 +678,16 @@ export const makeCheckpointHistory: Effect.Effect<
             .all();
         }
 
-        for (const [ns, jsons] of [
-          [NS_WORK, workRefJsons],
-          [NS_OBSERVATION, observationJsons],
-        ] as const)
-          for (let i = 0; i < jsons.length; i++)
-            tx.insert(historyKv)
-              .values({ ns, key: `${id}:${padIndex(i)}`, value: jsons[i]! })
-              .returning({ key: historyKv.key })
-              .all();
+        for (let i = 0; i < workRefJsons.length; i++)
+          tx.insert(historyKv)
+            .values({ ns: NS_WORK, key: `${id}:${padIndex(i)}`, value: workRefJsons[i]! })
+            .returning({ key: historyKv.key })
+            .all();
+
+        tx.delete(historyKv)
+          .where(and(eq(historyKv.ns, NS_STOPPED), eq(historyKv.key, document)))
+          .returning({ key: historyKv.key })
+          .all();
 
         for (const [sha, state] of blobRefs) {
           if (state.count <= 0) {
@@ -750,6 +739,34 @@ export const makeCheckpointHistory: Effect.Effect<
     return commitResult.point;
   });
 
+  /**
+   * A refused seal is durable History state, never only the caller's: a fire-and-forget caller (the
+   * journal after a write) must not make History stop silently. `stopped` serves it until the
+   * document's next sealed point clears it. Interruption is not a refusal.
+   */
+  const noteStopped = (document: DocumentKey, cause: Cause.Cause<Refused>) => {
+    if (Cause.hasInterrupts(cause)) return Effect.void;
+    const refusal = Cause.findErrorOption(cause);
+    const why = Option.isSome(refusal)
+      ? `${refusal.value.problem}: ${refusal.value.message}`
+      : "history.unavailable: the checkpoint could not be sealed";
+    return Effect.logError(`history: ${document} stopped checkpointing`, cause).pipe(
+      Effect.andThen(
+        authority.tx("history.stopped", (tx) =>
+          tx
+            .insert(historyKv)
+            .values({ ns: NS_STOPPED, key: document, value: why })
+            .onConflictDoUpdate({ target: [historyKv.ns, historyKv.key], set: { value: why } })
+            .returning({ key: historyKv.key })
+            .all(),
+        ),
+      ),
+      Effect.catchCause((failed) =>
+        Effect.logError(`history: ${document} stop could not be persisted`, failed),
+      ),
+    );
+  };
+
   // Single scoped worker fiber preserves strict FIFO ordering between `keep` and `record`.
   // Uses `Effect.exit` (not `Effect.ignore`) so defects in ancillary `keep` work never kill the
   // worker fiber or strand subsequent `record()` waiters; interruption still terminates cleanly.
@@ -767,7 +784,11 @@ export const makeCheckpointHistory: Effect.Effect<
           return yield* keepExit;
         }
       } else {
-        const exit = yield* Effect.exit(sealPoint(cmd.document, cmd.reason));
+        const exit = yield* Effect.exit(
+          sealPoint(cmd.document, cmd.reason).pipe(
+            Effect.tapCause((cause) => noteStopped(cmd.document, cause)),
+          ),
+        );
         yield* Deferred.done(cmd.reply, exit);
         if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) {
           return yield* exit;
@@ -860,7 +881,8 @@ export const makeCheckpointHistory: Effect.Effect<
       }
       const parsed = storedPointSchema.safeParse(raw);
       if (parsed.success && parsed.data.document === document) {
-        points.push(parsed.data);
+        const { observedThrough: _, ...point } = parsed.data;
+        points.push(point);
       }
     }
     return points;
@@ -920,7 +942,6 @@ export const makeCheckpointHistory: Effect.Effect<
           point: parseJson(pointRow.value),
           pubs: childRows(db, NS_PUBLICATION, pointId),
           work: childRows(db, NS_WORK, pointId),
-          observations: childRows(db, NS_OBSERVATION, pointId),
         };
       })
       .pipe(Effect.catch(() => Effect.succeed(null)));
@@ -974,21 +995,25 @@ export const makeCheckpointHistory: Effect.Effect<
       work.push({ key, revision, sha256: blobSha, sizeBytes, doc: doc.value });
     }
 
-    const observationRefs: ObservationInputRef[] = [];
-    for (const raw of snapshot.observations) {
-      const ref = observationInputRefSchema.safeParse(Option.getOrUndefined(raw));
-      if (ref.success) observationRefs.push(ref.data);
-      else gaps.push({ role: "observation", reason: "corrupt", subject: "*" });
-    }
-
-    return Option.some({
-      point: point.data,
-      publications,
-      work,
-      observations: observationRefs,
-      gaps,
-    });
+    const { observedThrough, ...stored } = point.data;
+    return Option.some({ point: stored, publications, work, observedThrough, gaps });
   });
+
+  const stopped = (document: DocumentKey) =>
+    authority
+      .read((db) =>
+        db
+          .select({ value: historyKv.value })
+          .from(historyKv)
+          .where(and(eq(historyKv.ns, NS_STOPPED), eq(historyKv.key, document)))
+          .get(),
+      )
+      .pipe(
+        Effect.map((row) => Option.fromUndefinedOr(row?.value)),
+        Effect.catch(() =>
+          Effect.succeed(Option.some("history.unavailable: History is unreadable")),
+        ),
+      );
 
   const consumedWork = Effect.fn("CheckpointHistory.consumedWork")(function* (ref: WorkInputRef) {
     const blob = yield* verifiedBlob(ref.sha256 as Sha256);
@@ -1001,6 +1026,7 @@ export const makeCheckpointHistory: Effect.Effect<
     keep,
     record,
     list,
+    stopped,
     at,
     consumedWork,
   });
