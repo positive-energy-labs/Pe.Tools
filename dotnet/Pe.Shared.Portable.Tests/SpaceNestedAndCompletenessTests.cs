@@ -270,7 +270,7 @@ public sealed class SpaceNestedAndCompletenessTests {
         Assert.That(region.CoverageGap(asked), Is.EqualTo(RegionGap.Omitted));
 
         // Offline replay refuses a snapshot with a nested attached link.
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             SpaceReplayProtocol.SchemaVersion,
             "obs-nested",
             DateTime.UtcNow,

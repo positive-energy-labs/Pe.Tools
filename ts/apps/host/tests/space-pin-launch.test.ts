@@ -52,7 +52,7 @@ const obsIds = (obstructions: Array<{ handle: { uniqueId: string } }>) =>
 function psc1For(uniqueIds: readonly string[]) {
   const json = new TextEncoder().encode(
     JSON.stringify({
-      evidence: { documentKey: DOC, revision: 3 },
+      evidence: { documentKey: DOC, revision: 3, sources: [hostSource(3)] },
       elements: uniqueIds.map((uniqueId) => ({ focus: true, handle: { uniqueId } })),
     }),
   );

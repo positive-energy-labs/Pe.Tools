@@ -9,25 +9,6 @@ public static partial class SceneProjector {
         [(b.MaxX - b.MinX) / 2, (b.MaxY - b.MinY) / 2, (b.MaxZ - b.MinZ) / 2],
         SceneBoxFrame.Bounds);
 
-    public static Vec3[] RunReachCorners(SceneRun run, double reachFt) {
-        var start = Vec3.Of(run.Start);
-        var end = Vec3.Of(run.End);
-        var along = (end - start).Normalized();
-        var x = Vec3.Of(run.CrossSectionXAxis);
-        var y = along.Cross(x);
-        var halfX = (run.DiameterFt ?? run.WidthFt ?? 0) / 2 + reachFt;
-        var halfY = (run.DiameterFt ?? run.HeightFt ?? 0) / 2 + reachFt;
-        var a = start - along * reachFt;
-        var b = end + along * reachFt;
-        var corners = new Vec3[8];
-        var k = 0;
-        foreach (var p in new[] { a, b })
-        foreach (var sx in new[] { -1, 1 })
-        foreach (var sy in new[] { -1, 1 })
-            corners[k++] = p + x * (sx * halfX) + y * (sy * halfY);
-        return corners;
-    }
-
     /// <summary>Single-linkage grouping over focus elements' grown boxes; members outside the largest group are detached.</summary>
     public static IReadOnlyList<long> FindDetached(IReadOnlyList<(long Id, Aabb Box)> members, double reachFt) {
         if (members.Count <= 1) return [];

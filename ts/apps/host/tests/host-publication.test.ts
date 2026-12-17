@@ -200,6 +200,16 @@ const scenePsc1 = bytes("PSC1 scene picture bytes");
 
 const captureOf = (revision: number, observedAt: string, fence = opening) => {
   const host = hostBasis(revision, fence);
+  const regions = [
+    {
+      hostDocumentKey: hostKey,
+      fence,
+      revision,
+      reach: { min: [0, 0, 0], max: [30, 10, 10] },
+      rules: { categories: ["Ducts", "Walls"] },
+      omissions: [],
+    },
+  ];
   const chunk = (data: Uint8Array, sourceDocumentKey: typeof hostKey, uniqueId: string) => ({
     sha256: sha256Hex(data),
     sizeBytes: data.byteLength,
@@ -232,23 +242,15 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           openWorksets: "",
         })),
       ],
-      regions: [
-        {
-          hostDocumentKey: hostKey,
-          fence,
-          revision,
-          reach: { min: [0, 0, 0], max: [30, 10, 10] },
-          rules: { categories: ["Ducts", "Walls"] },
-          omissions: [],
-        },
-      ],
+      regions,
       chunks: [chunk(wallMesh, hostKey, "wall-1"), chunk(ductMesh, linkKey, "duct-9")],
       scene: { sha256: sha256Hex(scenePsc1), sizeBytes: scenePsc1.byteLength },
       replay: {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
-        region: { hostDocumentKey: hostKey, fence, revision },
+        basis: { hostDocumentKey: hostKey, fence, revision },
+        searchedRegions: regions,
         chunks: [wallMesh, ductMesh].map((b) => ({
           sha256: sha256Hex(b),
           byteLength: b.byteLength,
@@ -519,13 +521,15 @@ effectTest(
           ]);
           // A capture whose regions were searched at another revision is a mosaic: refused whole.
           const mosaic = captureOf(11, "2026-12-16T13:00:00.000Z", reopened);
+          const searchedAt10 = [{ ...mosaic.manifest.regions[0]!, revision: 10 }];
           const invalid = yield* Effect.flip(
             store.publish(
               {
                 ...mosaic,
                 manifest: {
                   ...mosaic.manifest,
-                  regions: [{ ...mosaic.manifest.regions[0]!, revision: 10 }],
+                  regions: searchedAt10,
+                  replay: { ...mosaic.manifest.replay, searchedRegions: searchedAt10 },
                 },
               },
               { standing: "dated" },

@@ -32,17 +32,28 @@ export const PLACED = {
 };
 const WALL = spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall" });
 
-/** PSC1 with a real header: "PSC1", u32 metadata length, metadata JSON, zero triangles. */
+/**
+ * PSC1 with a real header: "PSC1", u32 metadata length, metadata JSON, zero triangles. Its host
+ * source names the opening it was drawn at, as C# `SceneMetadata.Evidence.Sources` does.
+ */
 export const psc1 = (metadata: {
   documentKey?: string;
   revision?: number;
+  fence?: typeof BASIS.fence;
   focus?: ReadonlyArray<string>;
   tag?: string;
 }) => {
+  const key = metadata.documentKey ?? KEY;
+  const revision = metadata.revision ?? 3;
+  const basis = { key, source: key, fence: metadata.fence ?? BASIS.fence, revision };
   const json = new TextEncoder().encode(
     JSON.stringify({
       tag: metadata.tag ?? "",
-      evidence: { documentKey: metadata.documentKey ?? KEY, revision: metadata.revision ?? 3 },
+      evidence: {
+        documentKey: key,
+        revision,
+        sources: [{ placement: { hostDocumentKey: key, linkUniqueId: null }, revision: { basis } }],
+      },
       elements: (metadata.focus ?? ["wall"]).map((uniqueId) => ({
         focus: true,
         handle: { uniqueId },
@@ -73,15 +84,18 @@ const snapshot = (coverage: unknown[] = []) => ({
   schemaVersion: 1,
   observedAt: "2026-12-17T08:00:00Z",
   ruleVersion: "space-replay/1",
-  region: {
-    hostDocumentKey: KEY,
-    fence: BASIS.fence,
-    revision: 3,
-    reach: {},
-    rules: {},
-    omissions: [],
-    sources: [PLACED],
-  },
+  basis: { hostDocumentKey: KEY, fence: BASIS.fence, revision: 3, sources: [PLACED] },
+  searchedRegions: [
+    {
+      hostDocumentKey: KEY,
+      fence: BASIS.fence,
+      revision: 3,
+      reach: {},
+      rules: {},
+      omissions: [],
+      sources: [PLACED],
+    },
+  ],
   sources: [
     {
       placement: PLACED.placement,

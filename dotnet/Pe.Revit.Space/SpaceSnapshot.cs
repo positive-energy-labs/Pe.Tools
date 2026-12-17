@@ -29,15 +29,15 @@ internal sealed record CapturedElement(
 internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
-    /// <summary>Builds a snapshot export for unified <see cref="SceneProjector" /> execution even when the scene did not
-    ///     cover one complete region (focus-only or proximity); caller still stages <c>snapshot.json</c> only when
-    ///     <c>evidence.SearchedRegion is not null</c>.</summary>
-    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels, Aabb projectionBounds) {
-        var region = evidence.SearchedRegion ?? world.AskedRegion(projectionBounds, curves: false);
+    /// <summary>The capture's snapshot: the world's opening, the boxes it proved it searched (none for a focus-only scene),
+    ///     what it read, and the focus it could not draw. Projected once live and staged for every later question.</summary>
+    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels,
+        IReadOnlyList<SearchedRegion> searched, IReadOnlyList<SceneUnavailableElement> unavailableFocus) {
+        var basis = world.Basis;
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
-        var sources = new List<PlacedSourceSnapshot>(region.Sources.Count);
-        for (var index = 0; index < region.Sources.Count; index++) {
-            var observed = region.Sources[index];
+        var sources = new List<PlacedSourceSnapshot>(basis.Sources.Count);
+        for (var index = 0; index < basis.Sources.Count; index++) {
+            var observed = basis.Sources[index];
             var partition = world.Partitions.FirstOrDefault(p => p.Placement == observed.Placement);
             if (partition is null) {
                 var unread = world.Unread.FirstOrDefault(u => u.PlacementChainUniqueId == observed.Placement.LinkUniqueId);
@@ -94,8 +94,8 @@ internal static class SpaceSnapshot {
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, region, evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray(), Levels: levels);
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searched, evidence.Coverage, sources,
+            chunks.Select(c => c.Ref).ToArray(), levels, unavailableFocus.Count == 0 ? null : unavailableFocus);
         return new Export(snapshot, chunks);
     }
 }

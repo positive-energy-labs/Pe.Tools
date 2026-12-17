@@ -253,10 +253,9 @@ public sealed record SpatialCoverageSummary(int TotalGaps, int SourceUnread, int
 /// <summary>Full scene evidence lives in PSC1. Both RPC evidence projections carry only these fixed counts and its reference.</summary>
 public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime ObservedAt, string Frame,
     SceneEvidenceSummary Summary, SceneArtifactReference Artifact) : IObserved {
-    /// <summary>Authority observation id the host stamped after ingesting <see cref="Staging" />; null when the scene searched no complete region.</summary>
+    /// <summary>Authority observation id the host stamped after ingesting <see cref="Staging" />; null only outside a host (no staging).</summary>
     public string? ObservationId { get; init; }
-    /// <summary>Private Revit-to-host handoff of the PSC1 bytes (always) and the replayable snapshot (when a complete region was
-    ///     searched). The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.</summary>
+    /// <summary>Private Revit-to-host handoff of the PSC1 bytes and the replayable snapshot. The host ingests it, deletes the staging folder and strips this receipt before any caller sees it.</summary>
     public SpaceStagingReceipt? Staging { get; init; }
     public static SceneEvidence From(SpatialEvidence evidence, SceneArtifactReference artifact) {
         var s = SpatialEvidenceSummary.From(evidence);

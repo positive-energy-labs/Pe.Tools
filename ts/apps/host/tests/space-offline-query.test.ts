@@ -394,11 +394,12 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
                 },
               ],
               contextPaddingFt: 5,
-              contextRepresentation: "meshes",
+              // The focus alone: OCCUPIED never searched the beam's 5 ft mesh reach above 14 ft.
+              contextRepresentation: "none",
             },
           },
         });
-        expect(projected.status).toBe("answered");
+        expect(projected.status, JSON.stringify(projected.gap)).toBe("answered");
         expect(projected.answer.artifact.id).toMatch(/^[0-9a-f]{64}$/);
         expect(projected.answer.artifact.evidence.staging).toBeUndefined();
         expect(projected.answer.artifact.evidence.observationId).toBe(occupiedId);
@@ -571,8 +572,12 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
           question: route,
         });
-        expect(exactBasis.provenance.observationId).toBe(emptyId); // newest at that exact basis
-        expect(exactBasis.gap?.kind).toBe("outside-reach"); // the empty region never saw this corridor
+        // The newest capture at that exact basis (the empty region) never saw this corridor; the
+        // next one there did, and answers: a capture that lacks the reach never hides an older one.
+        expect([exactBasis.status, exactBasis.provenance.observationId]).toEqual([
+          "answered",
+          occupiedId,
+        ]);
 
         // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };

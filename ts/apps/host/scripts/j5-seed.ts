@@ -67,8 +67,6 @@ function chaddsSeed(scenePath: string): Seed {
     availability: s.availability,
     openWorksets: "",
   }));
-  const bounds = meta.bounds;
-  const reach = { ...bounds };
   const placed = (index: number) =>
     meta.elements
       .filter(
@@ -89,25 +87,9 @@ function chaddsSeed(scenePath: string): Seed {
     observedAt: "2026-12-17T09:00:00Z",
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
-      hostDocumentKey: DOC,
-      fence: FENCE,
-      revision: REVISION,
-      reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: reach,
-        reach: [],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
-      sources,
-    },
+    basis: { hostDocumentKey: DOC, fence: FENCE, revision: REVISION, sources },
+    // Every element deferred: the capture proved no box searched.
+    searchedRegions: [],
     coverage: meta.evidence.coverage,
     sources: sources.map((s: any, i: number) => ({
       sourceIndex: i,
@@ -169,25 +151,28 @@ function worldSeed(): Seed {
     observedAt: "2026-12-17T09:00:00Z",
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
-      hostDocumentKey: DOC,
-      fence: FENCE,
-      revision: REVISION,
-      reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: reach,
-        reach: [boxCorners(reach)],
-        representation: "native-mesh",
-        acquisitionRequested: true,
+    basis: { hostDocumentKey: DOC, fence: FENCE, revision: REVISION, sources: [source] },
+    searchedRegions: [
+      {
+        hostDocumentKey: DOC,
+        fence: FENCE,
+        revision: REVISION,
+        reach,
+        rules: {
+          sources: ["Host", "RevitLink"],
+          categories: [],
+          kinds: ["Solid", "Mesh"],
+          layers: [],
+          exclusions: [],
+          scope: reach,
+          reach: [boxCorners(reach)],
+          representation: "native-mesh",
+          acquisitionRequested: true,
+        },
+        omissions: [],
+        sources: [source],
       },
-      omissions: [],
-      sources: [source],
-    },
+    ],
     coverage: [],
     sources: [
       {

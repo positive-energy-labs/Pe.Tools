@@ -126,7 +126,7 @@ public sealed class SpaceEngineWave2Tests {
         var reachB = new Aabb(16, 0, -5, 32, 20, 12);
         var sources = new[] { HostObs(), LinkObs("inst-rot", RotatedLink), LinkObs("inst-ref", ReflectedLink) };
 
-        var snapA = new SpaceObservationSnapshot(
+        var snapA = TestSnapshot.Of(
             1, "obs-a", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reachA, sources), [],
             [
@@ -145,9 +145,9 @@ public sealed class SpaceEngineWave2Tests {
                 new PlacedSourceSnapshot(2, SourceKind.RevitLink, sources[2].Placement, "link-doc", [])
             ],
             [hostBeam.Ref, floorSlab.Ref, ceilingPanel.Ref, linkColumn.Ref],
-            Levels: MakeLevels(("Level 1", 0.0), ("Level 2", 12.0)));
+            levels: MakeLevels(("Level 1", 0.0), ("Level 2", 12.0)));
 
-        var snapB = new SpaceObservationSnapshot(
+        var snapB = TestSnapshot.Of(
             1, "obs-b", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reachB, sources), [],
             [
@@ -295,7 +295,7 @@ public sealed class SpaceEngineWave2Tests {
     public void Sweep_UnloadedLinkSource_ReturnsHonestGap_NeverFullClear() {
         var reach = new Aabb(0, 0, 0, 20, 20, 12);
         var sources = new[] { HostObs(), LinkObs("unloaded-link", Identity, SceneSourceState.Unloaded) };
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-unloaded-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reach, sources), [],
             [
@@ -322,10 +322,11 @@ public sealed class SpaceEngineWave2Tests {
             new Aabb(10, 10, 6, 14, 12, 8));
         var ctxWall = EncodeSolidBox("host-doc", 302, "wall-ctx", "Walls",
             new Aabb(11, 14, 0, 13, 15, 10));
-        var reach = new Aabb(0, 0, 0, 25, 25, 12);
+        // The searched box holds the focus beam's 5 ft reach (z 1..13): a scene never draws past what was searched.
+        var reach = new Aabb(0, 0, 0, 25, 25, 14);
         var sources = new[] { HostObs(), LinkObs("missing-link", Identity, SceneSourceState.Unloaded) };
 
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-scene-parity-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reach, sources), [],
             [
@@ -338,7 +339,7 @@ public sealed class SpaceEngineWave2Tests {
                 new PlacedSourceSnapshot(1, SourceKind.RevitLink, sources[1].Placement, "", [], LinkInstanceId: 99, Name: "arch.rvt")
             ],
             [focusBeam.Ref, ctxWall.Ref],
-            Levels: MakeLevels(("Level 1", 0.0)));
+            levels: MakeLevels(("Level 1", 0.0)));
 
         var focusSubject = new SubjectExclusion("host-doc", HostPlacement, "beam-focus");
         var sceneReq = new SceneReplayRequest([focusSubject], 5.0, SceneContextRepresentation.Meshes, MaxTriangles: 100_000);
@@ -409,7 +410,7 @@ public sealed class SpaceEngineWave2Tests {
         var ctxBox = EncodeSolidBox("host-doc", 402, "ctx-extra", "Walls", new Aabb(6, 8, 5, 8, 9, 7));
         var reach = new Aabb(0, 0, 0, 20, 20, 12);
         var sources = new[] { HostObs() };
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-scene-trunc-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reach, sources), [],
             [
@@ -462,7 +463,7 @@ public sealed class SpaceEngineWave2Tests {
         var boxB = EncodeSolidBox("host-doc", 502, "box-b", "Walls", new Aabb(4, 0, 0, 6, 2, 2)); // 12 tris
         var reach = new Aabb(-1, -1, -1, 10, 10, 10);
         var sources = new[] { HostObs() };
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-cache-1", FixedObservedAt, "space-replay/1", SpatialEvidence.HostInternalFt,
             RegionFor(reach, sources), [],
             [

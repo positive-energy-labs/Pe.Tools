@@ -239,7 +239,7 @@ public sealed class SpaceSlicePolicyTests {
             ],
             [hostObs]);
 
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-slice-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             region,
             [
@@ -313,7 +313,7 @@ public sealed class SpaceSlicePolicyTests {
             new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.For(SceneContextRepresentation.Meshes), true),
             [],
             [hostObs]);
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             1, "obs-cost-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             region,
             [],
@@ -384,7 +384,7 @@ public sealed class SpaceSlicePolicyTests {
                 new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], stamped, context != SceneContextRepresentation.Overview),
                 [],
                 [hostObs]);
-            var snapshot = new SpaceObservationSnapshot(
+            var snapshot = TestSnapshot.Of(
                 1, $"obs-rep-{context}", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
                 region,
                 [],

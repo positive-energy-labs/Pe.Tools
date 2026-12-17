@@ -193,6 +193,15 @@ public sealed class World {
         }
     }
 
+    /// <summary>The opening this world read: host document, fence, revision and every source's basis.</summary>
+    internal ObservationBasis Basis => new(this.HostDocumentKey, this.HostFence, this.CurrentEpoch, this._observations);
+
+    /// <summary>One complete axis-aligned search of <paramref name="box" /> under this world's rules (never a hull).</summary>
+    internal SearchedRegion SearchedBox(Aabb box, IReadOnlyList<Omission> omissions) {
+        var asked = this.AskedRegion(box, curves: false);
+        return asked with { Rules = asked.Rules with { Scope = box, Reach = [BoxCoverage.BoxCorners(box)] }, Omissions = omissions };
+    }
+
     internal SearchedRegion AskedRegion(Aabb reach, bool curves) => new(
         this.HostDocumentKey,
         this.HostFence,

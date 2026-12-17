@@ -101,7 +101,7 @@ public sealed class SpaceReplayTests {
         var region = new SearchedRegion("host-doc", OpenFence, revision, box, rules, omissions ?? [], srcObs);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             SpaceReplayProtocol.SchemaVersion,
             "obs-20261216-001",
             FixedObservedAt,
@@ -275,7 +275,7 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
         // Disjoint multi-box scene (two focus boxes, not one complete covering box) cannot certify the gap between them!
-        var croppedRules = snap.Region.Rules with {
+        var croppedRules = snap.SearchedRegions[0].Rules with {
             Reach = [Corners(new Aabb(0, 0, 0.5, 10, 20, 11.5)), Corners(new Aabb(22, 0, 0.5, 32, 20, 11.5))]
         };
         var (croppedSnap, _) = BuildSnapshot(reach: DefaultReach, rulesOverride: croppedRules);
@@ -413,7 +413,7 @@ public sealed class SpaceReplayTests {
         Assert.That(wsGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.IncompatibleRevision));
 
         // 5. Overview/proxy representation cannot certify clearance -> BroaderRules gap.
-        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.Region.Rules with { Representation = SpaceRepresentations.For(SceneContextRepresentation.Overview) });
+        var (overviewSnap, _) = BuildSnapshot(rulesOverride: goodSnap.SearchedRegions[0].Rules with { Representation = SpaceRepresentations.For(SceneContextRepresentation.Overview) });
         var overviewGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overviewSnap, new SpaceReplayQuestion(SpaceReplayQuestionKind.Route, Route: DefaultRoute)),
             chunks);

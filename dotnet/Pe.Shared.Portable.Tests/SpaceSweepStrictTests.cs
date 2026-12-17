@@ -62,7 +62,7 @@ public sealed class SpaceSweepStrictTests {
             new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], WorldReach,
                 [BoxCoverage.BoxCorners(WorldReach)], SpaceRepresentations.NativeMesh, true),
             [], [hostObs]);
-        var snap = new SpaceObservationSnapshot(1, "obs-strict", FixedObservedAt, "space-replay/1",
+        var snap = TestSnapshot.Of(1, "obs-strict", FixedObservedAt, "space-replay/1",
             SpatialEvidence.HostInternalFt, region, [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [

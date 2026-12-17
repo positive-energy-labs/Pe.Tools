@@ -124,23 +124,31 @@ public sealed record PlacedSourceSnapshot(
     string? SdkSource = null
 );
 
-/// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
-/// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.
-/// When composed from multiple compatible searched regions, <see cref="Regions" /> is the sole coverage authority and holds
-/// each exact constituent region. <see cref="Region" /> is then only the shared identity/basis summary: its rules carry one
-/// reach box per constituent, so it never certifies coverage on its own (a reader that drops <see cref="Regions" /> gets a gap).</summary>
+/// <summary>The opening one capture read: host document, opening fence, revision and every source's full SDK basis.</summary>
+public sealed record ObservationBasis(
+    string HostDocumentKey,
+    DocumentOpenFence Fence,
+    long Revision,
+    IReadOnlyList<SourceObservation> Sources
+);
+
+/// <summary>Immutable persisted observation snapshot: the opening it read (<see cref="Basis" />), each box it proved it
+/// searched (<see cref="SearchedRegions" />: none, one or many, every one a complete axis-aligned search at that basis, never
+/// a hull of several), placed elements, content-addressed chunks, and the focus it was asked for but could not draw
+/// (<see cref="UnavailableFocus" />). Only <c>SpaceReplay</c> decides whether it answers a question.</summary>
 public sealed record SpaceObservationSnapshot(
     int SchemaVersion,
     string ObservationId,
     DateTime ObservedAt,
     string RuleVersion,
     string Frame,
-    SearchedRegion Region,
+    ObservationBasis Basis,
+    IReadOnlyList<SearchedRegion> SearchedRegions,
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
-    IReadOnlyList<SearchedRegion>? Regions = null,
-    SceneLevels? Levels = null
+    SceneLevels? Levels = null,
+    IReadOnlyList<SceneUnavailableElement>? UnavailableFocus = null
 );
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
@@ -149,7 +157,7 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 /// <summary>Operation-scoped private handoff: files live under &lt;host state&gt;/cache/space-staging/&lt;Token&gt;/
 ///     (<c>snapshot.json</c>, <c>chunks/&lt;sha&gt;.pesg</c>, <c>scene.psc1</c>). The host verifies lengths and digests, ingests via
 ///     SpaceObservations.publish, deletes the folder, strips this receipt and stamps the authority observation id.
-///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
+///     A native capture always stages its snapshot; only an engine projection stages a picture alone.</summary>
 public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
 /// <summary>Swept profile clearance check along an ordered polyline in host internal feet.</summary>

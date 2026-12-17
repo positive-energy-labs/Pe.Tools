@@ -56,12 +56,44 @@ export const linkSource = (linkUniqueId: string, toHost: number[], loaded = true
   openWorksets: "",
 });
 
-/** Snapshot JSON as Newtonsoft writes C# `SpaceObservationSnapshot` (null members omitted). */
+/** One complete box C# `Scene.Write` searched (`SearchedRegion`), in the snapshot's own opening. */
+export const searchedRegionOf = (
+  reach: Aabb,
+  revision: number,
+  sources: ReturnType<typeof hostSource | typeof linkSource>[],
+  representation = "native-mesh",
+) => ({
+  hostDocumentKey: DOC,
+  fence: FENCE,
+  revision,
+  reach,
+  rules: {
+    sources: ["Host", "RevitLink"],
+    categories: [],
+    kinds: ["Solid", "Mesh"],
+    layers: [],
+    exclusions: [],
+    scope: reach,
+    reach: [boxCorners(reach)],
+    representation,
+    acquisitionRequested: true,
+  },
+  omissions: [],
+  sources,
+});
+
+/**
+ * Snapshot JSON as Newtonsoft writes C# `SpaceObservationSnapshot` (null members omitted): its
+ * opening, then each box it searched (`searched`, default the one `reach`; `[]` for none).
+ */
 export function snapshotOf(opts: {
   token: string;
   revision: number;
   observedAt: string;
   reach: Aabb;
+  searched?: Aabb[];
+  representation?: string;
+  unavailableFocus?: unknown[];
   sources: ReturnType<typeof hostSource | typeof linkSource>[];
   placed: Array<{ sourceIndex: number; elements: unknown[] }>;
   chunks: unknown[];
@@ -72,25 +104,10 @@ export function snapshotOf(opts: {
     observedAt: opts.observedAt,
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
-    region: {
-      hostDocumentKey: DOC,
-      fence: FENCE,
-      revision: opts.revision,
-      reach: opts.reach,
-      rules: {
-        sources: ["Host", "RevitLink"],
-        categories: [],
-        kinds: ["Solid", "Mesh"],
-        layers: [],
-        exclusions: [],
-        scope: opts.reach,
-        reach: [boxCorners(opts.reach)],
-        representation: "native-mesh",
-        acquisitionRequested: true,
-      },
-      omissions: [],
-      sources: opts.sources,
-    },
+    basis: { hostDocumentKey: DOC, fence: FENCE, revision: opts.revision, sources: opts.sources },
+    searchedRegions: (opts.searched ?? [opts.reach]).map((box) =>
+      searchedRegionOf(box, opts.revision, opts.sources, opts.representation),
+    ),
     coverage: [],
     sources: opts.sources.map((s, i) => ({
       sourceIndex: i,
@@ -100,6 +117,7 @@ export function snapshotOf(opts: {
       elements: opts.placed.find((p) => p.sourceIndex === i)?.elements ?? [],
     })),
     chunks: opts.chunks,
+    ...(opts.unavailableFocus ? { unavailableFocus: opts.unavailableFocus } : {}),
   };
 }
 
@@ -123,7 +141,7 @@ export const scenePsc1 = (() => {
   // The header binds the picture to its opening and draws the pinned beam as focus.
   const json = new TextEncoder().encode(
     JSON.stringify({
-      evidence: { documentKey: DOC, revision: 9 },
+      evidence: { documentKey: DOC, revision: 9, sources: [hostSource(9)] },
       elements: [
         {
           focus: true,

@@ -60,13 +60,16 @@ public static class SearchedRegionExtensions {
     }
 
     /// <summary>
-    ///     Evaluates exact multi-region coverage over a union of compatible <see cref="SearchedRegion" />s
-    ///     using <see cref="BoxCoverage.IsCovered" /> (never a bounding-box hull). Any uncovered strip,
-    ///     withholding omission, unloaded source, broader rule, or basis mismatch returns a named <see cref="RegionGap" />.
+    ///     The one coverage check every question kind uses, the scene included. Evaluates exact multi-region coverage over a
+    ///     union of compatible <see cref="SearchedRegion" />s using <see cref="BoxCoverage.IsCovered" /> (never a bounding-box
+    ///     hull, and never a region that is not itself one complete box). Any uncovered strip, withholding omission, unloaded
+    ///     source, broader rule, or basis mismatch returns a named <see cref="RegionGap" />. A <paramref name="picture" />
+    ///     needs reach, the same representation and the same opening only: it draws what was searched and discloses unread
+    ///     sources and omissions rather than withholding over them.
     /// </summary>
-    public static RegionGap? CoverageGap(this IReadOnlyList<SearchedRegion> regions, SearchedRegion asked) {
+    public static RegionGap? CoverageGap(this IReadOnlyList<SearchedRegion> regions, SearchedRegion asked, bool picture = false) {
         if (regions is null || regions.Count == 0) return RegionGap.OutsideReach;
-        if (regions.Count == 1) return regions[0].CoverageGap(asked);
+        if (regions.Count == 1 && !picture) return regions[0].CoverageGap(asked);
 
         var eligibleBoxes = new List<Aabb>(regions.Count);
         var sawOmitted = false;
@@ -75,15 +78,18 @@ public static class SearchedRegionExtensions {
         var sawOutside = false;
         var sawOtherOpening = false;
         var sawOtherDoc = false;
-        var askedHasBasis = asked.HasBasis();
+        var askedHasBasis = picture ? asked.HasOpening() : asked.HasBasis();
 
         foreach (var region in regions) {
             if (asked.HostDocumentKey != region.HostDocumentKey) { sawOtherDoc = true; continue; }
             if (asked.Fence != region.Fence) { sawOtherOpening = true; continue; }
             if (!region.Rules.CoversBox(region.Reach)) { sawOutside = true; continue; }
-            if (!region.Rules.AcquisitionRequested || !Narrows(asked.Rules, region.Rules)) { sawBroader = true; continue; }
-            if (region.HasWithholdingOmission(asked.Reach)) { sawOmitted = true; continue; }
-            if (!region.HasBasis() || !askedHasBasis || !SourceObservations.SameSources(region.Sources, asked.Sources)) {
+            if (picture
+                    ? region.Rules.Representation != asked.Rules.Representation
+                    : !region.Rules.AcquisitionRequested || !Narrows(asked.Rules, region.Rules)) { sawBroader = true; continue; }
+            if (!picture && region.HasWithholdingOmission(asked.Reach)) { sawOmitted = true; continue; }
+            if (!(picture ? region.HasOpening() : region.HasBasis()) || !askedHasBasis
+                || !SourceObservations.SameSources(region.Sources, asked.Sources)) {
                 sawIncomplete = true;
                 continue;
             }
@@ -124,8 +130,10 @@ public static class SearchedRegionExtensions {
             || o.Box is not { } box || box.Overlaps(askedReach));
 
     private static bool HasBasis(this SearchedRegion region) =>
-        SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence)
-        && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+        region.HasOpening() && region.Sources.All(s => s.Availability == SceneSourceState.Loaded);
+
+    private static bool HasOpening(this SearchedRegion region) =>
+        SourceObservations.HasBasis(region.Sources, region.HostDocumentKey, region.Revision, region.Fence);
 
     /// <summary>One axis-aligned search must witness all eight corners. A null reach denotes the whole model.</summary>
     public static bool CoversBox(this Resolved rules, Aabb box) {

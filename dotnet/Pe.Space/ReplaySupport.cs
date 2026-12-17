@@ -70,7 +70,6 @@ public static partial class SpaceReplay {
     internal sealed class ReplayContext(
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
-        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> sources,
         List<Acquisition> acquisitions,
         Stopwatch clock,
@@ -78,8 +77,7 @@ public static partial class SpaceReplay {
     ) {
         internal SpaceObservationSnapshot Snapshot { get; } = snapshot;
         internal SpaceReplayProvenance Provenance { get; } = provenance;
-        internal SearchedRegion Region => this.Snapshot.Region;
-        internal IReadOnlyList<SearchedRegion> EffectiveRegions { get; } = effectiveRegions;
+        internal ObservationBasis Basis => this.Snapshot.Basis;
         internal List<ReplayedSource> Sources { get; } = sources;
         internal List<Acquisition> Acquisitions { get; } = acquisitions;
         internal Stopwatch Clock { get; } = clock;
@@ -151,22 +149,22 @@ public static partial class SpaceReplay {
         }
 
         internal SpatialEvidence BuildEvidence(Aabb askedReach, Resolved queryResolved, IReadOnlyList<Acquisition>? acquisitions = null) {
-            var region = this.Region;
+            var basis = this.Basis;
             var queryRegion = new SearchedRegion(
-                region.HostDocumentKey,
-                region.Fence,
-                region.Revision,
+                basis.HostDocumentKey,
+                basis.Fence,
+                basis.Revision,
                 askedReach,
                 queryResolved with { Categories = [] },
                 [],
-                region.Sources);
+                basis.Sources);
             return new SpatialEvidence(
-                region.HostDocumentKey,
-                region.Revision,
+                basis.HostDocumentKey,
+                basis.Revision,
                 this.Snapshot.ObservedAt,
                 SpatialEvidence.HostInternalFt,
                 queryResolved,
-                region.Sources,
+                basis.Sources,
                 acquisitions ?? this.Acquisitions,
                 []) {
                 SearchedRegion = queryRegion,
@@ -176,12 +174,12 @@ public static partial class SpaceReplay {
         }
 
         internal SpaceReplayResponse? VerifyCoverage(Aabb askedReach, Resolved askedRules) {
-            var region = this.Region;
+            var basis = this.Basis;
             var asked = new SearchedRegion(
-                region.HostDocumentKey, region.Fence, region.Revision,
-                askedReach, askedRules, [], region.Sources);
+                basis.HostDocumentKey, basis.Fence, basis.Revision,
+                askedReach, askedRules, [], basis.Sources);
 
-            if (this.EffectiveRegions.CoverageGap(asked) is { } regionGap) {
+            if (this.Snapshot.SearchedRegions.CoverageGap(asked) is { } regionGap) {
                 var (kind, reason) = regionGap switch {
                     RegionGap.OtherDocument => (SpaceReplayGapKind.OtherDocument, "Question targets a different document than the persisted observation."),
                     RegionGap.OtherOpening => (SpaceReplayGapKind.OtherOpening, "Question targets a different opening fence than the persisted observation."),
@@ -194,15 +192,9 @@ public static partial class SpaceReplay {
                 return this.Gap(kind, reason, regionGap, neededBox: regionGap == RegionGap.OutsideReach ? askedReach : null);
             }
 
-            if (region.HasWithholdingOmission(askedReach)) {
-                return this.Gap(SpaceReplayGapKind.Omitted,
-                    "Persisted observation has an intersecting, unlocated, or partial-geometry omission.",
-                    RegionGap.Omitted);
-            }
-
             // Refuse any snapshot-level coverage gap that isn't explicitly proven located strictly outside askedReach.
             if (this.Snapshot.Coverage is { Count: > 0 } coverageGaps) {
-                var allOmissions = this.EffectiveRegions.SelectMany(r => r.Omissions).Concat(region.Omissions).ToArray();
+                var allOmissions = this.Snapshot.SearchedRegions.SelectMany(r => r.Omissions).ToArray();
                 foreach (var cg in coverageGaps) {
                     var boundedOutside = cg.SubjectUniqueId is not null
                         && cg.Reason is not (CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested)
@@ -312,12 +304,12 @@ public static partial class SpaceReplay {
     ) => new(
         snapshot?.ObservationId ?? string.Empty,
         snapshot?.ObservedAt ?? default,
-        snapshot?.Region?.HostDocumentKey ?? expectedDocumentKey ?? string.Empty,
-        snapshot?.Region?.Fence ?? expectedFence ?? new DocumentOpenFence(string.Empty, string.Empty, 0),
-        snapshot?.Region?.Revision ?? expectedRevision ?? 0,
+        snapshot?.Basis?.HostDocumentKey ?? expectedDocumentKey ?? string.Empty,
+        snapshot?.Basis?.Fence ?? expectedFence ?? new DocumentOpenFence(string.Empty, string.Empty, 0),
+        snapshot?.Basis?.Revision ?? expectedRevision ?? 0,
         string.IsNullOrWhiteSpace(snapshot?.RuleVersion) ? SpaceReplayProtocol.DefaultRuleVersion : snapshot!.RuleVersion,
         snapshot?.SchemaVersion ?? 0,
-        snapshot?.Region?.Sources ?? []);
+        snapshot?.Basis?.Sources ?? []);
 
     internal static SpaceReplayResponse MakeGap(
         SpaceReplayProvenance provenance,
@@ -337,24 +329,19 @@ public static partial class SpaceReplay {
             neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null),
         ReplayMs: clock.Elapsed.TotalMilliseconds);
 
-    /// <summary>Validates one constituent <see cref="SearchedRegion" /> against the base snapshot region.
-    /// Shared by <see cref="Compose" /> and replay execution.</summary>
-    internal static SpaceReplayGap? ValidateConstituentRegion(
-        SearchedRegion? sub,
-        SearchedRegion baseRegion,
-        string label,
-        bool checkContainedInBase
-    ) {
-        if (sub is null || sub.Sources is null || sub.Omissions is null || sub.Rules is null)
-            return new(SpaceReplayGapKind.InvalidSnapshot, $"{label} contains an invalid constituent region.");
-        if (sub.HostDocumentKey != baseRegion.HostDocumentKey)
-            return new(SpaceReplayGapKind.OtherDocument, $"{label} constituent region targets another document.", RegionGap.OtherDocument);
-        if (sub.Fence != baseRegion.Fence)
-            return new(SpaceReplayGapKind.OtherOpening, $"{label} constituent region targets another opening.", RegionGap.OtherOpening);
-        if (sub.Revision != baseRegion.Revision || !SourceObservations.SameSources(sub.Sources, baseRegion.Sources))
-            return new(SpaceReplayGapKind.IncompatibleRevision, $"{label} constituent region sources, transforms, worksets, or revision do not match.", RegionGap.IncompleteInterval);
-        if (checkContainedInBase && !baseRegion.Reach.Contains(sub.Reach))
-            return new(SpaceReplayGapKind.InvalidSnapshot, "Constituent region reach exceeds primary snapshot bounding reach.");
+    /// <summary>One searched region is evidence only as one complete box read at the snapshot's own basis: a hull of
+    /// several searches, or a search at another opening, revision or source set, is refused before any question.</summary>
+    internal static SpaceReplayGap? ValidateSearchedRegion(SearchedRegion? searched, ObservationBasis basis, string label) {
+        if (searched is null || searched.Sources is null || searched.Omissions is null || searched.Rules is null)
+            return new(SpaceReplayGapKind.InvalidSnapshot, $"{label} contains an invalid searched region.");
+        if (searched.HostDocumentKey != basis.HostDocumentKey)
+            return new(SpaceReplayGapKind.OtherDocument, $"{label} searched region targets another document.", RegionGap.OtherDocument);
+        if (searched.Fence != basis.Fence)
+            return new(SpaceReplayGapKind.OtherOpening, $"{label} searched region targets another opening.", RegionGap.OtherOpening);
+        if (searched.Revision != basis.Revision || !SourceObservations.SameSources(searched.Sources, basis.Sources))
+            return new(SpaceReplayGapKind.IncompatibleRevision, $"{label} searched region sources, transforms, worksets, or revision do not match.", RegionGap.IncompleteInterval);
+        if (!searched.Rules.CoversBox(searched.Reach))
+            return new(SpaceReplayGapKind.InvalidSnapshot, $"{label} names a searched region that is not one complete box.");
         return null;
     }
 

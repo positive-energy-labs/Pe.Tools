@@ -81,11 +81,12 @@ const replaySnapshotSchema = z.looseObject({
   schemaVersion: z.literal(1),
   observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
   ruleVersion: z.string().min(1),
-  region: z.looseObject({
+  basis: z.looseObject({
     hostDocumentKey: documentKeySchema,
     fence: openFenceSchema,
     revision: z.int().nonnegative(),
   }),
+  searchedRegions: z.array(z.unknown()),
   chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
 });
 
@@ -150,13 +151,15 @@ export const spaceObservationManifestSchema = z
     // The replay snapshot is the same capture: same opening, same time, exactly the stored chunks.
     const { replay } = m;
     if (
-      replay.region.hostDocumentKey !== m.host.key ||
-      !sameJson(replay.region.fence, m.host.fence) ||
-      replay.region.revision !== m.host.revision ||
+      replay.basis.hostDocumentKey !== m.host.key ||
+      !sameJson(replay.basis.fence, m.host.fence) ||
+      replay.basis.revision !== m.host.revision ||
       Date.parse(replay.observedAt) !== Date.parse(m.observedAt) ||
       replay.ruleVersion !== m.ruleVersion
     )
       issue("the replay snapshot was taken at the host basis, time and rules");
+    if (!sameJson(replay.searchedRegions, m.regions))
+      issue("the replay snapshot searched exactly the manifest's regions");
     const cited = new Map(replay.chunks.map((c) => [c.sha256 as string, c.byteLength]));
     if (
       cited.size !== replay.chunks.length ||

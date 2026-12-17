@@ -31,7 +31,7 @@ export type SceneAsk =
       readonly revision: string | number;
       readonly request: SpaceAsk & { question: { kind: "scene" } };
     };
-/** Which scene answered, and for a live capture the observation the host ingested it as. */
+/** Which scene answered, and the observation it was drawn from (none for a bare digest). */
 type SceneReceipt = { readonly id: string; readonly observationId: string | null };
 type Decoded = { metadata: Psc1Metadata; positions: Float32Array; meshes: SceneMeshes };
 type Snapshot =
@@ -64,6 +64,8 @@ const identity = (ask: SceneAsk) =>
     ? `digest:${ask.id}`
     : JSON.stringify([SCENE_FORMAT, ask.revision, ask.request]);
 
+class SceneUnavailable extends Error {}
+
 async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
   if (!SHA256.test(id)) throw Error("Scene id must be a SHA-256 artifact id");
   const resident = sceneCache.getDecoded<Decoded>(id);
@@ -74,7 +76,9 @@ async function fetchScene(id: string, signal: AbortSignal): Promise<Decoded> {
     signal,
   });
   if (!response.ok)
-    throw Error(`Scene ${id.slice(0, 8)} unavailable (${response.status}): its bytes are missing.`);
+    throw new SceneUnavailable(
+      `Scene ${id.slice(0, 8)} unavailable (${response.status}): its bytes are missing.`,
+    );
   const buffer = await response.arrayBuffer();
   signal.throwIfAborted();
   const { metadata, meshes } = decodeScene(buffer);
@@ -126,9 +130,19 @@ class Source {
       this.current = snapshot;
       for (const listener of this.listeners) listener();
     };
+    const remembered = this.ask.kind === "query" ? this.known() : undefined;
+    const draw = async (receipt: SceneReceipt) =>
+      publish({ state: "ready", data: await fetchScene(receipt.id, abort.signal), receipt });
     void this.resolve(abort.signal)
-      .then(async (receipt) =>
-        publish({ state: "ready", data: await fetchScene(receipt.id, abort.signal), receipt }),
+      .then((receipt) =>
+        draw(receipt).catch(async (error: unknown) => {
+          // A remembered answer whose bytes the host no longer serves: ask once more (the host
+          // draws a saved scene again from its observation, or names the gap).
+          if (!remembered || receipt !== remembered || !(error instanceof SceneUnavailable))
+            throw error;
+          receipts.delete(this.key);
+          await draw(await this.resolve(abort.signal));
+        }),
       )
       .catch((error: unknown) => publish({ state: "failed", error }));
   }

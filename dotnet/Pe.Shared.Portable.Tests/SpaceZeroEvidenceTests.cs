@@ -47,7 +47,7 @@ public sealed class SpaceZeroEvidenceTests {
                 true),
             [],
             [host]);
-        return new SpaceObservationSnapshot(
+        return TestSnapshot.Of(
             SpaceReplayProtocol.SchemaVersion,
             obsId,
             FixedObservedAt,

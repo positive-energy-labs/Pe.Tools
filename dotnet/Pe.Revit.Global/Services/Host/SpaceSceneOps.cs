@@ -12,7 +12,7 @@ internal static class SpaceSceneOps {
         // Scene.Write owns the region: admission for focus elements (each keeps its own context reach), the bounds only when no focus is named.
         if (request.Region is null && request.Bounds is null && request.ElementIds is not { Count: > 0 } && request.UniqueIds is not { Count: > 0 })
             throw new ArgumentException("Choose a region or explicit focus elements.");
-        // The PSC1 bytes and (when a complete region was searched) the replayable snapshot share one private staging;
+        // The PSC1 bytes and the replayable snapshot share one private staging;
         // the host verifies and ingests them and serves the picture from its own store. Nothing here names a cache path.
         using var staging = SpaceStaging.Begin();
         var vertexTemp = staging.Scratch("vertices.tmp");

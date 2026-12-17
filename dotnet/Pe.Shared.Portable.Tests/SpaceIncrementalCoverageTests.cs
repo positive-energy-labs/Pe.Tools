@@ -86,7 +86,7 @@ public sealed class SpaceIncrementalCoverageTests {
         var region = new SearchedRegion("host-doc", f, revision, reach, rules, omissions ?? [], srcObs);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
-        var snapshot = new SpaceObservationSnapshot(
+        var snapshot = TestSnapshot.Of(
             SpaceReplayProtocol.SchemaVersion,
             obsId,
             observedAt ?? T0,
@@ -149,8 +149,8 @@ public sealed class SpaceIncrementalCoverageTests {
         var composedResult = SpaceReplay.Compose([snapA, snapB]);
         Assert.That(composedResult.Gap, Is.Null);
         var composed = composedResult.Snapshot!;
-        Assert.That(composed.Regions, Has.Count.EqualTo(2));
-        Assert.That(composed.Region.Reach, Is.EqualTo(spanningBox));
+        Assert.That(composed.SearchedRegions.Select(r => r.Reach), Has.None.EqualTo(spanningBox), "Never a hull of the two searches.");
+        Assert.That(composed.SearchedRegions, Has.Count.EqualTo(2));
         Assert.That(composed.Chunks, Has.Count.EqualTo(2));
 
         // 1a. Route spanning A ∪ B certifies a detour around BOTH obstacles, and straight line blocks on col-A.
@@ -210,14 +210,11 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(insideB.Containment!.Verdict, Is.EqualTo(PointContainmentVerdict.Inside));
         Assert.That(insideB.Containment.ContainingSubject!.SubjectUniqueId, Is.EqualTo("col-B"));
 
-        // 1e. Wire backward compatibility: single-region JSON omits "regions", multi-region JSON round-trips cleanly.
+        // 1e. The composed snapshot's searched regions round-trip on the wire, each one its own box.
         var settings = SpaceReplayProtocol.CreateJsonSettings();
-        var singleJson = JsonConvert.SerializeObject(snapA, settings);
-        Assert.That(singleJson, Does.Not.Contain("\"regions\""));
         var composedJson = JsonConvert.SerializeObject(composed, settings);
-        Assert.That(composedJson, Does.Contain("\"regions\""));
         var roundTripped = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(composedJson, settings)!;
-        Assert.That(roundTripped.Regions, Has.Count.EqualTo(2));
+        Assert.That(roundTripped.SearchedRegions, Has.Count.EqualTo(2));
         var roundTrippedResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, roundTripped,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([0, 0, 0.5, 32, 20, 11.5]))),
@@ -235,10 +232,8 @@ public sealed class SpaceIncrementalCoverageTests {
         var (snapB, _) = BuildSnapshot("obs-L-B", legB);
         var composed = SpaceReplay.Compose([snapA, snapB]).Snapshot!;
 
-        // Bounding hull is [0..32, 0..20], but [16..32, 10..20] was NEVER searched!
-        Assert.That(composed.Region.Reach, Is.EqualTo(new Aabb(0, 0, 0, 32, 20, 10)));
-        Assert.That(composed.Region.Rules.CoversBox(composed.Region.Reach), Is.False,
-            "Summary Region must never falsely witness an unsearched bounding-box hull.");
+        // Bounding hull is [0..32, 0..20], but [16..32, 10..20] was NEVER searched: no region may claim it.
+        Assert.That(composed.SearchedRegions.Select(r => r.Reach), Has.None.EqualTo(new Aabb(0, 0, 0, 32, 20, 10)));
 
         // Query strictly inside the L-shaped union (Y in [1..9], spanning X=[2..30]) succeeds.
         var insideL = SpaceReplay.Execute(
@@ -277,8 +272,8 @@ public sealed class SpaceIncrementalCoverageTests {
         var half = stripWidthFt * 0.5;
         var seamStrip = new Aabb(16.0 - half, 0, 0.5, 16.0 + half, 20, 11.5);
         var strippedSnapshot = ComposePieces(reachA with { MaxX = 16.0 - half }, reachB with { MinX = 16.0 + half });
-        Assert.That(strippedSnapshot.Regions, Has.Count.EqualTo(2));
-        var strippedBoxes = strippedSnapshot.Regions!.Select(r => r.Reach).ToArray();
+        Assert.That(strippedSnapshot.SearchedRegions, Has.Count.EqualTo(2));
+        var strippedBoxes = strippedSnapshot.SearchedRegions.Select(r => r.Reach).ToArray();
         Assert.That(BoxCoverage.IsCovered(strippedBoxes, seamStrip), Is.False);
         Assert.That(BoxCoverage.IsCovered(strippedBoxes, new Aabb(0, 0, 0.5, 32, 20, 11.5)), Is.False);
 
@@ -333,7 +328,7 @@ public sealed class SpaceIncrementalCoverageTests {
         // 2b. Remove a thin strip strictly INSIDE A (at X = 8): splits A into [0..8-half] and [8+half..16],
         //     while right-of-strip + B ([8+half..32]) STILL merges seamlessly across X = 16!
         var interiorSnapshot = ComposePieces(reachA with { MaxX = 8.0 - half }, reachA with { MinX = 8.0 + half }, reachB);
-        Assert.That(interiorSnapshot.Regions, Has.Count.EqualTo(3));
+        Assert.That(interiorSnapshot.SearchedRegions, Has.Count.EqualTo(3));
 
         var acrossInteriorGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, interiorSnapshot,
@@ -445,7 +440,7 @@ public sealed class SpaceIncrementalCoverageTests {
         var movedFrame1 = new Frame3(new(6, 14, 0), Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ); // moved +12 ft in Y -> [6..8, 14..20, 4..8]
         var movedLink1 = LinkObs("inst-1", movedFrame1.ToMatrix().ToArray(), revision: 5);
         var hostAfterMove = HostObs(revision: 10);
-        var rebaseMove = reusedSnap.Region.Rebase([], [hostAfterMove, movedLink1, link2], []);
+        var rebaseMove = reusedSnap.SearchedRegions[0].Rebase([], [hostAfterMove, movedLink1, link2], []);
         Assert.That(rebaseMove.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
         Assert.That(rebaseMove.Region, Is.Null);
 
@@ -519,12 +514,12 @@ public sealed class SpaceIncrementalCoverageTests {
 
         // 4d. SearchedRegion.Rebase refuses reuse across reopen, opaque interval, or edited-inside-reach element.
         var (snapRev9, chunks9) = BuildSnapshot("obs-v9", new Aabb(0, 0, 0, 20, 20, 10), revision: 9);
-        var reopenRebase = snapRev9.Region.Rebase([], [HostObs(revision: 9, fence: scopeReopened.Basis.Fence)], []);
+        var reopenRebase = snapRev9.SearchedRegions[0].Rebase([], [HostObs(revision: 9, fence: scopeReopened.Basis.Fence)], []);
         Assert.That(reopenRebase.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
         Assert.That(reopenRebase.Rebase.Gap, Is.EqualTo(RegionGap.OtherOpening));
         Assert.That(reopenRebase.Region, Is.Null);
 
-        var opaqueEditRebase = snapRev9.Region.Rebase([], [HostObs(revision: 11)], [
+        var opaqueEditRebase = snapRev9.SearchedRegions[0].Rebase([], [HostObs(revision: 11)], [
             new SourceChangeDelta(HostPlacement, new DocumentChangeSpan(Basis("host-doc", 9), Basis("host-doc", 11)), Complete: false, [], [], [], "unsaved rollback")
         ]);
         Assert.That(opaqueEditRebase.Rebase.Kind, Is.EqualTo(RegionRebaseKind.Gap));
@@ -637,12 +632,13 @@ public sealed class SpaceIncrementalCoverageTests {
     }
 
     // -------------------------------------------------------------------------
-    // Compose: Regions is the sole coverage authority; disjoint rules refuse
+    // Compose: each searched region keeps its own rules; coverage reads every one, never a summary
     // -------------------------------------------------------------------------
 
     private static SpaceObservationSnapshot RuledSnapshot(string id, Aabb reach, string[] categories, string[] layers) {
         var (snap, _) = BuildSnapshot(id, reach);
-        return snap with { Region = snap.Region with { Rules = snap.Region.Rules with { Categories = categories, Layers = layers } } };
+        var region = snap.SearchedRegions[0];
+        return snap with { SearchedRegions = [region with { Rules = region.Rules with { Categories = categories, Layers = layers } }] };
     }
 
     private static SearchedRegion AskAllCategories(Aabb reach) => new("host-doc", OpenFence, 9, reach,
@@ -650,55 +646,48 @@ public sealed class SpaceIncrementalCoverageTests {
         [], [HostObs()]);
 
     [Test]
-    public void ComposeRefusesDisjointCategoryRestrictionsInsteadOfWideningToUnrestricted() {
+    public void ComposedRestrictedRegionsNeverWidenToUnrestrictedCoverage() {
         var ducts = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), ["Ducts"], []);
         var pipes = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), ["Pipes"], []);
-        var refused = SpaceReplay.Compose([ducts, pipes]);
-        Assert.That(refused.Snapshot, Is.Null);
-        Assert.That(refused.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
+        var l1 = RuledSnapshot("C", new Aabb(20, 0, 0, 30, 10, 10), [], ["L1"]);
+        var composed = SpaceReplay.Compose([ducts, pipes, l1]).Snapshot!;
 
-        // Overlapping restrictions keep the intersection; an unrestricted side never widens the restricted one.
-        var both = RuledSnapshot("C", new Aabb(10, 0, 0, 20, 10, 10), ["Pipes", "ducts"], []);
-        var all = RuledSnapshot("D", new Aabb(20, 0, 0, 30, 10, 10), [], []);
-        var composed = SpaceReplay.Compose([ducts, both, all]).Snapshot!;
-        Assert.That(composed.Region.Rules.Categories, Is.EqualTo(new[] { "Ducts" }));
-        Assert.That(composed.Region.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 29, 9, 9))), Is.Not.Null);
-        Assert.That(composed.Regions!.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 29, 9, 9))), Is.Not.Null);
+        Assert.That(composed.SearchedRegions.Select(r => r.Rules.Categories.Concat(r.Rules.Layers).Single()),
+            Is.EqualTo(new[] { "Ducts", "Pipes", "L1" }));
+        Assert.That(composed.SearchedRegions.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 29, 9, 9))), Is.EqualTo(RegionGap.BroaderRules));
+        Assert.That(composed.SearchedRegions.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 9, 9, 9))), Is.EqualTo(RegionGap.BroaderRules));
     }
 
     [Test]
-    public void ComposeRefusesMismatchedLayerRestrictionsInsteadOfWideningToUnrestricted() {
-        var l1 = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), [], ["L1"]);
-        var l2 = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), [], ["L2"]);
-        var refused = SpaceReplay.Compose([l1, l2]);
-        Assert.That(refused.Snapshot, Is.Null);
-        Assert.That(refused.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
-
-        var unrestricted = RuledSnapshot("C", new Aabb(10, 0, 0, 20, 10, 10), [], []);
-        var composed = SpaceReplay.Compose([l1, unrestricted]).Snapshot!;
-        Assert.That(composed.Region.Rules.Layers, Is.EqualTo(new[] { "L1" }));
-    }
-
-    [Test]
-    public void ComposedSummaryRegionNeverCertifiesCoverageWhenRegionsAreDropped() {
+    public void ComposedRegionsCertifyOnlyTheirUnionNeverAHull() {
         var a = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), [], []);
         var b = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), [], []);
         var composed = SpaceReplay.Compose([a, b]).Snapshot!;
-        var asked = AskAllCategories(new Aabb(1, 1, 1, 19, 9, 9));
 
-        // Even when A and B tile their hull exactly with identical rules, only Regions may certify the union.
-        Assert.That(composed.Regions!.CoverageGap(asked), Is.Null);
-        Assert.That(composed.Region.Rules.CoversBox(composed.Region.Reach), Is.False);
-        Assert.That(composed.Region.CoverageGap(asked), Is.EqualTo(RegionGap.OutsideReach));
+        Assert.That(composed.SearchedRegions.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 19, 9, 9))), Is.Null);
+        Assert.That(composed.SearchedRegions.CoverageGap(AskAllCategories(new Aabb(1, 1, 1, 19, 11, 9))), Is.EqualTo(RegionGap.OutsideReach));
 
         SpaceReplayResponse Corridor(SpaceObservationSnapshot snapshot) => SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([1, 1, 1, 19, 9, 9]))),
             new Dictionary<string, byte[]>());
         Assert.That(Corridor(composed).Status, Is.EqualTo(SpaceReplayStatus.Answered));
-        var regionOnly = Corridor(composed with { Regions = null });
-        Assert.That(regionOnly.Status, Is.EqualTo(SpaceReplayStatus.Gap));
-        Assert.That(regionOnly.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+        Assert.That(Corridor(composed with { SearchedRegions = [composed.SearchedRegions[0]] }).Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
+    }
+
+    [Test]
+    public void ASearchedRegionThatIsNotOneCompleteBoxIsNeverEvidence() {
+        var (snap, _) = BuildSnapshot("hull", new Aabb(0, 0, 0, 10, 10, 10));
+        var region = snap.SearchedRegions[0];
+        // Two reach boxes summarized as one hull: what a scene over two disjoint runs used to claim.
+        var hull = region with {
+            Rules = region.Rules with { Reach = [BoxCoverage.BoxCorners(new Aabb(0, 0, 0, 2, 10, 10)), BoxCoverage.BoxCorners(new Aabb(8, 0, 0, 10, 10, 10))] }
+        };
+        var replay = SpaceReplay.Execute(
+            new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snap with { SearchedRegions = [hull] },
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([4, 1, 1, 6, 9, 9]))),
+            new Dictionary<string, byte[]>());
+        Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
     }
 
     // -------------------------------------------------------------------------

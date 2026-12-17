@@ -97,7 +97,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
         var region = new SearchedRegion("host", fence, 3, reach,
             new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, null, SpaceRepresentations.NativeMesh, true), [], []);
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", DateTime.UtcNow, SpaceReplayProtocol.DefaultRuleVersion,
-            SpatialEvidence.HostInternalFt, region, [],
+            SpatialEvidence.HostInternalFt, new ObservationBasis(region.HostDocumentKey, region.Fence, region.Revision, region.Sources), [region], [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, placement, "host",
                 [new PlacedElementRef(7, "element", chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None)])],
             [chunk.Ref]);

@@ -42,6 +42,11 @@ export type ResolvedEvidence =
       readonly kind: "resolved";
       readonly record: SpaceObservationRecord;
       readonly label: SelectionLabel;
+      /**
+       * The selector's other captures, in order (an exact ID has none). Each is evidence only once
+       * asked for by ID: a capture that lacks the reach or rules a question needs leaves the next.
+       */
+      readonly alternates: ReadonlyArray<string>;
     }
   | {
       readonly kind: "gap";
@@ -221,32 +226,35 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       gap: found,
     });
 
-    const found =
+    const candidates: ReadonlyArray<SpaceObservationRecord> =
       ask.observationId !== undefined
         ? // Exact: a miss is a gap, never another capture.
-          yield* observations.getById(ask.observationId)
+          Option.toArray(yield* observations.getById(ask.observationId))
         : ask.basis !== undefined
           ? // Every capture of one exact opening and revision, newest first (rehearsals are never
-            // indexed here). Under a point its own capture comes first; a later one only as analysis.
+            // indexed here). Under a point its own captures come first; a later one only as analysis.
             yield* Effect.map(observations.getByBasis(ask.basis), (atBasis) =>
-              Option.fromUndefinedOr(
-                (view && atBasis.find((record) => memberOf(view, record))) ?? atBasis[0],
-              ),
+              view
+                ? [
+                    ...atBasis.filter((record) => memberOf(view, record)),
+                    ...atBasis.filter((record) => !memberOf(view, record)),
+                  ]
+                : atBasis,
             )
           : view
-            ? // A point names its own evidence: its newest observed capture of the document.
+            ? // A point names its own evidence: its observed captures of the document, newest first.
               yield* Effect.map(observations.listForDocument(view.point.document), (records) =>
-                Option.fromUndefinedOr(
-                  records
-                    .filter((record) => memberOf(view, record))
-                    .toSorted((a, b) => b.commitSeq - a.commitSeq)[0],
-                ),
+                records
+                  .filter((record) => memberOf(view, record))
+                  .toSorted((a, b) => b.commitSeq - a.commitSeq),
               )
             : yield* refused(
                 "read.invalid",
                 400,
                 "space.query needs observationId or basis inside its input; a document alone selects nothing",
               );
+    const found = Option.fromUndefinedOr(candidates[0]);
+    const alternates = candidates.slice(1).map((record) => record.observationId);
     if (Option.isNone(found))
       return gap(null, {
         kind: "missing-observation",
@@ -280,7 +288,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
         kind: "other-document",
         reason: `Observation ${record.observationId} is of another document.`,
       });
-    if (!view || memberOf(view, record)) return { kind: "resolved", record, label };
+    if (!view || memberOf(view, record)) return { kind: "resolved", record, label, alternates };
 
     // Outside the point. Saved evidence stays exactly the point's own; only analysis may look later.
     if (selection.intent !== "analysis")
@@ -304,6 +312,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
           kind: "resolved",
           record,
           label: { ...label, laterEvidence: [record.observationId] },
+          alternates,
         };
       differences.push(fields);
     }

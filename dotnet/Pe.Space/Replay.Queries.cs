@@ -332,8 +332,11 @@ public static partial class SpaceReplay {
         using var vertices = new MemoryStream();
         try {
             projected = SceneProjector.Project(snapshot, decodedChunks, sceneReq!, vertices, cancellation);
+        } catch (SceneCoverageException ex) {
+            return MakeGap(provenance, clock, ex.Kind, ex.Message, ex.RegionGap, neededBox: ex.NeededBox);
         } catch (ArgumentException ex) {
-            return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach, ex.Message, RegionGap.OutsideReach, neededBox: sceneReq!.Bounds);
+            // Over budget or nothing drawable: the question cannot be drawn as asked; another capture would not help.
+            return MakeGap(provenance, clock, SpaceReplayGapKind.UnsupportedQuestion, ex.Message);
         } catch (InvalidOperationException ex) {
             return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted, ex.Message, RegionGap.Omitted);
         }

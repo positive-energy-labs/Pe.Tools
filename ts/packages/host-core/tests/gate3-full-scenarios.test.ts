@@ -2390,7 +2390,8 @@ const spaceCapture = (o: {
         schemaVersion: 1,
         observedAt: o.observedAt,
         ruleVersion: "space-replay/1",
-        region: searched,
+        basis: region,
+        searchedRegions: [searched],
         chunks: [],
       },
     },
@@ -2633,10 +2634,10 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               selection: { intent: "analysis", point: pointA.id, laterEvidence: [] },
             });
             const replayed = asked.at(-1)!.request as {
-              snapshot: { observationId: string; region: { omissions: unknown[] } };
+              snapshot: { observationId: string; searchedRegions: { omissions: unknown[] }[] };
             };
             expect(replayed.snapshot.observationId).toBe(a.observationId);
-            expect(replayed.snapshot.region.omissions).toEqual([SEEN_OMISSION]);
+            expect(replayed.snapshot.searchedRegions[0]!.omissions).toEqual([SEEN_OMISSION]);
 
             // B is not point A's evidence: saved intent gaps it without replaying anything.
             const before = asked.length;

@@ -462,8 +462,9 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         reply: (key, body) => {
           if (key !== "revit.detail.space-scene") return null;
           asked.push(body);
-          // What Scene.Write captures for that focus: the element and its padded reach.
-          const reach = { minX: -4, minY: -4, minZ: -4, maxX: 16, maxY: 5, maxZ: 5 };
+          // What Scene.Write captures for that focus: the element and its padded reach (meshes
+          // raise the 4 ft asked to 5 ft).
+          const reach = { minX: -5, minY: -5, minZ: -5, maxX: 17, maxY: 6, maxZ: 6 };
           const staged = stage(live.stateDir, {
             snapshot: snapshotOf({
               token: "focus",

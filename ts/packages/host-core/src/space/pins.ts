@@ -11,12 +11,13 @@ import { z } from "zod";
 import { bytesCacheCodec, HEAVY_READ_KINDS } from "../cache/heavy-read-cache.ts";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
-import { DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
+import { basisConflicts, DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
 import {
   drawsFocus,
   isPsc1,
+  psc1Basis,
   querySpace,
   readPsc1Header,
   readSpaceProjection,
@@ -151,7 +152,8 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
     return yield* refuse("No verified projection for this observation");
   const header = bytes && isPsc1(bytes) ? readPsc1Header(bytes) : null;
   if (!header) return yield* refuse("Missing or corrupt scene");
-  if (header.evidence.documentKey !== basis.key || header.evidence.revision !== basis.revision)
+  const drawnAt = psc1Basis(header);
+  if (!drawnAt || basisConflicts(basis, drawnAt).length > 0)
     return yield* refuse("The picture was drawn from another opening");
   if (!drawsFocus(header, input.subject))
     return yield* refuse("The picture does not draw the subject");
