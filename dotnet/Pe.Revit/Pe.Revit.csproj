@@ -35,5 +35,8 @@
     <!-- The .rfa schema reader's refusal of an unknown field type is tested on a synthetic schema. -->
     <InternalsVisibleTo Include="Pe.Shared.Tests" />
     <InternalsVisibleTo Include="Pe.Revit.Tests" />
+    <!-- Internal rehearsal owner: only first-party Revit libraries and bridge ops may enter RehearsalRunner. -->
+    <InternalsVisibleTo Include="Pe.Revit.Global" />
+    <InternalsVisibleTo Include="Pe.App" />
   </ItemGroup>
 </Project>

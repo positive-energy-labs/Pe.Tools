@@ -1,3 +1,4 @@
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.DocumentData.Versions;
 
@@ -18,15 +19,7 @@ public static class ElementVersionDigestCollector {
             .WhereElementIsNotElementType()
             .Where(e => !physicalOnly || (!e.ViewSpecific && e.Category?.CategoryType == CategoryType.Model
                 && e is not (SpatialElement or MEPSystem or Level or View or Grid or CurveElement or ReferencePlane)))
-            .Select(element => new ElementVersionRow(
-                element.Id.Value(),
-                element.UniqueId,
-                element.VersionGuid,
-                element.Category?.Id.Value(),
-                element.get_BoundingBox(null) is { } box
-                    ? new ElementVersionBox(box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z)
-                    : null
-            ))
+            .Select(ElementVersionRowReader.ReadRow)
             .OrderBy(row => row.ElementId)
             .ToList();
 

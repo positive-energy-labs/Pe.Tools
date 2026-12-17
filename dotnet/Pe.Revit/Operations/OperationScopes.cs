@@ -67,6 +67,10 @@ public abstract class OperationScope(Document? document) {
         try { return work(); } finally { _ = this._discarding.Remove(document); }
     }
 
+    /// <summary>Used by <see cref="Pe.Revit.Rehearsal.RehearsalRunner" /> so an op's TransactRead scope tracks discarding and rollback failures.</summary>
+    internal T DiscardingInternal<T>(Document document, Func<T> work) => this.Discarding(document, work);
+
+    internal void MarkRollbackFailed() => this.RollbackFailed = true;
 }
 
 public sealed class TransactRead(Document? document) : OperationScope(document) {

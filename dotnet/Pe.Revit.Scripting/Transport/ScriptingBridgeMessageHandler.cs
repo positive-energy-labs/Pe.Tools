@@ -10,7 +10,6 @@ using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Diagnostics;
 using Pe.Shared.Scripting.Execution;
 using Serilog;
-using System.Diagnostics;
 
 namespace Pe.Revit.Scripting.Transport;
 
@@ -137,13 +136,12 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
         var cancellation = new ScriptCancellationScope(
             linkedSource.Token,
             () => timeoutSource.IsCancellationRequested,
-            timeoutSeconds
+            timeoutSeconds,
+            // Arm the timeout clock when container execution actually begins (not during reference load / Roslyn compile).
+            onExecutionStart: () => timeoutSource.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds))
         );
         lock (this._sync)
             this._runningExecution = new RunningExecution(executionId, DateTimeOffset.UtcNow);
-        // The timeout clock starts when the script actually starts, not while it waits in line.
-        timeoutSource.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-        var stopwatch = Stopwatch.StartNew();
         try {
             var result = this._executionService.Execute(
                 target.Value,
@@ -152,10 +150,11 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
                 cancellation,
                 within
             );
-            if (result.Status == ScriptExecutionStatus.Succeeded && stopwatch.Elapsed.TotalSeconds > timeoutSeconds)
+            var elapsed = cancellation.ExecutionElapsed;
+            if (result.Status == ScriptExecutionStatus.Succeeded && elapsed.TotalSeconds > timeoutSeconds)
                 result.Diagnostics.Add(ScriptDiagnosticFactory.Warning(
                     "cancel",
-                    $"Execution ran {(int)stopwatch.Elapsed.TotalSeconds}s, past the {timeoutSeconds}s timeout, but the script never reached a cooperative checkpoint. Check ct or call ThrowIfCancelled() inside loops so it can be interrupted."
+                    $"Execution ran {(int)elapsed.TotalSeconds}s, past the {timeoutSeconds}s timeout, but the script never reached a cooperative checkpoint. Check ct or call ThrowIfCancelled() inside loops so it can be interrupted."
                 ));
             return result;
         } finally {
