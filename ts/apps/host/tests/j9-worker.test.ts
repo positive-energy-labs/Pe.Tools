@@ -192,6 +192,24 @@ effectTest(
       ]);
       expect(yield* worker.phase).toBe("cold");
 
+      // As beta.248 would see J1's replies end to end: the op state is undecodable too, so nobody
+      // knows whether the op still runs. Unknown is never reused either.
+      cli.calls.length = 0;
+      cli.script("session start", ok());
+      cli.script("doc open", ok());
+      cli.script("op run", abandonedAsRecorded);
+      cli.script("op result", abandonedAsRecorded);
+      cli.script("session stop", ok());
+      expect(problemOf(yield* Effect.exit(worker.run(JOB)))).toBe("rehearsal.worker-wedged");
+      expect(verbs(cli.calls)).toEqual([
+        "session start",
+        "doc open",
+        "op run",
+        "op result",
+        "session stop",
+      ]);
+      expect(yield* worker.phase).toBe("cold");
+
       // A forced stop that does not settle leaves it wedged; the next job recycles first, and nothing
       // is dispatched to the wedged worker in between.
       cli.calls.length = 0;
