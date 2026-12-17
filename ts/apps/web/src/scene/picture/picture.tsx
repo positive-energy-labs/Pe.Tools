@@ -103,6 +103,7 @@ const CONTEXT_LIMITS: Record<string, string> = {
   "memory-headroom": "Context limited to protect Revit memory",
   "element-acquisition-limit": "Some context elements exceed the geometry limit",
   nested: "Context limited (nested links not read)",
+  "focus-removed-by-proposal": "A focus element is removed in this design",
 };
 
 const centrelinePoints = (

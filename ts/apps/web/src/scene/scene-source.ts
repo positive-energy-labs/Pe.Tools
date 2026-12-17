@@ -190,8 +190,13 @@ class Source {
     // Let selection replacement release the previous subscription before the host may ask Revit.
     await Promise.resolve();
     const result = await askWhileBusy(this.ask.request, signal);
-    if (result.kind !== "scene" || !result.answer)
-      throw Error(`No scene: ${JSON.stringify(result.gap ?? result.status)}`);
+    if (result.kind !== "scene" || !result.answer) {
+      // A named gap carries its own plain reason (a design's refusal names the edit ids).
+      const reason = result.gap?.["reason"];
+      throw Error(
+        `No scene: ${typeof reason === "string" ? reason : JSON.stringify(result.gap ?? result.status)}`,
+      );
+    }
     return {
       id: result.answer.artifact.id,
       observationId: result.provenance?.observationId ?? null,
