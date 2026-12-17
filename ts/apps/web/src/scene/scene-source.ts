@@ -61,11 +61,11 @@ export type SceneAsk =
 
 /** How the host says it used evidence for an answer: observed reality, or a proposed design. */
 type SpaceSelection = OpResponseOf<"space.query">["selection"];
-/** Host-returned picture reference binding digest, observation, basis, omissions and the design
+/** Host-returned picture reference binding digest, observations, basis, omissions and the design
  * the host drew as one unit. `selection` is null for a bare digest (a pin's saved bytes). */
 type PictureRef = {
   readonly id: string;
-  readonly observationId: string | null;
+  readonly observationIds: readonly string[] | null;
   readonly basis: DocumentBasisRef | null;
   readonly omissions: readonly RevitDetailSpaceScene.Artifact.CoverageGap[];
   readonly selection: SpaceSelection | null;
@@ -143,7 +143,7 @@ class Source {
       if (data) {
         const receipt: PictureRef = {
           id: this.ask.id,
-          observationId: null,
+          observationIds: null,
           basis: null,
           omissions: [],
           selection: null,
@@ -186,7 +186,7 @@ class Source {
   }
   private async resolve(signal: AbortSignal): Promise<PictureRef> {
     if (this.ask.kind === "digest")
-      return { id: this.ask.id, observationId: null, basis: null, omissions: [], selection: null };
+      return { id: this.ask.id, observationIds: null, basis: null, omissions: [], selection: null };
     // Let selection replacement release the previous subscription before the host may ask Revit.
     await Promise.resolve();
     const result = await askWhileBusy(this.ask.request, signal);
@@ -199,7 +199,7 @@ class Source {
     }
     return {
       id: result.answer.artifact.id,
-      observationId: result.provenance?.observationId ?? null,
+      observationIds: result.provenance?.observationIds ?? null,
       basis: (result.provenance?.basis as DocumentBasisRef | undefined) ?? null,
       omissions: result.answer.omissions ?? [],
       selection: result.selection,

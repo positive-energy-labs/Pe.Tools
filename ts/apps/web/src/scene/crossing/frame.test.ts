@@ -39,7 +39,7 @@ const frame: Parameters<typeof pinContent>[0] = {
       fence: { incarnationId: "i", openId: "o", keyEpoch: 1 },
       revision: 1,
     },
-    observationId: "a".repeat(64),
+    observationIds: ["a".repeat(64), "b".repeat(64)],
   },
   scene: "b".repeat(64),
   subject: SUBJECT,

@@ -3,7 +3,7 @@
  * Zero mocks: a real desktop host (real `pe.db`, CAS, HTTP, MCP and Page doors) over a scripted Revit
  * transport, and the real built Linux `Pe.Space.Runner`.
  *
- * 1. Live, before any capture: a focus-element scene ask without bounds cannot name a box and
+ * 1. Live, before any capture: a linked focus belonging to another host opening
  *    returns a box-less `outside-reach` gap with zero Revit calls; the first live ask on a
  *    never-captured opening consults the engine with zero evidence, acquires the engine's
  *    `neededBox` once, and answers; repeating that ask makes zero Revit calls.
@@ -149,15 +149,14 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         };
 
         // 1. Nothing retained at this opening yet:
-        // (a) A linked focus-element scene ask without bounds cannot be acquired by host UniqueId
-        //     without evidence: box-less outside-reach gap, zero Revit calls.
+        // (a) Never acquire another host's placement in this opening.
         const focusSceneGap = await liveAsk({
           kind: "scene",
           scene: {
             focus: [
               {
                 documentKey: "doc-space-offline-link",
-                placement: { hostDocumentKey: DOC, linkUniqueId: "inst-rotated" },
+                placement: { hostDocumentKey: "another-host", linkUniqueId: "inst-rotated" },
                 subjectUniqueId: "beam-shared",
               },
             ],
@@ -171,7 +170,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           focusSceneGap.gap?.neededBox ?? null,
           focusSceneGap.provenance,
         ]).toEqual(["gap", "outside-reach", null, null]);
-        expect(live.wire.keys(), "focus-element scene without bounds acquires nothing").toEqual([]);
+        expect(live.wire.keys(), "a foreign placement acquires nothing").toEqual([]);
 
         // (b) First live ask on a never-captured opening: the engine names the exact required box
         //     (here a slice band z0..z1, never the whole region), the host captures it once, and

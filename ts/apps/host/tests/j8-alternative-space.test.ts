@@ -155,7 +155,7 @@ const evict = (stateRoot: string, digest: string) => {
     rmSync(join(stateRoot, "state", name), { force: true });
 };
 const pin = (side: string | { id: string; revision: number }, digest: string) => ({
-  selection: typeof side === "string" ? { basis, observationId: side } : { alternative: side },
+  selection: typeof side === "string" ? { basis, observationIds: [side] } : { alternative: side },
   scene: digest,
   subject: "UniqueId:fan@doc-space-offline/east",
   path: cross(4).clearance.polyline,
