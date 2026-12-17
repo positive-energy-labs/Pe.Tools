@@ -25,7 +25,7 @@ export type RehearsalOutcome = OpResponseOf<"rehearsal.run">;
 export const decodeRehearsalOutcome = (raw: unknown) =>
   nativeResponseSchema("rehearsal.run").safeParse(raw);
 
-export const rehearsalStateSchema = z.enum([
+const rehearsalStateSchema = z.enum([
   "confirmed",
   "cancelled",
   "refused",

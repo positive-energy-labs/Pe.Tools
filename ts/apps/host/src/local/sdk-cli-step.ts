@@ -44,7 +44,7 @@ export type SdkOpRead = OpReceiptResponseResult | OpReceiptResult | OpStateResul
  * `abandoned` while still running, or a later op refused `op.queue-unresponsive`. The worker cannot
  * be reused; only a forced stop recycles it (J1 arm 5).
  */
-export interface SdkWorkerWedged {
+interface SdkWorkerWedged {
   readonly kind: "wedged";
   readonly message: string;
 }

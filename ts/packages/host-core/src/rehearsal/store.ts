@@ -139,7 +139,7 @@ export const notReality = (named: { readonly token: string; readonly run: string
     `'${named.token}' was created or observed by rehearsal ${named.run}; rehearsal identities never address real writes.`,
   );
 
-export const makeRehearsalOutcomes = Effect.gen(function* () {
+const makeRehearsalOutcomes = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const observations = yield* SpaceObservations;
 

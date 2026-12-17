@@ -4,7 +4,7 @@
  */
 
 /** The J1 Chadds `EX 1` consequence: one exhaust system read inside the trial. */
-export const EX1_SYSTEM = {
+const EX1_SYSTEM = {
   id: 10163824,
   name: "EX 1",
   classification: "ExhaustAir",

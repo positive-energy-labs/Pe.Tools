@@ -46,7 +46,7 @@ export const nextPhase = (phase: WorkerPhase, event: WorkerEvent): WorkerPhase |
   NEXT[phase][event] ?? null;
 
 /** Stands in for the body file path in `op run` argv; the CLI port writes the file. */
-export const WORKER_BODY = "<body-file>";
+const WORKER_BODY = "<body-file>";
 
 /** The `pe-revit` CLI as the worker uses it: one envelope per argv, a body staged as a file. */
 export class RehearsalWorkerCli extends Context.Service<
@@ -113,7 +113,7 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 type Classified = ReturnType<typeof classifySdkEnvelope>;
 
-export const makeRehearsalWorker = Effect.gen(function* () {
+const makeRehearsalWorker = Effect.gen(function* () {
   const cli = yield* RehearsalWorkerCli;
   const state = yield* Ref.make<{ phase: WorkerPhase; source: string | null }>({
     phase: "cold",
