@@ -21,7 +21,9 @@ import { fleetLayer, RevitFleetLimits, type RevitFleetLimitsConfig } from "./fle
 import {
   checkpointHistoryLayer,
   checkpointHistoryLayerWith,
+  designAlternativesLayer,
   type CheckpointHistoryLimitsConfig,
+  type DesignAlternatives,
 } from "./history/index.ts";
 import {
   homeReadLayer,
@@ -101,6 +103,7 @@ export type CoreServices =
   | CheckpointHistory
   | SpaceObservations
   | DesignSelectionResolver
+  | DesignAlternatives
   | ReadDoor
   | FactClock
   | HomesService
@@ -251,9 +254,12 @@ export function hostCoreLayer(
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );
-  const homes = Layer.mergeAll(homesServiceLayer, homeReadLayer(options.homeRead)).pipe(
-    Layer.provideMerge(journal),
-  );
+  // Alternatives publish adopted intent through the journal's Work owner, so they build over it.
+  const homes = Layer.mergeAll(
+    homesServiceLayer,
+    homeReadLayer(options.homeRead),
+    designAlternativesLayer,
+  ).pipe(Layer.provideMerge(journal));
   const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
   const readDoor = options.productFile
     ? ReadDoorLive.pipe(Layer.provide(Layer.succeed(ProductFileRead, options.productFile)))

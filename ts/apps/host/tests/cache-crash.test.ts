@@ -32,7 +32,6 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
     );
     await withStore(root, async (store) => {
       await expect(store.schedule(reading(999).id)).rejects.toThrow("re-read");
-      expect(await store.scheduleWork("sheet")).toEqual(reading(0));
       expect(await store.scheduleHistory("sheet")).toEqual([
         { id: reading(0).id, at: reading(0).capturedAt, label: "grid read" },
       ]);
@@ -60,7 +59,8 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
     expect(committed[0]?.observationId).toBe(reading(0).id);
     const saved = new Map(Array.from({ length: 57 }, (_, n) => [reading(n).id, reading(n)]));
     await withStore(root, async (store) => {
-      expect(await store.scheduleWork("sheet")).toEqual(reading(0));
+      // The newest retained reading is evidence: its History row, then its exact bytes by id.
+      expect((await store.scheduleHistory("sheet"))[0]?.id).toBe(reading(0).id);
       for (const [id, value] of saved) expect(await store.schedule(id)).toEqual(value);
       expect(await store.scheduleHistory("sheet")).toEqual(
         committed.slice(0, 50).map(({ observationId: id }) => ({
@@ -73,7 +73,6 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
     rmSync(createCasStore(root).pathOf(committed[0]!.blobSha!));
     await withStore(root, async (store) => {
       await expect(store.schedule(reading(0).id)).rejects.toThrow("re-read");
-      expect(await store.scheduleWork("sheet")).toBeNull();
       expect((await store.scheduleHistory("sheet")).some((row) => row.id === reading(0).id)).toBe(
         false,
       );

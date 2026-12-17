@@ -198,48 +198,60 @@ const changesBetween = (before: unknown, after: unknown): Change[] =>
     after: valueAt(after, path),
   }));
 
-export function putWork(
+/**
+ * Every put, or none: each is fenced, applied and checked before the first row is written, so one
+ * refusal leaves every Work exactly as it was. A key may appear once.
+ */
+export function putWorks(
   db: CoreDb,
-  key: WorkKey,
-  update: WorkPut,
+  puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
   caller: Caller,
   routes: Routes,
   now: number,
-): Stored | Refused {
-  const stored = readWork(db, key, routes);
-  const stale = fence(stored, update.expectedRevision);
-  if (stale) return stale;
-  const doc =
-    update.patches !== undefined
-      ? update.patches.reduce<unknown>(
-          (at, patch) => setAt(at, patch.path, patch.value),
-          stored.doc,
-        )
-      : update.doc;
-  // `null` is a vacant key's mark, never a Work document.
-  if (doc === undefined || doc === null)
-    return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
-  const invalid = routes.check(key.route, doc);
-  if (invalid) return invalid;
-  const changes = changesBetween(stored.doc, doc);
-  if (!changes.length && stored.id !== null) return stored;
-  return commit(
-    db,
-    key,
-    stored,
-    doc,
-    {
-      kind: update.kind ?? "apply",
-      actor: workActor(caller),
-      at: now,
-      changes,
-      ...(update.press !== undefined && { press: update.press }),
-      ...(update.label !== undefined && { label: update.label }),
-      ...(update.meta !== undefined && { meta: update.meta as WorkEditRecord["meta"] }),
-      ...(update.receipt !== undefined && { receipt: update.receipt }),
-    },
-    authorOf(caller),
-    routes,
+): Stored[] | Refused {
+  if (new Set(puts.map(({ key }) => workAddress(key))).size !== puts.length)
+    return refuse("work.invalid", "One publication names each Work once", 422);
+  // A validated next revision of each Work, not yet written; no record when nothing changed.
+  const prepared: { key: WorkKey; stored: Stored; doc: unknown; record: WorkEditRecord | null }[] =
+    [];
+  for (const { key, update } of puts) {
+    const stored = readWork(db, key, routes);
+    const stale = fence(stored, update.expectedRevision);
+    if (stale) return stale;
+    const doc =
+      update.patches !== undefined
+        ? update.patches.reduce<unknown>(
+            (at, patch) => setAt(at, patch.path, patch.value),
+            stored.doc,
+          )
+        : update.doc;
+    // `null` is a vacant key's mark, never a Work document.
+    if (doc === undefined || doc === null)
+      return refuse("work.invalid", "A Work document must be a JSON value other than null", 422);
+    const invalid = routes.check(key.route, doc);
+    if (invalid) return invalid;
+    const changes = changesBetween(stored.doc, doc);
+    const unchanged = !changes.length && stored.id !== null;
+    prepared.push({
+      key,
+      stored,
+      doc,
+      record: unchanged
+        ? null
+        : {
+            kind: update.kind ?? "apply",
+            actor: workActor(caller),
+            at: now,
+            changes,
+            ...(update.press !== undefined && { press: update.press }),
+            ...(update.label !== undefined && { label: update.label }),
+            ...(update.meta !== undefined && { meta: update.meta as WorkEditRecord["meta"] }),
+            ...(update.receipt !== undefined && { receipt: update.receipt }),
+          },
+    });
+  }
+  return prepared.map(({ key, stored, doc, record }) =>
+    record ? commit(db, key, stored, doc, record, authorOf(caller), routes) : stored,
   );
 }
 

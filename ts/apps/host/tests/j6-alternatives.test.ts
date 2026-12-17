@@ -1,0 +1,269 @@
+/**
+ * J6 · Fork a decision, through the real desktop host doors: a loopback host over its own on-disk
+ * pe.db, cache and CAS, a scripted Revit wire that answers two schedule readings and counts every
+ * exchange, and a second boot over the same state after the disposable cache is deleted.
+ *
+ * Live Work is checked straight from pe.db (`subject` rows), never through the doors under test.
+ */
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { canonicalTargetKey, type CanonicalTarget } from "@pe/host-contracts/agent";
+import { expect, test } from "vite-plus/test";
+import { mintContext } from "../src/page-identity.ts";
+import { bootSpaceHost } from "./space-host.ts";
+import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
+import {
+  equipmentView,
+  groupedSchedule,
+  SVZ24_INSTANCES,
+} from "../../../packages/host-core/tests/j6-fixtures.ts";
+
+const human = mintContext({ kind: "human", via: "local" });
+const q = encodeURIComponent;
+const routeState = (route: string) => `/pe/route-state/${route}/apply?target=${q(DOC)}`;
+
+/** The host keeps `pe.db` in its service folder under the state root. */
+const peDb = (stateDir: string) => {
+  const found = readdirSync(stateDir, { recursive: true, encoding: "utf8" }).filter(
+    (path) => path.endsWith("pe.db") && (path === "pe.db" || path.endsWith("/pe.db")),
+  );
+  expect(found).toHaveLength(1);
+  return join(stateDir, found[0]!);
+};
+
+/** Every live Work row of the document, exactly as pe.db holds it. */
+const liveRows = (stateDir: string) => {
+  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
+  try {
+    return db
+      .prepare(
+        "SELECT kind, revision, doc_json AS json FROM subject WHERE scope_key LIKE ? ORDER BY kind",
+      )
+      .all(`%${DOC}`) as { kind: string; revision: number; json: string }[];
+  } finally {
+    db.close();
+  }
+};
+const liveDoc = (stateDir: string, kind: string) =>
+  JSON.parse(liveRows(stateDir).find((row) => row.kind === kind)!.json) as {
+    targets: Record<string, { value: unknown }>;
+  };
+
+const boot = (stateRoot: string) =>
+  bootSpaceHost({
+    stateRoot,
+    doc: DOC,
+    fence: FENCE,
+    sessions: true,
+    reply: (key, body) => {
+      if (key !== "revit.detail.schedules") return null;
+      const ids = (body as { query?: { scheduleIds?: number[] } }).query?.scheduleIds ?? [];
+      const snapshot = ids[0] === groupedSchedule.scheduleId ? groupedSchedule : equipmentView;
+      return { documentTitle: "Fixture", entries: [snapshot] };
+    },
+  });
+
+type Host = Awaited<ReturnType<typeof boot>>;
+const read = async (host: Host, scheduleId: number) => {
+  const res = await host.http(
+    "/schedules/readings",
+    { key: "schedule.grid.snapshot", input: { scheduleId } },
+    human,
+    { document: DOC },
+  );
+  expect(res.status, res.text).toBe(200);
+  return res.json.id as string;
+};
+const post = async (host: Host, path: string, body: unknown, status = 200) => {
+  const res = await host.http(path, body, human);
+  expect(res.status, res.text).toBe(status);
+  return res.json;
+};
+const get = async (host: Host, path: string) => {
+  const res = await host.get(path, human);
+  expect(res.status).toBe(200);
+  return JSON.parse(new TextDecoder().decode(res.bytes));
+};
+
+test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt; Restore stays separate", async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-j6-"));
+  let host = await boot(stateRoot);
+  try {
+    // ── Two views of one project, read once; a takeoffs Work edit and a staged note. ──
+    const grid = await read(host, groupedSchedule.scheduleId);
+    const equipment = await read(host, equipmentView.scheduleId);
+    const room = (value: string, expectedRevision: number) =>
+      post(host, routeState("takeoffs"), {
+        patches: [{ path: ["edits", "room-1:name", "edit"], value: { value } }],
+        expectedRevision,
+        press: crypto.randomUUID(),
+      });
+    await room("Mech 101", 0);
+    const resolved = await post(host, "/pe/targets/resolve", {
+      document: DOC,
+      cells: [
+        { reading: grid, row: 1, column: 1 },
+        { reading: grid, row: 1, column: 3 },
+        { reading: grid, row: 3, column: 1 },
+      ],
+      views: [equipment],
+    });
+    const [mca, varies, missing] = resolved.resolutions;
+    expect(mca.kind).toBe("target");
+    expect(mca.affected).toEqual([...SVZ24_INSTANCES].sort((a, b) => a - b));
+    expect(varies).toMatchObject({ kind: "refused", code: "grouped-varies" });
+    expect(missing).toMatchObject({ kind: "refused", code: "parameter-missing" });
+    const target = mca.target as CanonicalTarget;
+
+    const point = await post(host, "/pe/history", { kind: "captured", document: DOC });
+
+    // ── Three named layouts from the one point; B stages the MCA through the grouped view. ──
+    const fork = (name: string) =>
+      post(host, "/pe/alternatives", {
+        document: DOC,
+        point: point.id,
+        name,
+        readings: [grid, equipment],
+      });
+    const a = await fork("Layout A");
+    const b = await fork("Layout B");
+    const c = await fork("Layout C");
+    const staged = await post(host, "/pe/targets/stage", {
+      document: DOC,
+      cell: { reading: grid, row: 1, column: 1 },
+      value: "6.1 A",
+      into: { kind: "alternative", alternativeId: b.alternativeId, expectedRevision: 0 },
+    });
+    expect(staged.revision).toBe(1);
+    // A cached reading never stages into a grouped `<varies>` row.
+    const refusedStage = await post(
+      host,
+      "/pe/targets/stage",
+      {
+        document: DOC,
+        cell: { reading: grid, row: 1, column: 3 },
+        value: "AHU-9",
+        into: { kind: "live", expectedRevision: 0 },
+      },
+      409,
+    );
+    expect(refusedStage.error.code).toBe("target.refused");
+    expect(refusedStage.error.details.resolution.code).toBe("grouped-varies");
+    await room("Mech 101 (temp)", 1);
+
+    // ── Restart with the disposable cache gone: readings are evidence, not Work. ──
+    await host.close();
+    for (const name of ["cache.db", "cache.db-wal", "cache.db-shm"])
+      rmSync(join(host.stateDir, name), { force: true });
+    host = await boot(stateRoot);
+    const gone = await host.http(
+      "/schedules/readings",
+      { key: "schedule.grid.saved", input: { id: grid } },
+      human,
+    );
+    expect(gone.status).not.toBe(200);
+    const listed = await get(host, `/pe/alternatives?document=${q(DOC)}`);
+    expect(listed.alternatives.map((x: { name: string }) => x.name).sort()).toEqual([
+      "Layout A",
+      "Layout B",
+      "Layout C",
+    ]);
+
+    // ── Restore, the existing single-route door, still restores one Work from the point. ──
+    const restored = await host.http(
+      routeState("takeoffs"),
+      {
+        patches: [{ path: ["edits", "room-1:name", "edit"], value: { value: "Mech 101" } }],
+        expectedRevision: 2,
+        press: crypto.randomUUID(),
+      },
+      human,
+      undefined,
+      { "x-pe-history-point": point.id, "x-pe-history-restore": point.id },
+    );
+    expect(restored.status, restored.text).toBe(200);
+
+    // ── By hand through the second view (re-read): the same target, and an unrelated note. ──
+    const equipmentAgain = await read(host, equipmentView.scheduleId);
+    const live = async (row: number, column: number, value: string) => {
+      const rows = liveRows(host.stateDir).find((r) => r.kind === "parameter-values");
+      return post(host, "/pe/targets/stage", {
+        document: DOC,
+        cell: { reading: equipmentAgain, row, column },
+        value,
+        into: { kind: "live", expectedRevision: rows?.revision ?? 0 },
+      });
+    };
+    const hand = await live(4, 1, "5.5 A");
+    expect(canonicalTargetKey(hand.resolution.target)).toBe(canonicalTargetKey(target));
+    await live(5, 2, "check belt");
+
+    // ── Adopt B: the exact conflict, no partial write, no Revit call. ──
+    const before = liveRows(host.stateDir);
+    const wire = host.wire.count();
+    const adopt = (resolutions: unknown[], status: number) =>
+      post(
+        host,
+        `/pe/alternatives/${b.alternativeId}/adopt`,
+        { expectedRevision: 1, resolutions },
+        status,
+      );
+    const { error } = await adopt([], 409);
+    expect(error.code).toBe("alternative.conflicts");
+    const refused = error.details;
+    expect(refused.kind).toBe("conflicts");
+    expect(refused.conflicts).toHaveLength(1);
+    const [conflict] = refused.conflicts;
+    expect(conflict).toMatchObject({
+      target,
+      base: { kind: "absent" },
+      chosen: { kind: "value", value: { value: "6.1 A" } },
+      current: { kind: "value", value: { value: "5.5 A" } },
+      affected: [...SVZ24_INSTANCES].sort((x, y) => x - y),
+    });
+    // The conflict names both views from B's own evidence, though the cache lost them.
+    expect(new Set(conflict.occurrences.map((o: { reading: string }) => o.reading))).toEqual(
+      new Set([grid, equipment]),
+    );
+    expect(liveRows(host.stateDir)).toEqual(before);
+
+    // ── Resolve explicitly and retry. ──
+    const adopted = await adopt(
+      [
+        {
+          work: conflict.work,
+          path: conflict.path,
+          current: conflict.current,
+          take: { kind: "chosen" },
+        },
+      ],
+      200,
+    );
+    expect(adopted.kind).toBe("adopted");
+    const values = liveDoc(host.stateDir, "parameter-values").targets;
+    expect(values[canonicalTargetKey(target)]?.value).toBe("6.1 A");
+    expect(Object.values(values).map((v) => v.value)).toContain("check belt");
+    expect(host.wire.count()).toBe(wire);
+    // Takeoffs keeps its restored value: adoption never touched Work B left alone.
+    const takeoffs = liveRows(host.stateDir).find((r) => r.kind === "takeoffs")!;
+    expect(takeoffs).toEqual(before.find((r) => r.kind === "takeoffs"));
+    expect(JSON.parse(takeoffs.json).edits["room-1:name"].edit).toMatchObject({
+      value: "Mech 101",
+    });
+
+    // ── The fork and its siblings stand. ──
+    const bAfter = await get(host, `/pe/alternatives/${b.alternativeId}`);
+    expect(bAfter.revision).toBe(1);
+    expect(bAfter.adoptions).toHaveLength(1);
+    expect(bAfter.gaps).toEqual([]);
+    for (const sibling of [a, c]) {
+      const again = await get(host, `/pe/alternatives/${sibling.alternativeId}`);
+      expect({ ...again, latest: 0 }).toEqual({ ...sibling, latest: 0 });
+    }
+  } finally {
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, 120_000);
