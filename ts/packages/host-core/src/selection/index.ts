@@ -21,3 +21,15 @@ export {
   type EvidenceGap,
   type ResolvedEvidence,
 } from "./resolver.ts";
+export {
+  affectedBy,
+  occurrencesOf,
+  ownerOf,
+  parameterValuesDocSchema,
+  resolveCell,
+  stagedAt,
+  type ParameterValue,
+  type ParameterValuesDoc,
+  type ScheduleView,
+  type TargetOccurrence,
+} from "./targets.ts";

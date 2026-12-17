@@ -76,6 +76,7 @@ import {
   type RetirementCellSpec,
   type StepRecovery,
   type StepRunner,
+  type WorkPut,
   type WriteEvidence,
 } from "../services.ts";
 import { readBoundAuthority, readConfirmationToken } from "./confirmation.ts";
@@ -89,7 +90,7 @@ import {
   landedMoves,
   listWorks,
   moveWorks,
-  putWork,
+  putWorks,
   readWork,
   restoreWork,
   retireRoutes,
@@ -2095,15 +2096,29 @@ export const makeJournal = () =>
       );
     };
 
+    /** Every put or none, in one transaction; a fact for each Work whose revision moved. */
+    const publish = (
+      label: string,
+      puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
+      by: Writer,
+    ) =>
+      guarded(label, by, (tx, caller, at) => {
+        const before = puts.map(({ key }) => readWork(tx, key, workRoutes).revision);
+        const stored = putWorks(tx, puts, caller, workRoutes, at);
+        if (stored instanceof Refused) return stored;
+        return stored.map((entry, i) => {
+          const key = puts[i]!.key;
+          if (entry.revision !== before[i]) published(tx, key, entry.revision, at);
+          return { key, doc: entry.doc, revision: entry.revision };
+        });
+      });
+
     const workWrite = WorkWrite.of({
       put: (key, update, by) =>
-        guarded("work.put", by, (tx, caller, at) => {
-          const before = readWork(tx, key, workRoutes).revision;
-          const stored = putWork(tx, key, update, caller, workRoutes, at);
-          if (stored instanceof Refused) return stored;
-          if (stored.revision !== before) published(tx, key, stored.revision, at);
-          return { doc: stored.doc, revision: stored.revision };
-        }),
+        publish("work.put", [{ key, update }], by).pipe(
+          Effect.map(([written]) => ({ doc: written!.doc, revision: written!.revision })),
+        ),
+      putAll: (puts, by) => publish("work.put-all", puts, by),
       undo: (key, by, options) =>
         guarded("work.undo", by, (tx, caller, at) => {
           const stored = restoreWork(tx, key, options ?? {}, caller, workRoutes, at);

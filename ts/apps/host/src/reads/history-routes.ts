@@ -28,6 +28,7 @@ import { Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
 import { requireHostMount } from "../command-registry.ts";
+import { alternativeRoutes } from "./alternative-routes.ts";
 import { httpProblems, InvalidRead } from "../http-problems.ts";
 
 const historyPoseKind = "page";
@@ -333,4 +334,4 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
         }),
       );
     }),
-  ).pipe(Layer.provide(httpProblems));
+  ).pipe(Layer.merge(alternativeRoutes(localHistory)), Layer.provide(httpProblems));

@@ -39,6 +39,18 @@ import {
   type CapabilitySearch,
 } from "./capability.ts";
 import { captureListSchema } from "./capture.ts";
+import {
+  adoptedSchema,
+  alternativeAdoptRequestSchema,
+  alternativeForkRequestSchema,
+  alternativeListSchema,
+  alternativeViewSchema,
+  alternativeWorkRequestSchema,
+  targetsResolveRequestSchema,
+  targetsResolveResultSchema,
+  targetsStageRequestSchema,
+  targetsStageResultSchema,
+} from "./design-alternatives.ts";
 import { documentActTargetSchema } from "./document-key.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
@@ -458,6 +470,61 @@ export const httpRoutes = {
     none,
     spacePinReadSchema,
     axes("Document", "Read", "Bounded"),
+  ),
+  // Design alternatives (ADR 0075, J6): forked from one History point, adopted into live Work by
+  // canonical target. The History door serves them; a viewed point never writes through them.
+  "alternatives.list": history(
+    "GET",
+    "/pe/alternatives",
+    none,
+    alternativeListSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "alternatives.get": history(
+    "GET",
+    "/pe/alternatives/:id",
+    none,
+    alternativeViewSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "alternatives.fork": history(
+    "POST",
+    "/pe/alternatives",
+    alternativeForkRequestSchema,
+    alternativeViewSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "alternatives.work": history(
+    "POST",
+    "/pe/alternatives/:id/work",
+    alternativeWorkRequestSchema,
+    alternativeViewSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "alternatives.adopt": history(
+    "POST",
+    "/pe/alternatives/:id/adopt",
+    alternativeAdoptRequestSchema,
+    adoptedSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
+  ),
+  "targets.resolve": history(
+    "POST",
+    "/pe/targets/resolve",
+    targetsResolveRequestSchema,
+    targetsResolveResultSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "targets.stage": history(
+    "POST",
+    "/pe/targets/stage",
+    targetsStageRequestSchema,
+    targetsStageResultSchema,
+    axes("Document", "SessionWrite", "Bounded"),
+    { principal: "human-or-pea" },
   ),
   "space.scene-artifact": pe(
     "GET",

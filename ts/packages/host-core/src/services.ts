@@ -525,6 +525,17 @@ export class WorkWrite extends Context.Service<
       update: WorkPut,
       by: Writer,
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
+    /**
+     * Publishes several Work together in one transaction: every put is fenced and checked first,
+     * so one refusal writes none of them (ADR 0075 adoption).
+     */
+    readonly putAll: (
+      puts: ReadonlyArray<{ readonly key: WorkKey; readonly update: WorkPut }>,
+      by: Writer,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown; readonly revision: number }>,
+      Refused
+    >;
     /** Steps an edit back (`restoreOf`; the caller's own latest step when omitted); refuses if a
      *  Revit write consumed it, a publication touched it, or its values moved since. */
     readonly undo: (

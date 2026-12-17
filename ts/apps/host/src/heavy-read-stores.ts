@@ -212,7 +212,6 @@ export interface ScheduleHeavyStore {
   readonly saveSchedule: (reading: ScheduleReading) => Promise<ScheduleReading>;
   readonly schedule: (id: string) => Promise<ScheduleReading>;
   readonly scheduleHistory: (workspaceId: string) => Promise<ScheduleHistoryRow[]>;
-  readonly scheduleWork: (workspaceId: string) => Promise<ScheduleReading | null>;
 }
 
 /** Schedules heavy-read store backed 100% by `HeavyReadCache` (`HEAVY_READ_KINDS.schedule`). */
@@ -255,12 +254,5 @@ export function makeScheduleHeavyStore(cache: HeavyReadCache["Service"]): Schedu
     },
     schedule,
     scheduleHistory,
-    scheduleWork: async (workspaceId) => {
-      // effect-edge: island, phase 5
-      const found = await Effect.runPromise(
-        cache.latest(HEAVY_READ_KINDS.schedule, workspaceId, scheduleReadingCodec),
-      );
-      return Option.isSome(found) ? found.value.value : null;
-    },
   };
 }
