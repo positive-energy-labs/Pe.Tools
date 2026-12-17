@@ -356,9 +356,15 @@ public static partial class SceneProjector {
                     if (elBox is not { } knownBox) {
                         if (SpatialEvidenceRules.ToCoverageReason(el.Outcome) is { } missingReason
                             && el.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred) {
-                            omitted++;
-                            limit ??= el.Outcome == AcquisitionOutcome.Deferred ? "acquisition-budget" : "missing-geometry";
+                            if (el.Outcome == AcquisitionOutcome.Deferred) {
+                                if (live?.DeferredCandidates is null) deferred++;
+                                limit ??= "acquisition-budget";
+                            } else {
+                                omitted++;
+                                limit ??= "missing-geometry";
+                            }
                             AddOmission(src.Placement, el.SubjectUniqueId, missingReason);
+                            acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, el.Outcome, el.Reason));
                         }
                         continue;
                     }
@@ -384,10 +390,11 @@ public static partial class SceneProjector {
                     continue;
                 }
                 if (triangles >= request.MaxTriangles) {
-                    deferred += candidates.Count - i;
                     limit ??= "output-budget";
                     for (var j = i; j < candidates.Count; j++) {
                         var rest = candidates[j];
+                        if (rest.Ref.Outcome != AcquisitionOutcome.Deferred || live?.DeferredCandidates is null)
+                            deferred++;
                         AddOmission(rest.Source.Placement, rest.Ref.SubjectUniqueId, CoverageReason.Deferred);
                         acquisitions.Add(new Acquisition(rest.Source.Placement, rest.Ref.SubjectUniqueId,
                             AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
@@ -408,7 +415,7 @@ public static partial class SceneProjector {
                     AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, SpatialEvidenceRules.ToCoverageReason(c.Ref.Outcome)!.Value);
                     acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
                 } else if (c.Ref.Outcome == AcquisitionOutcome.Deferred) {
-                    deferred++;
+                    if (live?.DeferredCandidates is null) deferred++;
                     limit ??= "acquisition-budget";
                     AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, CoverageReason.Deferred);
                     acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
@@ -481,7 +488,8 @@ public static partial class SceneProjector {
 
         var focusCountRequested = request.Focus?.Count ?? 0;
         var allFocusDrawn = missingFocus.Count == 0 && (focusCountRequested == 0 || drawnFocus.Count == focusCountRequested);
-        var truncated = omitted > 0 || deferred > 0 || limit is "output-budget" or "acquisition-budget";
+        var truncated = omitted > 0 || deferred > 0
+            || limit is "output-budget" or "acquisition-budget" or SceneSlicePolicy.ResumableLimitReason or SceneSlicePolicy.TerminalExhaustedReason;
 
         return new SceneProjectionResult(
             metadata, omissions, drawnFocus, missingFocus, allFocusDrawn, truncated, completeness.LimitReason);

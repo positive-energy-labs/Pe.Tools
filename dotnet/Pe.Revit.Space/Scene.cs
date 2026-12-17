@@ -40,8 +40,15 @@ public static class Scene {
         var context = request.FocusOnly ? SceneContextRepresentation.None : request.ContextRepresentation;
         if (context == SceneContextRepresentation.Meshes && ids.Count == 0 && request.Bounds is null)
             throw new ArgumentException("meshes context requires elementIds or explicit bounds.");
+        if (request.SliceMaxElements is <= 0)
+            throw new ArgumentException("sliceMaxElements must be positive.");
+        if (request.SliceMaxMilliseconds is { } sliceMs && (!Finite(sliceMs) || sliceMs <= 0))
+            throw new ArgumentException("sliceMaxMilliseconds must be a finite positive number.");
 
-        var budget = new SceneBudget(request.MaxTriangles, cancellationToken);
+        var budget = new SceneBudget(request.MaxTriangles, cancellationToken, request.SliceMaxElements, request.SliceMaxMilliseconds);
+        // The API hold spans this whole call; the slice clock starts at the first context-loop stop check, so fixed
+        // setup (levels, plan, focus, reach, bounds) never spends sliceMaxMilliseconds (SceneSliceClock).
+        var apiHold = budget.BeginApiHold();
         var phases = new Dictionary<string, double>();
         T Timed<T>(string phase, Func<T> work) {
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -99,15 +106,39 @@ public static class Scene {
         string? limit = null;
         var reads = new Dictionary<Partition, (SceneReach Reach, int Kept, int Cut)>();
         void Cut(Partition partition) { if (reads.TryGetValue(partition, out var r)) reads[partition] = r with { Cut = r.Cut + 1 }; }
+        // Every element this call reads, in order; a resumable stop requires all of it still in session memory.
+        var prefix = new SpaceAcquisitionStore.ReplayPrefix();
+
+        void DeferCandidate(Partition partition, Element element, Aabb? elementBounds = null) {
+            Cut(partition);
+            var acq = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget);
+            partition.Outcomes.Add(acq);
+            if (elementBounds is { } known) partition.RecordKnownBounds(element.UniqueId, known);
+            partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, acq));
+        }
+
+        void DeferRemaining(List<(Partition Source, Element Element, Aabb Bounds)> list, int startIndex, string? reason) {
+            deferred += list.Count - startIndex;
+            limit ??= reason;
+            for (var j = startIndex; j < list.Count; j++) {
+                var rest = list[j];
+                DeferCandidate(rest.Source, rest.Element, rest.Bounds);
+            }
+        }
 
         SpaceAcquisitionStore.CapturedGeometry CaptureWhole(Partition partition, Element element, Aabb? elementBounds = null) {
             SpaceAcquisitionStore.CapturedGeometry captured;
+            // Only an uncached read spends sliceMaxMilliseconds; a warm session hit is replay and spends nothing.
+            var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, out var hit);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached);
                 if (hit) sessionHits++;
+                else budget.RecordSliceMiss(started, cached);
             } catch (SceneLimitException) {
-                partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
+                var acq = new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget);
+                partition.Outcomes.Add(acq);
                 if (elementBounds is { } deferredBox) partition.RecordKnownBounds(element.UniqueId, deferredBox);
+                partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, acq));
                 throw;
             }
             partition.Outcomes.Add(captured.Acquisition);
@@ -208,19 +239,32 @@ public static class Scene {
                 ? Bvh<Triangle3>.Build(focusMeshTris.ToArray())
                 : null;
 
-            // 2. Acquire context elements once (stopping cleanly at MaxTriangles so excess elements are never tessellated).
+            // 2. Acquire context elements once (stopping cleanly at slice or triangle budget so excess elements are never tessellated).
             var projectedTriangles = focusCount;
             if (context != SceneContextRepresentation.None) {
                 var candidates = new List<(Partition Source, Element Element, Aabb Bounds)>();
+                var sliceStopped = false;
                 foreach (var plan in plans) {
                     var partition = plan.Source;
                     budget.Check();
+                    if (sliceStopped) {
+                        deferred += plan.Keep.Count;
+                        continue;
+                    }
                     var read = Timed("reach", () => partition.Load(plan));
                     reads[partition] = (read, 0, 0);
                     broad += read.Counted;
-                    foreach (var element in read.Kept) {
+                    for (var idx = 0; idx < read.Kept.Count; idx++) {
+                        var element = read.Kept[idx];
                         budget.Check();
                         if (partition.Kind == SourceKind.Host && ids.Contains(element.Id.Value())) continue;
+                        if (overview && budget.EvaluateSliceStop(prefix) is var overviewStop and not SceneSliceStopKind.Continue) {
+                            sliceStopped = true;
+                            limit ??= SceneSlicePolicy.LimitReason(overviewStop);
+                            deferred += read.Kept.Count - idx;
+                            for (var rem = idx; rem < read.Kept.Count; rem++) DeferCandidate(partition, read.Kept[rem]);
+                            break;
+                        }
                         var box = Timed("bounds", () => partition.SceneBounds(element));
                         if (box is null) {
                             limit ??= "missing-bounds";
@@ -230,7 +274,11 @@ public static class Scene {
                         }
                         reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
                         if (overview) {
+                            // Overview has no session cache: every element is an uncached read that spends the slice.
+                            var started = SceneBudget.Timestamp();
                             RecordPrimitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), null);
+                            prefix.Unsessioned();
+                            budget.RecordSliceMiss(started, cachedInSession: false);
                             continue;
                         }
                         candidates.Add((partition, element, box.Value));
@@ -247,13 +295,12 @@ public static class Scene {
                     static c => c.Element.Id.Value());
 
                 for (var i = 0; i < candidates.Count; i++) {
+                    if (budget.EvaluateSliceStop(prefix) is var sliceStop and not SceneSliceStopKind.Continue) {
+                        DeferRemaining(candidates, i, SceneSlicePolicy.LimitReason(sliceStop));
+                        break;
+                    }
                     if (projectedTriangles >= request.MaxTriangles) {
-                        deferred += candidates.Count - i;
-                        limit ??= "output-budget";
-                        foreach (var rest in candidates.Skip(i)) {
-                            Cut(rest.Source);
-                            rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                        }
+                        DeferRemaining(candidates, i, "output-budget");
                         break;
                     }
                     var candidate = candidates[i];
@@ -273,11 +320,7 @@ public static class Scene {
                         limit = ex.Reason;
                         Cut(candidate.Source);
                         if (ex.Reason != "element-acquisition-limit") {
-                            deferred += candidates.Count - i - 1;
-                            foreach (var rest in candidates.Skip(i + 1)) {
-                                Cut(rest.Source);
-                                rest.Source.Outcomes.Add(new Acquisition(rest.Source.Placement, rest.Element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
-                            }
+                            DeferRemaining(candidates, i + 1, ex.Reason);
                             break;
                         }
                     }
@@ -311,14 +354,15 @@ public static class Scene {
                     decodedChunks[chunk.Ref.Sha256] = decoded;
             }
 
+            apiHold.Dispose();
             phases["ledger"] = world.Partitions.Sum(p => p.LedgerMilliseconds);
             var basisValidations = world.Partitions.Count(p => p.HasValidatedBasis);
             var ledgerTouches = world.Partitions.Sum(p => p.LedgerTouches);
-            var totalMs = clock.Elapsed.TotalMilliseconds;
-            var work = new SceneWork(broad, extracted, extractedTriangles, totalMs,
+            var work = new SceneWork(broad, extracted, extractedTriangles, clock.Elapsed.TotalMilliseconds,
                 budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                 budget.GeometryCalls - focusGeometryCalls, phases,
-                totalMs, totalMs, 1, basisValidations, ledgerTouches, sessionHits);
+                budget.Slice.LongestHoldMilliseconds, budget.Slice.CumulativeHoldMilliseconds, budget.Slice.HoldCount,
+                basisValidations, ledgerTouches, sessionHits);
 
             var sourceReads = reads.ToDictionary(
                 kv => kv.Key.Placement,
@@ -344,6 +388,7 @@ public static class Scene {
                 EffectiveContextPaddingFt = m.EffectiveContextPaddingFt
             };
         } finally {
+            apiHold.Dispose();
             oriented.Meshes.Entries.Clear();
         }
     }

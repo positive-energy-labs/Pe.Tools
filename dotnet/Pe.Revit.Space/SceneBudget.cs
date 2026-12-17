@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -7,8 +8,13 @@ internal sealed class SceneLimitException(string reason) : Exception(reason) {
     internal string Reason { get; } = reason;
 }
 
-/// <summary>Stops further acquisition after a native mesh reveals its triangle count or cancellation fires; not a native allocation cap.</summary>
-internal sealed class SceneBudget(int maxTriangles, CancellationToken cancellationToken = default) {
+/// <summary>Stops further acquisition after a native mesh reveals its triangle count, a slice exhausts its uncached-acquisition budget, or cancellation fires; not a native allocation cap.</summary>
+internal sealed class SceneBudget(
+    int maxTriangles,
+    CancellationToken cancellationToken = default,
+    int? sliceMaxElements = null,
+    double? sliceMaxMilliseconds = null
+) {
     private readonly long _start = PrivateBytes();
 
     internal long PeakPrivateBytes { get; private set; }
@@ -16,6 +22,29 @@ internal sealed class SceneBudget(int maxTriangles, CancellationToken cancellati
     internal int GeometryCalls { get; private set; }
     internal int NativeTriangles { get; private set; }
     internal int PeakRetainedTriangles { get; private set; }
+    /// <summary>Full-call API hold and context-loop slice accounting (see <see cref="SceneSliceClock" />).</summary>
+    internal SceneSliceClock Slice { get; } = new(sliceMaxElements, sliceMaxMilliseconds, Stopwatch.Frequency);
+
+    internal ApiHoldScope BeginApiHold() {
+        this.Check();
+        this.Slice.BeginHold(Stopwatch.GetTimestamp());
+        return new ApiHoldScope(this);
+    }
+
+    /// <summary>Marks the start of one element's acquisition; pass it to <see cref="RecordSliceMiss" /> if it missed.</summary>
+    internal static long Timestamp() => Stopwatch.GetTimestamp();
+
+    /// <summary>An uncached acquisition begun at <paramref name="startedAt" /> spent the slice clock; warm hits never call this.</summary>
+    internal void RecordSliceMiss(long startedAt, bool cachedInSession) =>
+        this.Slice.RecordMiss(Stopwatch.GetTimestamp() - startedAt, cachedInSession);
+
+    /// <summary>Checked before each context candidate; the first check of a hold opens the slice clock. A resumable stop
+    ///     also requires <paramref name="prefix" /> to be wholly retained in session memory.</summary>
+    internal SceneSliceStopKind EvaluateSliceStop(SpaceAcquisitionStore.ReplayPrefix prefix) => this.Slice.Evaluate(prefix.Retained);
+
+    internal readonly struct ApiHoldScope(SceneBudget owner) : IDisposable {
+        public void Dispose() => owner.Slice.EndHold(Stopwatch.GetTimestamp());
+    }
 
     internal void Check() => cancellationToken.ThrowIfCancellationRequested();
     internal void Native() { this.Check(); this.Observe(); this.NativeCalls++; }
