@@ -5,7 +5,7 @@
  */
 import { sha256Hex } from "@pe/host-core";
 import { createCasStore } from "@pe/host-internal/cas";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
@@ -16,6 +16,7 @@ import {
   basis,
   digestOf,
   fresh,
+  landCapture,
   lifetime,
   local1,
   local2,
@@ -192,3 +193,58 @@ test("an I/O failure is not malformed JSON: the file stays in place, unimported,
   expect((await rowOf(root, capturePending)).capture.outcome).toBe("unworkshared");
   rmSync(root, { recursive: true, force: true });
 });
+
+test("FE #2: every malformed occurrence shape ahead of a valid sync is set aside with its siblings", async () => {
+  const { root, spoolRoot } = fresh();
+  const cas = createCasStore(root);
+  mkdirSync(spoolRoot, { recursive: true });
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const occurrence = (n: string) => join(spoolRoot, `${n}.sync.json`);
+  // 1. Truncated JSON whose capture and digest already landed beside it.
+  writeFileSync(occurrence(id(1)), '{"id": "trunc');
+  landCapture(spoolRoot, id(1), digestOf([wall(0)], 3));
+  const siblingBytes = readFileSync(join(spoolRoot, `${id(1)}.digest.json.gz`));
+  // 2. JSON, but not an occurrence.
+  writeFileSync(occurrence(id(2)), JSON.stringify({ id: id(2), schema: "pe.sync-occurrence/1" }));
+  // 3. A whole occurrence filed under another id's name.
+  spool(spoolRoot, { at, after: basis(4), id: id(3), digest: digestOf([wall(1)], 4) });
+  const misnamed = JSON.parse(readFileSync(occurrence(id(3)), "utf8"));
+  writeFileSync(occurrence(id(3)), JSON.stringify({ ...misnamed, id: id(9) }));
+  // 4. An occurrence dated with no instant at all.
+  spool(spoolRoot, { at: "yesterday", after: basis(5), id: id(4), digest: digestOf([wall(2)], 5) });
+  const valid = spool(spoolRoot, { at, after: basis(6), digest: digestOf([wall(3)], 6) });
+
+  const report = await lifetime(root, importSyncSpool(spoolRoot));
+  expect(report.imported).toEqual([valid]);
+  const siblings = (n: string) =>
+    [".sync.json", ".capture.json", ".digest.json.gz"].map((suffix) => `${n}${suffix}`);
+  const setAside = [
+    ...siblings(id(1)),
+    `${id(2)}.sync.json`,
+    ...siblings(id(3)),
+    ...siblings(id(4)),
+  ].sort();
+  expect(report.rejected.map((r) => r.file).sort()).toEqual(setAside);
+  const reasons = Object.fromEntries(report.rejected.map((r) => [stemOfFile(r.file), r.reason]));
+  expect(reasons[id(1)]).toMatch(/not JSON/);
+  expect(reasons[id(2)]).toMatch(/Not a sync occurrence/);
+  expect(reasons[id(3)]).toBe(`The file is named ${id(3)}; the occurrence is ${id(9)}.`);
+  expect(reasons[id(4)]).toMatch(/Not a sync occurrence/);
+  // Zero orphans at the top level; nothing set aside reached the CAS.
+  expect(readdirSync(spoolRoot)).toEqual(["rejected"]);
+  expect(readdirSync(join(spoolRoot, "rejected")).sort()).toEqual(setAside);
+  expect(cas.has(sha256Hex(siblingBytes))).toBe(false);
+  expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id)).toEqual([valid]);
+
+  // A sibling that lands after its occurrence was set aside joins it; the next scan adds no row.
+  landCapture(spoolRoot, id(1), digestOf([wall(0)], 3));
+  const late = await lifetime(root, importSyncSpool(spoolRoot));
+  expect([late.imported, late.rejected.map((r) => r.file).sort()]).toEqual([
+    [],
+    [`${id(1)}.capture.json`, `${id(1)}.digest.json.gz`],
+  ]);
+  expect(readdirSync(spoolRoot)).toEqual(["rejected"]);
+  expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id)).toEqual([valid]);
+  rmSync(root, { recursive: true, force: true });
+});
+const stemOfFile = (file: string) => file.slice(0, file.indexOf("."));

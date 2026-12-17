@@ -59,12 +59,17 @@ const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
 const unavailable = () => refused("compare.unavailable", 503, "Compare storage could not be read");
 
-/** The unique ids a sweep names as obstructions (`handle.uniqueId`), nearest first. */
+/**
+ * What a sweep names as obstructions, nearest first: the element's `uniqueId`, or for proposed
+ * geometry Pe.Space added (whose `uniqueId` is empty) the proposal edit's id.
+ */
 export const obstructionIds = (obstructions: ReadonlyArray<unknown>): string[] =>
   obstructions.flatMap((o) => {
     const handle = valueAt(o, ["handle"]);
-    const id = valueAt(handle, ["uniqueId"]) ?? valueAt(handle, ["proposal"]);
-    return typeof id === "string" ? [id] : [];
+    const id = [valueAt(handle, ["uniqueId"]), valueAt(handle, ["proposal"])].find(
+      (v): v is string => typeof v === "string" && v.length > 0,
+    );
+    return id ? [id] : [];
   });
 
 /** The newest observed capture of one document by commit order, across its openings; none is null. */
