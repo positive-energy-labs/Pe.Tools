@@ -12,12 +12,23 @@
  *
  * Portable: no Node module.
  */
-import { documentBasisSchema, documentKeySchema } from "@pe/host-contracts/agent";
+import {
+  documentBasisSchema,
+  documentKeySchema,
+  spaceElementKey,
+  spaceSceneAnswerSchema,
+} from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import { HEAVY_READ_KINDS, bytesCacheCodec, cacheKey } from "../cache/heavy-read-cache.ts";
+import {
+  HEAVY_READ_KINDS,
+  bytesCacheCodec,
+  cacheKey,
+  jsonCacheCodec,
+} from "../cache/heavy-read-cache.ts";
+import { sha256Hex } from "../sha256.ts";
 import {
   SpaceRunner,
   SpaceStagingInbox,
@@ -127,6 +138,24 @@ const evidenceOf = (value: unknown): Record<string, unknown> | null => {
 /** The disposable cache key of a PSC1 picture with no retained capture, by its own digest. */
 export const spaceSceneCacheKey = (sha256: string) =>
   cacheKey(HEAVY_READ_KINDS.spaceScene, "scene", sha256);
+
+/** Cache observation ids are unique per kind. One observation can project many different scenes. */
+export const spaceProjectionId = (observationId: string, scene: string) =>
+  sha256Hex(JSON.stringify([observationId, scene]));
+
+/** A projection's public answer (receipt and its own omissions), retained beside its bytes. */
+export type SpaceProjection = z.output<typeof spaceSceneAnswerSchema>;
+const spaceProjectionCodec = jsonCacheCodec((raw) => spaceSceneAnswerSchema.parse(raw));
+const projectionKey = (id: string) => cacheKey(HEAVY_READ_KINDS.spaceProjection, "projection", id);
+
+/** The retained public answer of one projection, or none once evicted. */
+export const readSpaceProjection = Effect.fn("Space.readProjection")(function* (id: string) {
+  return yield* (yield* HeavyReadCache).byId(
+    HEAVY_READ_KINDS.spaceProjection,
+    id,
+    spaceProjectionCodec,
+  );
+});
 
 /**
  * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
@@ -295,14 +324,67 @@ export const querySpace = Effect.fn("Space.query")(function* (
       provenance,
       response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
     );
+  const raw = response[input.question.kind] ?? null;
   return {
     status: "answered",
     liveSession: null,
     provenance,
     gap: null,
-    answer: response[input.question.kind] ?? null,
+    answer: input.question.kind === "scene" ? yield* publishProjection(record, raw) : raw,
     selection: label,
   } satisfies SpaceQueryResult;
+});
+
+/**
+ * The one producer of a projected picture (the scene arm of `space.query`). The engine stages PSC1
+ * bytes privately; the host takes and verifies them, checks the header names the replayed opening,
+ * publishes the bytes under the projection's cache identity, then retains the public answer (receipt
+ * and the projection's own omissions) under the same identity: bytes before references. A pin reads
+ * both back; nothing else publishes a projection.
+ */
+const publishProjection = Effect.fn("Space.publishProjection")(function* (
+  record: SpaceObservationRecord,
+  raw: unknown,
+) {
+  const invalid = (message: string) => refused("space.runner-invalid", 502, message);
+  const answer = z.looseObject({ artifact: z.unknown(), omissions: z.unknown() }).safeParse(raw);
+  const evidence = answer.success ? evidenceOf(answer.data.artifact) : null;
+  const receipt = stagingReceiptSchema.safeParse(evidence?.staging);
+  if (!answer.success || !evidence || !receipt.success || !receipt.data.scene)
+    return yield* invalid("A projected scene carries no staged picture");
+  const staged = yield* (yield* SpaceStagingInbox)
+    .take(receipt.data)
+    .pipe(Effect.mapError((e) => invalid(e.message)));
+  // A projection draws retained evidence; it never smuggles a new capture in.
+  if (!staged.scene || staged.snapshot || staged.chunks.length > 0)
+    return yield* invalid("A projection stages exactly one picture");
+  const header = readPsc1Header(staged.scene);
+  if (
+    !header ||
+    header.evidence.documentKey !== record.document ||
+    header.evidence.revision !== record.host.revision
+  )
+    return yield* invalid("The projected picture names another opening");
+  const sha256 = receipt.data.scene.sha256;
+  const { staging: _, ...rest } = evidence;
+  const parsed = spaceSceneAnswerSchema.safeParse({
+    ...answer.data,
+    artifact: {
+      ...(answer.data.artifact as object),
+      evidence: { ...rest, observationId: record.observationId },
+    },
+  });
+  if (!parsed.success) return yield* invalid(`Projected scene answer: ${parsed.error.message}`);
+  if (parsed.data.artifact.id !== sha256)
+    return yield* invalid("The projected answer names another picture");
+  const cache = yield* HeavyReadCache;
+  const stamp = {
+    id: spaceProjectionId(record.observationId, sha256),
+    capturedAt: record.observedAt,
+  };
+  yield* cache.put(spaceSceneCacheKey(sha256), bytesCacheCodec, staged.scene, stamp);
+  yield* cache.put(projectionKey(stamp.id), spaceProjectionCodec, parsed.data, stamp);
+  return parsed.data;
 });
 
 /* ── Scene artifact bytes ────────────────────────────────────────────────────────────────── */
@@ -310,6 +392,53 @@ export const querySpace = Effect.fn("Space.query")(function* (
 export const isPsc1 = (bytes: Uint8Array) =>
   bytes.byteLength >= 8 &&
   new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true) === 0x31435350;
+
+/** The part of a PSC1 header (C# `SceneMetadata`) the host binds: its opening and what it draws. */
+const psc1HeaderSchema = z.looseObject({
+  evidence: z.looseObject({ documentKey: z.string(), revision: z.number().nullable() }),
+  elements: z.array(
+    z.looseObject({
+      focus: z.boolean(),
+      handle: z.looseObject({
+        uniqueId: z.string(),
+        linkInstanceUniqueId: z.string().nullish(),
+      }),
+    }),
+  ),
+});
+export type Psc1Header = z.output<typeof psc1HeaderSchema>;
+
+/** The header metadata of PSC1 bytes, or null when they are not a readable picture. */
+export const readPsc1Header = (bytes: Uint8Array): Psc1Header | null => {
+  if (!isPsc1(bytes)) return null;
+  const length = new DataView(bytes.buffer, bytes.byteOffset + 4, 4).getUint32(0, true);
+  if (8 + length > bytes.byteLength) return null;
+  try {
+    const parsed = psc1HeaderSchema.safeParse(
+      JSON.parse(textDecoder.decode(bytes.subarray(8, 8 + length))),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether a picture draws `subject` (a Space element key) as one of its focus elements. */
+export const drawsFocus = (header: Psc1Header, subject: string) =>
+  header.elements.some((e) => {
+    if (!e.focus) return false;
+    try {
+      return (
+        spaceElementKey({
+          uniqueId: e.handle.uniqueId,
+          hostDocumentKey: header.evidence.documentKey,
+          linkInstanceUniqueId: e.handle.linkInstanceUniqueId,
+        }) === subject
+      );
+    } catch {
+      return false;
+    }
+  });
 
 /**
  * One PSC1 picture by digest: the retained capture's verified bytes first, then the disposable

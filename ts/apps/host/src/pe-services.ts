@@ -36,6 +36,8 @@ import {
   RevitRead,
   RunRegistry,
   SpaceObservations,
+  SpaceRunner,
+  SpaceStagingInbox,
   WorkRead,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
@@ -90,6 +92,8 @@ import { UpdateReader } from "./update-reader.ts";
 
 export type SpaceServices =
   | SpaceObservations
+  | SpaceRunner
+  | SpaceStagingInbox
   | AuthorityDb
   | BlobStore
   | HeavyReadCache
