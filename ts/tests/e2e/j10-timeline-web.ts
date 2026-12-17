@@ -307,7 +307,7 @@ try {
     "the Timeline with Alternative B",
     async () => !!(await attr(page, markB, "aria-label")),
   );
-  await press(page, markB);
+  await pressShown(page, markB);
   const detail = `[data-alternative-detail="${B.id}"]`;
   await until(
     "B's provenance",
@@ -340,7 +340,7 @@ try {
   /* ── 2. The History point, read-only: recorded Work, never live ──────────────────────────── */
   const pointMark = `[data-timeline="mark"][data-event="history-point"] a`;
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
-  await press(page, pointMark);
+  await pressShown(page, pointMark);
   await until(
     "the point address",
     async () => new URL(await url(page)).searchParams.get("at") === seed.point,
@@ -358,7 +358,7 @@ try {
   await shot(page, OUT, "j10-2-at-point.png");
 
   /* ── 4. An offline question at the point: Pe.Space over the point's sealed capture ───────── */
-  await press(page, { role: "button", name: "Sweep this crossing offline at this point" });
+  await pressShown(page, { role: "button", name: "Sweep this crossing offline at this point" });
   const offline = JSON.parse(
     await until<string>(
       "the offline answer",
@@ -385,9 +385,9 @@ try {
   verdict.offline = { web: timeless(offline), pea: timeless(atPoint.left.spatialAnswer) };
 
   /* ── 5. Fork Alternative C from the point ────────────────────────────────────────────────── */
-  await press(page, { role: "textbox", name: "Alternative name" });
+  await pressShown(page, { role: "textbox", name: "Alternative name" });
   await page.send("Input.insertText", { text: "C" });
-  await press(page, { role: "button", name: "Fork alternative from this point" });
+  await pressShown(page, { role: "button", name: "Fork alternative from this point" });
   await until("C listed", async () =>
     JSON.parse((await attr(page, "[data-forked]", "data-forked")) ?? "[]").includes("C"),
   );
@@ -397,7 +397,7 @@ try {
   verdict.fork = { C: C.alternativeId };
 
   /* ── 3. The point's crossing: the picture draws, verdict and obstruction as Pea reads them ─ */
-  await press(page, { role: "link", name: "Open crossing" });
+  await pressShown(page, { role: "link", name: "Open crossing" });
   const crossing = await drawn(page);
   const pinRead = await pea(hostOrigin, "http:space.pin-read", { params: { id: seed.pin.id } });
   assert.equal(crossing.scene, pinRead.pin.scene);
@@ -413,7 +413,7 @@ try {
     url: `${origin}/fans?place=${seed.place}&target=${encodeURIComponent(DOC)}&at=${seed.point}`,
   });
   await openHistory(page, "point");
-  await press(page, { role: "link", name: /^Compare with today/ });
+  await pressShown(page, { role: "link", name: /^Compare with today/ });
   const today = await agreeWithPea(page, hostOrigin, `point:${seed.point}`, "live");
   const fanRow = today.rows.find((r) => r.route === "fans" && r.path === JSON.stringify(FAN_PATH));
   assert.deepEqual(
@@ -449,7 +449,7 @@ try {
   };
 
   /* ── Sync impact: the beam sync reaches A; identical content and the missed capture said ─── */
-  await press(page, { role: "button", name: "Return to live" });
+  await pressShown(page, { role: "button", name: "Return to live" });
   await until("live Fans", async () => {
     const now = new URL(await url(page));
     return (
@@ -464,7 +464,7 @@ try {
     /same content as the previous capture/,
   );
   assert.match((await attr(page, markOf(s.s4), "aria-label"))!, /gap · capture failed/);
-  await press(page, markOf(s.s2));
+  await pressShown(page, markOf(s.s2));
   await pressShown(page, { role: "button", name: "Check which designs this sync reaches" });
   await until(
     "impact",
@@ -482,7 +482,7 @@ try {
   );
   assert.ok(affected.includes(impact.affectedAlternatives[0].findings[0].reason), affected);
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
-  await press(page, markOf(s.s4));
+  await pressShown(page, markOf(s.s4));
   await pressShown(page, { role: "button", name: "Check which designs this sync reaches" });
   await until(
     "gap",
