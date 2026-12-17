@@ -151,7 +151,7 @@ internal static class ProposalWorld {
             switch (edit.Kind) {
                 case SpaceProposalEditKind.Remove:
                     elements[si][ei] = null;
-                    Rewrite(readingSubject, new FocusReading(readingSubject, FocusReadingStatus.ConfirmedAbsent));
+                    Rewrite(readingSubject, new FocusReading(readingSubject, FocusReadingStatus.ConfirmedAbsent) { RemovedByProposal = edit.Id });
                     break;
                 case SpaceProposalEditKind.Move: {
                     TryDelta(edit.Delta!, out var delta);

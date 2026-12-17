@@ -77,7 +77,11 @@ public sealed record FocusReading(
     SubjectExclusion Subject,
     FocusReadingStatus Status,
     Aabb? Bounds = null
-);
+) {
+    /// <summary>Engine-only: the proposed edit that removed this subject from a design alternative. Observed evidence never
+    /// carries it, so it is not on the wire.</summary>
+    [Newtonsoft.Json.JsonIgnore] public string? RemovedByProposal { get; init; }
+}
 
 /// <summary>Post-emission outcome of one requested focus subject after clipping and triangle budgeting.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
@@ -85,11 +89,13 @@ public enum FocusOutcomeKind {
     [EnumMember(Value = "drawn")] Drawn,
     [EnumMember(Value = "cropped")] Cropped,
     [EnumMember(Value = "confirmed-absent")] ConfirmedAbsent,
-    [EnumMember(Value = "failed")] Failed
+    [EnumMember(Value = "failed")] Failed,
+    /// <summary>The subject exists in observed reality but a proposed edit removed it from the alternative being drawn.</summary>
+    [EnumMember(Value = "removed-by-proposal")] RemovedByProposal
 }
 
 /// <summary>Post-emission outcome for one requested focus subject, consumed by the SceneCompleteness finalizer.</summary>
-public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kind, string? Reason = null);
+public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kind, string? Reason = null, string? Proposal = null);
 
 public enum RepresentationKind {
     [EnumMember(Value = "native-mesh")] NativeMesh,

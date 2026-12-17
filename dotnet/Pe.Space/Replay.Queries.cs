@@ -409,12 +409,14 @@ public static partial class SpaceReplay {
         var unobservedFocus = new List<SubjectExclusion>();
         var presentFocusBoxes = new List<Aabb>();
         var confirmedAbsentCount = 0;
+        var removedBy = new List<string>();
 
         foreach (var focusSub in dedupFocus) {
             var key = (focusSub.Placement, focusSub.SubjectUniqueId);
             var hasReading = readingByKey.TryGetValue(key, out var reading) && reading.Subject.DocumentKey == focusSub.DocumentKey;
             if (hasReading && reading!.Status == FocusReadingStatus.ConfirmedAbsent) {
                 confirmedAbsentCount++;
+                if (reading.RemovedByProposal is { } edit) removedBy.Add(edit);
                 continue;
             }
             var hasElement = elementByKey.TryGetValue(key, out var entry)
@@ -440,8 +442,13 @@ public static partial class SpaceReplay {
         }
 
         if (dedupFocus.Count > 0 && dedupReq.Bounds is null && confirmedAbsentCount == dedupFocus.Count) {
-            return MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
-                "All requested focus subjects were confirmed absent at this model state.", RegionGap.Omitted);
+            return removedBy.Count == 0
+                ? MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                    "All requested focus subjects were confirmed absent at this model state.", RegionGap.Omitted)
+                : MakeGap(provenance, clock, SpaceReplayGapKind.Omitted,
+                    $"No requested focus subject exists in this alternative: proposed {string.Join(", ", removedBy.Distinct())} removed "
+                    + $"{removedBy.Count} of {dedupFocus.Count}, the rest were confirmed absent. Ask with bounds to draw the space they left.",
+                    RegionGap.Omitted, proposal: removedBy[0]);
         }
 
         // 2. Validate context boxes through ONE SpaceCoverage.Cover gate:
