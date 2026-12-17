@@ -982,6 +982,19 @@ def teardown_owned(run: str) -> None:
             try:
                 try:
                     browser_pids, browser_ports = browser_targets(state)
+                    # Owned browser guardians/keepers close asynchronously after browser.close();
+                    # wait up to 10 s symmetrically with host shutdown so fast runs do not race
+                    # teardown_receipt while genuinely leaked processes still fail past the bound.
+                    checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
+                    deadline = time.time() + 10
+                    while time.time() < deadline:
+                        active = processes()
+                        live = {p["ProcessId"] for p in active}
+                        has_browser = bool(live & browser_pids)
+                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active)
+                        if not has_browser and not has_residue:
+                            break
+                        time.sleep(0.5)
                 finally:
                     try:
                         clean_home(state)
