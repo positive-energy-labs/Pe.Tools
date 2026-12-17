@@ -418,6 +418,30 @@ test("All other Space questions see the same removed duct and proposed box", asy
     ];
     const removed = await h.ask({ alternative, question: cross(8) });
     expect(removed.answer.verdict).toBe("full-clear");
+    const ductFocus = {
+      kind: "scene",
+      scene: {
+        ...scene.scene,
+        focus: [{ documentKey: DOC, placement: placement(null), subjectUniqueId: "duct" }],
+      },
+    };
+    expect(await h.ask({ alternative, question: ductFocus })).toMatchObject({
+      status: "gap",
+      gap: { kind: "omitted", proposal: "remove-duct" },
+    });
+    const bounded = await h.ask({
+      alternative,
+      question: {
+        ...ductFocus,
+        scene: {
+          ...ductFocus.scene,
+          bounds: { minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 10 },
+        },
+      },
+    });
+    expect(bounded.answer.artifact.scene.completeness.limitReason).toBe(
+      "focus-removed-by-proposal",
+    );
     // The focus fan consumes all twelve triangles. The proposed box cannot quietly disappear.
     const limited = await h.ask({
       alternative,
