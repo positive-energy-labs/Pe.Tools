@@ -23,7 +23,7 @@ import {
   spaceSceneAnswerSchema,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
-import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
+import { OBSERVED, type SelectionLabel, type SelectionOrigin } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
@@ -70,7 +70,7 @@ const stagedFileSchema = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   byteLength: z.int().nonnegative(),
 });
-const stagingReceiptSchema = z.strictObject({
+export const stagingReceiptSchema = z.strictObject({
   token: z.string().regex(/^[0-9a-f]{32}$/),
   snapshot: stagedFileSchema.nullish().transform((v) => v ?? null),
   chunks: z.array(stagedFileSchema),
@@ -109,11 +109,13 @@ const snapshotSchema = z.looseObject({
 
 /**
  * The host manifest for one producer snapshot. Every manifest field derives from the snapshot, so
- * the two cannot disagree; `spaceObservationManifestSchema` then checks the bindings again.
+ * the two cannot disagree; `spaceObservationManifestSchema` then checks the bindings again. The
+ * producer names the origin: a live read says observed, a rehearsal ingest names its run.
  */
 export const manifestOfSnapshot = (
   raw: unknown,
   scene: { readonly sha256: string; readonly byteLength: number } | null,
+  origin: SelectionOrigin,
 ): unknown => {
   const snapshot = snapshotSchema.parse(raw);
   const sources = snapshot.basis.sources.map((s) => ({
@@ -129,8 +131,7 @@ export const manifestOfSnapshot = (
   const host = sources.find((s) => s.placement.linkUniqueId === null)?.basis ?? null;
   return {
     schema: SPACE_OBSERVATION_SCHEMA,
-    // A live capture is observed reality; a rehearsal producer names its own origin.
-    origin: OBSERVED,
+    origin,
     inputSchema: SPACE_SNAPSHOT_INPUT_SCHEMA,
     ruleVersion: snapshot.ruleVersion,
     observedAt: new Date(snapshot.observedAt).toISOString(),
@@ -149,26 +150,25 @@ const evidenceOf = (value: unknown): Record<string, unknown> | null => {
 };
 
 /**
- * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
- * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
- * A PSC1 picture without a capture goes only to the disposable cache.
+ * Take one staging receipt's verified files and publish its capture under `origin` (bytes before
+ * references). Null when Revit staged no searched region; a picture without a capture goes only to
+ * the disposable cache. The one producer of a staged capture, live or rehearsed.
  */
-export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (value: unknown) {
-  const evidence = evidenceOf(value);
-  if (!evidence || evidence.staging == null) return value;
-  const parsed = stagingReceiptSchema.safeParse(evidence.staging);
+export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
+  raw: unknown,
+  origin: SelectionOrigin,
+) {
+  const parsed = stagingReceiptSchema.safeParse(raw);
   if (!parsed.success)
     return yield* refused("native.staging", 502, `Space staging receipt: ${parsed.error.message}`);
   const receipt: SpaceStagingReceipt = parsed.data;
   const staged = yield* (yield* SpaceStagingInbox)
     .take(receipt)
     .pipe(Effect.mapError((e) => refused("native.staging", 502, e.message)));
-
-  let observationId: string | null = null;
   if (staged.snapshot) {
     const manifest = yield* Effect.try({
       try: () =>
-        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), receipt.scene),
+        manifestOfSnapshot(JSON.parse(textDecoder.decode(staged.snapshot!)), receipt.scene, origin),
       catch: (error) => refused("native.staging", 502, `Space snapshot: ${String(error)}`),
     });
     const published = yield* (yield* SpaceObservations).publish({
@@ -176,14 +176,26 @@ export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (va
       chunks: staged.chunks,
       scene: staged.scene,
     });
-    observationId = published.record.observationId;
-  } else if (staged.scene && receipt.scene) {
+    return published.record.observationId;
+  }
+  if (staged.scene && receipt.scene)
     yield* (yield* HeavyReadCache).put(
       spaceSceneCacheKey(receipt.scene.sha256),
       bytesCacheCodec,
       staged.scene,
     );
-  }
+  return null;
+});
+
+/**
+ * Ingest a native Space answer's staging receipt (if any) and return the public answer: receipt
+ * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
+ * A live read is observed reality.
+ */
+export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (value: unknown) {
+  const evidence = evidenceOf(value);
+  if (!evidence || evidence.staging == null) return value;
+  const observationId = yield* publishStagedCapture(evidence.staging, OBSERVED);
   const { staging: _, ...rest } = evidence;
   return { ...(value as object), evidence: { ...rest, observationId } };
 });

@@ -37,6 +37,7 @@ import {
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
+import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -105,6 +106,7 @@ export type CoreServices =
   | SpaceObservations
   | DesignSelectionResolver
   | DesignAlternatives
+  | RehearsalOutcomes
   | ReadDoor
   | FactClock
   | HomesService
@@ -272,6 +274,7 @@ export function hostCoreLayer(
     homesServiceLayer,
     homeReadLayer(options.homeRead),
     designAlternativesLayer,
+    rehearsalOutcomesLayer,
   ).pipe(Layer.provideMerge(journal));
   const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
   const readDoor = options.productFile

@@ -10,6 +10,7 @@ import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { sha256Hex } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
+import { OBSERVED } from "../src/selection/schema.ts";
 import {
   manifestOfSnapshot,
   SpaceObservations,
@@ -104,6 +105,7 @@ export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = 
     const manifest = manifestOfSnapshot(
       snapshot(options.coverage),
       scene ? { sha256: sha256Hex(scene), byteLength: scene.byteLength } : null,
+      OBSERVED,
     );
     const { record } = yield* (yield* SpaceObservations).publish({ manifest, chunks: [], scene });
     return record;
