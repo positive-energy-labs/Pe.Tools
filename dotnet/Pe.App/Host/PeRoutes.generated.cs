@@ -5,6 +5,16 @@ namespace Pe.App.Host;
 
 /// <summary>Every web route's path and shareable URL keys, from the route contract.</summary>
 internal static class PeRoutes {
+    /// <summary>Change picture: <c>/change-picture</c>.</summary>
+    internal static class ChangePicture {
+        public const string Path = "/change-picture";
+        /// <summary>The URL keys a link may carry.</summary>
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+        }
+    }
+
     /// <summary>Pea: <c>/pea</c>.</summary>
     internal static class Pea {
         public const string Path = "/pea";
@@ -14,6 +24,16 @@ internal static class PeRoutes {
             public const string ThreadSort = "threadSort";
             public const string Turn = "turn";
             public const string Selected = "selected";
+        }
+    }
+
+    /// <summary>Crossing: <c>/crossing</c>.</summary>
+    internal static class Crossing {
+        public const string Path = "/crossing";
+        /// <summary>The URL keys a link may carry.</summary>
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
         }
     }
 
