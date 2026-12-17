@@ -379,7 +379,13 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           offline.http("/call", { key, request }, human, undefined, {
             "x-pe-history-point": pointId,
           });
-        const label = (intent: string) => ({ intent, point: pointId, laterEvidence: [] });
+        const label = (intent: string) => ({
+          intent,
+          point: pointId,
+          origin: "observed",
+          alternative: null,
+          laterEvidence: [],
+        });
         const history: Record<string, unknown> = {};
         // (a) A saved slice and sweep come back exactly as given: equal timings, nothing replayed.
         for (const kind of ["slice", "sweep"] as const) {

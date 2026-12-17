@@ -7,7 +7,7 @@ public sealed partial class CorridorRouter {
         for (var i = 1; i < path.Count; i++) length += (path[i] - path[i - 1]).Length;
         RouteOption Answer(string? reason, int? index = null, Obstacle? obstacle = null,
             RouteVerdict verdict = RouteVerdict.Unknown) =>
-            new(path.Select(p => p.ToArray()).ToArray(), length, verdict, reason, index, obstacle?.Subject, obstacle?.KeepOut);
+            new(path.Select(p => p.ToArray()).ToArray(), length, verdict, reason, index, obstacle?.Subject, obstacle?.KeepOut, obstacle?.Proposal);
 
         if (path.Count < 2 || path.Count > 256 || path[0] != this._from.Point || path[^1] != this._to.Point)
             return Answer("Path must connect both exact ports in at most 256 vertices.");

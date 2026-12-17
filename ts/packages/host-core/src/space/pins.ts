@@ -8,14 +8,14 @@ import {
 } from "@pe/host-contracts/agent";
 import { Effect, Option } from "effect";
 import { z } from "zod";
-import { bytesCacheCodec, HEAVY_READ_KINDS } from "../cache/heavy-read-cache.ts";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
 import { DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
-import { HeavyReadCache, Refused } from "../services.ts";
+import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
-import { readSpaceProjection, spaceProjectionId } from "./recipes.ts";
-import { drawsFocus, isPsc1, querySpace, readPsc1Header } from "./replay.ts";
+import { materializePicture, recipesOf } from "./recipes.ts";
+import { drawsFocus, readPsc1Header } from "./psc1.ts";
+import { querySpace, redraw } from "./replay.ts";
 
 const ns = "space_pin";
 const refuse = (message: string, status = 409) =>
@@ -104,6 +104,15 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   if (Option.isNone(found) || found.value.kind === "gap")
     return yield* refuse("Missing or corrupt observation");
   const { manifest, scene } = found.value;
+  // Pins carry an observed selection only. Even a byte-identical alternative picture
+  // is ambiguous when the caller can name only its digest.
+  const recipes = yield* recipesOf(input.scene);
+  if (recipes.some((r) => r.alternative !== null))
+    return yield* new Refused({
+      problem: "space.pin-alternative",
+      status: 409,
+      message: "An alternative picture cannot be saved as an observed pin.",
+    });
   const ref = subjectOf(input.subject);
   const link = ref.placement?.links[0] ?? null;
   const source = manifest.sources.find((s) => s.placement.linkUniqueId === link);
@@ -127,23 +136,13 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   // The picture: the observation's own retained scene, or a projection the host itself published
   // for this observation, with its retained receipt. Either must draw the subject as focus.
   const observed = manifest.scene?.sha256 === input.scene;
-  const projectionId = spaceProjectionId([observationId], input.scene);
-  const projection = observed ? Option.none() : yield* readSpaceProjection(projectionId);
-  const bytes = observed
-    ? scene
-    : yield* Effect.map(
-        (yield* HeavyReadCache).byId(HEAVY_READ_KINDS.spaceScene, projectionId, bytesCacheCodec),
-        (cached) =>
-          Option.isSome(cached) && cached.value.blob.sha256 === input.scene
-            ? cached.value.value
-            : null,
-      );
-  if (
-    !observed &&
-    (!bytes || Option.isNone(projection) || projection.value.value.artifact.id !== input.scene)
-  )
+  const projections = recipes.filter(
+    ({ contributingObservationIds: ids }) => ids.length === 1 && ids[0] === observationId,
+  );
+  if (!observed && !projections.length)
     return yield* refuse("No verified projection for this observation");
-  const header = bytes && isPsc1(bytes) ? readPsc1Header(bytes) : null;
+  const bytes = observed ? scene : Option.getOrNull(yield* materializePicture(input.scene, redraw));
+  const header = bytes ? readPsc1Header(bytes) : null;
   if (!header) return yield* refuse("Missing or corrupt scene");
   if (header.evidence.documentKey !== basis.key || header.evidence.revision !== basis.revision)
     return yield* refuse("The picture was drawn from another opening");
@@ -158,7 +157,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
       .filter((s) => s.availability !== "loaded")
       .map(({ placement }) => ({ placement, reason: "source-unread", count: 1 })),
     coverage.data,
-    Option.isSome(projection) ? projection.value.value.omissions : [],
+    ...projections.map((projection) => projection.omissions),
     input.omissions,
   ];
   for (const gaps of producers) {

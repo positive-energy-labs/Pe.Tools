@@ -12,6 +12,7 @@ import {
   parameterValuesWork,
   spacePinSchema,
   PARAMETER_VALUES_ROUTE,
+  SPACE_PROPOSALS_ROUTE,
   type alternativeViewSchema,
   type CanonicalTarget,
   type DocumentKey,
@@ -19,15 +20,10 @@ import {
 } from "@pe/host-contracts/agent";
 import { Clock, Context, Effect, Layer, Option } from "effect";
 import { z } from "zod";
-import {
-  AuthorityDb,
-  BlobStore,
-  type CoreDb,
-  type Sha256,
-  type Sync,
-  type Writer,
-} from "../ports.ts";
+import { AuthorityDb, BlobStore, type CoreDb, type Sync, type Writer } from "../ports.ts";
 import { CheckpointHistory, Refused, WorkRoutes, WorkWrite } from "../services.ts";
+import { makeAlternativeReader } from "./alternative-reader.ts";
+import { validateProposals } from "../selection/proposals.ts";
 import { workAddress } from "../journal/json.ts";
 import { authorOf, readWork } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
@@ -46,7 +42,6 @@ import {
   NS_PIN,
   NS_REV,
   parseRow,
-  revisionSchema,
   revKey,
   summarize,
   upsert,
@@ -167,41 +162,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       Effect.map((ref) => ({ sha256: ref.sha256 as string, sizeBytes: bytes.byteLength })),
       Effect.mapError(unavailable),
     );
-  const fetch = (sha: string) =>
-    blobs.get(sha as Sha256).pipe(
-      Effect.map((found) =>
-        Option.isSome(found)
-          ? ({ kind: "verified", bytes: found.value } as const)
-          : ({ kind: "missing" } as const),
-      ),
-      Effect.catch((error) =>
-        Effect.succeed(
-          error.code === "corrupt"
-            ? ({ kind: "corrupt" } as const)
-            : ({ kind: "missing" } as const),
-        ),
-      ),
-    );
-
-  const loadHead = Effect.fn("Alternatives.head")(function* (id: string) {
-    const head = parseRow(headSchema, yield* read((db) => readKv(db, NS_HEAD, id)));
-    if (!head)
-      return yield* refused("alternative.unknown", 404, `Alternative '${id}' is not stored`);
-    return head;
-  });
-  const loadRevision = Effect.fn("Alternatives.revision")(function* (head: Head, revision: number) {
-    const found = parseRow(
-      revisionSchema,
-      yield* read((db) => readKv(db, NS_REV, revKey(head.alternativeId, revision))),
-    );
-    if (!found)
-      return yield* refused(
-        "alternative.unknown",
-        404,
-        `Alternative '${head.name}' has no revision ${revision}`,
-      );
-    return found;
-  });
+  const { fetch, loadHead, loadRevision } = yield* makeAlternativeReader;
 
   const adoptionsOf = (id: string) =>
     read((db) =>
@@ -436,7 +397,10 @@ export const makeDesignAlternatives = Effect.gen(function* () {
           422,
           "A Work document must be a JSON value other than null",
         );
-      const invalid = routes.check(key.route, doc);
+      const invalid =
+        key.route === SPACE_PROPOSALS_ROUTE
+          ? validateProposals(doc, head.document)
+          : routes.check(key.route, doc);
       if (invalid) return yield* invalid;
       work.push({ key, ...(yield* keep(workContentBytes(doc))) });
     }
@@ -476,7 +440,8 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     if (gaps.length > 0)
       return yield* refused("alternative.base-gap", 409, "The base point's Work is unreadable");
     const keys = [...chosen.docs.map((d) => d.key), ...head.base.map((b) => b.key)].filter(
-      (key, i, all) => all.findIndex((other) => sameWork(other, key)) === i,
+      (key, i, all) =>
+        key.route !== SPACE_PROPOSALS_ROUTE && all.findIndex((other) => sameWork(other, key)) === i,
     );
     const live = yield* read((db) => keys.map((key) => ({ key, ...readWork(db, key, routes) })));
     const sides = live.map(({ key, doc, revision }) => ({

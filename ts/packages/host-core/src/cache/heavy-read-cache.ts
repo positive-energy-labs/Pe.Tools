@@ -20,8 +20,6 @@ export const HEAVY_READ_KINDS = {
   takeoff: "takeoff",
   ductsRetained: "ducts-retained",
   spaceScene: "space-scene",
-  /** A projected picture's public answer, keyed like its bytes by `spaceProjectionId`. */
-  spaceProjection: "space-projection",
 } as const;
 
 export type HeavyReadKind = (typeof HEAVY_READ_KINDS)[keyof typeof HEAVY_READ_KINDS];

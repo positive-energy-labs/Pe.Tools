@@ -256,6 +256,8 @@ public static partial class SceneProjector {
 
         void EmitMesh(PlacedSourceSnapshot src, PlacedElementRef el, PrimRow row, Triangle3[] source, bool isFocus) {
             FocusTracker? tracker = isFocus && trackerByKey.TryGetValue((src.Placement, el.SubjectUniqueId), out var t) ? t : null;
+            // A proposed added shape is what the question is about and has no subject to disclose as deferred: draw it or refuse.
+            var added = ProposalWorld.IsAddedShape(el);
             if (crop is { } region && !row.Box.Overlaps(region)) {
                 if (tracker is not null) tracker.Cropped = true;
                 return;
@@ -308,11 +310,12 @@ public static partial class SceneProjector {
             triangles += kept.Count;
             extractedElements++;
             extractedTriangles += kept.Count;
-            acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
+            if (!added) acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
 
             bool Take(Vector3 a, Vector3 b, Vector3 c) {
                 if (triangles + kept.Count >= request.MaxTriangles) {
                     if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
+                    if (added) throw new ArgumentException("Proposed geometry exceeds maxTriangles; raise the budget.");
                     omitted++;
                     limit ??= "output-budget";
                     AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Deferred);
@@ -332,10 +335,12 @@ public static partial class SceneProjector {
                 if (tracker is not null) tracker.Cropped = true;
                 return;
             }
+            var added = ProposalWorld.IsAddedShape(el);
             if (run is null && box is null) {
                 box = OverviewBox(bounds);
-                unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
-                    "Overview uses bounding box; native geometry is not acquired."));
+                if (!added)
+                    unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
+                        "Overview uses bounding box; native geometry is not acquired."));
             }
             bounds = run is not null ? run.Bounds() : box!.Bounds();
             if (tracker is not null) {
@@ -343,11 +348,13 @@ public static partial class SceneProjector {
                 tracker.EmittedAny = true;
             }
             var row = new PrimRow(src.SourceIndex, el.ElementId, el.SubjectUniqueId, el.Category ?? "<none>",
-                PrimKind.Element, bounds, 0, HeightRole: el.HeightRole ?? HeightRole.None);
+                PrimKind.Element, bounds, 0, HeightRole: el.HeightRole ?? HeightRole.None) { Proposal = el.Proposal };
             elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, 0, bounds, isFocus,
                 el.CategoryId, run is null ? SceneRepresentation.OrientedBox : SceneRepresentation.Run, run, box));
-            acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported));
-            AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Approximate);
+            if (!added) {
+                acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported));
+                AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Approximate);
+            }
             writtenBounds = writtenBounds.Union(bounds);
         }
 
@@ -413,6 +420,8 @@ public static partial class SceneProjector {
                 static _ => false,
                 static c => c.Source.SourceIndex,
                 static c => c.Ref.ElementId);
+            // Proposed geometry is what an alternative's picture is about: it draws before any observed context can spend the budget.
+            candidates = candidates.Where(c => c.Ref.Proposal is not null).Concat(candidates.Where(c => c.Ref.Proposal is null)).ToList();
 
             for (var i = 0; i < candidates.Count; i++) {
                 cancellation.ThrowIfCancellationRequested();

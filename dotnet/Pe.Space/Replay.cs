@@ -62,6 +62,8 @@ public static partial class SpaceReplay {
     ///     When <paramref name="cache" /> is provided, chunk bytes are still SHA-256 verified before any cache reuse.
     ///     When <paramref name="stageScene" /> is provided, <see cref="SpaceReplayQuestionKind.Scene" /> streams PSC1
     ///     bytes into private host staging and attaches the receipt on <see cref="SceneEvidence.Staging" />.
+    ///     Every response to a request carrying <see cref="SpaceReplayRequest.Proposals" />, gaps included, echoes
+    ///     <see cref="SpaceProposals.Sha256" /> as <see cref="SpaceReplayProvenance.ProposalsSha256" />.
     /// </summary>
     public static SpaceReplayResponse Execute(
         SpaceReplayRequest request,
@@ -69,6 +71,20 @@ public static partial class SpaceReplay {
         SpaceReplayCache? cache,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
         CancellationToken cancellation = default
+    ) {
+        var response = ExecuteCore(request, chunks, cache, stageScene, cancellation);
+        if (request.Proposals is not { } proposals) return response;
+        string? digest;
+        try { digest = proposals.Sha256(); } catch (ArgumentException) { digest = null; } // non-finite numbers: refused below, no canonical form
+        return response with { Provenance = response.Provenance with { ProposalsSha256 = digest } };
+    }
+
+    private static SpaceReplayResponse ExecuteCore(
+        SpaceReplayRequest request,
+        IReadOnlyDictionary<string, byte[]> chunks,
+        SpaceReplayCache? cache,
+        Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene,
+        CancellationToken cancellation
     ) {
         var clock = Stopwatch.StartNew();
         if (request is null) throw new ArgumentNullException(nameof(request));
@@ -79,6 +95,11 @@ public static partial class SpaceReplay {
             return MakeGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
                 clock, SpaceReplayGapKind.InvalidSnapshot,
                 $"Unsupported replay schema version (request={request.SchemaVersion}, supported={SpaceReplayProtocol.SchemaVersion}).");
+
+        // Malformed proposals are refused before any evidence is read, with or without a snapshot.
+        if (request.Proposals is { } requested && ProposalWorld.Validate(requested) is { } malformed)
+            return ProposalGap(BuildProvenance(request.Snapshot, request.ExpectedDocumentKey, request.ExpectedFence, request.ExpectedRevision),
+                clock, malformed);
 
         var snapshot = request.Snapshot;
         if (snapshot is null)
@@ -215,6 +236,13 @@ public static partial class SpaceReplay {
             decodedChunks[sha] = decoded!;
         }
 
+        // 3b. Apply proposals ONCE over the verified world, before any filtering, coverage, BVH or projection.
+        if (request.Proposals is { } proposals) {
+            var (world, unresolved) = ProposalWorld.Apply(snapshot, chunkRefs, decodedChunks, proposals);
+            if (unresolved is not null) return ProposalGap(provenance, clock, unresolved);
+            (snapshot, chunkRefs, decodedChunks) = (world!.Snapshot, world.ChunkRefs, world.Chunks);
+        }
+
         // Scene projection uses the verified snapshot & decoded chunks directly through SceneProjector (one geometry substrate).
         if (isSceneQuestion)
             return ExecuteScene(snapshot, provenance, decodedChunks, question.Scene, stageScene, clock, cancellation);
@@ -254,12 +282,14 @@ public static partial class SpaceReplay {
 
             foreach (var el in src.Elements) {
                 cancellation.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(el.SubjectUniqueId) || !seenSubjects.Add(el.SubjectUniqueId))
+                // A proposed added shape has no Revit identity and was never acquired: it joins no acquisition.
+                var addedShape = ProposalWorld.IsAddedShape(el);
+                if (!addedShape && (string.IsNullOrWhiteSpace(el.SubjectUniqueId) || !seenSubjects.Add(el.SubjectUniqueId)))
                     return Gap(SpaceReplayGapKind.InvalidSnapshot,
                         $"Duplicate or empty subject UniqueId in placement '{FormatPlacement(src.Placement)}'.",
                         placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
 
-                allAcquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, el.Outcome, el.Reason));
+                if (!addedShape) allAcquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, el.Outcome, el.Reason));
 
                 if (el.Outcome == AcquisitionOutcome.Empty && el.Reason == AcquisitionReason.None) {
                     if (el.ChunkSha256 is not null)
@@ -329,6 +359,10 @@ public static partial class SpaceReplay {
             _ => Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.")
         };
     }
+
+    private static SpaceReplayResponse ProposalGap(SpaceReplayProvenance provenance, Stopwatch clock, ProposalFailure failure) =>
+        MakeGap(provenance, clock, failure.Kind, failure.Reason, placement: failure.Placement, subjectUniqueId: failure.SubjectUniqueId,
+            neededFocus: failure.NeededFocus, neededDetail: failure.NeededFocus?.Detail, proposal: failure.EditId);
 
     /// <summary>
     ///     Zero-evidence replay (<see cref="SpaceReplayRequest.Snapshot" /> is null): missing evidence never implies

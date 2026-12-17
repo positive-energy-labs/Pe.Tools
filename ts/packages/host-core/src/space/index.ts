@@ -24,9 +24,4 @@ export {
   readSpaceScene,
   type SpaceQueryInput,
 } from "./replay.ts";
-export {
-  readSpaceProjection,
-  spaceProjectionId,
-  spaceSceneCacheKey,
-  type SpaceProjection,
-} from "./recipes.ts";
+export { spaceSceneCacheKey } from "./recipes.ts";

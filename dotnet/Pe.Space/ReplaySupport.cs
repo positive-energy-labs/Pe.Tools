@@ -31,7 +31,7 @@ internal static class SpatialEvidenceRules {
 
     internal static Handle BuildHandle(string documentKey, Placement placement, long? linkInstanceId, PrimRow row) => new(
         documentKey, row.ElementId, row.UniqueId, linkInstanceId, row.Category, row.Kind,
-        row.Layer, row.Extrusion, row.HeightRole, placement.LinkUniqueId);
+        row.Layer, row.Extrusion, row.HeightRole, placement.LinkUniqueId, row.Proposal);
 }
 
 public static partial class SpaceReplay {
@@ -147,7 +147,8 @@ public static partial class SpaceReplay {
                 scope,
                 reach,
                 detail,
-                AcquisitionRequested: true);
+                AcquisitionRequested: true,
+                ProposalExclusions: filter.ProposalExclusions);
         }
 
         internal SpatialEvidence BuildEvidence(Aabb askedReach, Resolved queryResolved, IReadOnlyList<Acquisition>? acquisitions = null) {
@@ -318,13 +319,14 @@ public static partial class SpaceReplay {
         string? subjectUniqueId = null,
         Aabb? neededBox = null,
         SpaceReplayNeededFocus? neededFocus = null,
-        SpaceDetail? neededDetail = null
+        SpaceDetail? neededDetail = null,
+        string? proposal = null
     ) => new(
         SpaceReplayProtocol.SchemaVersion,
         SpaceReplayStatus.Gap,
         provenance,
         new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId,
-            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null, neededFocus, neededDetail),
+            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null, neededFocus, neededDetail, proposal),
         ReplayMs: clock.Elapsed.TotalMilliseconds);
 
     internal static bool TryResolveBoxRegion(Region? region, out Aabb box, out string? error) {

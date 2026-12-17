@@ -64,8 +64,9 @@ const spaceBasisSchema = Schema.Struct({
 
 /**
  * `space.query` input. The document and dated selector live here, never in an outer live-session
- * target: `observationId` is exact (never substituted) and `basis` matches all four fields. Without
- * either, `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
+ * target. An alternative computes over the base point's model state plus the revision's proposed
+ * edits. Otherwise `observationId` is exact and `basis` matches all four fields. With no selector,
+ * `documentKey` asks live (the open document's exact opening; see `answerSpace`). Under a
  * History point (`x-pe-history-point`) a question the document asked before the point returns its
  * saved answer unchanged; any other is a new answer over that point's own evidence (every capture
  * of the model state it was sealed at, when none is named), labelled `analysis`. `intent: "saved"`
@@ -84,7 +85,12 @@ const spaceQuestionKindSchema = Schema.Literals([
   "sweep",
   "scene",
 ]);
+const alternativeSelector = Schema.Struct({
+  id: Schema.String.check(Schema.isUUID()),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
 const spaceQueryRequestSchema = Schema.Struct({
+  alternative: Schema.optional(alternativeSelector),
   documentKey: Schema.optional(Schema.String),
   observationId: Schema.optional(Schema.String),
   basis: Schema.optional(spaceBasisSchema),
@@ -141,11 +147,25 @@ const spaceQueryCommon = {
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   /** How this side used evidence: its point (if any) and later evidence an analysis admitted. */
-  selection: Schema.Struct({
-    intent: Schema.Literals(["saved", "analysis", "live"]),
-    point: Schema.NullOr(Schema.String),
-    laterEvidence: Schema.Array(Schema.String),
-  }),
+  selection: Schema.Union([
+    Schema.Struct({
+      origin: Schema.Literal("observed"),
+      alternative: Schema.Null,
+      intent: Schema.Literals(["saved", "analysis", "live"]),
+      point: Schema.NullOr(Schema.String),
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+    Schema.Struct({
+      origin: Schema.Literal("proposed"),
+      alternative: Schema.Struct({
+        ...alternativeSelector.fields,
+        proposalsSha256: Schema.NullOr(Schema.String),
+      }),
+      intent: Schema.Literal("analysis"),
+      point: Schema.String,
+      laterEvidence: Schema.Array(Schema.String),
+    }),
+  ]),
 };
 /**
  * The scene arm's answer: the host-published projection. `spaceSceneAnswerSchema` (agent/space-pin)
@@ -1018,7 +1038,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults every retained capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap with neededBox acquires exactly that box through revit.detail.space-scene (Expensive), once, then answers from the new capture; a box-less gap (such as a focus-element scene without bounds) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
+      "Answer any Space question (route, clearance, containment, corridor, census, slice, probe, sweep, scene) through the one spatial engine over retained evidence, with Revit open or closed. Select an unbuilt design with alternative { id, revision } alone or with its documentKey. This computes a proposed answer from the base point and that revision’s space-proposals Work, never acquiring or saving it. Omit basis and History headers. Only explicit intent analysis can name a later observation of the same model state. For observed reality select by observationId (exact) or basis (exact opening and revision), inside the input. A documentKey alone asks live: with that document open the host binds its exact opening and revision, consults every retained capture of the newest model state at that basis together (or asks the engine with zero evidence when none exists yet), and on an outside-reach gap with neededBox acquires exactly that box through revit.detail.space-scene (Expensive), once, then answers from the new capture; a box-less gap (such as a focus-element scene without bounds) acquires nothing; with it closed, or from a Page, a document alone selects nothing. Under a History point a question the document asked before that point returns its saved answer unchanged (selection intent saved); any other question is a new answer over the point's own evidence, labelled analysis with the observations and rules it used; intent saved returns only that recorded answer or refuses; only intent analysis may name a later observation, and only one of the point's own model state (the same sources at the same revisions), and nothing is acquired while a point is held. Returns kind, the observation's date, basis, rules, sources and selection with liveSession null, and either the answer or a named gap (missing-observation, point-without-basis, other-document, other-basis, outside-point, incompatible-evidence, missing-chunk, corrupt-chunk, outside-reach, omitted, unloaded-source, incompatible-revision, proposal-unresolved, unsupported-question). A scene answer is a host-published projection: fetch its artifact by digest.",
 
     // A live ask may acquire through revit.detail.space-scene; a dated one is Bounded.
     costTier: "Expensive",
@@ -1036,6 +1056,7 @@ export const builtinLocalSchemas = {
       "offline",
       "observation",
       "dated",
+      "alternative",
       "replay",
     ],
   },
