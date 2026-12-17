@@ -4,16 +4,18 @@
  * generated catalog, and types (the host read door, `apps/host/src/reads/door.ts`, is pinned).
  */
 import { z } from "zod";
-import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
+import { hostOpCatalog, hostOwnedOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOps } from "../generated/host-ops.generated.ts";
 import type { HostOperationKey } from "./operation-types.ts";
 
+/** Every native row, public and host-owned: the wire schemas serve the host's own callers too. */
+const nativeRows = [...hostOpCatalog, ...hostOwnedOpCatalog];
 const cache = new Map<string, z.ZodType>();
 function generatedSchema(key: string, side: "request" | "response"): z.ZodType {
   const id = `${key}:${side}`;
   let schema = cache.get(id);
   if (!schema) {
-    const op = hostOpCatalog.find((op) => op.key === key);
+    const op = nativeRows.find((op) => op.key === key);
     const json = op?.[side === "request" ? "requestSchemaJson" : "responseSchemaJson"];
     if (!json) throw Error(`Missing generated ${side} schema for ${key}`);
     schema = generatedJsonSchema(JSON.parse(json));
@@ -21,8 +23,8 @@ function generatedSchema(key: string, side: "request" | "response"): z.ZodType {
   }
   return schema;
 }
-// The native wire's own types: a host-local operation sharing the key (`rehearsal.run`) answers its
-// callers in its own public type, never through these.
+// The native wire's own types: a host op that owns a native (`rehearsal.run` owns
+// `rehearsal.native-run`) answers its callers in its own public type, never through these.
 export const nativeRequestSchema = <K extends HostOperationKey>(
   key: K,
 ): z.ZodType<HostOps[K]["request"]> =>

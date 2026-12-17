@@ -283,7 +283,9 @@ effectTest(
         ),
       );
       expect(r2).toMatchObject({ state: "incident", claimed: "confirmed" });
-      expect(r2.reason).toContain("still-borrowed 977365");
+      // The standing names residue by kind and UniqueId, never by a bare ElementId.
+      expect(r2.reason).toContain("still-borrowed");
+      expect(r2.reason).not.toContain("977365");
       // A confirmed claim without real restoration evidence is an incident too: no group opened, a
       // rollback not proven, or the modified-element digests never measured.
       const certain = outcome(a1, RECIPE_A).restoration;
@@ -567,9 +569,13 @@ effectTest(
 
       // CE-4a: restoration Revit could not prove is an incident whatever state it claimed.
       for (const [claimed, restoration, doubt] of [
-        ["cancelled", failedRollback, "rollback failed, rollback-failed 777"],
+        ["cancelled", failedRollback, `rollback failed, rollback-failed ${TRIAL_DUCT}`],
         ["cancelled", { ...certain, rollbackSucceeded: null }, "rollback not proven"],
-        ["refused", { ...unopened, residue: failedRollback.residue }, "rollback-failed 777"],
+        [
+          "refused",
+          { ...unopened, residue: failedRollback.residue },
+          `rollback-failed ${TRIAL_DUCT}`,
+        ],
       ] as const) {
         const kept = yield* run(
           ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B, { state: claimed, restoration })),

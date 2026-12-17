@@ -114,6 +114,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
       restoration: outcome.restoration,
       systems: outcome.systems,
       createdUniqueIds: outcome.createdUniqueIds,
+      createdElementIds: outcome.createdElementIds,
     })
     .pipe(Effect.tapError(() => discardRegion(outcome.region)));
   // A worker's copy keyed as another document read another document's region: its run and system

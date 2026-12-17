@@ -25,11 +25,13 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_ORIGIN_HEADER,
 } from "@pe/host-contracts/contracts";
-import type {
-  HostSessionScope,
-  TsOnlyOperationKey,
-  TsOnlyOperationSchemas,
-  TsOnlyRequest,
+import {
+  hostOwnedNativeMessage,
+  isHostOwnedNative,
+  type HostSessionScope,
+  type TsOnlyOperationKey,
+  type TsOnlyOperationSchemas,
+  type TsOnlyRequest,
 } from "@pe/host-contracts/operation-types";
 import {
   ActionJournal,
@@ -1132,6 +1134,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
+    // Named before any header is read: a host-owned native has no public door at all.
+    if (isHostOwnedNative(key))
+      return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
     // closed. The point travels on, never stripped; Compare `now` makes this side read live.
     if (held.point !== null) {

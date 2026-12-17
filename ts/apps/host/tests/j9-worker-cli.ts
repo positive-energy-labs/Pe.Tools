@@ -38,7 +38,7 @@ export const opRunOk = (outcome: unknown) =>
   reply(QUEUE_UNRESPONSIVE, {
     result: {
       state: "ok",
-      key: "rehearsal.run",
+      key: "rehearsal.native-run",
       result: outcome,
       late: null,
       dialogs: null,
@@ -84,7 +84,7 @@ export const opResultOk = (outcome: unknown) => (requestId: string) =>
       requestId,
       receipt: {
         requestId,
-        key: "rehearsal.run",
+        key: "rehearsal.native-run",
         pid: 1234,
         processStartUtc: "2026-12-17T09:00:00Z",
         startedUtc: "2026-12-17T09:00:01Z",
@@ -98,7 +98,7 @@ export const opResultOk = (outcome: unknown) => (requestId: string) =>
         code: null,
         detail: null,
         effect: null,
-        key: "rehearsal.run",
+        key: "rehearsal.native-run",
         requestId,
         result: outcome,
         settledUtc: "2026-12-17T09:00:02Z",

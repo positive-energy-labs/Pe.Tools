@@ -1,5 +1,9 @@
 import { Schema } from "effect";
-import { hostAnswerRows, type RehearsalAnswer } from "../generated/host-answers.generated.ts";
+import {
+  hostAnswerNatives,
+  hostAnswerRows,
+  type RehearsalAnswer,
+} from "../generated/host-answers.generated.ts";
 import { type HostOps, type RevitDetailSpaceScene } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
@@ -1107,13 +1111,13 @@ export const builtinLocalSchemas = {
       "element-digest",
     ],
   },
-  // The host answers this native operation itself (`local/rehearsal-dispatch.ts`): it binds, keeps
-  // and re-spells the run, so its public answer is `RehearsalAnswer`, not the native wire outcome.
-  // The row is the native row with that answer (generated: scripts/host-answers.ts).
+  // The host's own operation (`local/rehearsal-dispatch.ts`) over native `rehearsal.native-run`: it
+  // binds, keeps and re-spells the run, so its public answer is `RehearsalAnswer`, not the native
+  // wire outcome. The row is the native row with that answer (generated: scripts/host-answers.ts).
   "rehearsal.run": (({ key: _key, ...row }) => ({
     ...row,
     request: Schema.declare(
-      (u: unknown): u is HostOps["rehearsal.run"]["request"] =>
+      (u: unknown): u is HostOps[(typeof hostAnswerNatives)["rehearsal.run"]]["request"] =>
         typeof u === "object" && u !== null && !Array.isArray(u),
     ),
     // The published schema is the contract; this guard only types the row (the dispatch decodes
@@ -1135,6 +1139,20 @@ export const builtinLocalSchemas = {
     searchTerms: ["logs", "tail", "host log", "revit log", "diagnostics"],
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
+
+/**
+ * The native operations a host operation owns (scripts/host-answers.ts): only that operation's
+ * dispatch names one. Discovery drops them, and `/call`, `/pe/do` and native read handles refuse them.
+ */
+export type HostOwnedNativeKey = (typeof hostAnswerNatives)[keyof typeof hostAnswerNatives];
+const hostOwnedNatives: ReadonlySet<string> = new Set(Object.values(hostAnswerNatives));
+export const isHostOwnedNative = (key: string): key is HostOwnedNativeKey =>
+  hostOwnedNatives.has(key);
+/** The refusal every public door gives a host-owned native key, naming the operation to call. */
+export const hostOwnedNativeMessage = (key: HostOwnedNativeKey) =>
+  `'${key}' is the native implementation of ${
+    Object.entries(hostAnswerNatives).find(([, native]) => native === key)![0]
+  }; call that operation instead.`;
 
 /** GET /ops lists these beside native operations, without needing a Revit session. */
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (

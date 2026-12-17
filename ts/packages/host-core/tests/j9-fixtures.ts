@@ -25,11 +25,14 @@ export const rehearsalOutcome = (
     readonly documentKey: string;
     readonly openingFence: { incarnationId: string; openId: string; keyEpoch: number };
     readonly createdUniqueIds: ReadonlyArray<string>;
+    /** The same created elements' ElementIds, as Revit observed them; none by default. */
+    readonly createdElementIds?: ReadonlyArray<number>;
   },
   over: Record<string, unknown> = {},
 ) => ({
   ...bound,
   createdUniqueIds: [...bound.createdUniqueIds],
+  createdElementIds: [...(bound.createdElementIds ?? [])],
   method: "in-place",
   state: "confirmed",
   route: { kind: "in-place", method: "in-place", reason: "none" },

@@ -97,6 +97,9 @@ if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native h
 const operationWrites = catalog.operationWrites;
 if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
 const operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
+/** Natives a host op owns (scripts/host-answers.ts): typed in HostOps, absent from public lists. */
+const ownedNatives: ReadonlySet<string> = new Set(hostAnswers.map((answer) => answer.native));
+const publicOperations = operations.filter((op) => !ownedNatives.has(op.key));
 const constants = catalog.constants ?? {};
 if (operations.length === 0) {
   console.error(`host-typegen: catalog file ${catalogPath} contains no operations.`);
@@ -180,14 +183,14 @@ chunks.push(
   ...mapEntries,
   "}",
   "",
-  "/** Runtime key list matching HostOps. */",
+  "/** Runtime key list of the public native ops (HostOps less the host-owned natives). */",
   "export const hostOpKeys = [",
-  ...operations.map((op) => `  "${op.key}",`),
+  ...publicOperations.map((op) => `  "${op.key}",`),
   "] as const satisfies readonly (keyof HostOps)[];",
   "",
-  "/** Runtime read-only key list (Read and TransactRead). */",
+  "/** Runtime read-only key list of the public native ops (Read and TransactRead). */",
   "export const hostReadOpKeys = [",
-  ...operations
+  ...publicOperations
     .filter((op) => op.effect === "Read" || op.effect === "TransactRead")
     .map((op) => `  "${op.key}",`),
   "] as const satisfies readonly (keyof HostOps)[];",
@@ -231,8 +234,15 @@ const answerChunks: string[] = [
 ];
 const answerRows: Record<string, unknown>[] = [];
 for (const answer of hostAnswers) {
-  const op = operations.find((row) => row.key === answer.key);
-  if (!op) throw Error(`host-typegen: host answer ${answer.key} is not a native operation`);
+  const op = operations.find((row) => row.key === answer.native);
+  if (!op)
+    throw Error(
+      `host-typegen: ${answer.key} owns ${answer.native}, which is not a native operation`,
+    );
+  if (operations.some((row) => row.key === answer.key))
+    throw Error(
+      `host-typegen: ${answer.key} is a native key too; a host operation never shares one`,
+    );
   const schema = JSON.parse(op.responseSchemaJson) as Record<string, unknown>;
   schema.title = answer.typeName;
   schema.description = answer.says;
@@ -273,6 +283,8 @@ for (const answer of hostAnswers) {
   } = op as CatalogEntry & Record<string, unknown>;
   answerRows.push({
     ...row,
+    key: answer.key,
+    internal: false,
     description: `${op.description} ${answer.says}`,
     requestTypeName: answer.requestTypeName,
     responseTypeName: answer.typeName,
@@ -282,6 +294,12 @@ for (const answer of hostAnswers) {
   });
 }
 answerChunks.push(
+  "/** Each host operation and the native operation it owns (only its dispatch names that key). */",
+  `export const hostAnswerNatives = ${JSON.stringify(
+    Object.fromEntries(hostAnswers.map((answer) => [answer.key, answer.native])),
+    null,
+    2,
+  )} as const;`,
   "/** Each row is the native row with the host's answer: its type name, schema and description. */",
   `export const hostAnswerRows = ${JSON.stringify(
     Object.fromEntries(answerRows.map((row) => [row.key, row])),
@@ -292,6 +310,12 @@ answerChunks.push(
 );
 
 const output = chunks.join("\n");
+const catalogRow = (op: (typeof operations)[number]) =>
+  Object.fromEntries(
+    Object.entries(op).filter(
+      ([key]) => !["intent", "rollsBack", "usesTransactions"].includes(key),
+    ),
+  );
 const catalogOutput = [
   ...banner,
   "/** Host-only C# discovery metadata. Runtime availability is reported separately by the host. */",
@@ -302,17 +326,13 @@ const catalogOutput = [
       `  | { readonly key: ${JSON.stringify(op.key)}${op.artifactSchemaJson ? "; readonly artifactSchemaJson: string" : ""} }`,
   ),
   ");",
-  `export const hostOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(
-    operations.map((op) =>
-      Object.fromEntries(
-        Object.entries(op).filter(
-          ([key]) => !["intent", "rollsBack", "usesTransactions"].includes(key),
-        ),
-      ),
-    ),
-    null,
-    2,
-  )};`,
+  "/** The public native ops: what discovery, commands and callers may name. */",
+  `export const hostOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(publicOperations.map(catalogRow), null, 2)};`,
+  "/**",
+  " * The host-owned natives (scripts/host-answers.ts): each implements one host op and is reached only",
+  " * through it, so no public enumeration above lists it. Its schemas serve that one caller.",
+  " */",
+  `export const hostOwnedOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(operations.filter((op) => ownedNatives.has(op.key)).map(catalogRow), null, 2)};`,
   "",
 ].join("\n");
 const outputs: [string, string][] = [

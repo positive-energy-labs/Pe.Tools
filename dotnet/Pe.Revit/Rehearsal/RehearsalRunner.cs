@@ -100,6 +100,19 @@ internal sealed class RehearsalStepContext {
         return ids.ToArray();
     }
 
+    /// <summary>Sorted distinct ElementIds of the same elements <see cref="CollectCreatedUniqueIds" /> names.</summary>
+    public IReadOnlyList<long> CollectCreatedElementIds() {
+        var ids = new SortedSet<long>();
+        foreach (var change in this._window.Changes) {
+            if (change.Ids is null) continue;
+            foreach (var id in change.Ids.Added) {
+                if (this.Document.GetElement(id.ToElementId()) is { } element && !string.IsNullOrEmpty(element.UniqueId))
+                    _ = ids.Add(id);
+            }
+        }
+        return ids.ToArray();
+    }
+
     /// <summary>Sorted distinct ElementIds added or modified during this rehearsal that currently exist before rollback.</summary>
     public IReadOnlyList<long> CollectTouchedElementIds() {
         var ids = new SortedSet<long>();
@@ -192,6 +205,7 @@ internal static class RehearsalRunner {
                 Systems: [],
                 Region: null,
                 CreatedUniqueIds: [],
+                CreatedElementIds: [],
                 Epoch: null,
                 Reason: route.Detail);
             return new RehearsalExecution<TResult>(refused, default);
@@ -212,6 +226,7 @@ internal static class RehearsalRunner {
                 Systems: [],
                 Region: null,
                 CreatedUniqueIds: [],
+                CreatedElementIds: [],
                 Epoch: null,
                 Reason: "Rehearsal was cancelled before opening a transaction.");
             return new RehearsalExecution<TResult>(cancelledBeforeOpen, default);
@@ -271,7 +286,7 @@ internal static class RehearsalRunner {
                     checksPerformed: ["group-start"]);
                 var incident = new RehearsalOutcome(
                     identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
-                    RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], null, startReason);
+                    RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], [], null, startReason);
                 return new RehearsalExecution<TResult>(incident, default);
             }
         } catch (Exception ex) {
@@ -290,7 +305,7 @@ internal static class RehearsalRunner {
                 checksPerformed: ["group-start"]);
             var incident = new RehearsalOutcome(
                 identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
-                RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], null, startReason);
+                RehearsalMethod.InPlace, startState, route, startRestoration, [], null, [], [], null, startReason);
             return new RehearsalExecution<TResult>(incident, default);
         }
 
@@ -298,6 +313,7 @@ internal static class RehearsalRunner {
         IReadOnlyList<DuctSystem> systems = [];
         SpaceStagingReceipt? region = null;
         IReadOnlyList<string> createdUniqueIds = [];
+        IReadOnlyList<long> createdElementIds = [];
         var wasCancelled = false;
         string? detail = null;
         Exception? executionError = null;
@@ -310,6 +326,7 @@ internal static class RehearsalRunner {
             var stepResult = executeSteps(context);
             context.ThrowIfCancellationRequested();
             createdUniqueIds = context.CollectCreatedUniqueIds();
+            createdElementIds = context.CollectCreatedElementIds();
             if (readAfterCommit is not null) {
                 var readings = readAfterCommit(context, stepResult);
                 context.ThrowIfCancellationRequested();
@@ -410,7 +427,7 @@ internal static class RehearsalRunner {
         if (state == RehearsalState.Incident) {
             var incidentOutcome = new RehearsalOutcome(
                 identity.Run, identity.RecipeSha256, identity.Alternative, identity.DocumentKey, identity.OpeningFence,
-                RehearsalMethod.InPlace, RehearsalState.Incident, route, restoration, [], null, createdUniqueIds, epoch, reason);
+                RehearsalMethod.InPlace, RehearsalState.Incident, route, restoration, [], null, createdUniqueIds, createdElementIds, epoch, reason);
             return new RehearsalExecution<TResult>(incidentOutcome, default);
         }
 
@@ -430,6 +447,7 @@ internal static class RehearsalRunner {
             Systems: state == RehearsalState.Confirmed ? systems : [],
             Region: state == RehearsalState.Confirmed ? region : null,
             CreatedUniqueIds: createdUniqueIds,
+            CreatedElementIds: createdElementIds,
             Epoch: epoch,
             Reason: reason);
 
@@ -458,7 +476,7 @@ internal static class RehearsalRunner {
         foreach (var id in added.OrderBy(x => x)) {
             if (document.GetElement(id.ToElementId()) is { } leftover)
                 residue.Add(new RehearsalResidue(id, leftover.UniqueId, "still-present",
-                    $"Element {id} created during rehearsal still exists after rollback."));
+                    $"Element {leftover.UniqueId} created during rehearsal still exists after rollback."));
         }
 
         foreach (var id in deleted.Except(added).OrderBy(x => x)) {

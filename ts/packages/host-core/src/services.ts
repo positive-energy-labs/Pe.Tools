@@ -1,5 +1,6 @@
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
+import type { HostOwnedNativeKey } from "@pe/host-contracts/operation-types";
 // @pe/host-core/src/services.ts — the inter-slice contract. Tags and types only: no Layer, no body.
 // Each tag names its ONE owning slice; every other slice only consumes it. Owners add `static layer`
 // in their own folder (`fleet/`, `journal/`, `cache/`, `history/`, `reads/`, `homes/`), never here.
@@ -154,6 +155,14 @@ export class RevitRead extends Context.Service<
     readonly native: <K extends CatalogReadKey>(
       key: K,
       args: RevitReadArgs<K>,
+    ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
+    /**
+     * A native read a host operation owns (`HostOwnedNativeKey`, scripts/host-answers.ts). Its one
+     * caller is that operation's dispatch, which names itself in `via`; every public door refuses it.
+     */
+    readonly owned: <K extends HostOwnedNativeKey>(
+      key: K,
+      args: NativeArgs<K> & { readonly via: string },
     ) => Effect.Effect<NativeValue<K>, Refused, FeedDeps | RequestIdentity>;
     readonly documents: Effect.Effect<ReadonlyArray<FleetDocument>, never, FeedDeps>;
   }

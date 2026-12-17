@@ -44,6 +44,7 @@ import { podsReads } from "./pods.ts";
 import { settingsReads } from "./settings.ts";
 import { contentHomesFound } from "../content-roots.ts";
 import { makeFamiliesHeavyStore } from "../heavy-read-stores.ts";
+import { operationRows } from "../ops-catalog.ts";
 import type { openHostCatalog } from "../host-catalog.ts";
 import { getHostStatus, listBridgeSessions } from "../local-ops.ts";
 import { readThreadWork, type NavigationSources } from "../navigation.ts";
@@ -171,7 +172,8 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       );
     }
     case "ops-catalog":
-      return { operations: hostOpCatalog };
+      // The same merged catalog `GET /ops` serves without a bridge: one public answer per key.
+      return { operations: operationRows(hostOpCatalog) };
     case "inventory":
       return yield* listBridgeSessions(fleet.roster);
     case "work": {

@@ -146,7 +146,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;
         if (key === "scripting.execute") return { status: "Succeeded", output: "" };
-        if (key !== "rehearsal.run") return null;
+        if (key !== "rehearsal.native-run") return null;
         const request = body as {
           kind: string;
           ductHeal?: unknown;
@@ -230,7 +230,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     const wireBefore = host.wire.keys().length;
     const ran = await call("rehearsal.run", request);
     expect(ran.status, ran.text).toBe(200);
-    expect(host.wire.keys().slice(wireBefore)).toEqual(["rehearsal.run"]);
+    expect(host.wire.keys().slice(wireBefore)).toEqual(["rehearsal.native-run"]);
     expect(ran.json).toMatchObject({
       state: "confirmed",
       recipeSha256: recipeOf(request),
@@ -499,7 +499,7 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
     // The person's workshared document: native refuses in place and opens nothing (wire example
     // `refusedWorkshared`).
     reply: (key, body) => {
-      if (key !== "rehearsal.run") return null;
+      if (key !== "rehearsal.native-run") return null;
       const request = body as { run: string; alternative: { id: string; revision: number } };
       return rehearsalOutcome(
         {
@@ -576,14 +576,14 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
     expect(ran.status, ran.text).toBe(200);
     expect(ran.json).toMatchObject({ run, state: "confirmed", method: "detached-worker" });
     // One session exchange, then the worker: warmed over the saved model, the same request sent.
-    expect(host.wire.keys().filter((k) => k === "rehearsal.run")).toHaveLength(1);
+    expect(host.wire.keys().filter((k) => k === "rehearsal.native-run")).toHaveLength(1);
     expect(cli.calls.map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual([
       "session start",
       "doc open",
       "op run",
     ]);
     expect(cli.calls[1]).toMatch(/^doc open \/models\/Space.rvt .*--detach/);
-    expect(cli.calls[2]).toContain("op run rehearsal.run");
+    expect(cli.calls[2]).toContain("op run rehearsal.native-run");
     const row = JSON.parse(
       rehearsalRows(host.stateDir).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
     );

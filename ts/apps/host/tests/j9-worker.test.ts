@@ -9,6 +9,7 @@ import { expect, test } from "vite-plus/test";
 import {
   nextPhase,
   RehearsalWorker,
+  type RehearsalWorkerCli,
   rehearsalWorkerLayer,
   type WorkerPhase,
 } from "../src/local/rehearsal-worker.ts";
@@ -28,9 +29,14 @@ import {
 const JOB = {
   source: "C:/models/Chadds.rvt",
   year: 2025,
-  key: "rehearsal.run",
+  key: "rehearsal.native-run",
   body: { kind: "duct-heal" },
 };
+/** The worker in the test's own scope: closing that scope is host shutdown. */
+const workerOn = (cli: Layer.Layer<RehearsalWorkerCli>) =>
+  Effect.map(Layer.build(rehearsalWorkerLayer.pipe(Layer.provide(cli))), (built) =>
+    Context.get(built, RehearsalWorker),
+  );
 const verbs = (calls: ReadonlyArray<string>) =>
   calls.map((c) => c.split(" ").slice(0, 2).join(" "));
 const problemOf = (exit: Exit.Exit<unknown, unknown>) =>
@@ -78,10 +84,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       const cli = scriptedCli();
-      const worker = yield* Effect.provide(
-        RehearsalWorker,
-        rehearsalWorkerLayer.pipe(Layer.provide(cli.layer)),
-      );
+      const worker = yield* workerOn(cli.layer);
       expect(yield* worker.phase).toBe("cold");
 
       // Cold → warm once, then the warm worker takes the next job without starting again.
@@ -93,7 +96,9 @@ effectTest(
       expect(yield* worker.phase).toBe("warm");
       expect(verbs(cli.calls)).toEqual(["session start", "doc open", "op run", "op run"]);
       expect(cli.calls[1]).toContain("--detach");
-      expect(cli.calls[2]).toMatch(/^op run rehearsal\.run --id pe-rehearsal-worker --body /);
+      expect(cli.calls[2]).toMatch(
+        /^op run rehearsal\.native-run --id pe-rehearsal-worker --body /,
+      );
       // One model at a time: another model is refused, not swapped in under a warm worker.
       expect(
         problemOf(yield* Effect.exit(worker.run({ ...JOB, source: "C:/models/Other.rvt" }))),
@@ -178,10 +183,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       const cli = scriptedCli();
-      const worker = yield* Effect.provide(
-        RehearsalWorker,
-        rehearsalWorkerLayer.pipe(Layer.provide(cli.layer)),
-      );
+      const worker = yield* workerOn(cli.layer);
       // Interrupted while `op run` is in flight: the Revit may still be running the op.
       cli.script("session start", ok());
       cli.script("doc open", ok());
@@ -217,10 +219,7 @@ effectTest(
 effectTest("J9 worker: a Revit that died under the op is recycled, never warm again (CE-2b)", () =>
   Effect.gen(function* () {
     const cli = scriptedCli();
-    const worker = yield* Effect.provide(
-      RehearsalWorker,
-      rehearsalWorkerLayer.pipe(Layer.provide(cli.layer)),
-    );
+    const worker = yield* workerOn(cli.layer);
     cli.script("session start", ok());
     cli.script("doc open", ok());
     cli.script("op run", () => "not-json");
@@ -243,10 +242,7 @@ effectTest(
   () =>
     Effect.gen(function* () {
       const cli = scriptedCli();
-      const worker = yield* Effect.provide(
-        RehearsalWorker,
-        rehearsalWorkerLayer.pipe(Layer.provide(cli.layer)),
-      );
+      const worker = yield* workerOn(cli.layer);
       cli.script("session start", ok());
       cli.script("doc open", ok());
       cli.script("op run", () => "truncated-stdout");

@@ -123,7 +123,7 @@ const withHost = async (
     doc: DOC,
     fence: FENCE,
     sessions: true,
-    reply: (key, body) => (key === "rehearsal.run" ? reply.next(body as Asked) : null),
+    reply: (key, body) => (key === "rehearsal.native-run" ? reply.next(body as Asked) : null),
   });
   try {
     await run(host, reply);

@@ -12,14 +12,15 @@ using Pe.Shared.RevitData.Space;
 namespace Pe.App.Host;
 
 /// <summary>
-///     Native bridge entrypoint for typed rehearsals (<c>rehearsal.run</c>).
+///     Native bridge entrypoint for typed rehearsals (<c>rehearsal.native-run</c>). The host owns this key: its one
+///     caller is the host's <c>rehearsal.run</c>, which binds, keeps and re-spells every run (ts host-answers table).
 ///     Delegates every rehearsal to the single owner (<see cref="RehearsalRunner" />, J1 Stage B),
 ///     verifies/computes the canonical recipe SHA-256 natively, captures named system readings and optional
 ///     evidence-only Space staging inside the group before rollback, and returns <see cref="RehearsalOutcome" />
 ///     with measured restoration proof.
 /// </summary>
 internal static class RehearsalBridgeOps {
-    [Op("rehearsal.run", OpSubject.Document, OpTouches.Geometry,
+    [Op("rehearsal.native-run", OpSubject.Document, OpTouches.Geometry,
         Does = "Run a typed rehearsal recipe (duct-heal, duct-assign-fan, or placement-commit) through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack) when the portable legality gate admits it, collect named mechanical system readings and an optional evidence-only Space capture inside the group, roll back, and return restoration proof. Workshared documents (file-central or cloud), multi-option exploration and arbitrary scripts are refused before any transaction opens. Never commits.",
         Title = "Run Rehearsal",
         Finds = ["rehearsal", "preview", "trial", "rollback", "alternative", "ducts", "placement"],
@@ -41,7 +42,7 @@ internal static class RehearsalBridgeOps {
         CancellationToken cancellationToken = default
     ) {
         if (request is null)
-            throw BridgeOperationExceptions.BadRequest("rehearsal.run requires a request body.");
+            throw BridgeOperationExceptions.BadRequest("rehearsal.native-run requires a request body.");
 
         // Always compute canonical recipeSha256 natively; refuse any caller-supplied hash that disagrees.
         if (!RehearsalIdentityRules.VerifyOrComputeRecipeSha256(request, out var recipeSha, out var mismatch)) {

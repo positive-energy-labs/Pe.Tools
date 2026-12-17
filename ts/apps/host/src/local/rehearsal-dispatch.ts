@@ -6,8 +6,9 @@
  * this document. It never asserts the recipe digest: Revit computes it from the recipe it runs (and
  * refuses a caller's that differs); ingest holds the revision to the recipe its first kept run
  * pinned. The person's open document runs it in place when the native legality gate admits that.
- * The public row is host-local (`rehearsal.run` in `builtinLocalSchemas`, sharing the native key):
- * its answer is `RehearsalAnswer`, and the native catalog's outcome stays the native-to-host wire.
+ * The public op is host-local `rehearsal.run` (its row in `builtinLocalSchemas`, answering
+ * `RehearsalAnswer`); its native implementation, `rehearsal.native-run`, is host-owned
+ * (`host-answers.ts`): no public path names it, and this module is its one caller.
  * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
  * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
  * supervised worker on a detached copy of the saved model. Either outcome is ingested (the run
@@ -19,7 +20,7 @@
  * callers (Pages included) are refused before Revit sees anything.
  */
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
-import type { RehearsalRun } from "@pe/host-contracts/generated";
+import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { Refused, RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
 import {
@@ -33,9 +34,9 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { RehearsalWorker } from "./rehearsal-worker.ts";
 
-const REHEARSAL_KEY = "rehearsal.run";
+const NATIVE_KEY = "rehearsal.native-run";
 /** Revit's outcome on the native wire; callers get the host's `RehearsalAnswer`. */
-type Outcome = RehearsalRun.Res.Response;
+type Outcome = RehearsalNativeRun.Res.Response;
 
 const refused = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
@@ -92,7 +93,7 @@ const inWorker = Effect.fn("Rehearsal.inWorker")(function* (
   return yield* (yield* RehearsalWorker).run({
     source: open.path,
     year: revit.year,
-    key: REHEARSAL_KEY,
+    key: NATIVE_KEY,
     body: request,
   });
 });
@@ -113,7 +114,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
     );
   if (target.kind !== "document")
     return yield* refused("read.target", 409, "A rehearsal runs on one exact open document.");
-  const parsed = nativeRequestSchema(REHEARSAL_KEY).safeParse(request);
+  const parsed = nativeRequestSchema(NATIVE_KEY).safeParse(request);
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
   const { alternative, run } = parsed.data;
@@ -128,7 +129,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   yield* revisionInputs(target.key, alternative);
   const bound = { ...parsed.data, run: run ?? crypto.randomUUID() };
   const answer = yield* (yield* RevitRead)
-    .native(REHEARSAL_KEY, { via: null, request: bound, target })
+    .owned(NATIVE_KEY, { via: "rehearsal.run", request: bound, target })
     .pipe(Effect.provide(FeedDepsNoopLayer));
   const first = yield* decoded(answer.body);
   const worker = forWorker(first);

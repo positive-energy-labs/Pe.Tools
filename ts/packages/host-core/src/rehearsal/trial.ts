@@ -27,7 +27,7 @@ import {
   trialIdentitySchema,
   type TrialIdentity,
 } from "@pe/host-contracts/agent";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
+import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Effect, Option } from "effect";
 import { Refused } from "../services.ts";
 import type { RehearsalOutcome } from "./outcome.ts";
@@ -44,10 +44,30 @@ export const trialIdentity = (run: string, element: string | number): TrialIdent
 
 const CONTAINED = new RegExp(TRIAL_IDENTITY_PATTERN, "i");
 
+type ScriptRequest = OpRequestOf<"scripting.execute">;
+
+/**
+ * A Pod script bundle's sources as the text they are: `scripting.execute` carries them Base64 at
+ * `sourceBundle.files[].bytesBase64`. Bytes that are not Base64 carry no text Revit would compile.
+ */
+const bundledSources = (value: object): string[] => {
+  const files = (value as Partial<Pick<ScriptRequest, "sourceBundle">>).sourceBundle?.files;
+  if (!Array.isArray(files)) return [];
+  return files.flatMap((file: { readonly bytesBase64?: unknown }) => {
+    if (typeof file?.bytesBase64 !== "string") return [];
+    try {
+      const binary = atob(file.bytesBase64);
+      return [new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)))];
+    } catch {
+      return [];
+    }
+  });
+};
+
 /**
  * The first trial identity anywhere in a value bound for a real write (any string or object key,
- * embedded or whole, in any letter case), else null. This is a refusal, not a re-spelling: any
- * text in the spelling is barred, wherever it sits.
+ * embedded or whole, in any letter case, and a Pod script bundle's decoded sources), else null.
+ * This is a refusal, not a re-spelling: any text in the spelling is barred, wherever it sits.
  */
 const trialIdentityIn = (value: unknown): string | null => {
   const stack: unknown[] = [value];
@@ -57,37 +77,28 @@ const trialIdentityIn = (value: unknown): string | null => {
       const hit = CONTAINED.exec(next);
       if (hit) return hit[0];
     } else if (Array.isArray(next)) stack.push(...next);
-    else if (next !== null && typeof next === "object")
+    else if (next !== null && typeof next === "object") {
+      stack.push(...bundledSources(next));
       for (const [key, inner] of Object.entries(next)) stack.push(key, inner);
+    }
   }
   return null;
 };
 
-/**
- * Revit spells a UniqueId as the episode GUID, a dash and the ElementId in 8 hex digits, so a
- * created UniqueId also names its created ElementId (Inferred from Revit's documented format).
- */
-const ELEMENT_SUFFIX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-([0-9a-f]{8})$/i;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** One run's created elements, re-spelled at a typed position (an ElementId, a UniqueId) or in text. */
+/**
+ * One run's created elements, re-spelled at a typed position or in text. ElementIds come from what
+ * Revit observed (`createdElementIds`, a heal's `created`), never read off a UniqueId's spelling.
+ */
 const spelling = (
   run: string,
   createdUniqueIds: ReadonlyArray<string>,
-  createdElementIds: ReadonlyArray<number> = [],
+  createdElementIds: ReadonlyArray<number>,
 ) => {
   const created = [...new Set(createdUniqueIds.filter((u) => u.length > 0))];
   const byUid = new Map(created.map((u) => [u.toLowerCase(), trialIdentity(run, u)]));
-  const byElement = new Map<number, TrialIdentity>(
-    [
-      ...created.flatMap((u) => {
-        const hex = ELEMENT_SUFFIX.exec(u)?.[1];
-        return hex === undefined ? [] : [Number.parseInt(hex, 16)];
-      }),
-      ...createdElementIds,
-    ].map((id) => [id, trialIdentity(run, id)] as const),
-  );
+  const byElement = new Map(createdElementIds.map((id) => [id, trialIdentity(run, id)] as const));
   // Idempotent: a UniqueId already in its trial spelling is not spelled again.
   const named =
     created.length === 0
@@ -95,16 +106,28 @@ const spelling = (
       : new RegExp(`(?<!trial:[0-9a-f-]{36}:)(?:${created.map(escape).join("|")})`, "gi");
   const text = (s: string) =>
     named === null ? s : s.replace(named, (hit) => byUid.get(hit.toLowerCase()) ?? hit);
+  const element = (id: number): number | TrialIdentity => byElement.get(id) ?? id;
   return {
-    created: created.length > 0,
-    element: (id: number): number | TrialIdentity => byElement.get(id) ?? id,
-    uniqueId: (u: string): string => byUid.get(u.toLowerCase()) ?? u,
+    created: created.length > 0 || byElement.size > 0,
+    element,
+    /**
+     * A record naming one element by both ids: its own UniqueId decides, so a created element's
+     * ElementId is re-spelled even when no observed list named that number.
+     */
+    pair: (elementId: number, uniqueId: string | null | undefined) =>
+      uniqueId != null && byUid.has(uniqueId.toLowerCase())
+        ? { elementId: trialIdentity(run, elementId), uniqueId: byUid.get(uniqueId.toLowerCase())! }
+        : { elementId: element(elementId), uniqueId: uniqueId == null ? uniqueId : text(uniqueId) },
     text,
     /** Free text, absent or present. */
     note: <T extends string | null | undefined>(s: T): T =>
       (typeof s === "string" ? text(s) : s) as T,
   };
 };
+
+/** An object without its `undefined` members: an answer is JSON, and `/pe/do` checks it as JSON. */
+const defined = <T extends object>(o: T): T =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 type NativeSystem = RehearsalOutcome["systems"][number];
 type AnswerSystem = RehearsalAnswer["systems"][number];
@@ -118,62 +141,70 @@ export const rehearsalAnswer = (run: string, outcome: RehearsalOutcome): Rehears
   const heal = outcome.ductHeal;
   const fan = outcome.ductAssignFan;
   const createdByHeal = heal?.groups.flatMap((g) => g.items.flatMap((i) => i.created)) ?? [];
-  const { element, uniqueId, text, note } = spelling(run, outcome.createdUniqueIds, createdByHeal);
-  const system = (s: NativeSystem): AnswerSystem => ({
-    ...s,
-    id: element(s.id),
-    ...(s.baseEquipmentId != null && { baseEquipmentId: element(s.baseEquipmentId) }),
-    sections: s.sections.map((section) => ({
-      ...section,
-      elementIds: section.elementIds.map(element),
-    })),
-  });
-  return {
+  const { element, pair, text, note } = spelling(run, outcome.createdUniqueIds, [
+    ...outcome.createdElementIds,
+    ...createdByHeal,
+  ]);
+  const system = (s: NativeSystem): AnswerSystem =>
+    defined({
+      ...s,
+      id: element(s.id),
+      baseEquipmentId: s.baseEquipmentId == null ? s.baseEquipmentId : element(s.baseEquipmentId),
+      sections: s.sections.map((section) => ({
+        ...section,
+        elementIds: section.elementIds.map(element),
+      })),
+    });
+  return defined({
     ...outcome,
     reason: note(outcome.reason),
     placementReport: note(outcome.placementReport),
-    route: { ...outcome.route, detail: note(outcome.route.detail) },
-    restoration: {
+    route: defined({ ...outcome.route, detail: note(outcome.route.detail) }),
+    restoration: defined({
       ...outcome.restoration,
       reason: note(outcome.restoration.reason),
-      residue: outcome.restoration.residue.map((r) => ({
-        ...r,
-        elementId: element(r.elementId),
-        ...(r.uniqueId != null && { uniqueId: uniqueId(r.uniqueId) }),
-        detail: text(r.detail),
-      })),
-    },
+      residue: outcome.restoration.residue.map((r) =>
+        defined({ ...r, ...pair(r.elementId, r.uniqueId), detail: text(r.detail) }),
+      ),
+    }),
     systems: outcome.systems.map(system),
     region: null,
     createdUniqueIds: outcome.createdUniqueIds
       .filter((u) => u.length > 0)
       .map((u) => trialIdentity(run, u)),
+    createdElementIds: outcome.createdElementIds.map((id) => trialIdentity(run, id)),
     ductHeal: heal && {
       ...heal,
-      groups: heal.groups.map((g) => ({
-        ...g,
-        reason: note(g.reason),
-        systemsBefore: g.systemsBefore.map(system),
-        systemsAfter: g.systemsAfter.map(system),
-        items: g.items.map((i) => ({
-          ...i,
-          how: note(i.how),
-          reason: note(i.reason),
-          check: note(i.check),
-          created: i.created.map((id) => trialIdentity(run, id)),
-        })),
-      })),
+      groups: heal.groups.map((g) =>
+        defined({
+          ...g,
+          reason: note(g.reason),
+          systemsBefore: g.systemsBefore.map(system),
+          systemsAfter: g.systemsAfter.map(system),
+          items: g.items.map((i) =>
+            defined({
+              ...i,
+              how: note(i.how),
+              reason: note(i.reason),
+              check: note(i.check),
+              created: i.created.map((id) => trialIdentity(run, id)),
+            }),
+          ),
+        }),
+      ),
     },
-    ductAssignFan: fan && {
-      ...fan,
-      systemId: element(fan.systemId),
-      unitId: element(fan.unitId),
-      reason: note(fan.reason),
-      check: note(fan.check),
-      before: fan.before && system(fan.before),
-      after: fan.after && system(fan.after),
-    },
-  };
+    ductAssignFan:
+      fan &&
+      defined({
+        ...fan,
+        systemId: element(fan.systemId),
+        unitId: element(fan.unitId),
+        reason: note(fan.reason),
+        check: note(fan.check),
+        before: fan.before && system(fan.before),
+        after: fan.after && system(fan.after),
+      }),
+  });
 };
 
 /**
@@ -238,15 +269,21 @@ const inText = (value: unknown, text: (s: string) => string): unknown =>
 const spaceAnswer = (
   run: string,
   createdUniqueIds: ReadonlyArray<string>,
+  createdElementIds: ReadonlyArray<number>,
   result: SpaceQueryResult,
 ): SpaceQueryResult => {
-  const { created, element, uniqueId, text } = spelling(run, createdUniqueIds);
+  const { created, pair, text } = spelling(run, createdUniqueIds, createdElementIds);
   if (!created) return result;
-  const identified = (record: Record<string, unknown>) => ({
-    ...record,
-    ...(typeof record.elementId === "number" && { elementId: element(record.elementId) }),
-    ...(typeof record.uniqueId === "string" && { uniqueId: uniqueId(record.uniqueId) }),
-  });
+  const identified = (record: Record<string, unknown>) =>
+    typeof record.elementId === "number"
+      ? {
+          ...record,
+          ...pair(
+            record.elementId,
+            typeof record.uniqueId === "string" ? record.uniqueId : undefined,
+          ),
+        }
+      : record;
   const answer = [...(SPACE_HANDLES[result.kind] ?? []), ...REBASE_SUBJECTS].reduce(
     (inner, path) => at(inner, path, identified),
     result.answer,
@@ -267,7 +304,7 @@ export const rehearsedAnswer = Effect.fn("Rehearsal.answer")(function* (
       status: 409,
       message: `Rehearsal ${run} is not kept.`,
     });
-  return spaceAnswer(run, kept.value.createdUniqueIds, result);
+  return spaceAnswer(run, kept.value.createdUniqueIds, kept.value.createdElementIds, result);
 });
 
 /** The refusal a real write gives a value naming a rehearsal-created element; null for reality. */
