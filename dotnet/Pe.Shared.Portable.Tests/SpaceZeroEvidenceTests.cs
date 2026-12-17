@@ -43,7 +43,7 @@ public sealed class SpaceZeroEvidenceTests {
                 [],
                 reach,
                 [BoxCoverage.BoxCorners(reach)],
-                "native-mesh",
+                SpaceRepresentations.NativeMesh,
                 true),
             [],
             [host]);

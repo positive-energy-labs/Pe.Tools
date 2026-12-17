@@ -101,7 +101,7 @@ public sealed class SpaceEngineWave2Tests {
     ) => new("host-doc", OpenFence, 9, reach,
         new Resolved(
             sources.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray(),
-            [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCorners(reach)], "native-mesh", true),
+            [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCorners(reach)], SpaceRepresentations.NativeMesh, true),
         omissions ?? [], sources);
 
     private static SceneLevels MakeLevels(params (string Name, double ElevFt)[] levels) => new(
@@ -511,7 +511,7 @@ public sealed class SpaceEngineWave2Tests {
             .ToArray();
         var complete = new SpatialEvidence(
             "host-doc", 9, FixedObservedAt, SpatialEvidence.HostInternalFt,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid], [], [], reach, [BoxCorners(reach)], "native-mesh", true),
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid], [], [], reach, [BoxCorners(reach)], SpaceRepresentations.NativeMesh, true),
             [loaded], acq, []);
 
         Assert.That(complete.HasCompleteCoverage(), Is.True);

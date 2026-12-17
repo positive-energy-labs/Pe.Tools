@@ -231,7 +231,7 @@ public sealed class SpaceSlicePolicyTests {
             Identity, SceneSourceState.Loaded, "1");
         var region = new SearchedRegion(
             "host-doc", OpenFence, 1, reach,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], "Meshes", true),
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.For(SceneContextRepresentation.Meshes), true),
             [
                 new Omission(HostPlacement, "el-2", CoverageReason.Deferred, new Aabb(4, 0, 0, 6, 2, 2)),
                 new Omission(HostPlacement, "el-3", CoverageReason.Deferred, null),
@@ -289,5 +289,135 @@ public sealed class SpaceSlicePolicyTests {
         Assert.That(offlineRes.Metadata.Completeness.DeferredCandidates, Is.EqualTo(2));
         Assert.That(offlineRes.Metadata.Completeness.LimitReason, Is.EqualTo("acquisition-budget"));
         Assert.That(offlineRes.Truncated, Is.True);
+    }
+
+    [Test]
+    public void SceneProjector_LiveProjection_CarriesNativeGeometryCostAndReusedWithoutSecondDerivation() {
+        var box = new Aabb(0, 0, 0, 2, 2, 2);
+        var reach = new Aabb(-1, -1, -1, 5, 5, 5);
+        var key = new ObservationKey("host-doc", "el-1", "v1", RepresentationKind.NativeMesh);
+        var chunk = SpaceGeometryChunkCodec.Encode(
+            key,
+            "Generic Models",
+            [new PrimRow(0, 101, "el-1", "Generic Models", PrimKind.Solid, box, 1)],
+            [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))],
+            GeometryCoordinatePrecision.Float32);
+        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _), Is.True);
+
+        var hostObs = new SourceObservation(
+            HostPlacement, "host-doc",
+            new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
+            Identity, SceneSourceState.Loaded, "1");
+        var region = new SearchedRegion(
+            "host-doc", OpenFence, 1, reach,
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], SpaceRepresentations.For(SceneContextRepresentation.Meshes), true),
+            [],
+            [hostObs]);
+        var snapshot = new SpaceObservationSnapshot(
+            1, "obs-cost-1", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+            region,
+            [],
+            [
+                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
+                    new PlacedElementRef(101, "el-1", chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, box, "Generic Models")
+                ])
+            ],
+            [chunk.Ref]);
+        var decodedMap = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
+            [chunk.Ref.Sha256] = decoded!
+        };
+        var replayReq = new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: reach);
+
+        var coldCost = new GeometryCost(2, 2, [new GeometrySourceCost("Host", null, 2, 0, 2)], NewlyTessellatedCount: 2, CumulativeTessellatedCount: 2);
+        using (var coldVerts = new MemoryStream()) {
+            var cold = SceneProjector.Project(snapshot, decodedMap, replayReq, coldVerts, live: new SceneLiveProjectionContext(
+                GeometryCost: coldCost,
+                Reused: false));
+            Assert.That(cold.Metadata.Evidence.GeometryCost, Is.EqualTo(coldCost));
+            Assert.That(cold.Metadata.Evidence.Reused, Is.False);
+        }
+
+        var warmCost = new GeometryCost(2, 2, [new GeometrySourceCost("Host", null, 2, 0, 2)], NewlyTessellatedCount: 0, CumulativeTessellatedCount: 2);
+        using (var warmVerts = new MemoryStream()) {
+            var warm = SceneProjector.Project(snapshot, decodedMap, replayReq, warmVerts, live: new SceneLiveProjectionContext(
+                GeometryCost: warmCost,
+                Reused: true));
+            Assert.That(warm.Metadata.Evidence.GeometryCost, Is.EqualTo(warmCost));
+            Assert.That(warm.Metadata.Evidence.Reused, Is.True);
+        }
+
+        using (var offlineVerts = new MemoryStream()) {
+            var offline = SceneProjector.Project(snapshot, decodedMap, replayReq, offlineVerts, live: null);
+            Assert.That(offline.Metadata.Evidence.GeometryCost, Is.Null);
+            Assert.That(offline.Metadata.Evidence.Reused, Is.False);
+        }
+    }
+
+    [Test]
+    public void SpaceRepresentations_NativeSceneAndReplayAskedRulesAgreeAcrossEveryContextRepresentation() {
+        var box = new Aabb(0, 0, 0, 2, 2, 2);
+        var reach = new Aabb(-1, -1, -1, 5, 5, 5);
+        var key = new ObservationKey("host-doc", "el-1", "v1", RepresentationKind.NativeMesh);
+        var chunk = SpaceGeometryChunkCodec.Encode(
+            key,
+            "Generic Models",
+            [new PrimRow(0, 101, "el-1", "Generic Models", PrimKind.Solid, box, 1)],
+            [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))],
+            GeometryCoordinatePrecision.Float32);
+        Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(chunk.Bytes, chunk.Ref, out var decoded, out _), Is.True);
+        var decodedMap = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase) {
+            [chunk.Ref.Sha256] = decoded!
+        };
+        var rawChunks = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) {
+            [chunk.Ref.Sha256] = chunk.Bytes
+        };
+        var hostObs = new SourceObservation(
+            HostPlacement, "host-doc",
+            new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
+            Identity, SceneSourceState.Loaded, "1");
+        var focus = new SubjectExclusion("host-doc", HostPlacement, "el-1");
+
+        foreach (var context in Enum.GetValues<SceneContextRepresentation>()) {
+            var stamped = SpaceRepresentations.For(context);
+            var region = new SearchedRegion(
+                "host-doc", OpenFence, 1, reach,
+                new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], reach, [BoxCoverage.BoxCorners(reach)], stamped, context != SceneContextRepresentation.Overview),
+                [],
+                [hostObs]);
+            var snapshot = new SpaceObservationSnapshot(
+                1, $"obs-rep-{context}", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+                region,
+                [],
+                [
+                    new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
+                        new PlacedElementRef(101, "el-1", chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, box, "Generic Models")
+                    ])
+                ],
+                [chunk.Ref]);
+
+            using var verts = new MemoryStream();
+            var sceneReq = new SceneReplayRequest([focus], 5, context, MaxTriangles: 100_000, Bounds: context == SceneContextRepresentation.None ? null : reach);
+            var projected = SceneProjector.Project(snapshot, decodedMap, sceneReq, verts);
+            Assert.That(projected.Metadata.Evidence.Resolved.Representation, Is.EqualTo(stamped),
+                $"SceneProjector must stamp the exact canonical spelling for {context}.");
+
+            var censusReq = new SpaceReplayRequest(
+                SpaceReplayProtocol.SchemaVersion,
+                snapshot,
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Census, Census: new CensusRequest([-0.5, -0.5, -0.5, 4, 4, 4])));
+            var replay = SpaceReplay.Execute(censusReq, rawChunks);
+
+            if (context == SceneContextRepresentation.Meshes) {
+                Assert.That(stamped, Is.EqualTo(SpaceRepresentations.NativeMesh));
+                Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Answered),
+                    "A live Meshes capture must satisfy replay BuildAskedRules without BroaderRules.");
+                Assert.That(replay.Census!.Evidence.Resolved.Representation, Is.EqualTo(stamped));
+            } else {
+                Assert.That(stamped, Is.Not.EqualTo(SpaceRepresentations.NativeMesh));
+                Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Gap),
+                    $"{context} capture must not certify exact mesh replay queries.");
+                Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
+            }
+        }
     }
 }

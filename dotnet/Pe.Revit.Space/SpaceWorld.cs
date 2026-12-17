@@ -7,6 +7,9 @@ namespace Pe.Revit.Space;
 public static class SpaceWorld {
     /// <summary>Retires session acquisition once per document event: SDK close and re-key are the only invalidation routes.</summary>
     public static void Wire(IDocumentTracker documents) {
+        // Bind Pe.Space into the host add-in's load context at startup alongside Pe.Revit.Space so
+        // Revit test assemblies never split Pe.Space type identity across load contexts.
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(SceneProjector).TypeHandle);
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
             SpaceAcquisitionStore.Closed(key.Value);
@@ -53,7 +56,7 @@ public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
     internal IReadOnlyList<IReadOnlyList<double>>? Reach { get; set; }
-    internal string Representation { get; set; } = "native-mesh";
+    internal string Representation { get; set; } = SpaceRepresentations.NativeMesh;
     internal bool AcquisitionRequested { get; set; }
     internal Aabb? QuestionScope { get; set; }
     internal GeometryLedger.Read? Acquisition { get; set; }

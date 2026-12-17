@@ -146,7 +146,7 @@ public static partial class SpaceReplay {
                 filter.Exclusions ?? [],
                 scope,
                 reach,
-                "native-mesh",
+                SpaceRepresentations.NativeMesh,
                 AcquisitionRequested: true);
         }
 
