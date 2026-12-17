@@ -130,7 +130,8 @@ function worldSeed(): Seed {
       box,
     }),
   }));
-  const reach: Aabb = { minX: -10, minY: -10, minZ: -5, maxX: 25, maxY: 20, maxZ: 10 };
+  // One complete box searched around all three: it covers the journey's 12 ft scene of the duct.
+  const reach: Aabb = { minX: -15, minY: -15, minZ: -15, maxX: 30, maxY: 25, maxZ: 15 };
   const source = {
     placement: { hostDocumentKey: DOC },
     documentKey: DOC,

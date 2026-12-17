@@ -57,7 +57,7 @@ export const linkSource = (linkUniqueId: string, toHost: number[], loaded = true
 });
 
 /** One complete box C# `Scene.Write` searched (`SearchedRegion`), in the snapshot's own opening. */
-export const searchedRegionOf = (
+const searchedRegionOf = (
   reach: Aabb,
   revision: number,
   sources: ReturnType<typeof hostSource | typeof linkSource>[],
