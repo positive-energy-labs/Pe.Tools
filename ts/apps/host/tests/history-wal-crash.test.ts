@@ -716,14 +716,12 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
             ),
           )
           .all();
+        // One answer row per kept point; a refused seal writes none, not even a `withdrawn` one.
         const answerRows = peDb.db
-          .select({ value: historyKv.value })
+          .select({ key: historyKv.key })
           .from(historyKv)
           .where(eq(historyKv.ns, "history_answer"))
           .all();
-        // Each re-ask marks the standing answer withdrawn at the next seq; a refused seal leaves that
-        // one marker behind (no point shows it), and the next kept seal overwrites it.
-        const withdrawn = answerRows.filter((row) => row.value.includes('"withdrawn"'));
         const seqRow = peDb.db
           .select({ value: historyKv.value })
           .from(historyKv)
@@ -732,8 +730,7 @@ describe("CheckpointHistory & HeavyReadCache WAL bound and torn-blob crash safet
           .get();
         expect(pointRows).toHaveLength(kept);
         expect(docPointRows).toHaveLength(kept);
-        expect(answerRows.length - withdrawn.length).toBe(kept);
-        expect(withdrawn.length).toBe(refused > 0 ? 1 : 0);
+        expect(answerRows).toHaveLength(kept);
         expect(seqRow?.value).toBe(String(kept));
       } finally {
         peDb.close();

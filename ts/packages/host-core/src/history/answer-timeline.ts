@@ -6,12 +6,12 @@
  * point is a seq; its view is the newest row at or before it for each question. So a point stores
  * nothing for answers it did not seal (a point with no new asks adds no answer row), pruning a
  * point never takes an answer a later point shows, and a question asked again ends its old
- * answer's standing at the next point whether or not the new answer survives to be sealed:
- * asking writes a `withdrawn` row there, which the seal replaces with the new answer.
+ * answer's standing at the next point whether or not the new answer survives to be sealed: that
+ * seal writes the new answer, or a `withdrawn` row when it was let go, in its own transaction.
  *
  * Portable: no Node module.
  */
-import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, eq, gte, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { CoreDb } from "../ports.ts";
 import { historyKv } from "./schema.ts";
@@ -82,64 +82,41 @@ export const standingAt = (rows: ReadonlyArray<AnswerRow>, seq: number): AnswerR
 };
 
 /**
- * A question asked again after point `nextSeq - 1`: its sealed answer stops standing at `nextSeq`.
- * Writes the `withdrawn` row only when a sealed answer is standing; returns the bytes it added.
+ * The `withdrawn` rows point `seq` writes for questions asked since the last point but not answered
+ * by it (`asked`, or every question when too many were asked to track): each ends the answer
+ * standing before it. A question with no standing answer needs none.
  */
-export const withdraw = (
-  tx: CoreDb,
-  document: string,
-  read: string,
-  argsKey: string,
-  nextSeq: number,
-): number => {
-  const slot = slotOf(document, read, argsKey);
-  const latest = tx
-    .select({ key: historyKv.key, value: historyKv.value })
-    .from(historyKv)
-    .where(
-      and(eq(historyKv.ns, NS_ANSWER), gte(historyKv.key, slot), lt(historyKv.key, `${slot}~`)),
-    )
-    .orderBy(desc(historyKv.key))
-    .limit(1)
-    .get();
-  const standing = latest && rowOf(document, latest.key, latest.value);
-  if (!standing || standing.withdrawn || standing.seq >= nextSeq) return 0;
-  tx.insert(historyKv)
-    .values({ ns: NS_ANSWER, key: answerKey(document, read, argsKey, nextSeq), value: WITHDRAWN })
-    .returning({ key: historyKv.key })
-    .all();
-  return rowBytes(WITHDRAWN);
-};
-
-/** The bytes a row at `key` already holds (a `withdrawn` row a seal replaces), or 0. */
-export const replacedBytes = (tx: CoreDb, key: string): number => {
-  const row = tx
-    .select({ value: historyKv.value })
-    .from(historyKv)
-    .where(and(eq(historyKv.ns, NS_ANSWER), eq(historyKv.key, key)))
-    .get();
-  return row ? rowBytes(row.value) : 0;
-};
+export const withdrawals = (
+  rows: ReadonlyArray<AnswerRow>,
+  asked: ReadonlySet<string> | "every",
+  seq: number,
+  sealing: ReadonlySet<string>,
+): Array<{ readonly slot: string; readonly key: string; readonly value: string }> =>
+  standingAt(rows, seq - 1)
+    .filter((row) => (asked === "every" || asked.has(row.slot)) && !sealing.has(row.slot))
+    .map((row) => ({
+      slot: row.slot,
+      key: `${row.key.slice(0, -SEQ_WIDTH)}${padSeq(seq)}`,
+      value: WITHDRAWN,
+    }));
 
 /**
  * The rows no retained point can show once `oldest` is the document's oldest point, as point `seq`
- * seals answers to `sealing`: each question's rows at or before `oldest` except the one standing
- * there, and that one too when it is withdrawn (nothing older remains for it to mask) or when this
- * seal, itself the oldest point, answers the question anew. A `withdrawn` row at `seq` that this
- * seal replaces is the seal's to account, not pruning's.
+ * writes a row for each question in `rewritten`: each question's rows at or before `oldest` except
+ * the one standing there, and that one too when it is withdrawn (nothing older remains for it to
+ * mask) or when this point, itself the oldest, rewrites the question.
  */
 export const prunable = (
   rows: ReadonlyArray<AnswerRow>,
   oldest: number,
   seq: number,
-  sealing: ReadonlySet<string>,
+  rewritten: ReadonlySet<string>,
 ): AnswerRow[] => {
   const bySlot = new Map<string, AnswerRow[]>();
   for (const row of rows)
-    if (row.seq <= oldest && !(row.seq === seq && sealing.has(row.slot)))
-      bySlot.set(row.slot, [...(bySlot.get(row.slot) ?? []), row]);
+    if (row.seq <= oldest) bySlot.set(row.slot, [...(bySlot.get(row.slot) ?? []), row]);
   return [...bySlot].flatMap(([slot, older]) =>
-    older.at(-1)!.withdrawn || (oldest === seq && sealing.has(slot)) ? older : older.slice(0, -1),
+    older.at(-1)!.withdrawn || (oldest === seq && rewritten.has(slot)) ? older : older.slice(0, -1),
   );
 };
 

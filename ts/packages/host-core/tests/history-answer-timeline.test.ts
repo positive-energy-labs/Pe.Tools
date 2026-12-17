@@ -5,16 +5,19 @@
  * - R2-c `r2-history-prune-drops-inherited`: pruning the oldest point never takes an answer a
  *   retained point still shows.
  * - R2-d `r2-history-staged-evict-resurrects`: a question asked again after a point is never served
- *   its older answer as saved, even when the newer answer left staging before the next point.
+ *   its older answer as saved, even when the newer answer left staging before the next point, and
+ *   even when the store refuses writes while it is asked (R2-e, a real SQLite trigger fault) or
+ *   the full keep queue drops the re-ask (R2-f).
  *
  * Both hold by one owner rule: a kept answer belongs to its document's timeline, standing from the
- * point that sealed it until the first point after the question was asked again.
+ * point that sealed it until the first point after the question was asked again. That point's own
+ * transaction ends it, so nothing between the ask and the point can skip the ending.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Effect, Layer, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { documentKeySchema } from "@pe/host-contracts/agent";
-import { checkpointHistoryLayerWith, historyKv } from "../src/history/index.ts";
+import { checkpointHistoryLayerWith, historyKv, MAX_KEEP_QUEUE } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { AuthorityDb } from "../src/ports.ts";
 import { NO_INPUTS } from "../src/selection/schema.ts";
@@ -24,6 +27,7 @@ import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer } from "./in-memory-layer.ts";
 
 const DOC = documentKeySchema.parse("project:answer-timeline");
+const OTHER = documentKeySchema.parse("project:answer-timeline-other");
 const MAX_BYTES = 4 * 1024 * 1024;
 
 const layer = (maxPointsPerDocument: number) =>
@@ -130,5 +134,71 @@ effectTest("R2-d a re-ask let go from staging never brings back the older answer
     expect(yield* shown(p2.id, "q1")).toBeNull();
     expect(yield* shown(p1.id, "q1")).toBe(1);
     expect(yield* shown(p2.id, "q599")).toBe(599);
+  }).pipe(Effect.provide(layer(10_000))),
+);
+
+/** Every write of a History answer row aborts while armed: a real storage fault inside SQLite. */
+const answerWrites = (armed: boolean) =>
+  Effect.gen(function* () {
+    yield* (yield* AuthorityDb)
+      .tx("test.answer-fault", (tx) =>
+        tx.all(
+          armed
+            ? sql`CREATE TRIGGER fail_answer_write BEFORE INSERT ON kv WHEN NEW.ns = 'history_answer'
+                BEGIN SELECT RAISE(ABORT, 'injected answer write failure'); END`
+            : sql`DROP TRIGGER fail_answer_write`,
+        ),
+      )
+      .pipe(Effect.orDie);
+  });
+
+effectTest(
+  "R2-e a storage fault while a question is asked again never resurrects its older answer",
+  () =>
+    Effect.gen(function* () {
+      const history = yield* CheckpointHistory;
+      yield* keepAnswer("q1", 1);
+      const p1 = yield* history.record(DOC, { kind: "captured" });
+
+      // The store refuses answer writes while q1 is asked again and the re-ask leaves staging.
+      yield* answerWrites(true);
+      yield* keepAnswer("q1", 2);
+      for (let i = 3; i < 600; i++) yield* keepAnswer(`q${i}`, i);
+      // A seal of another document is a FIFO barrier: every keep above has been taken by then.
+      yield* history.record(OTHER, { kind: "captured" });
+      // Still faulted, the seal is refused whole: no point shows anything, stale or not.
+      const refused = yield* Effect.flip(history.record(DOC, { kind: "captured" }));
+      expect(refused.problem).toBe("history.unavailable");
+      expect(yield* history.list(DOC)).toHaveLength(1);
+
+      yield* answerWrites(false);
+      const p2 = yield* history.record(DOC, { kind: "captured" });
+      expect(yield* shown(p2.id, "q1")).toBeNull();
+      expect(yield* shown(p1.id, "q1")).toBe(1);
+      expect(yield* shown(p2.id, "q599")).toBe(599);
+    }).pipe(Effect.provide(layer(10_000))),
+);
+
+effectTest("R2-f a re-ask the full keep queue drops never resurrects its older answer", () =>
+  Effect.gen(function* () {
+    const history = yield* CheckpointHistory;
+    yield* keepAnswer("q1", 1);
+    const p1 = yield* history.record(DOC, { kind: "captured" });
+    // Small asks with no yield between them fill the keep queue; the re-ask of q1 comes last.
+    const small = (argsKey: string, i: number) =>
+      history.keep(
+        DOC,
+        { read: "space.query", argsKey, answer: { ...answer(i), value: i }, inputs: NO_INPUTS },
+        [],
+      );
+    yield* Effect.forEach(
+      Array.from({ length: MAX_KEEP_QUEUE }, (_, i) => i + 3),
+      (i) => small(`q${i}`, i),
+      { discard: true },
+    );
+    yield* small("q1", 2);
+    const p2 = yield* history.record(DOC, { kind: "captured" });
+    expect(yield* shown(p2.id, "q1")).toBeNull();
+    expect(yield* shown(p1.id, "q1")).toBe(1);
   }).pipe(Effect.provide(layer(10_000))),
 );

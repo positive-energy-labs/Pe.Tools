@@ -641,13 +641,12 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             .from(peDbSchema.kv)
             .where(eq(peDbSchema.kv.ns, "history_point"))
             .all().length,
-          // Sealed answers only: a re-ask before a refused seal leaves its `withdrawn` mark.
+          // A refused seal writes no answer row, not even a `withdrawn` one.
           pubs: db
-            .select({ value: peDbSchema.kv.value })
+            .select({ key: peDbSchema.kv.key })
             .from(peDbSchema.kv)
             .where(eq(peDbSchema.kv.ns, "history_answer"))
-            .all()
-            .filter((row) => !row.value.includes('"withdrawn"')).length,
+            .all().length,
         }));
         expect(kvCounts.points).toBe(keptCount);
         expect(kvCounts.pubs).toBe(keptCount);
