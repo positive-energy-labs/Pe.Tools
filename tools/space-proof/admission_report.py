@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run as R  # noqa: E402
 import verbs as V  # noqa: E402
+from scene_accuracy import decode_psc1  # noqa: E402
 
 LOAD_WEIGHT = 0.125
 
@@ -40,7 +41,7 @@ def scene_census(artifact_id):
     path = R.cache() / f"{artifact_id}.bin"
     if not path.exists():
         return None
-    meta = R.decode_psc1(path.read_bytes())
+    meta = decode_psc1(path.read_bytes())
     focus, context = Counter(), Counter()
     for e in meta["elements"]:
         side = focus if e["focus"] else context

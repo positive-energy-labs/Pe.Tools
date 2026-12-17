@@ -294,6 +294,10 @@ def run_scene_sequence(
 
         validated["slice"] = step
         slices.append(validated)
+        # A later slice answers for the whole scene so far: fewer elements than before is lost progress, even when final.
+        if prev_elements is not None and isinstance(validated["elements"], int) and validated["elements"] < prev_elements:
+            error = f"Slice {step} lost prior progress: elements {prev_elements} -> {validated['elements']}."
+            break
         work = validated["work"]
         longest_hold = max(longest_hold, work["longestApiHoldMilliseconds"])
         cumulative_hold += work["cumulativeApiHoldMilliseconds"]
@@ -1471,11 +1475,20 @@ def run_selftest() -> int:
     tri_mismatch = evaluate_gate(fewer_triangles, cold_inc, warm_ss_reps, warm_inc_reps, post_edit)
     assert tri_mismatch["decision"] == "INVALID" and "triangles" in tri_mismatch["verdictLine"], tri_mismatch
 
+    # 16. A slice that answers fewer elements than the slice before it lost prior progress, even as the final slice.
+    shrinking = [
+        _fake_outcome(complete=False, limit_reason="slice-budget", deferred=4, elements=9),
+        _fake_outcome(complete=True, limit_reason=None, deferred=0, elements=7),
+    ]
+    lost = run_scene_sequence(lambda s: (0, shrinking[s - 1], "", 100.0))
+    assert lost["status"] == "invalid" and "lost prior progress: elements 9 -> 7" in (lost["error"] or ""), lost
+
     print(
         json.dumps(
             {
                 "selftest": "ok",
-                "cases": 15,
+                "cases": 16,
+                "lostProgressError": lost["error"],
                 "unloadedLinksLine": linked_gate["verdictLine"],
                 "sceneMismatchLine": mismatch["verdictLine"],
                 "scopeMismatchLine": scope_mismatch["verdictLine"],

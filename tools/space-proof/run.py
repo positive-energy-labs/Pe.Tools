@@ -1,5 +1,9 @@
 """Space proof harness: MAP "Proof gate" in one command, on the three local model copies.
 
+RETIRED as a drive: the `run` verb reads the retired `ducts.snapshot` route; j0_check.py rejects any run that calls
+either. J0 drives picture.ts and j0_check.py. This module stays the live Session, backend-host and peak-sampler library
+for verbs.py and admission.py; its pure PSC1/accuracy half lives in scene_accuracy.py and the slot order in slot.py.
+
     python tools/space-proof/run.py run   [--models chadds,cleremont,manuella] [--label L] [--baseline DIR]
                                           [--context overview|meshes] [--pin] [--cold-each] [--settle S] [--plan]
     python tools/space-proof/run.py diff  <runDirA> <runDirB>        A = baseline, B = candidate
@@ -16,17 +20,17 @@ Results: .artifacts/accept/space-proof/<commit>-<utc>/results.json + results.md 
 Focus ids are pinned in fixture.json (the raw snapshot's `scopeOf` members); drift against the live snapshot is reported. The page
 also sends connector stubs, so its focus is a superset (Chadds EX 7: 108 members + 45 stubs = 153); each pin records the page's count.
 """
-import argparse, datetime, hashlib, json, math, os, struct, subprocess, sys, threading, time
+import argparse, hashlib, json, os, subprocess, sys, threading, time
 from pathlib import Path
 
 import psutil
 
+from scene_accuracy import accuracy, census, decode_psc1, frame_items, page_requests
+from slot import LOCK, ROOT, SID, acquire_slot, slot_log, utc
+
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[1]
-ROOT = Path(subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=CHECKOUT, capture_output=True, text=True).stdout.strip()).resolve().parent
 DETACHED = ROOT / ".artifacts" / "revit" / "detached"
-LOCK = ROOT / ".artifacts" / "locks" / "revit-slot-1"
-ORDER = LOCK.parent / "ORDER"
 # Custody and isolation come from the environment so an agent with its own session id or acceptance-isolated product home
 # (PE_TOOLS_PRODUCT_HOME, inherited by every child) runs this unchanged: PE_PROOF_STATE_ROOT (required), PE_PROOF_SESSION, PE_PROOF_CACHE (the space-scenes
 # dir the host publishes into), PE_PROOF_KEEP_HOST=1 (the caller owns and stops its own host).
@@ -43,7 +47,6 @@ def cache():
     return Path(os.environ.get("PE_PROOF_CACHE") or state_root() / "cache" / "space-scenes")
 
 
-SID = os.environ.get("PE_PROOF_SESSION", "probe-h")
 MIN_FREE_GIB = float(os.environ.get("PE_PROOF_MIN_FREE_GIB", 10))
 GUARD_FLOOR_GIB = 3
 MODELS = {
@@ -58,146 +61,6 @@ MIB = 2**20
 
 def git(*args):
     return subprocess.run(["git", *args], cwd=CHECKOUT, capture_output=True, text=True).stdout.strip()
-
-
-def utc():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-
-
-def slot_log(message):
-    with (LOCK.parent / "QUEUE.txt").open("a", encoding="utf8") as stream:
-        stream.write(f"\n{SID} {CHECKOUT.name} {utc()}: {message}\n")
-
-
-def acquire_slot():
-    # ORDER is the sole admission authority. QUEUE.txt is only the human log.
-    lines = ORDER.read_text(encoding="utf-8-sig").splitlines()
-    if not lines or lines[0] != SID:
-        raise RuntimeError(f"Not {SID}'s turn: ORDER starts with {lines[:1]}")
-    LOCK.mkdir()  # atomic; never adopt another owner's directory
-    try:
-        lines = ORDER.read_text(encoding="utf-8-sig").splitlines()
-        if not lines or lines[0] != SID:
-            raise RuntimeError("ORDER changed before acquisition; no session started")
-        ORDER.write_text("\n".join(lines[1:]) + ("\n" if len(lines) > 1 else ""), encoding="utf8")
-    except Exception:
-        LOCK.rmdir()  # this call's newly created, still-empty directory only
-        raise
-    (LOCK / "holder").write_text(f"{SID} harness {CHECKOUT.name} {utc()}\n")
-    slot_log("TAKING slot-1")
-
-
-# ---------------------------------------------------------------- PSC1 + accuracy (pure, no Revit)
-
-def decode_psc1(blob: bytes):
-    if blob[:4] != b"PSC1":
-        raise ValueError("not PSC1")
-    n = struct.unpack("<i", blob[4:8])[0]
-    return json.loads(blob[8:8 + n])
-
-
-def census(meta):
-    """Counts of what the artifact drew: representation x focus, and kept per source x category x representation."""
-    by_rep, by_source = {}, {}
-    for e in meta["elements"]:
-        side = "focus" if e["focus"] else "context"
-        by_rep.setdefault(e["representation"], {"focus": 0, "context": 0})[side] += 1
-        h = e["handle"]
-        key = f'{h["linkInstanceId"] if h["linkInstanceId"] is not None else "host"}|{h["category"]}|{e["representation"]}'
-        by_source[key] = by_source.get(key, 0) + 1
-    return {"byRepresentation": by_rep, "bySourceCategoryRepresentation": dict(sorted(by_source.items(), key=lambda kv: -kv[1]))}
-
-
-def frame_items(meta):
-    """Non-focus elements, in artifact order: the questions for the in-Revit frame pass."""
-    return [e for e in meta["elements"] if not e["focus"]]
-
-
-def _yaw(v):
-    return math.degrees(math.atan2(v[1], v[0]))
-
-
-def _angdiff(a, b, mod):
-    d = abs(a - b) % mod
-    return min(d, mod - d)
-
-
-def _dot(a, b):
-    return abs(sum(x * y for x, y in zip(a, b)))
-
-
-def oriented_box_agrees(box, row):
-    """An oriented-box element carries its element's own axes (step 3 contract: center, axisX/Y/Z, halfSize).
-    Instance frame: every box axis lies along a distinct basis vector of the placed total transform (full 3D, roll included).
-    Line frame: some box axis lies along the location line. None when the contract fields or the frame are absent."""
-    ax = [box.get("axisX"), box.get("axisY"), box.get("axisZ")]
-    v = row[6] if len(row) > 6 else []
-    if any(a is None for a in ax):
-        return None
-    c = math.cos(math.radians(1))
-    if row[1] == 1 and len(v) == 9:
-        basis = [v[0:3], v[3:6], v[6:9]]
-        used = set()
-        for a in ax:
-            hit = next((i for i, b in enumerate(basis) if i not in used and _dot(a, b) >= c), None)
-            if hit is None:
-                return False
-            used.add(hit)
-        return True
-    if row[1] == 2 and len(v) == 9:
-        return any(_dot(a, v[6:9]) >= c for a in ax)
-    return None
-
-
-def run_agrees(run, row, tol=0.02):
-    """A straight run's endpoints are the location line's endpoints (host ft), in either order."""
-    v = row[6] if len(row) > 6 else []
-    if row[1] != 2 or len(v) != 9 or not run or "start" not in run:
-        return None
-    s, e = run["start"], run["end"]
-    d = lambda p, q: max(abs(x - y) for x, y in zip(p, q))
-    return (d(s, v[0:3]) <= tol and d(e, v[3:6]) <= tol) or (d(s, v[3:6]) <= tol and d(e, v[0:3]) <= tol)
-
-
-def accuracy(meta, frames):
-    """Share of non-focus elements drawn axis-aligned (box) while their own frame is rotated, read from `frames` rows."""
-    items = frame_items(meta)
-    rows = {r[0]: r for r in frames["rows"]}
-    z = lambda: {"nonFocus": 0, "rotated": 0, "rotatedBoxes": 0, "unknownFrame": 0}
-    out = {**z(), "tally": {}, "bySource": {}, "orientedBoxChecked": 0, "orientedBoxMismatch": 0, "runChecked": 0, "runMismatch": 0}
-    kinds = {}
-    for i, e in enumerate(items):
-        r = rows.get(i, [i, 0, -1, 0, 0, 0, []])
-        kind, rot, rep = r[1], r[2], e["representation"]
-        src = str(e["handle"]["linkInstanceId"] if e["handle"]["linkInstanceId"] is not None else "host")
-        bucket = out["bySource"].setdefault(src, z())
-        kinds[kind] = kinds.get(kind, 0) + 1
-        t = out["tally"].setdefault(rep, {"rotated": 0, "square": 0, "unknown": 0})
-        t["rotated" if rot == 1 else "square" if rot == 0 else "unknown"] += 1
-        box = e.get("orientedBox") if rep == "oriented-box" else None
-        for b in (out, bucket):
-            b["nonFocus"] += 1
-            if rot == 1:
-                b["rotated"] += 1
-                b["rotatedBoxes"] += bool(box and box["frame"] == "bounds")
-            elif rot == -1:
-                b["unknownFrame"] += 1
-        if box and box["frame"] == "symbol":
-            ok = oriented_box_agrees(box, r)
-            if ok is not None:
-                out["orientedBoxChecked"] += 1
-                out["orientedBoxMismatch"] += not ok
-        if rep == "run":
-            ok = run_agrees(e.get("run"), r)
-            if ok is not None:
-                out["runChecked"] += 1
-                out["runMismatch"] += not ok
-    share = lambda b: b["rotatedBoxes"] / b["rotated"] if b["rotated"] else None
-    out["shareRotatedDrawnAxisAligned"] = share(out)
-    for b in out["bySource"].values():
-        b["shareRotatedDrawnAxisAligned"] = share(b)
-    out["frameKinds"] = {"none": kinds.get(0, 0), "instance": kinds.get(1, 0), "line": kinds.get(2, 0), "curved": kinds.get(3, 0), "geometrySample": kinds.get(4, 0)}
-    return out
 
 
 # ---------------------------------------------------------------- Revit driving
@@ -358,16 +221,6 @@ def load_artifact(art):
     if hashlib.sha256(blob).hexdigest() != art["id"]:
         raise ValueError("artifact bytes do not hash to their id")
     return blob
-
-
-def page_requests(ids, context):
-    """The two calls the /ducts model picture makes with its default `halo` layer on (main `df45210a`): scene/picture/picture.tsx
-    `captureRequest` (sorted ids, maxTriangles 3,000,000, radius = page `contextRadiusFt`, default 10 in host-contracts/agent
-    routes/picture.ts; scene/host.ts's 15 is never used by the picture), then scene/picture/read.ts `useCapture` (focus first with
-    padding 0 and `none`, context after focus arrives). The ids are the pinned members, not the page's members + stubs."""
-    base = {"elementIds": ids, "maxTriangles": 3_000_000}
-    return ({**base, "contextPaddingFt": 0, "focusOnly": True, "contextRepresentation": "none"},
-            {**base, "contextPaddingFt": 10, "focusOnly": False, "contextRepresentation": context})
 
 
 def run_model(name, args, out: Path, fixture, results):

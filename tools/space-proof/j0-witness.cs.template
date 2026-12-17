@@ -1,0 +1,69 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+
+// J0 native witness. Read-only. Run BEFORE any product output (tools/space-proof/j0_check.py witness).
+// Names one physical subject of the duct system natively (the pinned id, else the j0.json rule), and censuses link
+// placements: loaded state, and whether each total transform is rotated. With an empty system, returns the populated
+// duct-system roster only so the driver can choose Walden's systems natively.
+// Every coordinate is host internal feet; a box is the element's own box through its transform, as axis-aligned corners.
+const string SystemName = @"__SYSTEM__";
+const long Pinned = __PINNED__;
+var before = doc.IsModified;
+static double[] Box(BoundingBoxXYZ b) {
+    var t = b.Transform;
+    var c = new[] { b.Min.X, b.Max.X }.SelectMany(x => new[] { b.Min.Y, b.Max.Y }.SelectMany(y =>
+        new[] { b.Min.Z, b.Max.Z }.Select(z => t.OfPoint(new XYZ(x, y, z))))).ToList();
+    return [c.Min(p => p.X), c.Min(p => p.Y), c.Min(p => p.Z), c.Max(p => p.X), c.Max(p => p.Y), c.Max(p => p.Z)];
+}
+static bool Square(XYZ v) => Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))) >= Math.Cos(0.5 * Math.PI / 180);
+static bool HasSolid(GeometryElement g) => g is not null && g.Any(o => o switch {
+    Solid s => s.Volume > 1e-9,
+    GeometryInstance gi => HasSolid(gi.GetInstanceGeometry()),
+    _ => false
+});
+
+var systems = new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystem)).Cast<MechanicalSystem>().ToList();
+var placements = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().Select(l => {
+    var type = doc.GetElement(l.GetTypeId()) as RevitLinkType;
+    var t = l.GetTotalTransform();
+    return new {
+        linkUniqueId = l.UniqueId, linkInstanceId = l.Id.Value, name = l.Name,
+        loaded = type is not null && RevitLinkType.IsLoaded(doc, type.Id) && l.GetLinkDocument() is not null,
+        rotated = !(Square(t.BasisX) && Square(t.BasisY) && Square(t.BasisZ))
+    };
+}).ToList();
+if (SystemName.Length == 0) {
+    Result(new {
+        roster = systems.Select(s => new { name = s.Name, members = s.DuctNetwork.Size }).Where(s => s.members > 0)
+            .OrderByDescending(s => s.members).ThenBy(s => s.name, StringComparer.Ordinal).ToList(),
+        placements
+    });
+} else {
+    var system = systems.FirstOrDefault(s => s.Name == SystemName) ?? throw new InvalidOperationException($"No duct system named {SystemName}");
+    var members = system.DuctNetwork.Cast<Element>().ToList();
+    var chosen = Pinned > 0
+        ? doc.GetElement(new ElementId(Pinned)) ?? throw new InvalidOperationException($"Pinned witness {Pinned} is not in the host")
+        : members.OfType<Duct>().OrderByDescending(d => (d.Location as LocationCurve)?.Curve.Length ?? 0).ThenBy(d => d.Id.Value).FirstOrDefault()
+          ?? throw new InvalidOperationException($"{SystemName} has no Duct");
+    var box = chosen.get_BoundingBox(null);
+    var curve = (chosen.Location as LocationCurve)?.Curve;
+    var point = (chosen.Location as LocationPoint)?.Point;
+    if (doc.IsModified != before) throw new InvalidOperationException("IsModified changed");
+    Result(new {
+        system = SystemName,
+        rule = Pinned > 0 ? "pinned" : "longest Duct of the system by location-curve length, ties by lowest id",
+        elementId = chosen.Id.Value, uniqueId = chosen.UniqueId, linkUniqueId = (string)null,
+        category = chosen.Category?.Name, categoryType = chosen.Category?.CategoryType.ToString(), elementClass = chosen.GetType().Name,
+        isType = chosen is ElementType, viewSpecific = chosen.ViewSpecific,
+        hasSolid = HasSolid(chosen.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine })),
+        memberOfSystem = members.Any(m => m.Id == chosen.Id),
+        systemOfElement = (chosen as MEPCurve)?.MEPSystem?.Name,
+        box = box is null ? null : Box(box),
+        location = curve is not null ? new[] { curve.GetEndPoint(0), curve.GetEndPoint(1) }.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()
+            : point is not null ? new[] { point.X, point.Y, point.Z } : null,
+        placements
+    });
+}

@@ -72,6 +72,8 @@ export function record(page: BrowserPage, target: string) {
   const active = new Map<string, Call>();
   const ids = new Map<Call, ReadonlySet<number>>();
   const inspecting = new Set<Call>();
+  // Each artifact's element rows, kept out of the receipt: a pick records only its own subject's row.
+  const rows = new Map<Call, { handle: { elementId: number; linkInstanceId?: number | null }; [k: string]: unknown }[]>();
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   async function inspect(c: Call) {
@@ -79,6 +81,7 @@ export function record(page: BrowserPage, target: string) {
     try {
       if (c.operation === "artifact") {
         const meta = await psc1Metadata(c.url, c.headers ?? {});
+        rows.set(c, meta.elements ?? []);
         c.sources = (meta.sources ?? []).map((s: Record<string, unknown>) => ({ placement: s.placement, documentKey: s.documentKey,
           linkInstanceId: s.linkInstanceId, state: s.state, name: s.name }));
         c.evidenceSources = (meta.evidence?.sources ?? []).map((o: Record<string, unknown>) => ({ placement: o.placement,
@@ -191,5 +194,12 @@ export function record(page: BrowserPage, target: string) {
     return { count: requests.length, pictureCount: picture.length, sceneRecaptures, artifactRefetches, ductsRereads,
       aborted, scenes, duplicates, inFlight: [...active.keys()], requests };
   }
-  return { calls, proof, slice, stop };
+  /** The latest artifact's rows for these host element ids: handle, representation and host-internal-ft bounds. */
+  function subject(hit: readonly number[]) {
+    const artifact = calls.findLast(c => rows.has(c));
+    return (artifact ? rows.get(artifact)! : []).filter(r => hit.includes(r.handle.elementId) && r.handle.linkInstanceId == null)
+      .map(r => ({ artifact: new URL(artifact!.url).pathname.split("/").at(-2), handle: r.handle,
+        representation: r.representation, focus: r.focus, bounds: r.bounds }));
+  }
+  return { calls, proof, slice, subject, stop };
 }
