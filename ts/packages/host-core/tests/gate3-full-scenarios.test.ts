@@ -1,6 +1,8 @@
 import {
   bindWork,
+  canonicalRouteInput,
   documentKeySchema,
+  readWorks,
   type Claim,
   type DocumentKey,
   type WorkKey,
@@ -2272,6 +2274,63 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           ),
         ).toMatchObject({ status: 409, problem: "history.unavailable" });
         expect(yield* Ref.get(liveReadCountB)).toBe(0);
+      }),
+  );
+
+  effectTest(
+    "a second capture keeps the original 400 CFM reading alongside revision 2 Work at 999 CFM",
+    () =>
+      Effect.gen(function* () {
+        // Witness the input at evaluation. The saved answer's Work dep names only the key.
+        const revisionsRead = yield* Ref.make<readonly number[]>([]);
+        const rooms = defineRead({
+          key: "gate3.rooms",
+          input: z.object({ target: documentKeySchema }),
+          run: ({ target }) =>
+            Effect.gen(function* () {
+              const work = yield* (yield* WorkRead).get(bindWork("rooms", target));
+              yield* Ref.update(revisionsRead, (seen) => [...seen, work.revision]);
+              return work.doc;
+            }),
+        });
+        const { a } = yield* bootTwoHosts(
+          { name: "capture", core: { reads: [rooms] } },
+          { name: "independent" },
+        );
+        const owner = yield* identifyOn(a, OWNER);
+        const by = yield* mintWriter(a, owner);
+        const work = Context.get(a.ctx, WorkWrite);
+        const door = Context.get(a.ctx, ReadDoor);
+        const history = Context.get(a.ctx, CheckpointHistory);
+        const request = { read: rooms.key, args: { target: DOC } };
+        const original = { rooms: [{ id: "r1", cfm: 400 }] };
+        const edited = { rooms: [{ id: "r1", cfm: 999 }] };
+
+        yield* work.put(ROOMS_WORK, { doc: original, expectedRevision: 0 }, by);
+        const answer = yield* door
+          .value(request)
+          .pipe(Effect.provideService(RequestIdentity, owner));
+        expect(answer.value).toEqual(original);
+        expect(readWorks(answer.deps)).toEqual([ROOMS_WORK]);
+        const first = yield* history.record(DOC, { kind: "captured" });
+        yield* work.put(ROOMS_WORK, { doc: edited, expectedRevision: 1 }, by);
+        const second = yield* history.record(DOC, { kind: "captured" });
+
+        for (const [point, revision, doc] of [
+          [first, 1, original],
+          [second, 2, edited],
+        ] as const) {
+          const saved = Option.getOrThrow(yield* history.at(point.id));
+          expect(saved.work).toEqual([{ key: ROOMS_WORK, revision, doc }]);
+          expect(saved.publications).toEqual([
+            { read: rooms.key, argsKey: canonicalRouteInput(request.args), answer },
+          ]);
+          const replay = yield* door
+            .value({ ...request, at: point.id })
+            .pipe(Effect.provideService(RequestIdentity, owner));
+          expect(replay).toEqual(answer);
+        }
+        expect(yield* Ref.get(revisionsRead)).toEqual([1]);
       }),
   );
 });
