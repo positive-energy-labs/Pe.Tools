@@ -39,7 +39,7 @@ import {
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import type { mintContext } from "../src/page-identity.ts";
-import { settle } from "./effect-test.ts";
+import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 
 const SESSION = "revit-space-session";

@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
-import { settle } from "./effect-test.ts";
+import { settle } from "./settle.ts";
 import {
   IDENTITY,
   REFLECTED_LINK,

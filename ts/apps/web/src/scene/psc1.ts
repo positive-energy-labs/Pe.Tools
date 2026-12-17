@@ -7,7 +7,7 @@ import { SceneMeshes, type SceneInstance } from "@pe/web-kernel/scene/types";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { Bounds, ScenePrimitive } from "@pe/web-kernel/scene/types";
 import { assertLevels } from "./levels";
-import { spaceElementKey } from "@pe/host-contracts/agent";
+import { sceneElementKey } from "./proposed";
 
 /** The artifact's metadata, as the op declares it. */
 export type Psc1Metadata = RevitDetailSpaceScene.Artifact.SceneMetadata;
@@ -186,11 +186,7 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
       throw Error("Linked scene element has no link UniqueId");
     const source = byPlacement.get(h.linkInstanceUniqueId ?? null);
     return {
-      key: spaceElementKey({
-        uniqueId: h.uniqueId,
-        hostDocumentKey: metadata.evidence.documentKey,
-        linkInstanceUniqueId: h.linkInstanceUniqueId,
-      }),
+      key: sceneElementKey(h, metadata.evidence.documentKey),
       // A linked element's id means nothing to the host document's selection.
       revitId: link === null ? h.elementId : null,
       sourceElementId: h.elementId,

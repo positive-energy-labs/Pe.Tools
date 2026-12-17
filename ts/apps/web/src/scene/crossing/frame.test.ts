@@ -6,6 +6,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { elementIndex } from "@pe/web-kernel/element-index";
+import { OBSERVED } from "#/scene/design";
 import { sceneQuestion } from "#/scene/picture/read";
 import { sceneFocusRequest } from "#/scene/scene-source";
 import {
@@ -78,7 +79,7 @@ describe("crossing geometry & pin contract", () => {
   test("sceneQuestion forwards every requested focus member without dropping unresolved ids", () => {
     const elements = elementIndex([{ elementId: 101, uniqueId: "uid-101" }]);
     const req = sceneFocusRequest([101, 202], false, 10, "meshes");
-    const ask = sceneQuestion("doc-a" as DocumentKey, 5, req, elements, null);
+    const ask = sceneQuestion("doc-a" as DocumentKey, 5, req, elements, null, OBSERVED);
     expect(ask).not.toBeNull();
     expect(ask!.kind).toBe("query");
     const scene = (ask as Extract<NonNullable<typeof ask>, { kind: "query" }>).request.question
@@ -93,6 +94,7 @@ describe("crossing geometry & pin contract", () => {
       sceneFocusRequest([303], false, 10, "overview"),
       elements,
       null,
+      OBSERVED,
     );
     expect(allMissing).not.toBeNull();
     const missingScene = (allMissing as Extract<NonNullable<typeof allMissing>, { kind: "query" }>)
