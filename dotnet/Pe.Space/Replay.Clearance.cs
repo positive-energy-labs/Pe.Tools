@@ -83,16 +83,18 @@ public static partial class SpaceReplay {
         out Vec3[] points,
         out SweepPath? sweep,
         out Filter filter,
-        out SubjectExclusion? launchElement,
         out string? error
     ) {
         points = [];
         sweep = null;
         filter = Filter.Default;
-        launchElement = null;
         if (req is null) { error = "Clearance question requires a SweepClearanceRequest payload."; return false; }
-        return TryParseSweepCore(null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter, req.LaunchElement,
-            out points, out sweep, out filter, out launchElement, out error);
+        if (req.UnknownFields() is { Count: > 0 } extra) {
+            error = $"Unknown clearance field(s): {string.Join(", ", extra)}.";
+            return false;
+        }
+        return TryParseSweepCore(null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            out points, out sweep, out filter, out error);
     }
 
     private static bool TryParseSweepQuestion(
@@ -100,17 +102,19 @@ public static partial class SpaceReplay {
         out Vec3[] points,
         out SweepPath? sweep,
         out Filter filter,
-        out SubjectExclusion? launchElement,
         out string? error
     ) {
         points = [];
         sweep = null;
         filter = Filter.Default;
-        launchElement = null;
         if (req is null) { error = "Sweep question requires a SweepRequest payload."; return false; }
+        if (req.UnknownFields() is { Count: > 0 } extra) {
+            error = $"Unknown sweep field(s): {string.Join(", ", extra)}.";
+            return false;
+        }
         if (!TryResolveBoxRegion(req.Region, out var admitBox, out error)) return false;
-        return TryParseSweepCore(admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter, req.LaunchElement,
-            out points, out sweep, out filter, out launchElement, out error);
+        return TryParseSweepCore(admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            out points, out sweep, out filter, out error);
     }
 
     private static bool TryParseSweepCore(
@@ -120,17 +124,14 @@ public static partial class SpaceReplay {
         double heightFt,
         double clearanceFt,
         FilterRequest? filterRequest,
-        SubjectExclusion? rawLaunchElement,
         out Vec3[] points,
         out SweepPath? sweep,
         out Filter filter,
-        out SubjectExclusion? launchElement,
         out string? error
     ) {
         points = [];
         sweep = null;
         filter = Filter.Default;
-        launchElement = null;
         if (polyline is not { Length: >= 2 } || !TryReadPoints(polyline, out points)
             || !IsPositive(widthFt) || !IsPositive(heightFt) || !IsNonNegative(clearanceFt)) {
             error = "Sweep requires at least two finite points, positive width/height, and nonnegative clearance.";
@@ -145,66 +146,30 @@ public static partial class SpaceReplay {
             }
         }
         if (!TryParseFilter(filterRequest, out filter, out error)) return false;
-        if (rawLaunchElement is not null) {
-            if (string.IsNullOrWhiteSpace(rawLaunchElement.DocumentKey)
-                || rawLaunchElement.Placement is null
-                || string.IsNullOrWhiteSpace(rawLaunchElement.Placement.HostDocumentKey)
-                || string.IsNullOrWhiteSpace(rawLaunchElement.SubjectUniqueId)) {
-                error = "Launch element must name a documentKey, placement, and subjectUniqueId.";
-                return false;
-            }
-            launchElement = rawLaunchElement;
-        }
         sweep = new SweepPath(points, widthFt, heightFt, clearanceFt);
         return true;
     }
 
     private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
-        !TryParseClearance(req, out var points, out var sweep, out var filter, out var launchElement, out var error)
+        !TryParseClearance(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, launchElement, req!.ClearanceFt, asSweepKind: false);
+            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: false);
 
     private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) =>
-        !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var launchElement, out var error)
+        !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, filter, launchElement, req!.ClearanceFt, asSweepKind: true);
+            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: true);
 
     private static SpaceReplayResponse ExecuteSweepCore(
         ReplayContext ctx,
         Vec3[] points,
         SweepPath sweep,
         Filter filter,
-        SubjectExclusion? launchElement,
         double clearanceFt,
         bool asSweepKind
     ) {
         var askedRules = ctx.BuildAskedRules(filter, sweep.Scope, sweep.Reach);
         if (ctx.VerifyCoverage(sweep.Scope, askedRules) is { } coverageGap) return coverageGap;
-
-        var launchEval = new LaunchEvaluation(LaunchDecision.None);
-        if (launchElement is not null) {
-            var launchRows = new List<LaunchRow>();
-            foreach (var src in ctx.Sources) {
-                if (src.DocumentKey != launchElement.DocumentKey || src.Placement != launchElement.Placement) continue;
-                for (var r = 0; r < src.Rows.Length; r++) {
-                    var row = src.Rows[r];
-                    if (row.UniqueId != launchElement.SubjectUniqueId || row.Triangles <= 0) continue;
-                    if (row.Kind is not (PrimKind.Solid or PrimKind.Mesh)) continue;
-                    launchRows.Add(new LaunchRow(row, new ArraySegment<Triangle3>(src.Triangles, src.RowTriOffsets[r], row.Triangles)));
-                }
-            }
-            launchEval = SweepLaunch.EvaluateStartCapExit(points, sweep, launchRows);
-            if (launchRows.Count == 0) {
-                return ctx.Gap(SpaceReplayGapKind.Omitted, launchEval.Reason!, RegionGap.Omitted,
-                    placement: launchElement.Placement, subjectUniqueId: launchElement.SubjectUniqueId);
-            }
-        }
-
-        bool IsLaunchRow(ReplayedSource src, PrimRow row) =>
-            launchElement is not null
-            && src.DocumentKey == launchElement.DocumentKey
-            && src.Placement == launchElement.Placement
-            && row.UniqueId == launchElement.SubjectUniqueId;
 
         var activeSources = ctx.ActiveSources(filter);
         var trees = activeSources.Select(s => Bvh<Triangle3>.Build(s.Triangles)).ToArray();
@@ -240,15 +205,12 @@ public static partial class SpaceReplay {
 
         for (var segIdx = 0; segIdx < sweep.Segments.Count; segIdx++) {
             ctx.Cancellation.ThrowIfCancellationRequested();
-            var exemptLaunch = segIdx == 0 && launchEval.Decision == LaunchDecision.ExemptSegment0;
             SurfaceHit? bestHit = null;
             ReplayedSource? bestSource = null;
 
             for (var sIdx = 0; sIdx < activeSources.Count; sIdx++) {
                 var src = activeSources[sIdx];
-                var hit = sweep.Nearest(segIdx, trees[sIdx],
-                    prim => filter.Wants(src.Rows[prim], src.DocumentKey, src.Placement) && !(exemptLaunch && IsLaunchRow(src, src.Rows[prim])),
-                    out var examined);
+                var hit = sweep.Nearest(segIdx, trees[sIdx], prim => filter.Wants(src.Rows[prim], src.DocumentKey, src.Placement), out var examined);
                 totalExamined += examined;
                 if (hit is { } h && (bestHit is null || h.Gap < bestHit.Value.Gap)) {
                     bestHit = h;
@@ -273,9 +235,7 @@ public static partial class SpaceReplay {
                 foreach (var src in activeSources) {
                     for (var r = 0; r < src.Rows.Length; r++) {
                         var candRow = src.Rows[r];
-                        if (!filter.Wants(candRow, src.DocumentKey, src.Placement)
-                            || (exemptLaunch && IsLaunchRow(src, candRow))
-                            || !candRow.Box.Overlaps(segReach)) continue;
+                        if (!filter.Wants(candRow, src.DocumentKey, src.Placement) || !candRow.Box.Overlaps(segReach)) continue;
                         var bestRowGap = clearanceFt;
                         Vec3 bestRowPt = default;
                         var triStart = src.RowTriOffsets[r];
@@ -295,13 +255,15 @@ public static partial class SpaceReplay {
 
             // No surface hit within clearance: NEVER promote a surface miss inside an enclosing solid to CLEAR!
             var checkPoints = new[] { sweep.Segments[segIdx].Centre, points[segIdx], points[segIdx + 1] };
-            var containment = ctx.ClassifyPoints(activeSources, filter, checkPoints, exemptLaunch ? launchElement : null);
+            var containment = ctx.ClassifyPoints(activeSources, filter, checkPoints);
             if (containment.Verdict == PointContainmentVerdict.Inside && containment.Subject is { } subj && containment.Handle is { } enclosedHandle) {
                 var centre = sweep.Segments[segIdx].Centre.ToArray();
-                segments.Add(new SweepSegment(segIdx, "HIT", 0, enclosedHandle, centre,
+                // Report honest negative burial depth (strictly < 0) so enclosed runs never read as "touches" (0).
+                var signedDepth = Math.Min(Math.Round(-containment.BurialDepthFt, 6), -1e-6);
+                segments.Add(new SweepSegment(segIdx, "HIT", signedDepth, enclosedHandle, centre,
                     "enclosed-in-solid", containment.Reason ?? "Swept segment lies inside a closed solid."));
-                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || 0 < prev.DistanceFt) {
-                    obstructionsBySubject[subj] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", 0, centre, "enclosed-in-solid");
+                if (!obstructionsBySubject.TryGetValue(subj, out var prev) || signedDepth < prev.DistanceFt) {
+                    obstructionsBySubject[subj] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", signedDepth, centre, "enclosed-in-solid");
                 }
             } else if (containment.Verdict == PointContainmentVerdict.Unknown) {
                 segments.Add(new SweepSegment(segIdx, "UNKNOWN", null, containment.Handle, null,
@@ -317,13 +279,6 @@ public static partial class SpaceReplay {
             .Summarize();
         var complete = queryEvidence.HasCompleteCoverage();
         var hasBlocked = segments.Any(s => s.Verdict is "HIT" or "NEAR");
-        if (launchEval.Decision == LaunchDecision.Undecidable) {
-            var blockedByOther = obstructionsBySubject.Keys.Any(k => k != launchElement);
-            if (!blockedByOther) {
-                return ctx.Gap(SpaceReplayGapKind.Omitted, launchEval.Reason!, RegionGap.Omitted,
-                    placement: launchElement!.Placement, subjectUniqueId: launchElement.SubjectUniqueId);
-            }
-        }
         var hasUnknown = segments.Any(s => s.Verdict == "UNKNOWN");
         var verdict = hasBlocked
             ? (complete ? SweepClearanceVerdict.FullBlocked : SweepClearanceVerdict.SampledGap)
