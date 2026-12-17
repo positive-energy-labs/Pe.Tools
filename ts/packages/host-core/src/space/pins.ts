@@ -44,23 +44,46 @@ const sweepVerdictSchema = z.looseObject({
   obstructions: z.array(z.unknown()),
 });
 
+/** Placed launch element passed to Pe.Space's geometric start-cap exit rule for the pin's own subject. */
+interface LaunchElement {
+  readonly documentKey: string;
+  readonly placement: {
+    readonly hostDocumentKey: string;
+    readonly linkUniqueId: string | null;
+  };
+  readonly subjectUniqueId: string;
+}
+
 /**
  * The verdict Pe.Space gives for the pin's own path, swept with the caller's profile over the whole
- * pinned observation. The engine says `full-*` only over complete coverage; a pin whose picture
- * carries omissions is not complete either, so its `full-clear` stands as `sampled-gap`. A gap
- * (missing coverage, unread source, no executor) refuses the pin rather than weakening the claim.
+ * pinned observation. On pins, the host always sets `launchElement` to the pin's own verified
+ * subject (and refuses it from pin requests), so Pe.Space ignores only a clean outward start-cap
+ * exit at `path[0]` while still blocking any through-body penetration, interior start, grazing, or
+ * re-entry. The engine says `full-*` only over complete coverage; a pin whose picture carries
+ * omissions is not complete either, so its `full-clear` stands as `sampled-gap`. A gap (missing
+ * coverage, unread source, undecidable launch geometry, no executor) refuses the pin rather than
+ * weakening the claim.
  */
 const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
   input: Input,
   clearance: Extract<Input["measurement"], { derive: "clearance" }>["clearance"],
+  launchElement: LaunchElement,
   omitted: boolean,
 ) {
   const { basis, observationId } = input.selection;
+  const profile = {
+    widthFt: clearance.widthFt,
+    heightFt: clearance.heightFt,
+    clearanceFt: clearance.clearanceFt,
+  };
   const result = yield* querySpace(
     {
       observationId,
       basis,
-      question: { kind: "clearance", clearance: { ...clearance, polyline: input.path } },
+      question: {
+        kind: "clearance",
+        clearance: { ...profile, polyline: input.path, launchElement },
+      },
     },
     null,
   );
@@ -76,7 +99,7 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
     verdict: verdict === "full-clear" && omitted ? "sampled-gap" : verdict,
     valueFt: minClearanceFt ?? null,
     method: "engine-sweep",
-    clearance,
+    clearance: profile,
     obstructions,
   } satisfies Measurement;
 });
@@ -107,6 +130,8 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   const sources = placed.safeParse(manifest.replay.sources);
   if (
     !source?.basis ||
+    ref.keyKind !== "UniqueId" ||
+    typeof ref.key !== "string" ||
     (ref.source && ref.source !== source.basis.key) ||
     (ref.placement && (ref.placement.host !== basis.key || ref.placement.links.length !== 1)) ||
     !sources.data?.some(
@@ -170,9 +195,17 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
       if ((merged.get(key)?.count ?? 0) < gap.count) merged.set(key, gap);
   }
 
+  const launchElement: LaunchElement = {
+    documentKey: source.basis.key,
+    placement: {
+      hostDocumentKey: source.placement.hostDocumentKey,
+      linkUniqueId: source.placement.linkUniqueId,
+    },
+    subjectUniqueId: ref.key,
+  };
   const measurement: Measurement =
     "derive" in input.measurement
-      ? yield* deriveVerdict(input, input.measurement.clearance, merged.size > 0)
+      ? yield* deriveVerdict(input, input.measurement.clearance, launchElement, merged.size > 0)
       : { ...input.measurement, by: "caller" };
   const parsed = spacePinSchema.safeParse({
     ...input,

@@ -4,8 +4,9 @@
  * the reviewed base, so the same file proves red there and green here.
  */
 import { spaceElementKey, spacePinInputSchema } from "@pe/host-contracts/agent";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { expect } from "vite-plus/test";
+import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { sha256Hex } from "../src/index.ts";
 import { saveSpacePin } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
@@ -40,10 +41,16 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
       },
     };
     expect(spacePinInputSchema.safeParse(derive).success).toBe(true);
-    // The caller names the swept profile only: no filter narrows the engine's world, no key rides along.
+    // The caller names the swept profile only: no filter or launchElement narrows the engine's world, no key rides along.
+    const launchSubject = {
+      documentKey: KEY,
+      placement: PLACED.placement,
+      subjectUniqueId: "duct",
+    };
     for (const extra of [
       { filter: { categories: ["No Such Category"] } },
       { filter: { exclusions: [] } },
+      { launchElement: launchSubject },
       { verdict: "full-clear" },
       { polyline: [[0, 0, 0]] },
     ]) {
@@ -56,6 +63,15 @@ effectTest("CE1 a caller can never assert a full verdict; only the host derives 
       };
       expect(spacePinInputSchema.safeParse(laundered).success).toBe(false);
     }
+    expect(
+      spacePinInputSchema.safeParse({
+        ...derive,
+        measurement: { ...derive.measurement, launchElement: launchSubject },
+      }).success,
+    ).toBe(false);
+    expect(spacePinInputSchema.safeParse({ ...derive, launchElement: launchSubject }).success).toBe(
+      false,
+    );
     expect((yield* Effect.flip(pinned(spacePinInputSchema.parse(derive)))).status).toBe(503);
     // A sample stays a sample, marked as the caller's.
     const sampled = yield* pinned(spacePinInputSchema.parse(body));
@@ -162,4 +178,83 @@ effectTest("CE5 a caller omission for another document or of count 0 refuses", (
           .status,
       ).toBe(409);
   }).pipe(Effect.provide(boot())),
+);
+
+effectTest(
+  "direct saveSpacePin ignores caller-smuggled launchElement/filter and always launches from the pin subject",
+  () => {
+    const seen: unknown[] = [];
+    const spyRunner = Layer.mergeAll(
+      Layer.succeed(
+        SpaceRunner,
+        SpaceRunner.of({
+          replay: ({ request }) =>
+            Effect.sync(() => {
+              seen.push(request);
+              const { snapshot: s } = request as { snapshot: { observationId: string } };
+              return {
+                schemaVersion: 1,
+                status: "answered",
+                provenance: { observationId: s.observationId },
+                clearance: { verdict: "full-blocked", minClearanceFt: -0.5, obstructions: [] },
+              };
+            }),
+        }),
+      ),
+      SpaceStagingInbox.unavailable,
+    );
+    return Effect.gen(function* () {
+      const scene = psc1({});
+      const record = yield* observe({ scene });
+      const body = pinBody(record.observationId, sha256Hex(scene));
+      // Bypass Zod to prove deriveVerdict itself never forwards caller filter/launchElement.
+      const smuggled = {
+        ...body,
+        measurement: {
+          derive: "clearance",
+          clearance: {
+            widthFt: 1,
+            heightFt: 1,
+            clearanceFt: 0.1,
+            launchElement: {
+              documentKey: KEY,
+              placement: PLACED.placement,
+              subjectUniqueId: "duct",
+            },
+            filter: {
+              exclusions: [
+                { documentKey: KEY, placement: PLACED.placement, subjectUniqueId: "wall" },
+              ],
+            },
+          },
+        },
+      };
+      const saved = yield* pinned(smuggled);
+      expect(saved.measurement).toEqual({
+        by: "host",
+        verdict: "full-blocked",
+        valueFt: -0.5,
+        method: "engine-sweep",
+        clearance: { widthFt: 1, heightFt: 1, clearanceFt: 0.1 },
+        obstructions: [],
+      });
+      expect(seen).toHaveLength(1);
+      const q = (seen[0] as { question: { kind: string; clearance: Record<string, unknown> } })
+        .question;
+      expect(q).toEqual({
+        kind: "clearance",
+        clearance: {
+          widthFt: 1,
+          heightFt: 1,
+          clearanceFt: 0.1,
+          polyline: body.path,
+          launchElement: {
+            documentKey: KEY,
+            placement: PLACED.placement,
+            subjectUniqueId: "wall",
+          },
+        },
+      });
+    }).pipe(Effect.provide(boot(spyRunner)));
+  },
 );
