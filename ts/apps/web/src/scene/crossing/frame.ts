@@ -7,7 +7,6 @@
  */
 import { z } from "zod";
 import {
-  spaceElementKey,
   type SceneSection,
   type spacePinInputSchema,
   type spacePinMeasurementSchema,
@@ -15,6 +14,7 @@ import {
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
+import { sceneElementKey } from "#/scene/proposed";
 import type { Psc1Metadata } from "#/scene/psc1";
 
 export type Point = readonly [number, number, number];
@@ -93,6 +93,8 @@ export const sweepAnswerSchema = z.looseObject({
             linkUniqueId: z.string().nullish(),
           }),
         }),
+        /** The engine's handle; `proposal` names the proposed edit the obstruction comes from. */
+        handle: z.looseObject({ proposal: z.string().nullish() }).optional(),
         distanceFt: z.number(),
       }),
     )
@@ -127,13 +129,16 @@ export const freeAirStart = (
   return [x + nx * off, y + ny * off, z + nz * off];
 };
 
-/** The scene's own element key for an obstruction the engine names. */
-export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number]) =>
-  spaceElementKey({
-    uniqueId: subject.subjectUniqueId,
-    hostDocumentKey: subject.placement.hostDocumentKey,
-    linkInstanceUniqueId: subject.placement.linkUniqueId,
-  });
+/** The scene's own element key for an obstruction the engine names, observed or proposed. */
+export const obstructionKey = ({ subject, handle }: SweepAnswer["obstructions"][number]) =>
+  sceneElementKey(
+    {
+      uniqueId: subject.subjectUniqueId,
+      linkInstanceUniqueId: subject.placement.linkUniqueId,
+      proposal: handle?.proposal,
+    },
+    subject.placement.hostDocumentKey,
+  );
 
 const feet = (n: number) => `${n.toFixed(3)} ft`;
 /** The engine's signed distance: below zero the profile runs into the solid by that much (a buried

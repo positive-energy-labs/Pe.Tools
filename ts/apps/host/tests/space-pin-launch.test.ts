@@ -145,7 +145,7 @@ describe("strict unexempted space pins and unknown-member refusal", () => {
           clearance: Record<string, unknown> = UNIT,
           extra: Record<string, unknown> = {},
         ) => ({
-          selection: { basis, observationId },
+          selection: { basis, observationIds: [observationId] },
           scene: sha(sceneBytes),
           subject,
           path,

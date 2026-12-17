@@ -406,6 +406,7 @@ public static partial class SpaceReplay {
                 || el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Failed or AcquisitionOutcome.Partial
         };
 
+        Aabb? linkedReach = null;
         var unobservedFocus = new List<SubjectExclusion>();
         var presentFocusBoxes = new List<Aabb>();
         var confirmedAbsentCount = 0;
@@ -430,6 +431,11 @@ public static partial class SpaceReplay {
                 presentFocusBoxes.Add(rb);
                 continue;
             }
+            // Linked outline bounds are already in host feet. A first read has only identity,
+            // so native capture resolves that placement and plans its reach there.
+            if (focusSub.Placement.LinkUniqueId is not null && contextMode != SceneContextRepresentation.None)
+                linkedReach = ((hasElement ? PlacedBoundsOf(entry.Source, entry.Element) : null)
+                    ?? (hasReading ? reading!.Bounds : null))?.Expand(effectivePadding);
             unobservedFocus.Add(focusSub);
         }
 
@@ -437,6 +443,8 @@ public static partial class SpaceReplay {
             return MakeGap(provenance, clock, SpaceReplayGapKind.OutsideReach,
                 $"Requested focus subject(s) have not been observed at the required detail ({contextMode}).",
                 RegionGap.OutsideReach,
+                // Multiple subjects plan independent boxes in native capture, never a hull.
+                neededBox: dedupReq.Bounds ?? (unobservedFocus.Count == 1 ? linkedReach : null),
                 neededFocus: new SpaceReplayNeededFocus(unobservedFocus, dedupReq.ContextPaddingFt, contextMode, requiredDetail),
                 neededDetail: requiredDetail);
         }

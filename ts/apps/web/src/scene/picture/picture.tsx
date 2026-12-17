@@ -74,7 +74,9 @@ import {
 } from "react";
 import { browserAddress } from "#/route/url";
 import { cutCurtain } from "#/scene/cut-curtain";
+import { DesignBar } from "#/scene/design-switch";
 import { useLiveOrbit } from "#/scene/live-orbit";
+import { useProposedLook } from "#/scene/proposed";
 import { PictureReadout } from "#/scene/readout";
 import { sceneFocusRequest, type ContextRepresentation } from "#/scene/scene-source";
 import { Scene3D } from "#/scene/scene3d";
@@ -101,6 +103,7 @@ const CONTEXT_LIMITS: Record<string, string> = {
   "memory-headroom": "Context limited to protect Revit memory",
   "element-acquisition-limit": "Some context elements exceed the geometry limit",
   nested: "Context limited (nested links not read)",
+  "focus-removed-by-proposal": "A focus element is removed in this design",
 };
 
 const centrelinePoints = (
@@ -480,7 +483,12 @@ export function Picture<L extends string, F extends string>({
 
   // Section, clip, plane, and annotation overlay state (folded from ModelPicture).
   const sceneView = useMemo(() => sceneViewSchema.parse(page.sceneView), [page.sceneView]);
-  const paintOf = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
+  const own = useMemo(() => content.paint?.(meshes), [content.paint, meshes]);
+  const {
+    paintOf,
+    kinds,
+    layers: proposedLayers,
+  } = useProposedLook(read.proposals, own, content.kinds);
   const sectionSubject = useMemo(
     () =>
       meshes
@@ -563,11 +571,12 @@ export function Picture<L extends string, F extends string>({
   const pictureLayers = useMemo(
     () => [
       ...baseLayers,
+      ...proposedLayers,
       ...(editing && section?.kind === "cuts" && bounds && !draft?.refusal && !clip.refusal
         ? [cutCurtain(section.cuts, bounds.scene)]
         : []),
     ],
-    [baseLayers, editing, section, bounds, draft?.refusal, clip.refusal],
+    [baseLayers, proposedLayers, editing, section, bounds, draft?.refusal, clip.refusal],
   );
   const commitSection = (next: Section) => {
     setSectionDraft(undefined);
@@ -810,6 +819,11 @@ export function Picture<L extends string, F extends string>({
             className="relative min-h-0 flex-1 overflow-hidden"
             onPointerMove={() => holdCitation(registry)}
           >
+            {pictureDocument && (
+              <Docked corner="tl">
+                <DesignBar document={pictureDocument} drawn={read.drawn} quiet />
+              </Docked>
+            )}
             {!read.pending && status && (
               <Docked corner="tl">
                 <div className="flex min-w-0 p-1">
@@ -836,7 +850,7 @@ export function Picture<L extends string, F extends string>({
                     ? "lines"
                     : page.context
               }
-              kinds={content.kinds}
+              kinds={kinds}
               colour={content.colour}
               contextRadiusFt={page.contextRadiusFt}
               preset={preset}

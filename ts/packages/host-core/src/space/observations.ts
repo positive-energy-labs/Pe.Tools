@@ -198,6 +198,8 @@ const recordSchema = z.strictObject({
   committedMs: z.int().nonnegative(),
   /** Strictly increasing in commit order across the store; a History point keeps one watermark. */
   commitSeq: z.int().positive(),
+  /** Conflicting captures displaced by this live re-read. Older points and exact IDs keep them. */
+  supersedes: z.array(sha256Schema),
 });
 export type SpaceObservationRecord = z.output<typeof recordSchema>;
 /**
@@ -251,6 +253,7 @@ export type VerifiedSpaceObservation =
 
 /** Bytes for one capture: every distinct chunk payload once, plus the promised PSC1 scene. */
 export interface SpaceCapture {
+  readonly supersedes?: readonly string[];
   readonly manifest: unknown;
   readonly chunks: ReadonlyArray<Uint8Array>;
   readonly scene: Uint8Array | null;
@@ -452,6 +455,12 @@ export const makeSpaceObservations: Effect.Effect<
           manifestSizeBytes: manifestRef.sizeBytes,
           committedMs,
           commitSeq,
+          supersedes: (capture.supersedes ?? []).flatMap((id) => {
+            const prior = recordOf(tx, id);
+            return observed && prior?.origin.kind === "observed" && prior.basisId === basisId
+              ? [prior.observationId]
+              : [];
+          }),
         };
         const recordRow = { ns: NS_RECORD, key: observationId, value: JSON.stringify(record) };
         // Excluded at indexing: a rehearsal has its record (so an exact ID is refused by name) and

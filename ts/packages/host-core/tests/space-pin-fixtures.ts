@@ -124,7 +124,7 @@ export const pinBody = (
   scene: string,
   over: Record<string, unknown> = {},
 ) => ({
-  selection: { basis: BASIS, observationId },
+  selection: { basis: BASIS, observationIds: [observationId] },
   scene,
   subject: WALL,
   path: [

@@ -40,7 +40,7 @@ const sweepVerdictSchema = z.looseObject({
 
 /**
  * The verdict Pe.Space gives for the pin's own path, swept with the caller's profile over the whole
- * pinned observation (strict, unexempted volume of `path[0]..path[n]`). The engine says `full-*`
+ * pinned evidence set (strict, unexempted volume of `path[0]..path[n]`). The engine says `full-*`
  * only over complete coverage; a pin whose picture carries omissions is not complete either, so its
  * `full-clear` stands as `sampled-gap`. A gap (missing coverage, unread source, no executor)
  * refuses the pin rather than weakening the claim.
@@ -84,7 +84,7 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
 });
 
 /**
- * Only the host binds a picture to the exact observation and derives a full verdict. A digest alone
+ * Only the host binds a picture to the exact evidence set and derives a full verdict. A digest alone
  * cannot; nor can a caller's word.
  */
 export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
@@ -97,50 +97,67 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   const db = yield* AuthorityDb;
   const before = yield* db.fence.pipe(Effect.mapError(unavailable));
   if (!before.open) return yield* refuse(before.reason);
-  const { basis, observationId } = input.selection;
+  const { basis, observationIds } = input.selection;
   const selected = yield* (yield* DesignSelectionResolver).evidence({
     document: basis.key,
-    observationId,
+    observationIds,
     basis,
     selection: { target: { kind: "live", basis }, intent: "live", origin: OBSERVED },
   });
   if (selected.kind === "gap") return yield* refuse(selected.gap.reason);
-  const found = yield* (yield* SpaceObservations).readVerifiedObservation(observationId);
-  if (Option.isNone(found) || found.value.kind === "gap")
-    return yield* refuse("Missing or corrupt observation");
-  const { manifest, scene } = found.value;
   const ref = subjectOf(input.subject);
   const link = ref.placement?.links[0] ?? null;
-  const source = manifest.sources.find((s) => s.placement.linkUniqueId === link);
-  const sources = placed.safeParse(manifest.replay.sources);
-  if (
-    !source?.basis ||
-    ref.keyKind !== "UniqueId" ||
-    typeof ref.key !== "string" ||
-    (ref.source && ref.source !== source.basis.key) ||
-    (ref.placement && (ref.placement.host !== basis.key || ref.placement.links.length !== 1)) ||
-    !sources.data?.some(
-      (s) =>
-        (s.placement.linkUniqueId ?? null) === link &&
-        s.elements.some((e) => e.subjectUniqueId === ref.key),
+  const store = yield* SpaceObservations;
+  const producers: Gap[][] = [];
+  let retained: Uint8Array | null = null;
+  let present = false;
+  for (const { observationId } of selected.records) {
+    const found = yield* store.readVerifiedObservation(observationId);
+    if (Option.isNone(found) || found.value.kind === "gap")
+      return yield* refuse("Missing or corrupt observation");
+    const { manifest, scene } = found.value;
+    const source = manifest.sources.find((s) => s.placement.linkUniqueId === link);
+    if (
+      !source?.basis ||
+      ref.keyKind !== "UniqueId" ||
+      typeof ref.key !== "string" ||
+      (ref.source && ref.source !== source.basis.key) ||
+      (ref.placement && (ref.placement.host !== basis.key || ref.placement.links.length !== 1))
     )
-  )
-    return yield* refuse("Subject is absent from the selected placement");
-  const coverage = spaceSceneAnswerSchema.shape.omissions.safeParse(manifest.replay.coverage);
-  if (!coverage.success) return yield* refuse("Unreadable coverage");
+      return yield* refuse("Subject is absent from the selected placement");
+    const sources = placed.safeParse(manifest.replay.sources);
+    if (
+      sources.data?.some(
+        (s) =>
+          (s.placement.linkUniqueId ?? null) === link &&
+          s.elements.some((e) => e.subjectUniqueId === ref.key),
+      )
+    )
+      present = true;
+    const coverage = spaceSceneAnswerSchema.shape.omissions.safeParse(manifest.replay.coverage);
+    if (!coverage.success) return yield* refuse("Unreadable coverage");
+    producers.push(
+      manifest.sources
+        .filter((s) => s.availability !== "loaded")
+        .map(({ placement }) => ({ placement, reason: "source-unread", count: 1 })),
+      coverage.data,
+    );
+    if (selected.records.length === 1 && manifest.scene?.sha256 === input.scene) retained = scene;
+  }
+  if (!present) return yield* refuse("Subject is absent from the selected placement");
 
-  // The picture: the observation's own retained scene, or a projection the host itself published
-  // for this observation, with its retained receipt. Either must draw the subject as focus.
-  const observed = manifest.scene?.sha256 === input.scene;
+  // A digest may have many receipts, including proposals. Only the exact observed
+  // replay in resolver order can authorize this projection or re-draw its bytes.
   const projections = (yield* recipesOf(input.scene)).filter(
     ({ alternative, contributingObservationIds: ids }) =>
-      alternative === null && ids.length === 1 && ids[0] === observationId,
+      alternative === null &&
+      ids.length === selected.records.length &&
+      ids.every((id, index) => id === selected.records[index]?.observationId),
   );
-  if (!observed && !projections.length)
-    return yield* refuse("No verified projection for this observation");
-  const bytes = observed
-    ? scene
-    : Option.getOrNull(yield* materializePicture(input.scene, redraw, projections));
+  if (!retained && !projections.length)
+    return yield* refuse("No verified projection for this evidence set");
+  const bytes =
+    retained ?? Option.getOrNull(yield* materializePicture(input.scene, redraw, projections));
   const header = bytes ? readPsc1Header(bytes) : null;
   if (!header) return yield* refuse("Missing or corrupt scene");
   if (header.evidence.documentKey !== basis.key || header.evidence.revision !== basis.revision)
@@ -151,14 +168,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   // Every producer's gaps survive. One producer's repeated keys are distinct gaps (summed); two
   // producers naming one key describe the same missing things (the larger count stands).
   const merged = new Map<string, Gap>();
-  const producers: ReadonlyArray<ReadonlyArray<Gap>> = [
-    manifest.sources
-      .filter((s) => s.availability !== "loaded")
-      .map(({ placement }) => ({ placement, reason: "source-unread", count: 1 })),
-    coverage.data,
-    ...projections.map((projection) => projection.omissions),
-    input.omissions,
-  ];
+  producers.push(...projections.map((projection) => projection.omissions), input.omissions);
   for (const gaps of producers) {
     const own = new Map<string, Gap>();
     for (const gap of gaps) {
@@ -190,7 +200,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   });
   if (!parsed.success) return yield* refuse(parsed.error.message);
   const pin = parsed.data;
-  if (!observed) {
+  if (!retained) {
     const kept = yield* (yield* BlobStore).put(bytes!, true).pipe(Effect.mapError(unavailable));
     if (kept.sha256 !== pin.scene) return yield* refuse("Scene digest mismatch");
   }
@@ -219,19 +229,15 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
     catch: () => refuse("Corrupt pin", 500),
   });
   const store = yield* SpaceObservations;
-  const { observationId } = pin.selection;
-  const evidence = Option.getOrNull(yield* store.readVerifiedObservation(observationId));
   const gaps: z.output<typeof spacePinReadSchema>["gaps"] = [];
-  if (!evidence) gaps.push({ role: "manifest", reason: "missing", sha256: observationId });
-  else if (evidence.kind === "gap")
-    for (const { role, sha256, reason } of evidence.gaps) gaps.push({ role, sha256, reason });
-  if (evidence?.kind === "verified" && evidence.manifest.scene?.sha256 === pin.scene) {
-    if (evidence.sceneGap)
-      gaps.push({ role: "scene", sha256: pin.scene, reason: evidence.sceneGap.reason });
-  } else {
-    const scene = yield* store.readVerifiedBlob(pin.scene as Sha256);
-    if (scene.kind !== "verified")
-      gaps.push({ role: "scene", sha256: pin.scene, reason: scene.kind });
+  for (const observationId of pin.selection.observationIds) {
+    const evidence = Option.getOrNull(yield* store.readVerifiedObservation(observationId));
+    if (!evidence) gaps.push({ role: "manifest", reason: "missing", sha256: observationId });
+    else if (evidence.kind === "gap")
+      for (const { role, sha256, reason } of evidence.gaps) gaps.push({ role, sha256, reason });
   }
+  const scene = yield* store.readVerifiedBlob(pin.scene as Sha256);
+  if (scene.kind !== "verified")
+    gaps.push({ role: "scene", sha256: pin.scene, reason: scene.kind });
   return { pin, gaps };
 });

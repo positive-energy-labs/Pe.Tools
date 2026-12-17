@@ -92,15 +92,7 @@ export const selectedAct = {
   fence: fixtureFence({ openId: "selected-open" }),
 };
 
-/** Run one Effect to a Promise: the test-runner edge for Promise-style assertions. */
-export const settle = <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
-  // effect-edge: test-runner
-  Effect.runPromise(effect);
-
-export const settleExit = <A, E>(effect: Effect.Effect<A, E>) => settle(Effect.exit(effect));
-export const settleSync = <A, E>(effect: Effect.Effect<A, E>): A =>
-  // effect-edge: test-runner
-  Effect.runSync(effect);
+export { settle, settleExit, settleSync } from "./settle.ts";
 
 export const pictureCaptures = (root: string) =>
   Context.get(testScoped(PictureCaptureStore.layer(stateFixture(root))), PictureCaptureStore);

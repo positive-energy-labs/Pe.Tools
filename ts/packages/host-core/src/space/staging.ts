@@ -120,6 +120,8 @@ export const evidenceOf = (value: unknown): Record<string, unknown> | null => {
 export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
   raw: unknown,
   origin: SelectionOrigin,
+  /** Captures this one replaces (a fresh live read resolving a digest conflict). */
+  supersedes: readonly string[] = [],
 ) {
   const parsed = stagingReceiptSchema.safeParse(raw);
   if (!parsed.success)
@@ -139,6 +141,7 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
     });
     const published = yield* (yield* SpaceObservations).publish({
       manifest,
+      supersedes,
       chunks: staged.chunks,
       scene: staged.scene,
     });
@@ -158,10 +161,13 @@ export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(func
  * removed, `evidence.observationId` the authority ID (null when Revit captured no searched region).
  * A live read is observed reality.
  */
-export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (value: unknown) {
+export const ingestSpaceStaging = Effect.fn("Space.ingestStaging")(function* (
+  value: unknown,
+  supersedes: readonly string[] = [],
+) {
   const evidence = evidenceOf(value);
   if (!evidence || evidence.staging == null) return value;
-  const observationId = yield* publishStagedCapture(evidence.staging, OBSERVED);
+  const observationId = yield* publishStagedCapture(evidence.staging, OBSERVED, supersedes);
   const { staging: _, ...rest } = evidence;
   return { ...(value as object), evidence: { ...rest, observationId } };
 });

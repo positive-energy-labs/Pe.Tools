@@ -102,7 +102,9 @@ internal sealed class Partition {
             var key = SpaceAcquisitionStore.KeyOf(this.DocumentKey, element, includeCurves);
             if (SpaceAcquisitionStore.TryGet(scope, key, out var local)) this.SessionHits++;
             else {
-                local = this.CaptureLocal(element, includeCurves);
+                // Shared mesh keys must round symbol vertices at the same stage as CaptureScene.
+                // A direct transform before Float32 packing can produce a different PESG digest.
+                local = this.CaptureLocal(element, includeCurves, null, new Ingest.SymbolMeshes());
                 SpaceAcquisitionStore.Record(scope, key, local);
             }
             var (placedRows, placedTris) = SpaceAcquisitionStore.Place(local, this.Source, this.Transform, includeCurves);
@@ -125,7 +127,7 @@ internal sealed class Partition {
     /// <summary>One whole element in its own document's frame: what session memory and staged snapshots hold, so one
     ///     capture serves every placement. A link's Medium or Fine choice is made on source-frame boxes (main-agent ruling,
     ///     2026-11-28: a content-addressed capture must not depend on placement). A budget only throws.</summary>
-    private SpaceAcquisitionStore.LocalGeometry CaptureLocal(Element element, bool includeCurves, SceneBudget? budget = null, Ingest.SymbolMeshes? symbols = null) {
+    private SpaceAcquisitionStore.LocalGeometry CaptureLocal(Element element, bool includeCurves, SceneBudget? budget, Ingest.SymbolMeshes symbols) {
         var triangles = new List<Tri>();
         var rows = new List<PrimRow>();
         var read = new GeometryRead();
@@ -170,7 +172,7 @@ internal sealed class Partition {
     internal SpaceAcquisitionStore.CapturedGeometry CaptureScene(
         Element element,
         SceneBudget budget,
-        Ingest.SymbolMeshes? symbols,
+        Ingest.SymbolMeshes symbols,
         SpaceAcquisitionStore.ReplayPrefix prefix,
         out bool hit,
         out bool cachedInSession,

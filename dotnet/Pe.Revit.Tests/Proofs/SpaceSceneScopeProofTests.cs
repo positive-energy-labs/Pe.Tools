@@ -62,6 +62,16 @@ public sealed class SpaceSceneScopeProofTests {
                 "Every linked handle's LinkInstanceUniqueId is the link instance's own non-empty UniqueId.");
             Assert.That(scene.Elements.Single(e => e.Focus).Handle.ElementId, Is.EqualTo(focus.Id.Value()));
             Assert.That(scene.Sources.Single(s => s.LinkInstanceId == link.Id.Value()).SourceToHost[13], Is.EqualTo(-98).Within(1e-8));
+            var placed = scene.Sources.Single(s => s.LinkInstanceId == link.Id.Value());
+            var target = new SubjectExclusion(placed.DocumentKey, placed.Placement, linked.Single(e => e.Handle.ElementId == nearId).Handle.UniqueId!);
+            using var linkedBytes = new MemoryStream();
+            var detailed = Scene.Write(doc, new SceneRequest(ContextPaddingFt: 5, LinkedFocus: [target],
+                ContextRepresentation: SceneContextRepresentation.Meshes), linkedBytes);
+            var drawn = detailed.Elements.Single(e => e.Focus);
+            Assert.That(drawn.Handle.LinkInstanceUniqueId, Is.EqualTo(link.UniqueId));
+            Assert.That(drawn.Handle.UniqueId, Is.EqualTo(target.SubjectUniqueId));
+            Assert.That(drawn.Representation, Is.EqualTo(SceneRepresentation.Mesh));
+            Assert.That(detailed.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Exact));
             using (var transaction = new Transaction(doc, "Move linked snapshot")) {
                 transaction.Start();
                 ElementTransformUtils.MoveElement(doc, link.Id, new XYZ(1, 0, 0));

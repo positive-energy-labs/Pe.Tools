@@ -312,6 +312,9 @@ public sealed record SpaceReplayGap {
     public string? ChunkSha256 { get; init; }
     public Placement? Placement { get; init; }
     public string? SubjectUniqueId { get; init; }
+    /// <summary>Only a digest conflict between captures authorizes replacing those captures on a fresh live read.</summary>
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public IReadOnlyList<string>? ConflictingObservationIds { get; init; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public IReadOnlyList<ObservationKey>? ConflictingChunkKeys { get; init; }
     public SpaceReplayNeededFocus? NeededFocus { get; init; }
     public SpaceDetail? NeededDetail { get; init; }
     /// <summary>The <see cref="SpaceProposalEdit.Id" /> a proposal gap refers to.</summary>

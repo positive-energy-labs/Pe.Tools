@@ -10,7 +10,7 @@
  *   A named capture must belong to this set or be explicitly admitted as additional later evidence.
  * - a rehearsal of an alternative revision: the one region Revit captured inside that confirmed
  *   run (`origin: rehearsal`), never the proposals; any other run is refused by name.
- * - otherwise an exact `observationId`: that capture alone, or a gap.
+ * - otherwise an exact capture or set: those captures alone, or a gap.
  * - a point: every capture of `point.basisId` committed before its seal; none when the point was
  *   sealed with no attested model state.
  * - a host basis (live or dated): every capture of the newest model state read at that basis.
@@ -40,6 +40,7 @@ export interface EvidenceAsk {
   readonly document: DocumentKey | null;
   readonly selection: Omit<DesignSelection, "document">;
   readonly observationId?: string | undefined;
+  readonly observationIds?: readonly string[] | undefined;
   readonly basis?: DocumentBasisRef | undefined;
 }
 export interface EvidenceGap {
@@ -322,12 +323,55 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       };
     };
 
+    // Resolve replacements only among this side’s captures. An earlier seal and an exact
+    // picture recipe must still see evidence that a later live read superseded.
+    const resolveActive = (
+      records: readonly SpaceObservationRecord[],
+      named: readonly SpaceObservationRecord[] = [],
+      later: readonly string[] = [],
+    ) => {
+      const replaced = new Set(records.flatMap((r) => r.supersedes));
+      const selected = [
+        ...named.filter((r) => later.includes(r.observationId)),
+        ...records.filter((r) => !replaced.has(r.observationId)),
+      ];
+      for (const record of named) {
+        const { observationId } = record;
+        if (selected.some((r) => r.observationId === observationId)) continue;
+        const supersededBy = records.find((r) =>
+          r.supersedes.includes(observationId),
+        )?.observationId;
+        if (!supersededBy)
+          return missing(`Observation ${observationId} is missing from this selection.`);
+        return gap(record, {
+          kind: "superseded-observation",
+          observationId,
+          supersededBy,
+          reason: `Observation ${observationId} was superseded at this model state by ${supersededBy}.`,
+        });
+      }
+      return resolved(selected, later);
+    };
     const sealed = (point: PointView, basisId: string) =>
       Effect.map(observations.getByBasisId(basisId), (records) =>
         records.filter((r) => sealedBy(point, r)),
       );
 
-    if (ask.observationId === undefined) {
+    if (
+      ask.observationIds !== undefined &&
+      (ask.observationId !== undefined ||
+        design ||
+        !ask.observationIds.length ||
+        new Set(ask.observationIds).size !== ask.observationIds.length)
+    )
+      return yield* refused(
+        "read.invalid",
+        400,
+        "Name distinct observationIds alone, without observationId or alternative.",
+      );
+    const ids =
+      ask.observationIds ?? (ask.observationId === undefined ? undefined : [ask.observationId]);
+    if (ids === undefined) {
       if (view) {
         // A point reads exactly the model state it was sealed at; with none attested, nothing.
         if (view.point.basisId === null)
@@ -335,7 +379,7 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
             kind: "point-without-basis",
             reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
           });
-        return resolved(yield* sealed(view, view.point.basisId));
+        return resolveActive(yield* sealed(view, view.point.basisId));
       }
       if (ask.basis === undefined)
         return yield* refused(
@@ -347,58 +391,71 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       // older one's captures, whatever order they were committed in.
       const atBasis = yield* observations.getByBasis(ask.basis);
       const newest = newestRead(atBasis)?.basisId;
-      return resolved(atBasis.filter((r) => r.basisId === newest));
+      return resolveActive(atBasis.filter((r) => r.basisId === newest));
     }
 
-    // Exact: a miss is a gap, never another capture.
-    const found = yield* observations.getById(ask.observationId);
-    if (Option.isNone(found))
-      return missing(`No observation ${ask.observationId} is stored; none other is substituted.`);
-    const record = found.value;
+    const exact: SpaceObservationRecord[] = [];
+    const later: string[] = [];
+    for (const id of ids) {
+      // Exact: a miss is a gap, never another capture.
+      const found = yield* observations.getById(id);
+      if (Option.isNone(found))
+        return missing(`No observation ${id} is stored; none other is substituted.`);
+      const record = found.value;
 
-    // Excluded at resolution as well as at indexing: only an exact rehearsal side reads its own trial.
-    const origin = selection.origin;
-    if (
-      record.origin.kind === "rehearsal" &&
-      (origin.kind !== "rehearsal" ||
-        origin.run !== record.origin.run ||
-        origin.recipeSha256 !== record.origin.recipeSha256)
-    )
-      return yield* trialNotReality(record.observationId);
-    // An exact ID never overrides a basis: every one of its four fields is the observation's own.
-    const mismatch = offBasis(record);
-    if (mismatch) return mismatch;
-    if (document !== null && document !== record.document)
-      return gap(record, {
-        kind: "other-document",
-        reason: `Observation ${record.observationId} is of another document.`,
-      });
-    // A proposal edits the entire sealed world. An exact id must belong to that same world,
-    // even if another model state was also read before the seal.
-    if (design && view && record.basisId !== view.point.basisId)
-      return gap(record, {
-        kind: "incompatible-evidence",
-        reason: "The observation does not match the alternative’s base model state.",
-      });
-    if (!view) return resolved([record]);
-    if (sealedBy(view, record))
-      return resolved(design ? yield* sealed(view, record.basisId) : [record]);
-
-    // Outside the point. Saved evidence stays exactly the point's own; only an analysis naming
-    // later evidence of the point's own model state (full `basisId` equality, never a subset).
-    if (selection.intent !== "analysis")
-      return gap(record, {
-        kind: "outside-point",
-        reason: `Observation ${record.observationId} is not evidence of point ${view.point.id}; ask an analysis to use later evidence.`,
-      });
-    if (view.point.basisId === null || record.basisId !== view.point.basisId)
-      return gap(record, {
-        kind: "incompatible-evidence",
-        reason: `Observation ${record.observationId} read another model state (host or linked source revision, transform, availability or worksets) than point ${view.point.id}.`,
-      });
-    return resolved(design ? [record, ...(yield* sealed(view, record.basisId))] : [record], [
-      record.observationId,
-    ]);
+      // Excluded at resolution as well as at indexing: only an exact rehearsal side reads its own trial.
+      const origin = selection.origin;
+      if (
+        record.origin.kind === "rehearsal" &&
+        (origin.kind !== "rehearsal" ||
+          origin.run !== record.origin.run ||
+          origin.recipeSha256 !== record.origin.recipeSha256)
+      )
+        return yield* trialNotReality(record.observationId);
+      // An exact ID never overrides a basis: every one of its four fields is the observation's own.
+      const mismatch = offBasis(record);
+      if (mismatch) return mismatch;
+      if (document !== null && document !== record.document)
+        return gap(record, {
+          kind: "other-document",
+          reason: `Observation ${record.observationId} is of another document.`,
+        });
+      // A proposal edits the entire sealed world. An exact id must belong to that same world,
+      // even if another model state was also read before the seal.
+      if (design && view && record.basisId !== view.point.basisId)
+        return gap(record, {
+          kind: "incompatible-evidence",
+          reason: "The observation does not match the alternative’s base model state.",
+        });
+      if (exact.length && record.basisId !== exact[0]!.basisId)
+        return gap(record, {
+          kind: "incompatible-evidence",
+          reason: "The named captures describe different model states.",
+        });
+      exact.push(record);
+      if (!view || sealedBy(view, record)) continue;
+      // Outside the point. Saved evidence stays exactly the point's own; only an analysis naming
+      // later evidence of the point's own model state (full `basisId` equality, never a subset).
+      if (selection.intent !== "analysis")
+        return gap(record, {
+          kind: "outside-point",
+          reason: `Observation ${record.observationId} is not evidence of point ${view.point.id}; ask an analysis to use later evidence.`,
+        });
+      if (view.point.basisId === null || record.basisId !== view.point.basisId)
+        return gap(record, {
+          kind: "incompatible-evidence",
+          reason: `Observation ${record.observationId} read another model state (host or linked source revision, transform, availability or worksets) than point ${view.point.id}.`,
+        });
+      later.push(id);
+    }
+    if (design && view) return resolveActive(yield* sealed(view, exact[0]!.basisId), exact, later);
+    // Match the basis index order (observedAt then digest descending), regardless of a
+    // caller's order. Projection recipes and re-sweeps must agree on the primary capture.
+    exact.sort(
+      (a, b) =>
+        b.observedAt.localeCompare(a.observedAt) || b.observationId.localeCompare(a.observationId),
+    );
+    return resolved(exact, later);
   });
 
   return DesignSelectionResolver.of({ proposals, point, savedAnswer, savedWork, evidence });

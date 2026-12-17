@@ -40,7 +40,7 @@ import {
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import type { RehearsalWorkerCli } from "../src/local/rehearsal-worker.ts";
 import type { mintContext } from "../src/page-identity.ts";
-import { settle } from "./effect-test.ts";
+import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 
 const SESSION = "revit-space-session";
@@ -72,6 +72,13 @@ const waitFor = async (check: () => Promise<boolean>, what: string) => {
 
 export async function bootSpaceHost(options: {
   readonly stateRoot: string;
+  /**
+   * A seed for a real host names that host's own state root here, and the host keeps its caches and
+   * blobs where a desktop host does, so the real host restarted over the same root opens them.
+   * Unnamed, state lives under `<stateRoot>/state` with the cache and blobs at its top, for tests
+   * that evict or remove them by path.
+   */
+  readonly desktopRoot?: string;
   readonly doc: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   /** Whether a Revit session with the document open is in the roster at boot. */
@@ -81,7 +88,7 @@ export async function bootSpaceHost(options: {
   /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
   readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
 }) {
-  const stateDir = join(options.stateRoot, "state");
+  const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
   const userHome = join(options.stateRoot, "user-home");
   const firmHome = join(options.stateRoot, "firm");
   for (const dir of [stateDir, userHome, firmHome]) mkdirSync(dir, { recursive: true });
@@ -162,8 +169,12 @@ export async function bootSpaceHost(options: {
     readRuntime,
     ports: {
       authorityDb: { path: dbPath },
-      cacheDb: { path: join(stateDir, "cache.db") },
-      blobs: { rootDir: join(stateDir, "blobs") },
+      ...(options.desktopRoot
+        ? {}
+        : {
+            cacheDb: { path: join(stateDir, "cache.db") },
+            blobs: { rootDir: join(stateDir, "blobs") },
+          }),
       revitTransportLayer: transport,
       principalVerifier: { port: () => port },
       spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),

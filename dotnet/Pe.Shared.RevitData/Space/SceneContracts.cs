@@ -33,7 +33,8 @@ public sealed record SceneRequest(
     Region? Region = null,
     int? SliceMaxElements = null,
     double? SliceMaxMilliseconds = null,
-    IReadOnlyList<string>? UniqueIds = null
+    IReadOnlyList<string>? UniqueIds = null,
+    IReadOnlyList<SubjectExclusion>? LinkedFocus = null
 );
 
 /// <summary>Straight physical run in host feet, including host insulation. Curved runs use native meshes.</summary>
