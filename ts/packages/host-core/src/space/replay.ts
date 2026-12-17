@@ -23,6 +23,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { isPsc1, readPsc1Header } from "./psc1.ts";
+import { RehearsalOutcomes } from "../rehearsal/store.ts";
 import type { Proposals } from "../selection/proposals.ts";
 import {
   OBSERVED,
@@ -399,7 +400,26 @@ export const redraw = Effect.fn("Space.redraw")(function* (
 ) {
   let label = observedLabel("saved", null);
   let proposals: Proposals | null = null;
-  if (alternative) {
+  if (alternative && "run" in alternative) {
+    // A rehearsed picture re-draws over its run's own region; the run's row is immutable, so it
+    // re-draws only while that run is still kept, of this revision and confirmed.
+    const run = yield* (yield* RehearsalOutcomes).get(alternative.run);
+    if (
+      Option.isNone(run) ||
+      run.value.state !== "confirmed" ||
+      run.value.observationId !== records[0].observationId ||
+      run.value.alternative.id !== alternative.id ||
+      run.value.alternative.revision !== alternative.revision
+    )
+      return null;
+    label = {
+      intent: "analysis",
+      point: null,
+      origin: "rehearsed",
+      alternative,
+      laterEvidence: [],
+    };
+  } else if (alternative) {
     const design = yield* (yield* DesignSelectionResolver)
       .proposals(alternative, records[0].document)
       .pipe(Effect.option);
@@ -493,9 +513,8 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   const answered = response.status === "answered";
   if (reportedId !== expectedId && (answered || reportedId !== ids[0]))
     return yield* refused("space.runner-invalid", 502, "Replay answered for other evidence");
-  if (
-    (response.provenance?.proposalsSha256 ?? null) !== (label.alternative?.proposalsSha256 ?? null)
-  )
+  const askedProposals = label.origin === "proposed" ? label.alternative.proposalsSha256 : null;
+  if ((response.provenance?.proposalsSha256 ?? null) !== askedProposals)
     return yield* refused(
       "space.runner-invalid",
       502,

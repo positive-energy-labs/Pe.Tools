@@ -261,7 +261,10 @@ export function hostCoreLayer(
   ).pipe(Layer.provide(fleet));
   const historyAndSpace = (
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
-  ).pipe(Layer.provide(historyOpening), Layer.provideMerge(spaceObservationsLayer));
+  ).pipe(
+    Layer.provide(historyOpening),
+    Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
+  );
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
@@ -274,7 +277,6 @@ export function hostCoreLayer(
     homesServiceLayer,
     homeReadLayer(options.homeRead),
     designAlternativesLayer,
-    rehearsalOutcomesLayer,
   ).pipe(Layer.provideMerge(journal));
   const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
   const readDoor = options.productFile

@@ -34,6 +34,7 @@ import {
   sha,
   snapshotOf,
   stage,
+  withoutTimings,
 } from "./space-snapshot-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
@@ -116,6 +117,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-j9-"));
   let pendingScene: unknown = null;
   let pendingRegion: unknown = null;
+  let pendingOver: Record<string, unknown> = {};
   const rehearsed: Record<string, unknown>[] = [];
   const boot = () =>
     bootSpaceHost({
@@ -143,7 +145,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
             openingFence: FENCE,
             createdUniqueIds: [TRIAL_DUCT],
           },
-          { region: pendingRegion },
+          { region: pendingRegion, ...pendingOver },
         );
       },
     });
@@ -249,6 +251,25 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     expect(existsSync(strayRegion.folder)).toBe(false);
     expect(rehearsalRows(host.stateDir)).toEqual(kept);
     pendingRegion = null;
+    // The same recipe again, with uncertain restoration: kept as an incident, never an answer.
+    pendingOver = {
+      restoration: {
+        ...rehearsalOutcome({
+          run: ran.json.run,
+          recipeSha256: "",
+          alternative: request.alternative,
+          documentKey: DOC,
+          openingFence: FENCE,
+          createdUniqueIds: [],
+        }).restoration,
+        confirmed: false,
+        residue: [{ elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" }],
+      },
+    };
+    const doubted = await call("rehearsal.run", request);
+    expect(doubted.status, doubted.text).toBe(200);
+    expect(doubted.json).toMatchObject({ state: "incident", method: "in-place" });
+    pendingOver = {};
 
     // ── A point sealed after the rehearsal attests the observed model state. ──
     const p1 = await post("/pe/history", { kind: "captured", document: DOC });
@@ -258,6 +279,74 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       sealed(host.stateDir, p0.id).observedThrough,
     );
     expect(sealed(host.stateDir, p1.id).basisId).toBe(sealed(host.stateDir, p0.id).basisId);
+
+    // ── A new question about the rehearsed alternative, offline from the kept region. ──
+    const inside = {
+      kind: "slice",
+      slice: {
+        region: { kind: "box", box: [0, 0, 0, 32, 20, 12] },
+        z0: 5.5,
+        z1: 6.5,
+        maxPieces: 50,
+      },
+    };
+    const outside = {
+      kind: "slice",
+      slice: {
+        region: { kind: "box", box: [100, 0, 0, 132, 20, 12] },
+        z0: 5.5,
+        z1: 6.5,
+        maxPieces: 50,
+      },
+    };
+    const ofRun = (rehearsal: string, revision = 0) => ({
+      alternative: { id: alt.alternativeId, revision, rehearsal },
+    });
+    const askRehearsed = async () => {
+      const wire = host.wire.keys().length;
+      const answered = await call("space.query", { ...ofRun(ran.json.run), question: inside });
+      expect(answered.status, answered.text).toBe(200);
+      expect(answered.json).toMatchObject({
+        status: "answered",
+        selection: {
+          origin: "rehearsed",
+          alternative: {
+            id: alt.alternativeId,
+            revision: 0,
+            run: ran.json.run,
+            recipeSha256: recipeOf(request),
+          },
+          intent: "analysis",
+          point: null,
+          laterEvidence: [],
+        },
+        provenance: { observationId: trialId },
+      });
+      expect(JSON.stringify(answered.json.answer)).toContain(TRIAL_DUCT);
+      const beyond = await call("space.query", { ...ofRun(ran.json.run), question: outside });
+      expect([beyond.status, beyond.json.status, beyond.json.gap?.kind]).toEqual([
+        200,
+        "gap",
+        "outside-reach",
+      ]);
+      // The same question about reality never sees the trial.
+      const real = await call("space.query", { basis: OWN_BASIS, question: inside });
+      expect(real.json.provenance?.observationId).toBe(observedId);
+      expect(JSON.stringify(real.json)).not.toContain(TRIAL_DUCT);
+      // Refused by name: another revision, a run that is not confirmed, a run never kept.
+      for (const [selector, code] of [
+        [ofRun(ran.json.run, 1), "rehearsal.other-alternative"],
+        [ofRun(doubted.json.run), "rehearsal.not-confirmed"],
+        [ofRun(crypto.randomUUID()), "rehearsal.unknown"],
+      ] as const) {
+        const refused = await call("space.query", { ...selector, question: inside });
+        expect([refused.status, refused.json?.error?.code]).toEqual([409, code]);
+      }
+      // Asked offline: no Revit exchange at all.
+      expect(host.wire.keys().length).toBe(wire);
+      return answered.json;
+    };
+    const rehearsedAnswer = await askRehearsed();
 
     const checkBars = async () => {
       // (a) Observed lookups never return the trial capture: live, by basis, by exact ID, at a point.
@@ -310,6 +399,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     host = await boot();
     expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
     await checkBars();
+    expect(withoutTimings(await askRehearsed())).toEqual(withoutTimings(rehearsedAnswer));
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });

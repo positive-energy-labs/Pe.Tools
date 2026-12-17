@@ -18,6 +18,7 @@ import type { Receipt, HostFacts } from "./host-facts.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { readLines } from "./run-files.ts";
+import type { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import { bindShellInventory } from "./session-inventory.ts";
 
 import {
@@ -97,7 +98,8 @@ export type SpaceServices =
   | AuthorityDb
   | BlobStore
   | HeavyReadCache
-  | DesignSelectionResolver;
+  | DesignSelectionResolver
+  | RehearsalOutcomes;
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
 export type ThreadPresence = z.infer<typeof threadPresenceSchema>;

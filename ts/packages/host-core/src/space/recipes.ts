@@ -34,12 +34,21 @@ type PictureAnswer = NonNullable<Extract<SpaceAnswer, { kind: "scene" }>["answer
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const recipeSchema = z.strictObject({
   digest: sha256Schema,
+  /** The design the picture was drawn for: proposed edits, or one rehearsal's captured region. */
   alternative: z
-    .strictObject({
-      id: z.uuid(),
-      revision: z.int().nonnegative(),
-      proposalsSha256: sha256Schema.nullable(),
-    })
+    .union([
+      z.strictObject({
+        id: z.uuid(),
+        revision: z.int().nonnegative(),
+        proposalsSha256: sha256Schema.nullable(),
+      }),
+      z.strictObject({
+        id: z.uuid(),
+        revision: z.int().nonnegative(),
+        run: z.uuid(),
+        recipeSha256: sha256Schema,
+      }),
+    ])
     .nullable(),
   byteLength: z.int().positive(),
   /** The evidence set exactly as it was replayed (resolver order, newest first). */

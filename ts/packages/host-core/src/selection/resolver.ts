@@ -8,6 +8,8 @@
  * capture picked from several: Pe.Space composes the set and alone decides whether it answers.
  * - an alternative: the complete base point evidence set, with the exact revision's proposed edits.
  *   A named capture must belong to this set or be explicitly admitted as additional later evidence.
+ * - a rehearsal of an alternative revision: the one region Revit captured inside that confirmed
+ *   run (`origin: rehearsal`), never the proposals; any other run is refused by name.
  * - otherwise an exact `observationId`: that capture alone, or a gap.
  * - a point: every capture of `point.basisId` committed before its seal; none when the point was
  *   sealed with no attested model state.
@@ -16,6 +18,7 @@
 import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
 import { observedLabel, type DesignSelection, type SelectionLabel } from "./schema.ts";
 import type { AuthorityDb, BlobStore } from "../ports.ts";
+import { RehearsalOutcomes } from "../rehearsal/store.ts";
 import { makeProposalReader, type Proposals } from "./proposals.ts";
 import { Context, Effect, Layer, Option } from "effect";
 import {
@@ -120,7 +123,77 @@ const sealedBy = (view: PointView, record: SpaceObservationRecord) =>
 export const makeDesignSelectionResolver = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
   const observations = yield* SpaceObservations;
+  const rehearsals = yield* RehearsalOutcomes;
   const proposals = yield* makeProposalReader;
+
+  /**
+   * One confirmed rehearsal's region, as trial evidence of exactly that run: refused by name unless
+   * the run is kept, of this document, of this alternative revision and confirmed.
+   */
+  const rehearsed = Effect.fn("Selection.rehearsed")(function* (
+    target: Extract<DesignSelection["target"], { kind: "alternative" }> & { rehearsal: string },
+    ask: EvidenceAsk,
+  ): Effect.fn.Return<ResolvedEvidence, Refused> {
+    const found = yield* rehearsals.get(target.rehearsal);
+    if (Option.isNone(found))
+      return yield* refused(
+        "rehearsal.unknown",
+        409,
+        `No rehearsal ${target.rehearsal} is kept; rehearse the alternative first.`,
+      );
+    const run = found.value;
+    if (ask.document !== null && run.document !== ask.document)
+      return yield* documentMismatch(`Rehearsal ${run.run} is of another document.`);
+    if (run.alternative.id !== target.id || run.alternative.revision !== target.revision)
+      return yield* refused(
+        "rehearsal.other-alternative",
+        409,
+        `Rehearsal ${run.run} rehearsed alternative ${run.alternative.id} revision ${run.alternative.revision}, not ${target.id} revision ${target.revision}.`,
+      );
+    if (run.state !== "confirmed")
+      return yield* refused(
+        "rehearsal.not-confirmed",
+        409,
+        `Rehearsal ${run.run} is ${run.state}${run.reason ? ` (${run.reason})` : ""}; only a confirmed rehearsal answers.`,
+      );
+    if (ask.basis || (ask.observationId !== undefined && ask.observationId !== run.observationId))
+      return yield* refused(
+        "read.invalid",
+        400,
+        "A rehearsal already names its evidence: its own region capture.",
+      );
+    const label: SelectionLabel = {
+      origin: "rehearsed",
+      alternative: {
+        id: run.alternative.id,
+        revision: run.alternative.revision,
+        run: run.run,
+        recipeSha256: run.recipeSha256,
+      },
+      intent: "analysis",
+      point: null,
+      laterEvidence: [],
+    };
+    const record =
+      run.observationId === null ? Option.none() : yield* observations.getById(run.observationId);
+    if (Option.isNone(record))
+      return {
+        kind: "gap",
+        record: null,
+        label,
+        gap: {
+          kind: "missing-observation",
+          reason: `Rehearsal ${run.run} kept no region capture to answer from.`,
+        },
+      };
+    return {
+      kind: "resolved",
+      basisId: record.value.basisId,
+      records: [record.value],
+      proposals: null,
+      label,
+    };
+  });
 
   /** A retained side, refused unless it is a stored point of `document` (when one is named). */
   const open = Effect.fn("Selection.open")(function* (
@@ -190,6 +263,8 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
   ): Effect.fn.Return<ResolvedEvidence, Refused> {
     const { selection } = ask;
     const { target } = selection;
+    if (target.kind === "alternative" && target.rehearsal !== undefined)
+      return yield* rehearsed({ ...target, rehearsal: target.rehearsal }, ask);
     if (target.kind === "alternative" && ask.basis)
       return yield* refused(
         "read.invalid",
@@ -333,5 +408,5 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
 export const designSelectionResolverLayer: Layer.Layer<
   DesignSelectionResolver,
   never,
-  CheckpointHistory | SpaceObservations | AuthorityDb | BlobStore
+  CheckpointHistory | SpaceObservations | RehearsalOutcomes | AuthorityDb | BlobStore
 > = Layer.effect(DesignSelectionResolver, makeDesignSelectionResolver);
