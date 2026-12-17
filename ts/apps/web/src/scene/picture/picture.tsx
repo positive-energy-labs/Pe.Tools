@@ -74,9 +74,9 @@ import {
 } from "react";
 import { browserAddress } from "#/route/url";
 import { cutCurtain } from "#/scene/cut-curtain";
-import { sceneRequest, type ContextRepresentation } from "#/scene/host";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { PictureReadout } from "#/scene/readout";
+import { liveSceneRequest, type ContextRepresentation } from "#/scene/scene-source";
 import { Scene3D } from "#/scene/scene3d";
 import { SectionControls, SectionHandles } from "#/scene/section-controls";
 import { SectionEditor } from "#/scene/section-editor";
@@ -86,7 +86,7 @@ import { pictureModes } from "#/scene/stage-teaching";
 import { strandLayers } from "#/scene/strands";
 import { DetailedRead } from "./detail";
 import { Docked, Docks, usePictureFloaters, type PictureFloater } from "./floaters";
-import { useCapture, usePictureRead } from "./read";
+import { usePictureScene } from "./read";
 import "./picture.css";
 
 type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
@@ -141,15 +141,13 @@ function captureRequest(
 ) {
   const ids = [...new Set([...focus.walked, ...focus.near])].filter((id) => id > 0);
   if (!ids.length) return null;
-  return {
-    ...sceneRequest(
-      ids.sort((a, b) => a - b),
-      representation !== "meshes" && !context,
-      representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,
-      representation,
-    ),
+  return liveSceneRequest(
+    ids.sort((a, b) => a - b),
+    representation !== "meshes" && !context,
+    representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,
+    representation,
     maxTriangles,
-  };
+  );
 }
 
 function leavesOf(members: Members, key: SubjectKey, seen = new Set<SubjectKey>()): SubjectKey[] {
@@ -348,21 +346,30 @@ export function Picture<L extends string, F extends string>({
       content.capture?.maxTriangles,
     ],
   );
-  const overviewRequest = request
-    ? { ...request, contextRepresentation: "overview" as const }
-    : null;
-  const captured = useCapture(
-    pictureSize ? (contextRepresentation === "meshes" ? request : overviewRequest) : null,
-    native,
-    source.version,
-    content.capture?.cuts,
-    overviewRequest,
-  );
-  const fixture = content.capture?.meshes;
-  const capture = fixture ? { ...captured, meshes: fixture, focusMeshes: fixture } : captured;
   const pictureDocument = native ?? source.doc;
+  const fixture = content.capture?.meshes;
+  // One scene at a time: the overview, or the detailed read once asked; never staged.
+  const ask = useMemo(
+    () =>
+      pictureSize && native && request && !fixture
+        ? { kind: "live" as const, document: native, revision: source.version, request }
+        : null,
+    [pictureSize, native, request, fixture, source.version],
+  );
+  const { read: captured, holding } = usePictureScene(
+    ask,
+    {
+      document: request ? pictureDocument : null,
+      focus: detailScope,
+      system: source.label,
+    },
+    source.refreshing,
+    content.capture?.cuts,
+  );
+  const read = fixture
+    ? { ...captured, meshes: fixture, focusMeshes: fixture, focusReady: true }
+    : captured;
   const pictureKey = request ? pictureDocument : null;
-  const { read, holding } = usePictureRead(capture, pictureKey, source.label, source.refreshing);
   const meshes = read.meshes;
   const bounds = useMemo<PictureBounds | null>(() => {
     if (meshes)
@@ -771,7 +778,7 @@ export function Picture<L extends string, F extends string>({
       : !meshes
         ? "no meshes: choose a system on a Revit document"
         : null);
-  useBusy(capture.pending, "capturing meshes…");
+  useBusy(read.capturing, "capturing meshes…");
 
   return (
     <PictureStage
@@ -910,7 +917,6 @@ export function Picture<L extends string, F extends string>({
                   kind="advisory"
                   text={[
                     contextRepresentation === "meshes" ? "Detailed context" : "Overview",
-                    read.notice ?? "",
                     read.contextError
                       ? `context: ${read.contextError instanceof Error ? read.contextError.message : JSON.stringify(read.contextError)}`
                       : "",
