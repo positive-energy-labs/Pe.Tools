@@ -118,41 +118,50 @@ const pinOver = (observationId: string, scene: Uint8Array) =>
     ),
   );
 
-effectTest(
-  "J10 F5 F8: live is the newest read state of its opening, and a slice diff is substantive",
-  () =>
-    Effect.gen(function* () {
-      const host = yield* boot(engine);
-      const run = on(host);
-      yield* Effect.addFinalizer(() => host.stop);
-      // Revision 3 (the open roster's) is sealed in a point; Revit then reads revision 4 (the beam).
-      const before = yield* run(observe());
-      const point = yield* run(CheckpointHistory.use((h) => h.record(DOC, { kind: "captured" })));
-      expect(point.basisId).toBe(before.basisId);
-      const after = yield* run(observeAt(4, "2026-12-17T09:00:00Z"));
-      withBeam.add(after.observationId);
-      const compare = (left: Request["left"], right: Request["right"]) =>
-        run(compareDecisions({ document: DOC, left, right, question: SLICE }));
-      const live = { kind: "live" } as const;
-      const ahead = yield* compare({ kind: "point", pointId: point.id }, live);
-      expect(ahead.right.side.basisId).toBe(after.basisId);
+/** Revision 3 (the open roster's) is sealed in a point; Revit then reads revision 4 (the beam). */
+const sealedThenRead = Effect.gen(function* () {
+  const host = yield* boot(engine);
+  const run = on(host);
+  yield* Effect.addFinalizer(() => host.stop);
+  const before = yield* run(observe());
+  const point = yield* run(CheckpointHistory.use((h) => h.record(DOC, { kind: "captured" })));
+  expect(point.basisId).toBe(before.basisId);
+  const after = yield* run(observeAt(4, "2026-12-17T09:00:00Z"));
+  withBeam.add(after.observationId);
+  const compare = (left: Request["left"], right: Request["right"]) =>
+    run(compareDecisions({ document: DOC, left, right, question: SLICE }));
+  return { run, point, after, compare };
+});
+const LIVE = { kind: "live" } as const;
 
-      // An older capture (revision 2, read an hour before) delivered last: commit order is not news.
-      const late = yield* run(observeAt(2, "2026-12-17T07:00:00Z"));
-      expect(late.commitSeq).toBeGreaterThan(after.commitSeq);
-      const again = yield* compare({ kind: "point", pointId: point.id }, live);
-      expect(again.right.side.basisId).toBe(after.basisId);
-      expect(again.right.spatialAnswer?.provenance?.observationIds).toEqual([after.observationId]);
+effectTest("J10 F5: a late capture of an older revision never moves live backwards", () =>
+  Effect.gen(function* () {
+    const { run, point, after, compare } = yield* sealedThenRead;
+    const ahead = yield* compare({ kind: "point", pointId: point.id }, LIVE);
+    expect(ahead.right.side.basisId).toBe(after.basisId);
+    // Revision 2, read an hour before revision 4, committed last: commit order is not news.
+    const late = yield* run(observeAt(2, "2026-12-17T07:00:00Z"));
+    expect(late.commitSeq).toBeGreaterThan(after.commitSeq);
+    const again = yield* compare({ kind: "point", pointId: point.id }, LIVE);
+    // The side's model state and its replay are the same evidence: revision 4's capture.
+    expect(again.right.side.basisId).toBe(after.basisId);
+    expect(again.right.spatialAnswer?.provenance?.observationIds).toEqual([after.observationId]);
+  }),
+);
 
-      // F8: only live's section holds the beam. That is a change, whatever the kind.
-      const spatial = again.diff.measurementChanges.find((m) => m.kind === "spatial");
-      expect(spatial?.changed).toBe(true);
-      expect(JSON.stringify(spatial?.right)).toContain(BEAM);
-      expect(JSON.stringify(spatial?.left)).not.toContain(BEAM);
-      // The same side twice differs only in elapsed time: no change.
-      const same = yield* compare(live, live);
-      expect(same.diff.measurementChanges.find((m) => m.kind === "spatial")?.changed).toBe(false);
-    }),
+effectTest("J10 F8: a slice that differs by one element is a change; elapsed time is not", () =>
+  Effect.gen(function* () {
+    const { point, compare } = yield* sealedThenRead;
+    const view = yield* compare({ kind: "point", pointId: point.id }, LIVE);
+    const spatial = view.diff.measurementChanges.find((m) => m.kind === "spatial");
+    // Only live's section holds the beam. That is a change, whatever the answer's kind.
+    expect(spatial?.changed).toBe(true);
+    expect(JSON.stringify(spatial?.right)).toContain(BEAM);
+    expect(JSON.stringify(spatial?.left)).not.toContain(BEAM);
+    // The same side twice differs only in elapsed time: no change.
+    const same = yield* compare(LIVE, LIVE);
+    expect(same.diff.measurementChanges.find((m) => m.kind === "spatial")?.changed).toBe(false);
+  }),
 );
 
 effectTest("J10 F6: a live side of another document refuses before anything is read", () =>

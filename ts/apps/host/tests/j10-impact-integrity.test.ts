@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import {
   at,
   boot,
@@ -97,7 +97,23 @@ const lastFact = (dbPath: string) => {
   }
 };
 
-test("J10 F3 F4 F9 F11 F12 F13: impact and the Timeline never call a lost or unchecked design clear", async () => {
+/** One world for every finding below, built once; each test fails on its own finding alone. */
+interface World {
+  readonly root: string;
+  readonly state: string;
+  host: Host;
+  readonly s1: string;
+  readonly s2: string;
+  readonly s3: string;
+  readonly obs9: string;
+  readonly obs10: string;
+  readonly sampledPin: string;
+  readonly aProposals: string;
+  readonly fork: (name: string) => Promise<unknown>;
+}
+let world: World;
+
+beforeAll(async () => {
   expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
   const root = mkdtempSync(join(tmpdir(), "pe-j10-impact-"));
   const state = join(root, "state");
@@ -108,139 +124,170 @@ test("J10 F3 F4 F9 F11 F12 F13: impact and the Timeline never call a lost or unc
   });
   let pending: unknown = null;
   let host = await boot(root, DOC, true, () => pending);
-  try {
-    await imported(state);
-    const picture = ductPicture(DOC, 9);
-    pending = capture(state, DOC, 9, BEFORE, picture);
-    const scene = (await capturedBy(host, duct.elementId)).json;
-    const obs9 = scene.evidence.observationId as string;
-    pending = null;
-    // A crossing its caller measured: the host never derived its verdict.
-    const sampled = await ok(host, "/pe/space/pins", {
-      selection: { basis: basis(9, DOC), observationIds: [obs9] },
-      scene: sha(picture),
-      subject: `UniqueId:${duct.uniqueId}`,
-      path: CROSSING,
-      stationFt: 2.5,
-      section: { kind: "plane", axis: "x", offset: 10, keep: "below" },
-      camera: { kind: "orbit", pivot: [10, 5.5, 8.5], yaw: 1, elev: 0.6, zoom: 1 },
-      measurement: { verdict: "sampled-gap", method: "probe", valueFt: 0.2 },
-      omissions: [],
+  await imported(state);
+  const picture = ductPicture(DOC, 9);
+  pending = capture(state, DOC, 9, BEFORE, picture);
+  const obs9 = (await capturedBy(host, duct.elementId)).json.evidence.observationId as string;
+  pending = null;
+  // A crossing its caller measured: the host never derived its verdict.
+  const sampled = await ok(host, "/pe/space/pins", {
+    selection: { basis: basis(9, DOC), observationIds: [obs9] },
+    scene: sha(picture),
+    subject: `UniqueId:${duct.uniqueId}`,
+    path: CROSSING,
+    stationFt: 2.5,
+    section: { kind: "plane", axis: "x", offset: 10, keep: "below" },
+    camera: { kind: "orbit", pivot: [10, 5.5, 8.5], yaw: 1, elev: 0.6, zoom: 1 },
+    measurement: { verdict: "sampled-gap", method: "probe", valueFt: 0.2 },
+    omissions: [],
+  });
+  const point = await ok(host, "/pe/history", { kind: "captured", document: DOC });
+  const fork = (name: string, pins: string[] = []) =>
+    ok(world?.host ?? host, "/pe/alternatives", { document: DOC, point: point.id, name, pins });
+  const propose = (id: string, edits: unknown[]) =>
+    ok(host, `/pe/alternatives/${id}/work`, {
+      expectedRevision: 0,
+      work: [{ key: proposals, doc: { edits } }],
     });
-    const point = await ok(host, "/pe/history", { kind: "captured", document: DOC });
-    const fork = (name: string, pins: string[] = []) =>
-      ok(host, "/pe/alternatives", { document: DOC, point: point.id, name, pins });
-    const propose = (id: string, edits: unknown[]) =>
-      ok(host, `/pe/alternatives/${id}/work`, {
-        expectedRevision: 0,
-        work: [{ key: proposals, doc: { edits } }],
-      });
-    const a = await fork("A");
-    const aRevised = await propose(a.alternativeId, [PIPE]);
-    const d = await fork("D");
-    await propose(d.alternativeId, [BOX, RECT]);
-    await fork("E", [sampled.id]);
-    await host.close();
+  const a = await fork("A");
+  const aRevised = await propose(a.alternativeId, [PIPE]);
+  const d = await fork("D");
+  await propose(d.alternativeId, [BOX, RECT]);
+  await fork("E", [sampled.id]);
+  await host.close();
 
-    // Host down: the beam arrives (revision 10), then the same content again (revision 11).
-    const s2 = spool(spoolOf(state), {
-      at: at(2),
-      after: basis(10, DOC),
-      digest: digestOf(AFTER, 10, DOC),
-    });
-    const s3 = spool(spoolOf(state), {
-      at: at(3),
-      after: basis(11, DOC),
-      digest: digestOf(AFTER, 11, DOC),
-    });
-    host = await boot(root, DOC, true, () => pending);
-    await imported(state);
-    pending = capture(state, DOC, 10, AFTER);
-    const recaptured = await capturedBy(host, beam.elementId);
-    const obs10 = recaptured.json.evidence.observationId as string;
-    pending = null;
-    const impact = (request: object, status = 200) =>
-      call(
-        host,
-        "document.sync.impact",
-        { before: s1, after: s2, document: DOC, ...request },
-        status,
-      );
-    const others = (result: any) =>
-      Object.fromEntries(result.otherAlternatives.map((o: any) => [o.alternative.name, o]));
+  // Host down: the beam arrives (revision 10), then the same content again (revision 11).
+  const s2 = spool(spoolOf(state), {
+    at: at(2),
+    after: basis(10, DOC),
+    digest: digestOf(AFTER, 10, DOC),
+  });
+  const s3 = spool(spoolOf(state), {
+    at: at(3),
+    after: basis(11, DOC),
+    digest: digestOf(AFTER, 11, DOC),
+  });
+  host = await boot(root, DOC, true, () => pending);
+  await imported(state);
+  pending = capture(state, DOC, 10, AFTER);
+  const obs10 = (await capturedBy(host, beam.elementId)).json.evidence.observationId as string;
+  pending = null;
+  world = {
+    root,
+    state,
+    host,
+    s1,
+    s2,
+    s3,
+    obs9,
+    obs10,
+    sampledPin: sampled.id,
+    aProposals: aRevised.work.find((w: any) => w.key.route === SPACE_PROPOSALS_ROUTE).sha256,
+    fork,
+  };
+}, 120_000);
+afterAll(async () => {
+  await world?.host.close().catch(() => undefined);
+  if (world) rmSync(world.root, { recursive: true, force: true });
+});
 
-    // The control: over revision 10 the beam blocks A's pipe; D and E stay unknown, by name.
-    const live = await impact({});
-    expect(live.observation.observationIds).toEqual([obs10]);
-    expect(
-      live.affectedAlternatives.map((x: any) => [x.alternative.name, x.findings[0].effect]),
-    ).toEqual([["A", "now-blocks"]]);
-    const unchecked = others(live);
-    expect(unchecked.D.status).toBe("unknown");
-    expect(unchecked.D.unknowns).toEqual([
-      expect.stringMatching(/add box-d proposes a box/),
-      expect.stringMatching(/add rect-d is a rectangular run/),
-    ]);
-    expect(unchecked.E.status).toBe("unknown");
-    expect(unchecked.E.unknowns).toEqual([
-      expect.stringMatching(new RegExp(`pin ${sampled.id} was measured by its caller`)),
-    ]);
+const impact = (request: object, status = 200) =>
+  call(
+    world.host,
+    "document.sync.impact",
+    { before: world.s1, after: world.s2, document: DOC, ...request },
+    status,
+  );
+const others = (result: any) =>
+  Object.fromEntries(result.otherAlternatives.map((o: any) => [o.alternative.name, o]));
 
-    // F3: revision 9's capture is not revision 10's world: a named gap, nothing called clear.
-    const stale = await impact({ observationId: obs9 });
-    expect([stale.observation, stale.observationGap]).toEqual([
-      null,
-      expect.stringMatching(/^other-basis: .*revision/),
-    ]);
-    expect(stale.affectedAlternatives).toEqual([]);
-    expect(others(stale).A).toMatchObject({ status: "unknown" });
-    expect(stale.otherAlternatives.every((o: any) => o.status === "unknown")).toBe(true);
-    // Another local with no sync of this central: refused, never compared against local 2.
-    const foreign = await impact({ document: local1 }, 409);
-    expect(foreign.error.code).toBe("selection.document-mismatch");
+test("control: over revision 10 the beam blocks A's pipe, only A", async () => {
+  const live = await impact({});
+  expect([live.evaluationScope, live.observation.observationIds]).toEqual([
+    "observed-post-sync-path",
+    [world.obs10],
+  ]);
+  expect(others(live).A).toBeUndefined();
+  expect(
+    live.affectedAlternatives.map((x: any) => [x.alternative.name, x.findings[0].effect]),
+  ).toEqual([["A", "now-blocks"]]);
+});
 
-    // F4: A's proposal bytes lost from the CAS: A is unknown, never "nothing to check".
-    const cas = createCasStore(join(state, "blobs"));
-    const aBytes = aRevised.work.find((w: any) => w.key.route === SPACE_PROPOSALS_ROUTE).sha256;
-    rmSync(cas.pathOf(aBytes));
-    const lost = await impact({});
-    expect(lost.affectedAlternatives).toEqual([]);
-    expect(others(lost).A).toMatchObject({
-      status: "unknown",
-      unknowns: expect.arrayContaining([expect.stringMatching(/proposals cannot be read/)]),
-    });
+test("F12: a proposed box and a rectangular run are disclosed unknowns, never unaffected", async () => {
+  const d = others(await impact({})).D;
+  expect(d.status).toBe("unknown");
+  expect(d.unknowns).toEqual([
+    expect.stringMatching(/add box-d proposes a box/),
+    expect.stringMatching(/add rect-d is a rectangular run/),
+  ]);
+});
 
-    // F13: s2's retained digest lost: a gap on the Timeline exactly as in Compare, and s3's
-    // identical content is measured against s1, the last capture that can still be served.
-    const s2Blob = syncRows(host.dbPath).find((r) => r.id === s2).capture.blob.sha256;
-    rmSync(cas.pathOf(s2Blob));
-    const missing = "The retained capture bytes are missing.";
-    expect(await call(host, "document.sync.compare", { before: s2, after: s3 })).toMatchObject({
-      status: "gap",
-      gaps: [{ occurrenceId: s2, reason: missing }],
-    });
-    const rows = Object.fromEntries(
-      (await timeline(host, DOC))
-        .filter((ev) => ev.kind === "document-sync")
-        .map((ev) => [ev.source.id, ev]),
-    );
-    expect(rows[s2]).toMatchObject({
-      label: "Sync succeeded · gap · retained capture missing · by kait",
-      detail: missing,
-    });
-    expect(rows[s3].label).toBe(
-      "Sync succeeded · content changed since the previous capture · by kait",
-    );
+test("F11: a pin its caller measured is an unknown, never unaffected", async () => {
+  const e = others(await impact({})).E;
+  expect(e.status).toBe("unknown");
+  expect(e.unknowns).toEqual([
+    expect.stringMatching(new RegExp(`pin ${world.sampledPin} was measured by its caller`)),
+  ]);
+});
 
-    // F9: Revit closed; a fork moves the document's dep in the feed's own log, now.
-    await host.close();
-    host = await boot(root, DOC, false);
-    const before = lastFact(host.dbPath);
-    await fork("F");
-    expect(factsMoving(host.dbPath, before, `document:${DOC}`)).toHaveLength(1);
-    expect(host.wire.count(), "Revit closed: no exchange").toBe(0);
-  } finally {
-    await host.close().catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
-  }
+test("F3: revision 9's capture named as the post-sync world is a gap, never full-clear", async () => {
+  const stale = await impact({ observationId: world.obs9 });
+  expect([stale.observation, stale.observationGap]).toEqual([
+    null,
+    expect.stringMatching(/^other-basis: .*revision/),
+  ]);
+  expect(stale.affectedAlternatives).toEqual([]);
+  expect(stale.otherAlternatives.map((o: any) => [o.alternative.name, o.status]).sort()).toEqual([
+    ["A", "unknown"],
+    ["D", "unknown"],
+    ["E", "unknown"],
+  ]);
+});
+
+test("F3: another local with no sync of this central refuses, never compares", async () => {
+  const foreign = await impact({ document: local1 }, 409);
+  expect(foreign.error.code).toBe("selection.document-mismatch");
+});
+
+test("F4: A's proposal bytes lost from the CAS make A unknown, never nothing-to-check", async () => {
+  rmSync(createCasStore(join(world.state, "blobs")).pathOf(world.aProposals));
+  const lost = await impact({});
+  expect(others(lost).A).toMatchObject({
+    status: "unknown",
+    unknowns: expect.arrayContaining([expect.stringMatching(/proposals cannot be read/)]),
+  });
+  expect(lost.affectedAlternatives).toEqual([]);
+});
+
+test("F13: a lost retained digest is a gap on the Timeline as in Compare, and no baseline", async () => {
+  const { host, s2, s3 } = world;
+  const blob = syncRows(host.dbPath).find((r) => r.id === s2).capture.blob.sha256;
+  rmSync(createCasStore(join(world.state, "blobs")).pathOf(blob));
+  const missing = "The retained capture bytes are missing.";
+  expect(await call(host, "document.sync.compare", { before: s2, after: s3 })).toMatchObject({
+    status: "gap",
+    gaps: [{ occurrenceId: s2, reason: missing }],
+  });
+  const rows = Object.fromEntries(
+    (await timeline(host, DOC))
+      .filter((ev) => ev.kind === "document-sync")
+      .map((ev) => [ev.source.id, ev]),
+  );
+  expect(rows[s2]).toMatchObject({
+    label: "Sync succeeded · gap · retained capture missing · by kait",
+    detail: missing,
+  });
+  // s3 holds s2's content, but s2 can no longer be served: s1 is the baseline.
+  expect(rows[s3].label).toBe(
+    "Sync succeeded · content changed since the previous capture · by kait",
+  );
+});
+
+test("F9: with Revit closed, a fork moves the document's dep in the feed's own log at once", async () => {
+  await world.host.close();
+  world.host = await boot(world.root, DOC, false);
+  const before = lastFact(world.host.dbPath);
+  await world.fork("F");
+  expect(factsMoving(world.host.dbPath, before, `document:${DOC}`)).toHaveLength(1);
+  expect(world.host.wire.count(), "Revit closed: no exchange").toBe(0);
 });
