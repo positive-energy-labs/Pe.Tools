@@ -17,9 +17,6 @@ internal static class SpaceAcquisitionStore {
     // 8M x 40-byte triangles (~320 MB) holds one full warm scene plus headroom so same-order re-reads never self-evict.
     private const long MaxRetainedTriangles = 8_000_000;
 
-    /// <summary>Set only by proofs: invoked outside the lock right after a capture is stored, to test mid-acquisition cancel deterministically.</summary>
-    internal static Action<ObservationKey>? OnRecorded;
-
     /// <summary>
     ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
     ///     the identical next call to replay that whole prefix as warm hits. Collected as elements are captured and checked
@@ -95,7 +92,12 @@ internal static class SpaceAcquisitionStore {
         }
     }
 
-    internal static bool Record(SourceContentScope scope, ObservationKey key, LocalGeometry geometry) {
+    internal static bool Record(
+        SourceContentScope scope,
+        ObservationKey key,
+        LocalGeometry geometry,
+        Action<ObservationKey>? onRecorded = null
+    ) {
         if (geometry.Outcome == AcquisitionOutcome.Failed || !scope.IsValid) return false;
         bool stored;
         lock (Sync) {
@@ -111,7 +113,7 @@ internal static class SpaceAcquisitionStore {
             Entries.Evict();
             stored = Entries.Contains(scope, key);
         }
-        if (stored) OnRecorded?.Invoke(key);
+        if (stored) onRecorded?.Invoke(key);
         return stored;
     }
 
@@ -161,7 +163,9 @@ internal static class SpaceAcquisitionStore {
             var key = (region.HostDocumentKey, region.Fence);
             if (!Regions.TryGetValue(key, out var list)) Regions[key] = list = [];
             var candidate = new RecordedRegion(region, entries, acquiredAt);
-            list.RemoveAll(existing => region.CoverageGap(existing.Region) is null);
+            var regionBasis = region.ToBasis();
+            var regionBoxes = region.ToSearchedBoxes();
+            list.RemoveAll(existing => SpaceCoverage.Cover(regionBasis, regionBoxes, existing.Region.ToCoverageAsk()).IsCovered);
             list.Add(candidate);
             if (list.Count > MaxRegionsPerOpening) list.RemoveAt(0);
         }
@@ -183,25 +187,29 @@ internal static class SpaceAcquisitionStore {
         var reachBoxes = BuildReachFilterBoxes(asked.Reach, reach);
         var wholeModelAsk = asked.Reach == WholeModelReach;
         var key = (asked.HostDocumentKey, asked.Fence);
+        var askedBasis = asked.ToBasis();
+        var askedAsk = asked.ToCoverageAsk();
 
         lock (Sync) {
             if (Regions.TryGetValue(key, out var list)) {
                 for (var i = list.Count - 1; i >= 0; i--) {
                     var candidate = list[i];
-                    var singleGap = candidate.Region.CoverageGap(asked);
-                    if (singleGap is null && TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                    var candBasis = candidate.Region.ToBasis();
+                    var candBoxes = candidate.Region.ToSearchedBoxes();
+                    var single = SpaceCoverage.Cover(candBasis, candBoxes, askedAsk);
+                    if (single.IsCovered && TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
                         matchedRegions = [candidate];
                         snapshot = gathered;
                         break;
                     }
                     if (!candidate.Region.Reach.Overlaps(asked.Reach)) continue;
-                    var compatGap = candidate.Region.CompatibilityGapIgnoringReach(asked);
-                    if (compatGap is null) (exactCompatible ??= []).Add(candidate);
-                    else if (compatGap == RegionGap.IncompleteInterval) (rebasable ??= []).Add(candidate);
+                    var compat = SpaceCoverage.Cover(candBasis, candBoxes, askedAsk with { Box = candidate.Region.Reach });
+                    if (compat.IsCovered) (exactCompatible ??= []).Add(candidate);
+                    else if (compat.Gap?.RegionGap == RegionGap.IncompleteInterval) (rebasable ??= []).Add(candidate);
                 }
 
                 if (matchedRegions is null && exactCompatible is { Count: > 1 }
-                    && BoxCoverage.IsCovered(exactCompatible.Select(c => c.Region.Reach).ToArray(), asked.Reach)
+                    && SpaceCoverage.Cover(askedBasis, exactCompatible.SelectMany(c => c.Region.ToSearchedBoxes()).ToArray(), askedAsk).IsCovered
                     && TryGatherLocked(exactCompatible, reachBoxes, wholeModelAsk, curves, out var unionGathered)) {
                     matchedRegions = exactCompatible;
                     snapshot = unionGathered;
@@ -211,7 +219,7 @@ internal static class SpaceAcquisitionStore {
 
         if (matchedRegions is null && rebasable is not null) {
             var unionPool = new List<RecordedRegion>(exactCompatible ?? []);
-            var unionBoxes = unionPool.Select(c => c.Region.Reach).ToList();
+            var unionSearchedBoxes = unionPool.SelectMany(c => c.Region.ToSearchedBoxes()).ToList();
             RegionRebase? unionPendingRebase = null;
             foreach (var candidate in rebasable) {
                 var observed = candidate.Entries.Select(e => new ObservedRegionElement(
@@ -219,8 +227,10 @@ internal static class SpaceAcquisitionStore {
                 var deltas = RegionDeltas.Collect(world, candidate.Region);
                 var result = candidate.Region.Rebase(observed, world.Observations, deltas);
 
-                if (result.Region is { } validated && validated.CompatibilityGapIgnoringReach(asked) is null) {
-                    if (validated.Reach.Contains(asked.Reach)) {
+                if (result.Region is { } validated) {
+                    var valBasis = validated.ToBasis();
+                    var valBoxes = validated.ToSearchedBoxes();
+                    if (SpaceCoverage.Cover(valBasis, valBoxes, askedAsk).IsCovered) {
                         lock (Sync) {
                             if (TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
                                 matchedRegions = [candidate];
@@ -231,21 +241,22 @@ internal static class SpaceAcquisitionStore {
                         }
                         continue;
                     }
-
-                    unionPool.Add(candidate);
-                    unionBoxes.Add(validated.Reach);
-                    unionPendingRebase ??= result.Rebase;
-                    if (BoxCoverage.IsCovered(unionBoxes, asked.Reach)) {
-                        lock (Sync) {
-                            if (TryGatherLocked(unionPool, reachBoxes, wholeModelAsk, curves, out var gathered)) {
-                                matchedRegions = unionPool;
-                                matchedRebase = unionPendingRebase;
-                                snapshot = gathered;
-                                break;
+                    if (SpaceCoverage.Cover(valBasis, valBoxes, askedAsk with { Box = validated.Reach }).IsCovered) {
+                        unionPool.Add(candidate);
+                        unionSearchedBoxes.AddRange(valBoxes);
+                        unionPendingRebase ??= result.Rebase;
+                        if (SpaceCoverage.Cover(askedBasis, unionSearchedBoxes, askedAsk).IsCovered) {
+                            lock (Sync) {
+                                if (TryGatherLocked(unionPool, reachBoxes, wholeModelAsk, curves, out var gathered)) {
+                                    matchedRegions = unionPool;
+                                    matchedRebase = unionPendingRebase;
+                                    snapshot = gathered;
+                                    break;
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
                 }
 
                 if (result.Rebase.Kind != RegionRebaseKind.OutsideReach && (matchedRebase is null

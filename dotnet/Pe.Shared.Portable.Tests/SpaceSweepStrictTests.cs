@@ -58,12 +58,11 @@ public sealed class SpaceSweepStrictTests {
             HostPlacement, "host-doc",
             new(RevisionKind.Observed, 3, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 3)),
             Identity, SceneSourceState.Loaded, "");
-        var region = new SearchedRegion("host-doc", OpenFence, 3, WorldReach,
-            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], WorldReach,
-                [BoxCoverage.BoxCorners(WorldReach)], SpaceRepresentations.NativeMesh, true),
-            [], [hostObs]);
+        var basis = new EvidenceBasis("host-doc", OpenFence, 3, [hostObs]);
+        var searched = new SearchedBox(WorldReach, SpaceDetail.Mesh,
+            new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true), []);
         var snap = new SpaceObservationSnapshot(1, "obs-strict", FixedObservedAt, "space-replay/1",
-            SpatialEvidence.HostInternalFt, region, [],
+            SpatialEvidence.HostInternalFt, basis, [searched], [],
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
                     new PlacedElementRef(100, "duct-a", duct.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, DuctABox, "Ducts"),
@@ -133,32 +132,52 @@ public sealed class SpaceSweepStrictTests {
     }
 
     [Test]
-    public void UnknownJsonMembers_IncludingLaunchElement_AreRefusedAsUnsupportedQuestion() {
+    public void UnknownJsonMembers_AcrossEveryRequestAndQuestionType_AreRefusedByRunnerWideSetting() {
         var world = BuildWorld();
         var settings = SpaceReplayProtocol.CreateJsonSettings();
-        var payloads = new (string Label, string QuestionJson)[] {
-            ("clearance launchElement", """{"kind":"clearance","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"launchElement":{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc"},"subjectUniqueId":"duct-a"}}}"""),
-            ("sweep launchElement", """{"kind":"sweep","sweep":{"region":{"kind":"box","box":[-4,-8,-4,16,12,12]},"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"launchElement":{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc"},"subjectUniqueId":"duct-a"}}}"""),
-            ("filter unknown", """{"kind":"clearance","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"filter":{"launchElement":"duct-a"}}}"""),
-            ("question unknown", """{"kind":"clearance","launchElement":"duct-a","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0}}""")
+        var snapJson = JsonConvert.SerializeObject(world.Snap, settings);
+        var payloads = new (string Label, string QuestionJson, string BadMember)[] {
+            ("clearance launchElement", """{"kind":"clearance","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"launchElement":{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc"},"subjectUniqueId":"duct-a"}}}""", "launchElement"),
+            ("sweep launchElement", """{"kind":"sweep","sweep":{"region":{"kind":"box","box":[-4,-8,-4,16,12,12]},"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"launchElement":{"documentKey":"host-doc","placement":{"hostDocumentKey":"host-doc"},"subjectUniqueId":"duct-a"}}}""", "launchElement"),
+            ("filter unknown", """{"kind":"clearance","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0,"filter":{"launchElement":"duct-a"}}}""", "launchElement"),
+            ("question unknown", """{"kind":"clearance","launchElement":"duct-a","clearance":{"polyline":[[2,0.5,1.7],[2,0.5,4]],"widthFt":1,"heightFt":1,"clearanceFt":0}}""", "launchElement"),
+            ("route unknown", """{"kind":"route","route":{"corridor":[-4,-8,-4,16,12,12],"from":{"point":[0,0,5],"direction":[1,0,0],"leadFt":1},"to":{"point":[10,0,5],"direction":[-1,0,0],"leadFt":1},"widthFt":1,"heightFt":1,"clearanceFt":0,"cellFt":0.5,"maxOptions":1,"smuggled":true}}""", "smuggled"),
+            ("containment unknown", """{"kind":"containment","containment":{"point":[2,0.5,2],"extraFlag":1}}""", "extraFlag"),
+            ("corridor unknown", """{"kind":"corridor","corridor":{"box":[0,0,0,2,2,2],"extraFlag":1}}""", "extraFlag"),
+            ("census unknown", """{"kind":"census","census":{"box":[0,0,0,2,2,2],"extraFlag":1}}""", "extraFlag"),
+            ("slice unknown", """{"kind":"slice","slice":{"region":{"kind":"box","box":[-4,-8,-4,16,12,12]},"z0":0,"z1":2,"extraFlag":1}}""", "extraFlag"),
+            ("probe unknown", """{"kind":"probe","probe":{"region":{"kind":"box","box":[-4,-8,-4,16,12,12]},"at":[2,0.5,2],"extraFlag":1}}""", "extraFlag"),
+            ("scene unknown", """{"kind":"scene","scene":{"focus":[],"contextPaddingFt":5,"contextRepresentation":"meshes","bounds":{"minX":0,"minY":0,"minZ":0,"maxX":2,"maxY":2,"maxZ":2},"extraFlag":1}}""", "extraFlag"),
         };
 
-        foreach (var (label, qJson) in payloads) {
-            var question = JsonConvert.DeserializeObject<SpaceReplayQuestion>(qJson, settings)!;
-            var resp = SpaceReplay.Execute(
-                new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, world.Snap, question),
-                world.Chunks);
+        foreach (var (label, qJson, badMember) in payloads) {
+            // Direct deserialization with SpaceReplayProtocol settings refuses unknown members via MissingMemberHandling.Error.
+            var ex = Assert.Throws<JsonSerializationException>(() =>
+                JsonConvert.DeserializeObject<SpaceReplayQuestion>(qJson, settings), label);
+            Assert.That(ex!.Message, Does.Contain(badMember), label);
+
+            // Runner entrance (SpaceReplay.ExecuteJson) turns unknown members into a typed UnsupportedQuestion gap.
+            var reqJson = $$"""{"schemaVersion":1,"snapshot":{{snapJson}},"question":{{qJson}}}""";
+            var resp = SpaceReplay.ExecuteJson(reqJson, world.Chunks);
             Assert.That(resp.Status, Is.EqualTo(SpaceReplayStatus.Gap), label);
             Assert.That(resp.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnsupportedQuestion), label);
-            Assert.That(resp.Gap.Reason, Does.Contain("launchElement"), label);
+            Assert.That(resp.Gap.Reason, Does.Contain(badMember), label);
+            Assert.That(resp.Provenance.ObservationId, Is.EqualTo(world.Snap.ObservationId), label);
 
             // Zero-evidence path also refuses unknown members instead of returning OutsideReach.
-            var noEv = SpaceReplay.Execute(
-                new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, null, question),
-                new Dictionary<string, byte[]>());
+            var noEvJson = $$"""{"schemaVersion":1,"snapshot":null,"question":{{qJson}}}""";
+            var noEv = SpaceReplay.ExecuteJson(noEvJson, new Dictionary<string, byte[]>());
             Assert.That(noEv.Status, Is.EqualTo(SpaceReplayStatus.Gap), $"{label} (no evidence)");
             Assert.That(noEv.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnsupportedQuestion), $"{label} (no evidence)");
+            Assert.That(noEv.Gap.Reason, Does.Contain(badMember), $"{label} (no evidence)");
         }
+
+        // Top-level unknown field on SpaceReplayRequest is also refused cleanly.
+        var topLevelJson = "{\"schemaVersion\":1,\"snapshot\":" + snapJson + ",\"rogueTopLevel\":123,\"question\":{\"kind\":\"census\",\"census\":{\"box\":[0,0,0,2,2,2]}}}";
+        var topLevelResp = SpaceReplay.ExecuteJson(topLevelJson, world.Chunks);
+        Assert.That(topLevelResp.Status, Is.EqualTo(SpaceReplayStatus.Gap));
+        Assert.That(topLevelResp.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnsupportedQuestion));
+        Assert.That(topLevelResp.Gap.Reason, Does.Contain("rogueTopLevel"));
     }
 
     [Test]
@@ -183,5 +202,34 @@ public sealed class SpaceSweepStrictTests {
         Assert.That(flushInside.Clearance!.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(flushInside.Clearance.MinClearanceFt, Is.EqualTo(-0.25).Within(1e-6));
         Assert.That(flushInside.Clearance.Obstructions!.Single().DistanceFt, Is.LessThan(0));
+    }
+
+    [Test]
+    public void BuriedProfileWithClearanceReachingEnclosingFace_ReportsNegativeBurialDepth_NeverPositiveNear() {
+        var world = BuildWorld();
+
+        // r-sweep-buried-near-positive: 0.9x0.9 profile buried inside beam-b [5..6, -3..4, 2..3] with clearance=0.1.
+        // Distance from profile boundary to beam-b's faces is +0.05 ft (< 0.1 clearance), so surface witness is NEAR (+0.05).
+        // Inside-solid MUST win over NEAR, reporting HIT / enclosed-in-solid with honest negative burial depth (-0.5 ft).
+        var buriedNear = RunClearance(world, [[5.5, 0.0, 2.5], [5.5, 1.0, 2.5]], 0.9, 0.9, 0.1);
+        Assert.That(buriedNear.Status, Is.EqualTo(SpaceReplayStatus.Answered));
+        Assert.That(buriedNear.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
+        var seg = buriedNear.Clearance.Segments.Single();
+        Assert.That(seg.Verdict, Is.EqualTo("HIT"), "Fully buried profile must be HIT, never NEAR.");
+        Assert.That(seg.SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
+        Assert.That(seg.MinGapFt, Is.EqualTo(-0.5).Within(1e-6));
+        Assert.That(buriedNear.Clearance.MinClearanceFt, Is.EqualTo(-0.5).Within(1e-6));
+        var obs = buriedNear.Clearance.Obstructions!.Single();
+        Assert.That(obs.Handle.UniqueId, Is.EqualTo("beam-b"));
+        Assert.That(obs.Verdict, Is.EqualTo("HIT"));
+        Assert.That(obs.SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
+        Assert.That(obs.DistanceFt, Is.EqualTo(-0.5).Within(1e-6));
+
+        // Off-center buried 0.5x0.5 inside beam-b (centre at x=5.3, face gap 0.05 < clearance 0.2 -> buried -0.3 ft).
+        var offCenterBuried = RunClearance(world, [[5.3, 0.0, 2.5], [5.3, 1.0, 2.5]], 0.5, 0.5, 0.2);
+        Assert.That(offCenterBuried.Clearance!.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
+        Assert.That(offCenterBuried.Clearance.Segments.Single().Verdict, Is.EqualTo("HIT"));
+        Assert.That(offCenterBuried.Clearance.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
+        Assert.That(offCenterBuried.Clearance.MinClearanceFt, Is.EqualTo(-0.3).Within(1e-6));
     }
 }

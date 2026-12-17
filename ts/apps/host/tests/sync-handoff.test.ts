@@ -310,7 +310,6 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
           openWorksets: "",
         },
       ],
-      regions: [],
       chunks: [
         {
           sha256: sha256Hex(mesh),
@@ -326,12 +325,13 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
-        region: {
+        basis: {
           hostDocumentKey: host.key,
           fence: host.fence,
           revision: host.revision,
           sources: [{ placement: { hostDocumentKey: host.key }, documentKey: host.key }],
         },
+        searchedBoxes: [],
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],
       },
     },

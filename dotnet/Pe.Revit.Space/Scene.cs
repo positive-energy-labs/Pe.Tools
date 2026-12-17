@@ -13,6 +13,15 @@ public static class Scene {
         Stream vertices,
         System.Threading.CancellationToken cancellationToken = default,
         SpaceStaging? staging = null
+    ) => Write(document, request, vertices, cancellationToken, staging, onRecorded: null);
+
+    internal static SceneMetadata Write(
+        Document document,
+        SceneRequest request,
+        Stream vertices,
+        System.Threading.CancellationToken cancellationToken,
+        SpaceStaging? staging,
+        Action<ObservationKey>? onRecorded
     ) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (request.MaxTriangles is < SceneReplayRequest.MinTriangles or > SceneReplayRequest.MaxAllowedTriangles)
@@ -131,7 +140,7 @@ public static class Scene {
             // Only an uncached read spends sliceMaxMilliseconds; a warm session hit is replay and spends nothing.
             var started = SceneBudget.Timestamp();
             try {
-                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached);
+                captured = partition.CaptureScene(element, budget, oriented.Meshes, prefix, out var hit, out var cached, onRecorded);
                 if (hit) sessionHits++;
                 else budget.RecordSliceMiss(started, cached);
             } catch (SceneLimitException) {
@@ -330,7 +339,7 @@ public static class Scene {
             // 3. Build canonical snapshot once and project PSC1 once through SceneProjector.
             world.QuestionScope = crop;
             world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
-            world.Representation = SpaceRepresentations.For(context);
+            world.Detail = overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
             world.AcquisitionRequested = !overview;
             world.Reused = sessionHits > 0 && budget.GeometryCalls == 0;
             if (!overview && context != SceneContextRepresentation.None && proximity is null && crop is { } sceneScope) {
@@ -342,8 +351,7 @@ public static class Scene {
             }
 
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
-            var projectionBounds = crop ?? (focusBounds == Aabb.Empty ? new Aabb(0, 0, 0, 1, 1, 1) : focusBounds);
-            var export = SpaceSnapshot.BuildForProjection(world, evidence, levels, projectionBounds);
+            var export = SpaceSnapshot.BuildForProjection(world, evidence, levels);
             if (staging is not null && evidence.SearchedRegion is not null && !document.IsModifiable) {
                 staging.Snapshot(export);
             }
@@ -380,7 +388,8 @@ public static class Scene {
                 AcquisitionLimitedElements: limited,
                 AcquisitionLimitReason: limit,
                 GeometryCost: evidence.GeometryCost,
-                Reused: evidence.Reused);
+                Reused: evidence.Reused,
+                SearchedRegion: evidence.SearchedRegion);
 
             var projected = SceneProjector.Project(export.Snapshot, decodedChunks, replayRequest, vertices, cancellationToken, liveContext);
             var m = projected.Metadata;

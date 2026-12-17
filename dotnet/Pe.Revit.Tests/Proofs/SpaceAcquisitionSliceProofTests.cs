@@ -358,17 +358,13 @@ public sealed class SpaceAcquisitionSliceProofTests {
             using var cts = new CancellationTokenSource();
             var recordedCount = 0;
             string cancelledFolder;
-            SpaceAcquisitionStore.OnRecorded = _ => {
-                if (++recordedCount == 2) cts.Cancel();
-            };
-            try {
-                using var cancelledBytes = new MemoryStream();
-                using var cancelledStaging = SpaceStaging.Begin();
+            using (var cancelledBytes = new MemoryStream())
+            using (var cancelledStaging = SpaceStaging.Begin()) {
                 cancelledFolder = cancelledStaging.Folder;
                 Assert.Throws<OperationCanceledException>(() =>
-                    Scene.Write(doc, request, cancelledBytes, cts.Token, cancelledStaging));
-            } finally {
-                SpaceAcquisitionStore.OnRecorded = null;
+                    Scene.Write(doc, request, cancelledBytes, cts.Token, cancelledStaging, onRecorded: _ => {
+                        if (++recordedCount == 2) cts.Cancel();
+                    }));
             }
 
             Assert.That(recordedCount, Is.EqualTo(2));
@@ -394,7 +390,6 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(resumedBytes.ToArray(), Is.EqualTo(freshBytes.ToArray()),
                 "Resuming after mid-acquisition cancel must produce byte-identical output to a fresh acquisition.");
         } finally {
-            SpaceAcquisitionStore.OnRecorded = null;
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
             var docKey = PeDocumentIdentity.KeyOf(doc).Value;

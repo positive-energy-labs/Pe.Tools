@@ -292,7 +292,7 @@ public sealed class SpaceRouteTests {
             e with { Sources = [Observation, Observation with { Placement = missing, Availability = SceneSourceState.Unloaded }] },
             e with { Sources = [Observation, Observation with { Placement = missing }] },
             e with { Revision = null },
-            e with { Resolved = e.Resolved with { Representation = "proxy" } },
+            e with { Resolved = e.Resolved with { Detail = SpaceDetail.Outline } },
             e with { Resolved = e.Resolved with { Categories = ["Subset"] } },
             e with { Resolved = e.Resolved with { Reach = [] } },
             e with { Resolved = e.Resolved with { Scope = new(0,0,0,5,5,5) } }

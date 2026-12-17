@@ -1,4 +1,6 @@
 using System.Runtime.Serialization;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData.Space;
 
@@ -45,6 +47,23 @@ public sealed record SourceObservation(Placement Placement, string? DocumentKey,
     IReadOnlyList<double> ToHost, SceneSourceState Availability, string OpenWorksets);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
 public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count);
+
+/// <summary>Ordered capture/query geometry detail: <c>Outline &lt; Mesh &lt; MeshWithCurves</c>.
+/// "No context" is zero <see cref="SearchedBox" />es, never a 4th level.</summary>
+[JsonConverter(typeof(StringEnumConverter))]
+public enum SpaceDetail {
+    [EnumMember(Value = "outline")] Outline = 0,
+    [EnumMember(Value = "mesh")] Mesh = 1,
+    [EnumMember(Value = "mesh-with-curves")] MeshWithCurves = 2
+}
+
+/// <summary>One attested model state: host document, opening fence, revision, and full source placement inventory.</summary>
+public sealed record EvidenceBasis(string HostDocumentKey, DocumentOpenFence Fence, long Revision, IReadOnlyList<SourceObservation> Sources);
+/// <summary>Capture or query rule gate for one <see cref="SearchedBox" />.</summary>
+public sealed record SpaceCaptureRules(IReadOnlyList<SourceKind> Sources, IReadOnlyList<string> Categories,
+    IReadOnlyList<PrimKind> Kinds, IReadOnlyList<string> Layers, IReadOnlyList<SubjectExclusion> Exclusions, bool AcquisitionRequested = true);
+/// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull).</summary>
+public sealed record SearchedBox(Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 
 public enum RepresentationKind {
     [EnumMember(Value = "native-mesh")] NativeMesh,
@@ -99,7 +118,13 @@ public sealed record SearchedRegion(
     Resolved Rules,
     IReadOnlyList<Omission> Omissions,
     IReadOnlyList<SourceObservation> Sources
-);
+) {
+    public EvidenceBasis ToBasis() => new(this.HostDocumentKey, this.Fence, this.Revision, this.Sources);
+
+    public SpaceCaptureRules ToCaptureRules() => new(
+        this.Rules.Sources, this.Rules.Categories, this.Rules.Kinds,
+        this.Rules.Layers, this.Rules.Exclusions, this.Rules.AcquisitionRequested);
+}
 
 /// <summary>How a set of SDK document changes affects a previously searched region.</summary>
 public enum RegionRebaseKind {
@@ -262,7 +287,7 @@ public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime 
         var s = SpatialEvidenceSummary.From(evidence);
         return new(
             evidence.DocumentKey, evidence.Revision, evidence.ObservedAt, evidence.Frame,
-            new SceneEvidenceSummary(evidence.Resolved.AcquisitionRequested, evidence.Resolved.Representation,
+            new SceneEvidenceSummary(evidence.Resolved.AcquisitionRequested, evidence.Resolved.Detail,
                 s.Sources, s.Acquisition,
                 new SceneCoverageCounts(s.Coverage.SourceUnread, s.Coverage.PartialGeometry, s.Coverage.FailedGeometry,
                     s.Coverage.Deferred, s.Coverage.Approximate, s.Coverage.Nested)),
@@ -270,7 +295,7 @@ public sealed record SceneEvidence(string DocumentKey, long? Revision, DateTime 
     }
 }
 public sealed record SceneArtifactReference(string Id, string Url, long Bytes);
-public sealed record SceneEvidenceSummary(bool AcquisitionRequested, string Representation,
+public sealed record SceneEvidenceSummary(bool AcquisitionRequested, SpaceDetail Detail,
     SceneSourceCounts Sources, SceneAcquisitionCounts Acquisition, SceneCoverageCounts Coverage);
 public sealed record SceneSourceCounts(int Loaded, int Unloaded, int Unavailable);
 public sealed record SceneAcquisitionCounts(int Acquired, int Empty, int Partial, int Failed, int Deferred, int Approximate, int OutsideScope);

@@ -13,7 +13,8 @@ public sealed record SceneLiveProjectionContext(
     int AcquisitionLimitedElements = 0,
     string? AcquisitionLimitReason = null,
     GeometryCost? GeometryCost = null,
-    bool Reused = false
+    bool Reused = false,
+    SearchedRegion? SearchedRegion = null
 );
 
 /// <summary>Result of projecting a <see cref="SpaceObservationSnapshot" /> into a PSC1 scene.</summary>
@@ -52,9 +53,10 @@ public static partial class SceneProjector {
         var contextMode = request.ContextRepresentation;
 
         // Build rigid source frames and element lookup maps once.
-        var obsByPlacement = snapshot.Region.Sources.ToDictionary(s => s.Placement);
-        var frames = new Dictionary<Placement, Frame3>(snapshot.Region.Sources.Count);
-        foreach (var srcObs in snapshot.Region.Sources) {
+        var basis = snapshot.Basis;
+        var obsByPlacement = basis.Sources.ToDictionary(s => s.Placement);
+        var frames = new Dictionary<Placement, Frame3>(basis.Sources.Count);
+        foreach (var srcObs in basis.Sources) {
             if (Frame3.TryFromMatrix(srcObs.ToHost, out var f) && f.IsRigid)
                 frames[srcObs.Placement] = f;
         }
@@ -87,7 +89,7 @@ public static partial class SceneProjector {
                 omissions.Add(new CoverageGap(p, subject, reason, count));
         }
 
-        foreach (var unread in SourceInventory.UnreadCoverageGaps(snapshot.Region.Sources))
+        foreach (var unread in SourceInventory.UnreadCoverageGaps(basis.Sources))
             AddOmission(unread.Placement, unread.SubjectUniqueId, unread.Reason, unread.Count);
         foreach (var cg in snapshot.Coverage)
             AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count);
@@ -440,7 +442,7 @@ public static partial class SceneProjector {
         var finalRequestedIds = live?.RequestedElementIds ?? requestedIds;
         var resolvedReach = reachCorners.Count > 0
             ? (IReadOnlyList<IReadOnlyList<double>>)reachCorners.Select(poly => (IReadOnlyList<double>)poly.SelectMany(v => v.ToArray()).ToArray()).ToArray()
-            : snapshot.Region.Rules.Reach;
+            : null;
         var resolvedCategories = elements.Select(e => e.Handle.Category)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
@@ -452,27 +454,25 @@ public static partial class SceneProjector {
             [], [],
             crop ?? writtenBounds,
             resolvedReach,
-            SpaceRepresentations.For(contextMode),
+            overview ? SpaceDetail.Outline : SpaceDetail.Mesh,
             AcquisitionRequested: !overview);
 
         var evidence = new SpatialEvidence(
-            snapshot.Region.HostDocumentKey,
-            snapshot.Region.Revision,
+            basis.HostDocumentKey,
+            basis.Revision,
             snapshot.ObservedAt,
             SpatialEvidence.HostInternalFt,
             resolved,
-            snapshot.Region.Sources,
+            basis.Sources,
             SpatialEvidenceRules.DeduplicateAcquisitions(acquisitions),
             omissions) {
             GeometryCost = live?.GeometryCost,
-            SearchedRegion = !overview && contextMode != SceneContextRepresentation.None && proximity is null
-                ? snapshot.Region
-                : null,
+            SearchedRegion = live?.SearchedRegion,
             Reused = live?.Reused ?? false,
             ObservationId = string.IsNullOrWhiteSpace(snapshot.ObservationId) ? null : snapshot.ObservationId
         };
 
-        var sceneSources = snapshot.Region.Sources.Select(srcObs => {
+        var sceneSources = basis.Sources.Select(srcObs => {
             sourceByPlacement.TryGetValue(srcObs.Placement, out var placedSrc);
             SceneSourceRead? read = null;
             live?.SourceReads?.TryGetValue(srcObs.Placement, out read);

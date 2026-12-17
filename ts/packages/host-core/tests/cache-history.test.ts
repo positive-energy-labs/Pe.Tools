@@ -700,19 +700,19 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
                 openWorksets: "",
               },
             ],
-            regions: [],
             chunks: [],
             scene: { sha256: sha256Hex(scene), sizeBytes: scene.byteLength },
             replay: {
               schemaVersion: 1,
               observedAt: "2026-12-16T10:00:00.000Z",
               ruleVersion: "space-rules/1",
-              region: {
+              basis: {
                 hostDocumentKey: host,
                 fence: basis.fence,
                 revision: 4,
                 sources: [{ placement: { hostDocumentKey: host }, documentKey: host }],
               },
+              searchedBoxes: [],
               chunks: [],
             },
           },

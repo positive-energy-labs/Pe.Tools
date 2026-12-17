@@ -173,7 +173,8 @@ internal sealed class Partition {
         Ingest.SymbolMeshes? symbols,
         SpaceAcquisitionStore.ReplayPrefix prefix,
         out bool hit,
-        out bool cachedInSession
+        out bool cachedInSession,
+        Action<ObservationKey>? onRecorded = null
     ) {
         hit = false;
         cachedInSession = false;
@@ -187,7 +188,7 @@ internal sealed class Partition {
                 this.SessionHits++;
             } else {
                 local = this.CaptureLocal(element, includeCurves: false, budget, symbols);
-                cachedInSession = SpaceAcquisitionStore.Record(this.SessionScope, key, local);
+                cachedInSession = SpaceAcquisitionStore.Record(this.SessionScope, key, local, onRecorded);
             }
             prefix.Add(this.SessionScope, key);
         } else {

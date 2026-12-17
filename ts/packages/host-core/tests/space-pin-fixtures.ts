@@ -73,15 +73,20 @@ const snapshot = (coverage: unknown[] = []) => ({
   schemaVersion: 1,
   observedAt: "2026-12-17T08:00:00Z",
   ruleVersion: "space-replay/1",
-  region: {
+  basis: {
     hostDocumentKey: KEY,
     fence: BASIS.fence,
     revision: 3,
-    reach: {},
-    rules: {},
-    omissions: [],
     sources: [PLACED],
   },
+  searchedBoxes: [
+    {
+      box: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 },
+      detail: "mesh",
+      rules: {},
+      omissions: [],
+    },
+  ],
   sources: [
     {
       placement: PLACED.placement,
@@ -186,7 +191,7 @@ const sceneArtifact = (bytes: Uint8Array, staging: unknown) => {
       frame: "host-internal-ft",
       summary: {
         acquisitionRequested: false,
-        representation: "native-mesh",
+        detail: "mesh",
         sources: zero("loaded", "unloaded", "unavailable"),
         acquisition: zero(
           "acquired",

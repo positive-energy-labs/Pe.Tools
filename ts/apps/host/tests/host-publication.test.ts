@@ -231,23 +231,13 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           openWorksets: "",
         })),
       ],
-      regions: [
-        {
-          hostDocumentKey: hostKey,
-          fence,
-          revision,
-          reach: { min: [0, 0, 0], max: [30, 10, 10] },
-          rules: { categories: ["Ducts", "Walls"] },
-          omissions: [],
-        },
-      ],
       chunks: [chunk(wallMesh, hostKey, "wall-1"), chunk(ductMesh, linkKey, "duct-9")],
       scene: { sha256: sha256Hex(scenePsc1), sizeBytes: scenePsc1.byteLength },
       replay: {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
-        region: {
+        basis: {
           hostDocumentKey: hostKey,
           fence,
           revision,
@@ -260,6 +250,14 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
             })),
           ],
         },
+        searchedBoxes: [
+          {
+            box: { minX: 0, minY: 0, minZ: 0, maxX: 30, maxY: 10, maxZ: 10 },
+            detail: "mesh",
+            rules: { categories: ["Ducts", "Walls"] },
+            omissions: [],
+          },
+        ],
         chunks: [wallMesh, ductMesh].map((b) => ({
           sha256: sha256Hex(b),
           byteLength: b.byteLength,
@@ -509,14 +507,17 @@ effectTest(
           expect(
             (yield* store.getByBasisId(older.record.basisId)).map((r) => r.observationId),
           ).toEqual([older.record.observationId]);
-          // A capture whose regions were searched at another revision is a mosaic: refused whole.
+          // A capture whose replay basis disagrees with manifest.host is refused whole.
           const mosaic = captureOf(11, "2026-12-16T13:00:00.000Z", reopened);
           const invalid = yield* Effect.flip(
             store.publish({
               ...mosaic,
               manifest: {
                 ...mosaic.manifest,
-                regions: [{ ...mosaic.manifest.regions[0]!, revision: 10 }],
+                replay: {
+                  ...mosaic.manifest.replay,
+                  basis: { ...mosaic.manifest.replay.basis, revision: 10 },
+                },
               },
             }),
           );

@@ -56,7 +56,7 @@ public sealed class World {
     private readonly List<Partition> _partitions = [];
     private IReadOnlyList<SourceObservation> _observations = [];
     internal IReadOnlyList<IReadOnlyList<double>>? Reach { get; set; }
-    internal string Representation { get; set; } = SpaceRepresentations.NativeMesh;
+    internal SpaceDetail Detail { get; set; } = SpaceDetail.Mesh;
     internal bool AcquisitionRequested { get; set; }
     internal Aabb? QuestionScope { get; set; }
     internal GeometryLedger.Read? Acquisition { get; set; }
@@ -65,6 +65,7 @@ public sealed class World {
     internal bool Reused { get; set; }
     internal RegionRebase? Rebase { get; set; }
     internal IReadOnlyList<SourceObservation> Observations => this._observations;
+    internal EvidenceBasis EvidenceBasis => new(this.HostDocumentKey, this.HostFence, this.CurrentEpoch, this._observations);
     public GeometryCost? GeometryCost => this.Acquisition?.Report();
 
     internal World(string hostKey, Aabb? scope = null, bool curves = true) {
@@ -206,7 +207,7 @@ public sealed class World {
             [],
             this.QuestionScope ?? this.Scope,
             this.Reach,
-            this.Representation,
+            curves ? SpaceDetail.MeshWithCurves : this.Detail,
             this.AcquisitionRequested),
         [], this._observations);
 
@@ -272,5 +273,5 @@ public sealed class World {
         // Layers are echoed only when they were a gate. Empty means no layer restriction was in
         // force, which the Kinds line already makes decisive: without Curve2D nothing has a layer.
         filter.Layers?.ToList() ?? [],
-        filter.Exclusions?.ToList() ?? [], this.QuestionScope ?? this.Scope, this.Reach, this.Representation, this.AcquisitionRequested);
+        filter.Exclusions?.ToList() ?? [], this.QuestionScope ?? this.Scope, this.Reach, this.Curves ? SpaceDetail.MeshWithCurves : this.Detail, this.AcquisitionRequested);
 }

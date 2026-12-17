@@ -46,20 +46,20 @@ public static class Program {
             using var stdout = Console.OpenStandardOutput();
 
             if (!serve) {
-                if (!TryReadFramedRequest(stdin, out var request, out var chunks))
+                if (!TryReadFramedRequest(stdin, out var requestJson, out var chunks))
                     throw new ProtocolException(ExitProtocolError, "Truncated stdin frame header (expected 12 bytes).");
                 Span<byte> trailing = stackalloc byte[1];
                 if (stdin.Read(trailing) != 0)
                     throw new ProtocolException(ExitProtocolError, "Unexpected trailing bytes after framed stdin payload.");
 
-                var jsonBytes = Dispatch(request, chunks, cache, stagingRoot);
+                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot);
                 stdout.Write(jsonBytes, 0, jsonBytes.Length);
                 stdout.Flush();
                 return ExitOk;
             }
 
-            while (TryReadFramedRequest(stdin, out var request, out var chunks)) {
-                var jsonBytes = Dispatch(request, chunks, cache, stagingRoot);
+            while (TryReadFramedRequest(stdin, out var requestJson, out var chunks)) {
+                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot);
                 WriteFramedResponse(stdout, jsonBytes);
                 stdout.Flush();
             }
@@ -105,7 +105,7 @@ public static class Program {
     }
 
     private static byte[] Dispatch(
-        SpaceReplayRequest request,
+        string requestJson,
         Dictionary<string, byte[]> chunks,
         SpaceReplayCache cache,
         string? stagingRoot
@@ -113,7 +113,12 @@ public static class Program {
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
 
-        var response = SpaceReplay.Execute(request, chunks, cache, stageScene);
+        SpaceReplayResponse response;
+        try {
+            response = SpaceReplay.ExecuteJson(requestJson, chunks, cache, stageScene);
+        } catch (JsonReaderException ex) {
+            throw new ProtocolException(ExitInvalidJson, $"Failed to parse SpaceReplayRequest JSON: {ex.Message}");
+        }
         if (response.Status == SpaceReplayStatus.Gap && response.Gap is { } gap) {
             Console.Error.WriteLine($"space-runner: replay gap kind={gap.Kind} reason={gap.Reason}");
         }
@@ -153,14 +158,15 @@ public static class Program {
         stdout.Write(zeroChunks);
     }
 
-    /// <summary>Reads the next PESR v1 frame. Returns false ONLY on clean 0-byte EOF before the header;
-    /// any partial/malformed frame throws <see cref="ProtocolException" />.</summary>
+    /// <summary>Reads the next PESR v1 frame completely (header, UTF-8 JSON body, and all chunks) so --serve
+    /// stays frame-aligned even when strict JSON decoding rejects unknown members. Returns false ONLY on clean
+    /// 0-byte EOF before the header; any partial/malformed frame throws <see cref="ProtocolException" />.</summary>
     private static bool TryReadFramedRequest(
         Stream stdin,
-        out SpaceReplayRequest request,
+        out string requestJson,
         out Dictionary<string, byte[]> chunks
     ) {
-        request = null!;
+        requestJson = null!;
         chunks = null!;
 
         Span<byte> header = stackalloc byte[12];
@@ -189,12 +195,6 @@ public static class Program {
         string jsonText;
         try { jsonText = Utf8Strict.GetString(jsonBuffer); }
         catch (DecoderFallbackException ex) { throw new ProtocolException(ExitInvalidJson, $"Request JSON is not valid UTF-8: {ex.Message}"); }
-
-        SpaceReplayRequest? parsed;
-        try { parsed = JsonConvert.DeserializeObject<SpaceReplayRequest>(jsonText, JsonSettings); }
-        catch (JsonException ex) { throw new ProtocolException(ExitInvalidJson, $"Failed to parse SpaceReplayRequest JSON: {ex.Message}"); }
-        if (parsed is null)
-            throw new ProtocolException(ExitInvalidJson, "Deserialized SpaceReplayRequest was null.");
 
         Span<byte> u32 = stackalloc byte[4];
         if (!ReadExact(stdin, u32))
@@ -236,7 +236,7 @@ public static class Program {
                 throw new ProtocolException(ExitProtocolError, $"Duplicate chunk digest '{shaHex}' in stdin frame.");
         }
 
-        request = parsed;
+        requestJson = jsonText;
         chunks = chunkMap;
         return true;
     }
