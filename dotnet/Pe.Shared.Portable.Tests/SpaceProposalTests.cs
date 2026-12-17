@@ -165,12 +165,18 @@ public sealed class SpaceProposalTests {
 
     [Test]
     public void ProposalVersusProposalClashIsFoundWhenTheAddedPipeExcludesOnlyItself() {
-        var alongPipe = ProposalFixture.Sweep(ProposalFixture.BoxRegion(10, 0, 0, 25, 25, 10), [[16, 3, 5], [16, 20, 5]], 0.5, 0,
-            new FilterRequest(ProposalExclusions: ["add-pipe"]));
-        var clash = ProposalFixture.Ask(alongPipe, ProposalFixture.J8).Sweep!;
+        var alongPipe = ProposalFixture.Sweep(ProposalFixture.BoxRegion(10, 0, 0, 25, 25, 10), [[16, 3, 5], [16, 20, 5]], 0.5, 0)
+            with { ProposalExclusions = ["add-pipe"] };
+        var answered = ProposalFixture.Ask(alongPipe, ProposalFixture.J8);
+        var clash = answered.Sweep!;
         Assert.That(clash.Verdict, Is.EqualTo(SweepClearanceVerdict.FullBlocked));
         Assert.That(clash.Obstructions!.Select(o => o.Handle.Proposal), Is.EqualTo(new[] { "move-fan" }), "the added pipe runs through the moved fan");
-        Assert.That(clash.Evidence.Resolved.ProposalExclusions, Is.EqualTo(new[] { "add-pipe" }));
+        Assert.That(answered.Provenance.ProposalExclusions, Is.EqualTo(new[] { "add-pipe" }));
+
+        // Exclusions name this request's edits on filtered kinds only.
+        var unknown = ProposalFixture.Ask(alongPipe with { ProposalExclusions = ["no-such-edit"] }, ProposalFixture.J8);
+        Assert.That((unknown.Gap!.Kind, unknown.Gap.Proposal), Is.EqualTo((SpaceReplayGapKind.UnsupportedQuestion, (string?)"no-such-edit")));
+        Assert.That(ProposalFixture.Ask(alongPipe, null).Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.UnsupportedQuestion), "nothing to exclude without proposals");
 
         // Without the exclusion the pipe meets itself too; observed reality has neither proposal on that line.
         var unfiltered = ProposalFixture.Sweep(ProposalFixture.BoxRegion(10, 0, 0, 25, 25, 10), [[16, 3, 5], [16, 20, 5]], 0.5, 0);

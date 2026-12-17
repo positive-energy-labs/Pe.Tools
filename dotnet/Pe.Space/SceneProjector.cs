@@ -256,7 +256,6 @@ public static partial class SceneProjector {
 
         void EmitMesh(PlacedSourceSnapshot src, PlacedElementRef el, PrimRow row, Triangle3[] source, bool isFocus) {
             FocusTracker? tracker = isFocus && trackerByKey.TryGetValue((src.Placement, el.SubjectUniqueId), out var t) ? t : null;
-            // A proposed added shape is what the question is about and has no subject to disclose as deferred: draw it or refuse.
             var added = ProposalWorld.IsAddedShape(el);
             if (crop is { } region && !row.Box.Overlaps(region)) {
                 if (tracker is not null) tracker.Cropped = true;
@@ -315,7 +314,8 @@ public static partial class SceneProjector {
             bool Take(Vector3 a, Vector3 b, Vector3 c) {
                 if (triangles + kept.Count >= request.MaxTriangles) {
                     if (isFocus) throw new ArgumentException("Selected mesh exceeds maxTriangles; narrow focus or raise the budget.");
-                    if (added) throw new ArgumentException("Proposed geometry exceeds maxTriangles; raise the budget.");
+                    // Proposed geometry is what an alternative's picture is about: draw it whole or refuse by edit id.
+                    if (el.Proposal is { } proposal) throw new ProposalBudgetException([proposal]);
                     omitted++;
                     limit ??= "output-budget";
                     AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.Deferred);
@@ -431,6 +431,8 @@ public static partial class SceneProjector {
                     continue;
                 }
                 if (triangles >= request.MaxTriangles) {
+                    var dropped = candidates.Skip(i).Select(r => r.Ref.Proposal).OfType<string>().Distinct().ToArray();
+                    if (dropped.Length > 0) throw new ProposalBudgetException(dropped);
                     limit ??= "output-budget";
                     for (var j = i; j < candidates.Count; j++) {
                         var rest = candidates[j];

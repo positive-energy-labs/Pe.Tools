@@ -11,6 +11,13 @@ internal sealed record ProposalFailure(
     SpaceReplayNeededFocus? NeededFocus = null
 );
 
+/// <summary>The triangle budget ran out before proposed geometry was drawn. A picture of an alternative never answers
+/// without its proposals and never discloses one under an observed subject, so the refusal names the edit ids.</summary>
+internal sealed class ProposalBudgetException(IReadOnlyList<string> editIds)
+    : ArgumentException($"Proposed geometry ({string.Join(", ", editIds)}) does not fit maxTriangles; raise the budget or narrow the scene.") {
+    internal IReadOnlyList<string> EditIds { get; } = editIds;
+}
+
 /// <summary>The one edited world every question reads: the verified snapshot with proposals applied, plus the chunk table
 /// (observed chunks untouched, proposal chunks added under <c>proposal:&lt;edit id&gt;</c> keys that can never collide
 /// with a lowercase hex digest).</summary>
@@ -65,6 +72,21 @@ internal static class ProposalWorld {
             if (edit.Shape is not null && ProposalShapes.Validate(edit.Shape) is { } shapeError)
                 return Malformed(edit.Id, shapeError);
         }
+        return null;
+    }
+
+    /// <summary>A question's proposal exclusions must name edits of this request, and only filtered kinds read them: a route
+    /// has no filter, and a scene draws the alternative whole.</summary>
+    internal static ProposalFailure? ValidateExclusions(SpaceReplayQuestion? question, SpaceProposals? proposals) {
+        if (question?.ProposalExclusions is not { } excluded) return null;
+        if (question.Kind is SpaceReplayQuestionKind.Route or SpaceReplayQuestionKind.Scene)
+            return new ProposalFailure(SpaceReplayGapKind.UnsupportedQuestion, null,
+                $"proposalExclusions applies to filtered questions; a {question.Kind} question takes none.");
+        var known = new HashSet<string>(proposals?.Edits?.Where(e => e is not null).Select(e => e.Id) ?? [], StringComparer.Ordinal);
+        foreach (var id in excluded)
+            if (id is null || !known.Contains(id))
+                return new ProposalFailure(SpaceReplayGapKind.UnsupportedQuestion, id,
+                    $"proposalExclusions names '{id}', which is not an edit of this request's proposals.");
         return null;
     }
 

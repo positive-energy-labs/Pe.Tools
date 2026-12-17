@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.Serialization;
 using System.Security.Cryptography;
 using System.Text;
@@ -168,24 +169,19 @@ public sealed record SpaceProposals(IReadOnlyList<SpaceProposalEdit> Edits) {
             o.Append('"');
         }
 
-        /// <summary>ECMAScript Number::toString(10): the shortest round-tripping digits, laid out by the spec's exponent rules.</summary>
+        /// <summary>
+        ///     ECMAScript Number::toString(10) (RFC 8785 section 3.2.2.3): the fewest digits that read back as exactly this
+        ///     double, the closest such digits when several qualify (even on a tie), laid out by the spec's exponent rules.
+        ///     Exact BigInteger arithmetic, not <c>ToString("R")</c> or <c>E</c> formatting: those differ between net48 and
+        ///     net8 and pick the half-to-even neighbour on dyadic midpoints such as 2^-24, which then fails to round-trip.
+        /// </summary>
         internal static string Number(double v) {
             if (double.IsNaN(v) || double.IsInfinity(v))
                 throw new ArgumentException("Proposal numbers must be finite.");
             if (v == 0) return "0";
             if (v < 0) return "-" + Number(-v);
-            string digits = "";
-            var exponent = 0;
-            for (var precision = 1; precision <= 17; precision++) {
-                var e = v.ToString("E" + (precision - 1), CultureInfo.InvariantCulture);
-                if (double.Parse(e, CultureInfo.InvariantCulture) != v && precision < 17) continue;
-                var mark = e.IndexOf('E');
-                digits = e.Substring(0, mark).Replace(".", "").TrimEnd('0');
-                exponent = int.Parse(e.Substring(mark + 1), CultureInfo.InvariantCulture);
-                break;
-            }
+            var (digits, n) = Shortest(v);
             var k = digits.Length;
-            var n = exponent + 1;
             if (k <= n && n <= 21) return digits + new string('0', n - k);
             if (0 < n && n <= 21) return digits.Substring(0, n) + "." + digits.Substring(n);
             if (-6 < n && n <= 0) return "0." + new string('0', -n) + digits;
@@ -193,5 +189,62 @@ public sealed record SpaceProposals(IReadOnlyList<SpaceProposalEdit> Edits) {
             var mantissa = k == 1 ? digits : digits.Substring(0, 1) + "." + digits.Substring(1);
             return mantissa + "e" + (exp < 0 ? "-" : "+") + Math.Abs(exp).ToString(CultureInfo.InvariantCulture);
         }
+
+        /// <summary>Digits s (no trailing zero) and decimal exponent n with v read back from s x 10^(n - len(s)).</summary>
+        private static (string Digits, int N) Shortest(double v) {
+            var bits = BitConverter.DoubleToInt64Bits(v);
+            var biased = (int)((bits >> 52) & 0x7FF);
+            var fraction = bits & ((1L << 52) - 1);
+            var f = biased == 0 ? fraction : fraction | (1L << 52);
+            var e = biased == 0 ? -1074 : biased - 1075;
+            // Exact value f * 2^e as Num / Den; the read-back interval is [low, high] around it, in quarters of 2^e.
+            BigInteger num = f, den = BigInteger.One;
+            if (e >= 0) num <<= e; else den <<= -e;
+            var lowGap = fraction == 0 && biased > 1 ? 1 : 2; // below a power of two the neighbour is half as far
+            var inclusive = (f & 1) == 0; // reading rounds half to even, so an even significand keeps its midpoints
+            var four = new BigInteger(4);
+
+            // n: 10^(n-1) <= v < 10^n, starting from a floating estimate and corrected exactly.
+            var n = (int)Math.Floor(Math.Log10(v)) + 1;
+            while (Compare(num, den, BigInteger.One, n - 1) < 0) n--;
+            while (Compare(num, den, BigInteger.One, n) >= 0) n++;
+
+            for (var k = 1; k <= 17; k++) {
+                // v / 10^(n-k) = q + r / d exactly.
+                var scale = n - k;
+                var top = scale >= 0 ? num : num * BigInteger.Pow(10, -scale);
+                var bottom = scale >= 0 ? den * BigInteger.Pow(10, scale) : den;
+                var q = BigInteger.DivRem(top, bottom, out var r);
+                var up = q + 1;
+                var downIn = !q.IsZero && Within(q, scale);
+                var upIn = Within(up, scale);
+                if (!downIn && !upIn) continue;
+                var side = (r * 2).CompareTo(bottom); // which neighbour is nearer v; a tie keeps the even one
+                var pick = downIn && upIn ? (side < 0 || (side == 0 && q.IsEven) ? q : up) : downIn ? q : up;
+                var text = pick.ToString(CultureInfo.InvariantCulture);
+                return (text.TrimEnd('0'), n + text.Length - k); // up may carry into one more digit (999 -> 1000)
+            }
+            throw new InvalidOperationException($"No round-tripping decimal of 17 digits or fewer for {v:R}.");
+
+            // s x 10^scale lies inside the read-back interval of v.
+            bool Within(BigInteger s, int scale) {
+                var lowCmp = CompareQuarters(s, scale, four * f - lowGap);
+                var highCmp = CompareQuarters(s, scale, four * f + 2);
+                return inclusive ? lowCmp >= 0 && highCmp <= 0 : lowCmp > 0 && highCmp < 0;
+            }
+
+            // Sign of s x 10^scale - (c / 4) x 2^e.
+            int CompareQuarters(BigInteger s, int scale, BigInteger c) {
+                var left = s * four;
+                var right = c;
+                if (scale >= 0) left *= BigInteger.Pow(10, scale); else right *= BigInteger.Pow(10, -scale);
+                if (e >= 0) right <<= e; else left <<= -e;
+                return left.CompareTo(right);
+            }
+        }
+
+        /// <summary>Sign of a/b - m x 10^p.</summary>
+        private static int Compare(BigInteger a, BigInteger b, BigInteger m, int p) =>
+            p >= 0 ? a.CompareTo(b * m * BigInteger.Pow(10, p)) : (a * BigInteger.Pow(10, -p)).CompareTo(b * m);
     }
 }
