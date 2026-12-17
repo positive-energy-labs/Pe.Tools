@@ -395,6 +395,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
               ],
               contextPaddingFt: 5,
               contextRepresentation: "meshes",
+              bounds: OCCUPIED,
             },
           },
         });

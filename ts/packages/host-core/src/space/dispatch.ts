@@ -5,15 +5,12 @@
  * - A dated ask (exact `observationId` or `basis`, or any ask under a History point) is `querySpace`
  *   alone: zero native calls, whether Revit is open or not.
  * - A live ask names only its document. With that document open, the host binds its exact opening
- *   and revision, and asks the engine once over every retained capture of the newest model state
- *   read there (`basisId`: host plus every linked source as read), or with zero evidence when that
- *   basis has no capture yet. Captures of an older model state are never consulted, so nothing
- *   falls through to a stale linked model. Only when the engine answers `outside-reach` with a
- *   `neededBox` does the host acquire that exact box through `revit.detail.space-scene`, once, and
- *   ask again over the newest model state, which that capture now names. Covered evidence is never
- *   re-acquired, and a box-less gap (such as a focus-element scene with no bounds, or a removed
- *   observation) acquires nothing and stays the answer. With the document closed, a live ask
- *   selects nothing (a document alone is no selector) and `querySpace` refuses it.
+ *   and revision, and asks the engine over every retained capture of the newest model state read
+ *   there (`basisId`: host plus every linked source as read), or with zero evidence when that basis
+ *   has no capture yet. Captures of an older model state are never consulted. When the engine
+ *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
+ *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
+ *   cancelled, or terminal no-progress) and asks again. Covered evidence is never re-acquired.
  * - Every live answer is kept as that document's saved answer to the question, and every live gap
  *   withdraws the older one, durably before the answer returns; the next point seals either.
  *
@@ -41,13 +38,12 @@ import {
   type SpaceQueryInput,
 } from "./replay.ts";
 
-/**
- * The engine's own acquisition plan: on `outside-reach` (including a zero-evidence ask when the
- * opening has no capture yet) the engine names the reach the question asked
- * (`SpaceReplayGap.NeededBox`), and the host captures exactly that box. The host plans no extent of
- * its own; a gap without a box (a focus-element scene with no bounds, a removed observation)
- * acquires nothing and stays the answer.
- */
+/** Bounded slice caps supplied by host live dispatch (`own-astra-slice-owner`). */
+const SLICE_MAX_ELEMENTS = 64;
+const SLICE_MAX_MILLISECONDS = 4_000;
+const MAX_ACQUISITION_SLICES = 32;
+const MAX_ACQUISITION_ROUNDS = 4;
+
 const neededBoxSchema = z
   .strictObject({
     minX: z.number(),
@@ -60,6 +56,47 @@ const neededBoxSchema = z
   .refine((b) => b.minX < b.maxX && b.minY < b.maxY && b.minZ < b.maxZ);
 type NeededBox = z.infer<typeof neededBoxSchema>;
 
+const neededDetailSchema = z.enum(["outline", "mesh", "mesh-with-curves"]);
+
+const neededFocusSchema = z.strictObject({
+  subjects: z
+    .array(
+      z.strictObject({
+        documentKey: z.string().min(1),
+        placement: z.strictObject({
+          hostDocumentKey: z.string().min(1),
+          linkUniqueId: z.string().min(1).nullish(),
+        }),
+        subjectUniqueId: z.string().min(1),
+      }),
+    )
+    .min(1),
+  contextPaddingFt: z.number().min(0).max(1_000),
+  contextRepresentation: z.enum(["overview", "none", "meshes"]),
+  detail: neededDetailSchema,
+});
+
+const sliceCompletenessSchema = z.looseObject({
+  scene: z
+    .looseObject({
+      completeness: z
+        .looseObject({
+          limitReason: z.string().nullish(),
+          deferredCandidates: z.number().int().nonnegative().nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+});
+
+type CaptureRequest = {
+  readonly bounds?: NeededBox;
+  readonly uniqueIds?: ReadonlyArray<string>;
+  readonly contextPaddingFt?: number;
+  readonly focusOnly?: boolean;
+  readonly contextRepresentation: "overview" | "none" | "meshes";
+};
+
 /** The exact host basis of an open document, as the roster reports it. */
 export const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
   key: open.act.key,
@@ -68,16 +105,78 @@ export const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
   revision: open.changeRevision,
 });
 
-/** Capture `bounds` in the open document; the staging receipt becomes a retained observation. */
-const acquire = Effect.fn("Space.acquire")(function* (open: FleetDocument, bounds: NeededBox) {
-  const answer = yield* (yield* RevitRead)
-    .native("revit.detail.space-scene", {
-      via: null,
-      request: { bounds, contextRepresentation: "meshes" } as never,
-      target: { kind: "document", ...open.act, session: open.sessionId },
-    })
-    .pipe(Effect.provide(FeedDepsNoopLayer));
-  yield* ingestSpaceStaging(answer.body as unknown);
+/** Translate engine `NeededBox` / `NeededFocus` / `NeededDetail` verbatim into a capture request. */
+function captureRequestFromGap(
+  open: FleetDocument,
+  gap: Record<string, unknown> | null | undefined,
+): CaptureRequest | null {
+  if (!gap || gap.kind !== "outside-reach") return null;
+  const parsedBox = neededBoxSchema.safeParse(gap.neededBox);
+  const parsedFocus = neededFocusSchema.safeParse(gap.neededFocus);
+  const parsedDetail = neededDetailSchema.safeParse(gap.neededDetail);
+  const bounds = parsedBox.success ? parsedBox.data : undefined;
+
+  if (parsedFocus.success) {
+    const focus = parsedFocus.data;
+    const uniqueIds = [
+      ...new Set(
+        focus.subjects
+          .filter(
+            (s) => s.placement.linkUniqueId == null && s.placement.hostDocumentKey === open.act.key,
+          )
+          .map((s) => s.subjectUniqueId),
+      ),
+    ];
+    if (uniqueIds.length > 0) {
+      const focusOnly = focus.contextRepresentation === "none" && !bounds;
+      return {
+        uniqueIds,
+        contextPaddingFt: focus.contextPaddingFt,
+        contextRepresentation: focus.contextRepresentation,
+        ...(focusOnly ? { focusOnly: true } : {}),
+        ...(bounds ? { bounds } : {}),
+      };
+    }
+  }
+  if (bounds) {
+    const contextRepresentation =
+      parsedDetail.success && parsedDetail.data === "outline" ? "overview" : "meshes";
+    return { bounds, contextRepresentation };
+  }
+  return null;
+}
+
+/**
+ * Capture `request` in the open document with bounded slice limits, looping continuation on
+ * resumable `slice-budget` stops until complete, cancelled, or terminal no-progress.
+ */
+const acquire = Effect.fn("Space.acquire")(function* (
+  open: FleetDocument,
+  request: CaptureRequest,
+) {
+  const read = yield* RevitRead;
+  let prevDeferred: number | null = null;
+  for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
+    const answer = yield* read
+      .native("revit.detail.space-scene", {
+        via: null,
+        request: {
+          ...request,
+          sliceMaxElements: SLICE_MAX_ELEMENTS,
+          sliceMaxMilliseconds: SLICE_MAX_MILLISECONDS,
+        } as never,
+        target: { kind: "document", ...open.act, session: open.sessionId },
+      })
+      .pipe(Effect.provide(FeedDepsNoopLayer));
+    yield* ingestSpaceStaging(answer.body as unknown);
+
+    const parsed = sliceCompletenessSchema.safeParse(answer.body);
+    const completeness = parsed.success ? parsed.data.scene?.completeness : null;
+    if (completeness?.limitReason !== "slice-budget") break;
+    const deferred = completeness.deferredCandidates ?? null;
+    if (deferred !== null && prevDeferred !== null && deferred >= prevDeferred) break;
+    prevDeferred = deferred;
+  }
 });
 
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
@@ -151,12 +250,18 @@ const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, op
       ? yield* planSpaceWithoutEvidence(input, basis)
       : yield* querySpace({ ...input, basis }, null);
   });
-  const first = yield* ask(true);
-  const needed =
-    first.status === "gap" && first.gap?.kind === "outside-reach"
-      ? neededBoxSchema.safeParse(first.gap.neededBox)
-      : null;
-  if (!needed?.success) return first;
-  yield* acquire(open, needed.data);
-  return yield* ask(false);
+
+  let current = yield* ask(true);
+  const attempted = new Set<string>();
+  for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
+    if (current.status === "answered") return current;
+    const capture = captureRequestFromGap(open, current.gap as Record<string, unknown> | null);
+    if (!capture) return current;
+    const key = canonicalRouteInput(capture);
+    if (attempted.has(key)) return current;
+    attempted.add(key);
+    yield* acquire(open, capture);
+    current = yield* ask(false);
+  }
+  return current;
 });

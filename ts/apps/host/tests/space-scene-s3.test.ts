@@ -1,0 +1,359 @@
+/**
+ * Slice 3 host proofs (real desktop host, real SQLite, real Release Pe.Space.Runner, scripted wire):
+ * 1. `rev-s1-compose-gap-502`: a compose refusal over multi-capture EvidenceSet returns HTTP 200
+ *    recoverable `status: "gap"`, NEVER HTTP 502 `space.runner-invalid`.
+ * 2. Host-owned `NeededFocus` live acquisition (zero web `captureOnce`, zero unused PSC1 picture
+ *    staged by capture) + bounded slice continuation (`sliceMaxElements`/`sliceMaxMilliseconds`,
+ *    resuming on `slice-budget`, stopping cleanly on terminal no-progress).
+ * 3. Live `overview` -> `meshes` upgrade composes cleanly without overview blocking meshes.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vite-plus/test";
+import { mintContext } from "../src/page-identity.ts";
+import { RUNNER_BINARY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
+import { bootSpaceHost } from "./space-host.ts";
+import { DOC, FENCE, hostSource, snapshotOf, stage } from "./space-snapshot-fixtures.ts";
+
+const BOX_FOCUS: Aabb = { minX: 0, minY: 0, minZ: 0, maxX: 2, maxY: 2, maxZ: 2 };
+const REACH_WIDE: Aabb = { minX: -10, minY: -10, minZ: -10, maxX: 12, maxY: 12, maxZ: 12 };
+const focusSubject = (uid: string) => ({
+  documentKey: DOC,
+  placement: { hostDocumentKey: DOC, linkUniqueId: null },
+  subjectUniqueId: uid,
+});
+
+describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continuation", () => {
+  test("rev-s1-compose-gap-502: compose refusal returns HTTP 200 gap, never 502", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-s3-compose-gap-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    const ductA1 = encodeSolidBoxChunk({
+      docKey: DOC,
+      elementId: 101,
+      uniqueId: "duct-conflict",
+      category: "Ducts",
+      box: BOX_FOCUS,
+    });
+    const ductA2 = encodeSolidBoxChunk({
+      docKey: DOC,
+      elementId: 101,
+      uniqueId: "duct-conflict",
+      category: "Ducts",
+      // Different geometry under the exact same ObservationKey -> Compose fails closed!
+      box: { minX: 0, minY: 0, minZ: 0, maxX: 3, maxY: 2, maxZ: 2 },
+    });
+
+    let nextReply: unknown = null;
+    const host = await bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key) => (key === "revit.detail.space-scene" ? nextReply : null),
+    });
+    try {
+      const call = (key: string, request: unknown) =>
+        host.http("/call", { key, request }, human, { document: DOC });
+
+      const s1 = stage(host.stateDir, {
+        snapshot: snapshotOf({
+          token: "s1",
+          revision: 9,
+          observedAt: "2026-12-17T10:00:00Z",
+          reach: REACH_WIDE,
+          sources: [hostSource(9)],
+          placed: [
+            {
+              sourceIndex: 0,
+              elements: [
+                {
+                  elementId: 101,
+                  subjectUniqueId: "duct-conflict",
+                  chunkSha256: ductA1.ref.sha256,
+                  outcome: "Acquired",
+                  reason: "None",
+                  hostBox: BOX_FOCUS,
+                  category: "Ducts",
+                },
+              ],
+            },
+          ],
+          chunks: [ductA1.ref],
+        }),
+        chunks: [ductA1.chunk.bytes],
+      });
+      nextReply = { evidence: { documentKey: DOC, staging: s1.receipt } };
+      expect(
+        (await call("revit.detail.space-scene", { uniqueIds: ["duct-conflict"] })).status,
+      ).toBe(200);
+
+      const s2 = stage(host.stateDir, {
+        snapshot: snapshotOf({
+          token: "s2",
+          revision: 9,
+          observedAt: "2026-12-17T10:01:00Z",
+          reach: REACH_WIDE,
+          sources: [hostSource(9)],
+          placed: [
+            {
+              sourceIndex: 0,
+              elements: [
+                {
+                  elementId: 101,
+                  subjectUniqueId: "duct-conflict",
+                  chunkSha256: ductA2.ref.sha256,
+                  outcome: "Acquired",
+                  reason: "None",
+                  hostBox: { minX: 0, minY: 0, minZ: 0, maxX: 3, maxY: 2, maxZ: 2 },
+                  category: "Ducts",
+                },
+              ],
+            },
+          ],
+          chunks: [ductA2.ref],
+        }),
+        chunks: [ductA2.chunk.bytes],
+      });
+      nextReply = { evidence: { documentKey: DOC, staging: s2.receipt } };
+      expect(
+        (await call("revit.detail.space-scene", { uniqueIds: ["duct-conflict"] })).status,
+      ).toBe(200);
+
+      // Replaying over both captures at the same BasisId triggers Compose refusal -> MUST be HTTP 200 gap, never 502!
+      const queried = await call("space.query", {
+        documentKey: DOC,
+        basis: { key: DOC, source: DOC, fence: FENCE, revision: 9 },
+        question: { kind: "census", census: { box: [0, 0, 0, 2, 2, 2] } },
+      });
+      expect(queried.status, queried.text).toBe(200);
+      expect(queried.json.status).toBe("gap");
+      expect(queried.json.gap.kind).toBe("invalid-snapshot");
+    } finally {
+      await host.close();
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("host fulfills NeededFocus with bounded slice continuation, stages no unused PSC1, and upgrades overview -> meshes", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const stateRoot = join(tmpdir(), `pe-s3-focus-slice-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    const duct = encodeSolidBoxChunk({
+      docKey: DOC,
+      elementId: 201,
+      uniqueId: "duct-focus",
+      category: "Ducts",
+      box: BOX_FOCUS,
+    });
+
+    const requests: Array<Record<string, unknown>> = [];
+    let meshSlices = 0;
+
+    const host = await bootSpaceHost({
+      stateRoot,
+      doc: DOC,
+      fence: FENCE,
+      sessions: true,
+      reply: (key, body) => {
+        if (key !== "revit.detail.space-scene") return null;
+        const req = body as Record<string, unknown>;
+        requests.push(req);
+        expect(req.sliceMaxElements).toBeGreaterThan(0);
+        expect(req.sliceMaxMilliseconds).toBeGreaterThan(0);
+
+        if (req.contextRepresentation === "overview") {
+          const ov = stage(host.stateDir, {
+            snapshot: {
+              ...snapshotOf({
+                token: `ov-${requests.length}`,
+                revision: 9,
+                observedAt: `2026-12-17T10:0${requests.length}:00Z`,
+                reach: REACH_WIDE,
+                sources: [hostSource(9)],
+                placed: [
+                  {
+                    sourceIndex: 0,
+                    elements: [
+                      {
+                        elementId: 201,
+                        subjectUniqueId: "duct-focus",
+                        outcome: "Approximate",
+                        reason: "Unsupported",
+                        hostBox: BOX_FOCUS,
+                        category: "Ducts",
+                      },
+                    ],
+                  },
+                ],
+                chunks: [],
+              }),
+              searchedBoxes: [
+                {
+                  box: REACH_WIDE,
+                  detail: "outline",
+                  rules: {
+                    sources: ["Host"],
+                    categories: [],
+                    kinds: ["Solid", "Mesh"],
+                    layers: [],
+                    exclusions: [],
+                    acquisitionRequested: false,
+                  },
+                  omissions: [],
+                },
+              ],
+              focusReadings: [
+                { subject: focusSubject("duct-focus"), status: "present", bounds: BOX_FOCUS },
+              ],
+            },
+          });
+          // Notice: zero scene.psc1 staged on capture!
+          expect(ov.receipt.scene).toBeUndefined();
+          return {
+            scene: { completeness: { complete: true, deferredCandidates: 0, limitReason: null } },
+            evidence: { documentKey: DOC, staging: ov.receipt },
+          };
+        }
+
+        // Meshes capture simulates 3 bounded slices (deferred 4 -> 2 -> 0).
+        meshSlices++;
+        const deferred = meshSlices === 1 ? 4 : meshSlices === 2 ? 2 : 0;
+        const complete = deferred === 0;
+        const snap = stage(host.stateDir, {
+          snapshot: {
+            ...snapshotOf({
+              token: `mesh-${meshSlices}`,
+              revision: 9,
+              observedAt: `2026-12-17T10:1${meshSlices}:00Z`,
+              reach: REACH_WIDE,
+              sources: [hostSource(9)],
+              placed: complete
+                ? [
+                    {
+                      sourceIndex: 0,
+                      elements: [
+                        {
+                          elementId: 201,
+                          subjectUniqueId: "duct-focus",
+                          chunkSha256: duct.ref.sha256,
+                          outcome: "Acquired",
+                          reason: "None",
+                          hostBox: BOX_FOCUS,
+                          category: "Ducts",
+                        },
+                      ],
+                    },
+                  ]
+                : [],
+              chunks: complete ? [duct.ref] : [],
+            }),
+            searchedBoxes: complete
+              ? [
+                  {
+                    box: REACH_WIDE,
+                    detail: "mesh",
+                    rules: {
+                      sources: ["Host"],
+                      categories: [],
+                      kinds: ["Solid", "Mesh"],
+                      layers: [],
+                      exclusions: [],
+                      acquisitionRequested: true,
+                    },
+                    omissions: [],
+                  },
+                ]
+              : [],
+            focusReadings: complete
+              ? [{ subject: focusSubject("duct-focus"), status: "present", bounds: BOX_FOCUS }]
+              : [],
+          },
+          chunks: complete ? [duct.chunk.bytes] : [],
+        });
+        expect(snap.receipt.scene).toBeUndefined();
+        return {
+          scene: {
+            completeness: {
+              complete,
+              deferredCandidates: deferred,
+              limitReason: complete ? null : "slice-budget",
+            },
+          },
+          evidence: { documentKey: DOC, staging: snap.receipt },
+        };
+      },
+    });
+    try {
+      const call = (key: string, request: unknown) =>
+        host.http("/call", { key, request }, human, { document: DOC });
+
+      // 1. First ask: live overview scene with zero prior captures -> host acquires focus at overview once!
+      const ovAns = await call("space.query", {
+        documentKey: DOC,
+        question: {
+          kind: "scene",
+          scene: {
+            focus: [focusSubject("duct-focus")],
+            contextPaddingFt: 5,
+            contextRepresentation: "overview",
+          },
+        },
+      });
+      expect(ovAns.status, ovAns.text).toBe(200);
+      expect(ovAns.json.status).toBe("answered");
+      expect(ovAns.json.answer.artifact.scene.completeness.class).toBe("approximate");
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.uniqueIds).toEqual(["duct-focus"]);
+      expect(requests[0]!.contextRepresentation).toBe("overview");
+
+      // Projected PSC1 bytes are served HTTP 200 even though capture staged zero PSC1 bytes!
+      const ovBytes = await host.get(
+        `/pe/space/scenes/${ovAns.json.answer.artifact.id}/artifact`,
+        human,
+      );
+      expect(ovBytes.status).toBe(200);
+
+      // 2. Second ask: upgrade same focus to meshes -> host fulfills NeededFocus(meshes) across 3 bounded slices!
+      const meshAns = await call("space.query", {
+        documentKey: DOC,
+        question: {
+          kind: "scene",
+          scene: {
+            focus: [focusSubject("duct-focus")],
+            contextPaddingFt: 5,
+            contextRepresentation: "meshes",
+          },
+        },
+      });
+      expect(meshAns.status, meshAns.text).toBe(200);
+      expect(meshAns.json.status).toBe("answered");
+      expect(meshAns.json.answer.artifact.scene.completeness.class).toBe("exact");
+      expect(meshSlices).toBe(3);
+      expect(requests).toHaveLength(4);
+      expect(requests[1]!.uniqueIds).toEqual(["duct-focus"]);
+      expect(requests[1]!.contextRepresentation).toBe("meshes");
+
+      // 3. Third ask: repeat meshes -> zero new Revit calls!
+      const repeat = await call("space.query", {
+        documentKey: DOC,
+        question: {
+          kind: "scene",
+          scene: {
+            focus: [focusSubject("duct-focus")],
+            contextPaddingFt: 5,
+            contextRepresentation: "meshes",
+          },
+        },
+      });
+      expect(repeat.status).toBe(200);
+      expect(repeat.json.status).toBe("answered");
+      expect(requests).toHaveLength(4);
+    } finally {
+      await host.close();
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  });
+});

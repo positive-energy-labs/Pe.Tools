@@ -815,6 +815,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
                   contextPaddingFt: 4,
                   contextRepresentation: "overview",
                   maxTriangles: 50_000,
+                  bounds: { minX: 0, minY: 0, minZ: 0, maxX: 32, maxY: 20, maxZ: 12 },
                 },
               },
             },

@@ -148,15 +148,15 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         };
 
         // 1. Nothing retained at this opening yet:
-        // (a) A focus-element scene ask without bounds cannot name a box without evidence: box-less
-        //     gap, zero Revit calls.
+        // (a) A linked focus-element scene ask without bounds cannot be acquired by host UniqueId
+        //     without evidence: box-less outside-reach gap, zero Revit calls.
         const focusSceneGap = await liveAsk({
           kind: "scene",
           scene: {
             focus: [
               {
-                documentKey: DOC,
-                placement: { hostDocumentKey: DOC, linkUniqueId: null },
+                documentKey: "doc-space-offline-link",
+                placement: { hostDocumentKey: DOC, linkUniqueId: "inst-rotated" },
                 subjectUniqueId: "beam-shared",
               },
             ],

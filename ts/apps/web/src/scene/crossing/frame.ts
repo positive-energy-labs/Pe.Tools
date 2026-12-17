@@ -1,7 +1,7 @@
 /**
  * What a crossing pin saves and asks, and the view state that can never be part of either. A pin and
- * the engine's sweep question are built only from the selection, the scene digest, the picked path,
- * the swept profile and the sample; the viewer's local visibility (hidden, isolated) is a separate
+ * the engine's sweep question are built only from the host-bound selection, the scene digest, the
+ * picked path and the swept profile; the viewer's local visibility (hidden, isolated) is a separate
  * type no builder takes. A compile-time check refuses any pin or question field that shares a name
  * with view state.
  */
@@ -16,7 +16,33 @@ import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import type { Psc1Metadata } from "#/scene/psc1";
-import { pathLength, type CrossingSample, type Point } from "./measure";
+
+export type Point = readonly [number, number, number];
+export const pathLength = (path: readonly Point[]) =>
+  path
+    .slice(1)
+    .reduce(
+      (sum, p, i) => sum + Math.hypot(p[0] - path[i]![0], p[1] - path[i]![1], p[2] - path[i]![2]),
+      0,
+    );
+
+/** The point `station` feet along the path. */
+export function pointAt(path: readonly Point[], station: number): Point {
+  let left = station;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1]!;
+    const dx = path[i]![0] - a[0];
+    const dy = path[i]![1] - a[1];
+    const dz = path[i]![2] - a[2];
+    const length = Math.hypot(dx, dy, dz);
+    if (left <= length || i === path.length - 1) {
+      const t = length ? Math.min(1, left / length) : 0;
+      return [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
+    }
+    left -= length;
+  }
+  return path[0]!;
+}
 
 export type PinContent = z.input<typeof spacePinInputSchema>;
 export type PinSelection = PinContent["selection"];
@@ -83,6 +109,24 @@ export const sweptMeasurement = (answer: SweepAnswer, profile: SweptProfile): Me
   clearance: profile,
   obstructions: answer.obstructions,
 });
+
+/**
+ * Where a crossing's path starts: in free air off the subject's picked face, along its outward
+ * normal, past half the profile's diagonal plus its clearance (and a hair), so the swept volume
+ * never begins inside the subject (`w2-pin-self-blocked`). The engine still names the subject if
+ * the path turns back through it.
+ */
+export const START_MARGIN_FT = 0.01;
+export const freeAirStart = (
+  face: { point: Point; normal: Point },
+  { widthFt, heightFt, clearanceFt }: SweptProfile,
+): Point => {
+  const off = Math.hypot(widthFt, heightFt) / 2 + clearanceFt + START_MARGIN_FT;
+  const [x, y, z] = face.point;
+  const [nx, ny, nz] = face.normal;
+  return [x + nx * off, y + ny * off, z + nz * off];
+};
+
 /** The scene's own element key for an obstruction the engine names. */
 export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number]) =>
   spaceElementKey({
@@ -92,26 +136,35 @@ export const obstructionKey = ({ subject }: SweepAnswer["obstructions"][number])
   });
 
 const feet = (n: number) => `${n.toFixed(3)} ft`;
-/** The engine's signed distance: below zero the profile runs into the solid by that much. */
+/** The engine's signed distance: below zero the profile runs into the solid by that much (a buried
+ * run intrudes by its burial depth); zero touches it; only above zero is there air between. */
 export const distanceWords = (ft: number | null) =>
-  ft == null ? "" : ft < 0 ? `; intrudes ${feet(-ft)}` : `; nearest surface ${feet(ft)}`;
+  ft == null
+    ? ""
+    : ft < 0
+      ? `; intrudes ${feet(-ft)}`
+      : ft === 0
+        ? "; touches the profile"
+        : `; nearest surface ${feet(ft)}`;
 const VERDICT_WORDS = {
   "full-clear": "clear, no surface within the profile and clearance anywhere along it",
   "full-blocked": "blocked",
   "sampled-gap": "no hit in what was read, but coverage is incomplete (not a verdict)",
   unknown: "undecided by the engine",
 } as const;
+
 /**
  * What was actually checked, said about the path: a sweep tests the path and its profile, never the
  * subject (a path need not touch the subject it was pinned from), so no label calls the subject clear.
- * A caller's sample stays an estimate; only the engine's `full-*` answers read as done.
+ * A caller's stored sample (another client's) stays an estimate; only the engine's `full-*` answers
+ * read as done.
  */
 export function measurementLabel(
-  measurement: Measurement | CrossingSample,
+  measurement: Measurement,
   path: readonly Point[],
 ): { tone: "caution" | "done"; text: string } {
   const along = `${feet(pathLength(path))} path`;
-  if (!("by" in measurement) || measurement.by === "caller")
+  if (measurement.by === "caller")
     return {
       tone: "caution",
       text: `${feet(measurement.valueFt)} sampled gap along the ${along} (${measurement.method}), not a clearance verdict`,
@@ -145,9 +198,8 @@ export function pinContent(frame: {
   stationFt: number;
   section: SceneSection;
   camera: OrbitViewport;
-  sample: CrossingSample;
-  /** Set once the person swept: the host derives the pin's verdict with it; else the sample stays. */
-  profile: SweptProfile | null;
+  /** The profile the person swept: the host derives the pin's verdict with it. */
+  profile: SweptProfile;
   omissions: readonly Omission[];
 }): PinContent {
   const length = pathLength(frame.path);
@@ -160,14 +212,8 @@ export function pinContent(frame: {
     stationFt: Math.min(Math.max(0, frame.stationFt), length),
     section: frame.section,
     camera: frame.camera,
-    // The web never asserts a full verdict (`r-ctr-verdict-asserted`): it names a profile or a sample.
-    measurement: frame.profile
-      ? { derive: "clearance", clearance: frame.profile }
-      : {
-          valueFt: frame.sample.valueFt,
-          method: frame.sample.method,
-          verdict: frame.sample.verdict,
-        },
+    // The web never decides clearance (`r-ctr-verdict-asserted`): it names a profile, the host sweeps.
+    measurement: { derive: "clearance", clearance: frame.profile },
     omissions: [...frame.omissions],
   };
 }

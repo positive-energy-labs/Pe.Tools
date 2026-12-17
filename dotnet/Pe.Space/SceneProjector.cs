@@ -3,50 +3,48 @@ using System.Text;
 
 namespace Pe.Space;
 
-/// <summary>Optional live-read telemetry attached by the Revit adapter without changing geometry or membership.</summary>
-public sealed record SceneLiveProjectionContext(
-    IReadOnlyList<long>? RequestedElementIds = null,
-    IReadOnlyList<SceneUnavailableElement>? ExtraUnavailable = null,
-    IReadOnlyDictionary<Placement, SceneSourceRead>? SourceReads = null,
-    SceneWork? Work = null,
-    int? DeferredCandidates = null,
-    int AcquisitionLimitedElements = 0,
-    string? AcquisitionLimitReason = null,
-    GeometryCost? GeometryCost = null,
-    bool Reused = false,
-    SearchedRegion? SearchedRegion = null
-);
-
-/// <summary>Result of projecting a <see cref="SpaceObservationSnapshot" /> into a PSC1 scene.</summary>
+/// <summary>Result of projecting a <see cref="SpaceObservationSnapshot" /> into a PSC1 scene.
+/// <see cref="FocusOutcomes" /> are stamped strictly AFTER clipping and budgeting.</summary>
 public sealed record SceneProjectionResult(
     SceneMetadata Metadata,
     IReadOnlyList<CoverageGap> Omissions,
-    IReadOnlyList<SubjectExclusion> DrawnFocus,
-    IReadOnlyList<SubjectExclusion> MissingFocus,
-    bool AllFocusDrawn,
+    IReadOnlyList<FocusOutcome> FocusOutcomes,
     bool Truncated,
     string? LimitReason
 );
 
 /// <summary>
-///     The single portable PSC1 scene projector shared by offline replay (<see cref="SpaceReplay" />)
-///     and live Revit scene export (<c>Pe.Revit.Space.Scene</c>). Given the same snapshot, decoded chunks,
-///     and request, both paths execute this exact projection and emit byte-identical PSC1 streams.
+///     The single portable PSC1 scene projector. Consumes proven <see cref="Coverage" /> from
+///     <see cref="SpaceCoverage.Cover" />, emits clipped/budgeted geometry, records post-emission
+///     <see cref="FocusOutcome" /> per requested focus subject, and constructs <see cref="SceneCompleteness" />
+///     ONLY in the finalizer from <c>(Coverage, FocusOutcome[])</c>.
 /// </summary>
 public static partial class SceneProjector {
     public const string Format = "space-scene-v6";
+
+    private sealed class FocusTracker(SubjectExclusion subject, long elementId, string? category) {
+        public SubjectExclusion Subject { get; } = subject;
+        public long ElementId { get; } = elementId;
+        public string? Category { get; } = category;
+        public bool ConfirmedAbsent { get; set; }
+        public string? PreFailure { get; set; }
+        public bool EmittedAny { get; set; }
+        public bool Cropped { get; set; }
+    }
 
     public static SceneProjectionResult Project(
         SpaceObservationSnapshot snapshot,
         IReadOnlyDictionary<string, DecodedGeometryChunk> decodedChunks,
         SceneReplayRequest request,
+        Coverage coverage,
         Stream vertices,
-        CancellationToken cancellation = default,
-        SceneLiveProjectionContext? live = null
+        CancellationToken cancellation = default
     ) {
         if (request.Validate() is { } validationError)
             throw new ArgumentException(validationError, nameof(request));
+        if (coverage is null) throw new ArgumentNullException(nameof(coverage));
 
+        var dedupFocus = SpaceReplay.DeduplicateFocus(request.Focus);
         var overview = request.ContextRepresentation == SceneContextRepresentation.Overview;
         var requestedPadding = request.ContextPaddingFt;
         var effectivePadding = overview ? requestedPadding : Math.Max(5.0, requestedPadding);
@@ -54,6 +52,7 @@ public static partial class SceneProjector {
 
         // Build rigid source frames and element lookup maps once.
         var basis = snapshot.Basis;
+        var hostPlacement = new Placement(basis.HostDocumentKey, null);
         var obsByPlacement = basis.Sources.ToDictionary(s => s.Placement);
         var frames = new Dictionary<Placement, Frame3>(basis.Sources.Count);
         foreach (var srcObs in basis.Sources) {
@@ -68,18 +67,21 @@ public static partial class SceneProjector {
             foreach (var el in src.Elements)
                 elementLookup[(src.Placement, el.SubjectUniqueId)] = (src, el);
         }
+        var focusReadingLookup = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
+        foreach (var fr in snapshot.FocusReadings ?? []) {
+            if (fr?.Subject is not null) focusReadingLookup[(fr.Subject.Placement, fr.Subject.SubjectUniqueId)] = fr;
+        }
 
         var requestedIds = new List<long>();
         var focusKeySet = new HashSet<(Placement Placement, string UniqueId)>();
-        var drawnFocus = new List<SubjectExclusion>();
-        var missingFocus = new List<SubjectExclusion>();
-        var unavailable = new List<SceneUnavailableElement>(live?.ExtraUnavailable ?? []);
+        var focusTrackers = new List<FocusTracker>(dedupFocus.Count);
+        var trackerByKey = new Dictionary<(Placement Placement, string UniqueId), FocusTracker>(dedupFocus.Count);
+        var unavailable = new List<SceneUnavailableElement>();
 
         var focusMeshes = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, PrimRow Row, Triangle3[] Tris)>();
         var focusRuns = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, Aabb Bounds, SceneRun Run)>();
         var focusBoxes = new List<(PlacedSourceSnapshot Source, PlacedElementRef Ref, Aabb Bounds, SceneOrientedBox Box)>();
         var focusReachBoxes = new List<(long Id, Aabb Box, Vec3[] Corners)>();
-        var focusBounds = Aabb.Empty;
         var focusTriCount = 0;
 
         var omissions = new List<CoverageGap>();
@@ -91,6 +93,8 @@ public static partial class SceneProjector {
 
         foreach (var unread in SourceInventory.UnreadCoverageGaps(basis.Sources))
             AddOmission(unread.Placement, unread.SubjectUniqueId, unread.Reason, unread.Count);
+        foreach (var o in coverage.DisclosedOmissions)
+            AddOmission(o.Placement, o.SubjectUniqueId, o.Reason);
         foreach (var cg in snapshot.Coverage)
             AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count);
 
@@ -116,28 +120,41 @@ public static partial class SceneProjector {
         static Handle HandleFor(PlacedSourceSnapshot src, PrimRow row) =>
             SpatialEvidenceRules.BuildHandle(src.DocumentKey ?? "", src.Placement, src.LinkInstanceId, row);
 
-        // 1. Resolve focus subjects.
-        foreach (var focusSub in request.Focus ?? []) {
+        // 1. Collect focus candidates (outcomes are NOT stamped until after clipping and budgeting!).
+        foreach (var focusSub in dedupFocus) {
             cancellation.ThrowIfCancellationRequested();
-            focusKeySet.Add((focusSub.Placement, focusSub.SubjectUniqueId));
-            if (!elementLookup.TryGetValue((focusSub.Placement, focusSub.SubjectUniqueId), out var entry)
+            var fKey = (focusSub.Placement, focusSub.SubjectUniqueId);
+            focusKeySet.Add(fKey);
+
+            var hasReading = focusReadingLookup.TryGetValue(fKey, out var reading)
+                && reading.Subject.DocumentKey == focusSub.DocumentKey;
+            if (hasReading && reading!.Status == FocusReadingStatus.ConfirmedAbsent) {
+                var absentTracker = new FocusTracker(focusSub, 0, null) { ConfirmedAbsent = true };
+                focusTrackers.Add(absentTracker);
+                trackerByKey[fKey] = absentTracker;
+                continue;
+            }
+
+            if (!elementLookup.TryGetValue(fKey, out var entry)
                 || (!string.IsNullOrEmpty(entry.Source.DocumentKey) && entry.Source.DocumentKey != focusSub.DocumentKey)) {
-                missingFocus.Add(focusSub);
-                unavailable.Add(new SceneUnavailableElement(0, focusSub.SubjectUniqueId, null,
-                    "Requested focus subject is absent from the observation snapshot."));
-                AddOmission(focusSub.Placement, focusSub.SubjectUniqueId, CoverageReason.FailedGeometry);
+                var absentTracker = new FocusTracker(focusSub, 0, null) {
+                    PreFailure = "Requested focus subject is absent from the observation snapshot."
+                };
+                focusTrackers.Add(absentTracker);
+                trackerByKey[fKey] = absentTracker;
                 continue;
             }
 
             var (src, el) = entry;
+            var tracker = new FocusTracker(focusSub, el.ElementId, el.Category);
+            focusTrackers.Add(tracker);
+            trackerByKey[fKey] = tracker;
             requestedIds.Add(el.ElementId);
 
             if (el.Run is { } run) {
                 var runBounds = run.Bounds();
                 focusRuns.Add((src, el, runBounds, run));
-                focusBounds = focusBounds.Union(runBounds);
                 focusReachBoxes.Add((el.ElementId, runBounds, RunReachCorners(run, effectivePadding)));
-                drawnFocus.Add(focusSub);
                 continue;
             }
 
@@ -145,31 +162,24 @@ public static partial class SceneProjector {
                 if (el.OrientedBox is { } symBox) {
                     var obBounds = symBox.Bounds();
                     focusBoxes.Add((src, el, obBounds, symBox));
-                    focusBounds = focusBounds.Union(obBounds);
                     focusReachBoxes.Add((el.ElementId, obBounds, obBounds.Expand(effectivePadding).Corners()));
                     if (overview && symBox.Frame == SceneBoxFrame.Bounds)
                         unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                             "Overview uses bounding box; native family geometry is not acquired."));
-                    drawnFocus.Add(focusSub);
                     continue;
                 }
                 if (overview && (el.HostBox ?? TryBoxFromChunk(src, el)) is { } hb) {
                     var ovBox = OverviewBox(hb);
                     focusBoxes.Add((src, el, hb, ovBox));
-                    focusBounds = focusBounds.Union(hb);
                     focusReachBoxes.Add((el.ElementId, hb, hb.Expand(effectivePadding).Corners()));
                     unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                         "Overview uses bounding box; native family geometry is not acquired."));
-                    drawnFocus.Add(focusSub);
                     continue;
                 }
             }
 
             if (overview) {
-                missingFocus.Add(focusSub);
-                unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
-                    "Overview: no bounding box available."));
-                AddOmission(src.Placement, el.SubjectUniqueId, CoverageReason.FailedGeometry);
+                tracker.PreFailure = "Overview: no bounding box available.";
                 continue;
             }
 
@@ -187,21 +197,15 @@ public static partial class SceneProjector {
                         offset += row.Triangles;
                         focusMeshes.Add((src, el, row, slice));
                         elBox = elBox.Union(row.Box);
-                        focusBounds = focusBounds.Union(row.Box);
                     }
                     focusReachBoxes.Add((el.ElementId, elBox, elBox.Expand(effectivePadding).Corners()));
-                    drawnFocus.Add(focusSub);
                     continue;
                 }
             }
 
-            missingFocus.Add(focusSub);
-            unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
-                el.Outcome == AcquisitionOutcome.Failed
-                    ? "Element geometry acquisition failed."
-                    : "No visible mesh was produced at Medium or Fine detail."));
-            AddOmission(src.Placement, el.SubjectUniqueId,
-                el.Outcome == AcquisitionOutcome.Partial ? CoverageReason.PartialGeometry : CoverageReason.FailedGeometry);
+            tracker.PreFailure = el.Outcome == AcquisitionOutcome.Failed
+                ? "Element geometry acquisition failed."
+                : "No visible mesh was produced at Medium or Fine detail.";
         }
 
         // 2. Compute crop, detached focus members, focus bounds index, and exact proximity BVH.
@@ -236,14 +240,14 @@ public static partial class SceneProjector {
             ? Bvh<Triangle3>.Build(focusMeshes.SelectMany(m => m.Tris).ToArray())
             : null;
 
-        // 3. Emit elements + packed float32 vertices.
+        // 3. Emit elements + packed float32 vertices, updating post-emission focus trackers.
         var elements = new List<SceneElement>();
         var triangles = 0;
         var writtenBounds = Aabb.Empty;
         var omitted = 0;
-        var deferred = live?.DeferredCandidates ?? 0;
-        var limited = live?.AcquisitionLimitedElements ?? 0;
-        string? limit = live?.AcquisitionLimitReason;
+        var deferred = 0;
+        var limited = 0;
+        string? limit = null;
         var extractedElements = 0;
         var extractedTriangles = 0;
         var acquisitions = new List<Acquisition>();
@@ -251,7 +255,14 @@ public static partial class SceneProjector {
         using var writer = new BinaryWriter(vertices, Encoding.UTF8, leaveOpen: true);
 
         void EmitMesh(PlacedSourceSnapshot src, PlacedElementRef el, PrimRow row, Triangle3[] source, bool isFocus) {
-            if (crop is { } region && !row.Box.Overlaps(region)) return;
+            FocusTracker? tracker = isFocus && trackerByKey.TryGetValue((src.Placement, el.SubjectUniqueId), out var t) ? t : null;
+            if (crop is { } region && !row.Box.Overlaps(region)) {
+                if (tracker is not null) tracker.Cropped = true;
+                return;
+            }
+            if (tracker is not null && crop is { } clipBox && !BoxContains(clipBox, row.Box))
+                tracker.Cropped = true;
+
             var containsMask = !isFocus && proximity is not null
                 ? ContainingBodyMask(row, source, 0, source.Length, focusIndex)
                 : null;
@@ -261,15 +272,17 @@ public static partial class SceneProjector {
 
             for (var i = 0; i < source.Length; i++) {
                 if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
-                var t = source[i];
-                var pa = Triangle3.Pack(t.A);
-                var pb = Triangle3.Pack(t.B);
-                var pc = Triangle3.Pack(t.C);
+                var tri = source[i];
+                var pa = Triangle3.Pack(tri.A);
+                var pb = Triangle3.Pack(tri.B);
+                var pc = Triangle3.Pack(tri.C);
                 var contains = containsMask is not null && containsMask[i];
                 if (!isFocus && !PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, focusRuns.Count > 0, effectivePadding))
                     continue;
 
-                if (proximity is null && crop is { } box) {
+                if ((isFocus || proximity is null) && crop is { } box) {
+                    var triBox = TriBox(pa, pb, pc);
+                    if (tracker is not null && !BoxContains(box, triBox)) tracker.Cropped = true;
                     foreach (var clipped in ClipTriangle(pa, pb, pc, box)) {
                         if (!Take(clipped.A, clipped.B, clipped.C)) break;
                     }
@@ -279,13 +292,17 @@ public static partial class SceneProjector {
                 if (stopped) break;
             }
 
-            if (kept.Count == 0) return;
+            if (kept.Count == 0) {
+                if (tracker is not null) tracker.Cropped = true;
+                return;
+            }
+            if (tracker is not null) tracker.EmittedAny = true;
             elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, kept.Count * 3, bounds, isFocus,
                 el.CategoryId, SceneRepresentation.Mesh, null));
-            foreach (var t in kept) {
-                writer.Write((float)t.A.X); writer.Write((float)t.A.Y); writer.Write((float)t.A.Z);
-                writer.Write((float)t.B.X); writer.Write((float)t.B.Y); writer.Write((float)t.B.Z);
-                writer.Write((float)t.C.X); writer.Write((float)t.C.Y); writer.Write((float)t.C.Z);
+            foreach (var tri in kept) {
+                writer.Write((float)tri.A.X); writer.Write((float)tri.A.Y); writer.Write((float)tri.A.Z);
+                writer.Write((float)tri.B.X); writer.Write((float)tri.B.Y); writer.Write((float)tri.B.Z);
+                writer.Write((float)tri.C.X); writer.Write((float)tri.C.Y); writer.Write((float)tri.C.Z);
             }
             writtenBounds = writtenBounds.Union(bounds);
             triangles += kept.Count;
@@ -310,13 +327,21 @@ public static partial class SceneProjector {
         }
 
         void EmitPrimitive(PlacedSourceSnapshot src, PlacedElementRef el, Aabb bounds, SceneRun? run, SceneOrientedBox? box, bool isFocus) {
-            if (crop is { } region && !bounds.Overlaps(region)) return;
+            FocusTracker? tracker = isFocus && trackerByKey.TryGetValue((src.Placement, el.SubjectUniqueId), out var t) ? t : null;
+            if (crop is { } region && !bounds.Overlaps(region)) {
+                if (tracker is not null) tracker.Cropped = true;
+                return;
+            }
             if (run is null && box is null) {
                 box = OverviewBox(bounds);
                 unavailable.Add(new SceneUnavailableElement(el.ElementId, el.SubjectUniqueId, el.Category,
                     "Overview uses bounding box; native geometry is not acquired."));
             }
             bounds = run is not null ? run.Bounds() : box!.Bounds();
+            if (tracker is not null) {
+                if (crop is { } clipBox && !BoxContains(clipBox, bounds)) tracker.Cropped = true;
+                tracker.EmittedAny = true;
+            }
             var row = new PrimRow(src.SourceIndex, el.ElementId, el.SubjectUniqueId, el.Category ?? "<none>",
                 PrimKind.Element, bounds, 0, HeightRole: el.HeightRole ?? HeightRole.None);
             elements.Add(new SceneElement(HandleFor(src, row), triangles * 3, 0, bounds, isFocus,
@@ -326,7 +351,7 @@ public static partial class SceneProjector {
             writtenBounds = writtenBounds.Union(bounds);
         }
 
-        // Focus first: meshes, oriented boxes, then runs (same deterministic order as Scene.cs).
+        // Focus first: meshes, oriented boxes, then runs (deterministic order).
         foreach (var m in focusMeshes) EmitMesh(m.Source, m.Ref, m.Row, m.Tris, isFocus: true);
         foreach (var b in focusBoxes) EmitPrimitive(b.Source, b.Ref, b.Bounds, null, b.Box, isFocus: true);
         foreach (var r in focusRuns) EmitPrimitive(r.Source, r.Ref, r.Bounds, r.Run, null, isFocus: true);
@@ -364,7 +389,7 @@ public static partial class SceneProjector {
                         if (SpatialEvidenceRules.ToCoverageReason(el.Outcome) is { } missingReason
                             && el.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred) {
                             if (el.Outcome == AcquisitionOutcome.Deferred) {
-                                if (live?.DeferredCandidates is null) deferred++;
+                                deferred++;
                                 limit ??= "acquisition-budget";
                             } else {
                                 omitted++;
@@ -400,8 +425,7 @@ public static partial class SceneProjector {
                     limit ??= "output-budget";
                     for (var j = i; j < candidates.Count; j++) {
                         var rest = candidates[j];
-                        if (rest.Ref.Outcome != AcquisitionOutcome.Deferred || live?.DeferredCandidates is null)
-                            deferred++;
+                        deferred++;
                         AddOmission(rest.Source.Placement, rest.Ref.SubjectUniqueId, CoverageReason.Deferred);
                         acquisitions.Add(new Acquisition(rest.Source.Placement, rest.Ref.SubjectUniqueId,
                             AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
@@ -422,7 +446,7 @@ public static partial class SceneProjector {
                     AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, SpatialEvidenceRules.ToCoverageReason(c.Ref.Outcome)!.Value);
                     acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
                 } else if (c.Ref.Outcome == AcquisitionOutcome.Deferred) {
-                    if (live?.DeferredCandidates is null) deferred++;
+                    deferred++;
                     limit ??= "acquisition-budget";
                     AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, CoverageReason.Deferred);
                     acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
@@ -432,14 +456,45 @@ public static partial class SceneProjector {
             }
         }
 
+        // 5. Stamp post-emission FocusOutcomes AFTER clipping and budgeting.
+        var focusOutcomes = new List<FocusOutcome>(focusTrackers.Count + (request.UnresolvedElementIds?.Count ?? 0));
+        foreach (var tracker in focusTrackers) {
+            if (tracker.ConfirmedAbsent) {
+                var reason = "Requested focus subject was confirmed absent at this model state.";
+                focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.ConfirmedAbsent, reason));
+                unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, reason));
+                AddOmission(tracker.Subject.Placement, tracker.Subject.SubjectUniqueId, CoverageReason.FailedGeometry);
+            } else if (tracker.PreFailure is { } failReason) {
+                focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.Failed, failReason));
+                unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, failReason));
+                AddOmission(tracker.Subject.Placement, tracker.Subject.SubjectUniqueId, CoverageReason.FailedGeometry);
+            } else if (!tracker.EmittedAny || tracker.Cropped) {
+                var reason = tracker.EmittedAny
+                    ? "Focus element was partially cropped by the requested bounds."
+                    : "Focus element lay outside the requested bounds and was completely cropped.";
+                focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.Cropped, reason));
+                unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, reason));
+                AddOmission(tracker.Subject.Placement, tracker.Subject.SubjectUniqueId, CoverageReason.PartialGeometry);
+            } else {
+                focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.Drawn));
+            }
+        }
+        foreach (var unresolvedId in (request.UnresolvedElementIds ?? []).Distinct()) {
+            requestedIds.Add(unresolvedId);
+            var subKey = $"element-id:{unresolvedId}";
+            var reason = $"Requested focus element id {unresolvedId} was not resolved to a UniqueId.";
+            focusOutcomes.Add(new FocusOutcome(new SubjectExclusion(basis.HostDocumentKey, hostPlacement, subKey), FocusOutcomeKind.Failed, reason));
+            unavailable.Add(new SceneUnavailableElement(unresolvedId, null, null, reason));
+            AddOmission(hostPlacement, subKey, CoverageReason.FailedGeometry);
+        }
+
         if (elements.Count == 0) {
             if (limit is not null)
                 throw new InvalidOperationException($"Scene acquisition stopped ({limit}) before a representation could be published.");
             throw new ArgumentException("No representation fits this scope and triangle budget.");
         }
 
-        // 5. Assemble canonical SpatialEvidence + SceneMetadata.
-        var finalRequestedIds = live?.RequestedElementIds ?? requestedIds;
+        // 6. Finalize SceneCompleteness ONLY from (Coverage, FocusOutcome[]) after clipping/budgeting.
         var resolvedReach = reachCorners.Count > 0
             ? (IReadOnlyList<IReadOnlyList<double>>)reachCorners.Select(poly => (IReadOnlyList<double>)poly.SelectMany(v => v.ToArray()).ToArray()).ToArray()
             : null;
@@ -466,39 +521,51 @@ public static partial class SceneProjector {
             basis.Sources,
             SpatialEvidenceRules.DeduplicateAcquisitions(acquisitions),
             omissions) {
-            GeometryCost = live?.GeometryCost,
-            SearchedRegion = live?.SearchedRegion,
-            Reused = live?.Reused ?? false,
             ObservationId = string.IsNullOrWhiteSpace(snapshot.ObservationId) ? null : snapshot.ObservationId
         };
 
         var sceneSources = basis.Sources.Select(srcObs => {
             sourceByPlacement.TryGetValue(srcObs.Placement, out var placedSrc);
-            SceneSourceRead? read = null;
-            live?.SourceReads?.TryGetValue(srcObs.Placement, out read);
             return new SceneSource(
                 srcObs.Placement, srcObs.DocumentKey ?? "", placedSrc?.LinkInstanceId,
-                srcObs.ToHost, srcObs.Availability, placedSrc?.Name ?? "", read, placedSrc?.SdkSource);
+                srcObs.ToHost, srcObs.Availability, placedSrc?.Name ?? "", null, placedSrc?.SdkSource);
         }).ToList();
 
-        var work = live?.Work ?? new SceneWork(broadCandidates, extractedElements, extractedTriangles, 0);
-        var completeness = SceneCompleteness.From(evidence, deferred, limited, limit);
+        var work = new SceneWork(broadCandidates, extractedElements, extractedTriangles, 0);
+        var completeness = FinalizeCompleteness(coverage, focusOutcomes, evidence, deferred, limited, limit, contextMode);
         var levels = snapshot.Levels ?? new SceneLevels([], [], new SceneLevelWork(0, 0, 0));
 
         var metadata = new SceneMetadata(
-            Format, evidence, crop ?? writtenBounds, triangles, elements, finalRequestedIds, omitted,
+            Format, evidence, crop ?? writtenBounds, triangles, elements, requestedIds, omitted,
             sceneSources, contextMode == SceneContextRepresentation.None ? "focus" : "context",
             unavailable, work, completeness, detached, levels) {
             RequestedContextPaddingFt = requestedPadding,
             EffectiveContextPaddingFt = effectivePadding
         };
 
-        var focusCountRequested = request.Focus?.Count ?? 0;
-        var allFocusDrawn = missingFocus.Count == 0 && (focusCountRequested == 0 || drawnFocus.Count == focusCountRequested);
         var truncated = omitted > 0 || deferred > 0
-            || limit is "output-budget" or "acquisition-budget" or SceneSlicePolicy.ResumableLimitReason or SceneSlicePolicy.TerminalExhaustedReason;
+            || completeness.LimitReason is "output-budget" or "acquisition-budget" or SceneSlicePolicy.ResumableLimitReason or SceneSlicePolicy.TerminalExhaustedReason;
 
-        return new SceneProjectionResult(
-            metadata, omissions, drawnFocus, missingFocus, allFocusDrawn, truncated, completeness.LimitReason);
+        return new SceneProjectionResult(metadata, omissions, focusOutcomes, truncated, completeness.LimitReason);
+    }
+
+    private static SceneCompleteness FinalizeCompleteness(
+        Coverage coverage,
+        IReadOnlyList<FocusOutcome> focusOutcomes,
+        SpatialEvidence evidence,
+        int deferred,
+        int limited,
+        string? limit,
+        SceneContextRepresentation contextMode
+    ) {
+        var exactDetail = coverage.ExactDetail && contextMode != SceneContextRepresentation.Overview;
+        return SceneCompleteness.From(evidence, deferred, limited, limit, focusOutcomes, exactDetail);
+    }
+
+    private static bool BoxContains(Aabb outer, Aabb inner) {
+        const double eps = 1e-4;
+        return inner.MinX >= outer.MinX - eps && inner.MaxX <= outer.MaxX + eps
+            && inner.MinY >= outer.MinY - eps && inner.MaxY <= outer.MaxY + eps
+            && inner.MinZ >= outer.MinZ - eps && inner.MaxZ <= outer.MaxZ + eps;
     }
 }

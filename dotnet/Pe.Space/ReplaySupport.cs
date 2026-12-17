@@ -316,13 +316,15 @@ public static partial class SpaceReplay {
         string? chunkSha = null,
         Placement? placement = null,
         string? subjectUniqueId = null,
-        Aabb? neededBox = null
+        Aabb? neededBox = null,
+        SpaceReplayNeededFocus? neededFocus = null,
+        SpaceDetail? neededDetail = null
     ) => new(
         SpaceReplayProtocol.SchemaVersion,
         SpaceReplayStatus.Gap,
         provenance,
         new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId,
-            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null),
+            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null, neededFocus, neededDetail),
         ReplayMs: clock.Elapsed.TotalMilliseconds);
 
     internal static bool TryResolveBoxRegion(Region? region, out Aabb box, out string? error) {

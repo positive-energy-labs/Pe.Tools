@@ -76,7 +76,7 @@ import { browserAddress } from "#/route/url";
 import { cutCurtain } from "#/scene/cut-curtain";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { PictureReadout } from "#/scene/readout";
-import { liveSceneRequest, type ContextRepresentation } from "#/scene/scene-source";
+import { sceneFocusRequest, type ContextRepresentation } from "#/scene/scene-source";
 import { Scene3D } from "#/scene/scene3d";
 import { SectionControls, SectionHandles } from "#/scene/section-controls";
 import { SectionEditor } from "#/scene/section-editor";
@@ -141,7 +141,7 @@ function captureRequest(
 ) {
   const ids = [...new Set([...focus.walked, ...focus.near])].filter((id) => id > 0);
   if (!ids.length) return null;
-  return liveSceneRequest(
+  return sceneFocusRequest(
     ids.sort((a, b) => a - b),
     representation !== "meshes" && !context,
     representation === "meshes" ? Math.max(5, radiusFt) : radiusFt,

@@ -48,6 +48,7 @@ public static partial class SpaceReplay {
 
         var searchedBoxes = new List<SearchedBox>();
         var coverageGaps = new List<CoverageGap>();
+        var focusReadings = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
         var chunksBySha = new Dictionary<string, GeometryChunkRef>(StringComparer.OrdinalIgnoreCase);
         var shaByKey = new Dictionary<ObservationKey, string>();
 
@@ -102,6 +103,22 @@ public static partial class SpaceReplay {
                 searchedBoxes.Add(sb);
             }
             if (snap.Coverage is not null) coverageGaps.AddRange(snap.Coverage);
+
+            foreach (var fr in snap.FocusReadings ?? []) {
+                if (fr?.Subject is null || string.IsNullOrWhiteSpace(fr.Subject.SubjectUniqueId))
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains an invalid focus reading.");
+                var fk = (fr.Subject.Placement, fr.Subject.SubjectUniqueId);
+                if (focusReadings.TryGetValue(fk, out var prevFr)) {
+                    if (prevFr.Status != fr.Status || prevFr.Subject.DocumentKey != fr.Subject.DocumentKey)
+                        return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                            $"Conflicting focus reading for '{fr.Subject.SubjectUniqueId}' on placement '{FormatPlacement(fr.Subject.Placement)}'.",
+                            placement: fr.Subject.Placement, subjectUniqueId: fr.Subject.SubjectUniqueId);
+                    var mergedBox = prevFr.Bounds is { } pb && fr.Bounds is { } rb ? pb.Union(rb) : prevFr.Bounds ?? fr.Bounds;
+                    focusReadings[fk] = prevFr with { Bounds = mergedBox };
+                } else {
+                    focusReadings[fk] = fr;
+                }
+            }
 
             foreach (var chunk in snap.Chunks ?? []) {
                 if (string.IsNullOrWhiteSpace(chunk.Sha256))
@@ -210,10 +227,18 @@ public static partial class SpaceReplay {
             ? SpaceGeometryChunkCodec.ComputeSha256Hex(Encoding.UTF8.GetBytes(idSeed))
             : composedObservationId!;
 
+        var mergedFocusReadings = focusReadings.Count > 0
+            ? focusReadings.Values
+                .OrderBy(f => f.Subject.Placement.HostDocumentKey, StringComparer.Ordinal)
+                .ThenBy(f => f.Subject.Placement.LinkUniqueId ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(f => f.Subject.SubjectUniqueId, StringComparer.Ordinal)
+                .ToArray()
+            : null;
+
         var composed = new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion, obsId, latestObservedAt, baseRuleVersion,
             SpatialEvidence.HostInternalFt, baseBasis, searchedBoxes, mergedCoverage,
-            mergedSources, chunksBySha.Values.ToArray(), mergedLevels);
+            mergedSources, chunksBySha.Values.ToArray(), mergedLevels, mergedFocusReadings);
         return new(composed, null);
     }
 

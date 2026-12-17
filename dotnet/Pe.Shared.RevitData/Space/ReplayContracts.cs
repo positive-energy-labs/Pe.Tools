@@ -139,7 +139,8 @@ public sealed record SpaceObservationSnapshot(
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,
-    SceneLevels? Levels = null
+    SceneLevels? Levels = null,
+    IReadOnlyList<FocusReading>? FocusReadings = null
 );
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
@@ -206,7 +207,8 @@ public sealed record SceneReplayRequest(
     SceneContextRepresentation ContextRepresentation,
     [property: DefaultValue(SceneReplayRequest.DefaultMaxTriangles), JsonProperty(DefaultValueHandling = DefaultValueHandling.Populate)]
     int MaxTriangles = SceneReplayRequest.DefaultMaxTriangles,
-    Aabb? Bounds = null
+    Aabb? Bounds = null,
+    IReadOnlyList<long>? UnresolvedElementIds = null
 ) {
     public const int MinTriangles = 1;
     public const int DefaultMaxTriangles = 1_500_000;
@@ -233,7 +235,8 @@ public sealed record SceneReplayRequest(
                 return "bounds must be finite ordered host-internal-ft bounds.";
         }
         var hasFocus = this.Focus is { Count: > 0 };
-        if (!hasFocus && this.Bounds is null)
+        var hasUnresolved = this.UnresolvedElementIds is { Count: > 0 };
+        if (!hasFocus && !hasUnresolved && this.Bounds is null)
             return "Scene projection requires at least one focus subject or explicit bounds.";
         if (hasFocus) {
             foreach (var f in this.Focus) {
@@ -243,6 +246,8 @@ public sealed record SceneReplayRequest(
                     return "Every focus subject must name a documentKey, placement, and subjectUniqueId.";
             }
         }
+        if (hasUnresolved && this.UnresolvedElementIds!.Any(id => id <= 0))
+            return "Every unresolvedElementId must be a positive host ElementId.";
         return null;
     }
 }
@@ -269,10 +274,17 @@ public sealed record SpaceReplayQuestion(
     SceneReplayRequest? Scene = null
 );
 
+/// <summary>Engine-emitted focus acquisition need: subjects the host must capture live, with padding and detail.</summary>
+public sealed record SpaceReplayNeededFocus(
+    IReadOnlyList<SubjectExclusion> Subjects,
+    double ContextPaddingFt,
+    SceneContextRepresentation ContextRepresentation,
+    SpaceDetail Detail
+);
+
 /// <summary>Named refusal describing why an offline replay could not certify an answer.
 /// When <see cref="Kind" /> is <see cref="SpaceReplayGapKind.OutsideReach" />, <see cref="NeededBox" />
-/// carries a finite, strictly ordered (<c>Min &lt; Max</c> on all three axes) host-internal-ft bounding box
-/// the engine needs covered so the host can pass it straight to <c>revit.detail.space-scene</c>.</summary>
+/// or <see cref="NeededFocus" /> tells the host what to acquire through <c>revit.detail.space-scene</c>.</summary>
 public sealed record SpaceReplayGap {
     /// <summary>Half-extent (host internal feet) added to each side of a degenerate axis (<c>Min == Max</c>,
     /// such as a vertical probe column or containment point) so every <see cref="NeededBox" /> has strictly
@@ -287,6 +299,8 @@ public sealed record SpaceReplayGap {
     public string? ChunkSha256 { get; init; }
     public Placement? Placement { get; init; }
     public string? SubjectUniqueId { get; init; }
+    public SpaceReplayNeededFocus? NeededFocus { get; init; }
+    public SpaceDetail? NeededDetail { get; init; }
 
     public Aabb? NeededBox {
         get => this._neededBox;
@@ -306,7 +320,9 @@ public sealed record SpaceReplayGap {
         string? ChunkSha256 = null,
         Placement? Placement = null,
         string? SubjectUniqueId = null,
-        Aabb? NeededBox = null
+        Aabb? NeededBox = null,
+        SpaceReplayNeededFocus? NeededFocus = null,
+        SpaceDetail? NeededDetail = null
     ) {
         this.Kind = Kind;
         this.Reason = Reason;
@@ -315,6 +331,8 @@ public sealed record SpaceReplayGap {
         this.Placement = Placement;
         this.SubjectUniqueId = SubjectUniqueId;
         this.NeededBox = NeededBox;
+        this.NeededFocus = NeededFocus;
+        this.NeededDetail = NeededDetail;
     }
 
     /// <summary>Normalizes any finite ordered reach (<c>Min &lt;= Max</c>) into a strictly ordered capture box

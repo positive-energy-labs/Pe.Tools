@@ -1,10 +1,9 @@
 /**
- * One crossing of one dated picture. Opened by `{selection, scene}` it lets the person orbit, cut,
- * pick a subject point and an obstruction point, and pin what they see; opened by `{pin}` it shows
- * exactly what was pinned (subject, path, station, section, camera, measurement, omissions) with
- * every missing or corrupt retained input named. Missing sources are omissions, never clearance; a
- * sampled gap is never drawn as a verdict. Sweep asks Pe.Space the same clearance question the host
- * derives a pin with (and Pea asks for this path); hiding is view state, so a re-sweep answers alike.
+ * One crossing of one host-bound picture. Opened by `{ask}` it resolves ONE `space.query` scene
+ * answer from the host (binding picture digest, selection, and omissions as one unit), lets the
+ * person orbit, cut, pick a subject face and an obstruction point, sweep through Pe.Space, and pin;
+ * opened by `{pin}` it shows what was pinned with every missing or corrupt retained input named,
+ * and allows re-sweeping without hiding the fresh sweep behind the saved measurement.
  */
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
@@ -20,13 +19,16 @@ import { peClient } from "#/host/pe-client";
 import { navigateAddress, useAddressVisit } from "#/route/url";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
-import { askSpace, useSceneSource } from "#/scene/scene-source";
+import { askSpace, useSceneSource, type SceneAsk, type SpaceAsk } from "#/scene/scene-source";
 import {
   distanceWords,
+  freeAirStart,
   measurementLabel,
   obstructionKey,
   omissionsOf,
+  pathLength,
   pinContent,
+  pointAt,
   sweepAnswerSchema,
   sweepQuestion,
   sweptMeasurement,
@@ -34,17 +36,19 @@ import {
   type Omission,
   type PinContent,
   type PinSelection,
+  type Point,
   type SweepAnswer,
   type SweptProfile,
   type ViewState,
 } from "./frame";
-import { pathLength, pointAt, sampleCrossing, type CrossingSample, type Point } from "./measure";
 
-export type CrossingAddress = { pin: string } | { selection: PinSelection; scene: string };
+export type CrossingAddress = { pin: string } | { ask: SpaceAsk & { question: { kind: "scene" } } };
 type PinRead = z.output<typeof spacePinReadSchema>;
-type Picked = { point: Point; key: string };
+/** A pick's face normal; none on a section cap, which cannot start a crossing (no outward side). */
+type Picked = { point: Point; normal: Point | null; key: string };
+type Gap = { kind?: unknown; reason?: unknown };
 /** One sweep of one question; `asks` counts presses so a re-sweep is a new answer, not a stale one. */
-type Swept = { key: string; asks: number; answer?: SweepAnswer; error?: unknown };
+type Swept = { key: string; asks: number; answer?: SweepAnswer; gap?: Gap; error?: unknown };
 const CUT_PADDING_FT = 3;
 const PROFILE: SweptProfile = { widthFt: 1, heightFt: 1, clearanceFt: 0 };
 const feet = (n: number) => `${n.toFixed(3)} ft`;
@@ -72,37 +76,45 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const pinId = "pin" in address ? address.pin : null;
   const pinned = usePin(pinId);
   const saved = pinned?.read?.pin ?? null;
-  const sceneId = saved?.scene ?? ("scene" in address ? address.scene : null);
-  const scene = useSceneSource(sceneId ? { kind: "digest", id: sceneId } : null);
+
+  const sceneAsk = useMemo<SceneAsk | null>(
+    () =>
+      "ask" in address
+        ? { kind: "query", revision: "dated", request: address.ask }
+        : saved?.scene
+          ? { kind: "digest", id: saved.scene }
+          : null,
+    [address, saved?.scene],
+  );
+  const scene = useSceneSource(sceneAsk);
   const meshes = scene.meshes;
+  const sceneId = saved?.scene ?? scene.receipt?.id ?? null;
+  const selection: PinSelection | null =
+    saved?.selection ??
+    (scene.receipt?.basis && scene.receipt?.observationId
+      ? { basis: scene.receipt.basis, observationId: scene.receipt.observationId }
+      : null);
 
   // Interactive state, replaced wholesale by a pin on reopen.
   const [picks, setPicks] = useState<Picked[]>([]);
   const [cut, setCut] = useState<SceneSection | null>(null);
   const [view, setView] = useState<ViewState>({ hidden: new Set(), isolated: null });
   const subject = saved?.subject ?? picks[0]?.key ?? null;
+  const [profile, setProfile] = useState<SweptProfile>(PROFILE);
+  const used = saved?.measurement.by === "host" ? saved.measurement.clearance : profile;
+  // Start in free air off the subject's outward face normal so the swept volume never begins inside it.
   const path = useMemo<Point[] | null>(
     () =>
       saved
         ? saved.path.map(([x, y, z]) => [x, y, z] as const)
-        : picks.length === 2
-          ? picks.map((p) => p.point)
+        : picks[0]?.normal && picks[1]
+          ? [freeAirStart({ point: picks[0].point, normal: picks[0].normal }, used), picks[1].point]
           : null,
-    [saved, picks],
+    [saved, picks, used],
   );
   const length = path ? pathLength(path) : 0;
   const stationFt = saved?.stationFt ?? length / 2;
   const section = saved?.section ?? cut;
-  // Sampled from the scene alone: hiding or isolating changes what is drawn, never this.
-  const sample = useMemo(
-    () => (meshes && subject && path && length > 0 ? sampleCrossing(meshes, subject, path) : null),
-    [meshes, subject, path, length],
-  );
-  // The engine's clearance question for this path; view state is not an input to it.
-  const [profile, setProfile] = useState<SweptProfile>(PROFILE);
-  // A host-derived pin re-sweeps with the profile it was pinned with.
-  const used = saved?.measurement.by === "host" ? saved.measurement.clearance : profile;
-  const selection = saved?.selection ?? ("selection" in address ? address.selection : null);
   const ask = useMemo(
     () =>
       selection && path && length > 0
@@ -119,17 +131,22 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     setSwept({ key: askKey, asks });
     try {
       const result = await askSpace(ask);
-      if (result.status !== "answered") throw Error(`Sweep gap: ${JSON.stringify(result.gap)}`);
-      setSwept({ key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) });
+      setSwept(
+        result.status === "answered"
+          ? { key: askKey, asks, answer: sweepAnswerSchema.parse(result.answer) }
+          : { key: askKey, asks, gap: result.gap ?? {} },
+      );
     } catch (error) {
       setSwept({ key: askKey, asks, error });
     }
   };
-  const measurement: Measurement | CrossingSample | null =
-    saved?.measurement ?? (sweep?.answer ? sweptMeasurement(sweep.answer, used) : sample);
+  // Fresh sweep always surfaces over saved measurement so re-sweeping a pin is never hidden.
+  const measurement: Measurement | null = sweep?.answer
+    ? sweptMeasurement(sweep.answer, used)
+    : (saved?.measurement ?? null);
   const blocking = useMemo(
     () =>
-      measurement && "by" in measurement && measurement.by === "host"
+      measurement && measurement.by === "host"
         ? sweepAnswerSchema.shape.obstructions.parse(measurement.obstructions)
         : [],
     [measurement],
@@ -137,15 +154,18 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const omissions = useMemo<readonly Omission[]>(
     () =>
       (saved?.omissions as Omission[] | undefined) ??
-      (scene.metadata ? omissionsOf(scene.metadata) : []),
-    [saved, scene.metadata],
+      (scene.receipt?.omissions.length
+        ? scene.receipt.omissions
+        : scene.metadata
+          ? omissionsOf(scene.metadata)
+          : []),
+    [saved, scene.receipt, scene.metadata],
   );
 
   const focus = useMemo(
     () => (meshes ? boundsOfInstances(meshes, (i) => i.focus) : null),
     [meshes],
   );
-  // What a cut is fitted around: the picked subject, else the picture's focus, else all of it.
   const anchor = useMemo(
     () =>
       meshes
@@ -167,7 +187,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     (value) => setPose({ scope, value }),
     `${scope}:${saved ? "pin" : "open"}`,
   );
-  // The committed pose (a gesture's end), so a moving camera re-renders nothing here.
   const camera = pose?.scope === scope ? pose.value : (saved?.camera ?? fitted);
   const clipVolume = useMemo(
     () => (meshes ? sectionVolume(section, meshes.bounds) : null),
@@ -189,17 +208,24 @@ export function Crossing({ address }: { address: CrossingAddress }) {
 
   const [pinning, setPinning] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
   const content: PinContent | null =
-    !saved && "selection" in address && sceneId && subject && path && sample && section && camera
+    !saved &&
+    selection &&
+    sceneId &&
+    subject &&
+    path &&
+    length > 0 &&
+    sweep?.answer &&
+    section &&
+    camera
       ? pinContent({
-          selection: address.selection,
+          selection,
           scene: sceneId,
           subject,
           path,
           stationFt,
           section,
           camera,
-          sample,
-          profile: sweep?.answer ? profile : null,
+          profile,
           omissions,
         })
       : null;
@@ -207,13 +233,19 @@ export function Crossing({ address }: { address: CrossingAddress }) {
     ? "Already pinned"
     : !meshes
       ? "No picture yet"
-      : picks.length < 2
+      : picks.length < 1
         ? "Pick the subject, then the obstruction"
-        : !section
-          ? "Cut the picture to pin its section"
-          : pinning.busy
-            ? "Pinning"
-            : null;
+        : !picks[0]?.normal
+          ? "Start on an uncut subject face, not a section cap"
+          : picks.length < 2
+            ? "Pick the obstruction"
+            : !sweep?.answer
+              ? "Sweep through the engine before pinning"
+              : !section
+                ? "Cut the picture to pin its section"
+                : pinning.busy
+                  ? "Pinning"
+                  : null;
   const pin = async () => {
     if (!content) return;
     setPinning({ busy: true });
@@ -222,7 +254,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
       const made = await peClient.call("space.pin", { body: content });
       await navigateAddress(pressed, router, {
         to: "/crossing",
-        search: { pin: made.id, scene: undefined, selection: undefined },
+        search: { pin: made.id, ask: undefined },
       });
       setPinning({ busy: false });
     } catch (error) {
@@ -231,8 +263,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   };
 
   const gaps = pinned?.read?.gaps ?? [];
-  // Hide what the engine names first; before a sweep, what the sample met.
-  const metName = (blocking[0] && obstructionKey(blocking[0])) ?? sample?.met ?? null;
+  const metName = (blocking[0] && obstructionKey(blocking[0])) ?? null;
   const status = pinned?.error
     ? `pin: ${message(pinned.error)}`
     : scene.error
@@ -241,7 +272,9 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         ? `pin refused: ${message(pinning.error)}`
         : sweep?.error
           ? `sweep: ${message(sweep.error)}`
-          : null;
+          : sweep?.gap
+            ? `sweep gap: ${String(sweep.gap.kind ?? "unknown")} ${String(sweep.gap.reason ?? "")}`.trim()
+            : null;
   return (
     <div
       data-crossing={saved ? "pinned" : "open"}
@@ -308,7 +341,11 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         <Button
           label={sweep?.answer ? "Sweep again" : "Sweep"}
           refusal={
-            ask ? (sweep && !sweep.answer && !sweep.error ? "Sweeping" : null) : "Pick a path first"
+            ask
+              ? sweep && !sweep.answer && !sweep.gap && !sweep.error
+                ? "Sweeping"
+                : null
+              : "Pick a path first"
           }
           onPress={runSweep}
         />
@@ -331,21 +368,25 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         <dd data-crossing-measurement={JSON.stringify(measurement)}>
           {measurement && path ? (
             <MeasurementLine label={measurementLabel(measurement, path)} />
+          ) : sweep?.gap ? (
+            <span data-tone="caution">
+              gap ({String(sweep.gap.kind ?? "unknown")}): {String(sweep.gap.reason ?? "")}
+            </span>
           ) : (
-            "none"
+            "sweep to ask the engine"
           )}
         </dd>
         <dt>Obstructions</dt>
         <dd
           data-crossing-sweep={JSON.stringify(
-            sweep && { asks: sweep.asks, answer: sweep.answer ?? null },
+            sweep && { asks: sweep.asks, answer: sweep.answer ?? null, gap: sweep.gap ?? null },
           )}
           data-crossing-obstructions={JSON.stringify(blocking.map(obstructionKey))}
           className="font-mono"
         >
           {blocking.length
             ? blocking.map((o) => `${obstructionKey(o)}${distanceWords(o.distanceFt)}`).join(" / ")
-            : measurement && "by" in measurement && measurement.by === "host"
+            : measurement && measurement.by === "host"
               ? "none named by the engine"
               : "sweep to ask the engine"}
         </dd>
@@ -387,7 +428,6 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           className="flex-1"
           meshes={meshes}
           orbit={orbit}
-          // Glass, not lines: an obstruction is usually context, and lines-mode creases take no pick.
           contextMode="glass"
           clipVolume={clipVolume}
           layers={layers}
@@ -402,7 +442,10 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           onPick={(hit) => {
             if (saved || !hit) return;
             const [x = 0, y = 0, z = 0] = hit.point;
-            const next = { point: [x, y, z] as const, key: hit.instance.key };
+            const normal = hit.normal
+              ? ([hit.normal[0], hit.normal[1], hit.normal[2]] as const)
+              : null;
+            const next: Picked = { point: [x, y, z] as const, normal, key: hit.instance.key };
             setPicks((before) => (before.length >= 2 ? [next] : [...before, next]));
           }}
         />

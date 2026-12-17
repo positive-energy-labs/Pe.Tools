@@ -29,13 +29,17 @@ internal sealed record CapturedElement(
 internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
-    /// <summary>Builds a snapshot export for unified <see cref="SceneProjector" /> execution.
-    /// When no complete box was searched (focus-only, overview, or proximity), <see cref="SpaceObservationSnapshot.SearchedBoxes" />
-    /// is empty (never fabricating a fallback region); caller still stages <c>snapshot.json</c> only when
-    /// <c>evidence.SearchedRegion is not null</c>.</summary>
-    internal static Export BuildForProjection(World world, SpatialEvidence evidence, SceneLevels? levels) {
+    /// <summary>Builds an immutable observation snapshot export from the operation's world.
+    /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searchedBoxes" />
+    /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.</summary>
+    internal static Export Build(
+        World world,
+        SpatialEvidence evidence,
+        SceneLevels? levels,
+        IReadOnlyList<SearchedBox> searchedBoxes,
+        IReadOnlyList<FocusReading>? focusReadings = null
+    ) {
         var basis = world.EvidenceBasis;
-        var searchedBoxes = evidence.SearchedRegion is { } sr ? sr.ToSearchedBoxes() : [];
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
         var sources = new List<PlacedSourceSnapshot>(basis.Sources.Count);
         for (var index = 0; index < basis.Sources.Count; index++) {
@@ -95,9 +99,10 @@ internal static class SpaceSnapshot {
                 partition.LinkInstanceId, partition.Doc.Title, PeDocumentIdentity.SourceOf(partition.Doc).Value));
         }
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
+        var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searchedBoxes, evidence.Coverage, sources,
-            chunks.Select(c => c.Ref).ToArray(), Levels: levels);
+            chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
         return new Export(snapshot, chunks);
     }
 }
