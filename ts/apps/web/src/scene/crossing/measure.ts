@@ -16,6 +16,11 @@ export type CrossingSample = {
 };
 /** A first surface closer than this to the path start is the subject's own contact, not a gap. */
 const CONTACT_FT = 1e-4;
+/**
+ * A picked end point lies on the obstruction's float32 surface, a few 1e-5 ft either side of it at
+ * project coordinates; a surface this close past the end is the one the person picked, not clear air.
+ */
+const END_FT = 1e-3;
 export const SAMPLE_METHOD = "ray:scene-mesh+primitive-box";
 
 const sub = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -118,13 +123,19 @@ export function sampleCrossing(
     for (const instance of meshes.instances) {
       if (instance.key === subject) continue;
       const bounds = instance.primitive?.bounds;
+      const reach = length + END_FT;
       const t = bounds
-        ? boxHit(o, d, bounds, length)
-        : meshHit(o, d, meshes.positions, instance.firstVertex, instance.vertexCount, length);
+        ? boxHit(o, d, bounds, reach)
+        : meshHit(o, d, meshes.positions, instance.firstVertex, instance.vertexCount, reach);
       if (t < nearest) [nearest, met] = [t, instance.key];
     }
-    if (nearest <= length)
-      return { valueFt: travelled + nearest, method: SAMPLE_METHOD, verdict: "sampled-gap", met };
+    if (nearest <= length + END_FT)
+      return {
+        valueFt: travelled + Math.min(nearest, length),
+        method: SAMPLE_METHOD,
+        verdict: "sampled-gap",
+        met,
+      };
     travelled += length;
   }
   return { valueFt: travelled, method: SAMPLE_METHOD, verdict: "sampled-gap", met: null };

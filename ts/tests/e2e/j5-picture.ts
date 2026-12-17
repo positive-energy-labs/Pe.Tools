@@ -5,7 +5,7 @@
 //   J5_SCENE=<chadds-rv7.psc1> J5_OUT=<dir> node --import jiti/register tests/e2e/j5-picture.ts [--built]
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,6 +131,7 @@ type Crossing = {
   mode: string | null;
   busy: boolean;
   instances: number;
+  body: string;
   scene: string | null;
   subject: string;
   path: unknown;
@@ -174,6 +175,7 @@ const read = async (page: BrowserPage) =>
         busy: root?.getAttribute("aria-busy") === "true",
         scene: root?.getAttribute("data-scene") ?? null,
         instances: roots.length,
+        body: (root as HTMLElement | null)?.innerText ?? "",
         subject:
           (root?.querySelector("[data-crossing-subject]") as HTMLElement | null)?.innerText ?? "",
         path: attr("[data-crossing-path]", "data-crossing-path"),
@@ -240,26 +242,77 @@ const shot = async (page: BrowserPage, name: string) => {
   writeFileSync(join(OUT, name), Buffer.from(data, "base64"));
   log(`screenshot ${join(OUT, name)}`);
 };
-/** Spiral out from a canvas point until a pick lands on an element `accept` takes. */
-async function pickWhere(
+// The projection `Scene3D` draws with, so a pick aims where the picture shows an element. Loaded at
+// run time: web-kernel's source is bundler-resolved and is not part of this node16 program.
+const projection: string = "../../packages/web-kernel/src/scene/projection.ts";
+const { viewportProject } = (await import(projection)) as {
+  viewportProject: (
+    viewport: unknown,
+    bounds: Box,
+    size: { width: number; height: number },
+  ) => (point: readonly number[]) => [number, number] | null;
+};
+/** The scene's own element boxes (PSC1 metadata), host feet: where a person would aim. */
+type Box = { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
+const sceneBytes = readFileSync(SCENE);
+const sceneMeta = JSON.parse(
+  sceneBytes.subarray(8, 8 + sceneBytes.readUInt32LE(4)).toString("utf8"),
+) as {
+  bounds: Box;
+  elements: { handle: { uniqueId: string; linkInstanceUniqueId: string | null }; bounds: Box }[];
+};
+const middle = (b: Box) => [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2];
+/**
+ * Canvas points over `box` through the picture's own projection (`viewportProject`, the one
+ * `Scene3D` draws with): its centre, then a 3x3 grid inside its projected extent.
+ */
+function aim(s: Crossing, box: Box): [number, number][] {
+  const c = s.canvas!;
+  const project = viewportProject(s.camera, sceneMeta.bounds, c);
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7]
+    .map((i) =>
+      project([
+        i & 1 ? box.maxX : box.minX,
+        i & 2 ? box.maxY : box.minY,
+        i & 4 ? box.maxZ : box.minZ,
+      ]),
+    )
+    .filter((p): p is [number, number] => !!p);
+  const centre = project(middle(box));
+  if (!centre || !corners.length) return [];
+  const [x0, x1] = [Math.min(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[0]))];
+  const [y0, y1] = [Math.min(...corners.map((p) => p[1])), Math.max(...corners.map((p) => p[1]))];
+  const grid = [0.3, 0.5, 0.7].flatMap((u) =>
+    [0.3, 0.5, 0.7].map((v) => [x0 + (x1 - x0) * u, y0 + (y1 - y0) * v] as [number, number]),
+  );
+  return [centre, ...grid]
+    .filter(([x, y]) => x > 2 && y > 2 && x < c.width - 2 && y < c.height - 2)
+    .map(([x, y]) => [c.x + x, c.y + y]);
+}
+/**
+ * Click each aimed point until a pick lands that `accept` takes. A pick that lands but is refused is
+ * undone by `redo` (clear and pick again up to the step before); with no `redo` it is a failure.
+ */
+async function pick(
   page: BrowserPage,
-  start: [number, number],
-  accept: (subject: string, s: Crossing) => boolean,
+  boxes: Box[],
+  accept: (s: Crossing) => boolean,
+  redo?: () => Promise<unknown>,
 ) {
-  for (let ring = 0; ring < 14; ring++)
-    for (let k = 0; k < Math.max(1, ring * 8); k++) {
-      const angle = (k / Math.max(1, ring * 8)) * Math.PI * 2;
-      const x = start[0] + Math.cos(angle) * ring * 9;
-      const y = start[1] + Math.sin(angle) * ring * 9;
-      const before = JSON.stringify((await read(page)).path);
+  for (const box of boxes)
+    for (const [x, y] of aim(await read(page), box)) {
+      const before = await read(page);
       await clickAt(page, x, y);
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 80));
       const s = await read(page);
-      if (accept(s.subject, s)) return { s, at: [x, y] as [number, number] };
-      if (JSON.stringify(s.path) !== before || s.subject !== "pick a point on the subject")
-        await press(page, { role: "button", name: "Clear picks", within: SEEN });
+      if (accept(s)) return s;
+      if (s.subject === before.subject && JSON.stringify(s.path) === JSON.stringify(before.path))
+        continue;
+      if (!redo) throw Error(`A pick landed elsewhere: ${s.subject} ${JSON.stringify(s.path)}`);
+      log(`  refused pick: ${JSON.stringify(s.path)} ${JSON.stringify(s.measurement)}`);
+      await redo();
     }
-  throw Error("No pick landed on the wanted element");
+  throw Error("No aimed pick landed on the wanted element");
 }
 
 let host: ChildProcess | undefined;
@@ -277,8 +330,6 @@ try {
   const selection = {
     basis: seed.basis,
     observationId: seed.observationId,
-    point: null,
-    intent: "live",
   };
   const openUrl = `${started.origin}/crossing?scene=${seed.scene}&selection=${encodeURIComponent(JSON.stringify(selection))}`;
   const t0 = performance.now();
@@ -306,19 +357,57 @@ try {
   );
   log(`orbited: ${JSON.stringify(s.camera)}`);
 
+  // Pick RV-7 (the subject) where the picture draws it.
+  const rv7 = sceneMeta.elements.find(
+    (e) => !e.handle.linkInstanceUniqueId && `UniqueId:${e.handle.uniqueId}` === RV7,
+  )!;
+  const pickSubject = () => pick(page, [rv7.bounds], (now) => now.subject === RV7);
+  s = await pickSubject();
+  log(`picked subject ${s.subject}`);
+
+  // Cut a box around the subject: what the person sees is now the subject's neighbourhood.
   await press(page, { role: "radio", name: "box", within: `${SEEN} [aria-label="Section"]` });
   s = await until("a section", async () => ((await read(page)).section ? read(page) : false));
   assert.equal((s.section as { kind: string }).kind, "box");
   await shot(page, "j5-2-cut.png");
 
-  // Pick RV-7 (the subject), then any other element as the obstruction.
-  const first = await pickWhere(page, mid, (subject) => subject === RV7);
-  const second = await pickWhere(
+  // The second pick: the nearest host neighbour inside the cut.
+  const cut = (s.section as { kind: "box"; bounds: Box }).bounds;
+  const inside = (b: Box) =>
+    b.maxX >= cut.minX &&
+    b.minX <= cut.maxX &&
+    b.maxY >= cut.minY &&
+    b.minY <= cut.maxY &&
+    b.maxZ >= cut.minZ &&
+    b.minZ <= cut.maxZ;
+  const near = sceneMeta.elements
+    .filter((e) => e !== rv7 && !e.handle.linkInstanceUniqueId && inside(e.bounds))
+    .sort(
+      (a, b) =>
+        Math.hypot(...middle(a.bounds).map((v, i) => v - middle(rv7.bounds)[i]!)) -
+        Math.hypot(...middle(b.bounds).map((v, i) => v - middle(rv7.bounds)[i]!)),
+    )
+    .map((e) => e.bounds);
+  // It must land outside the subject and meet an element on the way, so hiding has something to hide.
+  const outside = (p: number[]) =>
+    p[0]! < rv7.bounds.minX - 0.01 ||
+    p[0]! > rv7.bounds.maxX + 0.01 ||
+    p[1]! < rv7.bounds.minY - 0.01 ||
+    p[1]! > rv7.bounds.maxY + 0.01 ||
+    p[2]! < rv7.bounds.minZ - 0.01 ||
+    p[2]! > rv7.bounds.maxZ + 0.01;
+  s = await pick(
     page,
-    [first.at[0] + 40, first.at[1] + 25],
-    (_subject, now) => !!now.path,
+    near.slice(0, 40),
+    (now) =>
+      Array.isArray(now.path) &&
+      outside((now.path as number[][])[1]!) &&
+      !!(now.measurement as { met: string | null } | null)?.met,
+    async () => {
+      await press(page, { role: "button", name: "Clear picks", within: SEEN });
+      await pickSubject();
+    },
   );
-  s = second.s;
   assert.equal(s.subject, RV7);
   const measured = s.measurement as {
     valueFt: number;
@@ -331,14 +420,21 @@ try {
   await shot(page, "j5-3-picked.png");
 
   // Hide the obstruction: view state only; the measurement cannot move.
-  if (measured.met) {
-    await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
-    const hidden = await read(page);
-    assert.deepEqual(hidden.measurement, s.measurement, "hiding changes no answer");
-    await shot(page, "j5-4-hidden.png");
-    await press(page, { role: "button", name: "Show obstruction", within: SEEN });
-    verdict.hideSameMeasurement = true;
-  } else verdict.hideSameMeasurement = "no obstruction met on this path";
+  assert.ok(measured.met, "the path meets an element");
+  await press(page, { role: "button", name: "Hide obstruction", within: SEEN });
+  const hidden = await until(
+    "the obstruction hidden",
+    async () => {
+      const now = await read(page);
+      return now.body.includes("Show obstruction") ? now : false;
+    },
+    10_000,
+  );
+  assert.deepEqual(hidden.measurement, s.measurement, "hiding changes no answer");
+  await shot(page, "j5-4-hidden.png");
+  await press(page, { role: "button", name: "Show obstruction", within: SEEN });
+  assert.deepEqual((await read(page)).measurement, s.measurement, "showing changes no answer");
+  verdict.hidden = { met: measured.met, measurement: hidden.measurement };
 
   const glBefore = (await read(page)).gl.length;
   await press(page, { role: "button", name: "Pin crossing", within: SEEN });

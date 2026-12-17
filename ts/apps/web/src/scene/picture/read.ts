@@ -1,8 +1,14 @@
 import { useMemo, useRef } from "react";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { clipMeshes } from "#/scene/clip";
 import type { Psc1Metadata } from "#/scene/psc1";
-import { useSceneSource, type SceneAsk, type SourceRead } from "#/scene/scene-source";
+import {
+  useSceneSource,
+  type LiveSceneRequest,
+  type SceneAsk,
+  type SourceRead,
+} from "#/scene/scene-source";
 
 const NO_CUTS: SceneMeshes["cuts"] = new Map();
 
@@ -18,11 +24,21 @@ type Kept = { scope: PictureScope; read: SourceRead };
  * read of a focus stays its exact focus owner, stable while a detailed context replaces it.
  */
 export function usePictureScene(
-  ask: SceneAsk | null,
+  live: {
+    document: DocumentKey | null;
+    revision: string | number;
+    request: LiveSceneRequest | null;
+  },
   scope: PictureScope,
   refreshing: boolean,
   cuts: SceneMeshes["cuts"] = NO_CUTS,
+  fixture?: SceneMeshes | null,
 ) {
+  const { document, revision, request } = live;
+  const ask = useMemo<SceneAsk | null>(
+    () => (document && request && !fixture ? { kind: "live", document, revision, request } : null),
+    [document, revision, request, fixture],
+  );
   const now = useSceneSource(ask);
   const last = useRef<Kept | null>(null);
   const base = useRef<Kept | null>(null);
@@ -35,11 +51,15 @@ export function usePictureScene(
   }
   const shown = now.meshes ? now : (last.current?.read ?? now);
   const focus = base.current?.read.meshes ?? null;
+  // A fixture is the whole picture: its own focus, never clipped or fetched.
   const meshes = useMemo(
-    () => shown.meshes && clipMeshes(shown.meshes, cuts),
-    [shown.meshes, cuts],
+    () => fixture ?? (shown.meshes && clipMeshes(shown.meshes, cuts)),
+    [fixture, shown.meshes, cuts],
   );
-  const focusMeshes = useMemo(() => focus && clipMeshes(focus, cuts), [focus, cuts]);
+  const focusMeshes = useMemo(
+    () => fixture ?? (focus && clipMeshes(focus, cuts)),
+    [fixture, focus, cuts],
+  );
   const pending = now.pending || refreshing;
   const held = !now.meshes && last.current?.scope.focus !== scope.focus ? last.current : null;
   const metadata: Psc1Metadata | null = shown.metadata;
@@ -58,7 +78,7 @@ export function usePictureScene(
       contextError: focus ? now.error : null,
       // A current focus may be inspected while pricing refreshes. Native action authority still
       // belongs to NativeObservationScope, which independently withdraws it.
-      focusReady: !!focus,
+      focusReady: !!(fixture ?? focus),
       omittedElements: metadata?.omittedElements ?? 0,
       unavailableElements: metadata?.unavailableElements.length ?? 0,
       completeness: metadata?.completeness ?? null,

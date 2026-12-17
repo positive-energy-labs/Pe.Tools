@@ -5,7 +5,7 @@
  * every missing or corrupt retained input named. Missing sources are omissions, never clearance; a
  * sampled gap is never drawn as a verdict.
  */
-import { useNavigate } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SceneSection, spacePinReadSchema } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine, Switcher } from "@pe/ui/write";
@@ -16,6 +16,7 @@ import { fitSection, sectionVolume } from "@pe/web-kernel/scene/section";
 import type { Layer3D } from "@pe/web-kernel/scene/types";
 import type { z } from "zod";
 import { peClient } from "#/host/pe-client";
+import { navigateAddress, useAddressVisit } from "#/route/url";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
 import { useSceneSource } from "#/scene/scene-source";
@@ -27,7 +28,7 @@ import {
   type PinSelection,
   type ViewState,
 } from "./frame";
-import { pathLength, pointAt, sampleCrossing, type Point } from "./measure";
+import { pathLength, pointAt, sampleCrossing, type CrossingSample, type Point } from "./measure";
 
 export type CrossingAddress = { pin: string } | { selection: PinSelection; scene: string };
 type PinRead = z.output<typeof spacePinReadSchema>;
@@ -53,7 +54,8 @@ function usePin(id: string | null) {
 }
 
 export function Crossing({ address }: { address: CrossingAddress }) {
-  const navigate = useNavigate();
+  const router = useRouter();
+  const visit = useAddressVisit();
   const pinId = "pin" in address ? address.pin : null;
   const pinned = usePin(pinId);
   const saved = pinned?.read?.pin ?? null;
@@ -166,9 +168,10 @@ export function Crossing({ address }: { address: CrossingAddress }) {
   const pin = async () => {
     if (!content) return;
     setPinning({ busy: true });
+    const pressed = visit();
     try {
       const made = await peClient.call("space.pin", { body: content });
-      await navigate({
+      await navigateAddress(pressed, router, {
         to: "/crossing",
         search: { pin: made.id, scene: undefined, selection: undefined },
       });
@@ -240,7 +243,10 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         <Button kind="commit" label="Pin crossing" refusal={refusal} onPress={pin} />
         {status ? <OutcomeLine kind="error" text={status} /> : null}
       </div>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-3 px-2 pb-2 text-small">
+      <dl
+        className="grid gap-x-3 px-2 pb-2 text-small"
+        style={{ gridTemplateColumns: "max-content 1fr" }}
+      >
         <dt>Subject</dt>
         <dd data-crossing-subject className="font-mono">
           {subject ?? "pick a point on the subject"}
@@ -251,22 +257,7 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         </dd>
         <dt>Measurement</dt>
         <dd data-crossing-measurement={JSON.stringify(measurement)}>
-          {measurement ? (
-            measurement.verdict === "sampled-gap" || measurement.verdict === "unknown" ? (
-              // A sample is an estimate: tone and words say so; it is not a clearance verdict.
-              <span data-tone="caution">
-                <span className="font-mono">{feet(measurement.valueFt)}</span> sampled gap (
-                {measurement.method}), not a clearance verdict
-              </span>
-            ) : (
-              <span data-tone="done">
-                full sweep {measurement.verdict === "full-clear" ? "clear" : "blocked"}:{" "}
-                <span className="font-mono">{feet(measurement.valueFt)}</span>
-              </span>
-            )
-          ) : (
-            "none"
-          )}
+          {measurement ? <MeasurementLine measurement={measurement} /> : "none"}
         </dd>
         <dt>Omissions</dt>
         <dd data-crossing-omissions={JSON.stringify(omissions)}>
@@ -306,7 +297,8 @@ export function Crossing({ address }: { address: CrossingAddress }) {
           className="flex-1"
           meshes={meshes}
           orbit={orbit}
-          contextMode="lines"
+          // Glass, not lines: an obstruction is usually context, and lines-mode creases take no pick.
+          contextMode="glass"
           clipVolume={clipVolume}
           layers={layers}
           hidden={view.hidden}
@@ -325,5 +317,36 @@ export function Crossing({ address }: { address: CrossingAddress }) {
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * A caller's sample is an estimate in caution tone, never a verdict. Only the host's replay of a
+ * clearance question gives a full verdict; its `unknown` stays caution, and no value means no surface
+ * came within the clearance, not zero.
+ */
+function MeasurementLine({
+  measurement,
+}: {
+  measurement: PinRead["pin"]["measurement"] | CrossingSample;
+}) {
+  if (!("by" in measurement) || measurement.by === "caller")
+    return (
+      <span data-tone="caution">
+        <span className="font-mono">{feet(measurement.valueFt)}</span> sampled gap (
+        {measurement.method}), not a clearance verdict
+      </span>
+    );
+  if (measurement.verdict === "unknown")
+    return <span data-tone="caution">host clearance replay could not decide</span>;
+  return (
+    <span data-tone="done">
+      host clearance replay: {measurement.verdict === "full-clear" ? "clear" : "blocked"}
+      {measurement.valueFt == null ? null : (
+        <>
+          , nearest <span className="font-mono">{feet(measurement.valueFt)}</span>
+        </>
+      )}
+    </span>
   );
 }

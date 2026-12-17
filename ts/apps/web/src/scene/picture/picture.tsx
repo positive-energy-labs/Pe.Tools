@@ -347,28 +347,14 @@ export function Picture<L extends string, F extends string>({
     ],
   );
   const pictureDocument = native ?? source.doc;
-  const fixture = content.capture?.meshes;
   // One scene at a time: the overview, or the detailed read once asked; never staged.
-  const ask = useMemo(
-    () =>
-      pictureSize && native && request && !fixture
-        ? { kind: "live" as const, document: native, revision: source.version, request }
-        : null,
-    [pictureSize, native, request, fixture, source.version],
-  );
-  const { read: captured, holding } = usePictureScene(
-    ask,
-    {
-      document: request ? pictureDocument : null,
-      focus: detailScope,
-      system: source.label,
-    },
+  const { read, holding } = usePictureScene(
+    { document: native, revision: source.version, request: pictureSize ? request : null },
+    { document: request ? pictureDocument : null, focus: detailScope, system: source.label },
     source.refreshing,
     content.capture?.cuts,
+    content.capture?.meshes,
   );
-  const read = fixture
-    ? { ...captured, meshes: fixture, focusMeshes: fixture, focusReady: true }
-    : captured;
   const pictureKey = request ? pictureDocument : null;
   const meshes = read.meshes;
   const bounds = useMemo<PictureBounds | null>(() => {

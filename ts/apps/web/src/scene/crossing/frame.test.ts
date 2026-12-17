@@ -84,9 +84,20 @@ describe("crossing gap", () => {
 
   test("reaches the path end when nothing intrudes, and never claims a full verdict", () => {
     const open = scene({ [SUBJECT]: box(0, 1), "UniqueId:beam": box(3, 4) });
-    const sample = sampleCrossing(open, SUBJECT, path);
-    expect(sample.valueFt).toBeCloseTo(pathLength(path), 6);
-    expect(sample.verdict).toBe("sampled-gap");
+    const short: Point[] = [path[0]!, [2.5, 0.5, 0.5]];
+    const sample = sampleCrossing(open, SUBJECT, short);
+    expect(sample.valueFt).toBeCloseTo(pathLength(short), 6);
+    expect(sample).toMatchObject({ met: null, verdict: "sampled-gap" });
+  });
+
+  test("a path picked onto the obstruction meets it, on either side of its float32 surface", () => {
+    const open = scene({ [SUBJECT]: box(0, 1), "UniqueId:beam": box(3, 4) });
+    for (const endX of [3 - 4e-5, 3, 3 + 4e-5]) {
+      const picked: Point[] = [path[0]!, [endX, 0.5, 0.5]];
+      const sample = sampleCrossing(open, SUBJECT, picked);
+      expect(sample.met).toBe("UniqueId:beam");
+      expect(sample.valueFt).toBeCloseTo(Math.min(2, endX - 1), 6);
+    }
   });
 
   test("hiding the intruder is view state: the measurement and the pin are unchanged", () => {
@@ -100,8 +111,6 @@ describe("crossing gap", () => {
           revision: 1,
         },
         observationId: "a".repeat(64),
-        point: "p",
-        intent: "saved",
       },
       scene: "b".repeat(64),
       subject: SUBJECT,
