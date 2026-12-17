@@ -163,7 +163,7 @@ export async function bootSpaceHost(options: {
       blobs: { rootDir: join(stateDir, "blobs") },
       revitTransportLayer: transport,
       principalVerifier: { port: () => port },
-      spaceRunner: desktopSpaceRunnerLayer({ command: { executable: RUNNER_BINARY } }),
+      spaceRunner: desktopSpaceRunnerLayer({ config, command: { executable: RUNNER_BINARY } }),
     },
   });
   const { routes, services } = makePeAppLayer(

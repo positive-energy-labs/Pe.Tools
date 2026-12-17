@@ -505,9 +505,9 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(SourceContentScope.MatchesForReuse(scopeRev9, scopeWorksets), Is.False);
         Assert.That(SourceContentScope.MatchesForReuse(invalidScope, invalidScope), Is.False);
 
-        // 4b. SourceLocalChunkCache never returns stale bytes when opening/revision/worksets differ.
+        // 4b. SourceGeometryCache never returns stale bytes when opening/revision/worksets differ.
         var staleChunk = EncodeSolidBox("host-doc", 42, "duct-42", new Aabb(0, 0, 0, 2, 2, 2), versionGuid: sameVersionGuid);
-        var cache = new SourceLocalChunkCache();
+        var cache = new SourceGeometryCache<EncodedGeometryChunk>(8_000_000, c => Math.Max(1, c.Ref.TriangleCount));
         Assert.That(cache.Put(invalidScope, key, staleChunk), Is.False, "Invalid basis must never enter cache.");
         Assert.That(cache.Put(scopeRev9, key, staleChunk), Is.True);
         Assert.That(cache.TryGet(scopeRev9, key, out _), Is.True);
@@ -587,10 +587,10 @@ public sealed class SpaceIncrementalCoverageTests {
     }
 
     [Test]
-    public void SourceLocalChunkCacheKeepsExportedPrefixAcrossInterruptedResumeAndNeverHoldsFailedReads() {
+    public void SourceGeometryCacheKeepsExportedPrefixAcrossInterruptedResumeAndNeverHoldsFailedReads() {
         var hostScope = new SourceContentScope(Basis("host-doc", 9), "1");
         var linkScope = new SourceContentScope(Basis("link-doc", 5, source: "link-doc:link"), "");
-        var cache = new SourceLocalChunkCache();
+        var cache = new SourceGeometryCache<EncodedGeometryChunk>(8_000_000, c => Math.Max(1, c.Ref.TriangleCount));
         var encodes = new List<string>();
 
         // The SpaceSnapshot export protocol: a failed read gets no chunk; otherwise reuse the cached chunk or encode once.

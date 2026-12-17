@@ -609,7 +609,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             {
               read: "byte.probe",
               argsKey: "{}",
-              answer: makeAnswer({ i, pad: String(i).repeat(1200) }, i + 1, `cap-${i}`),
+              answer: makeAnswer({ i, pad: String(i).repeat(600) }, i + 1, `cap-${i}`),
               inputs: NO_INPUTS,
             },
             [],

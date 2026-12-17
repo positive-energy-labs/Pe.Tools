@@ -11,7 +11,7 @@ import {
   type ConsumedInputs,
   type WorkInputRef,
 } from "../selection/schema.ts";
-import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, lte } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -47,6 +47,9 @@ import { historyKv } from "./schema.ts";
  * never blocks, delays, or fails.
  */
 export const MAX_KEEP_QUEUE = 512;
+
+/** The share of `maxBytes` one document's kept-but-unsealed answers may hold (r-host-keep-unbounded). */
+const STAGED_BUDGET_DIVISOR = 4;
 
 /** Default total storage budget across stored checkpoint blobs + point metadata (256 MiB). */
 export const DEFAULT_MAX_HISTORY_BYTES = 256 * 1024 * 1024;
@@ -244,7 +247,13 @@ export const makeCheckpointHistory: Effect.Effect<
   const maxPointsPerDocument = Math.max(1, Math.trunc(rawLimits.maxPointsPerDocument));
 
   const queue = yield* Queue.unbounded<WorkerCommand>();
+  /**
+   * Answers kept since the document's last point, one slot per (read, args). A seal writes them and
+   * takes them, so a point stores only what was kept since the previous one; its view inherits the
+   * rest (`at`). Bounded per document: no run of kept answers can push one seal past `maxBytes`.
+   */
   const staged = new Map<DocumentKey, Map<string, StagedPublication>>();
+  const stagedBudget = Math.floor(maxBytes / STAGED_BUDGET_DIVISOR);
   let pendingKeeps = 0;
   let closed = false;
 
@@ -266,7 +275,19 @@ export const makeCheckpointHistory: Effect.Effect<
         docSlots = new Map();
         staged.set(document, docSlots);
       }
-      docSlots.set(pubSlotKey(publication.read, publication.argsKey), {
+      const slot = pubSlotKey(publication.read, publication.argsKey);
+      // Re-keeping a slot moves it to the newest end; the oldest keeps leave first once the
+      // document's staged bytes pass the budget, and an answer larger than it is never kept.
+      docSlots.delete(slot);
+      if (bytes.byteLength > stagedBudget) return;
+      let total = bytes.byteLength;
+      for (const entry of docSlots.values()) total += entry.bytes.byteLength;
+      for (const [key, entry] of docSlots) {
+        if (total <= stagedBudget) break;
+        total -= entry.bytes.byteLength;
+        docSlots.delete(key);
+      }
+      docSlots.set(slot, {
         read: publication.read,
         argsKey: publication.argsKey,
         answer: publication.answer,
@@ -736,6 +757,8 @@ export const makeCheckpointHistory: Effect.Effect<
         status: 507,
       });
     }
+    // The point now holds them; the next point inherits them through `at` rather than storing them again.
+    yield* Effect.sync(() => staged.delete(document));
     return commitResult.point;
   });
 
@@ -938,9 +961,32 @@ export const makeCheckpointHistory: Effect.Effect<
           .limit(1)
           .get();
         if (!pointRow) return null;
+        const point = parseJson(pointRow.value);
+        const own = storedPointSchema.safeParse(Option.getOrUndefined(point));
+        // This point's own publications, then each earlier point's of the document, newest first.
+        const lineage = own.success
+          ? db
+              .select({ value: historyKv.value })
+              .from(historyKv)
+              .where(
+                and(
+                  eq(historyKv.ns, NS_DOC_POINT),
+                  gte(historyKv.key, `${own.data.document}\0`),
+                  lte(historyKv.key, docPointKey(own.data.document, own.data.seq)),
+                ),
+              )
+              .orderBy(desc(historyKv.key))
+              .all()
+              .flatMap((row) => {
+                const earlier = storedPointSchema.safeParse(
+                  Option.getOrUndefined(parseJson(row.value)),
+                );
+                return earlier.success ? [earlier.data.id] : [];
+              })
+          : [pointId];
         return {
-          point: parseJson(pointRow.value),
-          pubs: childRows(db, NS_PUBLICATION, pointId),
+          point,
+          pubs: lineage.flatMap((id) => childRows(db, NS_PUBLICATION, id)),
           work: childRows(db, NS_WORK, pointId),
         };
       })
@@ -951,12 +997,18 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const gaps: PointGap[] = [];
     const publications: Publication[] = [];
+    // The newest keep of each (read, args) at or before this point stands; an unreadable one is
+    // that answer's gap, never a fall back to an older answer.
+    const answered = new Set<string>();
     for (const raw of snapshot.pubs) {
       const ref = storedPublicationRefSchema.safeParse(Option.getOrUndefined(raw));
       if (!ref.success) {
         gaps.push({ role: "publication", reason: "corrupt", subject: "*" });
         continue;
       }
+      const slot = pubSlotKey(ref.data.read, ref.data.argsKey);
+      if (answered.has(slot)) continue;
+      answered.add(slot);
       const blob = yield* verifiedBlob(ref.data.blobSha);
       const answer =
         blob.kind === "verified"

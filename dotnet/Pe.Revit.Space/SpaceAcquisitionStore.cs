@@ -4,57 +4,18 @@ using Pe.Shared.RevitData;
 namespace Pe.Revit.Space;
 
 /// <summary>
-///     Session-scoped shared acquisition memory held alongside <see cref="GeometryLedger" />.
-///     Stores only pure managed, source-local element geometry and completed <see cref="SearchedRegion" /> records
-///     (never Revit <c>Document</c>, <c>Element</c>, <c>World</c>, or <c>Partition</c> references, so operation
-///     worlds remain immediately collectable). Placements live separately and are applied on read.
-///     Durable host-side persistence belongs to J4; this store never writes through the Revit pack writer.
+///     Single session-scoped acquisition owner for <c>Pe.Revit.Space</c>, consolidating the prior
+///     <c>SessionAcquisition.Geometries</c>, <c>CroppedPictures</c>, and <c>SourceLocalChunkCache</c>
+///     into ONE bounded <see cref="SourceGeometryCache{TEntry}" /> with ONE revision source and ONE regions table.
+///     Stores only pure managed source-local geometry, lazily memoized <c>PESG</c> chunks on the same entry,
+///     and completed <see cref="SearchedRegion" /> records — never Revit <c>Document</c>/<c>Element</c>/<c>World</c> references.
 /// </summary>
-internal static class SessionAcquisition {
+internal static class SpaceAcquisitionStore {
     internal static readonly Aabb WholeModelReach = new(-1e7, -1e7, -1e7, 1e7, 1e7, 1e7);
 
-    // Bounded in-memory caps so repeated whole-model scripts cannot grow session RAM without limit.
     private const int MaxRegionsPerOpening = 64;
-    // One scene may acquire 2 x its 3M triangle cap (SceneBudget.Mesh), all recorded here as whole captures.
-    // The cap holds one full warm scene plus headroom, so a re-read (radius 10 -> 12) never evicts what it is
-    // about to reuse: LRU under a too-small cap evicts exactly the next element a same-order re-read asks for.
-    // 8M x 40-byte triangles is about 320 MB of managed arrays.
+    // 8M x 40-byte triangles (~320 MB) holds one full warm scene plus headroom so same-order re-reads never self-evict.
     private const long MaxRetainedTriangles = 8_000_000;
-    // Strictly separate bounded cap for cropped straddler picture captures (never replayable offline,
-    // never evicts whole-element Geometries). Exceeds SceneRequest maxTriangles (3M) so one valid cropped element fits.
-    private const long MaxRetainedCroppedTriangles = 4_000_000;
-
-    internal readonly record struct SourceScope(DocumentBasisRef Basis, string Worksets) {
-        internal SourceContentScope ToContentScope() => new(this.Basis, this.Worksets);
-    }
-
-    /// <summary>Key for picture-only cropped straddler captures. Never enters whole-element Geometries or offline replay.</summary>
-    internal readonly record struct CroppedPictureKey(
-        SourceScope Scope,
-        Placement Placement,
-        Frame3 Transform,
-        Aabb Crop,
-        string UniqueId,
-        string VersionGuid
-    );
-
-    /// <summary>
-    ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
-    ///     the identical next call to replay that whole prefix as warm hits. Collected as elements are captured and checked
-    ///     only when a slice is about to promise <c>slice-budget</c> (<see cref="SceneSlicePolicy" />).
-    /// </summary>
-    internal sealed class ReplayPrefix {
-        private readonly List<(SourceScope Scope, ObservationKey Key)> _whole = [];
-        private readonly List<CroppedPictureKey> _cropped = [];
-        private bool _unsessioned;
-
-        internal void Whole(SourceScope scope, ObservationKey key) => this._whole.Add((scope, key));
-        internal void Cropped(CroppedPictureKey key) => this._cropped.Add(key);
-        /// <summary>An element read outside session memory: the next call re-reads it and spends slice budget again.</summary>
-        internal void Unsessioned() => this._unsessioned = true;
-        /// <summary>True only when every prefix element is live in session memory right now.</summary>
-        internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._whole, this._cropped);
-    }
 
     internal sealed record LocalGeometry(
         PrimRow[] Rows,
@@ -63,17 +24,19 @@ internal static class SessionAcquisition {
         AcquisitionReason Reason
     );
 
-    /// <summary>One element's geometry in host coordinates for this operation. <see cref="Local" /> is the whole,
-    ///     source-local capture it was placed from, or null when the read was cropped or could not use session memory
-    ///     (such an element is never replayable offline).</summary>
     internal sealed record CapturedGeometry(PrimRow[] Rows, Tri[] Triangles, Acquisition Acquisition) {
         public LocalGeometry? Local { get; init; }
+    }
+
+    internal sealed class CachedLocalCapture(LocalGeometry local) {
+        internal LocalGeometry Local { get; } = local;
+        internal EncodedGeometryChunk? Encoded { get; set; }
     }
 
     internal sealed record RegionEntry(
         Placement Placement,
         ObservationKey? Key,
-        SourceScope Scope,
+        SourceContentScope Scope,
         Acquisition Acquisition,
         long ElementId,
         string? Category,
@@ -89,104 +52,78 @@ internal static class SessionAcquisition {
     );
 
     private static readonly object Sync = new();
-    // One LRU owner for both caps; a dense IFC records ~40k elements per scene, so touch, store and evict stay O(1).
-    private static readonly BoundedTriangleCache<(SourceScope Scope, ObservationKey Key), LocalGeometry> Geometries =
-        new(MaxRetainedTriangles, geometry => geometry.Triangles.Length);
-    private static readonly BoundedTriangleCache<CroppedPictureKey, CapturedGeometry> CroppedPictures =
-        new(MaxRetainedCroppedTriangles, geometry => geometry.Triangles.Length);
-    // Retains encoded source-local PESG chunks keyed by (SourceContentScope, ObservationKey) so resumed or
-    // repeated snapshot exports never re-encode already-published chunks.
-    private static readonly SourceLocalChunkCache EncodedChunks = new(MaxRetainedTriangles);
-    // Newest revision recorded per source opening; older revisions are pruned only when this advances.
-    private static readonly Dictionary<(string Key, DocumentOpenFence Fence), long> LatestRevision = new();
+    // ONE bounded cache with ONE revision table for both LocalGeometry and lazily memoized PESG chunks.
+    private static readonly SourceGeometryCache<CachedLocalCapture> Entries =
+        new(MaxRetainedTriangles, entry => entry.Local.Triangles.Length);
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
 
     internal static void Closed(string documentKey) {
-        lock (Sync) {
-            RemoveDocumentLocked(documentKey);
-        }
+        lock (Sync) RemoveDocumentLocked(documentKey);
     }
 
     internal static void Renamed(string oldKey, string newKey) {
-        // KeyChanged moves the SDK fence's KeyEpoch, so no entry under the old fence can ever match again.
-        // Evicting oldKey immediately avoids stale retention.
-        lock (Sync) {
-            RemoveDocumentLocked(oldKey);
-        }
+        lock (Sync) RemoveDocumentLocked(oldKey);
     }
 
-    internal static bool TryGet(SourceScope scope, ObservationKey key, out LocalGeometry geometry) {
-        if (!scope.ToContentScope().IsValid) {
+    internal static bool TryGet(SourceContentScope scope, ObservationKey key, out LocalGeometry geometry) {
+        lock (Sync) {
+            if (Entries.TryGet(scope, key, out var entry)) {
+                geometry = entry.Local;
+                return true;
+            }
             geometry = null!;
             return false;
         }
-        lock (Sync) {
-            return Geometries.TryGet((scope, key), out geometry);
-        }
     }
 
-    internal static bool Record(SourceScope scope, ObservationKey key, LocalGeometry geometry) {
-        if (geometry.Outcome == AcquisitionOutcome.Failed || !scope.ToContentScope().IsValid) return false;
+    internal static bool Record(SourceContentScope scope, ObservationKey key, LocalGeometry geometry) {
+        if (geometry.Outcome == AcquisitionOutcome.Failed || !scope.IsValid) return false;
         lock (Sync) {
-            AdvanceRevisionLocked(scope);
-            Geometries.Store((scope, key), geometry);
-            // A NativeCurves capture for a non-curve-bearing element (or its solid/mesh subset) also satisfies
-            // NativeMesh reads for the same source revision without re-reading Revit.
+            Entries.Store(scope, key, new CachedLocalCapture(geometry), CollectPinnedScopesLocked);
             if (key.Representation == RepresentationKind.NativeCurves) {
                 var meshKey = key with { Representation = RepresentationKind.NativeMesh };
-                if (!Geometries.Contains((scope, meshKey))) {
+                if (!Entries.Contains(scope, meshKey)) {
                     var meshGeometry = StripCurves(geometry);
-                    if (meshGeometry is not null) Geometries.Store((scope, meshKey), meshGeometry);
+                    if (meshGeometry is not null)
+                        Entries.Store(scope, meshKey, new CachedLocalCapture(meshGeometry), CollectPinnedScopesLocked);
                 }
             }
-            Geometries.Evict();
-            return Geometries.Contains((scope, key));
+            Entries.Evict();
+            return Entries.Contains(scope, key);
         }
     }
 
-    internal static bool TryGetEncodedChunk(SourceScope scope, ObservationKey key, out EncodedGeometryChunk chunk) {
-        var contentScope = scope.ToContentScope();
-        if (!contentScope.IsValid) {
-            chunk = null!;
-            return false;
-        }
-        lock (Sync) {
-            return EncodedChunks.TryGet(contentScope, key, out chunk);
-        }
-    }
-
-    internal static bool RecordEncodedChunk(SourceScope scope, ObservationKey key, EncodedGeometryChunk chunk) {
-        var contentScope = scope.ToContentScope();
-        if (!contentScope.IsValid || chunk is null) return false;
-        lock (Sync) {
-            AdvanceRevisionLocked(scope);
-            return EncodedChunks.Put(contentScope, key, chunk);
-        }
-    }
-
-    internal static bool ArePrefixKeysRetained(
-        IReadOnlyList<(SourceScope Scope, ObservationKey Key)> whole,
-        IReadOnlyList<CroppedPictureKey> cropped
+    /// <summary>Returns the memoized <c>PESG</c> chunk on the single cached capture entry, or encodes and memoizes it once.</summary>
+    internal static EncodedGeometryChunk GetOrEncodeChunk(
+        SourceContentScope scope,
+        ObservationKey key,
+        string category,
+        LocalGeometry local,
+        bool canUseSession
     ) {
-        lock (Sync) {
-            return Geometries.ContainsAll(whole) && CroppedPictures.ContainsAll(cropped);
+        if (canUseSession && scope.IsValid) {
+            lock (Sync) {
+                if (Entries.TryGet(scope, key, out var existing) && existing.Encoded is { } cached)
+                    return cached;
+            }
         }
-    }
-
-    internal static bool TryGetCroppedPicture(CroppedPictureKey key, out CapturedGeometry geometry) {
-        lock (Sync) {
-            return CroppedPictures.TryGet(key, out geometry);
+        var encoded = SpaceGeometryChunkCodec.Encode(
+            key,
+            category,
+            local.Rows,
+            local.Triangles.Select(t => t.AsTriangle()).ToArray(),
+            GeometryCoordinatePrecision.Float32);
+        if (canUseSession && scope.IsValid) {
+            lock (Sync) {
+                if (Entries.TryGet(scope, key, out var existing)) {
+                    existing.Encoded ??= encoded;
+                    return existing.Encoded;
+                }
+                var entry = new CachedLocalCapture(local) { Encoded = encoded };
+                Entries.Put(scope, key, entry, CollectPinnedScopesLocked);
+            }
         }
-    }
-
-    internal static bool RecordCroppedPicture(CroppedPictureKey key, CapturedGeometry geometry) {
-        if (geometry.Acquisition.Outcome == AcquisitionOutcome.Failed) return false;
-        // Picture-only invariant: never retain a whole LocalGeometry on a cropped capture.
-        var pictureOnly = geometry.Local is null ? geometry : geometry with { Local = null };
-        lock (Sync) {
-            AdvanceRevisionLocked(key.Scope);
-            return CroppedPictures.Put(key, pictureOnly);
-        }
+        return encoded;
     }
 
     internal static void RecordRegion(
@@ -197,7 +134,6 @@ internal static class SessionAcquisition {
         lock (Sync) {
             var key = (region.HostDocumentKey, region.Fence);
             if (!Regions.TryGetValue(key, out var list)) Regions[key] = list = [];
-            // Replace any previously recorded regions that this newer search strictly subsumes.
             var candidate = new RecordedRegion(region, entries, acquiredAt);
             list.RemoveAll(existing => region.CoverageGap(existing.Region) is null);
             list.Add(candidate);
@@ -214,7 +150,7 @@ internal static class SessionAcquisition {
     ) {
         List<RecordedRegion>? matchedRegions = null;
         RegionRebase? matchedRebase = null;
-        Dictionary<(SourceScope Scope, ObservationKey Key), Gathered>? snapshot = null;
+        Dictionary<(SourceContentScope Scope, ObservationKey Key), Gathered>? snapshot = null;
         List<RecordedRegion>? exactCompatible = null;
         List<RecordedRegion>? rebasable = null;
 
@@ -234,14 +170,10 @@ internal static class SessionAcquisition {
                     }
                     if (!candidate.Region.Reach.Overlaps(asked.Reach)) continue;
                     var compatGap = candidate.Region.CompatibilityGapIgnoringReach(asked);
-                    if (compatGap is null) {
-                        (exactCompatible ??= []).Add(candidate);
-                    } else if (compatGap == RegionGap.IncompleteInterval) {
-                        (rebasable ??= []).Add(candidate);
-                    }
+                    if (compatGap is null) (exactCompatible ??= []).Add(candidate);
+                    else if (compatGap == RegionGap.IncompleteInterval) (rebasable ??= []).Add(candidate);
                 }
 
-                // Multi-region exact union: reuse adjacent/overlapping compatible regions A ∪ B without bounding-box hulls.
                 if (matchedRegions is null && exactCompatible is { Count: > 1 }
                     && BoxCoverage.IsCovered(exactCompatible.Select(c => c.Region.Reach).ToArray(), asked.Reach)
                     && TryGatherLocked(exactCompatible, reachBoxes, wholeModelAsk, curves, out var unionGathered)) {
@@ -254,7 +186,6 @@ internal static class SessionAcquisition {
         if (matchedRegions is null && rebasable is not null) {
             var unionPool = new List<RecordedRegion>(exactCompatible ?? []);
             var unionBoxes = unionPool.Select(c => c.Region.Reach).ToList();
-            // A union member's OutsideReach stamp is reported only once the union gathers; a miss reports real reasons only.
             RegionRebase? unionPendingRebase = null;
             foreach (var candidate in rebasable) {
                 var observed = candidate.Entries.Select(e => new ObservedRegionElement(
@@ -266,8 +197,6 @@ internal static class SessionAcquisition {
                     if (validated.Reach.Contains(asked.Reach)) {
                         lock (Sync) {
                             if (TryGatherLocked([candidate], reachBoxes, wholeModelAsk, curves, out var gathered)) {
-                                // Keep entries and their region at capture time. Every validation spans
-                                // the original reading to now, including repeat hits after an earlier rebase.
                                 matchedRegions = [candidate];
                                 matchedRebase = result.Rebase;
                                 snapshot = gathered;
@@ -320,18 +249,17 @@ internal static class SessionAcquisition {
         Aabb[] reachBoxes,
         bool wholeModelAsk,
         bool curves,
-        out Dictionary<(SourceScope Scope, ObservationKey Key), Gathered> gathered
+        out Dictionary<(SourceContentScope Scope, ObservationKey Key), Gathered> gathered
     ) {
-        gathered = new Dictionary<(SourceScope Scope, ObservationKey Key), Gathered>();
+        gathered = new Dictionary<(SourceContentScope Scope, ObservationKey Key), Gathered>();
         foreach (var candidate in candidates) {
             foreach (var entry in candidate.Entries) {
                 if (!EntryOverlaps(entry.HostBox, reachBoxes, wholeModelAsk)) continue;
                 if (entry.Key is not { } obsKey) continue;
                 if (gathered.ContainsKey((entry.Scope, obsKey))) continue;
                 var meshKey = curves ? obsKey : obsKey with { Representation = RepresentationKind.NativeMesh };
-                // Carry the key actually found, so a mesh-only capture never travels under a NativeCurves key.
-                if (Geometries.TryGet((entry.Scope, meshKey), out var cached)) gathered[(entry.Scope, obsKey)] = new(meshKey, cached);
-                else if (Geometries.TryGet((entry.Scope, obsKey), out cached)) gathered[(entry.Scope, obsKey)] = new(obsKey, cached);
+                if (Entries.TryGet(entry.Scope, meshKey, out var cached)) gathered[(entry.Scope, obsKey)] = new(meshKey, cached.Local);
+                else if (Entries.TryGet(entry.Scope, obsKey, out cached)) gathered[(entry.Scope, obsKey)] = new(obsKey, cached.Local);
                 else return false;
             }
         }
@@ -341,7 +269,7 @@ internal static class SessionAcquisition {
     private static void AdoptRegionsIntoWorld(
         World world,
         IReadOnlyList<RecordedRegion> matches,
-        Dictionary<(SourceScope Scope, ObservationKey Key), Gathered> snapshot,
+        Dictionary<(SourceContentScope Scope, ObservationKey Key), Gathered> snapshot,
         Aabb[] reachBoxes,
         bool wholeModelAsk,
         bool curves
@@ -363,21 +291,7 @@ internal static class SessionAcquisition {
                 }
                 var (foundKey, local) = snapshot[(entry.Scope, obsKey)];
                 var placed = Place(local, partition.Source, partition.Transform, includeCurves: curves);
-                var added = 0;
-                var start = 0;
-                foreach (var row in placed.Rows) {
-                    if (curves || row.Kind != PrimKind.Curve2D) {
-                        var prim = bucket.Rows.Count;
-                        for (var i = start; i < start + row.Triangles; i++) {
-                            var tri = placed.Triangles[i];
-                            tri.Prim = prim;
-                            bucket.Tris.Add(tri);
-                        }
-                        bucket.Rows.Add(row);
-                        added++;
-                    }
-                    start += row.Triangles;
-                }
+                var added = AppendRows(placed.Rows, placed.Triangles, bucket.Rows, bucket.Tris, curves, sourceIndex: null, out _);
                 if (added > 0 || entry.Acquisition.Outcome != AcquisitionOutcome.Acquired) {
                     var outcome = added > 0
                         ? entry.Acquisition
@@ -394,9 +308,6 @@ internal static class SessionAcquisition {
         }
     }
 
-    /// <summary>The one placement law for every Revit path (cold capture, warm session hit, scene): source-local rows and
-    ///     triangles go through <see cref="Frame3.PlaceRows" />, exactly as offline replay places them, so reflected winding,
-    ///     row boxes and float32 vertex precision have one owner. Curve2D rows are dropped unless <paramref name="includeCurves" />.</summary>
     internal static (PrimRow[] Rows, Tri[] Triangles) Place(LocalGeometry local, int sourceIndex, Transform transform, bool includeCurves) {
         if (local.Rows.Length == 0) return ([], []);
         var triangles = new Triangle3[local.Triangles.Length];
@@ -410,7 +321,6 @@ internal static class SessionAcquisition {
         return (placed.Rows, tris);
     }
 
-    /// <summary>A Revit transform as the portable rigid frame <see cref="Pe.Space" /> places with.</summary>
     internal static Frame3 FrameOf(Transform t) => t.IsIdentity ? Frame3.Identity
         : new Frame3(t.Origin.AsVector(), t.BasisX.AsVector(), t.BasisY.AsVector(), t.BasisZ.AsVector());
 
@@ -422,9 +332,9 @@ internal static class SessionAcquisition {
         return new CapturedGeometry(rows, tris, new Acquisition(placement, uniqueId, outcome, local.Reason)) { Local = local };
     }
 
-    internal static SourceScope ScopeOf(Document doc, long? revisionOverride = null) {
+    internal static SourceContentScope ScopeOf(Document doc, long? revisionOverride = null) {
         var wire = PeDocumentIdentity.Observe(doc).ToWire();
-        return new SourceScope(wire with { Revision = revisionOverride ?? wire.Revision }, OpenWorksets(doc));
+        return new SourceContentScope(wire with { Revision = revisionOverride ?? wire.Revision }, OpenWorksets(doc));
     }
 
     internal static ObservationKey KeyOf(string sourceDocumentKey, Element element, bool includeCurves) {
@@ -437,19 +347,6 @@ internal static class SessionAcquisition {
             includeCurves ? RepresentationKind.NativeCurves : RepresentationKind.NativeMesh);
     }
 
-    internal static CroppedPictureKey CroppedKeyOf(
-        SourceScope scope,
-        Placement placement,
-        Transform transform,
-        Aabb crop,
-        Element element
-    ) {
-        var version = element.VersionGuid;
-        var versionText = version == Guid.Empty ? "" : version.ToString("D");
-        return new CroppedPictureKey(scope, placement, FrameOf(transform), crop, element.UniqueId, versionText);
-    }
-
-    // A closed workset can change join geometry without changing the element version.
     internal static string OpenWorksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",",
         new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen)
             .Select(w => w.Id.IntegerValue).OrderBy(id => id));
@@ -465,12 +362,10 @@ internal static class SessionAcquisition {
         return boxes;
     }
 
-    // Match Partition.Intersecting's float-ulp tolerance so boundary-touching elements are never dropped on reuse.
     private static Aabb InflateForFilter(Aabb box) {
         if (box.MinX <= -1e7 && box.MaxX >= 1e7) return box;
         var magnitude = new[] { box.MinX, box.MinY, box.MinZ, box.MaxX, box.MaxY, box.MaxZ }.Max(Math.Abs);
-        var pad = Math.Max(1, magnitude) * Math.Pow(2, -23);
-        return box.Expand(pad);
+        return box.Expand(Math.Max(1, magnitude) * Math.Pow(2, -23));
     }
 
     private static bool EntryOverlaps(Aabb? hostBox, Aabb[] reachBoxes, bool wholeModelAsk) {
@@ -480,58 +375,57 @@ internal static class SessionAcquisition {
         return false;
     }
 
+    internal static int AppendRows(
+        PrimRow[] sourceRows,
+        Tri[] sourceTris,
+        List<PrimRow> destRows,
+        List<Tri> destTris,
+        bool includeCurves,
+        int? sourceIndex,
+        out Aabb? unionBox
+    ) {
+        unionBox = null;
+        var start = 0;
+        var added = 0;
+        foreach (var row in sourceRows) {
+            unionBox = unionBox?.Union(row.Box) ?? row.Box;
+            if (includeCurves || row.Kind != PrimKind.Curve2D) {
+                var prim = destRows.Count;
+                for (var i = start; i < start + row.Triangles; i++) {
+                    var tri = sourceTris[i];
+                    tri.Prim = prim;
+                    destTris.Add(tri);
+                }
+                destRows.Add(sourceIndex is { } src ? row with { Source = src } : row);
+                added++;
+            }
+            start += row.Triangles;
+        }
+        return added;
+    }
+
     private static LocalGeometry? StripCurves(LocalGeometry geometry) {
         if (!geometry.Rows.Any(r => r.Kind == PrimKind.Curve2D)) return geometry;
         var rows = new List<PrimRow>();
         var tris = new List<Tri>();
-        var start = 0;
-        foreach (var row in geometry.Rows) {
-            if (row.Kind != PrimKind.Curve2D) {
-                var prim = rows.Count;
-                for (var i = start; i < start + row.Triangles; i++) {
-                    var t = geometry.Triangles[i];
-                    t.Prim = prim;
-                    tris.Add(t);
-                }
-                rows.Add(row);
-            }
-            start += row.Triangles;
-        }
+        AppendRows(geometry.Rows, geometry.Triangles, rows, tris, includeCurves: false, sourceIndex: null, out _);
         var outcome = rows.Count > 0 ? geometry.Outcome : geometry.Outcome == AcquisitionOutcome.Acquired ? AcquisitionOutcome.Empty : geometry.Outcome;
         return new LocalGeometry(rows.ToArray(), tris.ToArray(), outcome, geometry.Reason);
     }
 
-    private static void AdvanceRevisionLocked(SourceScope scope) {
-        var source = (scope.Basis.Key, scope.Basis.Fence);
-        if (!LatestRevision.TryGetValue(source, out var latest) || scope.Basis.Revision > latest) {
-            LatestRevision[source] = scope.Basis.Revision;
-            PruneOlderRevisionsForSourceLocked(scope);
-        }
-    }
-
-    private static void PruneOlderRevisionsForSourceLocked(SourceScope current) {
-        var referencedScopes = new HashSet<SourceScope>();
+    private static ISet<SourceContentScope> CollectPinnedScopesLocked() {
+        var pinned = new HashSet<SourceContentScope>();
         foreach (var list in Regions.Values)
             foreach (var recorded in list)
                 foreach (var entry in recorded.Entries)
-                    if (entry.Key is not null) referencedScopes.Add(entry.Scope);
-        bool Older(SourceScope scope) => scope.Basis.Key == current.Basis.Key
-            && scope.Basis.Fence == current.Basis.Fence
-            && scope.Basis.Revision < current.Basis.Revision;
-        Geometries.RemoveWhere(key => Older(key.Scope) && !referencedScopes.Contains(key.Scope));
-        CroppedPictures.RemoveWhere(key => Older(key.Scope));
-        var pinnedContent = referencedScopes.Select(s => s.ToContentScope()).ToHashSet();
-        EncodedChunks.PruneOlderRevisions(current.ToContentScope(), pinnedContent);
+                    if (entry.Key is not null) pinned.Add(entry.Scope);
+        return pinned;
     }
 
     private static void RemoveDocumentLocked(string documentKey) {
-        Geometries.RemoveWhere(key => key.Scope.Basis.Key == documentKey);
-        CroppedPictures.RemoveWhere(key => key.Scope.Basis.Key == documentKey || key.Placement.HostDocumentKey == documentKey);
-        EncodedChunks.RemoveDocument(documentKey);
-        foreach (var source in LatestRevision.Keys.Where(k => k.Key == documentKey).ToList()) LatestRevision.Remove(source);
-        var regionKeys = Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList();
-        foreach (var key in regionKeys) Regions.Remove(key);
-        // Also drop host regions that depended on this closed link document as one of their sources.
+        Entries.RemoveDocument(documentKey);
+        foreach (var key in Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList())
+            Regions.Remove(key);
         foreach (var list in Regions.Values)
             list.RemoveAll(r => r.Region.Sources.Any(s => s.DocumentKey == documentKey));
     }

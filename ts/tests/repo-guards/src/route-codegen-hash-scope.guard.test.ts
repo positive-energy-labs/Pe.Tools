@@ -28,11 +28,20 @@ test("the checked launch and web addresses agree with the declared route identit
   }
   expect(routeAt("/pea")).toBe("chat");
   expect(appRouteByKey("pea")).toBeUndefined();
-  for (const key of ["session-admin", "space"]) {
-    expect(routeAt(`/${key}`)).toBe(key);
-    expect(appRouteByKey(key)).toBeUndefined();
-    expect(routeViewRoutes).not.toContain(key);
-  }
+  expect(routeAt("/session-admin")).toBe("session-admin");
+  expect(appRouteByKey("session-admin")).toBeUndefined();
+  expect(routeViewRoutes).not.toContain("session-admin");
+});
+
+// The frame mounts a path with no manifest entry in Pea's dock and again in the (hidden) tool
+// sheet (`frame/r4.tsx`): two WebGL contexts for a picture. Every web file route is declared,
+// except One Find's bare overlay, which the root draws outside the frame.
+test("every web file route the frame mounts has a manifest entry", () => {
+  const tree = readFileSync(join(repo, "ts/apps/web/src/routeTree.gen.ts"), "utf8");
+  const paths = new Set([...tree.matchAll(/fullPath: "([^"]+)"/g)].map((match) => match[1]!));
+  const undeclared = [...paths].filter((path) => path !== "/find" && !appRouteByPath(path));
+  expect(paths.size).toBeGreaterThan(10);
+  expect(undeclared).toEqual([]);
 });
 
 test("route-links-cs owns the C# launch rows: its check goes red when they are stale", () => {

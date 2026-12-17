@@ -50,7 +50,7 @@ export * from "./write-intent.ts";
 export * from "./value.ts";
 export * from "./work-value.ts";
 
-export { codecOf, field, manyField } from "./route-field.ts";
+export { codecOf, field } from "./route-field.ts";
 
 export * from "./input-lane.ts";
 

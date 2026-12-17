@@ -27,6 +27,8 @@ test.each(["live", "recorded"])(
       const requests = [
         { path: "/", status: 200, cache: "no-cache" },
         { path: "/settings", status: 200, cache: "no-cache" },
+        { path: "/crossing", status: 200, cache: "no-cache" },
+        { path: "/change-picture", status: 200, cache: "no-cache" },
         { path: "/assets/route", status: 200, cache: "no-cache" },
         { path: "/manifest.json", status: 200, cache: "no-cache" },
         { path: "/assets/missing.js", status: 404, cache: "no-cache" },

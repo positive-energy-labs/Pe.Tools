@@ -9,12 +9,12 @@ public static class SpaceWorld {
     public static void Wire(IDocumentTracker documents) {
         documents.Closed += key => {
             GeometryLedger.Closed(key.Value);
-            SessionAcquisition.Closed(key.Value);
+            SpaceAcquisitionStore.Closed(key.Value);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
             // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
-            SessionAcquisition.Renamed(oldKey.Value, tracked.Key.Value);
+            SpaceAcquisitionStore.Renamed(oldKey.Value, tracked.Key.Value);
         };
     }
 
@@ -98,7 +98,7 @@ public sealed class World {
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);
         this._observations = this._partitions.Select(p => new SourceObservation(p.Placement, p.DocumentKey,
-            Revision(p.SessionScope.Basis, Version(p.Doc)), SessionAcquisition.FrameOf(p.Transform).ToMatrix(), SceneSourceState.Loaded, p.SessionScope.Worksets))
+            Revision(p.SessionScope.Basis, Version(p.Doc)), SpaceAcquisitionStore.FrameOf(p.Transform).ToMatrix(), SceneSourceState.Loaded, p.SessionScope.OpenWorksets))
             .Concat(SourceInventory.UnreadObservations(this.HostDocumentKey, this._unread)).ToArray();
         this.BuiltUtc = DateTime.UtcNow;
     }
@@ -128,7 +128,7 @@ public sealed class World {
                 topLevelTransforms[link.UniqueId] = transform;
             nodes.Add(new LinkPlacementNode<Document>(
                 link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,
-                SessionAcquisition.FrameOf(transform), linked, loadedKey, isNestedInHost));
+                SpaceAcquisitionStore.FrameOf(transform), linked, loadedKey, isNestedInHost));
         }
         return nodes;
     }
@@ -136,9 +136,9 @@ public sealed class World {
     internal void BuildAll(Document host) {
         this.InitializeSources(host);
         this.AcquisitionRequested = true;
-        var asked = this.AskedRegion(SessionAcquisition.WholeModelReach, curves: true);
+        var asked = this.AskedRegion(SpaceAcquisitionStore.WholeModelReach, curves: true);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach: null, curves: true, out rebase)) {
+        if (!host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach: null, curves: true, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
@@ -153,7 +153,7 @@ public sealed class World {
         this.SearchedRegion = recorded;
         if (!host.IsModifiable) {
             var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-            SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
+            SpaceAcquisitionStore.RecordRegion(recorded, entries, this.BuiltUtc);
         }
     }
 
@@ -164,7 +164,7 @@ public sealed class World {
         var scope = this.Scope!.Value;
         var asked = this.AskedRegion(scope, this.Curves);
         RegionRebase? rebase = null;
-        if (!host.IsModifiable && SessionAcquisition.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
+        if (!host.IsModifiable && SpaceAcquisitionStore.TryReuseRegion(this, asked, reach, this.Curves, out rebase)) {
             this.Reused = true;
             this.Rebase = rebase;
             this.Acquisition = new GeometryLedger.Read(this._partitions.Select(ReachPlan.Empty).ToList());
@@ -185,7 +185,7 @@ public sealed class World {
             this.SearchedRegion = recorded;
             if (!host.IsModifiable) {
                 var entries = this._partitions.SelectMany(p => p.SessionEntries).ToArray();
-                SessionAcquisition.RecordRegion(recorded, entries, this.BuiltUtc);
+                SpaceAcquisitionStore.RecordRegion(recorded, entries, this.BuiltUtc);
             }
         }
     }
@@ -211,14 +211,7 @@ public sealed class World {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
             foreach (var acq in partition.Outcomes) {
-                var reason = acq.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry,
-                    AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred,
-                    AcquisitionOutcome.Approximate => CoverageReason.Approximate,
-                    _ => (CoverageReason?)null
-                };
-                if (reason is { } gapReason)
+                if (SpatialEvidenceRules.ToCoverageReason(acq.Outcome) is { } gapReason)
                     list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
                         gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
@@ -239,16 +232,12 @@ public sealed class World {
         var outcomes = seen.SelectMany(p => p.Outcomes).Where(a => filter.Exclusions is null || !filter.Exclusions.Any(e =>
             e.Placement == a.Placement && e.SubjectUniqueId == a.SubjectUniqueId
             && sources.Any(s => s.Placement == a.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
-        var acquisition = outcomes.GroupBy(a => (a.Placement, a.SubjectUniqueId)).Select(g => g.OrderBy(a => a.Outcome switch {
-            AcquisitionOutcome.Failed => 0, AcquisitionOutcome.Partial => 1, AcquisitionOutcome.Deferred => 2,
-            AcquisitionOutcome.Approximate => 3, _ => 4
-        }).First()).ToArray();
+        var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes);
         var gaps = SourceInventory.UnreadCoverageGaps(sources)
-            .Concat(outcomes.Where(a => a.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed or AcquisitionOutcome.Deferred or AcquisitionOutcome.Approximate)
-                .Select(a => new CoverageGap(a.Placement, a.SubjectUniqueId, a.Outcome switch {
-                    AcquisitionOutcome.Partial => CoverageReason.PartialGeometry, AcquisitionOutcome.Failed => CoverageReason.FailedGeometry,
-                    AcquisitionOutcome.Deferred => CoverageReason.Deferred, _ => CoverageReason.Approximate
-                }, 1))).Distinct().ToArray();
+            .Concat(outcomes.Select(a => (a, Reason: SpatialEvidenceRules.ToCoverageReason(a.Outcome)))
+                .Where(x => x.Reason is not null)
+                .Select(x => new CoverageGap(x.a.Placement, x.a.SubjectUniqueId, x.Reason!.Value, 1)))
+            .Distinct().ToArray();
         return new SpatialEvidence(this.HostDocumentKey, this.CurrentEpoch, this.BuiltUtc, SpatialEvidence.HostInternalFt,
             Resolve(seen, filter), sources, acquisition, gaps) {
             GeometryCost = this.GeometryCost,

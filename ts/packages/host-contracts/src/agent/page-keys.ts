@@ -28,7 +28,7 @@ export type OrbitViewport = {
   zoom: number;
   pivot: [number, number, number];
 };
-export type Viewport = ScrollViewport | PlaneViewport | OrbitViewport;
+type Viewport = ScrollViewport | PlaneViewport | OrbitViewport;
 
 /** Three decimals: enough for feet and scale, short enough to read in an address. */
 const num = (n: number) => String(Number(n.toFixed(3)) || 0);
@@ -79,7 +79,7 @@ export const viewportCodec = {
 };
 
 const finite = z.number().finite();
-export const planeViewportSchema = z.object({
+const planeViewportSchema = z.object({
   kind: z.literal("plane"),
   scale: finite,
   tx: finite,
@@ -106,12 +106,6 @@ export const viewportSchema = z.discriminatedUnion("kind", [
 export const viewportKey = <V extends z.ZodType<Viewport>>(kind: V) =>
   kind.nullable().default(null);
 
-/** `""` is fit (null); malformed text is `INVALID`; a wrong kind is refused by the key's schema. */
-export const fitViewportCodec = <V extends Viewport>(): Codec<V | null> => ({
-  encode: (value) => (value ? viewportCodec.encode(value) : ""),
-  decode: (text) => (text === "" ? null : ((viewportCodec.decode(text) as V | null) ?? INVALID)),
-});
-
 /**
  * The directions a person names for an orbit picture, in the scene's frame (`scene/orbit.ts`):
  * yaw 0 = seen from east (+X), 90 = from north (+Y); elev 90 = plan. A look keeps a pose's pivot
@@ -131,11 +125,6 @@ export const orbitLooks = {
   Pick<OrbitViewport, "elev"> & Partial<Pick<OrbitViewport, "yaw">>
 >;
 export type OrbitLook = keyof typeof orbitLooks;
-
-export const modeKey = <const M extends readonly [string, ...string[]]>(
-  modes: M,
-  initial: M[number],
-) => z.enum(modes).default(initial as never);
 
 /** `on` with one layer flipped, in `layers` order. */
 export const toggleLayer = <L extends readonly string[]>(
