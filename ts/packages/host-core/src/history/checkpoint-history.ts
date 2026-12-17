@@ -11,7 +11,7 @@ import {
   type ConsumedInputs,
   type WorkInputRef,
 } from "../selection/schema.ts";
-import { and, asc, desc, eq, gte, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import {
   Cause,
   Clock,
@@ -39,14 +39,29 @@ import {
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { SpaceObservations } from "../space/observations.ts";
+import {
+  answerKey,
+  documentRows,
+  NS_ANSWER,
+  padSeq,
+  sizeOf,
+  slotKey,
+  prunable,
+  standingAt,
+  withdrawals,
+} from "./answer-timeline.ts";
 import { historyKv } from "./schema.ts";
 
 /**
  * Bounded off-path queue capacity for ancillary `keep()` publications.
  * Overflow policy: drop new `keep()` items once `MAX_KEEP_QUEUE` are pending so the live read path
- * never blocks, delays, or fails.
+ * never blocks, delays, or fails; the document's next point then withdraws every older answer, since
+ * it cannot know which questions the dropped asks named.
  */
 export const MAX_KEEP_QUEUE = 512;
+
+/** Questions one document may ask between points before its next point withdraws every older answer. */
+const MAX_ASKED_SLOTS = 4096;
 
 /** The share of `maxBytes` one document's kept-but-unsealed answers may hold (r-host-keep-unbounded). */
 const STAGED_BUDGET_DIVISOR = 4;
@@ -77,7 +92,6 @@ export const CheckpointHistoryLimits = Context.Reference<CheckpointHistoryLimits
 
 const NS_POINT = "history_point";
 const NS_DOC_POINT = "history_doc_point";
-const NS_PUBLICATION = "history_publication";
 const NS_WORK = "history_work";
 /** Per document: why its last seal was refused. Cleared by its next sealed point; one small row. */
 const NS_STOPPED = "history_stopped";
@@ -130,11 +144,7 @@ const statelessReadSchema = statelessReadResponse(z.unknown());
 
 const padIndex = (index: number): string => String(index).padStart(6, "0");
 
-const padSeq = (seq: number): string => String(Math.max(0, Math.trunc(seq))).padStart(12, "0");
-
 const docPointKey = (document: DocumentKey, seq: number): string => `${document}\0${padSeq(seq)}`;
-
-const pubSlotKey = (read: string, argsKey: string): string => `${read}\0${argsKey}`;
 
 const utf8ByteLength = (text: string): number => textEncoder.encode(text).byteLength;
 
@@ -198,6 +208,24 @@ const parseStoredBlobRefs = (
   ];
 };
 
+/** History's running byte total, read and written inside the caller's transaction. */
+const totalBytesOf = (tx: CoreDb) =>
+  parseNonNegativeInt(
+    tx
+      .select({ value: historyKv.value })
+      .from(historyKv)
+      .where(and(eq(historyKv.ns, NS_META), eq(historyKv.key, META_TOTAL_BYTES_KEY)))
+      .get()?.value,
+  );
+const writeTotalBytes = (tx: CoreDb, total: number) => {
+  const value = String(Math.max(0, total));
+  tx.insert(historyKv)
+    .values({ ns: NS_META, key: META_TOTAL_BYTES_KEY, value })
+    .onConflictDoUpdate({ target: [historyKv.ns, historyKv.key], set: { value } })
+    .returning({ key: historyKv.key })
+    .all();
+};
+
 const encodeJsonBytes = (value: unknown): Uint8Array => {
   const text = JSON.stringify(value);
   if (text === undefined) throw new TypeError("History snapshot value is not JSON-serializable");
@@ -222,6 +250,7 @@ type WorkerCommand =
       readonly publication: Publication;
       readonly retained: ReadonlyArray<Uint8Array>;
     }
+  | { readonly _tag: "dropped"; readonly document: DocumentKey }
   | {
       readonly _tag: "record";
       readonly document: DocumentKey;
@@ -248,12 +277,21 @@ export const makeCheckpointHistory: Effect.Effect<
 
   const queue = yield* Queue.unbounded<WorkerCommand>();
   /**
-   * Answers kept since the document's last point, one slot per (read, args). A seal writes them and
-   * takes them, so a point stores only what was kept since the previous one; its view inherits the
-   * rest (`at`). Bounded per document: no run of kept answers can push one seal past `maxBytes`.
+   * Answers kept since the document's last point, one slot per (read, args). A seal writes them to
+   * the document's answer timeline (`answer-timeline.ts`) and takes them. Bounded per document: no
+   * run of kept answers can push one seal past `maxBytes`; one let go is simply not sealed.
    */
   const staged = new Map<DocumentKey, Map<string, StagedPublication>>();
   const stagedBudget = Math.floor(maxBytes / STAGED_BUDGET_DIVISOR);
+  /**
+   * Questions asked since the document's last point, kept or let go: its seal ends each one's older
+   * answer in the same transaction (r2-history-staged-evict-resurrects), so no failed or dropped
+   * write between the ask and the point can leave that answer standing. `"every"` once too many
+   * were asked, or an ask was dropped, to name them.
+   */
+  const asked = new Map<DocumentKey, Set<string> | "every">();
+  /** Documents with a `dropped` marker queued; one per document bounds the queue. */
+  const droppedQueued = new Set<DocumentKey>();
   let pendingKeeps = 0;
   let closed = false;
 
@@ -262,6 +300,11 @@ export const makeCheckpointHistory: Effect.Effect<
     publication: Publication,
     retained: ReadonlyArray<Uint8Array>,
   ) {
+    yield* Effect.sync(() => {
+      const slots = asked.get(document) ?? new Set<string>();
+      if (slots !== "every") slots.add(slotKey(publication.read, publication.argsKey));
+      asked.set(document, slots !== "every" && slots.size > MAX_ASKED_SLOTS ? "every" : slots);
+    });
     const encoded = yield* Effect.try({
       try: () => encodeJsonBytes(publication.answer),
       catch: () => undefined,
@@ -275,7 +318,7 @@ export const makeCheckpointHistory: Effect.Effect<
         docSlots = new Map();
         staged.set(document, docSlots);
       }
-      const slot = pubSlotKey(publication.read, publication.argsKey);
+      const slot = slotKey(publication.read, publication.argsKey);
       // Re-keeping a slot moves it to the newest end; the oldest keeps leave first once the
       // document's staged bytes pass the budget, and an answer larger than it is never kept.
       docSlots.delete(slot);
@@ -323,6 +366,8 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const docSlots = staged.get(document);
     const snapshotPubs = docSlots ? [...docSlots.values()] : [];
+    const askedSlots = asked.get(document) ?? new Set<string>();
+    const sealing = new Set(snapshotPubs.map((entry) => slotKey(entry.read, entry.argsKey)));
 
     const pubEntries = snapshotPubs.map((entry) => ({
       read: entry.read,
@@ -510,13 +555,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const commitResult: CommitResult = yield* authority
       .tx("history.record", (tx): CommitResult => {
-        const totalRow = tx
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(and(eq(historyKv.ns, NS_META), eq(historyKv.key, META_TOTAL_BYTES_KEY)))
-          .limit(1)
-          .get();
-        const currentTotalBytes = parseNonNegativeInt(totalRow?.value);
+        const currentTotalBytes = totalBytesOf(tx);
 
         const seqRow = tx
           .select({ value: historyKv.value })
@@ -566,6 +605,13 @@ export const makeCheckpointHistory: Effect.Effect<
         const blobRefs = new Map<string, BlobRefState>();
         const evictTargets: Array<{ readonly docKey: string; readonly pointId: string }> = [];
         let freedBytes = 0;
+        /** Drop one row's hold on each blob it names; a blob no row holds frees its bytes. */
+        const release = (rowValue: string) => {
+          for (const ref of parseStoredBlobRefs(rowValue)) {
+            const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
+            if (state.count > 0 && --state.count === 0) freedBytes += state.sizeBytes;
+          }
+        };
 
         for (const evictRow of evictDocRows) {
           let evictPointId: string | null = null;
@@ -593,7 +639,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
           const evictPrefixStart = `${evictPointId}:`;
           const evictPrefixEnd = `${evictPointId};`;
-          for (const ns of [NS_PUBLICATION, NS_WORK] as const) {
+          for (const ns of [NS_WORK] as const) {
             const childRows = tx
               .select({ value: historyKv.value })
               .from(historyKv)
@@ -607,19 +653,57 @@ export const makeCheckpointHistory: Effect.Effect<
               .all();
             for (const child of childRows) {
               freedBytes += utf8ByteLength(child.value);
-              for (const ref of parseStoredBlobRefs(child.value)) {
-                const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
-                if (state.count > 0) {
-                  state.count--;
-                  if (state.count === 0) freedBytes += state.sizeBytes;
-                }
-              }
+              release(child.value);
             }
           }
         }
 
+        // Answers belong to the document's timeline, not to a point: this point writes the answers it
+        // seals and withdraws the older answer of every other question asked since the last point;
+        // pruning takes only the rows no retained point can show (r2-history-prune-drops-inherited).
+        const firstRetained = tx
+          .select({ key: historyKv.key })
+          .from(historyKv)
+          .where(
+            and(
+              eq(historyKv.ns, NS_DOC_POINT),
+              gte(historyKv.key, docPrefixStart),
+              lt(historyKv.key, docPrefixEnd),
+            ),
+          )
+          .orderBy(asc(historyKv.key))
+          .limit(1)
+          .offset(evictDocRows.length)
+          .get();
+        const oldest = firstRetained
+          ? Number.parseInt(firstRetained.key.slice(docPrefixStart.length), 10)
+          : seq;
+        const answerRows =
+          evictTargets.length > 0 ||
+          askedSlots === "every" ||
+          [...askedSlots].some((slot) => !sealing.has(slot))
+            ? documentRows(tx, document)
+            : [];
+        const withdrawn = withdrawals(answerRows, askedSlots, seq, sealing);
+        const deadAnswers =
+          evictTargets.length > 0
+            ? prunable(
+                answerRows,
+                oldest,
+                seq,
+                new Set([...sealing, ...withdrawn.map((row) => row.slot)]),
+              )
+            : [];
+        for (const dead of deadAnswers) {
+          freedBytes += sizeOf(dead.value);
+          release(dead.value);
+        }
+
         // Compute exact bytes added by the new checkpoint (metadata + newly referenced unique blobs).
-        let addedBytes = utf8ByteLength(pointJson) + refMetaBytes;
+        let addedBytes =
+          utf8ByteLength(pointJson) +
+          refMetaBytes +
+          withdrawn.reduce((sum, row) => sum + sizeOf(row.value), 0);
         for (const ref of allBlobRefs) {
           const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
           if (state.count === 0) addedBytes += ref.sizeBytes;
@@ -645,7 +729,7 @@ export const makeCheckpointHistory: Effect.Effect<
               .where(and(eq(historyKv.ns, NS_POINT), eq(historyKv.key, target.pointId)))
               .returning({ key: historyKv.key })
               .all();
-            for (const ns of [NS_PUBLICATION, NS_WORK] as const)
+            for (const ns of [NS_WORK] as const)
               tx.delete(historyKv)
                 .where(
                   and(
@@ -688,16 +772,28 @@ export const makeCheckpointHistory: Effect.Effect<
           .returning({ key: historyKv.key })
           .all();
 
+        for (const dead of deadAnswers)
+          tx.delete(historyKv)
+            .where(and(eq(historyKv.ns, NS_ANSWER), eq(historyKv.key, dead.key)))
+            .returning({ key: historyKv.key })
+            .all();
         for (let i = 0; i < pubRefJsons.length; i++) {
+          const entry = pubEntries[i]!;
+          const value = pubRefJsons[i]!;
           tx.insert(historyKv)
             .values({
-              ns: NS_PUBLICATION,
-              key: `${id}:${padIndex(i)}`,
-              value: pubRefJsons[i]!,
+              ns: NS_ANSWER,
+              key: answerKey(document, entry.read, entry.argsKey, seq),
+              value,
             })
             .returning({ key: historyKv.key })
             .all();
         }
+        for (const row of withdrawn)
+          tx.insert(historyKv)
+            .values({ ns: NS_ANSWER, key: row.key, value: row.value })
+            .returning({ key: historyKv.key })
+            .all();
 
         for (let i = 0; i < workRefJsons.length; i++)
           tx.insert(historyKv)
@@ -728,14 +824,7 @@ export const makeCheckpointHistory: Effect.Effect<
           }
         }
 
-        tx.insert(historyKv)
-          .values({ ns: NS_META, key: META_TOTAL_BYTES_KEY, value: String(nextTotalBytes) })
-          .onConflictDoUpdate({
-            target: [historyKv.ns, historyKv.key],
-            set: { value: String(nextTotalBytes) },
-          })
-          .returning({ key: historyKv.key })
-          .all();
+        writeTotalBytes(tx, nextTotalBytes);
 
         return { ok: true, point };
       })
@@ -758,7 +847,10 @@ export const makeCheckpointHistory: Effect.Effect<
       });
     }
     // The point now holds them; the next point inherits them through `at` rather than storing them again.
-    yield* Effect.sync(() => staged.delete(document));
+    yield* Effect.sync(() => {
+      staged.delete(document);
+      asked.delete(document);
+    });
     return commitResult.point;
   });
 
@@ -796,7 +888,12 @@ export const makeCheckpointHistory: Effect.Effect<
   const worker = Effect.forever(
     Effect.gen(function* () {
       const cmd = yield* Queue.take(queue);
-      if (cmd._tag === "keep") {
+      if (cmd._tag === "dropped") {
+        yield* Effect.sync(() => {
+          droppedQueued.delete(cmd.document);
+          asked.set(cmd.document, "every");
+        });
+      } else if (cmd._tag === "keep") {
         yield* Effect.sync(() => {
           pendingKeeps = Math.max(0, pendingKeeps - 1);
         });
@@ -848,7 +945,13 @@ export const makeCheckpointHistory: Effect.Effect<
     retained: ReadonlyArray<Uint8Array>,
   ): Effect.fn.Return<void> {
     yield* Effect.sync(() => {
-      if (closed || pendingKeeps >= MAX_KEEP_QUEUE) return;
+      if (closed) return;
+      if (pendingKeeps >= MAX_KEEP_QUEUE) {
+        if (droppedQueued.has(document)) return;
+        droppedQueued.add(document);
+        Queue.offerUnsafe(queue, { _tag: "dropped", document });
+        return;
+      }
       pendingKeeps++;
       Queue.offerUnsafe(queue, { _tag: "keep", document, publication, retained });
     });
@@ -963,30 +1066,15 @@ export const makeCheckpointHistory: Effect.Effect<
         if (!pointRow) return null;
         const point = parseJson(pointRow.value);
         const own = storedPointSchema.safeParse(Option.getOrUndefined(point));
-        // This point's own publications, then each earlier point's of the document, newest first.
-        const lineage = own.success
-          ? db
-              .select({ value: historyKv.value })
-              .from(historyKv)
-              .where(
-                and(
-                  eq(historyKv.ns, NS_DOC_POINT),
-                  gte(historyKv.key, `${own.data.document}\0`),
-                  lte(historyKv.key, docPointKey(own.data.document, own.data.seq)),
-                ),
-              )
-              .orderBy(desc(historyKv.key))
-              .all()
-              .flatMap((row) => {
-                const earlier = storedPointSchema.safeParse(
-                  Option.getOrUndefined(parseJson(row.value)),
-                );
-                return earlier.success ? [earlier.data.id] : [];
-              })
-          : [pointId];
+        // The answers standing at this point: each question's newest row at or before its seq.
+        const answers = own.success
+          ? standingAt(documentRows(db, own.data.document), own.data.seq).map((row) =>
+              parseJson(row.value),
+            )
+          : [];
         return {
           point,
-          pubs: lineage.flatMap((id) => childRows(db, NS_PUBLICATION, id)),
+          pubs: answers,
           work: childRows(db, NS_WORK, pointId),
         };
       })
@@ -997,18 +1085,14 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const gaps: PointGap[] = [];
     const publications: Publication[] = [];
-    // The newest keep of each (read, args) at or before this point stands; an unreadable one is
-    // that answer's gap, never a fall back to an older answer.
-    const answered = new Set<string>();
+    // One row per question stands; an unreadable one is that answer's gap, never a fall back to an
+    // older answer.
     for (const raw of snapshot.pubs) {
       const ref = storedPublicationRefSchema.safeParse(Option.getOrUndefined(raw));
       if (!ref.success) {
         gaps.push({ role: "publication", reason: "corrupt", subject: "*" });
         continue;
       }
-      const slot = pubSlotKey(ref.data.read, ref.data.argsKey);
-      if (answered.has(slot)) continue;
-      answered.add(slot);
       const blob = yield* verifiedBlob(ref.data.blobSha);
       const answer =
         blob.kind === "verified"

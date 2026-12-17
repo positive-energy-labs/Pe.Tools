@@ -641,10 +641,11 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
             .from(peDbSchema.kv)
             .where(eq(peDbSchema.kv.ns, "history_point"))
             .all().length,
+          // A refused seal writes no answer row, not even a `withdrawn` one.
           pubs: db
             .select({ key: peDbSchema.kv.key })
             .from(peDbSchema.kv)
-            .where(eq(peDbSchema.kv.ns, "history_publication"))
+            .where(eq(peDbSchema.kv.ns, "history_answer"))
             .all().length,
         }));
         expect(kvCounts.points).toBe(keptCount);

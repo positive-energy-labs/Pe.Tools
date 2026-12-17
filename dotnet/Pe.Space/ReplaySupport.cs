@@ -120,15 +120,12 @@ public static partial class SpaceReplay {
             ReplayMs: this.Clock.Elapsed.TotalMilliseconds);
 
         internal bool TryParseFilter(FilterRequest? req, out Filter filter, out SpaceReplayResponse? error) {
-            error = null;
-            try {
-                filter = req?.ToFilter() ?? Filter.Default;
+            if (SpaceReplay.TryParseFilter(req, out filter, out var err)) {
+                error = null;
                 return true;
-            } catch (Exception ex) {
-                filter = Filter.Default;
-                error = this.Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}");
-                return false;
             }
+            error = this.Gap(SpaceReplayGapKind.UnsupportedQuestion, err!);
+            return false;
         }
 
         internal List<ReplayedSource> ActiveSources(Filter filter) =>
@@ -278,12 +275,29 @@ public static partial class SpaceReplay {
         }
     }
 
-    internal static SpaceReplayProvenance BuildProvenance(SpaceObservationSnapshot? snapshot) => new(
+    internal static bool TryParseFilter(FilterRequest? req, out Filter filter, out string? error) {
+        error = null;
+        try {
+            filter = req?.ToFilter() ?? Filter.Default;
+            return true;
+        } catch (Exception ex) {
+            filter = Filter.Default;
+            error = $"Invalid filter: {ex.Message}";
+            return false;
+        }
+    }
+
+    internal static SpaceReplayProvenance BuildProvenance(
+        SpaceObservationSnapshot? snapshot,
+        string? expectedDocumentKey = null,
+        DocumentOpenFence? expectedFence = null,
+        long? expectedRevision = null
+    ) => new(
         snapshot?.ObservationId ?? string.Empty,
         snapshot?.ObservedAt ?? default,
-        snapshot?.Region?.HostDocumentKey ?? string.Empty,
-        snapshot?.Region?.Fence ?? new DocumentOpenFence(string.Empty, string.Empty, 0),
-        snapshot?.Region?.Revision ?? 0,
+        snapshot?.Region?.HostDocumentKey ?? expectedDocumentKey ?? string.Empty,
+        snapshot?.Region?.Fence ?? expectedFence ?? new DocumentOpenFence(string.Empty, string.Empty, 0),
+        snapshot?.Region?.Revision ?? expectedRevision ?? 0,
         string.IsNullOrWhiteSpace(snapshot?.RuleVersion) ? SpaceReplayProtocol.DefaultRuleVersion : snapshot!.RuleVersion,
         snapshot?.SchemaVersion ?? 0,
         snapshot?.Region?.Sources ?? []);
@@ -302,7 +316,8 @@ public static partial class SpaceReplay {
         SpaceReplayProtocol.SchemaVersion,
         SpaceReplayStatus.Gap,
         provenance,
-        new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId, neededBox),
+        new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId,
+            neededBox is { } box ? SpaceReplayGap.AcquirableBox(box) : null),
         ReplayMs: clock.Elapsed.TotalMilliseconds);
 
     /// <summary>Validates one constituent <see cref="SearchedRegion" /> against the base snapshot region.

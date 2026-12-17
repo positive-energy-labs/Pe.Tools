@@ -17,6 +17,25 @@ internal static class SpaceAcquisitionStore {
     // 8M x 40-byte triangles (~320 MB) holds one full warm scene plus headroom so same-order re-reads never self-evict.
     private const long MaxRetainedTriangles = 8_000_000;
 
+    /// <summary>Set only by proofs: invoked outside the lock right after a capture is stored, to test mid-acquisition cancel deterministically.</summary>
+    internal static Action<ObservationKey>? OnRecorded;
+
+    /// <summary>
+    ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
+    ///     the identical next call to replay that whole prefix as warm hits. Collected as elements are captured and checked
+    ///     only when a slice is about to promise <c>slice-budget</c> (<see cref="SceneSlicePolicy" />).
+    /// </summary>
+    internal sealed class ReplayPrefix {
+        private readonly List<(SourceContentScope Scope, ObservationKey Key)> _keys = [];
+        private bool _unsessioned;
+
+        internal void Add(SourceContentScope scope, ObservationKey key) => this._keys.Add((scope, key));
+        /// <summary>An element read outside session memory: the next call re-reads it and spends slice budget again.</summary>
+        internal void Unsessioned() => this._unsessioned = true;
+        /// <summary>True only when every prefix element is live in session memory right now.</summary>
+        internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._keys);
+    }
+
     internal sealed record LocalGeometry(
         PrimRow[] Rows,
         Tri[] Triangles,
@@ -78,6 +97,7 @@ internal static class SpaceAcquisitionStore {
 
     internal static bool Record(SourceContentScope scope, ObservationKey key, LocalGeometry geometry) {
         if (geometry.Outcome == AcquisitionOutcome.Failed || !scope.IsValid) return false;
+        bool stored;
         lock (Sync) {
             Entries.Store(scope, key, new CachedLocalCapture(geometry), CollectPinnedScopesLocked);
             if (key.Representation == RepresentationKind.NativeCurves) {
@@ -89,8 +109,14 @@ internal static class SpaceAcquisitionStore {
                 }
             }
             Entries.Evict();
-            return Entries.Contains(scope, key);
+            stored = Entries.Contains(scope, key);
         }
+        if (stored) OnRecorded?.Invoke(key);
+        return stored;
+    }
+
+    private static bool ArePrefixKeysRetained(IReadOnlyList<(SourceContentScope Scope, ObservationKey Key)> keys) {
+        lock (Sync) return Entries.ContainsAll(keys);
     }
 
     /// <summary>Returns the memoized <c>PESG</c> chunk on the single cached capture entry, or encodes and memoizes it once.</summary>

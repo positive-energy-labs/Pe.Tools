@@ -3,13 +3,23 @@ using Pe.Space.Routing;
 namespace Pe.Space;
 
 public static partial class SpaceReplay {
-    private static SpaceReplayResponse ExecuteRoute(ReplayContext ctx, RouteRequest? routeRequest) {
-        if (routeRequest is null)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Route question requires a RouteRequest payload.");
+    private static bool TryParseRoute(RouteRequest? routeRequest, out CorridorRouter? router, out string? error) {
+        router = null;
+        if (routeRequest is null) { error = "Route question requires a RouteRequest payload."; return false; }
+        try {
+            router = new CorridorRouter(routeRequest);
+            error = null;
+            return true;
+        } catch (ArgumentException ex) {
+            error = ex.Message;
+            return false;
+        }
+    }
 
-        CorridorRouter router;
-        try { router = new CorridorRouter(routeRequest); }
-        catch (ArgumentException ex) { return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, ex.Message); }
+    private static SpaceReplayResponse ExecuteRoute(ReplayContext ctx, RouteRequest? routeRequest) {
+        if (!TryParseRoute(routeRequest, out var parsedRouter, out var error))
+            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!);
+        var router = parsedRouter!;
 
         var corridor = router.Corridor;
         var askedRules = ctx.BuildAskedRules(Filter.Default, corridor);
@@ -17,7 +27,7 @@ public static partial class SpaceReplay {
 
         // Reconstruct exact corridor-scoped sources and SpatialEvidence ONLY AFTER proving full reach & zero omissions.
         var connectionSubjects = new HashSet<SubjectExclusion>();
-        if (routeRequest.From.Connection is { } fromConn) connectionSubjects.Add(fromConn);
+        if (routeRequest!.From.Connection is { } fromConn) connectionSubjects.Add(fromConn);
         if (routeRequest.To.Connection is { } toConn) connectionSubjects.Add(toConn);
 
         var routeSources = new List<RouteSource<Triangle3>>(ctx.Sources.Count);
@@ -68,44 +78,88 @@ public static partial class SpaceReplay {
         return ctx.Answered(route: answer with { TotalMs = ctx.Clock.Elapsed.TotalMilliseconds });
     }
 
-    private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
-        req is null
-            ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Clearance question requires a SweepClearanceRequest payload.")
-            : ExecuteSweepCore(ctx, admitRegion: null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter, asSweepKind: false);
-
-    private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) {
-        if (req is null)
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Sweep question requires a SweepRequest payload.");
-        if (!TryResolveBoxRegion(req.Region, out var admitBox, out var regionError))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, regionError!);
-        return ExecuteSweepCore(ctx, admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter, asSweepKind: true);
+    private static bool TryParseClearance(
+        SweepClearanceRequest? req,
+        out Vec3[] points,
+        out SweepPath? sweep,
+        out Filter filter,
+        out string? error
+    ) {
+        points = [];
+        sweep = null;
+        filter = Filter.Default;
+        if (req is null) { error = "Clearance question requires a SweepClearanceRequest payload."; return false; }
+        return TryParseSweepCore(null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            out points, out sweep, out filter, out error);
     }
 
-    private static SpaceReplayResponse ExecuteSweepCore(
-        ReplayContext ctx,
+    private static bool TryParseSweepQuestion(
+        SweepRequest? req,
+        out Vec3[] points,
+        out SweepPath? sweep,
+        out Filter filter,
+        out string? error
+    ) {
+        points = [];
+        sweep = null;
+        filter = Filter.Default;
+        if (req is null) { error = "Sweep question requires a SweepRequest payload."; return false; }
+        if (!TryResolveBoxRegion(req.Region, out var admitBox, out error)) return false;
+        return TryParseSweepCore(admitBox, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+            out points, out sweep, out filter, out error);
+    }
+
+    private static bool TryParseSweepCore(
         Aabb? admitRegion,
         double[][]? polyline,
         double widthFt,
         double heightFt,
         double clearanceFt,
         FilterRequest? filterRequest,
-        bool asSweepKind
+        out Vec3[] points,
+        out SweepPath? sweep,
+        out Filter filter,
+        out string? error
     ) {
-        if (polyline is not { Length: >= 2 } || !TryReadPoints(polyline, out var points)
-            || !IsPositive(widthFt) || !IsPositive(heightFt) || !IsNonNegative(clearanceFt))
-            return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, "Sweep requires at least two finite points, positive width/height, and nonnegative clearance.");
-
+        points = [];
+        sweep = null;
+        filter = Filter.Default;
+        if (polyline is not { Length: >= 2 } || !TryReadPoints(polyline, out points)
+            || !IsPositive(widthFt) || !IsPositive(heightFt) || !IsNonNegative(clearanceFt)) {
+            error = "Sweep requires at least two finite points, positive width/height, and nonnegative clearance.";
+            return false;
+        }
         if (admitRegion is { } admit) {
             foreach (var p in points) {
-                if (!admit.Contains(p))
-                    return ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion,
-                        $"Sweep point ({p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}) lies outside the declared region.");
+                if (!admit.Contains(p)) {
+                    error = $"Sweep point ({p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}) lies outside the declared region.";
+                    return false;
+                }
             }
         }
+        if (!TryParseFilter(filterRequest, out filter, out error)) return false;
+        sweep = new SweepPath(points, widthFt, heightFt, clearanceFt);
+        return true;
+    }
 
-        if (!ctx.TryParseFilter(filterRequest, out var filter, out var filterError)) return filterError!;
+    private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
+        !TryParseClearance(req, out var points, out var sweep, out var filter, out var error)
+            ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
+            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: false);
 
-        var sweep = new SweepPath(points, widthFt, heightFt, clearanceFt);
+    private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) =>
+        !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var error)
+            ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
+            : ExecuteSweepCore(ctx, points, sweep!, filter, req!.ClearanceFt, asSweepKind: true);
+
+    private static SpaceReplayResponse ExecuteSweepCore(
+        ReplayContext ctx,
+        Vec3[] points,
+        SweepPath sweep,
+        Filter filter,
+        double clearanceFt,
+        bool asSweepKind
+    ) {
         var askedRules = ctx.BuildAskedRules(filter, sweep.Scope, sweep.Reach);
         if (ctx.VerifyCoverage(sweep.Scope, askedRules) is { } coverageGap) return coverageGap;
 
