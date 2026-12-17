@@ -181,7 +181,7 @@ effectTest("CE5 a caller omission for another document or of count 0 refuses", (
 );
 
 effectTest(
-  "direct saveSpacePin ignores caller-smuggled launchElement/filter and always launches from the pin subject",
+  "direct saveSpacePin strips caller-smuggled launchElement/filter and sends only the strict profile",
   () => {
     const seen: unknown[] = [];
     const spyRunner = Layer.mergeAll(
@@ -248,11 +248,6 @@ effectTest(
           heightFt: 1,
           clearanceFt: 0.1,
           polyline: body.path,
-          launchElement: {
-            documentKey: KEY,
-            placement: PLACED.placement,
-            subjectUniqueId: "wall",
-          },
         },
       });
     }).pipe(Effect.provide(boot(spyRunner)));

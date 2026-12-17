@@ -63,7 +63,8 @@ public static partial class SpaceReplay {
         PointContainmentVerdict Verdict,
         SubjectExclusion? Subject,
         Handle? Handle,
-        string? Reason
+        string? Reason,
+        double BurialDepthFt = 0
     );
 
     internal sealed class ReplayContext(
@@ -232,12 +233,7 @@ public static partial class SpaceReplay {
             return null;
         }
 
-        internal ContainmentCheckResult ClassifyPoints(
-            List<ReplayedSource> activeSources,
-            Filter filter,
-            Vec3[] points,
-            SubjectExclusion? skipSubject = null
-        ) {
+        internal ContainmentCheckResult ClassifyPoints(List<ReplayedSource> activeSources, Filter filter, Vec3[] points) {
             SubjectExclusion? unknownSubject = null;
             Handle? unknownHandle = null;
             string? unknownReason = null;
@@ -247,11 +243,6 @@ public static partial class SpaceReplay {
                     this.Cancellation.ThrowIfCancellationRequested();
                     var row = src.Rows[r];
                     if (!filter.Wants(row, src.DocumentKey, src.Placement)) continue;
-                    if (skipSubject is not null
-                        && src.DocumentKey == skipSubject.DocumentKey
-                        && src.Placement == skipSubject.Placement
-                        && row.UniqueId == skipSubject.SubjectUniqueId)
-                        continue;
 
                     var overlapsAny = false;
                     for (var p = 0; p < points.Length; p++) {
@@ -266,8 +257,19 @@ public static partial class SpaceReplay {
                     foreach (var point in points) {
                         if (!row.Box.Contains(point)) continue;
                         var classification = ClosedSolid.Classify(faces, point, row.Kind, coverageComplete: true);
-                        if (classification == Containment.Inside)
-                            return new ContainmentCheckResult(PointContainmentVerdict.Inside, subject, handle, $"Point lies inside closed solid '{row.UniqueId}'.");
+                        if (classification == Containment.Inside) {
+                            // ClosedSolid.Classify guarantees PointTriangle(point, tri) > 1e-9 for every face,
+                            // so the nearest-boundary burial depth is strictly positive.
+                            var depth = double.MaxValue;
+                            var arr = faces.Array!;
+                            var end = faces.Offset + faces.Count;
+                            for (var i = faces.Offset; i < end; i++) {
+                                var d = Geom.PointTriangle(point, arr[i]);
+                                if (d < depth) depth = d;
+                            }
+                            return new ContainmentCheckResult(PointContainmentVerdict.Inside, subject, handle,
+                                $"Point lies inside closed solid '{row.UniqueId}'.", depth);
+                        }
                         if (classification == Containment.Unknown && unknownReason is null) {
                             unknownSubject = subject;
                             unknownHandle = handle;
@@ -287,6 +289,11 @@ public static partial class SpaceReplay {
 
     internal static bool TryParseFilter(FilterRequest? req, out Filter filter, out string? error) {
         error = null;
+        if (req?.UnknownFields() is { Count: > 0 } extra) {
+            filter = Filter.Default;
+            error = $"Unknown filter field(s): {string.Join(", ", extra)}.";
+            return false;
+        }
         try {
             filter = req?.ToFilter() ?? Filter.Default;
             return true;

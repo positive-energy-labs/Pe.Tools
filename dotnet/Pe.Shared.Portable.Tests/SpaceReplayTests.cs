@@ -305,6 +305,9 @@ public sealed class SpaceReplayTests {
         Assert.That(sweepResp.Clearance!.Segments.Single().Verdict, Is.EqualTo("HIT"));
         Assert.That(sweepResp.Clearance.Segments.Single().SurfaceObservation, Is.EqualTo("enclosed-in-solid"));
         Assert.That(sweepResp.Clearance.Segments.Single().Nearest!.UniqueId, Is.EqualTo("solid-enclosing"));
+        Assert.That(sweepResp.Clearance.Segments.Single().MinGapFt, Is.EqualTo(-5.0).Within(1e-6));
+        Assert.That(sweepResp.Clearance.MinClearanceFt, Is.EqualTo(-5.0).Within(1e-6));
+        Assert.That(sweepResp.Clearance.Obstructions!.Single().DistanceFt, Is.EqualTo(-5.0).Within(1e-6));
 
         // Point containment inside vs outside closed solid.
         var insideResp = SpaceReplay.Execute(
