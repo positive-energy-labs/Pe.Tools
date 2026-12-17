@@ -89,13 +89,15 @@ test("J11 live placement admission, verification, independent receipts, journal 
   let outcome: unknown = null;
   let region: unknown = null;
   let confirmed = true;
-  const boot = (sessions: boolean) =>
+  const boot = (sessions: boolean, doc: string = DOC, fence = FENCE) =>
     bootSpaceHost({
       stateRoot,
-      doc: DOC,
-      fence: FENCE,
+      doc,
+      fence,
       sessions,
       reply: (operation, raw) => {
+        if (operation === "revit.detail.space-scene")
+          return { evidence: { documentKey: doc, staging: region } };
         if (operation === "placement.build") {
           issued.push(raw);
           return outcome;
@@ -107,8 +109,8 @@ test("J11 live placement admission, verification, independent receipts, journal 
         return rehearsalOutcome(
           {
             ...bound,
-            documentKey: DOC,
-            openingFence: FENCE,
+            documentKey: doc,
+            openingFence: fence,
             recipeSha256: "a".repeat(64),
             createdElementIds: [901, 902],
             createdUniqueIds: ["trial-duct", "trial-elbow"],
@@ -159,10 +161,24 @@ test("J11 live placement admission, verification, independent receipts, journal 
       expect(answer.json.state).toBe(confirmed ? "confirmed" : "refused");
       return z.uuid().parse(answer.json.run);
     };
-    region = stage(host.stateDir, {
-      snapshot: occupiedSnapshot(),
-      chunks: [beam.chunk.bytes],
-    }).receipt;
+    const capture = () =>
+      stage(host.stateDir, {
+        snapshot: occupiedSnapshot(),
+        chunks: [beam.chunk.bytes],
+      }).receipt;
+    region = capture();
+    const scene = await host.http(
+      "/call",
+      { key: "revit.detail.space-scene", request: { elementIds: [501] } },
+      human,
+      { document: DOC },
+    );
+    expect(scene.status, scene.text).toBe(200);
+    const observedId = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(scene.json.evidence.observationId);
+    region = capture();
     const rehearsalRunId = await rehearse();
     region = null;
     confirmed = false;
@@ -174,6 +190,8 @@ test("J11 live placement admission, verification, independent receipts, journal 
       .length(64)
       .parse(before.find((r) => r.ns === "rehearsal_region")?.value);
     expect(before).toContainEqual(expect.objectContaining({ ns: "space_obs", key: observationId }));
+    expect(observedId).not.toBe(observationId);
+    expect(before).toContainEqual(expect.objectContaining({ ns: "space_obs", key: observedId }));
     const start = host.wire.count();
     const submit = (
       input: unknown,
@@ -264,6 +282,7 @@ test("J11 live placement admission, verification, independent receipts, journal 
       state: "drafted",
       generation: request.expectedGeneration,
       alternative: null,
+      observationId: null,
       rehearsalRunId: null,
       rehearsalComparison: null,
     });
@@ -274,6 +293,7 @@ test("J11 live placement admission, verification, independent receipts, journal 
         ...request,
         mode: reply.mode,
         action: reply.action,
+        observationId: observedId,
         alternative,
         rehearsalRunId,
       };
@@ -307,6 +327,7 @@ test("J11 live placement admission, verification, independent receipts, journal 
       expect(receipt.receiptId).not.toBe(action.id);
       expect(receipt).toMatchObject({
         document: DOC,
+        observationId: observedId,
         alternative,
         rehearsalRunId,
         state: reply.state,
@@ -417,6 +438,25 @@ test("J11 live placement admission, verification, independent receipts, journal 
     expect(host.wire.keys().slice(start)).toEqual(
       Array(receipts.length + 3).fill("placement.build"),
     );
+
+    // FE #1: both IDs were accepted above. Switch only the open document, retaining pe.db.
+    await host.close();
+    const foreign = {
+      kind: "document",
+      key: "another-model",
+      fence: { ...FENCE, openId: "other" },
+    };
+    host = await boot(true, foreign.key, foreign.fence);
+    const initial = host.wire.count();
+    for (const evidenceRef of [{ observationId: observedId }, { rehearsalRunId }]) {
+      const res = await submit({ ...request, ...evidenceRef }, human, {}, { target: foreign });
+      expect([res.status, res.json?.error?.code], res.text).toEqual([
+        409,
+        "selection.document-mismatch",
+      ]);
+      expect(host.wire.keys().slice(initial)).toEqual([]);
+    }
+    expect(await read("/pe/builds?document=" + foreign.key)).toEqual([]);
 
     await host.close();
     for (const name of ["cache", "cache.db", "cache.db-wal", "cache.db-shm"])

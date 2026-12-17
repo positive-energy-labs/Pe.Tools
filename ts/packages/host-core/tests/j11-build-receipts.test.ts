@@ -40,6 +40,7 @@ const record = (
     receiptId: crypto.randomUUID(),
     actionReceiptId: crypto.randomUUID(),
     alternative,
+    observationId: null,
     rehearsalRunId: null,
     rehearsalComparison: null,
   };
@@ -106,6 +107,7 @@ effectTest("J11 fail closed on contradictory manual, automatic, Keep and rollbac
       replaceable: false,
     };
     const invalid: BuildRecord[] = [
+      { ...manual, observationId: "invalid" },
       { ...manual, kept: true },
       { ...manual, replaceable: false },
       { ...manual, mode: "automatic" },
@@ -208,9 +210,15 @@ effectTest(
       const builds = yield* BuildReceipts;
       const saved = yield* builds.record({
         ...record(KEY),
+        observationId: observed.observationId,
         rehearsalRunId: run.run,
         rehearsalComparison: comparison,
       });
+      expect(saved.observationId).toBe(observed.observationId);
+      expect((yield* Effect.flip(builds.record({ ...saved, observationId: null }))).problem).toBe(
+        "build.conflict",
+      );
+      expect(yield* builds.get(saved.receiptId)).toEqual(Option.some(saved));
       expect(yield* builds.get(run.run)).toEqual(Option.none());
       expect(yield* store.get(saved.receiptId)).toEqual(Option.none());
       expect(yield* store.get(run.run)).toEqual(Option.some(run));

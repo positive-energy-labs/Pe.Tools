@@ -115,6 +115,7 @@ export const buildReceiptsLayer = Layer.effect(
       const stored = yield* db
         .tx("build.record", (tx) => {
           const prior = load(tx, receiptId);
+          // Provenance, including observationId, is immutable. Only the store supplies order and time.
           if (prior)
             return sameJson(prior, { ...parsed.data, seq: prior.seq, recordedMs: prior.recordedMs })
               ? prior

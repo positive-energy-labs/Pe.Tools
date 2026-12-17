@@ -8,6 +8,7 @@ const definition = <K extends keyof Outcome>(name: string) =>
   nativeResponseDefinitionSchema<Outcome[K]>("placement.build", name);
 const action = definition<"action">("PlacementBuildAction");
 const mode = definition<"mode">("PlacementBuildMode");
+const observationId = z.string().regex(/^[0-9a-f]{64}$/);
 const alternative = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() });
 
 /** The host supplies expectedDocumentKey from the selected opening. Evidence stays on the host. */
@@ -20,16 +21,14 @@ export const placementBuildInputSchema = z.strictObject({
   expectedGeneration: z.string().nullish(),
   alternative: alternative.nullish(),
   rehearsalRunId: z.uuid().nullish(),
-  observationId: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .nullish(),
+  observationId: observationId.nullish(),
 });
 
 export const buildReceiptSchema = z.strictObject({
   receiptId: z.uuid(),
   actionReceiptId: z.string().min(1).nullable(),
   document: documentKeySchema,
+  observationId: observationId.nullable(),
   alternative: alternative.nullable(),
   rehearsalRunId: z.uuid().nullable(),
   mode,

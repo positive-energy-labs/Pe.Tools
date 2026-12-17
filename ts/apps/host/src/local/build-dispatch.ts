@@ -26,6 +26,7 @@ interface Prepared {
   readonly target: DocumentActTarget;
   readonly sessionId: string;
   readonly request: PlacementBuild.Req.Request;
+  readonly observationId: BuildRecord["observationId"];
   readonly alternative: BuildRecord["alternative"];
   readonly rehearsal: RehearsalRun | null;
 }
@@ -123,6 +124,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
               target: act,
               sessionId: session.sessionId,
               request: { ...input, mode: input.mode ?? "manual", expectedDocumentKey: act.key },
+              observationId: observationId ?? null,
               alternative: alternative ?? rehearsal?.alternative ?? null,
               rehearsal,
             },
@@ -158,6 +160,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
             receiptId: crypto.randomUUID(),
             actionReceiptId,
             document: target.key,
+            observationId: prepared.observationId,
             generation: generation ?? null,
             reason: reason ?? null,
             blocker: blocker ?? null,
