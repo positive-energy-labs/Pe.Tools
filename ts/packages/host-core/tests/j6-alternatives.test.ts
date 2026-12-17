@@ -8,7 +8,6 @@ import {
   canonicalTargetKey,
   parameterValuesWork,
   spacePinInputSchema,
-  type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
@@ -44,7 +43,7 @@ import {
 import { equipmentView, groupedSchedule, SVZ24_INSTANCES } from "./j6-fixtures.ts";
 import { KEY, observe, pinBody, psc1 } from "./space-pin-fixtures.ts";
 
-const DOC = KEY as DocumentKey;
+const DOC = KEY;
 const fans = bindWork("fans", DOC);
 const ducts = bindWork("ducts", DOC);
 const scripts = bindWork("scripts", DOC);

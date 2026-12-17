@@ -15,7 +15,7 @@
  *   live Work naming a trial identity is refused; History never keeps a rehearsed answer and a later
  *   seal never counts the capture. All across restart.
  */
-import { bindWork, type DocumentKey, type WorkKey } from "@pe/host-contracts/agent";
+import { bindWork, type WorkKey } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import {
@@ -48,7 +48,7 @@ import {
 import { rehearsalOutcome } from "./j9-fixtures.ts";
 import { BASIS, KEY, observe, PLACED } from "./space-pin-fixtures.ts";
 
-const DOC = KEY as DocumentKey;
+const DOC = KEY;
 const fans = bindWork("fans", DOC);
 const feedSink = Layer.succeed(FeedDeps, { record: () => Effect.void, consume: () => Effect.void });
 const encoder = new TextEncoder();

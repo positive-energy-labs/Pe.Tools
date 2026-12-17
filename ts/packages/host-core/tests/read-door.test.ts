@@ -72,21 +72,24 @@ function makeTestReadHost(options: {
   const mem = createInMemoryTestLayer();
   const workMap = new Map(options.initialWork ?? []);
 
+  /** Echoes the key and records the dep a real read would: its document, else the machine. */
+  const echo = (key: string, args: unknown) =>
+    Effect.gen(function* () {
+      const deps = yield* FeedDeps;
+      if (options.onRevitRead) yield* options.onRevitRead();
+      const target = (args as { target?: { kind?: string; key?: DocumentKey } }).target;
+      if (target?.kind === "document" && target.key) {
+        yield* deps.record(feedDep.document(target.key));
+      } else {
+        yield* deps.record(feedDep.machine);
+      }
+      return { body: { echoed: key }, version: "v1" } as never;
+    });
   const revitReadLayer = Layer.succeed(
     RevitRead,
     RevitRead.of({
-      native: (key, args) =>
-        Effect.gen(function* () {
-          const deps = yield* FeedDeps;
-          if (options.onRevitRead) yield* options.onRevitRead();
-          const target = (args as { target?: { kind?: string; key?: DocumentKey } }).target;
-          if (target?.kind === "document" && target.key) {
-            yield* deps.record(feedDep.document(target.key));
-          } else {
-            yield* deps.record(feedDep.machine);
-          }
-          return { body: { echoed: key }, version: "v1" } as never;
-        }),
+      native: echo,
+      owned: echo,
       documents: Effect.gen(function* () {
         const deps = yield* FeedDeps;
         yield* deps.record(feedDep.inventory);

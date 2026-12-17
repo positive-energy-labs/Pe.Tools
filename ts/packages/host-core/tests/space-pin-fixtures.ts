@@ -2,7 +2,7 @@
  * One small observed world for pin tests: host document `project:ctr` at revision 3 holding `wall`
  * and `duct`, published through the real `SpaceObservations` owner (bytes before references).
  */
-import { spaceElementKey } from "@pe/host-contracts/agent";
+import { documentKeySchema, spaceElementKey } from "@pe/host-contracts/agent";
 import { Effect, Layer } from "effect";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
@@ -19,7 +19,7 @@ import {
 } from "../src/space/index.ts";
 import { createInMemoryTestLayer, makeDurableStorage } from "./in-memory-layer.ts";
 
-export const KEY = "project:ctr";
+export const KEY = documentKeySchema.parse("project:ctr");
 export const BASIS = {
   key: KEY,
   source: KEY,
