@@ -250,7 +250,9 @@ public static partial class SceneProjector {
 
         void EmitMesh(PlacedSourceSnapshot src, PlacedElementRef el, PrimRow row, Triangle3[] source, bool isFocus) {
             if (crop is { } region && !row.Box.Overlaps(region)) return;
-            var contains = row.Kind == PrimKind.Solid && focusIndex.ContainedBy(row.Box);
+            var containsMask = !isFocus && proximity is not null
+                ? ContainingBodyMask(row, source, 0, source.Length, focusIndex)
+                : null;
             var kept = new List<Triangle3>(source.Length);
             var bounds = Aabb.Empty;
             var stopped = false;
@@ -261,6 +263,7 @@ public static partial class SceneProjector {
                 var pa = Triangle3.Pack(t.A);
                 var pb = Triangle3.Pack(t.B);
                 var pc = Triangle3.Pack(t.C);
+                var contains = containsMask is not null && containsMask[i];
                 if (!isFocus && !PassesContextProximity(pa, pb, pc, contains, proximity, runIndex, focusRuns.Count > 0, effectivePadding))
                     continue;
 

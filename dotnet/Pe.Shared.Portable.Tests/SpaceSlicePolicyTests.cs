@@ -420,4 +420,128 @@ public sealed class SpaceSlicePolicyTests {
             }
         }
     }
+
+    [Test]
+    public void SceneProjector_CompoundSolidRemoteBody_DoesNotConsumeBudgetOrEmitWhileSingleEnclosingSolidStays() {
+        static Triangle3[] BoxTris(double x, double y, double z, double size) {
+            var x1 = x + size;
+            var y1 = y + size;
+            var z1 = z + size;
+            var p000 = new Vec3(x, y, z);
+            var p100 = new Vec3(x1, y, z);
+            var p110 = new Vec3(x1, y1, z);
+            var p010 = new Vec3(x, y1, z);
+            var p001 = new Vec3(x, y, z1);
+            var p101 = new Vec3(x1, y, z1);
+            var p111 = new Vec3(x1, y1, z1);
+            var p011 = new Vec3(x, y1, z1);
+            return [
+                new(p000, p110, p100), new(p000, p010, p110),
+                new(p001, p101, p111), new(p001, p111, p011),
+                new(p000, p100, p101), new(p000, p101, p001),
+                new(p010, p111, p110), new(p010, p011, p111),
+                new(p000, p001, p011), new(p000, p011, p010),
+                new(p100, p110, p111), new(p100, p111, p101),
+            ];
+        }
+
+        var focusTris = BoxTris(0, 0, 0, 1);
+        var focusBox = new Aabb(0, 0, 0, 1, 1, 1);
+        var nearBodyTris = BoxTris(-1, -1, -1, 3);
+        var remoteBodyTris = BoxTris(50, 0, 0, 1);
+        var compoundTris = nearBodyTris.Concat(remoteBodyTris).ToArray();
+        var compoundBox = new Aabb(-1, -1, -1, 51, 2, 2);
+        var interiorTris = BoxTris(3, 0, 0, 1);
+        var interiorBox = new Aabb(3, 0, 0, 4, 1, 1);
+        var enclosingTris = BoxTris(-20, -20, -20, 40);
+        var enclosingBox = new Aabb(-20, -20, -20, 20, 20, 20);
+        var straddleTris = BoxTris(-50, -50, -50, 1).Concat(BoxTris(50, 50, 50, 1)).ToArray();
+        var straddleBox = new Aabb(-50, -50, -50, 51, 51, 51);
+
+        var crop = focusBox.Expand(5.0);
+        var focusIndex = new SceneFocusIndex([focusBox]);
+        var runIndex = new SceneFocusIndex([]);
+        var proximity = Bvh<Triangle3>.Build(focusTris);
+
+        var compoundRow = new PrimRow(0, 2, "compound", "Generic Models", PrimKind.Solid, compoundBox, compoundTris.Length);
+        var enclosingRow = new PrimRow(0, 4, "enclosing", "Generic Models", PrimKind.Solid, enclosingBox, enclosingTris.Length);
+        var straddleRow = new PrimRow(0, 5, "straddle", "Generic Models", PrimKind.Solid, straddleBox, straddleTris.Length);
+
+        // 1. Live budget charging: only the 12 in-reach triangles of the compound element count.
+        var compoundSurviving = SceneProjector.CountSurvivingTriangles(
+            [compoundRow], compoundTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
+        Assert.That(compoundSurviving, Is.EqualTo(12),
+            "Remote disjoint body of a compound solid must not inherit containment or charge the triangle budget.");
+
+        // 2. Single large enclosing solid (every face 19+ ft away) still survives containment.
+        var enclosingSurviving = SceneProjector.CountSurvivingTriangles(
+            [enclosingRow], enclosingTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
+        Assert.That(enclosingSurviving, Is.EqualTo(12),
+            "A single connected solid enclosing focus must still survive even when its faces lie past padding.");
+
+        // 3. Two remote disjoint solids whose union AABB straddles focus must not falsely inherit containment.
+        var straddleSurviving = SceneProjector.CountSurvivingTriangles(
+            [straddleRow], straddleTris, crop, proximity, focusIndex, runIndex, hasRuns: false, padding: 5.0);
+        Assert.That(straddleSurviving, Is.Zero,
+            "Disjoint remote bodies whose union box encloses focus must not inherit containment.");
+
+        // 4. End-to-end projection matching SpaceHostContextCacheProofTests (MaxTriangles: 36).
+        EncodedGeometryChunk Encode(long id, string uid, Aabb box, Triangle3[] tris) =>
+            SpaceGeometryChunkCodec.Encode(
+                new ObservationKey("host-doc", uid, "v1", RepresentationKind.NativeMesh),
+                "Generic Models",
+                [new PrimRow(0, id, uid, "Generic Models", PrimKind.Solid, box, tris.Length)],
+                tris,
+                GeometryCoordinatePrecision.Float32);
+
+        var focusChunk = Encode(1, "focus", focusBox, focusTris);
+        var compoundChunk = Encode(2, "compound", compoundBox, compoundTris);
+        var interiorChunk = Encode(3, "interior", interiorBox, interiorTris);
+        var straddleChunk = Encode(5, "straddle", straddleBox, straddleTris);
+
+        var decodedMap = new Dictionary<string, DecodedGeometryChunk>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ch in new[] { focusChunk, compoundChunk, interiorChunk, straddleChunk }) {
+            Assert.That(SpaceGeometryChunkCodec.TryDecodeVerified(ch.Bytes, ch.Ref, out var dec, out _), Is.True);
+            decodedMap[ch.Ref.Sha256] = dec!;
+        }
+
+        var hostObs = new SourceObservation(
+            HostPlacement, "host-doc",
+            new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
+            Identity, SceneSourceState.Loaded, "1");
+        var region = new SearchedRegion(
+            "host-doc", OpenFence, 1, crop,
+            new Resolved([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], crop, [BoxCoverage.BoxCorners(crop)], SpaceRepresentations.NativeMesh, true),
+            [],
+            [hostObs]);
+        var snapshot = new SpaceObservationSnapshot(
+            1, "obs-compound-budget", FixedObservedAt, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+            region,
+            [],
+            [
+                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [
+                    new PlacedElementRef(1, "focus", focusChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Generic Models"),
+                    new PlacedElementRef(2, "compound", compoundChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, compoundBox, "Generic Models"),
+                    new PlacedElementRef(3, "interior", interiorChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, interiorBox, "Generic Models"),
+                    new PlacedElementRef(5, "straddle", straddleChunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, straddleBox, "Generic Models"),
+                ])
+            ],
+            [focusChunk.Ref, compoundChunk.Ref, interiorChunk.Ref, straddleChunk.Ref]);
+
+        var req = new SceneReplayRequest(
+            [new SubjectExclusion("host-doc", HostPlacement, "focus")],
+            4,
+            SceneContextRepresentation.Meshes,
+            MaxTriangles: 36);
+        using var verts = new MemoryStream();
+        var projected = SceneProjector.Project(snapshot, decodedMap, req, verts);
+
+        Assert.That(projected.Metadata.Elements.Count, Is.EqualTo(3));
+        Assert.That(projected.Metadata.OmittedElements, Is.Zero);
+        Assert.That(projected.Metadata.Triangles, Is.EqualTo(36));
+        var compoundEl = projected.Metadata.Elements.Single(e => e.Handle.ElementId == 2);
+        Assert.That(compoundEl.VertexCount, Is.EqualTo(36));
+        Assert.That(compoundEl.Bounds, Is.EqualTo(new Aabb(-1, -1, -1, 2, 2, 2)));
+        Assert.That(projected.Metadata.Elements.Any(e => e.Handle.ElementId == 5), Is.False);
+    }
 }
