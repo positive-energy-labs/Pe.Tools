@@ -5,8 +5,14 @@ import {
   workKeySchema,
   type DocumentKey,
   type StatelessRead,
-  type WorkKey,
 } from "@pe/host-contracts/agent";
+import {
+  consumedInputsSchema,
+  observationInputRefSchema,
+  type ConsumedInputs,
+  type ObservationInputRef,
+  type WorkInputRef,
+} from "../selection/schema.ts";
 import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import {
   Cause,
@@ -27,14 +33,15 @@ import {
   CheckpointHistory,
   Refused,
   WorkRoutes,
+  type CapturedWork,
   type HistoryPoint,
+  type PointGap,
   type Publication,
 } from "../services.ts";
 import { documentWorks } from "../journal/work-rows.ts";
+import { workContentBytes } from "../selection/inputs.ts";
+import { SpaceObservations } from "../space/observations.ts";
 import { historyKv } from "./schema.ts";
-
-/** Header carrying a viewed checkpoint id; any write carrying it fails closed (`409 history.read-only`). */
-export const HISTORY_READ_ONLY_HEADER = "x-pe-history-point";
 
 /**
  * Bounded off-path queue capacity for ancillary `keep()` publications.
@@ -71,6 +78,8 @@ const NS_POINT = "history_point";
 const NS_DOC_POINT = "history_doc_point";
 const NS_PUBLICATION = "history_publication";
 const NS_WORK = "history_work";
+/** The document's observed Space evidence at seal: the point's membership. */
+const NS_OBSERVATION = "history_observation";
 const NS_DOC_SEQ = "history_doc_seq";
 const NS_DOC_COUNT = "history_doc_count";
 const NS_BLOB_REF = "history_blob_ref";
@@ -104,6 +113,7 @@ const storedPublicationRefSchema = z.object({
   argsKey: z.string(),
   blobSha: sha256Schema,
   sizeBytes: z.number().int().nonnegative(),
+  inputs: consumedInputsSchema,
 });
 
 const storedWorkRefSchema = z.object({
@@ -114,26 +124,6 @@ const storedWorkRefSchema = z.object({
 });
 
 const statelessReadSchema = statelessReadResponse(z.unknown());
-
-/** Fail closed (`409 history.read-only`) whenever a write carries `x-pe-history-point`. */
-export const assertNotHistoryReadOnly = (
-  headers: Headers | Readonly<Record<string, string | undefined>>,
-): Effect.Effect<void, Refused> => {
-  const value =
-    headers instanceof Headers
-      ? headers.get(HISTORY_READ_ONLY_HEADER)
-      : (headers[HISTORY_READ_ONLY_HEADER] ?? headers[HISTORY_READ_ONLY_HEADER.toUpperCase()]);
-  if (value !== null && value !== undefined && value.length > 0) {
-    return Effect.fail(
-      new Refused({
-        problem: "history.read-only",
-        message: "History checkpoints are read-only; return to live Revit before writing",
-        status: 409,
-      }),
-    );
-  }
-  return Effect.void;
-};
 
 const padIndex = (index: number): string => String(index).padStart(6, "0");
 
@@ -175,22 +165,34 @@ const parseBlobRefState = (raw: string | undefined): BlobRefState | null => {
 
 const formatBlobRefState = (state: BlobRefState): string => `${state.count}:${state.sizeBytes}`;
 
-const parseStoredBlobRef = (
+const storedBlobRefSchema = z.object({
+  blobSha: sha256Schema,
+  sizeBytes: z.number().int().nonnegative(),
+  inputs: consumedInputsSchema.optional(),
+});
+
+/**
+ * Every blob one child row pins: its own, plus a publication's consumed Work. Pruning releases
+ * exactly these, so consumed and captured Work live as long as a point names them.
+ */
+const parseStoredBlobRefs = (
   rawJson: string,
-): { readonly blobSha: Sha256; readonly sizeBytes: number } | null => {
+): ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> => {
   let raw: unknown;
   try {
     raw = JSON.parse(rawJson);
   } catch {
-    return null;
+    return [];
   }
-  if (typeof raw !== "object" || raw === null) return null;
-  const rec = raw as { readonly blobSha?: unknown; readonly sizeBytes?: unknown };
-  const sha = sha256Schema.safeParse(rec.blobSha);
-  if (!sha.success || typeof rec.sizeBytes !== "number" || !Number.isSafeInteger(rec.sizeBytes)) {
-    return null;
-  }
-  return { blobSha: sha.data, sizeBytes: Math.max(0, rec.sizeBytes) };
+  const parsed = storedBlobRefSchema.safeParse(raw);
+  if (!parsed.success) return [];
+  return [
+    { blobSha: parsed.data.blobSha, sizeBytes: parsed.data.sizeBytes },
+    ...(parsed.data.inputs?.work ?? []).map((w) => ({
+      blobSha: w.sha256 as Sha256,
+      sizeBytes: w.sizeBytes,
+    })),
+  ];
 };
 
 const encodeJsonBytes = (value: unknown): Uint8Array => {
@@ -203,8 +205,11 @@ interface StagedPublication {
   readonly read: string;
   readonly argsKey: string;
   readonly answer: StatelessRead;
+  readonly inputs: ConsumedInputs;
   readonly bytes: Uint8Array;
   readonly blobSha: Sha256 | null;
+  /** Consumed Work bytes, persisted durably by the seal before any row names them. */
+  readonly retained: ReadonlyArray<Uint8Array>;
 }
 
 type WorkerCommand =
@@ -212,6 +217,7 @@ type WorkerCommand =
       readonly _tag: "keep";
       readonly document: DocumentKey;
       readonly publication: Publication;
+      readonly retained: ReadonlyArray<Uint8Array>;
     }
   | {
       readonly _tag: "record";
@@ -227,10 +233,11 @@ type WorkerCommand =
 export const makeCheckpointHistory: Effect.Effect<
   CheckpointHistory["Service"],
   never,
-  AuthorityDb | BlobStore | WorkRoutes | Scope.Scope
+  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations | Scope.Scope
 > = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const workRoutes = yield* WorkRoutes;
+  const observations = yield* SpaceObservations;
   const blobs = yield* BlobStore;
   const rawLimits = yield* CheckpointHistoryLimits;
   const maxBytes = Math.max(0, Math.trunc(rawLimits.maxBytes));
@@ -244,6 +251,7 @@ export const makeCheckpointHistory: Effect.Effect<
   const processKeep = Effect.fn("CheckpointHistory.processKeep")(function* (
     document: DocumentKey,
     publication: Publication,
+    retained: ReadonlyArray<Uint8Array>,
   ) {
     const encoded = yield* Effect.try({
       try: () => encodeJsonBytes(publication.answer),
@@ -262,8 +270,10 @@ export const makeCheckpointHistory: Effect.Effect<
         read: publication.read,
         argsKey: publication.argsKey,
         answer: publication.answer,
+        inputs: publication.inputs,
         bytes,
         blobSha: Option.isSome(stored) ? stored.value.sha256 : null,
+        retained,
       });
     });
   });
@@ -296,10 +306,39 @@ export const makeCheckpointHistory: Effect.Effect<
     const pubEntries = snapshotPubs.map((entry) => ({
       read: entry.read,
       argsKey: entry.argsKey,
+      inputs: entry.inputs,
       bytes: entry.bytes,
       blobSha: entry.blobSha ?? sha256Hex(entry.bytes),
       sizeBytes: entry.bytes.byteLength,
     }));
+    // Consumed Work bytes by digest; each digest's bytes are hashed again, never trusted.
+    const consumedBytes = new Map<string, Uint8Array>();
+    for (const entry of snapshotPubs)
+      for (const bytes of entry.retained) consumedBytes.set(sha256Hex(bytes), bytes);
+    const consumedRefs = pubEntries.flatMap((entry) =>
+      entry.inputs.work.map((w) => ({ blobSha: w.sha256 as Sha256, sizeBytes: w.sizeBytes })),
+    );
+    const unbacked = consumedRefs.find((ref) => !consumedBytes.has(ref.blobSha));
+    if (unbacked)
+      return yield* new Refused({
+        problem: "history.unavailable",
+        message: `Consumed Work ${unbacked.blobSha} has no retained bytes`,
+        status: 503,
+      });
+
+    // Membership: the document's observed evidence now. Rehearsals are never indexed, so never here.
+    const membership: ReadonlyArray<ObservationInputRef> = (yield* observations
+      .listForDocument(document)
+      .pipe(
+        Effect.mapError(
+          () =>
+            new Refused({
+              problem: "history.unavailable",
+              message: "Failed to read the document's Space evidence for checkpoint",
+              status: 503,
+            }),
+        ),
+      )).map((r) => ({ observationId: r.observationId, host: r.host, observedAt: r.observedAt }));
 
     // Read current document Work from AuthorityDb (zero Revit/home re-reads), through its owner.
     const currentWork = yield* authority
@@ -316,7 +355,7 @@ export const makeCheckpointHistory: Effect.Effect<
       );
     // The blob is the bare document; its revision rides in the ref beside it.
     const workEntries = currentWork.map(({ key, revision, doc }) => {
-      const bytes = encodeJsonBytes(doc);
+      const bytes = workContentBytes(doc);
       return { key, revision, bytes, blobSha: sha256Hex(bytes), sizeBytes: bytes.byteLength };
     });
 
@@ -328,6 +367,7 @@ export const makeCheckpointHistory: Effect.Effect<
         argsKey: entry.argsKey,
         blobSha: entry.blobSha,
         sizeBytes: entry.sizeBytes,
+        inputs: entry.inputs,
       }),
     );
     const workRefJsons = workEntries.map((entry) =>
@@ -338,13 +378,16 @@ export const makeCheckpointHistory: Effect.Effect<
         sizeBytes: entry.sizeBytes,
       }),
     );
+    const observationJsons = membership.map((ref) => JSON.stringify(ref));
     const allBlobRefs: ReadonlyArray<{ readonly blobSha: Sha256; readonly sizeBytes: number }> = [
       ...pubEntries,
+      ...consumedRefs,
       ...workEntries,
     ];
-    const refMetaBytes =
-      pubRefJsons.reduce((sum, json) => sum + utf8ByteLength(json), 0) +
-      workRefJsons.reduce((sum, json) => sum + utf8ByteLength(json), 0);
+    const refMetaBytes = [...pubRefJsons, ...workRefJsons, ...observationJsons].reduce(
+      (sum, json) => sum + utf8ByteLength(json),
+      0,
+    );
 
     const docPrefixStart = `${document}\0`;
     const docPrefixEnd = `${document}\x01`;
@@ -410,8 +453,8 @@ export const makeCheckpointHistory: Effect.Effect<
         ),
       );
     }
-    for (const entry of workEntries) {
-      yield* blobs.put(entry.bytes, true).pipe(
+    for (const bytes of [...workEntries.map((entry) => entry.bytes), ...consumedBytes.values()]) {
+      yield* blobs.put(bytes, true).pipe(
         Effect.mapError(
           () =>
             new Refused({
@@ -531,7 +574,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
           const evictPrefixStart = `${evictPointId}:`;
           const evictPrefixEnd = `${evictPointId};`;
-          for (const ns of [NS_PUBLICATION, NS_WORK] as const) {
+          for (const ns of [NS_PUBLICATION, NS_WORK, NS_OBSERVATION] as const) {
             const childRows = tx
               .select({ value: historyKv.value })
               .from(historyKv)
@@ -545,8 +588,7 @@ export const makeCheckpointHistory: Effect.Effect<
               .all();
             for (const child of childRows) {
               freedBytes += utf8ByteLength(child.value);
-              const ref = parseStoredBlobRef(child.value);
-              if (ref) {
+              for (const ref of parseStoredBlobRefs(child.value)) {
                 const state = readBlobRef(tx, blobRefs, ref.blobSha, ref.sizeBytes);
                 if (state.count > 0) {
                   state.count--;
@@ -594,16 +636,17 @@ export const makeCheckpointHistory: Effect.Effect<
               )
               .returning({ key: historyKv.key })
               .all();
-            tx.delete(historyKv)
-              .where(
-                and(
-                  eq(historyKv.ns, NS_WORK),
-                  gte(historyKv.key, evictPrefixStart),
-                  lt(historyKv.key, evictPrefixEnd),
-                ),
-              )
-              .returning({ key: historyKv.key })
-              .all();
+            for (const ns of [NS_WORK, NS_OBSERVATION] as const)
+              tx.delete(historyKv)
+                .where(
+                  and(
+                    eq(historyKv.ns, ns),
+                    gte(historyKv.key, evictPrefixStart),
+                    lt(historyKv.key, evictPrefixEnd),
+                  ),
+                )
+                .returning({ key: historyKv.key })
+                .all();
           }
         }
 
@@ -647,16 +690,15 @@ export const makeCheckpointHistory: Effect.Effect<
             .all();
         }
 
-        for (let i = 0; i < workRefJsons.length; i++) {
-          tx.insert(historyKv)
-            .values({
-              ns: NS_WORK,
-              key: `${id}:${padIndex(i)}`,
-              value: workRefJsons[i]!,
-            })
-            .returning({ key: historyKv.key })
-            .all();
-        }
+        for (const [ns, jsons] of [
+          [NS_WORK, workRefJsons],
+          [NS_OBSERVATION, observationJsons],
+        ] as const)
+          for (let i = 0; i < jsons.length; i++)
+            tx.insert(historyKv)
+              .values({ ns, key: `${id}:${padIndex(i)}`, value: jsons[i]! })
+              .returning({ key: historyKv.key })
+              .all();
 
         for (const [sha, state] of blobRefs) {
           if (state.count <= 0) {
@@ -718,7 +760,9 @@ export const makeCheckpointHistory: Effect.Effect<
         yield* Effect.sync(() => {
           pendingKeeps = Math.max(0, pendingKeeps - 1);
         });
-        const keepExit = yield* Effect.exit(processKeep(cmd.document, cmd.publication));
+        const keepExit = yield* Effect.exit(
+          processKeep(cmd.document, cmd.publication, cmd.retained),
+        );
         if (Exit.isFailure(keepExit) && Cause.hasInterrupts(keepExit.cause)) {
           return yield* keepExit;
         }
@@ -757,11 +801,12 @@ export const makeCheckpointHistory: Effect.Effect<
   const keep = Effect.fn("CheckpointHistory.keep")(function* (
     document: DocumentKey,
     publication: Publication,
+    retained: ReadonlyArray<Uint8Array>,
   ): Effect.fn.Return<void> {
     yield* Effect.sync(() => {
       if (closed || pendingKeeps >= MAX_KEEP_QUEUE) return;
       pendingKeeps++;
-      Queue.offerUnsafe(queue, { _tag: "keep", document, publication });
+      Queue.offerUnsafe(queue, { _tag: "keep", document, publication, retained });
     });
   });
 
@@ -821,19 +866,47 @@ export const makeCheckpointHistory: Effect.Effect<
     return points;
   });
 
-  const at = Effect.fn("CheckpointHistory.at")(function* (pointId: string): Effect.fn.Return<
-    Option.Option<{
-      readonly point: HistoryPoint;
-      readonly publications: ReadonlyArray<Publication>;
-      readonly work: ReadonlyArray<{
-        readonly key: WorkKey;
-        readonly revision: number;
-        readonly doc: unknown;
-      }>;
-    }>
-  > {
-    const prefixStart = `${pointId}:`;
-    const prefixEnd = `${pointId};`;
+  /** One retained blob, verified by the store's own digest check; a miss or mismatch is a gap. */
+  const verifiedBlob = (sha: Sha256) =>
+    blobs.get(sha).pipe(
+      Effect.map((found) =>
+        Option.isSome(found)
+          ? ({ kind: "verified", bytes: found.value } as const)
+          : ({ kind: "missing" } as const),
+      ),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.code === "corrupt"
+            ? ({ kind: "corrupt" } as const)
+            : ({ kind: "missing" } as const),
+        ),
+      ),
+    );
+  const parseJson = (text: string): Option.Option<unknown> => {
+    try {
+      return Option.some(JSON.parse(text) as unknown);
+    } catch {
+      return Option.none();
+    }
+  };
+  const decodeJson = (bytes: Uint8Array) => parseJson(textDecoder.decode(bytes));
+  const childRows = (db: CoreDb, ns: string, pointId: string) =>
+    db
+      .select({ value: historyKv.value })
+      .from(historyKv)
+      .where(
+        and(
+          eq(historyKv.ns, ns),
+          gte(historyKv.key, `${pointId}:`),
+          lt(historyKv.key, `${pointId};`),
+        ),
+      )
+      .orderBy(asc(historyKv.key))
+      .all()
+      .map((row) => parseJson(row.value));
+
+  /** The whole point: each unreadable input is a scoped gap beside every input that still reads. */
+  const at = Effect.fn("CheckpointHistory.at")(function* (pointId: string) {
     const snapshot = yield* authority
       .read((db) => {
         const pointRow = db
@@ -843,108 +916,85 @@ export const makeCheckpointHistory: Effect.Effect<
           .limit(1)
           .get();
         if (!pointRow) return null;
-        const pubRows = db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(
-            and(
-              eq(historyKv.ns, NS_PUBLICATION),
-              gte(historyKv.key, prefixStart),
-              lt(historyKv.key, prefixEnd),
-            ),
-          )
-          .orderBy(asc(historyKv.key))
-          .all();
-        const workRows = db
-          .select({ value: historyKv.value })
-          .from(historyKv)
-          .where(
-            and(
-              eq(historyKv.ns, NS_WORK),
-              gte(historyKv.key, prefixStart),
-              lt(historyKv.key, prefixEnd),
-            ),
-          )
-          .orderBy(asc(historyKv.key))
-          .all();
-        return { pointRow, pubRows, workRows };
+        return {
+          point: parseJson(pointRow.value),
+          pubs: childRows(db, NS_PUBLICATION, pointId),
+          work: childRows(db, NS_WORK, pointId),
+          observations: childRows(db, NS_OBSERVATION, pointId),
+        };
       })
       .pipe(Effect.catch(() => Effect.succeed(null)));
+    if (!snapshot || Option.isNone(snapshot.point)) return Option.none();
+    const point = storedPointSchema.safeParse(snapshot.point.value);
+    if (!point.success) return Option.none();
 
-    if (!snapshot) return Option.none();
-
-    let rawPoint: unknown;
-    try {
-      rawPoint = JSON.parse(snapshot.pointRow.value);
-    } catch {
-      return Option.none();
-    }
-    const parsedPoint = storedPointSchema.safeParse(rawPoint);
-    if (!parsedPoint.success) return Option.none();
-
+    const gaps: PointGap[] = [];
     const publications: Publication[] = [];
-    for (const row of snapshot.pubRows) {
-      let rawRef: unknown;
-      try {
-        rawRef = JSON.parse(row.value);
-      } catch {
-        return Option.none();
+    for (const raw of snapshot.pubs) {
+      const ref = storedPublicationRefSchema.safeParse(Option.getOrUndefined(raw));
+      if (!ref.success) {
+        gaps.push({ role: "publication", reason: "corrupt", subject: "*" });
+        continue;
       }
-      const parsedRef = storedPublicationRefSchema.safeParse(rawRef);
-      if (!parsedRef.success) return Option.none();
-
-      const bytesOpt = yield* blobs
-        .get(parsedRef.data.blobSha)
-        .pipe(Effect.catch(() => Effect.succeed(Option.none<Uint8Array>())));
-      if (Option.isNone(bytesOpt)) return Option.none();
-
-      let rawAnswer: unknown;
-      try {
-        rawAnswer = JSON.parse(textDecoder.decode(bytesOpt.value));
-      } catch {
-        return Option.none();
+      const blob = yield* verifiedBlob(ref.data.blobSha);
+      const answer =
+        blob.kind === "verified"
+          ? statelessReadSchema.safeParse(Option.getOrUndefined(decodeJson(blob.bytes)))
+          : null;
+      if (!answer?.success) {
+        gaps.push({
+          role: "publication",
+          reason: blob.kind === "missing" ? "missing" : "corrupt",
+          subject: ref.data.read,
+        });
+        continue;
       }
-      const parsedAnswer = statelessReadSchema.safeParse(rawAnswer);
-      if (!parsedAnswer.success) return Option.none();
-
-      publications.push({
-        read: parsedRef.data.read,
-        argsKey: parsedRef.data.argsKey,
-        answer: parsedAnswer.data,
-      });
+      const { read, argsKey, inputs } = ref.data;
+      publications.push({ read, argsKey, answer: answer.data, inputs });
     }
 
-    const work: Array<{ readonly key: WorkKey; readonly revision: number; readonly doc: unknown }> =
-      [];
-    for (const row of snapshot.workRows) {
-      let rawRef: unknown;
-      try {
-        rawRef = JSON.parse(row.value);
-      } catch {
-        return Option.none();
+    const work: CapturedWork[] = [];
+    for (const raw of snapshot.work) {
+      const ref = storedWorkRefSchema.safeParse(Option.getOrUndefined(raw));
+      if (!ref.success) {
+        gaps.push({ role: "work", reason: "corrupt", subject: "*" });
+        continue;
       }
-      const parsedRef = storedWorkRefSchema.safeParse(rawRef);
-      if (!parsedRef.success) return Option.none();
-
-      const bytesOpt = yield* blobs
-        .get(parsedRef.data.blobSha)
-        .pipe(Effect.catch(() => Effect.succeed(Option.none<Uint8Array>())));
-      if (Option.isNone(bytesOpt)) return Option.none();
-
-      let doc: unknown;
-      try {
-        doc = JSON.parse(textDecoder.decode(bytesOpt.value));
-      } catch {
-        return Option.none();
+      const blob = yield* verifiedBlob(ref.data.blobSha);
+      const doc = blob.kind === "verified" ? decodeJson(blob.bytes) : Option.none();
+      if (Option.isNone(doc)) {
+        gaps.push({
+          role: "work",
+          reason: blob.kind === "missing" ? "missing" : "corrupt",
+          subject: ref.data.key.route,
+        });
+        continue;
       }
-      work.push({ key: parsedRef.data.key, revision: parsedRef.data.revision, doc });
+      const { key, revision, blobSha, sizeBytes } = ref.data;
+      work.push({ key, revision, sha256: blobSha, sizeBytes, doc: doc.value });
+    }
+
+    const observationRefs: ObservationInputRef[] = [];
+    for (const raw of snapshot.observations) {
+      const ref = observationInputRefSchema.safeParse(Option.getOrUndefined(raw));
+      if (ref.success) observationRefs.push(ref.data);
+      else gaps.push({ role: "observation", reason: "corrupt", subject: "*" });
     }
 
     return Option.some({
-      point: parsedPoint.data,
+      point: point.data,
       publications,
       work,
+      observations: observationRefs,
+      gaps,
     });
+  });
+
+  const consumedWork = Effect.fn("CheckpointHistory.consumedWork")(function* (ref: WorkInputRef) {
+    const blob = yield* verifiedBlob(ref.sha256 as Sha256);
+    return blob.kind === "verified" && blob.bytes.byteLength === ref.sizeBytes
+      ? decodeJson(blob.bytes)
+      : Option.none();
   });
 
   return CheckpointHistory.of({
@@ -952,6 +1002,7 @@ export const makeCheckpointHistory: Effect.Effect<
     record,
     list,
     at,
+    consumedWork,
   });
 });
 
@@ -959,13 +1010,17 @@ export const makeCheckpointHistory: Effect.Effect<
 export const checkpointHistoryLayer: Layer.Layer<
   CheckpointHistory,
   never,
-  AuthorityDb | BlobStore | WorkRoutes
+  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations
 > = Layer.effect(CheckpointHistory, makeCheckpointHistory);
 
 /** Build a `CheckpointHistory` Layer with explicit retention / byte-cap overrides. */
 export const checkpointHistoryLayerWith = (
   options: Partial<CheckpointHistoryLimitsConfig>,
-): Layer.Layer<CheckpointHistory, never, AuthorityDb | BlobStore | WorkRoutes> =>
+): Layer.Layer<
+  CheckpointHistory,
+  never,
+  AuthorityDb | BlobStore | WorkRoutes | SpaceObservations
+> =>
   checkpointHistoryLayer.pipe(
     Layer.provide(
       Layer.succeed(CheckpointHistoryLimits, {

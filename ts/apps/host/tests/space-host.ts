@@ -224,11 +224,18 @@ export async function bootSpaceHost(options: {
   return {
     stateDir,
     wire: { count: () => exchanged.length, keys: () => [...exchanged] } satisfies WireLog,
-    http: async (path: string, body: unknown, who: Context_, target?: { document: string }) => {
+    http: async (
+      path: string,
+      body: unknown,
+      who: Context_,
+      target?: { document: string },
+      extra: Record<string, string> = {},
+    ) => {
       const res = await fetch(`${baseUrl}${path}`, {
         method: "POST",
         headers: {
           ...headers(who),
+          ...extra,
           ...(target
             ? {
                 [HOST_RPC_DOCUMENT_KEY_HEADER]: target.document,

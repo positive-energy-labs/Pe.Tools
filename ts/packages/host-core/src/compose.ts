@@ -33,6 +33,7 @@ import {
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import { spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
+import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import {
   AuthorityDb,
   ContentStore,
@@ -99,6 +100,7 @@ export type CoreServices =
   | HeavyReadCache
   | CheckpointHistory
   | SpaceObservations
+  | DesignSelectionResolver
   | ReadDoor
   | FactClock
   | HomesService
@@ -237,10 +239,14 @@ export function hostCoreLayer(
   // share the single monotonic clock and history store (P-025, P-049, P-064).
   const clock = FactClock.layerWithDb(options.factClockMaxDeps);
   // One Work route registry: the journal checks puts against it and history reads stamps with it.
+  // History seals the document's observed Space evidence as point membership; the one selection
+  // resolver reads both, so every door resolves a side through the same owners.
+  const historyAndSpace = (
+    options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
+  ).pipe(Layer.provideMerge(spaceObservationsLayer));
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
-    options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer,
-    spaceObservationsLayer,
+    designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
   ).pipe(Layer.provideMerge(workRoutesLayer));
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),

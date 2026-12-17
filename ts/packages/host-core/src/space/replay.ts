@@ -4,10 +4,11 @@
  * - `ingestSpaceStaging`: a live Space read's private staging receipt becomes an immutable
  *   `SpaceObservations` capture (bytes before references) before any caller sees the answer; the
  *   receipt is stripped and the authority observation ID stamped in its place.
- * - `querySpace`: the host-local `space.query` read. It selects one dated observation (explicit ID,
- *   exact basis, or the newest for a document), verifies every retained byte and replays a new
- *   question through `SpaceRunner`. It never names a Revit session and never falls back to live:
- *   a missing or damaged input is a named gap.
+ * - `querySpace`: the host-local `space.query` read. `DesignSelectionResolver` resolves its one dated
+ *   observation (exact ID or exact basis; under a History point, that point's evidence) and refuses
+ *   or gaps every mismatch first; only then are retained bytes verified and a new question replayed
+ *   through `SpaceRunner`. It never names a Revit session and never falls back to live: a missing or
+ *   damaged input is a named gap.
  *
  * Portable: no Node module.
  */
@@ -15,7 +16,9 @@ import {
   documentBasisSchema,
   documentKeySchema,
   type DocumentBasisRef,
+  type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { OBSERVED, type SelectionLabel } from "../selection/schema.ts";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { HEAVY_READ_KINDS, bytesCacheCodec, cacheKey } from "../cache/heavy-read-cache.ts";
@@ -26,6 +29,8 @@ import {
   type SpaceStagingReceipt,
 } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
+import { stampObservation } from "../selection/inputs.ts";
+import { DesignSelectionResolver } from "../selection/resolver.ts";
 import {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,
@@ -104,6 +109,8 @@ export const manifestOfSnapshot = (
   const host = sources.find((s) => s.placement.linkUniqueId === null)?.basis ?? null;
   return {
     schema: SPACE_OBSERVATION_SCHEMA,
+    // A live capture is observed reality; a rehearsal producer names its own origin.
+    origin: OBSERVED,
     inputSchema: SPACE_SNAPSHOT_INPUT_SCHEMA,
     ruleVersion: snapshot.ruleVersion,
     observedAt: new Date(snapshot.observedAt).toISOString(),
@@ -173,12 +180,16 @@ export interface SpaceQueryInput {
   readonly documentKey?: string | undefined;
   readonly observationId?: string | undefined;
   readonly basis?: DocumentBasisRef | undefined;
+  /** Under a History point: `analysis` may use later compatible evidence, labelled apart. */
+  readonly intent?: "saved" | "analysis" | undefined;
   readonly question: { readonly kind: SpaceQuestionKind } & Record<string, unknown>;
 }
 export type SpaceQueryGapKind =
   | "missing-observation"
   | "other-document"
   | "other-basis"
+  | "outside-point"
+  | "incompatible-evidence"
   | "missing-chunk"
   | "corrupt-chunk"
   | "corrupt-observation"
@@ -203,6 +214,7 @@ export interface SpaceQueryResult {
   readonly provenance: SpaceQueryProvenance | null;
   readonly gap: SpaceQueryGap | null;
   readonly answer: unknown;
+  readonly selection: SelectionLabel;
 }
 
 const provenanceOf = (
@@ -216,9 +228,17 @@ const provenanceOf = (
   sources: manifest?.sources ?? null,
 });
 const gapResult = (
+  selection: SelectionLabel,
   provenance: SpaceQueryProvenance | null,
   gap: SpaceQueryGap,
-): SpaceQueryResult => ({ status: "gap", liveSession: null, provenance, gap, answer: null });
+): SpaceQueryResult => ({
+  status: "gap",
+  liveSession: null,
+  provenance,
+  gap,
+  answer: null,
+  selection,
+});
 
 const runnerRefusal = (error: SpaceRunnerError) =>
   refused(
@@ -227,85 +247,58 @@ const runnerRefusal = (error: SpaceRunnerError) =>
     error.stderr ? `${error.message} ${error.stderr.trim()}` : error.message,
   );
 
-/** The fields of a requested basis that differ from an observation's own; key first. */
-const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =>
-  [
-    asked.key !== own.key && "key",
-    asked.source !== own.source && "source",
-    (asked.fence.incarnationId !== own.fence.incarnationId ||
-      asked.fence.openId !== own.fence.openId ||
-      asked.fence.keyEpoch !== own.fence.keyEpoch) &&
-      "fence",
-    asked.revision !== own.revision && "revision",
-  ].filter((field): field is string => field !== false);
-
-const select = Effect.fn("Space.select")(function* (input: SpaceQueryInput) {
-  const observations = yield* SpaceObservations;
-  if (
-    input.basis !== undefined &&
-    input.documentKey !== undefined &&
-    input.documentKey !== input.basis.key
-  )
+/**
+ * `space.query`: one resolved dated observation, verified, replayed. Zero Revit calls by
+ * construction. `point` is the History point this side views (the request's own header), or null.
+ */
+export const querySpace = Effect.fn("Space.query")(function* (
+  input: SpaceQueryInput,
+  point: string | null,
+) {
+  let document: DocumentKey | null = null;
+  if (input.documentKey !== undefined) {
+    const parsed = documentKeySchema.safeParse(input.documentKey);
+    if (!parsed.success)
+      return yield* refused("read.invalid", 400, "documentKey is not a document key");
+    document = parsed.data;
+  }
+  if (input.basis !== undefined && document !== null && document !== input.basis.key)
     return yield* refused(
       "read.invalid",
       400,
       "documentKey and basis.key name different documents",
     );
-  if (input.observationId !== undefined) {
-    // Exact: a miss is a gap, never another capture of the same document.
-    return yield* observations.getById(input.observationId);
-  }
-  if (input.basis !== undefined) {
-    const [newest] = yield* observations.getByBasis(input.basis);
-    return Option.fromUndefinedOr(newest);
-  }
-  if (input.documentKey === undefined)
-    return yield* refused(
-      "read.invalid",
-      400,
-      "space.query needs documentKey, observationId or basis inside its input",
+  const resolution = yield* (yield* DesignSelectionResolver).evidence({
+    document: document ?? input.basis?.key ?? null,
+    selection: {
+      target: point ? { kind: "point", id: point } : { kind: "live", basis: input.basis ?? null },
+      intent: point ? (input.intent ?? "saved") : "live",
+      origin: OBSERVED,
+    },
+    observationId: input.observationId,
+    basis: input.basis,
+  });
+  const { label } = resolution;
+  if (resolution.kind === "gap")
+    return gapResult(
+      label,
+      resolution.record ? provenanceOf(resolution.record, null) : null,
+      resolution.gap,
     );
-  const document = documentKeySchema.safeParse(input.documentKey);
-  if (!document.success)
-    return yield* refused("read.invalid", 400, "documentKey is not a document key");
-  return yield* observations.getLatestForDocument(document.data);
-});
-
-/** `space.query`: one dated observation, verified, replayed. Zero Revit calls by construction. */
-export const querySpace = Effect.fn("Space.query")(function* (input: SpaceQueryInput) {
-  const found = yield* select(input);
-  if (Option.isNone(found))
-    return gapResult(null, {
-      kind: "missing-observation",
-      reason:
-        input.observationId !== undefined
-          ? `No observation ${input.observationId} is stored; none other is substituted.`
-          : "No dated observation of this document matches the selector.",
-    });
-  const record = found.value;
-  if (input.documentKey !== undefined && input.documentKey !== record.document)
-    return gapResult(provenanceOf(record, null), {
-      kind: "other-document",
-      reason: `Observation ${record.observationId} is of another document.`,
-    });
-  // An exact ID never overrides a basis: every one of its four fields is the observation's own.
-  const conflicts = input.basis ? basisConflicts(input.basis, record.host) : [];
-  if (conflicts.length > 0)
-    return gapResult(provenanceOf(record, null), {
-      kind: conflicts[0] === "key" ? "other-document" : "other-basis",
-      reason: `Observation ${record.observationId} was taken at another basis (${conflicts.join(", ")}).`,
-      fields: conflicts,
-    });
+  const record = resolution.record;
 
   const verified = yield* (yield* SpaceObservations).readVerifiedObservation(record.observationId);
   if (Option.isNone(verified))
-    return gapResult(null, { kind: "missing-observation", reason: "The observation was removed." });
+    return gapResult(label, null, {
+      kind: "missing-observation",
+      reason: "The observation was removed.",
+    });
   const observation = verified.value;
   if (observation.kind === "gap") {
     const [first] = observation.gaps;
     const kind: SpaceQueryGapKind =
       first?.role === "chunk" ? `${first.reason}-chunk` : "corrupt-observation";
-    return gapResult(provenanceOf(record, null), {
+    return gapResult(label, provenanceOf(record, null), {
       kind,
       reason: `Retained ${first?.role ?? "input"} ${first?.sha256 ?? ""} is ${first?.reason ?? "unreadable"}.`,
       chunkSha256: first?.role === "chunk" ? first.sha256 : null,
@@ -315,7 +308,7 @@ export const querySpace = Effect.fn("Space.query")(function* (input: SpaceQueryI
   const { manifest } = observation;
   const provenance = provenanceOf(record, manifest);
   if (manifest.inputSchema !== SPACE_SNAPSHOT_INPUT_SCHEMA)
-    return gapResult(provenance, {
+    return gapResult(label, provenance, {
       kind: "corrupt-observation",
       reason: `Observation input schema ${manifest.inputSchema} cannot be replayed here.`,
     });
@@ -348,13 +341,23 @@ export const querySpace = Effect.fn("Space.query")(function* (input: SpaceQueryI
   if (response.provenance?.observationId !== record.observationId)
     return yield* refused("space.runner-invalid", 502, "Replay answered for another observation");
   if (response.status !== "answered")
-    return gapResult(provenance, response.gap ?? { kind: "invalid-snapshot", reason: "No answer" });
+    return gapResult(
+      label,
+      provenance,
+      response.gap ?? { kind: "invalid-snapshot", reason: "No answer" },
+    );
+  yield* stampObservation({
+    observationId: record.observationId,
+    host: record.host,
+    observedAt: record.observedAt,
+  });
   return {
     status: "answered",
     liveSession: null,
     provenance,
     gap: null,
     answer: response[input.question.kind] ?? null,
+    selection: label,
   } satisfies SpaceQueryResult;
 });
 

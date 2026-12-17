@@ -53,7 +53,9 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { historyHeaders, historyReadOnly, requireLive } from "@pe/host-core/selection";
 import { ingestSpaceStaging, querySpace, type SpaceQueryInput } from "@pe/host-core/space";
+import { localHistory } from "./reads/history-routes.ts";
 import { compareSyncOccurrences } from "./sync-handoff.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
@@ -128,16 +130,8 @@ import { settingsGatewayLocal } from "./tiered-settings.ts";
  * `Writer` first, so a read-only identity is refused `auth.read-only` before anything runs.
  */
 
-const HISTORY_POINT_HEADER = "x-pe-history-point";
-
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-
-const historyReadOnly = () =>
-  Response.jsonUnsafe(
-    { error: { code: "history.read-only", message: "needs live Revit" } },
-    { status: 409 },
-  );
 
 /** A failure's own words: a plain class's `String()` says [object Object]. */
 const said = (error: unknown): string =>
@@ -232,6 +226,8 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
 
 type LocalCall = {
   readonly request: unknown;
+  /** The History point this side views (the request's own header); absent reads live. */
+  readonly point?: string | undefined;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly aps: ReturnType<typeof makeAutodeskSignIn>;
@@ -268,7 +264,20 @@ type ReadOnlyLocalOperationKey = {
     : K;
 }[TsOnlyOperationKey];
 
+/**
+ * Reads a viewed History point admits: each resolves its inputs against that point through the one
+ * selection resolver. Every other read and every write stays closed at a point.
+ */
+const pointReadEntries = {
+  // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
+  "space.query": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
+      querySpace(input as SpaceQueryInput, call.point ?? null),
+    ),
+};
+
 const localReadEntries = {
+  ...pointReadEntries,
   "pointers.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pointers.list", call.request);
@@ -304,11 +313,6 @@ const localReadEntries = {
     }),
   "logs.tail": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("logs.tail", call.request), tailLogs),
-  // Dated Space replay: the selector is inside the input; no roster, catalog or native read here.
-  "space.query": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
-      querySpace(input as SpaceQueryInput),
-    ),
   // J5: two sync occurrences from host storage; no roster, no native read.
   "document.sync.compare": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("document.sync.compare", call.request), ({ before, after }) =>
@@ -495,6 +499,8 @@ const originClass = (caller: Caller) =>
 type ReadCallInput = {
   readonly key: string;
   readonly request: unknown;
+  /** The History point this side views; only a declared point read reaches here with one. */
+  readonly point?: string | undefined;
   readonly scope: HostSessionScope;
   readonly named: ExecutionTarget | undefined;
   readonly identity: RequestIdentityValue;
@@ -518,6 +524,7 @@ const runReadOperation = (
   Effect.fn("Call.readOperation")(function* ({
     key,
     request,
+    point,
     scope,
     named,
     identity,
@@ -547,7 +554,9 @@ const runReadOperation = (
     if (isTsOnlyOperationKey(key)) {
       if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall(caller, key);
       return {
-        value: (yield* localReadEntries[key]({ request, scope, identity, aps, pointers })) ?? null,
+        value:
+          (yield* localReadEntries[key]({ request, point, scope, identity, aps, pointers })) ??
+          null,
       };
     }
     const entry = operationDeclaration(key) ?? {};
@@ -611,7 +620,7 @@ const runReadOperation = (
 
 const actionsAdmit = (runtime: CommandRuntime) =>
   Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
-    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    yield* requireLive(req.headers);
     const identity = yield* RequestIdentity;
     // A read-only identity never reaches the journal; mint Writer BEFORE body decoding so read-only
     // callers receive `403 auth.read-only` even on an empty body.
@@ -657,7 +666,7 @@ const actionsRead = Effect.fn("Actions.read")(function* (req: HttpServerRequest.
 const actionCancel = Effect.fn("Actions.cancel")(function* (
   req: HttpServerRequest.HttpServerRequest,
 ) {
-  if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   const body = yield* req.json;
   if (!isRecord(body) || typeof body.id !== "string")
@@ -673,8 +682,7 @@ const actionCancel = Effect.fn("Actions.cancel")(function* (
 });
 
 const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.HttpServerRequest) {
-  if (req.headers[HISTORY_POINT_HEADER])
-    return Response.jsonUnsafe({ error: "History is read-only" }, { status: 409 });
+  yield* requireLive(req.headers);
   const identity = yield* RequestIdentity;
   if (identity.caller.kind !== "human" && identity.caller.kind !== "pea")
     return yield* refuse("upload.caller", 403, "Upload requires a human or Pea caller");
@@ -1062,20 +1070,29 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const callDoor = Effect.fn("Call.operation")(function* (
     req: HttpServerRequest.HttpServerRequest,
   ) {
-    if (req.headers[HISTORY_POINT_HEADER]) return historyReadOnly();
+    const held = historyHeaders(req.headers);
     const identity = yield* RequestIdentity;
     yield* Effect.annotateCurrentSpan({
       origin: req.headers[HOST_RPC_ORIGIN_HEADER]?.trim() || "unknown",
       originClass: originClass(identity.caller),
     });
     const { key, request } = yield* callBody(req);
+    // A viewed point admits only its declared point reads; live native reads and every write stay
+    // closed. The point travels on, never stripped.
+    if (held.point !== null) {
+      if (!Object.hasOwn(pointReadEntries, key)) return yield* historyReadOnly();
+      yield* localHistory(identity.caller).pipe(
+        Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
+      );
+    }
+    const point = held.point ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =
       !tsOnly && !Object.hasOwn(productLocal, key)
         ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
-    const { value, target } = yield* callRead({ key, request, scope, named, identity });
+    const { value, target } = yield* callRead({ key, request, point, scope, named, identity });
     return target
       ? Response.jsonUnsafe(value, {
           headers: {

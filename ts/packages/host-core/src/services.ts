@@ -24,6 +24,12 @@ import type {
   WorkKey,
   WorkPath,
 } from "@pe/host-contracts/agent";
+import type {
+  ConsumedInputs,
+  DesignSelection,
+  ObservationInputRef,
+  WorkInputRef,
+} from "./selection/schema.ts";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 
 import type {
@@ -383,43 +389,72 @@ export interface HistoryPoint {
     | { readonly kind: "write"; readonly receipt: string }
     | { readonly kind: "restore"; readonly from: string };
 }
-/** One answer a surface took, exactly as `ReadDoor` gave it. */
+/** One answer a surface took, exactly as `ReadDoor` gave it, with the inputs it consumed. */
 export interface Publication {
   readonly read: string;
   readonly argsKey: string;
   readonly answer: StatelessRead;
+  /** Frozen at evaluation, apart from the Work a point captures later. */
+  readonly inputs: ConsumedInputs;
+}
+/** One Work a point captured, by exact revision and content. */
+export interface CapturedWork extends WorkInputRef {
+  readonly doc: unknown;
+}
+/** One retained input a point names but cannot serve: scoped to that input, never the point. */
+export interface PointGap {
+  readonly role: "publication" | "work" | "consumed-work" | "observation";
+  readonly reason: "missing" | "corrupt";
+  /** The read, Work address or observation ID the gap belongs to. */
+  readonly subject: string;
+}
+/** Everything one point retained; each unreadable input is a scoped gap. */
+export interface PointView {
+  readonly point: HistoryPoint;
+  readonly publications: ReadonlyArray<Publication>;
+  readonly work: ReadonlyArray<CapturedWork>;
+  /** The document's observed Space evidence when the point was sealed: its membership. */
+  readonly observations: ReadonlyArray<ObservationInputRef>;
+  readonly gaps: ReadonlyArray<PointGap>;
 }
 export class CheckpointHistory extends Context.Service<
   CheckpointHistory,
   {
-    /** Off the read path: returns once queued, never delays or fails the live answer. */
-    readonly keep: (document: DocumentKey, publication: Publication) => Effect.Effect<void>;
-    /** Seals what was kept, plus the document's Work, into a point. */
+    /**
+     * Off the read path: returns once queued, never delays or fails the live answer. `retained` is
+     * the consumed Work bytes the seal persists before naming them.
+     */
+    readonly keep: (
+      document: DocumentKey,
+      publication: Publication,
+      retained: ReadonlyArray<Uint8Array>,
+    ) => Effect.Effect<void>;
+    /** Seals what was kept, plus the document's Work and observed evidence, into a point. */
     readonly record: (
       document: DocumentKey,
       reason: HistoryPoint["reason"],
     ) => Effect.Effect<HistoryPoint, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<ReadonlyArray<HistoryPoint>>;
     /** Stored answers only: nothing is re-read from Revit or a home. */
-    readonly at: (pointId: string) => Effect.Effect<
-      Option.Option<{
-        readonly point: HistoryPoint;
-        readonly publications: ReadonlyArray<Publication>;
-        readonly work: ReadonlyArray<{
-          readonly key: WorkKey;
-          readonly revision: number;
-          readonly doc: unknown;
-        }>;
-      }>
-    >;
+    readonly at: (pointId: string) => Effect.Effect<Option.Option<PointView>>;
+    /** One consumed Work document by its content digest, verified. */
+    readonly consumedWork: (ref: WorkInputRef) => Effect.Effect<Option.Option<unknown>>;
   }
 >()("pe/CheckpointHistory") {}
 
 /* ── 4. w2-read-door-and-products ─────────────────────────────────────────────────────────── */
 /** Provided by `ReadDoor` around each evaluation. Leaf services call it; product code never does. */
+/** One leaf input an evaluation consumed; Work carries its exact bytes for the seal to persist. */
+export type ConsumedInput =
+  | { readonly kind: "work"; readonly ref: WorkInputRef; readonly bytes: Uint8Array }
+  | { readonly kind: "observation"; readonly ref: ObservationInputRef };
 export class FeedDeps extends Context.Service<
   FeedDeps,
-  { readonly record: (dep: FeedDep) => Effect.Effect<void> }
+  {
+    readonly record: (dep: FeedDep) => Effect.Effect<void>;
+    /** The stamper: a leaf names the exact input it returned (revision and content). */
+    readonly consume: (input: ConsumedInput) => Effect.Effect<void>;
+  }
 >()("pe/FeedDeps") {}
 export class WorkRead extends Context.Service<
   WorkRead,
@@ -595,16 +630,18 @@ export interface ReadDefinition<I, O> {
 export interface Flight<A> {
   readonly value: A;
   readonly deps: ReadonlyArray<FeedDep>;
+  readonly inputs: ReadonlyArray<ConsumedInput>;
 }
 export class ReadDoor extends Context.Service<
   ReadDoor,
   {
     /** The one external read. `seq` is the last fact before evaluation; a dep moving mid-read
-     *  retries, then refuses `read.refresh-needed` (409). `at` answers from `CheckpointHistory`. */
+     *  retries, then refuses `read.refresh-needed` (409). A `saved` selection answers through
+     *  `DesignSelectionResolver` from its point; anything else runs live. */
     readonly value: (request: {
       readonly read: string;
       readonly args: unknown;
-      readonly at?: string;
+      readonly selection?: DesignSelection;
     }) => Effect.Effect<StatelessRead, Refused, RequestIdentity>;
     /** A read inside a read: joins the shared flight and merges its deps into the caller's. */
     readonly nested: NestedRead["Service"]["get"];

@@ -12,6 +12,7 @@ import { describe, expect } from "vite-plus/test";
 import {
   HEAVY_READ_KINDS,
   HeavyReadCacheLimits,
+  SPACE_SCENE_CACHE_LIMITS,
   bytesCacheCodec,
   cacheBlob,
   cacheKey,
@@ -19,10 +20,9 @@ import {
   cacheReading,
   heavyReadCacheLayer,
   jsonCacheCodec,
+  type HeavyReadCacheLimitsConfig,
 } from "../src/cache/index.ts";
 import {
-  HISTORY_READ_ONLY_HEADER,
-  assertNotHistoryReadOnly,
   checkpointHistoryLayer,
   checkpointHistoryLayerWith,
   historyKv,
@@ -41,8 +41,10 @@ import {
   sha256Hex,
   spaceObservationsLayer,
   type CacheCodec,
+  type CacheKey,
 } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
+import { HISTORY_POINT_HEADER, NO_INPUTS, requireLive } from "../src/selection/index.ts";
 import { effectTest } from "./effect-test.ts";
 import { cacheDbSchema, createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
 
@@ -59,9 +61,10 @@ const makeAnswer = (value: unknown, seq: number, evaluation: string): StatelessR
 const bootTwoInstances = Effect.gen(function* () {
   const a = createInMemoryTestLayer({ serviceName: "host-a" });
   const b = createInMemoryTestLayer({ serviceName: "host-b" });
-  const servicesLayer = Layer.mergeAll(heavyReadCacheLayer, checkpointHistoryLayer).pipe(
-    Layer.provide(workRoutesLayer),
-  );
+  const servicesLayer = Layer.mergeAll(
+    heavyReadCacheLayer,
+    checkpointHistoryLayer.pipe(Layer.provideMerge(spaceObservationsLayer)),
+  ).pipe(Layer.provide(workRoutesLayer));
   const fullA = servicesLayer.pipe(Layer.provideMerge(a.layer));
   const fullB = servicesLayer.pipe(Layer.provideMerge(b.layer));
   const [ctxA, ctxB] = yield* Effect.all([Layer.build(fullA), Layer.build(fullB)], {
@@ -337,21 +340,36 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         });
 
         // Off-path keep: returns immediately; second keep on same (read, argsKey) supersedes first.
-        yield* a.history.keep(docA, {
-          read: "families.loaded",
-          argsKey: '{"scope":"all"}',
-          answer: makeAnswer({ count: 10 }, 1, "eval-1"),
-        });
-        yield* a.history.keep(docA, {
-          read: "families.loaded",
-          argsKey: '{"scope":"all"}',
-          answer: makeAnswer({ count: 12 }, 2, "eval-2"),
-        });
-        yield* a.history.keep(docA, {
-          read: "schedules.grid",
-          argsKey: '{"id":"s1"}',
-          answer: makeAnswer({ rows: 5 }, 3, "eval-3"),
-        });
+        yield* a.history.keep(
+          docA,
+          {
+            read: "families.loaded",
+            argsKey: '{"scope":"all"}',
+            answer: makeAnswer({ count: 10 }, 1, "eval-1"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
+        yield* a.history.keep(
+          docA,
+          {
+            read: "families.loaded",
+            argsKey: '{"scope":"all"}',
+            answer: makeAnswer({ count: 12 }, 2, "eval-2"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
+        yield* a.history.keep(
+          docA,
+          {
+            read: "schedules.grid",
+            argsKey: '{"id":"s1"}',
+            answer: makeAnswer({ rows: 5 }, 3, "eval-3"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
 
         yield* TestClock.adjust("500 millis");
         const p1 = yield* a.history.record(docA, { kind: "captured" });
@@ -409,7 +427,8 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(roomsWork?.doc).toEqual({ rooms: [{ id: "r1", cfm: 999 }] });
         }
 
-        // Corrupting a stored publication blob makes `at(p1.id)` return Option.none() instead of serving corrupt bytes.
+        // A corrupt publication blob is a gap scoped to that answer: never served, and never hiding
+        // the point's other answers or its Work.
         const pubAnswerBytes = new TextEncoder().encode(
           JSON.stringify(makeAnswer({ count: 12 }, 2, "eval-2")),
         );
@@ -417,7 +436,14 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           sha256Hex(pubAnswerBytes),
           new TextEncoder().encode("tampered-json"),
         );
-        expect(Option.isNone(yield* a.history.at(p1.id))).toBe(true);
+        const damaged = Option.getOrThrow(yield* a.history.at(p1.id));
+        expect(damaged.gaps).toEqual([
+          { role: "publication", reason: "corrupt", subject: "families.loaded" },
+        ]);
+        expect(damaged.publications.map((p) => p.read)).toEqual(["schedules.grid"]);
+        expect(damaged.work.find((w) => w.key.route === "rooms")?.doc).toEqual({
+          rooms: [{ id: "r1", cfm: 400 }],
+        });
 
         // Fencing AuthorityDb refuses new `record()` calls cleanly with Refused(409, "history.unavailable").
         yield* a.controls.authority.setFence({ open: false, reason: "discarded" });
@@ -434,7 +460,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
 
         // Write fence helper rejects x-pe-history-point with 409 history.read-only.
         const fenceExit = yield* Effect.exit(
-          assertNotHistoryReadOnly(new Headers({ [HISTORY_READ_ONLY_HEADER]: p1.id })),
+          requireLive(new Headers({ [HISTORY_POINT_HEADER]: p1.id })),
         );
         expect(Exit.isFailure(fenceExit)).toBe(true);
         if (Exit.isFailure(fenceExit)) {
@@ -443,7 +469,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
           expect(err?.status).toBe(409);
           expect(err?.problem).toBe("history.read-only");
         }
-        yield* assertNotHistoryReadOnly(new Headers());
+        yield* requireLive(new Headers());
       }),
   );
 
@@ -474,6 +500,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         );
 
         const historyLayer = checkpointHistoryLayer.pipe(
+          Layer.provide(spaceObservationsLayer),
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(AuthorityDb, Context.get(baseCtx, AuthorityDb)),
@@ -487,17 +514,27 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const doc = docKey("worker-defect");
 
         // First keep triggers a defect inside BlobStore.put; worker MUST stay alive.
-        yield* history.keep(doc, {
-          read: "defect.first",
-          argsKey: "{}",
-          answer: makeAnswer({ step: 1 }, 1, "eval-1"),
-        });
+        yield* history.keep(
+          doc,
+          {
+            read: "defect.first",
+            argsKey: "{}",
+            answer: makeAnswer({ step: 1 }, 1, "eval-1"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
         // Second keep + record must succeed cleanly without hanging.
-        yield* history.keep(doc, {
-          read: "defect.second",
-          argsKey: "{}",
-          answer: makeAnswer({ step: 2 }, 2, "eval-2"),
-        });
+        yield* history.keep(
+          doc,
+          {
+            read: "defect.second",
+            argsKey: "{}",
+            answer: makeAnswer({ step: 2 }, 2, "eval-2"),
+            inputs: NO_INPUTS,
+          },
+          [],
+        );
         const point = yield* history.record(doc, { kind: "captured" });
         expect(point.seq).toBe(1);
 
@@ -517,6 +554,7 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         // 1. Per-document retention cap prunes oldest points atomically while keeping newest intact.
         const pruneBase = createInMemoryTestLayer({ serviceName: "prune-cap" });
         const pruneLayer = checkpointHistoryLayerWith({ maxPointsPerDocument: 3 }).pipe(
+          Layer.provide(spaceObservationsLayer),
           Layer.provide(workRoutesLayer),
           Layer.provideMerge(pruneBase.layer),
         );
@@ -526,11 +564,16 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
 
         const recordedIds: string[] = [];
         for (let i = 1; i <= 5; i++) {
-          yield* pruneHistory.keep(doc, {
-            read: "retention.probe",
-            argsKey: "{}",
-            answer: makeAnswer({ n: i }, i, `eval-${i}`),
-          });
+          yield* pruneHistory.keep(
+            doc,
+            {
+              read: "retention.probe",
+              argsKey: "{}",
+              answer: makeAnswer({ n: i }, i, `eval-${i}`),
+              inputs: NO_INPUTS,
+            },
+            [],
+          );
           const pt = yield* pruneHistory.record(doc, { kind: "captured" });
           recordedIds.push(pt.id);
         }
@@ -548,7 +591,11 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         const byteLayer = checkpointHistoryLayerWith({
           maxBytes: 4_000,
           maxPointsPerDocument: 100,
-        }).pipe(Layer.provide(workRoutesLayer), Layer.provideMerge(byteBase.layer));
+        }).pipe(
+          Layer.provide(spaceObservationsLayer),
+          Layer.provide(workRoutesLayer),
+          Layer.provideMerge(byteBase.layer),
+        );
         const byteCtx = yield* Layer.build(byteLayer);
         const byteHistory = Context.get(byteCtx, CheckpointHistory);
         const byteAuthority = Context.get(byteCtx, AuthorityDb);
@@ -557,11 +604,16 @@ describe("Gate 3: HeavyReadCache & CheckpointHistory two-instance suite", () => 
         let keptCount = 0;
         let refusedCount = 0;
         for (let i = 0; i < 6; i++) {
-          yield* byteHistory.keep(capDoc, {
-            read: "byte.probe",
-            argsKey: "{}",
-            answer: makeAnswer({ i, pad: String(i).repeat(1200) }, i + 1, `cap-${i}`),
-          });
+          yield* byteHistory.keep(
+            capDoc,
+            {
+              read: "byte.probe",
+              argsKey: "{}",
+              answer: makeAnswer({ i, pad: String(i).repeat(1200) }, i + 1, `cap-${i}`),
+              inputs: NO_INPUTS,
+            },
+            [],
+          );
           const exit = yield* Effect.exit(byteHistory.record(capDoc, { kind: "captured" }));
           if (Exit.isSuccess(exit)) {
             keptCount++;
@@ -634,6 +686,7 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
           {
             manifest: {
               schema: SPACE_OBSERVATION_SCHEMA,
+              origin: { kind: "observed" },
               inputSchema: "pe.space-capture/1",
               ruleVersion: "space-rules/1",
               observedAt: "2026-12-16T10:00:00.000Z",
@@ -672,5 +725,72 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
         const read = Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId));
         expect(read.kind === "verified" && read.scene).toEqual(scene);
       }),
+  );
+});
+
+describe("Immutable partial Space pictures cache by digest within their own bound", () => {
+  const sceneCache = (kinds?: HeavyReadCacheLimitsConfig["kinds"]) =>
+    Effect.gen(function* () {
+      const mem = createInMemoryTestLayer({ serviceName: "space-scene-bound" });
+      const ctx = yield* Layer.build(
+        heavyReadCacheLayer.pipe(
+          Layer.provide(
+            Layer.succeed(HeavyReadCacheLimits, {
+              ...HeavyReadCacheLimits.defaultValue(),
+              ...(kinds ? { kinds } : {}),
+            }),
+          ),
+          Layer.provideMerge(mem.layer),
+        ),
+      );
+      return Context.get(ctx, HeavyReadCache);
+    });
+  const picture = (i: number, size: number) => {
+    const bytes = new Uint8Array(size).fill(i % 251);
+    bytes.set(new TextEncoder().encode(`PSC1 ${i}`));
+    return bytes;
+  };
+  const putScenes = (cache: HeavyReadCache["Service"], count: number, size: number) =>
+    Effect.gen(function* () {
+      const keys = [];
+      for (let i = 0; i < count; i++) {
+        const bytes = picture(i, size);
+        const key = cacheKey(HEAVY_READ_KINDS.spaceScene, docKey("space"), sha256Hex(bytes));
+        yield* cache.put(key, bytesCacheCodec, bytes);
+        yield* TestClock.adjust(1);
+        keys.push(key);
+      }
+      return keys;
+    });
+  const held = (cache: HeavyReadCache["Service"], keys: ReadonlyArray<CacheKey>) =>
+    Effect.forEach(keys, (key) => cache.get(key, bytesCacheCodec)).pipe(
+      Effect.map((reads) => reads.map(Option.isSome)),
+    );
+
+  effectTest("the default keeps the newest 32 pictures and evicts the oldest first", () =>
+    Effect.gen(function* () {
+      expect(SPACE_SCENE_CACHE_LIMITS).toEqual({ maxBytes: 512 * 1024 * 1024, maxEntries: 32 });
+      const cache = yield* sceneCache();
+      const schedule = cacheKey(HEAVY_READ_KINDS.schedule, docKey("space"), "grid");
+      yield* cache.put(schedule, jsonCacheCodec<{ rows: number }>(), { rows: 3 });
+      const keys = yield* putScenes(cache, 40, 1024);
+      const kept = yield* held(cache, keys);
+      expect(kept.slice(0, 8)).toEqual(Array(8).fill(false));
+      expect(kept.slice(8)).toEqual(Array(32).fill(true));
+      // The bound is per kind: other disposable reads stay inside the shared pool.
+      expect(Option.isSome(yield* cache.get(schedule, jsonCacheCodec<{ rows: number }>()))).toBe(
+        true,
+      );
+    }),
+  );
+
+  effectTest("the byte bound evicts pictures before the entry bound is reached", () =>
+    Effect.gen(function* () {
+      const cache = yield* sceneCache({
+        [HEAVY_READ_KINDS.spaceScene]: { maxBytes: 4 * 1024, maxEntries: 32 },
+      });
+      const keys = yield* putScenes(cache, 10, 1024);
+      expect(yield* held(cache, keys)).toEqual([...Array(6).fill(false), ...Array(4).fill(true)]);
+    }),
   );
 });

@@ -99,6 +99,7 @@ const bootHost = (
     const deps: FeedDep[] = [];
     const reading = Effect.provideService(FeedDeps, {
       record: (dep) => Effect.sync(() => void deps.push(dep)),
+      consume: () => Effect.void,
     });
     const fileText = (at: ContentAddress) =>
       content.read(at).pipe(

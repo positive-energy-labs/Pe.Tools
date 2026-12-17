@@ -2,11 +2,11 @@ import {
   bindWork,
   canonicalRouteInput,
   documentKeySchema,
-  readWorks,
   type Claim,
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
+import { type SelectionOrigin } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
@@ -28,7 +28,7 @@ import type { HumanVia } from "../src/identity.ts";
  *   8. `HeavyReadCache` key isolation + stale `latest` + `CheckpointHistory` `?at=` & compare-now
  */
 
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import {
   Context,
@@ -48,6 +48,7 @@ import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { HEAVY_READ_KINDS, cacheKey, jsonCacheCodec } from "../src/cache/index.ts";
+import { historyKv } from "../src/history/index.ts";
 import { homeWrite } from "../src/homes/index.ts";
 import {
   ActionJournal,
@@ -55,6 +56,7 @@ import {
   CheckpointHistory,
   ContentStore,
   DbError,
+  DesignSelectionResolver,
   FeedDeps,
   HeavyReadCache,
   HomeRead,
@@ -68,6 +70,10 @@ import {
   RevitRead,
   RevitTransport,
   RunRegistry,
+  SPACE_OBSERVATION_SCHEMA,
+  SPACE_SNAPSHOT_INPUT_SCHEMA,
+  SpaceObservations,
+  SpaceRunner,
   TransportLost,
   WorkRead,
   WorkWrite,
@@ -75,6 +81,7 @@ import {
   hostCoreLayer,
   identify,
   makeInProcDoor,
+  querySpace,
   sha256Hex,
   valueHashOf,
   writer,
@@ -91,6 +98,9 @@ import {
   type RequestIdentityValue,
   type RevitRoster,
   type RevitSessionRef,
+  type SpaceCapture,
+  type SpaceQueryInput,
+  type SpaceRunnerRequest,
   type Verified,
   type WireRequest,
   type Writer,
@@ -100,7 +110,9 @@ import { defineRead } from "../src/reads/index.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   createInMemoryTestLayer,
+  makeDurableStorage,
   peDbSchema,
+  type DurableStorage,
   type InMemoryHostControls,
 } from "./in-memory-layer.ts";
 
@@ -116,6 +128,14 @@ const SESSION = "sess-1";
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
 const FAMILIES_WORK: WorkKey = bindWork("families", DOC);
 const ROOMS_WORK: WorkKey = bindWork("rooms", DOC);
+
+/** The saved side of one History point of `DOC`. */
+const savedAt = (id: string, document: DocumentKey = DOC) => ({
+  document,
+  target: { kind: "point" as const, id },
+  intent: "saved" as const,
+  origin: { kind: "observed" as const },
+});
 
 const OWNER: Verified = { kind: "person", role: "owner", login: "alice" };
 const CLIENT: Verified = { kind: "person", role: "client", login: "bob", device: "ipad" };
@@ -197,16 +217,62 @@ interface ComposedHost {
   readonly exchanges: ReadonlyArray<WireExchangeRecord>;
 }
 
-const feedDepsSink = Layer.succeed(FeedDeps, { record: () => Effect.void });
+const feedDepsSink = Layer.succeed(FeedDeps, {
+  record: () => Effect.void,
+  consume: () => Effect.void,
+});
 
 interface BootHostSpec {
   readonly name: string;
   readonly core?: HostCoreOptions;
+  /** Reopen this authority SQLite and blob bytes: a host restart over the same pe.db and CAS. */
+  readonly durable?: DurableStorage;
   /** Optional custom transport wrapper layered over the in-memory `RevitTransport`. */
   readonly wrapTransport?: (
     base: RevitTransport["Service"],
   ) => Effect.Effect<RevitTransport["Service"]>;
 }
+
+/** Boots one composed host into `scope` over the in-memory ports (or reopened durable storage). */
+const bootHost = (spec: BootHostSpec, memo: Layer.MemoMap, scope: Scope.Scope) =>
+  Effect.gen(function* () {
+    const memory = createInMemoryTestLayer({
+      serviceName: spec.name,
+      ...(spec.durable ? { durable: spec.durable } : {}),
+    });
+    const exchanges: WireExchangeRecord[] = [];
+
+    const observedTransport = Layer.effect(
+      RevitTransport,
+      Effect.gen(function* () {
+        const raw = yield* RevitTransport;
+        const wrapped = spec.wrapTransport ? yield* spec.wrapTransport(raw) : raw;
+        return RevitTransport.of({
+          roster: wrapped.roster,
+          events: wrapped.events,
+          exchange: (sessionId, request: WireRequest) =>
+            Effect.suspend(() => {
+              exchanges.push({
+                sessionId,
+                method: request.method,
+                path: request.path,
+                ...(request.body !== undefined ? { body: request.body } : {}),
+              });
+              return wrapped.exchange(sessionId, request);
+            }),
+        });
+      }),
+    ).pipe(Layer.provide(memory.layer));
+
+    const ports = Layer.mergeAll(memory.layer, observedTransport);
+    const ctx: ComposedContext = yield* Layer.buildWithMemoMap(
+      hostCoreLayer(spec.core).pipe(Layer.provideMerge(ports)),
+      memo,
+      scope,
+    );
+
+    return { name: spec.name, ctx, controls: memory.controls, exchanges } satisfies ComposedHost;
+  });
 
 /**
  * Boots Host A and Host B concurrently in ONE process sharing ONE `Layer.MemoMap`, proving
@@ -216,48 +282,7 @@ const bootTwoHosts = (specA: BootHostSpec, specB: BootHostSpec) =>
   Effect.gen(function* () {
     const memo = yield* Layer.makeMemoMap;
     const scope = yield* Scope.Scope;
-
-    const buildOne = (spec: BootHostSpec) =>
-      Effect.gen(function* () {
-        const memory = createInMemoryTestLayer({ serviceName: spec.name });
-        const exchanges: WireExchangeRecord[] = [];
-
-        const observedTransport = Layer.effect(
-          RevitTransport,
-          Effect.gen(function* () {
-            const raw = yield* RevitTransport;
-            const wrapped = spec.wrapTransport ? yield* spec.wrapTransport(raw) : raw;
-            return RevitTransport.of({
-              roster: wrapped.roster,
-              events: wrapped.events,
-              exchange: (sessionId, request: WireRequest) =>
-                Effect.suspend(() => {
-                  exchanges.push({
-                    sessionId,
-                    method: request.method,
-                    path: request.path,
-                    ...(request.body !== undefined ? { body: request.body } : {}),
-                  });
-                  return wrapped.exchange(sessionId, request);
-                }),
-            });
-          }),
-        ).pipe(Layer.provide(memory.layer));
-
-        const ports = Layer.mergeAll(memory.layer, observedTransport);
-        const ctx: ComposedContext = yield* Layer.buildWithMemoMap(
-          hostCoreLayer(spec.core).pipe(Layer.provideMerge(ports)),
-          memo,
-          scope,
-        );
-
-        return {
-          name: spec.name,
-          ctx,
-          controls: memory.controls,
-          exchanges,
-        } satisfies ComposedHost;
-      });
+    const buildOne = (spec: BootHostSpec) => bootHost(spec, memo, scope);
 
     const [a, b] = yield* Effect.all([buildOne(specA), buildOne(specB)], {
       concurrency: "unbounded",
@@ -2228,7 +2253,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           .value({
             read: "gate3.snapshot",
             args: { target: DOC, homeId: userHomeA.homeId },
-            at: point.id,
+            selection: savedAt(point.id),
           })
           .pipe(Effect.provideService(RequestIdentity, ownerIdA));
         expect(historicalAnswer).toEqual(liveBefore);
@@ -2238,8 +2263,16 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const sealedA = yield* historyA.at(point.id);
         expect(Option.isSome(sealedA)).toBe(true);
         if (Option.isSome(sealedA)) {
+          const sealedDoc = { rooms: [{ id: "r1", cfm: 400 }] };
+          const sealedBytes = encoder.encode(JSON.stringify(sealedDoc));
           expect(sealedA.value.work).toEqual([
-            { key: ROOMS_WORK, revision: 1, doc: { rooms: [{ id: "r1", cfm: 400 }] } },
+            {
+              key: ROOMS_WORK,
+              revision: 1,
+              sha256: sha256Hex(sealedBytes),
+              sizeBytes: sealedBytes.byteLength,
+              doc: sealedDoc,
+            },
           ]);
         }
 
@@ -2268,7 +2301,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               .value({
                 read: "gate3.snapshot",
                 args: { target: DOC, homeId: userHomeA.homeId },
-                at: point.id,
+                selection: savedAt(point.id),
               })
               .pipe(Effect.provideService(RequestIdentity, ownerIdB)),
           ),
@@ -2276,12 +2309,142 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         expect(yield* Ref.get(liveReadCountB)).toBe(0);
       }),
   );
+});
 
+/* ── J2 · One host selection rule, immutable retained inputs ──────────────────────────────── */
+
+const IDENTITY_16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const LINK_DOC: DocumentKey = documentKeySchema.parse(
+  "cloud:model-22222222-2222-2222-2222-222222222222",
+);
+const OTHER_DOC: DocumentKey = documentKeySchema.parse(
+  "cloud:model-33333333-3333-3333-3333-333333333333",
+);
+const SPACE_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
+const LINK_AT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1];
+const SEEN_OMISSION = { subject: "duct-7", reason: "outside-reach" };
+const RECIPE = "c".repeat(64);
+
+/**
+ * One replayable capture of `DOC` at `SPACE_BASIS` with a host and one linked source. A capture's
+ * ID is its manifest digest, so reach, omissions, the link's revision and transform, time and
+ * origin each make a distinct observation.
+ */
+const spaceCapture = (o: {
+  readonly observedAt: string;
+  readonly reach: ReadonlyArray<number>;
+  readonly omissions: ReadonlyArray<unknown>;
+  readonly linkRevision?: number;
+  readonly linkToHost?: ReadonlyArray<number>;
+  readonly origin?: SelectionOrigin;
+}): SpaceCapture => {
+  const linkBasis = {
+    key: LINK_DOC,
+    source: LINK_DOC,
+    fence: FENCE,
+    revision: o.linkRevision ?? 5,
+  };
+  const region = { hostDocumentKey: DOC, fence: FENCE, revision: 9 };
+  const searched = {
+    ...region,
+    reach: o.reach,
+    rules: { kinds: ["Solid"] },
+    omissions: o.omissions,
+  };
+  return {
+    manifest: {
+      schema: SPACE_OBSERVATION_SCHEMA,
+      origin: o.origin ?? { kind: "observed" },
+      inputSchema: SPACE_SNAPSHOT_INPUT_SCHEMA,
+      ruleVersion: "space-replay/1",
+      observedAt: o.observedAt,
+      host: SPACE_BASIS,
+      sources: [
+        {
+          placement: { hostDocumentKey: DOC, linkUniqueId: null },
+          basis: SPACE_BASIS,
+          availability: "loaded",
+          toHost: IDENTITY_16,
+          openWorksets: "",
+        },
+        {
+          placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
+          basis: linkBasis,
+          availability: "loaded",
+          toHost: o.linkToHost ?? LINK_AT,
+          openWorksets: "",
+        },
+      ],
+      regions: [searched],
+      chunks: [],
+      scene: null,
+      replay: {
+        schemaVersion: 1,
+        observedAt: o.observedAt,
+        ruleVersion: "space-replay/1",
+        region: searched,
+        chunks: [],
+      },
+    },
+    chunks: [],
+    scene: null,
+  };
+};
+
+/**
+ * The `Pe.Space.Runner` process boundary, counted: Gate 3 has no .NET runner, and every refusal
+ * here must happen before one would spawn. It echoes the observation it was asked about.
+ */
+const countingRunner = () => {
+  const asked: SpaceRunnerRequest[] = [];
+  const runner = SpaceRunner.of({
+    replay: (request) =>
+      Effect.sync(() => {
+        asked.push(request);
+        const snapshot = (request.request as { snapshot: { observationId: string } }).snapshot;
+        return {
+          status: "answered",
+          gap: null,
+          provenance: { observationId: snapshot.observationId },
+          route: { replayed: snapshot.observationId },
+        };
+      }),
+  });
+  return { asked, runner };
+};
+
+const askSpace = (
+  host: ComposedHost,
+  runner: SpaceRunner["Service"],
+  input: SpaceQueryInput,
+  point: string | null,
+) =>
+  querySpace(input, point).pipe(
+    Effect.provideService(SpaceRunner, runner),
+    Effect.provideContext(host.ctx),
+  );
+
+const ROUTE_QUESTION = { kind: "route" as const, route: { corridor: [0, 0, 0, 1, 1, 1] } };
+
+/** Boot, run `body`, then close that host's whole scope: the next boot is a restart. */
+const withHost = <A, E>(
+  spec: BootHostSpec,
+  body: (host: ComposedHost) => Effect.Effect<A, E, never>,
+) =>
+  Effect.gen(function* () {
+    const memo = yield* Layer.makeMemoMap;
+    const scope = yield* Scope.make();
+    const exit = yield* Effect.exit(Effect.flatMap(bootHost(spec, memo, scope), body));
+    yield* Scope.close(scope, Exit.void);
+    return yield* exit;
+  });
+
+describe("J2 · one host selection rule over immutable retained inputs", () => {
   effectTest(
-    "a second capture keeps the original 400 CFM reading alongside revision 2 Work at 999 CFM",
+    "the 400 CFM answer keeps its consumed revision 1 beside point 2's revision 2 at 999 CFM, through 300 edits, cache clearing and restart",
     () =>
       Effect.gen(function* () {
-        // Witness the input at evaluation. The saved answer's Work dep names only the key.
+        // Witness the input at evaluation; the stamper must agree with it.
         const revisionsRead = yield* Ref.make<readonly number[]>([]);
         const rooms = defineRead({
           key: "gate3.rooms",
@@ -2293,44 +2456,391 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               return work.doc;
             }),
         });
-        const { a } = yield* bootTwoHosts(
-          { name: "capture", core: { reads: [rooms] } },
-          { name: "independent" },
-        );
-        const owner = yield* identifyOn(a, OWNER);
-        const by = yield* mintWriter(a, owner);
-        const work = Context.get(a.ctx, WorkWrite);
-        const door = Context.get(a.ctx, ReadDoor);
-        const history = Context.get(a.ctx, CheckpointHistory);
+        const durable = makeDurableStorage();
+        const spec: BootHostSpec = { name: "j2-capture", core: { reads: [rooms] }, durable };
         const request = { read: rooms.key, args: { target: DOC } };
         const original = { rooms: [{ id: "r1", cfm: 400 }] };
         const edited = { rooms: [{ id: "r1", cfm: 999 }] };
+        const ref = (revision: number, doc: unknown) => {
+          const bytes = encoder.encode(JSON.stringify(doc));
+          return { key: ROOMS_WORK, revision, sha256: sha256Hex(bytes), sizeBytes: bytes.length };
+        };
+        const consumed = ref(1, original);
+        const captured = ref(2, edited);
 
-        yield* work.put(ROOMS_WORK, { doc: original, expectedRevision: 0 }, by);
-        const answer = yield* door
-          .value(request)
-          .pipe(Effect.provideService(RequestIdentity, owner));
-        expect(answer.value).toEqual(original);
-        expect(readWorks(answer.deps)).toEqual([ROOMS_WORK]);
-        const first = yield* history.record(DOC, { kind: "captured" });
-        yield* work.put(ROOMS_WORK, { doc: edited, expectedRevision: 1 }, by);
-        const second = yield* history.record(DOC, { kind: "captured" });
+        const { answer, first, second } = yield* withHost(spec, (host) =>
+          Effect.gen(function* () {
+            const owner = yield* identifyOn(host, OWNER);
+            const by = yield* mintWriter(host, owner);
+            const work = Context.get(host.ctx, WorkWrite);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            yield* work.put(ROOMS_WORK, { doc: original, expectedRevision: 0 }, by);
+            const answer = yield* Context.get(host.ctx, ReadDoor)
+              .value(request)
+              .pipe(Effect.provideService(RequestIdentity, owner));
+            expect(answer.value).toEqual(original);
+            const first = yield* history.record(DOC, { kind: "captured" });
+            yield* work.put(ROOMS_WORK, { doc: edited, expectedRevision: 1 }, by);
+            const second = yield* history.record(DOC, { kind: "captured" });
 
-        for (const [point, revision, doc] of [
-          [first, 1, original],
-          [second, 2, edited],
-        ] as const) {
-          const saved = Option.getOrThrow(yield* history.at(point.id));
-          expect(saved.work).toEqual([{ key: ROOMS_WORK, revision, doc }]);
-          expect(saved.publications).toEqual([
-            { read: rooms.key, argsKey: canonicalRouteInput(request.args), answer },
-          ]);
-          const replay = yield* door
-            .value({ ...request, at: point.id })
-            .pipe(Effect.provideService(RequestIdentity, owner));
-          expect(replay).toEqual(answer);
-        }
+            // > 256 Work edits: the undo tail is pruned; neither retained revision depends on it.
+            for (let revision = 2; revision < 302; revision++)
+              yield* work.put(
+                ROOMS_WORK,
+                { doc: { rooms: [{ id: "r1", cfm: revision }] }, expectedRevision: revision },
+                by,
+              );
+            const tail = yield* Context.get(host.ctx, WorkRead)
+              .history(ROOMS_WORK)
+              .pipe(Effect.provide(feedDepsSink));
+            expect(tail.length).toBeLessThanOrEqual(256);
+            expect(tail.some((edit) => edit.revision <= 2)).toBe(false);
+
+            // Cache clearing: every disposable row and byte goes; History owns none of them.
+            const cache = Context.get(host.ctx, HeavyReadCache);
+            yield* cache.put(
+              cacheKey(HEAVY_READ_KINDS.schedule, DOC, "j2"),
+              jsonCacheCodec<unknown>(),
+              { rows: 1 },
+            );
+            expect(yield* cache.invalidateScope(DOC)).toBe(1);
+            expect((yield* cache.reclaim).blobs).toBe(1);
+            return { answer, first, second };
+          }),
+        );
+
+        // Restart: fresh layers, a fresh cache and journal, over the same pe.db and CAS.
+        yield* withHost(spec, (host) =>
+          Effect.gen(function* () {
+            const owner = yield* identifyOn(host, OWNER);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            const door = Context.get(host.ctx, ReadDoor);
+            const atFirst = Option.getOrThrow(yield* history.at(first.id));
+            const atSecond = Option.getOrThrow(yield* history.at(second.id));
+            for (const view of [atFirst, atSecond]) {
+              expect(view.gaps).toEqual([]);
+              // The saved answer keeps the exact Work it consumed, frozen at evaluation.
+              expect(view.publications).toEqual([
+                {
+                  read: rooms.key,
+                  argsKey: canonicalRouteInput(request.args),
+                  answer,
+                  inputs: { work: [consumed], observations: [] },
+                },
+              ]);
+              const replay = yield* door
+                .value({ ...request, selection: savedAt(view.point.id) })
+                .pipe(Effect.provideService(RequestIdentity, owner));
+              expect(replay).toEqual(answer);
+            }
+            // Separately, each point's captured Work.
+            expect(atFirst.work).toEqual([{ ...consumed, doc: original }]);
+            expect(atSecond.work).toEqual([{ ...captured, doc: edited }]);
+            // Point 2 is the honest mismatch: a 400 CFM answer beside 999 CFM intent.
+            expect(atSecond.publications[0]!.inputs.work[0]!.revision).toBe(1);
+            expect(Option.getOrThrow(yield* history.consumedWork(consumed))).toEqual(original);
+            expect(Option.getOrThrow(yield* history.consumedWork(captured))).toEqual(edited);
+
+            // Byte ledger: revision 1 is held once and pinned three times (point 1's captured
+            // Work, and the consumed input of both points' saved answers); revision 2 once.
+            const ledger = yield* Context.get(host.ctx, AuthorityDb)
+              .read((db) =>
+                Object.fromEntries(
+                  db
+                    .select({ ns: historyKv.ns, key: historyKv.key, value: historyKv.value })
+                    .from(historyKv)
+                    .where(inArray(historyKv.ns, ["history_blob_ref", "history_meta"]))
+                    .all()
+                    .map((row) => [row.key, row.value]),
+                ),
+              )
+              .pipe(Effect.orDie);
+            expect(ledger[consumed.sha256]).toBe(`3:${consumed.sizeBytes}`);
+            expect(ledger[captured.sha256]).toBe(`1:${captured.sizeBytes}`);
+          }),
+        );
         expect(yield* Ref.get(revisionsRead)).toEqual([1]);
+      }),
+  );
+
+  effectTest(
+    "point A keeps observation A's omissions after B arrives; only a labelled analysis uses B, and only when its revisions and transforms match",
+    () =>
+      Effect.gen(function* () {
+        const { asked, runner } = countingRunner();
+        yield* withHost({ name: "j2-evidence" }, (host) =>
+          Effect.gen(function* () {
+            const space = Context.get(host.ctx, SpaceObservations);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            const publish = (capture: SpaceCapture) =>
+              Effect.map(space.publish(capture, { standing: "dated" }), (p) => p.record);
+            const a = yield* publish(
+              spaceCapture({
+                observedAt: "2026-12-17T09:00:00.000Z",
+                reach: [0, 0, 0, 10, 10, 10],
+                omissions: [SEEN_OMISSION],
+              }),
+            );
+            const pointA = yield* history.record(DOC, { kind: "captured" });
+            const b = yield* publish(
+              spaceCapture({
+                observedAt: "2026-12-17T10:00:00.000Z",
+                reach: [0, 0, 0, 20, 20, 20],
+                omissions: [],
+              }),
+            );
+            const laterRevision = yield* publish(
+              spaceCapture({
+                observedAt: "2026-12-17T11:00:00.000Z",
+                reach: [0, 0, 0, 20, 20, 20],
+                omissions: [],
+                linkRevision: 6,
+              }),
+            );
+            const moved = yield* publish(
+              spaceCapture({
+                observedAt: "2026-12-17T12:00:00.000Z",
+                reach: [0, 0, 0, 20, 20, 20],
+                omissions: [],
+                linkToHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 41, 0, 0, 1],
+              }),
+            );
+
+            // Reopening point A: its membership is exactly A, and A replays with A's omissions.
+            const view = Option.getOrThrow(yield* history.at(pointA.id));
+            expect(view.observations.map((m) => m.observationId)).toEqual([a.observationId]);
+            const saved = yield* askSpace(
+              host,
+              runner,
+              { observationId: a.observationId, documentKey: DOC, question: ROUTE_QUESTION },
+              pointA.id,
+            );
+            expect(saved).toMatchObject({
+              status: "answered",
+              selection: { intent: "saved", point: pointA.id, laterEvidence: [] },
+            });
+            const replayed = asked.at(-1)!.request as {
+              snapshot: { observationId: string; region: { omissions: unknown[] } };
+            };
+            expect(replayed.snapshot.observationId).toBe(a.observationId);
+            expect(replayed.snapshot.region.omissions).toEqual([SEEN_OMISSION]);
+
+            // B is not point A's evidence: saved intent gaps it without replaying anything.
+            const before = asked.length;
+            const outside = yield* askSpace(
+              host,
+              runner,
+              { observationId: b.observationId, documentKey: DOC, question: ROUTE_QUESTION },
+              pointA.id,
+            );
+            expect([outside.status, outside.gap?.kind]).toEqual(["gap", "outside-point"]);
+            expect(asked.length).toBe(before);
+
+            // A labelled analysis may use B: same host basis, link revision and transform.
+            const analysis = yield* askSpace(
+              host,
+              runner,
+              {
+                observationId: b.observationId,
+                intent: "analysis",
+                question: ROUTE_QUESTION,
+              },
+              pointA.id,
+            );
+            expect(analysis).toMatchObject({
+              status: "answered",
+              selection: {
+                intent: "analysis",
+                point: pointA.id,
+                laterEvidence: [b.observationId],
+              },
+            });
+            expect(asked.length).toBe(before + 1);
+
+            // ... but never evidence read at another link revision or transform.
+            for (const [later, field] of [
+              [laterRevision, "revision"],
+              [moved, "transform"],
+            ] as const) {
+              const refused = yield* askSpace(
+                host,
+                runner,
+                {
+                  observationId: later.observationId,
+                  intent: "analysis",
+                  question: ROUTE_QUESTION,
+                },
+                pointA.id,
+              );
+              expect([refused.status, refused.gap?.kind, refused.gap?.fields]).toEqual([
+                "gap",
+                "incompatible-evidence",
+                [field],
+              ]);
+            }
+            expect(asked.length).toBe(before + 1);
+            // Point A still shows A's original omissions after all of it.
+            const reopened = Option.getOrThrow(
+              yield* space.readVerifiedObservation(a.observationId),
+            );
+            expect(reopened.kind === "verified" && reopened.manifest.regions[0]?.omissions).toEqual(
+              [SEEN_OMISSION],
+            );
+          }),
+        );
+      }),
+  );
+
+  effectTest(
+    "wrong document, trial-as-reality and a verified ID of another model, basis or point all refuse before any replay, even after restart",
+    () =>
+      Effect.gen(function* () {
+        const { asked, runner } = countingRunner();
+        const durable = makeDurableStorage();
+        const spec: BootHostSpec = { name: "j2-refusals", durable };
+        const trialOrigin: SelectionOrigin = {
+          kind: "rehearsal",
+          run: "rehearsal-1",
+          recipeSha256: RECIPE,
+          inputs: [],
+        };
+        const capture = (origin?: SelectionOrigin) =>
+          spaceCapture({
+            observedAt: "2026-12-17T09:00:00.000Z",
+            reach: [0, 0, 0, 10, 10, 10],
+            omissions: [],
+            ...(origin ? { origin } : {}),
+          });
+        const refusalOf = <A>(effect: Effect.Effect<A, Refused>) =>
+          Effect.flip(effect).pipe(Effect.map((r) => ({ status: r.status, problem: r.problem })));
+
+        const { real, trial, pointA, later } = yield* withHost(spec, (host) =>
+          Effect.gen(function* () {
+            const space = Context.get(host.ctx, SpaceObservations);
+            const history = Context.get(host.ctx, CheckpointHistory);
+            const resolver = Context.get(host.ctx, DesignSelectionResolver);
+            const real = (yield* space.publish(capture(), { standing: "dated" })).record;
+            // Identical geometry, rehearsal origin: a distinct record no real lookup reaches.
+            const trial = (yield* space.publish(capture(trialOrigin), { standing: "dated" }))
+              .record;
+            expect(trial.observationId).not.toBe(real.observationId);
+            expect(trial.origin).toEqual(trialOrigin);
+            expect((yield* space.listForDocument(DOC)).map((r) => r.observationId)).toEqual([
+              real.observationId,
+            ]);
+            expect((yield* space.getByBasis(SPACE_BASIS)).map((r) => r.observationId)).toEqual([
+              real.observationId,
+            ]);
+            const pointA = yield* history.record(DOC, { kind: "captured" });
+            const later = (yield* space.publish(
+              spaceCapture({
+                observedAt: "2026-12-17T10:00:00.000Z",
+                reach: [0, 0, 0, 20, 20, 20],
+                omissions: [],
+              }),
+              { standing: "dated" },
+            )).record;
+            // The point's membership holds only observed reality.
+            expect(
+              Option.getOrThrow(yield* history.at(pointA.id)).observations.map(
+                (m) => m.observationId,
+              ),
+            ).toEqual([real.observationId]);
+
+            // (a) Wrong document: a point of DOC never answers for another document.
+            expect(yield* refusalOf(resolver.point(savedAt(pointA.id, OTHER_DOC)))).toEqual({
+              status: 409,
+              problem: "selection.document-mismatch",
+            });
+            expect(
+              yield* refusalOf(resolver.savedWork(savedAt(pointA.id, OTHER_DOC), "rooms")),
+            ).toEqual({ status: 409, problem: "selection.document-mismatch" });
+            expect(
+              yield* refusalOf(
+                askSpace(
+                  host,
+                  runner,
+                  {
+                    observationId: real.observationId,
+                    documentKey: OTHER_DOC,
+                    question: ROUTE_QUESTION,
+                  },
+                  pointA.id,
+                ),
+              ),
+            ).toEqual({ status: 409, problem: "selection.document-mismatch" });
+            return { real, trial, pointA, later };
+          }),
+        );
+
+        // Restart, then (b) and (c) on fresh layers over the same pe.db and CAS.
+        yield* withHost(spec, (host) =>
+          Effect.gen(function* () {
+            const space = Context.get(host.ctx, SpaceObservations);
+            const owner = yield* identifyOn(host, OWNER);
+            // The read door's own check: args naming DOC under a selection of another document.
+            expect(
+              yield* refusalOf(
+                Context.get(host.ctx, ReadDoor)
+                  .value({
+                    read: "gate3.snapshot",
+                    args: { target: DOC },
+                    selection: savedAt(pointA.id, OTHER_DOC),
+                  })
+                  .pipe(Effect.provideService(RequestIdentity, owner)),
+              ),
+            ).toEqual({ status: 409, problem: "selection.document-mismatch" });
+
+            // (b) A rehearsal by its exact ID never answers as observed reality, live or at a point.
+            for (const point of [null, pointA.id])
+              expect(
+                yield* refusalOf(
+                  askSpace(
+                    host,
+                    runner,
+                    {
+                      observationId: trial.observationId,
+                      documentKey: DOC,
+                      question: ROUTE_QUESTION,
+                    },
+                    point,
+                  ),
+                ),
+              ).toEqual({ status: 409, problem: "selection.trial-not-reality" });
+            expect((yield* space.listForDocument(DOC)).map((r) => r.observationId)).toEqual([
+              later.observationId,
+              real.observationId,
+            ]);
+
+            // (c) A verified observation ID paired with another model, basis or point.
+            const verified = Option.getOrThrow(
+              yield* space.readVerifiedObservation(real.observationId),
+            );
+            expect(verified.kind).toBe("verified");
+            const gaps = [
+              [{ observationId: real.observationId, documentKey: OTHER_DOC }, null],
+              [
+                { observationId: real.observationId, basis: { ...SPACE_BASIS, revision: 10 } },
+                null,
+              ],
+              [{ observationId: later.observationId, documentKey: DOC }, pointA.id],
+            ] as const;
+            const kinds: Array<unknown> = [];
+            for (const [input, point] of gaps) {
+              const result = yield* askSpace(
+                host,
+                runner,
+                { ...input, question: ROUTE_QUESTION },
+                point,
+              );
+              expect([result.status, result.answer]).toEqual(["gap", null]);
+              kinds.push(result.gap?.kind);
+            }
+            expect(kinds).toEqual(["other-document", "other-basis", "outside-point"]);
+          }),
+        );
+        // Not one refusal reached the runner.
+        expect(asked.length).toBe(0);
       }),
   );
 });
