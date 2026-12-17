@@ -14,7 +14,7 @@
  * 3. Host down: an identical-content sync and a missed capture, delivered twice. Restarted with Revit
  *    closed, then again after the disposable caches are wiped: everything answers with zero exchanges.
  */
-import { bindWork, documentKeySchema, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
+import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { createCasStore } from "@pe/host-internal/cas";
@@ -91,7 +91,7 @@ const imported = async (stateDir: string) => {
   const deadline = Date.now() + 10_000;
   while (readdirSync(spoolOf(stateDir)).some((f) => f !== "rejected")) {
     if (Date.now() > deadline)
-      throw new Error(`Spool not imported: ${readdirSync(spoolOf(stateDir))}`);
+      throw new Error(`Spool not imported: ${readdirSync(spoolOf(stateDir)).join(", ")}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 };
@@ -311,6 +311,9 @@ test("J10: the Timeline, Decision Compare and sync impact join by ID and survive
     // A point of another document is refused by name, never resolved against this one.
     const foreign = await call(host, "decision.compare", { ...ab, document: local1 }, 409);
     expect(foreign.error.code).toBe("selection.document-mismatch");
+    // The operation row decodes the request: an unknown side or a non-UUID sync id never runs.
+    await call(host, "decision.compare", { ...ab, left: { kind: "today" } }, 400);
+    await call(host, "document.sync.impact", { before: "s1", after: s1, document: DOC }, 400);
 
     // ── Offline at the point, then C forked from it. ──
     const atPoint = await call(

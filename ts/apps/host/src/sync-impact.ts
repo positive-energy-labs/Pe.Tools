@@ -13,18 +13,20 @@
  */
 import {
   SPACE_PROPOSALS_ROUTE,
+  documentKeySchema,
   subjectOf,
-  type SyncImpactRequest,
-  type SyncImpactResult,
+  type DocumentBasisRef,
 } from "@pe/host-contracts/agent";
-import { querySpace, SpaceObservations } from "@pe/host-core";
+import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
+import { querySpace, Refused, SpaceObservations } from "@pe/host-core";
 import { DesignAlternatives } from "@pe/host-core/history";
 import { keptPins } from "@pe/host-core/selection";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import { compareSyncOccurrences } from "./sync-store.ts";
 
-type Compared = Extract<SyncImpactResult, { status: "compared" }>;
+type SyncImpactRequest = OpRequestOf<"document.sync.impact">;
+type Compared = Extract<OpResponseOf<"document.sync.impact">, { status: "compared" }>;
 type SyncImpactFinding = Compared["affectedAlternatives"][number]["findings"][number];
 type SyncSweepCheck = Compared["affectedAlternatives"][number]["checks"][number];
 type Synced = { uniqueId: string; elementId: number; change: SyncImpactFinding["change"] };
@@ -80,6 +82,7 @@ const hostObstructions = (obstructions: ReadonlyArray<unknown>) =>
       : [];
   });
 
+const text = (value: unknown) => (typeof value === "string" ? value : null);
 const describe = (s: Synced) => `${s.change} element ${s.uniqueId} (#${s.elementId})`;
 const feet = (value: number | null) => (value === null ? "no clearance value" : `${value} ft`);
 
@@ -121,7 +124,7 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
     const answer = result.status === "answered" ? sweepSchema.safeParse(result.answer) : null;
     const gap =
       result.status === "gap"
-        ? `${String(result.gap?.kind ?? "gap")}: ${String(result.gap?.reason ?? "")}`
+        ? `${text(result.gap?.kind) ?? "gap"}: ${text(result.gap?.reason) ?? ""}`
         : answer?.success
           ? null
           : "The clearance answer could not be read.";
@@ -136,10 +139,18 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
     } satisfies SyncSweepCheck;
   });
 
-  const affectedAlternatives: Compared["affectedAlternatives"] = [];
-  const otherAlternatives: Compared["otherAlternatives"] = [];
+  const affectedAlternatives: Array<Compared["affectedAlternatives"][number]> = [];
+  const otherAlternatives: Array<Compared["otherAlternatives"][number]> = [];
   const store = yield* DesignAlternatives;
-  for (const summary of yield* store.list(request.document)) {
+  // The row carries the document key as a string (the root contract cannot name the agent brand).
+  const document = documentKeySchema.safeParse(request.document);
+  if (!document.success)
+    return yield* new Refused({
+      problem: "sync.impact-invalid",
+      status: 400,
+      message: `Not a document key: ${request.document}`,
+    });
+  for (const summary of yield* store.list(document.data)) {
     const view = yield* store.get(summary.alternativeId, summary.latest);
     const alternative = {
       id: view.alternativeId,
@@ -292,8 +303,8 @@ const hasSweepable = (
 
 /** The captures a selector names, when no sweep ran to report them. */
 const observedAt = Effect.fn("SyncHandoff.impactObservation")(function* (
-  selector: { observationId: string } | { basis: Compared["afterBasis"] },
-  afterBasis: Compared["afterBasis"],
+  selector: { observationId: string } | { basis: DocumentBasisRef },
+  afterBasis: DocumentBasisRef,
 ) {
   const observations = yield* SpaceObservations;
   const records =
@@ -303,7 +314,7 @@ const observedAt = Effect.fn("SyncHandoff.impactObservation")(function* (
   const [newest] = records;
   return newest
     ? {
-        observationIds: records.map((r) => r.observationId as string),
+        observationIds: records.map((r) => r.observationId),
         observedAt: newest.observedAt,
       }
     : null;

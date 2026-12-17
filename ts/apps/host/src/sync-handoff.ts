@@ -23,7 +23,7 @@
  * `SyncSpool.SettleAbandoned`). A wall-clock deadline here once recorded slow captures as lost and
  * orphaned the late files.
  */
-import { documentBasisSchema, type DocumentKey } from "@pe/host-contracts/agent";
+import { documentBasisSchema } from "@pe/host-contracts/agent";
 import { AuthorityDb, BlobStore, Refused, sha256Hex } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { Clock, type Context, Effect } from "effect";
@@ -291,7 +291,6 @@ export const importSyncSpool = Effect.fn("SyncHandoff.import")(function* (
   hooks: ImportHooks = {},
 ): Effect.fn.Return<ImportReport, Refused, AuthorityDb | BlobStore> {
   const authority = yield* AuthorityDb;
-  const blobs = yield* BlobStore;
   const io = <A>(label: string, f: () => Promise<A>) =>
     Effect.tryPromise({
       try: f,

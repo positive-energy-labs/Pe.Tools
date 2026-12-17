@@ -17,15 +17,15 @@
  * Portable: no Node module.
  */
 import {
+  documentKeySchema,
   jsonValue,
   parseWorkKey,
   spacePinSchema,
-  type DecisionCompareRequest,
-  type DecisionCompareResult,
   type DocumentKey,
   type JsonValue,
   type WorkKey,
 } from "@pe/host-contracts/agent";
+import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { and, eq, gte, lt } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import type { z } from "zod";
@@ -46,11 +46,20 @@ import { workContentBytes } from "./inputs.ts";
 import { DesignSelectionResolver } from "./resolver.ts";
 import { OBSERVED, observedLabel } from "./schema.ts";
 
-type View = DecisionCompareResult["left"];
+type DecisionCompareRequest = OpRequestOf<"decision.compare">;
+type DecisionCompareResult = OpResponseOf<"decision.compare">;
 type CompareSide = DecisionCompareRequest["left"];
+type Wire = DecisionCompareResult["left"];
+/** One side as resolved here: the wire view, its Work keys and pins still typed for the diff. */
+type View = Omit<Wire, "pins" | "work"> & {
+  readonly pins: ReadonlyArray<PinRead>;
+  readonly work: ReadonlyArray<ReturnType<typeof work>>;
+};
+type PinRead = Effect.Success<ReturnType<typeof pinRead>>;
 type WorkChange = DecisionCompareResult["diff"]["workChanges"][number];
 type MeasurementChange = DecisionCompareResult["diff"]["measurementChanges"][number];
-type Side = View["side"];
+type Side = Wire["side"];
+type SideGap = Side["gaps"][number];
 type Question = NonNullable<DecisionCompareRequest["question"]>;
 type Pin = z.output<typeof spacePinSchema>;
 
@@ -102,7 +111,7 @@ export const keptPins = Effect.fn("Compare.keptPins")(function* (
 ) {
   const { fetch } = yield* makeAlternativeReader;
   const pins: Pin[] = [];
-  const gaps: Side["gaps"] = [];
+  const gaps: SideGap[] = [];
   for (const kept of evidence) {
     if (kept.kind !== "space-pin") continue;
     const found = yield* fetch(kept.sha256);
@@ -117,13 +126,13 @@ export const keptPins = Effect.fn("Compare.keptPins")(function* (
 
 const pinRead = (pin: Pin) => Effect.map(pinGaps(pin), (gaps) => ({ pin, gaps }));
 
-const work = (key: WorkKey, revision: number | null, doc: unknown) =>
-  ({
-    key,
-    revision,
-    sha256: sha256Hex(workContentBytes(doc)),
-    doc: jsonValue.parse(doc),
-  }) satisfies View["work"][number];
+/** One Work as the side holds it; `sha256` is the stored digest where the owner kept one. */
+const work = (
+  key: WorkKey,
+  revision: number | null,
+  doc: unknown,
+  sha256: string = sha256Hex(workContentBytes(doc)),
+) => ({ key, revision, sha256, doc: jsonValue.parse(doc) }) satisfies Wire["work"][number];
 
 /** A gap the side's question met before anything replayed: no evidence to answer from. */
 const noEvidence = (question: Question, reason: string) => ({
@@ -149,7 +158,7 @@ const pointSide = Effect.fn("Compare.point")(function* (
     origin: OBSERVED,
   });
   const observations = yield* SpaceObservations;
-  const pins: View["pins"] = [];
+  const pins: PinRead[] = [];
   for (const pin of yield* listSpacePins(document)) {
     if (pin.pinnedAtMs > view.point.atMs) continue;
     let sealed = true;
@@ -172,7 +181,7 @@ const pointSide = Effect.fn("Compare.point")(function* (
   };
   return {
     side,
-    work: view.work.map((w) => ({ ...work(w.key, w.revision, w.doc), sha256: w.sha256 })),
+    work: view.work.map((w) => work(w.key, w.revision, w.doc, w.sha256)),
     pins,
     rehearsals: [],
     spatialAnswer: question
@@ -188,7 +197,7 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
 ) {
   const resolver = yield* DesignSelectionResolver;
   const view = yield* (yield* DesignAlternatives).get(selection.alternativeId, selection.revision);
-  const gaps: Side["gaps"] = view.gaps.map((g) => ({ subject: g.subject, reason: g.reason }));
+  const gaps: SideGap[] = view.gaps.map((g) => ({ subject: g.subject, reason: g.reason }));
   // The resolver's own read of this exact revision: another document refuses before anything shows.
   yield* resolver.proposals({ id: view.alternativeId, revision: view.revision }, document).pipe(
     Effect.catchIf(
@@ -212,7 +221,7 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
     );
   const kept = yield* keptPins(view.evidence);
   gaps.push(...kept.gaps);
-  const pins: View["pins"] = [];
+  const pins: PinRead[] = [];
   for (const pin of kept.pins) pins.push(yield* pinRead(pin));
   const outcomes = yield* (yield* RehearsalOutcomes).ofRevision({
     id: view.alternativeId,
@@ -269,7 +278,7 @@ const liveSide = Effect.fn("Compare.live")(function* (
   const current = yield* (yield* AuthorityDb)
     .read((db) => documentWorks(db, document, routes, parseWorkKey))
     .pipe(Effect.mapError(unavailable));
-  const pins: View["pins"] = [];
+  const pins: PinRead[] = [];
   for (const pin of yield* listSpacePins(document)) pins.push(yield* pinRead(pin));
   const newest = yield* newestObserved(document);
   const side: Side = {
@@ -303,27 +312,22 @@ const workChanges = (left: View["work"], right: View["work"]): WorkChange[] => {
   return addresses.flatMap((address): WorkChange[] => {
     const l = left.find((w) => workAddress(w.key) === address);
     const r = right.find((w) => workAddress(w.key) === address);
-    const change: WorkChange = {
-      key: (l ?? r)!.key,
-      presence: l && r ? "both" : l ? "left" : "right",
-      added: [],
-      removed: [],
-      changed: [],
-    };
+    const added: Array<WorkChange["added"][number]> = [];
+    const removed: Array<WorkChange["removed"][number]> = [];
+    const changed: Array<WorkChange["changed"][number]> = [];
     for (const at of changedPaths(l?.doc, r?.doc)) {
       const path = [...at];
       const before = valueAt(l?.doc, path);
       const after = valueAt(r?.doc, path);
-      if (before === undefined) change.added.push({ path, right: jsonValue.parse(after) });
-      else if (after === undefined) change.removed.push({ path, left: jsonValue.parse(before) });
-      else
-        change.changed.push({
-          path,
-          left: jsonValue.parse(before),
-          right: jsonValue.parse(after),
-        });
+      if (before === undefined) added.push({ path, right: jsonValue.parse(after) });
+      else if (after === undefined) removed.push({ path, left: jsonValue.parse(before) });
+      else changed.push({ path, left: jsonValue.parse(before), right: jsonValue.parse(after) });
     }
-    return change.added.length + change.removed.length + change.changed.length ? [change] : [];
+    const presence = l && r ? "both" : l ? "left" : "right";
+    const key = (l ?? r)!.key;
+    return added.length + removed.length + changed.length
+      ? [{ key, presence, added, removed, changed }]
+      : [];
   });
 };
 
@@ -403,13 +407,23 @@ const measurementChanges = (left: View, right: View, question: Question | undefi
 export const compareDecisions = Effect.fn("Selection.compare")(function* (
   request: DecisionCompareRequest,
 ) {
-  const { document, question } = request;
+  const { question } = request;
+  // The row carries document keys as strings (the root contract cannot name the agent brand).
+  const documentOf = (key: string) => {
+    const parsed = documentKeySchema.safeParse(key);
+    return parsed.success
+      ? Effect.succeed(parsed.data)
+      : Effect.fail(refused("compare.invalid", 400, `Not a document key: ${key}`));
+  };
+  const document = yield* documentOf(request.document);
   const resolve = (selection: CompareSide) =>
     selection.kind === "point"
       ? pointSide(document, selection, question)
       : selection.kind === "alternative"
         ? alternativeSide(document, selection, question)
-        : liveSide(selection, selection.document ?? document, question);
+        : Effect.flatMap(documentOf(selection.document ?? document), (live) =>
+            liveSide(selection, live, question),
+          );
   const left = yield* resolve(request.left);
   const right = yield* resolve(request.right);
   return {
