@@ -36,6 +36,7 @@ import {
   stage,
 } from "./space-snapshot-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
+import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
 const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000a1b2c";
@@ -43,6 +44,7 @@ const REAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-00000101";
 /** The producer's digest of the recipe it ran, as native computes it (never the host's). */
 const recipeOf = (body: { kind: string; ductHeal?: unknown }) =>
   sha(new TextEncoder().encode(JSON.stringify([body.kind, body.ductHeal])));
+const RECIPE_SHA = sha(new TextEncoder().encode("native recipe: heal in the worker"));
 const OWN_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 
 /** The trial region as Revit read it inside the rolled-back group: a new duct across the route. */
@@ -308,6 +310,120 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     host = await boot();
     expect(rehearsalRows(host.stateDir)).toEqual(rowsBefore);
     await checkBars();
+  } finally {
+    await host.close();
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("J9 through the host doors: a refusal a detached copy can lift runs in the worker", async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-j9-worker-"));
+  const cli = scriptedCli();
+  const host = await bootSpaceHost({
+    stateRoot,
+    doc: DOC,
+    fence: FENCE,
+    sessions: true,
+    rehearsalWorkerCli: cli.layer,
+    // The person's workshared document: native refuses in place and opens nothing (wire example
+    // `refusedWorkshared`).
+    reply: (key, body) => {
+      if (key !== "rehearsal.run") return null;
+      const request = body as { run: string; alternative: { id: string; revision: number } };
+      return rehearsalOutcome(
+        {
+          run: request.run,
+          recipeSha256: RECIPE_SHA,
+          alternative: request.alternative,
+          documentKey: DOC,
+          openingFence: FENCE,
+          createdUniqueIds: [],
+        },
+        {
+          method: null,
+          state: "refused",
+          route: {
+            kind: "refused",
+            reason: "workshared-file-central",
+            detail: "No detached worker is available; nothing was opened.",
+          },
+          restoration: {
+            opened: false,
+            revisionBefore: 5,
+            revisionAfter: 5,
+            opaque: false,
+            confirmed: false,
+            residue: [],
+            checksPerformed: ["not-opened"],
+          },
+          systems: [],
+          reason: "No detached worker is available; nothing was opened.",
+        },
+      );
+    },
+  });
+  try {
+    const p0 = await host.http("/pe/history", { kind: "captured", document: DOC }, human);
+    const alt = await host.http(
+      "/pe/alternatives",
+      { document: DOC, point: p0.json.id, name: "Worker" },
+      human,
+    );
+    expect(alt.status, alt.text).toBe(200);
+    const alternative = { id: alt.json.alternativeId, revision: 0 };
+    // The worker's detached copy ran it in place; Revit keys the copy as its own document, so its
+    // region is that copy's and never this document's evidence.
+    const region = stage(host.stateDir, {
+      snapshot: trialSnapshot(),
+      chunks: [trialDuct.chunk.bytes],
+    });
+    const run = crypto.randomUUID();
+    cli.script("session start", ok());
+    cli.script("doc open", ok());
+    cli.script(
+      "op run",
+      opRunOk(
+        rehearsalOutcome(
+          {
+            run,
+            recipeSha256: RECIPE_SHA,
+            alternative,
+            documentKey: "doc-detached-copy",
+            openingFence: { incarnationId: "inc-w", openId: "open-w", keyEpoch: 1 },
+            createdUniqueIds: [TRIAL_DUCT],
+          },
+          { region: region.receipt },
+        ),
+      ),
+    );
+    const ran = await host.http(
+      "/call",
+      { key: "rehearsal.run", request: { kind: "duct-heal", alternative, run } },
+      human,
+      { document: DOC },
+    );
+    expect(ran.status, ran.text).toBe(200);
+    expect(ran.json).toMatchObject({ run, state: "confirmed", method: "detached-worker" });
+    // One session exchange, then the worker: warmed over the saved model, the same request sent.
+    expect(host.wire.keys().filter((k) => k === "rehearsal.run")).toHaveLength(1);
+    expect(cli.calls.map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual([
+      "session start",
+      "doc open",
+      "op run",
+    ]);
+    expect(cli.calls[1]).toMatch(/^doc open \/models\/Space.rvt .*--detach/);
+    expect(cli.calls[2]).toContain("op run rehearsal.run");
+    const row = JSON.parse(
+      rehearsalRows(host.stateDir).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
+    );
+    expect(row).toMatchObject({
+      document: DOC,
+      method: "detached-worker",
+      state: "confirmed",
+      observationId: null,
+      createdUniqueIds: [TRIAL_DUCT],
+    });
+    expect(existsSync(region.folder), "the copy's staged region is dropped").toBe(false);
   } finally {
     await host.close();
     rmSync(stateRoot, { recursive: true, force: true });

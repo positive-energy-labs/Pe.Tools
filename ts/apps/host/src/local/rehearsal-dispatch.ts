@@ -8,9 +8,9 @@
  * pinned. The person's open document runs it in place when the native legality gate admits that.
  * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
  * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
- * supervised worker on a detached copy of the saved model, and keeps whatever that run says. Either outcome is ingested
- * (region published as `origin: rehearsal`, then the run row), and the public answer carries no
- * private staging receipt: the region is now stored evidence, addressed through the run.
+ * supervised worker on a detached copy of the saved model. Either outcome is ingested (region
+ * published as `origin: rehearsal`, then the run row), and the public answer is what the host
+ * keeps: its standing, the method it ran, and no private staging receipt.
  */
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
@@ -101,6 +101,14 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const first = answer.body as Outcome;
   const worker = forWorker(first);
   const outcome = worker ? yield* inWorker(bound, target, first) : first;
-  yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
-  return { ...(outcome as Outcome), region: null } satisfies Outcome;
+  const kept = yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
+  // What the host stands behind, not only what Revit claimed: a demoted claim answers `incident`,
+  // a worker run answers `detached-worker`, and the region is stored evidence, never a receipt.
+  return {
+    ...(outcome as Outcome),
+    state: kept.state,
+    method: kept.method,
+    reason: kept.reason,
+    region: null,
+  } satisfies Outcome;
 });
