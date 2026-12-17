@@ -339,6 +339,9 @@ public static class SpaceGeometryChunkCodec {
     }
 }
 
+/// <summary>Outcome of composing multiple compatible <see cref="SpaceObservationSnapshot" />s into one multi-region snapshot.</summary>
+public sealed record SpaceSnapshotComposeResult(SpaceObservationSnapshot? Snapshot, SpaceReplayGap? Gap);
+
 /// <summary>Portable offline spatial replay engine over immutable persisted observations and verified binary chunks.
 /// Shared directly by <c>Pe.Space.Runner</c> (out-of-proc) and Revit C# scripts referencing <c>Pe.Space.dll</c> (in-proc).</summary>
 public static class SpaceReplay {
@@ -362,6 +365,263 @@ public static class SpaceReplay {
         IReadOnlyList<PlacedElementData> Elements
     );
 
+    /// <summary>
+    ///     Composes compatible <see cref="SpaceObservationSnapshot" />s taken at the exact same host document,
+    ///     opening fence, revision, rule version, source set, placement transforms, and open worksets into one
+    ///     multi-region snapshot preserving every exact constituent <see cref="SearchedRegion" />.
+    ///     Refuses incompatible bases, transforms, worksets, or conflicting chunk metadata.
+    /// </summary>
+    public static SpaceSnapshotComposeResult Compose(
+        IReadOnlyList<SpaceObservationSnapshot> snapshots,
+        string? composedObservationId = null
+    ) {
+        static SpaceSnapshotComposeResult Fail(
+            SpaceReplayGapKind kind,
+            string reason,
+            RegionGap? regionGap = null,
+            string? chunkSha = null,
+            Placement? placement = null,
+            string? subjectUniqueId = null
+        ) => new(null, new SpaceReplayGap(kind, reason, regionGap, chunkSha, placement, subjectUniqueId));
+
+        if (snapshots is null || snapshots.Count == 0)
+            return Fail(SpaceReplayGapKind.InvalidSnapshot, "At least one observation snapshot is required for composition.");
+
+        var first = snapshots[0];
+        if (first is null || first.Region is null || first.SchemaVersion != SpaceReplayProtocol.SchemaVersion
+            || first.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(first.Region.HostDocumentKey)
+            || first.Region.Sources is null || first.Region.Omissions is null || first.Region.Rules is null)
+            return Fail(SpaceReplayGapKind.InvalidSnapshot, "Snapshot 0 is missing required schema, frame, or searched region fields.");
+
+        if (snapshots.Count == 1) return new(first, null);
+
+        var baseRegion = first.Region;
+        var baseRuleVersion = string.IsNullOrWhiteSpace(first.RuleVersion)
+            ? SpaceReplayProtocol.DefaultRuleVersion
+            : first.RuleVersion;
+
+        var constituentRegions = new List<SearchedRegion>();
+        var omissions = new List<Omission>();
+        var coverageGaps = new List<CoverageGap>();
+        var chunksBySha = new Dictionary<string, GeometryChunkRef>(StringComparer.OrdinalIgnoreCase);
+        var shaByKey = new Dictionary<ObservationKey, string>();
+
+        var placementOrder = baseRegion.Sources.Select(s => s.Placement).ToList();
+        var mergedElementsByPlacement = placementOrder.ToDictionary(
+            p => p,
+            _ => new Dictionary<string, PlacedElementRef>(StringComparer.Ordinal));
+        var kindByPlacement = new Dictionary<Placement, SourceKind>();
+        var docKeyByPlacement = new Dictionary<Placement, string?>();
+
+        var latestObservedAt = first.ObservedAt;
+
+        for (var sIdx = 0; sIdx < snapshots.Count; sIdx++) {
+            var snap = snapshots[sIdx];
+            if (snap is null || snap.Region is null || snap.SchemaVersion != SpaceReplayProtocol.SchemaVersion
+                || snap.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(snap.Region.HostDocumentKey)
+                || snap.Region.Sources is null || snap.Region.Omissions is null || snap.Region.Rules is null)
+                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} is missing required schema, frame, or searched region fields.");
+
+            var r = snap.Region;
+            if (r.HostDocumentKey != baseRegion.HostDocumentKey)
+                return Fail(SpaceReplayGapKind.OtherDocument,
+                    $"Snapshot {sIdx} targets document '{r.HostDocumentKey}', expected '{baseRegion.HostDocumentKey}'.",
+                    RegionGap.OtherDocument);
+            if (r.Fence != baseRegion.Fence)
+                return Fail(SpaceReplayGapKind.OtherOpening,
+                    $"Snapshot {sIdx} targets a different opening fence than snapshot 0.",
+                    RegionGap.OtherOpening);
+            if (r.Revision != baseRegion.Revision)
+                return Fail(SpaceReplayGapKind.IncompatibleRevision,
+                    $"Snapshot {sIdx} revision {r.Revision} does not match snapshot 0 revision {baseRegion.Revision}.",
+                    RegionGap.IncompleteInterval);
+            var ruleVersion = string.IsNullOrWhiteSpace(snap.RuleVersion)
+                ? SpaceReplayProtocol.DefaultRuleVersion
+                : snap.RuleVersion;
+            if (ruleVersion != baseRuleVersion)
+                return Fail(SpaceReplayGapKind.IncompatibleRevision,
+                    $"Snapshot {sIdx} rule version '{ruleVersion}' does not match '{baseRuleVersion}'.",
+                    RegionGap.IncompleteInterval);
+            if (!SourceObservations.SameSources(r.Sources, baseRegion.Sources))
+                return Fail(SpaceReplayGapKind.IncompatibleRevision,
+                    $"Snapshot {sIdx} sources, transforms, availability, worksets, or revisions do not match snapshot 0.",
+                    RegionGap.IncompleteInterval);
+            if (r.Rules.Representation != baseRegion.Rules.Representation)
+                return Fail(SpaceReplayGapKind.BroaderRules,
+                    $"Snapshot {sIdx} representation '{r.Rules.Representation}' does not match '{baseRegion.Rules.Representation}'.",
+                    RegionGap.BroaderRules);
+
+            if (snap.ObservedAt > latestObservedAt) latestObservedAt = snap.ObservedAt;
+
+            var snapRegions = snap.Regions is { Count: > 0 } ? snap.Regions : [r];
+            foreach (var sub in snapRegions) {
+                if (sub is null || sub.Sources is null || sub.Omissions is null || sub.Rules is null)
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains a null constituent region.");
+                if (sub.HostDocumentKey != baseRegion.HostDocumentKey)
+                    return Fail(SpaceReplayGapKind.OtherDocument, $"Snapshot {sIdx} constituent region targets another document.", RegionGap.OtherDocument);
+                if (sub.Fence != baseRegion.Fence)
+                    return Fail(SpaceReplayGapKind.OtherOpening, $"Snapshot {sIdx} constituent region targets another opening.", RegionGap.OtherOpening);
+                if (sub.Revision != baseRegion.Revision || !SourceObservations.SameSources(sub.Sources, baseRegion.Sources))
+                    return Fail(SpaceReplayGapKind.IncompatibleRevision, $"Snapshot {sIdx} constituent region sources or revision do not match.", RegionGap.IncompleteInterval);
+                constituentRegions.Add(sub);
+                omissions.AddRange(sub.Omissions);
+            }
+            omissions.AddRange(r.Omissions);
+            if (snap.Coverage is not null) coverageGaps.AddRange(snap.Coverage);
+
+            foreach (var chunk in snap.Chunks ?? []) {
+                if (string.IsNullOrWhiteSpace(chunk.Sha256))
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains a chunk with empty SHA-256.");
+                var sha = chunk.Sha256.ToLowerInvariant();
+                if (chunksBySha.TryGetValue(sha, out var existingChunk)) {
+                    if (existingChunk.ByteLength != chunk.ByteLength
+                        || existingChunk.Key != chunk.Key
+                        || existingChunk.Precision != chunk.Precision
+                        || existingChunk.RowCount != chunk.RowCount
+                        || existingChunk.TriangleCount != chunk.TriangleCount
+                        || existingChunk.HasCurves != chunk.HasCurves
+                        || existingChunk.FormatVersion != chunk.FormatVersion)
+                        return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Conflicting chunk metadata for digest '{sha}'.", chunkSha: sha);
+                } else {
+                    if (shaByKey.TryGetValue(chunk.Key, out var otherSha) && !string.Equals(otherSha, sha, StringComparison.OrdinalIgnoreCase))
+                        return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                            $"ObservationKey '{chunk.Key.SourceDocumentKey}/{chunk.Key.UniqueId}' maps to conflicting chunk digests '{otherSha}' and '{sha}'.",
+                            chunkSha: sha);
+                    chunksBySha[sha] = chunk;
+                    shaByKey[chunk.Key] = sha;
+                }
+            }
+
+            var snapSources = snap.Sources ?? [];
+            if (snapSources.Count != baseRegion.Sources.Count)
+                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} source count ({snapSources.Count}) does not match region source count ({baseRegion.Sources.Count}).");
+
+            var seenPlacements = new HashSet<Placement>();
+            foreach (var src in snapSources) {
+                if (!seenPlacements.Add(src.Placement))
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains duplicate placement '{FormatPlacement(src.Placement)}'.", placement: src.Placement);
+                if (!mergedElementsByPlacement.TryGetValue(src.Placement, out var bySubject))
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} references unknown placement '{FormatPlacement(src.Placement)}'.", placement: src.Placement);
+                if (kindByPlacement.TryGetValue(src.Placement, out var existingKind) && existingKind != src.Kind)
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} source kind mismatch on placement '{FormatPlacement(src.Placement)}'.", placement: src.Placement);
+                if (docKeyByPlacement.TryGetValue(src.Placement, out var existingDoc) && existingDoc != src.DocumentKey)
+                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} document key mismatch on placement '{FormatPlacement(src.Placement)}'.", placement: src.Placement);
+                kindByPlacement[src.Placement] = src.Kind;
+                docKeyByPlacement[src.Placement] = src.DocumentKey;
+
+                foreach (var el in src.Elements ?? []) {
+                    if (string.IsNullOrWhiteSpace(el.SubjectUniqueId))
+                        return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} has empty SubjectUniqueId.", placement: src.Placement);
+                    if (bySubject.TryGetValue(el.SubjectUniqueId, out var prev)) {
+                        if (prev.ElementId != el.ElementId)
+                            return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                                $"Conflicting ElementId for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.",
+                                placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+                        if (prev.Outcome == AcquisitionOutcome.Acquired && el.Outcome == AcquisitionOutcome.Acquired
+                            && !string.Equals(prev.ChunkSha256, el.ChunkSha256, StringComparison.OrdinalIgnoreCase))
+                            return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                                $"Conflicting chunk digest for '{el.SubjectUniqueId}' on placement '{FormatPlacement(src.Placement)}'.",
+                                chunkSha: el.ChunkSha256, placement: src.Placement, subjectUniqueId: el.SubjectUniqueId);
+
+                        var chosen = OutcomeSeverity(el.Outcome) < OutcomeSeverity(prev.Outcome) ? el : prev;
+                        var box = prev.HostBox is { } pb && el.HostBox is { } eb
+                            ? pb.Union(eb)
+                            : prev.HostBox ?? el.HostBox;
+                        bySubject[el.SubjectUniqueId] = chosen with { HostBox = box };
+                    } else {
+                        bySubject[el.SubjectUniqueId] = el;
+                    }
+                }
+            }
+        }
+
+        var boxes = constituentRegions.Select(r => r.Reach).ToArray();
+        var unionReach = boxes.Aggregate(Aabb.Empty, static (acc, b) => acc.Union(b));
+        var fillsUnion = BoxCoverage.IsCovered(boxes, unionReach);
+
+        var commonSources = constituentRegions
+            .Select(r => r.Rules.Sources)
+            .Aggregate((a, b) => a.Where(b.Contains).Distinct().ToArray());
+        var commonKinds = constituentRegions
+            .Select(r => r.Rules.Kinds)
+            .Aggregate((a, b) => a.Where(b.Contains).Distinct().ToArray());
+        var restrictedCategories = constituentRegions.Where(r => r.Rules.Categories.Count > 0).ToList();
+        var commonCategories = restrictedCategories.Count == 0
+            ? Array.Empty<string>()
+            : restrictedCategories
+                .Select(r => r.Rules.Categories)
+                .Aggregate((a, b) => a.Where(c => b.Contains(c, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        var commonExclusions = constituentRegions.SelectMany(r => r.Rules.Exclusions).Distinct().ToArray();
+        var commonLayers = constituentRegions.All(r => r.Rules.Layers.SequenceEqual(baseRegion.Rules.Layers))
+            ? baseRegion.Rules.Layers
+            : [];
+        IReadOnlyList<IReadOnlyList<double>> summaryReach = fillsUnion
+            ? [BoxCoverage.BoxCorners(unionReach)]
+            : boxes.Select(b => (IReadOnlyList<double>)BoxCoverage.BoxCorners(b)).ToArray();
+
+        var summaryRules = new Resolved(
+            commonSources,
+            commonCategories,
+            commonKinds,
+            commonLayers,
+            commonExclusions,
+            unionReach,
+            summaryReach,
+            baseRegion.Rules.Representation,
+            constituentRegions.All(r => r.Rules.AcquisitionRequested));
+
+        var summaryRegion = new SearchedRegion(
+            baseRegion.HostDocumentKey,
+            baseRegion.Fence,
+            baseRegion.Revision,
+            unionReach,
+            summaryRules,
+            omissions.Distinct().ToArray(),
+            baseRegion.Sources);
+
+        var mergedSources = new List<PlacedSourceSnapshot>(placementOrder.Count);
+        for (var i = 0; i < placementOrder.Count; i++) {
+            var placement = placementOrder[i];
+            var elements = mergedElementsByPlacement[placement].Values
+                .OrderBy(e => e.SubjectUniqueId, StringComparer.Ordinal)
+                .ToArray();
+            mergedSources.Add(new PlacedSourceSnapshot(
+                i,
+                kindByPlacement[placement],
+                placement,
+                docKeyByPlacement[placement],
+                elements));
+        }
+
+        var idSeed = string.Join("|", snapshots.Select(s => s.ObservationId ?? string.Empty));
+        var obsId = string.IsNullOrWhiteSpace(composedObservationId)
+            ? SpaceGeometryChunkCodec.ComputeSha256Hex(Encoding.UTF8.GetBytes(idSeed))
+            : composedObservationId!;
+
+        var composed = new SpaceObservationSnapshot(
+            SpaceReplayProtocol.SchemaVersion,
+            obsId,
+            latestObservedAt,
+            baseRuleVersion,
+            SpatialEvidence.HostInternalFt,
+            summaryRegion,
+            coverageGaps.Distinct().ToArray(),
+            mergedSources,
+            chunksBySha.Values.ToArray(),
+            constituentRegions);
+        return new(composed, null);
+    }
+
+    private static int OutcomeSeverity(AcquisitionOutcome outcome) => outcome switch {
+        AcquisitionOutcome.Failed => 0,
+        AcquisitionOutcome.Partial => 1,
+        AcquisitionOutcome.Deferred => 2,
+        AcquisitionOutcome.Approximate => 3,
+        AcquisitionOutcome.Acquired => 4,
+        AcquisitionOutcome.Empty => 5,
+        _ => 6
+    };
+
     public static SpaceReplayResponse Execute(
         SpaceReplayRequest request,
         IReadOnlyDictionary<string, byte[]> chunks,
@@ -375,6 +635,30 @@ public static class SpaceReplay {
         var snapshot = request.Snapshot;
         if (snapshot is null || snapshot.Region is null)
             return InvalidSnapshotResponse(request, "Replay request is missing observation snapshot or searched region.", clock);
+
+        if (request.AdditionalSnapshots is { Count: > 0 } additional) {
+            var all = new List<SpaceObservationSnapshot>(1 + additional.Count) { snapshot };
+            all.AddRange(additional);
+            var composed = Compose(all);
+            if (composed.Snapshot is null) {
+                var baseProv = new SpaceReplayProvenance(
+                    snapshot.ObservationId ?? string.Empty,
+                    snapshot.ObservedAt,
+                    snapshot.Region.HostDocumentKey ?? string.Empty,
+                    snapshot.Region.Fence,
+                    snapshot.Region.Revision,
+                    string.IsNullOrWhiteSpace(snapshot.RuleVersion) ? SpaceReplayProtocol.DefaultRuleVersion : snapshot.RuleVersion,
+                    snapshot.SchemaVersion,
+                    snapshot.Region.Sources ?? []);
+                return new SpaceReplayResponse(
+                    SpaceReplayProtocol.SchemaVersion,
+                    SpaceReplayStatus.Gap,
+                    baseProv,
+                    composed.Gap,
+                    ReplayMs: clock.Elapsed.TotalMilliseconds);
+            }
+            snapshot = composed.Snapshot;
+        }
 
         var region = snapshot.Region;
         var provenance = new SpaceReplayProvenance(
@@ -409,6 +693,28 @@ public static class SpaceReplay {
             || snapshot.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(region.HostDocumentKey)
             || region.Sources is null || region.Omissions is null || region.Rules is null)
             return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity, timestamp, frame, or region fields.");
+
+        // Validate optional multi-region extent list against the primary region before evaluating any question.
+        IReadOnlyList<SearchedRegion> effectiveRegions;
+        if (snapshot.Regions is not null) {
+            if (snapshot.Regions.Count == 0)
+                return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot has an empty Regions list.");
+            foreach (var sub in snapshot.Regions) {
+                if (sub is null || sub.Sources is null || sub.Omissions is null || sub.Rules is null)
+                    return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot contains an invalid constituent region.");
+                if (sub.HostDocumentKey != region.HostDocumentKey)
+                    return Gap(SpaceReplayGapKind.OtherDocument, "Constituent region targets a different host document.", RegionGap.OtherDocument);
+                if (sub.Fence != region.Fence)
+                    return Gap(SpaceReplayGapKind.OtherOpening, "Constituent region targets a different opening fence.", RegionGap.OtherOpening);
+                if (sub.Revision != region.Revision || !SourceObservations.SameSources(sub.Sources, region.Sources))
+                    return Gap(SpaceReplayGapKind.IncompatibleRevision, "Constituent region sources, transforms, worksets, or revision disagree with snapshot region.", RegionGap.IncompleteInterval);
+                if (!region.Reach.Contains(sub.Reach))
+                    return Gap(SpaceReplayGapKind.InvalidSnapshot, "Constituent region reach exceeds primary snapshot bounding reach.");
+            }
+            effectiveRegions = snapshot.Regions;
+        } else {
+            effectiveRegions = [region];
+        }
 
         // 1. Caller expectations: refuse document/opening/revision/source mismatches explicitly (never mosaic revisions).
         if (request.ExpectedDocumentKey is not null && request.ExpectedDocumentKey != region.HostDocumentKey)
@@ -570,7 +876,7 @@ public static class SpaceReplay {
                     rowTriOffsets.Add(offset);
                     offset += placedRow.Triangles;
                     if (placedRow.Triangles > 0)
-                        elementBox = Union(elementBox, placedRow.Box);
+                        elementBox = elementBox.Union(placedRow.Box);
                 }
                 tris.AddRange(placed.Triangles);
                 elements.Add(new PlacedElementData(el, rowStart, placed.Rows.Length, triStart, placed.Triangles.Length,
@@ -594,10 +900,10 @@ public static class SpaceReplay {
             return Gap(SpaceReplayGapKind.UnsupportedQuestion, "Replay request has no question.");
 
         return question.Kind switch {
-            SpaceReplayQuestionKind.Route => ExecuteRoute(snapshot, provenance, region, replayedSources, question.Route, clock, Gap, cancellation),
-            SpaceReplayQuestionKind.Clearance => ExecuteClearance(snapshot, provenance, region, replayedSources, allAcquisitions, question.Clearance, clock, Gap, cancellation),
-            SpaceReplayQuestionKind.Containment => ExecuteContainment(snapshot, provenance, region, replayedSources, allAcquisitions, question.Containment, clock, Gap, cancellation),
-            SpaceReplayQuestionKind.Corridor => ExecuteCorridor(snapshot, provenance, region, replayedSources, allAcquisitions, question.Corridor, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Route => ExecuteRoute(snapshot, provenance, region, effectiveRegions, replayedSources, question.Route, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Clearance => ExecuteClearance(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Clearance, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Containment => ExecuteContainment(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Containment, clock, Gap, cancellation),
+            SpaceReplayQuestionKind.Corridor => ExecuteCorridor(snapshot, provenance, region, effectiveRegions, replayedSources, allAcquisitions, question.Corridor, clock, Gap, cancellation),
             _ => Gap(SpaceReplayGapKind.UnsupportedQuestion, $"Unsupported replay question kind '{question.Kind}'.")
         };
     }
@@ -606,6 +912,7 @@ public static class SpaceReplay {
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
         SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> replayedSources,
         RouteRequest? routeRequest,
         Stopwatch clock,
@@ -631,11 +938,11 @@ public static class SpaceReplay {
             [],
             [],
             corridor,
-            [BoxCorners(corridor)],
+            [BoxCoverage.BoxCorners(corridor)],
             "native-mesh",
             AcquisitionRequested: true);
 
-        if (VerifyReachAndOmissions(snapshot, region, replayedSources, corridor, askedRules, gap) is { } coverageGap)
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, corridor, askedRules, gap) is { } coverageGap)
             return coverageGap;
 
         // Reconstruct exact corridor-scoped sources and SpatialEvidence ONLY AFTER proving full reach & zero omissions.
@@ -726,6 +1033,7 @@ public static class SpaceReplay {
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
         SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> replayedSources,
         List<Acquisition> allAcquisitions,
         SweepClearanceRequest? req,
@@ -746,7 +1054,7 @@ public static class SpaceReplay {
         var sweep = new SweepPath(points, req.WidthFt, req.HeightFt, req.ClearanceFt);
         var askedRules = BuildAskedRules(region, replayedSources, filter, sweep.Scope, sweep.Reach);
 
-        if (VerifyReachAndOmissions(snapshot, region, replayedSources, sweep.Scope, askedRules, gap) is { } coverageGap)
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, sweep.Scope, askedRules, gap) is { } coverageGap)
             return coverageGap;
 
         var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
@@ -824,6 +1132,7 @@ public static class SpaceReplay {
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
         SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> replayedSources,
         List<Acquisition> allAcquisitions,
         PointContainmentRequest? req,
@@ -841,7 +1150,7 @@ public static class SpaceReplay {
         var pointBox = new Aabb(point.X, point.Y, point.Z, point.X, point.Y, point.Z);
         var askedRules = BuildAskedRules(region, replayedSources, filter, pointBox, null);
 
-        if (VerifyReachAndOmissions(snapshot, region, replayedSources, pointBox, askedRules, gap) is { } coverageGap)
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, pointBox, askedRules, gap) is { } coverageGap)
             return coverageGap;
 
         var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
@@ -873,6 +1182,7 @@ public static class SpaceReplay {
         SpaceObservationSnapshot snapshot,
         SpaceReplayProvenance provenance,
         SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> replayedSources,
         List<Acquisition> allAcquisitions,
         CorridorQueryRequest? req,
@@ -888,7 +1198,7 @@ public static class SpaceReplay {
         catch (Exception ex) { return gap(SpaceReplayGapKind.UnsupportedQuestion, $"Invalid filter: {ex.Message}", null, null, null, null); }
 
         var askedRules = BuildAskedRules(region, replayedSources, filter, box, null);
-        if (VerifyReachAndOmissions(snapshot, region, replayedSources, box, askedRules, gap) is { } coverageGap)
+        if (VerifyReachAndOmissions(snapshot, region, effectiveRegions, replayedSources, box, askedRules, gap) is { } coverageGap)
             return coverageGap;
 
         var activeSources = replayedSources.Where(s => filter.Wants(s.Kind)).ToList();
@@ -925,6 +1235,7 @@ public static class SpaceReplay {
     private static SpaceReplayResponse? VerifyReachAndOmissions(
         SpaceObservationSnapshot snapshot,
         SearchedRegion region,
+        IReadOnlyList<SearchedRegion> effectiveRegions,
         List<ReplayedSource> replayedSources,
         Aabb askedReach,
         Resolved askedRules,
@@ -939,7 +1250,7 @@ public static class SpaceReplay {
             [],
             region.Sources);
 
-        if (region.CoverageGap(asked) is { } regionGap) {
+        if (effectiveRegions.CoverageGap(asked) is { } regionGap) {
             var (kind, reason) = regionGap switch {
                 RegionGap.OtherDocument => (SpaceReplayGapKind.OtherDocument, "Question targets a different document than the persisted observation."),
                 RegionGap.OtherOpening => (SpaceReplayGapKind.OtherOpening, "Question targets a different opening fence than the persisted observation."),
@@ -952,12 +1263,27 @@ public static class SpaceReplay {
             return gap(kind, reason, regionGap, null, null, null);
         }
 
-        // Refuse any snapshot-level coverage gap that isn't already explicitly bounded outside askedReach.
-        if (snapshot.Coverage is { Count: > 0 } coverageGaps) {
-            var first = coverageGaps[0];
+        if (region.HasWithholdingOmission(askedReach)) {
             return gap(SpaceReplayGapKind.Omitted,
-                $"Persisted observation records coverage gap ({first.Reason}, count={first.Count}) on placement '{FormatPlacement(first.Placement)}'.",
-                RegionGap.Omitted, null, first.Placement, first.SubjectUniqueId);
+                "Persisted observation has an intersecting, unlocated, or partial-geometry omission.",
+                RegionGap.Omitted, null, null, null);
+        }
+
+        // Refuse any snapshot-level coverage gap that isn't explicitly proven located strictly outside askedReach.
+        if (snapshot.Coverage is { Count: > 0 } coverageGaps) {
+            var allOmissions = effectiveRegions.SelectMany(r => r.Omissions).Concat(region.Omissions).ToArray();
+            foreach (var cg in coverageGaps) {
+                var boundedOutside = cg.SubjectUniqueId is not null
+                    && cg.Reason is not (CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested)
+                    && allOmissions.Where(o => o.Placement == cg.Placement && o.SubjectUniqueId == cg.SubjectUniqueId)
+                        is var matching && matching.Any()
+                    && matching.All(o => o.Box is { } b && !b.Overlaps(askedReach));
+                if (!boundedOutside) {
+                    return gap(SpaceReplayGapKind.Omitted,
+                        $"Persisted observation records coverage gap ({cg.Reason}, count={cg.Count}) on placement '{FormatPlacement(cg.Placement)}'.",
+                        RegionGap.Omitted, null, cg.Placement, cg.SubjectUniqueId);
+                }
+            }
         }
 
         // Refuse any non-acquired/non-empty placed element whose extent is unknown or overlaps askedReach.
@@ -1042,7 +1368,7 @@ public static class SpaceReplay {
         var kinds = filter.Kinds ?? [PrimKind.Solid, PrimKind.Mesh];
         IReadOnlyList<IReadOnlyList<double>> reach = reachPolys is { Count: > 0 }
             ? reachPolys.Select(poly => (IReadOnlyList<double>)poly.SelectMany(v => v.ToArray()).ToArray()).ToArray()
-            : [BoxCorners(scope)];
+            : [BoxCoverage.BoxCorners(scope)];
         return new Resolved(
             sources,
             filter.Categories ?? [],
@@ -1088,24 +1414,6 @@ public static class SpaceReplay {
     private static Handle ToHandle(ReplayedSource src, PrimRow row) =>
         new(src.DocumentKey, row.ElementId, row.UniqueId, null, row.Category, row.Kind,
             row.Layer, row.Extrusion, row.HeightRole, src.Placement.LinkUniqueId);
-
-    private static double[] BoxCorners(Aabb box) => [
-        box.MinX, box.MinY, box.MinZ,
-        box.MinX, box.MinY, box.MaxZ,
-        box.MinX, box.MaxY, box.MinZ,
-        box.MinX, box.MaxY, box.MaxZ,
-        box.MaxX, box.MinY, box.MinZ,
-        box.MaxX, box.MinY, box.MaxZ,
-        box.MaxX, box.MaxY, box.MinZ,
-        box.MaxX, box.MaxY, box.MaxZ
-    ];
-
-    private static Aabb Union(Aabb a, Aabb b) =>
-        a == Aabb.Empty ? b
-        : b == Aabb.Empty ? a
-        : new Aabb(
-            Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY), Math.Min(a.MinZ, b.MinZ),
-            Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
 
     private static bool TryReadPoint(double[]? p, out Vec3 result) {
         result = default;

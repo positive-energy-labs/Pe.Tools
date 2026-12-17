@@ -71,13 +71,13 @@ public static class Scene {
             if (document.GetElement(id.ToElementId()) is not { } element || world.Partitions[0].SceneBounds(element) is not { } box) continue;
             var run = ReadRun(element, Transform.Identity);
             if (run is not null) box = Oriented.Bounds(run);
-            plannedMembers.Add((id, box, run is null ? Corners(box.Expand(request.ContextPaddingFt)) : Corners(run, request.ContextPaddingFt)));
+            plannedMembers.Add((id, box, run is null ? box.Expand(request.ContextPaddingFt).Corners() : Corners(run, request.ContextPaddingFt)));
         }
-        var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, Union);
+        var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.Box.Expand(request.ContextPaddingFt)).Aggregate(Aabb.Empty, SpatialBounds.Union);
         var plannedReach = Reach(plannedMembers, request.ContextPaddingFt, out var plannedDetached);
-        if (request.Bounds is { } explicitPlan) plannedReach = [Corners(explicitPlan)];
+        if (request.Bounds is { } explicitPlan) plannedReach = [explicitPlan.Corners()];
         var plans = Timed("plan", () => world.Partitions.Select(p => context == SceneContextRepresentation.None
-            ? ReachPlan.Empty(p) : p.Plan(plannedReach, Corners(plannedBound))).ToList());
+            ? ReachPlan.Empty(p) : p.Plan(plannedReach, plannedBound.Corners())).ToList());
         var hostPlan = plans[0];
         var hostIds = hostPlan.Keep.Concat(ids.Select(id => id.ToElementId()).Where(id => document.GetElement(id) is not null)).Distinct().ToArray();
         plans[0] = hostPlan with { Keep = hostIds, Counted = hostPlan.Counted + hostIds.Length - hostPlan.Keep.Count };
@@ -168,14 +168,14 @@ public static class Scene {
                 if (run is not null && bounds is { } runBounds) {
                     var representedBounds = Oriented.Bounds(run);
                     runs.Add((world.Partitions[0], element, representedBounds, run));
-                    focusBounds = Union(focusBounds, representedBounds);
+                    focusBounds = focusBounds.Union(representedBounds);
                     continue;
                 }
                 if (bounds is { } frameBounds && request.ContextRepresentation != SceneContextRepresentation.Meshes) {
                     var frame = overview ? OverviewBox(frameBounds) : oriented.Family(element, world.Partitions[0].Transform, world.Partitions[0].DocumentKey);
                     if (frame is not null) {
                         frames.Add((element, frameBounds, frame));
-                        focusBounds = Union(focusBounds, frameBounds);
+                        focusBounds = focusBounds.Union(frameBounds);
                         if (overview) unavailable.Add(new SceneUnavailableElement(id, element.UniqueId, element.Category?.Name,
                             "Overview uses bounding box; native family geometry is not acquired."));
                         continue;
@@ -200,7 +200,7 @@ public static class Scene {
                 var focusCategory = element.Category?.Id.Value();
                 foreach (var row in captured.Rows) {
                     focus.Add((world.Partitions[0], row, captured.Triangles, focusCategory));
-                    focusBounds = Union(focusBounds, row.Box);
+                    focusBounds = focusBounds.Union(row.Box);
                 }
             }
             if (ids.Count > 0 && focus.Count + runs.Count + frames.Count == 0 && crop is null)
@@ -210,8 +210,8 @@ public static class Scene {
             // so each reach outline is clamped to it in each source's frame: a diagonal run's oriented box poked past it.
             XYZ[] bound = [];
             if (context != SceneContextRepresentation.None) {
-                bound = Corners(request.Bounds ?? focusBounds.Expand(request.ContextPaddingFt));
-                reach = request.Bounds is { } explicitBounds ? [Corners(explicitBounds)]
+                bound = (request.Bounds ?? focusBounds.Expand(request.ContextPaddingFt)).Corners();
+                reach = request.Bounds is { } explicitBounds ? [explicitBounds.Corners()]
                     : plannedReach;
                 // The crop is the host extent of the reach boxes, never the focus bounds grown: a diagonal run's
                 // reach box reaches past them, and what reach admits must not be clipped away unseen.
@@ -251,7 +251,7 @@ public static class Scene {
                     writer.Write(t.B.X); writer.Write(t.B.Y); writer.Write(t.B.Z);
                     writer.Write(t.C.X); writer.Write(t.C.Y); writer.Write(t.C.Z);
                 }
-                writtenBounds = Union(writtenBounds, bounds);
+                writtenBounds = writtenBounds.Union(bounds);
                 triangles += kept.Count;
                 bool Take(Tri triangle) {
                     if (triangles + kept.Count >= request.MaxTriangles) {
@@ -261,7 +261,7 @@ public static class Scene {
                         stopped = true;
                         return false;
                     }
-                    kept.Add(triangle); bounds = Union(bounds, Box(triangle));
+                    kept.Add(triangle); bounds = bounds.Union(Box(triangle));
                     budget.Retained(focusCount + source.Length + kept.Count + oriented.Meshes.TriangleCount);
                     return true;
                 }
@@ -281,7 +281,7 @@ public static class Scene {
                 partition.Outcomes.Add(approximation);
                 partition.RecordScene(new SessionAcquisition.CapturedGeometry([row], [], approximation));
                 partition.Captured.Add(new CapturedElement(element.Id.Value(), element.UniqueId, element.Category?.Name, null, null, approximation));
-                writtenBounds = Union(writtenBounds, bounds);
+                writtenBounds = writtenBounds.Union(bounds);
             }
             foreach (var row in focus) Write(row.Source, row.Row, row.Triangles, true, row.Category);
             foreach (var row in frames) Primitive(world.Partitions[0], row.Element, row.Bounds, null, true, row.Box);
@@ -289,7 +289,7 @@ public static class Scene {
             if (context != SceneContextRepresentation.None) {
                 // Candidates keep the Element read.Kept already loaded, valid for this one call (never stored in
                 // session memory), so no candidate is fetched again with Doc.GetElement.
-                var candidates = new List<(Partition Source, Element Element, Aabb Bounds, double Distance)>();
+                var candidates = new List<(Partition Source, Element Element, Aabb Bounds)>();
                 var sliceStopped = false;
                 for (var planIndex = 0; planIndex < plans.Count; planIndex++) {
                     var plan = plans[planIndex];
@@ -332,10 +332,19 @@ public static class Scene {
                             budget.RecordSliceMiss(started, cachedInSession: false);
                             continue;
                         }
-                        candidates.Add((partition, element, box.Value, index.DistanceSquared(box.Value)));
+                        candidates.Add((partition, element, box.Value));
                     }
                 }
-                candidates = candidates.OrderBy(row => row.Distance).ToList();
+                // Delegate prioritization to the portable planner so focus/query-area elements always acquire first
+                // with deterministic (Source, ElementId) ordering across both focus-element and bounds-only requests.
+                candidates = IncrementalAcquisitionPlanner.OrderCandidates(
+                    candidates,
+                    index,
+                    request.Bounds ?? crop,
+                    static c => c.Bounds,
+                    static _ => false,
+                    static c => c.Source.Source,
+                    static c => c.Element.Id.Value());
                 for (var i = 0; i < candidates.Count; i++) {
                     if (budget.EvaluateSliceStop(prefix) is var sliceStop and not SceneSliceStopKind.Continue) {
                         deferred += candidates.Count - i;
@@ -442,11 +451,6 @@ public static class Scene {
         return members.Select(member => member.Corners).ToList();
     }
 
-    private static XYZ[] Corners(Aabb box) => [
-        new(box.MinX, box.MinY, box.MinZ), new(box.MaxX, box.MinY, box.MinZ), new(box.MinX, box.MaxY, box.MinZ), new(box.MaxX, box.MaxY, box.MinZ),
-        new(box.MinX, box.MinY, box.MaxZ), new(box.MaxX, box.MinY, box.MaxZ), new(box.MinX, box.MaxY, box.MaxZ), new(box.MaxX, box.MaxY, box.MaxZ)
-    ];
-
     // A run's reach follows its location line: on a diagonal duct the host-axis box is up to twice the volume.
     private static XYZ[] Corners(SceneRun run, double reachFt) {
         var start = new XYZ(run.Start[0], run.Start[1], run.Start[2]);
@@ -516,6 +520,4 @@ public static class Scene {
     }
 
     private static bool Finite(params double[] values) => values.All(v => !double.IsNaN(v) && !double.IsInfinity(v));
-    private static Aabb Union(Aabb a, Aabb b) => new(Math.Min(a.MinX, b.MinX), Math.Min(a.MinY, b.MinY),
-        Math.Min(a.MinZ, b.MinZ), Math.Max(a.MaxX, b.MaxX), Math.Max(a.MaxY, b.MaxY), Math.Max(a.MaxZ, b.MaxZ));
 }

@@ -109,7 +109,9 @@ public sealed record PlacedSourceSnapshot(
 );
 
 /// <summary>Immutable persisted observation snapshot binding observation identity, canonical <see cref="SearchedRegion" />
-/// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.</summary>
+/// (including full SDK bases, placements, worksets, rules, and omissions), placed elements, and content-addressed chunks.
+/// When composed from multiple compatible searched regions, <see cref="Regions" /> holds each exact constituent region while
+/// <see cref="Region" /> holds the primary/bounding region for backward-compatible wire consumers.</summary>
 public sealed record SpaceObservationSnapshot(
     int SchemaVersion,
     string ObservationId,
@@ -119,7 +121,8 @@ public sealed record SpaceObservationSnapshot(
     SearchedRegion Region,
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
-    IReadOnlyList<GeometryChunkRef> Chunks
+    IReadOnlyList<GeometryChunkRef> Chunks,
+    IReadOnlyList<SearchedRegion>? Regions = null
 );
 
 /// <summary>One staged file: lowercase SHA-256 and exact byte length of what Revit wrote.</summary>
@@ -209,7 +212,9 @@ public sealed record SpaceReplayProvenance(
     IReadOnlyList<SourceObservation> Sources
 );
 
-/// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.</summary>
+/// <summary>Versioned replay request consumed by <c>Pe.Space.SpaceReplay</c> in-process and by <c>Pe.Space.Runner</c> over stdin.
+/// Optional <see cref="AdditionalSnapshots" /> are composed with <see cref="Snapshot" /> only when all bases, transforms,
+/// worksets, and rules are proven compatible.</summary>
 public sealed record SpaceReplayRequest(
     int SchemaVersion,
     SpaceObservationSnapshot Snapshot,
@@ -217,7 +222,8 @@ public sealed record SpaceReplayRequest(
     string? ExpectedDocumentKey = null,
     DocumentOpenFence? ExpectedFence = null,
     long? ExpectedRevision = null,
-    IReadOnlyList<SourceObservation>? ExpectedSources = null
+    IReadOnlyList<SourceObservation>? ExpectedSources = null,
+    IReadOnlyList<SpaceObservationSnapshot>? AdditionalSnapshots = null
 );
 
 /// <summary>Versioned replay response emitted by <c>Pe.Space.SpaceReplay</c> and <c>Pe.Space.Runner</c>.</summary>

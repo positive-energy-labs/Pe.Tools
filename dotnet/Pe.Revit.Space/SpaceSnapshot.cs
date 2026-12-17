@@ -58,10 +58,18 @@ internal static class SpaceSnapshot {
                     elements.Add(new PlacedElementRef(elementId, subject.Key, null, AcquisitionOutcome.Empty, AcquisitionReason.None, hostBox));
                     continue;
                 }
-                // One chunk per element version: a link element placed twice is stored once and placed twice on replay.
-                if (!byKey.TryGetValue(key, out var chunk))
-                    byKey[key] = chunk = SpaceGeometryChunkCodec.Encode(key, c.Category ?? local.Rows[0].Category, local.Rows,
-                        local.Triangles.Select(t => t.AsTriangle()).ToArray(), GeometryCoordinatePrecision.Float32);
+                // One chunk per source-local element version: reuse already-encoded PESG bytes across placements and resumed slices.
+                if (!byKey.TryGetValue(key, out var chunk)) {
+                    if (partition.CanUseSession && SessionAcquisition.TryGetEncodedChunk(partition.SessionScope, key, out var cachedChunk)) {
+                        chunk = cachedChunk;
+                    } else {
+                        chunk = SpaceGeometryChunkCodec.Encode(key, c.Category ?? local.Rows[0].Category, local.Rows,
+                            local.Triangles.Select(t => t.AsTriangle()).ToArray(), GeometryCoordinatePrecision.Float32);
+                        if (partition.CanUseSession)
+                            SessionAcquisition.RecordEncodedChunk(partition.SessionScope, key, chunk);
+                    }
+                    byKey[key] = chunk;
+                }
                 elements.Add(new PlacedElementRef(elementId, subject.Key, chunk.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, hostBox));
             }
             sources.Add(new PlacedSourceSnapshot(index, partition.Kind, observed.Placement, partition.DocumentKey, elements));
