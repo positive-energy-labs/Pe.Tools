@@ -79,20 +79,26 @@ internal static class ProposalFixture {
 
     /// <summary>Runs a bounds scene through the engine and returns the metadata header of the PSC1 bytes it staged.</summary>
     internal static JObject Scene(SpaceProposals? proposals, Aabb bounds) {
+        var (response, header) = RunScene(proposals, new SceneReplayRequest([], 0, SceneContextRepresentation.Meshes, Bounds: bounds));
+        Assert.That(response.Status, Is.EqualTo(SpaceReplayStatus.Answered), response.Gap?.Reason);
+        return header!;
+    }
+
+    /// <summary>Any scene question over the J8 world: the response, and the PSC1 metadata header when one was staged.</summary>
+    internal static (SpaceReplayResponse Response, JObject? Header) RunScene(SpaceProposals? proposals, SceneReplayRequest scene) {
         var (snapshot, chunks) = J8World();
         byte[]? staged = null;
         var response = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot,
-                new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
-                    Scene: new SceneReplayRequest([], 0, SceneContextRepresentation.Meshes, Bounds: bounds)), Proposals: proposals),
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: scene), Proposals: proposals),
             chunks, null, write => {
                 using var buffer = new MemoryStream();
                 write(buffer);
                 staged = buffer.ToArray();
                 return (new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(staged), staged.LongLength), null);
             });
-        Assert.That(response.Status, Is.EqualTo(SpaceReplayStatus.Answered), response.Gap?.Reason);
-        Assert.That(BitConverter.ToInt32(staged!, 0), Is.EqualTo(0x31435350));
-        return JObject.Parse(System.Text.Encoding.UTF8.GetString(staged!, 8, BitConverter.ToInt32(staged!, 4)));
+        if (staged is null) return (response, null);
+        Assert.That(BitConverter.ToInt32(staged, 0), Is.EqualTo(0x31435350));
+        return (response, JObject.Parse(System.Text.Encoding.UTF8.GetString(staged, 8, BitConverter.ToInt32(staged, 4))));
     }
 
     internal static SpaceReplayQuestion Sweep(Region region, double[][] polyline, double size, double clearance, FilterRequest? filter = null) =>
@@ -257,6 +263,58 @@ public sealed class SpaceProposalTests {
 
         static (string?, string?)[] Members(JObject scene) =>
             scene["elements"]!.Select(e => ((string?)e["handle"]!["uniqueId"], (string?)e["handle"]!["proposal"])).ToArray();
+    }
+
+    [Test]
+    public void ASceneNeverAnswersWithoutTheProposedGeometryItsBudgetCouldNotDraw() {
+        // Every budget from one triangle up to the whole picture: the alternative is drawn whole, or refused by edit id.
+        string[] proposed = ["move-fan", "replace-duct", "add-pipe"];
+        var aisle = new Aabb(0, 0, 0, 30, 25, 12);
+        var whole = ProposalFixture.Scene(ProposalFixture.J8, aisle);
+        var total = whole["elements"]!.Sum(e => (int)e["vertexCount"]!) / 3;
+        var outcomes = new List<string>();
+        for (var budget = 1; budget <= total; budget++) {
+            var (response, header) = ProposalFixture.RunScene(ProposalFixture.J8,
+                new SceneReplayRequest([], 0, SceneContextRepresentation.Meshes, budget, aisle));
+            if (response.Status == SpaceReplayStatus.Gap) {
+                Assert.That(response.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"budget {budget}");
+                Assert.That(response.Gap.Proposal, Is.AnyOf(proposed), $"budget {budget}");
+                Assert.That(response.Gap.Reason, Does.Contain(response.Gap.Proposal));
+                outcomes.Add("refused");
+                continue;
+            }
+            Assert.That(header!["elements"]!.Select(e => (string?)e["handle"]!["proposal"]).OfType<string>(), Is.EquivalentTo(proposed),
+                $"budget {budget} answered without a proposal");
+            foreach (var row in header["evidence"]!["acquisition"]!.Concat(header["evidence"]!["coverage"]!))
+                Assert.That((string?)row["subjectUniqueId"], Is.Not.Empty, $"budget {budget}: a proposal disclosed under no subject");
+            outcomes.Add((bool)header["completeness"]!["complete"]! ? "whole" : "observed-deferred");
+        }
+        // Proposals draw before observed context: some budget fits every proposal and defers only the observed floor.
+        Assert.That(outcomes.Distinct(), Is.EquivalentTo(new[] { "refused", "observed-deferred", "whole" }));
+    }
+
+    [Test]
+    public void AFocusSubjectRemovedByAProposalIsNamedAsRemovedNotConfirmedAbsent() {
+        var fan = new SubjectExclusion("host-doc", ProposalFixture.Host, "fan-1");
+        var removeFan = new SpaceProposals([new SpaceProposalEdit("remove-fan", SpaceProposalEditKind.Remove, new SpaceProposalSubject(ProposalFixture.Host, "fan-1"))]);
+        var around = new Aabb(40, 15, 0, 55, 28, 12);
+        SceneReplayRequest Focus(Aabb? bounds) => new([fan], 0, SceneContextRepresentation.Meshes, Bounds: bounds);
+
+        var (observed, _) = ProposalFixture.RunScene(null, Focus(around));
+        Assert.That(observed.Scene!.Artifact.Scene.Completeness.Complete, Is.True, "observed reality draws the fan");
+
+        var (answered, header) = ProposalFixture.RunScene(removeFan, Focus(around));
+        var scene = answered.Scene!.Artifact.Scene;
+        Assert.That(scene.Completeness.LimitReason, Is.EqualTo("focus-removed-by-proposal"));
+        Assert.That((string?)header!["unavailableElements"]!.Single()["reason"], Does.Contain("remove-fan"));
+        Assert.That(header!["elements"]!.Select(e => (string?)e["handle"]!["uniqueId"]), Is.EqualTo(new[] { "floor-1" }));
+        Assert.That(header["evidence"]!["coverage"]!.Select(g => (string?)g["subjectUniqueId"]), Does.Not.Contain("fan-1"),
+            "nothing was omitted: the alternative has no fan to draw");
+
+        // With nothing else to draw, the refusal names the edit rather than calling the fan confirmed absent.
+        var (refused, _) = ProposalFixture.RunScene(removeFan, Focus(null));
+        Assert.That((refused.Gap!.Kind, refused.Gap.Proposal), Is.EqualTo((SpaceReplayGapKind.Omitted, (string?)"remove-fan")));
+        Assert.That(refused.Gap.Reason, Does.Not.Contain("confirmed absent at this model state"));
     }
 
     [Test]

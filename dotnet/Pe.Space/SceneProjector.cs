@@ -27,6 +27,7 @@ public static partial class SceneProjector {
         public long ElementId { get; } = elementId;
         public string? Category { get; } = category;
         public bool ConfirmedAbsent { get; set; }
+        public string? RemovedByProposal { get; set; }
         public string? PreFailure { get; set; }
         public bool EmittedAny { get; set; }
         public bool Cropped { get; set; }
@@ -129,7 +130,7 @@ public static partial class SceneProjector {
             var hasReading = focusReadingLookup.TryGetValue(fKey, out var reading)
                 && reading.Subject.DocumentKey == focusSub.DocumentKey;
             if (hasReading && reading!.Status == FocusReadingStatus.ConfirmedAbsent) {
-                var absentTracker = new FocusTracker(focusSub, 0, null) { ConfirmedAbsent = true };
+                var absentTracker = new FocusTracker(focusSub, 0, null) { ConfirmedAbsent = true, RemovedByProposal = reading.RemovedByProposal };
                 focusTrackers.Add(absentTracker);
                 trackerByKey[fKey] = absentTracker;
                 continue;
@@ -470,7 +471,12 @@ public static partial class SceneProjector {
         // 5. Stamp post-emission FocusOutcomes AFTER clipping and budgeting.
         var focusOutcomes = new List<FocusOutcome>(focusTrackers.Count + (request.UnresolvedElementIds?.Count ?? 0));
         foreach (var tracker in focusTrackers) {
-            if (tracker.ConfirmedAbsent) {
+            if (tracker.RemovedByProposal is { } removedBy) {
+                // Not an omission: the alternative has no such element, so nothing was left undrawn. The edit id is the disclosure.
+                var reason = $"Requested focus subject was removed by proposed edit '{removedBy}'.";
+                focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.RemovedByProposal, reason, removedBy));
+                unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, reason));
+            } else if (tracker.ConfirmedAbsent) {
                 var reason = "Requested focus subject was confirmed absent at this model state.";
                 focusOutcomes.Add(new FocusOutcome(tracker.Subject, FocusOutcomeKind.ConfirmedAbsent, reason));
                 unavailable.Add(new SceneUnavailableElement(tracker.ElementId, tracker.Subject.SubjectUniqueId, tracker.Category, reason));
