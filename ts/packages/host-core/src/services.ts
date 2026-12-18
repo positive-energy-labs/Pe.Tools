@@ -87,6 +87,12 @@ export interface FleetDocument {
   readonly persistence?: "cloud" | "local-workshared" | "local" | "unsaved" | null;
   readonly window?: "windowed" | "headless" | null;
   readonly isModified?: boolean;
+  /**
+   * The documents that load this one (SDK `LiveDocument.Hosts`): empty on a session document, the
+   * host's key on a loaded link (each link is its own row, with its own opening and revision).
+   * Absent when the SDK did not report membership: the links loaded in a host are then unattested.
+   */
+  readonly hosts?: ReadonlyArray<DocumentKey>;
 }
 export interface FleetRoster {
   readonly sessions: ReadonlyArray<RevitSessionRef>;

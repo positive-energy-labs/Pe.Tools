@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { FENCE } from "./j10-world.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, type RosterState } from "./space-host.ts";
 
 export type Host = Awaited<ReturnType<typeof bootSpaceHost>>;
 export const human = mintContext({ kind: "human", via: "local" });
@@ -22,13 +22,17 @@ export const boot = (
   doc: DocumentKey,
   sessions: boolean,
   reply: () => unknown = () => null,
+  /** What the roster reports (`bootSpaceHost`): revision 9 and no links when absent. */
+  roster?: () => RosterState,
+  fence: typeof FENCE = FENCE,
 ) =>
   bootSpaceHost({
     stateRoot,
     doc,
-    fence: FENCE,
+    fence,
     sessions,
     reply: (key) => (key.startsWith("revit.detail.space-") ? reply() : null),
+    ...(roster ? { roster } : {}),
   });
 export const ok = async (host: Host, path: string, body: unknown, status = 200) => {
   const res = await host.http(path, body, human);

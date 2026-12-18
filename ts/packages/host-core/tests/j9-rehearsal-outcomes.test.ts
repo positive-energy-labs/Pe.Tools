@@ -125,6 +125,8 @@ const docFrame = JSON.stringify({
       isFamilyDocument: false,
       changeRevision: BASIS.revision,
       projectHome: null,
+      // SDK `LiveDocument.Hosts`: a session document, loading no links (its captures read none).
+      hosts: [],
     },
   ],
 });

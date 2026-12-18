@@ -9,6 +9,7 @@ import { mintContext } from "../src/page-identity.ts";
 import { IDENTITY, encodeSolidBoxChunk } from "./space-fixtures.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import {
+  LINKED,
   DOC,
   FENCE,
   LINK,
@@ -95,6 +96,8 @@ async function boot(stateRoot: string) {
     doc: DOC,
     fence: FENCE,
     sessions: true,
+    // The link every capture here reads (`linkSource`) is loaded at revision 5: the roster says so.
+    roster: () => LINKED,
     reply: (key, request) => {
       if (key !== "revit.detail.space-scene") return null;
       if (!pending) requests.push(request);

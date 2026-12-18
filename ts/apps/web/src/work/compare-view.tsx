@@ -132,7 +132,9 @@ function SidePicker(p: {
   onPick: (value: string) => void;
 }) {
   const all = [
-    { value: "live", label: "Today · live" },
+    // The side's heading names what it reads: Live while Revit holds the model open, else its
+    // last capture; the picker never promises live.
+    { value: "live", label: "Today" },
     ...(p.choices?.points ?? []),
     ...(p.choices?.alternatives ?? []),
   ];

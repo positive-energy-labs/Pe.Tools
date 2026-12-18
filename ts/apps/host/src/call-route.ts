@@ -62,7 +62,6 @@ import {
   historyHeaders,
   historyReadOnly,
   requireLive,
-  sideOf,
 } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
@@ -1166,7 +1165,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     if (isHostOwnedNative(key))
       return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
-    // closed. The point travels on, never stripped; Compare `now` makes this side read live.
+    // closed. The point travels on, never stripped.
     if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
       return yield* historyReadOnly();
     // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
@@ -1175,7 +1174,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       yield* localHistory(identity.caller).pipe(
         Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
       );
-    const point = sideOf(held) ?? undefined;
+    const point = held.point ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =

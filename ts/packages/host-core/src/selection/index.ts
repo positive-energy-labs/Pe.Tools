@@ -1,13 +1,11 @@
 export * from "./schema.ts";
 export {
-  HISTORY_COMPARE_HEADER,
   HISTORY_POINT_HEADER,
   HISTORY_RESTORE_HEADER,
   historyHeaders,
   historyReadOnly,
   pointSelection,
   requireLive,
-  sideOf,
   type HeaderBag,
   type HistoryHeaders,
 } from "./headers.ts";

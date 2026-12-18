@@ -286,7 +286,10 @@ const rehearsalStateSchema = Schema.Literals(["confirmed", "cancelled", "refused
 const compareViewSchema = Schema.Struct({
   side: Schema.Struct({
     selection: compareSideSchema,
-    /** "History point …", "Alternative B r2", "Live". */
+    /**
+     * "History point …", "Alternative B r2"; a live side says "Live" only while Revit holds the
+     * document open, else "Last captured <time>, opening <id>" or "Not open in Revit, never captured".
+     */
     label: Schema.String,
     /**
      * What the side's Work and spatial answer stand on: `observed` captures (a point, live) or an

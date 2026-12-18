@@ -4,10 +4,12 @@
  *
  * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
  *   uses only retained evidence, regardless of which documents are open.
- * - A live ask names only its document. With that document open, the host binds its exact opening
- *   and revision, and asks the engine over every active capture of the newest model state read
- *   there (`basisId`: host plus every linked source as read), or with zero evidence when that basis
- *   has no capture yet. Captures of an older model state are never consulted. When the engine
+ * - A live ask names only its document. With that document open, the host binds its model state
+ *   now (`live-state.ts`: its exact opening and revision, and the links the roster attests loaded in
+ *   it), and asks the engine over the active captures of exactly that state, or with zero evidence
+ *   when none stands for it. A capture taken before this ask stands only while the roster attests
+ *   its links; one this ask acquired was read now. Captures of another state are never consulted,
+ *   even at an unchanged host revision. When the engine
  *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
  *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
  *   cancelled, or terminal no-progress) and asks again. A digest conflict authorizes one new read of
@@ -17,22 +19,20 @@
  *
  * Portable: no Node module.
  */
-import {
-  canonicalRouteInput,
-  type DocumentBasisRef,
-  documentKeySchema,
-} from "@pe/host-contracts/agent";
+import { canonicalRouteInput, documentKeySchema } from "@pe/host-contracts/agent";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
-import { NO_INPUTS } from "../selection/schema.ts";
+import { NO_INPUTS, observedLabel } from "../selection/schema.ts";
 import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import { activeSet, capturesNow, liveModelState, type LiveModelState } from "./live-state.ts";
 import { SpaceObservations } from "./observations.ts";
 import { ingestSpaceStaging } from "./staging.ts";
 import {
+  gapResult,
   planSpaceWithoutEvidence,
   querySpace,
   SPACE_QUERY_READ,
@@ -91,14 +91,6 @@ const sliceCompletenessSchema = z.looseObject({
 });
 
 type CaptureRequest = OpRequestOf<"revit.detail.space-scene">;
-
-/** The exact host basis of an open document, as the roster reports it. */
-export const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
-  key: open.act.key,
-  source: open.source,
-  fence: open.act.fence,
-  revision: open.changeRevision,
-});
 
 /** Translate engine `NeededBox` / `NeededFocus` / `NeededDetail` verbatim into a capture request. */
 function captureRequestFromGap(
@@ -227,30 +219,46 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
   live: boolean,
 ) {
   const key = documentKeySchema.safeParse(input.documentKey);
-  const open =
+  const state =
     point === null &&
     live &&
+    key.success &&
     !input.alternative &&
     input.observationId === undefined &&
     input.observationIds === undefined &&
     input.basis === undefined
-      ? (yield* (yield* RevitFleet).roster).documents.find(
-          (d) => key.success && d.act.key === key.data,
-        )
-      : undefined;
-  if (!open) return yield* querySpace(input, point);
-  const result = yield* askLive(input, open);
-  yield* keep(open, input, result);
+      ? liveModelState(yield* (yield* RevitFleet).roster, key.data)
+      : null;
+  if (!state) return yield* querySpace(input, point);
+  const result = yield* askLive(input, state);
+  yield* keep(state.open, input, result);
   return result;
 });
 
-const askLive = Effect.fn("Space.askLive")(function* (input: SpaceQueryInput, open: FleetDocument) {
-  const basis = basisOfOpen(open);
+const askLive = Effect.fn("Space.askLive")(function* (
+  input: SpaceQueryInput,
+  state: LiveModelState,
+) {
+  const { open, host: basis } = state;
+  const store = yield* SpaceObservations;
+  // What this ask acquires was read now, whatever the roster can attest of its links.
+  const since = yield* store.committedThrough;
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
-    const captured = (yield* (yield* SpaceObservations).getByBasis(basis)).length > 0;
-    return !captured && allowZeroEvidencePlan
-      ? yield* planSpaceWithoutEvidence(input, basis)
-      : yield* querySpace({ ...input, basis }, null);
+    const fresh = (yield* store.getByBasis(basis)).filter((r) => r.commitSeq > since);
+    const attested = yield* capturesNow(state);
+    const now = activeSet([
+      ...attested,
+      ...fresh.filter((r) => !attested.some((a) => a.observationId === r.observationId)),
+    ]);
+    if (now.length === 0)
+      return allowZeroEvidencePlan
+        ? yield* planSpaceWithoutEvidence(input, basis)
+        : gapResult(input.question.kind, observedLabel("live", null), null, {
+            kind: "missing-observation",
+            reason: `No capture of ${basis.key} stands for its model state now; nothing was acquired for it.`,
+          });
+    const observationIds = now.map((r) => r.observationId);
+    return yield* querySpace({ ...input, basis, observationIds }, null);
   });
 
   let current = yield* ask(true);

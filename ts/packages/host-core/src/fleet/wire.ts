@@ -104,6 +104,8 @@ const sseDocumentWireSchema = Schema.Struct({
   projectHome: optionalNullableString,
   isModified: Schema.optional(Schema.NullOr(Schema.Boolean)),
   stamp: Schema.optional(Schema.Struct({ isModified: Schema.Boolean })),
+  /** SDK `LiveDocument.Hosts`: the documents that load this one; empty on a session document. */
+  hosts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
 export const sseInventoryFrameSchema = Schema.Struct({

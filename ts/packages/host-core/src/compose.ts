@@ -36,7 +36,7 @@ import {
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import { makeMovedFacts } from "./reads/reading-facts.ts";
-import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
+import { liveModelState, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
 import {
@@ -244,16 +244,13 @@ export function hostCoreLayer(
   // One Work route registry: the journal checks puts against it and history reads stamps with it.
   // History seals the document's observed Space evidence as point membership; the one selection
   // resolver reads both, so every door resolves a side through the same owners.
-  // A point records the model state its document's live opening was read at: the roster names it.
+  // A point records its document's model state now, as the roster attests it (`live-state.ts`).
   const historyOpening = Layer.effect(
     HistoryOpening,
     Effect.gen(function* () {
       const revit = yield* RevitFleet;
       return (document: DocumentKey) =>
-        Effect.map(revit.roster, ({ documents }) => {
-          const open = documents.find((d) => d.act.key === document);
-          return open ? basisOfOpen(open) : null;
-        });
+        Effect.map(revit.roster, (roster) => liveModelState(roster, document));
     }),
   ).pipe(Layer.provide(fleet));
   const historyAndSpace = (

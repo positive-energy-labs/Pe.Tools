@@ -18,12 +18,14 @@ import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, type RosterState } from "./space-host.ts";
 import { IDENTITY, type Aabb } from "./space-fixtures.ts";
 import {
   DOC,
   FENCE,
   LINK,
+  LINK_FENCE,
+  LINKED,
   beam,
   hostSource,
   occupiedSnapshot,
@@ -43,8 +45,8 @@ const linkAt = (revision: number) => ({
     kind: "observed",
     changeRevision: revision,
     version: "lv1",
-    opening: FENCE,
-    basis: { key: LINK, source: LINK, fence: FENCE, revision },
+    opening: LINK_FENCE,
+    basis: { key: LINK, source: LINK, fence: LINK_FENCE, revision },
   },
   toHost: IDENTITY,
   availability: "loaded",
@@ -104,7 +106,13 @@ const sceneQ = (paddingFt: number) => ({
   },
 });
 
-async function host() {
+/** The roster while the link is loaded at `revision`. */
+const linkLoaded = (revision: number): RosterState => ({
+  revision: 9,
+  links: [{ key: LINK, fence: LINK_FENCE, revision }],
+});
+
+async function host(roster: () => RosterState) {
   let pending: unknown = null;
   const live = await bootSpaceHost({
     stateRoot: join(process.env.PE_TEST_HOME_ROOT!, randomUUID()),
@@ -112,6 +120,7 @@ async function host() {
     fence: FENCE,
     sessions: true,
     reply: (key) => (key === "revit.detail.space-scene" ? pending : null),
+    roster,
   });
   return {
     live,
@@ -149,8 +158,12 @@ async function host() {
   };
 }
 type Host = Awaited<ReturnType<typeof host>>;
-const withHost = async (run: (h: Host) => Promise<void>) => {
-  const h = await host();
+/** `roster`: what Revit reports loaded; `occupiedSnapshot`'s link at revision 5 by default. */
+const withHost = async (
+  run: (h: Host) => Promise<void>,
+  roster: () => RosterState = () => LINKED,
+) => {
+  const h = await host(roster);
   try {
     await run(h);
   } finally {
@@ -281,61 +294,73 @@ test("Fable Case B: a recipe that no longer draws the sealed digest is missing, 
 });
 
 test("P1 rev-s1-commit-order-newest: an earlier read committed later never displaces the newer state", async () => {
-  await withHost(async (h) => {
-    // Link rev 6 (holding the beam) read at 09:00:50; link rev 5 read at 09:00:10, committed after.
-    await h.capture(captureAt("2026-12-17T09:00:50.000Z", 6, true));
-    await h.capture(captureAt("2026-12-17T09:00:10.000Z", 5, false));
-    const live = await h.ask({ documentKey: DOC, question: PROBE });
-    expect([...outcome(live), live.nativeCalls, linkRevisionOf(live)]).toEqual([
-      200,
-      "answered",
-      "full-blocked",
-      0,
-      6,
-    ]);
-    const dated = await h.ask({ documentKey: DOC, basis: BASIS, question: PROBE });
-    expect([...outcome(dated), linkRevisionOf(dated)]).toEqual([
-      200,
-      "answered",
-      "full-blocked",
-      6,
-    ]);
-    // The point is sealed at the same model state.
-    const point = await h.point();
-    const atPoint = await h.ask({ documentKey: DOC, intent: "analysis", question: PROBE }, point);
-    expect([...outcome(atPoint), linkRevisionOf(atPoint)]).toEqual([
-      200,
-      "answered",
-      "full-blocked",
-      6,
-    ]);
-  });
-});
-
-test("P2 rev-s1-saved-other-basis: a point never serves another model state's saved answer", async () => {
-  await withHost(async (h) => {
-    await h.capture(captureAt("2026-12-17T09:00:10.000Z", 5, false));
-    const a = await h.ask({ documentKey: DOC, question: PROBE });
-    expect([...outcome(a), linkRevisionOf(a)]).toEqual([200, "answered", "full-clear", 5]);
-    const p1 = await h.point();
-    await h.capture(captureAt("2026-12-17T09:00:50.000Z", 6, true));
-    const p2 = await h.point();
-
-    const savedAtP1 = await h.ask({ documentKey: DOC, intent: "saved", question: PROBE }, p1);
-    expect([...outcome(savedAtP1), savedAtP1.selection?.intent, linkRevisionOf(savedAtP1)]).toEqual(
-      [200, "answered", "full-clear", "saved", 5],
-    );
-    const savedAtP2 = await h.ask({ documentKey: DOC, intent: "saved", question: PROBE }, p2);
-    expect([savedAtP2.http, savedAtP2.error?.code]).toEqual([409, "history.unavailable"]);
-    for (const intent of ["analysis", undefined]) {
-      const atP2 = await h.ask({ documentKey: DOC, intent, question: PROBE }, p2);
-      expect([...outcome(atP2), atP2.selection?.intent, linkRevisionOf(atP2)]).toEqual([
+  await withHost(
+    async (h) => {
+      // Link rev 6 (holding the beam) read at 09:00:50; link rev 5 read at 09:00:10, committed after.
+      await h.capture(captureAt("2026-12-17T09:00:50.000Z", 6, true));
+      await h.capture(captureAt("2026-12-17T09:00:10.000Z", 5, false));
+      const live = await h.ask({ documentKey: DOC, question: PROBE });
+      expect([...outcome(live), live.nativeCalls, linkRevisionOf(live)]).toEqual([
         200,
         "answered",
         "full-blocked",
-        "analysis",
+        0,
         6,
       ]);
-    }
-  });
+      const dated = await h.ask({ documentKey: DOC, basis: BASIS, question: PROBE });
+      expect([...outcome(dated), linkRevisionOf(dated)]).toEqual([
+        200,
+        "answered",
+        "full-blocked",
+        6,
+      ]);
+      // The point is sealed at the same model state.
+      const point = await h.point();
+      const atPoint = await h.ask({ documentKey: DOC, intent: "analysis", question: PROBE }, point);
+      expect([...outcome(atPoint), linkRevisionOf(atPoint)]).toEqual([
+        200,
+        "answered",
+        "full-blocked",
+        6,
+      ]);
+    },
+    () => linkLoaded(6),
+  );
+});
+
+test("P2 rev-s1-saved-other-basis: a point never serves another model state's saved answer", async () => {
+  let link = 5;
+  await withHost(
+    async (h) => {
+      await h.capture(captureAt("2026-12-17T09:00:10.000Z", 5, false));
+      const a = await h.ask({ documentKey: DOC, question: PROBE });
+      expect([...outcome(a), linkRevisionOf(a)]).toEqual([200, "answered", "full-clear", 5]);
+      const p1 = await h.point();
+      // Revit reports the link at 6 (the host revision stands), then it is captured there.
+      link = 6;
+      await h.live.rosterChanged();
+      await h.capture(captureAt("2026-12-17T09:00:50.000Z", 6, true));
+      const p2 = await h.point();
+
+      const savedAtP1 = await h.ask({ documentKey: DOC, intent: "saved", question: PROBE }, p1);
+      expect([
+        ...outcome(savedAtP1),
+        savedAtP1.selection?.intent,
+        linkRevisionOf(savedAtP1),
+      ]).toEqual([200, "answered", "full-clear", "saved", 5]);
+      const savedAtP2 = await h.ask({ documentKey: DOC, intent: "saved", question: PROBE }, p2);
+      expect([savedAtP2.http, savedAtP2.error?.code]).toEqual([409, "history.unavailable"]);
+      for (const intent of ["analysis", undefined]) {
+        const atP2 = await h.ask({ documentKey: DOC, intent, question: PROBE }, p2);
+        expect([...outcome(atP2), atP2.selection?.intent, linkRevisionOf(atP2)]).toEqual([
+          200,
+          "answered",
+          "full-blocked",
+          "analysis",
+          6,
+        ]);
+      }
+    },
+    () => linkLoaded(link),
+  );
 });

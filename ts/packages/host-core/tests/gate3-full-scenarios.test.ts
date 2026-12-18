@@ -7,15 +7,7 @@ import {
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import {
-  HISTORY_COMPARE_HEADER,
-  HISTORY_POINT_HEADER,
-  historyHeaders,
-  pointSelection,
-  sideOf,
-  workContentBytes,
-  type SelectionOrigin,
-} from "../src/selection/index.ts";
+import { workContentBytes, type SelectionOrigin } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
@@ -136,6 +128,12 @@ const DOC: DocumentKey = documentKeySchema.parse(
 );
 const SESSION = "sess-1";
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+/** A loaded link is its own roster row with its own opening (SDK `LiveDocument.Hosts`). */
+const LINK_FENCE = { incarnationId: "inc-1", openId: "open-link-1", keyEpoch: 1 };
+interface RosterLink {
+  readonly key: string;
+  readonly revision: number;
+}
 const FAMILIES_WORK: WorkKey = bindWork("families", DOC);
 const ROOMS_WORK: WorkKey = bindWork("rooms", DOC);
 
@@ -187,7 +185,12 @@ const makeSession = (
 const sseSnapshot = (
   seq: number,
   changeRevision: number,
-  options?: { readonly title?: string; readonly event?: string; readonly keyEpoch?: number },
+  options?: {
+    readonly title?: string;
+    readonly event?: string;
+    readonly keyEpoch?: number;
+    readonly links?: ReadonlyArray<RosterLink>;
+  },
 ) =>
   JSON.stringify({
     ...(options?.event ? { event: options.event } : {}),
@@ -202,7 +205,19 @@ const sseSnapshot = (
         title: options?.title ?? "Hospital.rvt",
         isActive: true,
         changeRevision,
+        hosts: [],
       },
+      ...(options?.links ?? []).map((link) => ({
+        openId: LINK_FENCE.openId,
+        key: link.key,
+        source: link.key,
+        fence: LINK_FENCE,
+        title: "Link.rvt",
+        isActive: false,
+        changeRevision: link.revision,
+        projectHome: null,
+        hosts: [DOC],
+      })),
     ],
   });
 
@@ -328,13 +343,14 @@ const openDocument = (
   pid: number,
   title = "Hospital.rvt",
   changeRevision = 1,
+  links: ReadonlyArray<RosterLink> = [],
 ) =>
   Effect.gen(function* () {
     const fleet = Context.get(host.ctx, RevitFleet);
     yield* host.controls.revit.addSession(makeSession(SESSION, pid));
     yield* settle(
-      Effect.map(fleet.roster, (r) => r.documents.length === 1),
-      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, changeRevision, { title })),
+      Effect.map(fleet.roster, (r) => r.documents.length === 1 + links.length),
+      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, changeRevision, { title, links })),
     );
   });
 
@@ -2337,6 +2353,8 @@ const OTHER_DOC: DocumentKey = documentKeySchema.parse(
 );
 const SPACE_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 const LINK_AT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1];
+/** The roster Revit reports while `spaceCapture`'s link is loaded at its default revision. */
+const LINK_LOADED: ReadonlyArray<RosterLink> = [{ key: LINK_DOC, revision: 5 }];
 const SEEN_OMISSION = { subject: "duct-7", reason: "outside-reach" };
 const RECIPE = "c".repeat(64);
 
@@ -2356,7 +2374,7 @@ const spaceCapture = (o: {
   const linkBasis = {
     key: LINK_DOC,
     source: LINK_DOC,
-    fence: FENCE,
+    fence: LINK_FENCE,
     revision: o.linkRevision ?? 5,
   };
   const region = { hostDocumentKey: DOC, fence: FENCE, revision: 9 };
@@ -2381,7 +2399,7 @@ const spaceCapture = (o: {
         revision: {
           kind: "observed",
           changeRevision: linkBasis.revision,
-          opening: FENCE,
+          opening: LINK_FENCE,
           basis: linkBasis,
         },
         toHost: o.linkToHost ?? LINK_AT,
@@ -2630,7 +2648,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
         yield* withHost({ name: "j2-evidence" }, (host) =>
           Effect.gen(function* () {
             // Open at the captures' basis: point A is sealed at their attested model state.
-            yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision);
+            yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision, LINK_LOADED);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
             const publish = (capture: SpaceCapture) =>
@@ -2916,7 +2934,7 @@ describe("Selection review: point membership, basis under a point, saved-only do
         yield* withHost({ name: "sel-cex1" }, (host) =>
           Effect.gen(function* () {
             // Open at the captures' basis: point A is sealed at their attested model state.
-            yield* openDocument(host, 9102, "Hospital.rvt", SPACE_BASIS.revision);
+            yield* openDocument(host, 9102, "Hospital.rvt", SPACE_BASIS.revision, LINK_LOADED);
             const space = Context.get(host.ctx, SpaceObservations);
             const history = Context.get(host.ctx, CheckpointHistory);
             const a = (yield* space.publish(
@@ -3070,22 +3088,6 @@ describe("Selection review: point membership, basis under a point, saved-only do
       }),
   );
 
-  effectTest(
-    "one side rule for every door: Compare `now` reads live while the point stays held",
-    () =>
-      Effect.sync(() => {
-        const point = { [HISTORY_POINT_HEADER]: "p-1" };
-        const compare = { ...point, [HISTORY_COMPARE_HEADER]: "now" };
-        expect(sideOf(historyHeaders(point))).toBe("p-1");
-        expect(sideOf(historyHeaders(compare))).toBeNull();
-        expect(sideOf(historyHeaders({}))).toBeNull();
-        expect(pointSelection(historyHeaders(compare), DOC)).toBeNull();
-        expect(pointSelection(historyHeaders(point), DOC)).toEqual(savedAt("p-1"));
-        // The point stays held under Compare: a write carrying it is still read-only.
-        expect(historyHeaders(compare).point).toBe("p-1");
-      }),
-  );
-
   effectTest("a refused seal is durable History state until the document's next point seals", () =>
     Effect.gen(function* () {
       yield* withHost({ name: "sel-stopped", core: { history: { maxBytes: 20_000 } } }, (host) =>
@@ -3118,7 +3120,7 @@ effectTest(
   () =>
     withHost({ name: "j8-design" }, (host) =>
       Effect.gen(function* () {
-        yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision);
+        yield* openDocument(host, 9101, "Hospital.rvt", SPACE_BASIS.revision, LINK_LOADED);
         const history = Context.get(host.ctx, CheckpointHistory);
         const alternatives = Context.get(host.ctx, DesignAlternatives);
         const select = Context.get(host.ctx, DesignSelectionResolver);

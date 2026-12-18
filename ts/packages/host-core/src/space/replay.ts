@@ -64,7 +64,7 @@ const provenanceOf = (
   ruleVersion: manifest?.ruleVersion ?? null,
   sources: manifest?.sources ?? null,
 });
-const gapResult = (
+export const gapResult = (
   kind: SpaceQueryInput["question"]["kind"],
   selection: SelectionLabel,
   provenance: SpaceQueryProvenance | null,

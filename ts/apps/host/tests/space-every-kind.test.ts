@@ -29,12 +29,14 @@ import { mintContext, mintPageLoad, PAGE_LOAD_HEADER } from "../src/page-identit
 import { bootSpaceHost } from "./space-host.ts";
 import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
 import {
+  LINKED,
   DOC,
   FENCE,
   ROUTE,
   beam,
   direct,
   hostSource,
+  linkedSources,
   occupiedSnapshot,
   scenePsc1,
   sha,
@@ -103,6 +105,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
     const stateRoot = join(tmpdir(), `pe-space-every-kind-${randomUUID()}`);
     const human = mintContext({ kind: "human", via: "local" });
     let occupiedId = "";
+    let bandId = "";
     let pointId = "";
     const recorded: Record<string, Record<string, unknown>> = {};
     try {
@@ -114,6 +117,8 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         doc: DOC,
         fence: FENCE,
         sessions: true,
+        // The link `occupiedSnapshot` captures is loaded at revision 5: the roster says so.
+        roster: () => LINKED,
         reply: (key, body) => {
           if (key !== "revit.detail.space-scene") return null;
           const bounds = (body as { bounds?: Record<string, number> }).bounds;
@@ -131,7 +136,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
               // One opening is one Revit clock: read before the 10:30 focus capture, or after it.
               observedAt: occupiedId ? "2026-12-16T11:00:00Z" : "2026-12-16T10:00:00Z",
               reach,
-              sources: [hostSource(9)],
+              sources: linkedSources(),
               placed: [],
               chunks: [],
             }),
@@ -182,6 +187,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         ]);
         expect(firstAnswer.status, JSON.stringify(firstAnswer.gap)).toBe("answered");
         expect(firstAnswer.provenance?.observationId).toMatch(/^[0-9a-f]{64}$/);
+        bandId = firstAnswer.provenance.observationId;
         const wireAfterFirst = live.wire.count();
         const secondAnswer = await liveAsk(firstQuestion);
         expect([secondAnswer.status, secondAnswer.provenance?.observationId]).toEqual([
@@ -408,7 +414,17 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
             ruleVersion: "space-replay/1",
           },
         });
-        expect(withoutTimings(analysis.json.answer)).toEqual(withoutTimings(neverWant.slice));
+        // The first live band read the same host and links at this opening as the focus capture:
+        // one model state, so the point holds both; Pe.Space names the composed set's evidence.
+        expect(analysis.json.provenance.observationIds).toEqual([bandId, occupiedId].toSorted());
+        const composedId = analysis.json.answer.evidence.observationId;
+        expect(composedId).toMatch(/^[0-9a-f]{64}$/);
+        expect(withoutTimings(analysis.json.answer)).toEqual(
+          withoutTimings({
+            ...neverWant.slice,
+            evidence: { ...neverWant.slice.evidence, observationId: composedId },
+          }),
+        );
         history["analysis-slice"] = analysis.json;
         // (c) A slice past the point's retained reach: a named gap with the box it would need, the
         // slice's own band of the region (z0..z1), as the engine reaches it.

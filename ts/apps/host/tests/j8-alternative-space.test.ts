@@ -29,7 +29,7 @@ import {
   snapshot,
 } from "./j8-world.ts";
 import { REPO_ROOT } from "./space-fixtures.ts";
-import { ROUTE, sha, stage } from "./space-snapshot-fixtures.ts";
+import { LINKED, ROUTE, sha, stage } from "./space-snapshot-fixtures.ts";
 
 const scene = {
   kind: "scene",
@@ -86,6 +86,8 @@ async function start(stateRoot: string, sessions: boolean) {
     fence: FENCE,
     sessions,
     reply: (key) => (key === "revit.detail.space-scene" ? pending : null),
+    // The link `linkSource` captures is loaded at revision 5: the roster says so.
+    roster: () => LINKED,
   });
   const post = async (path: string, body: unknown, status = 200) => {
     const res = await host.http(path, body, human);
@@ -194,9 +196,7 @@ test("An empty design stays proposed, rejects competing selectors, and an evicte
       alternative: { ...alternative, proposalsSha256: null },
     });
     expect(calculation(empty.answer)).toBe(calculation(original.answer));
-    for (const headers of [at(point), { ...at(point), "x-pe-history-compare": "now" }]) {
-      expect((await h.ask(request, headers, 400)).error.code).toBe("read.invalid");
-    }
+    expect((await h.ask(request, at(point), 400)).error.code).toBe("read.invalid");
     expect((await h.ask({ ...request, basis }, {}, 400)).error.code).toBe("read.invalid");
     expect((await h.ask({ ...request, documentKey: LINK }, {}, 409)).error.code).toBe(
       "selection.document-mismatch",

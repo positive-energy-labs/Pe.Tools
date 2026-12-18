@@ -647,7 +647,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   const rows = frame.documents.flatMap((row) => {
                     const act = decodeDocumentActTarget(row.key, row.fence);
                     const source = documentKeySchema.safeParse(row.source);
-                    return act && source.success ? [{ row, act, source: source.data }] : [];
+                    const hosts = documentKeySchema.array().nullish().safeParse(row.hosts);
+                    return act && source.success && hosts.success
+                      ? [{ row, act, source: source.data, hosts: hosts.data ?? undefined }]
+                      : [];
                   });
                   if (rows.length !== frame.documents.length) {
                     cursorMismatch = true;
@@ -676,7 +679,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }
 
                   const changedDocs: FleetDocument[] = [];
-                  for (const { row, act, source } of rows) {
+                  for (const { row, act, source, hosts } of rows) {
                     const isFamily = row.isFamily ?? row.isFamilyDocument;
                     const homeCacheKey = projectHomeKey(act);
                     if (row.projectHome !== undefined) {
@@ -709,6 +712,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                       ...(row.persistence !== undefined ? { persistence: row.persistence } : {}),
                       ...(row.window !== undefined ? { window: row.window } : {}),
                       ...(isModified !== undefined ? { isModified } : {}),
+                      ...(hosts !== undefined ? { hosts } : {}),
                     };
                     const prev = previousDocs.get(row.openId);
                     entry.documents.set(row.openId, doc);
