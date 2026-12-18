@@ -160,8 +160,32 @@ effectTest("J10: Decision Compare resolves each side by its own owner, by actual
         },
         over,
       );
-    const confirmed = yield* run(ingestRehearsalOutcome(DOC, outcome(a)));
-    const cancelled = yield* run(ingestRehearsalOutcome(DOC, outcome(b, { state: "cancelled" })));
+    const confirmedRaw = outcome(a);
+    const confirmed = yield* run(
+      ingestRehearsalOutcome(
+        {
+          run: confirmedRaw.run,
+          document: DOC,
+          alternative: confirmedRaw.alternative,
+          recipeSha256: null,
+          execution: { kind: "session", openingFence: BASIS.fence },
+        },
+        confirmedRaw,
+      ),
+    );
+    const cancelledRaw = outcome(b, { state: "cancelled" });
+    const cancelled = yield* run(
+      ingestRehearsalOutcome(
+        {
+          run: cancelledRaw.run,
+          document: DOC,
+          alternative: cancelledRaw.alternative,
+          recipeSha256: null,
+          execution: { kind: "session", openingFence: BASIS.fence },
+        },
+        cancelledRaw,
+      ),
+    );
     expect([confirmed.state, cancelled.state]).toEqual(["confirmed", "cancelled"]);
     // Today moves on after the fork: live is 500 CFM.
     yield* run(put(fans, { fans: { F1: { cfm: 500 } } }));

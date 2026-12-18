@@ -1,20 +1,21 @@
 /**
  * The host's one rehearsal dispatch (ADR 0075, J9): every `rehearsal.run` the host sends goes here,
- * so every outcome it learns is bound and kept by one owner.
+ * so every outcome it learns is bound, verified against its admitted binding, and kept by one owner.
  *
- * The host binds the run before Revit sees it: the run id and a checked alternative revision of
- * this document. It never asserts the recipe digest: Revit computes it from the recipe it runs (and
- * refuses a caller's that differs); ingest holds the revision to the recipe its first kept run
- * pinned. The person's open document runs it in place when the native legality gate admits that.
- * The public op is host-local `rehearsal.run` (its row in `builtinLocalSchemas`, answering
- * `RehearsalAnswer`); its native implementation, `rehearsal.native-run`, is host-owned
- * (`host-answers.ts`): no public path names it, and this module is its one caller.
- * Native has no worker of its own, so it refuses anything it may not run in place; when the refusal
- * is one a detached copy can lift (`WORKER_CAN_LIFT`), the host runs the same request in the
- * supervised worker on a detached copy of the saved model. Either outcome is ingested (the run
- * row, then a confirmed run's region as `origin: rehearsal`), and the public answer is the run row
- * ingest kept: spelled once on the way in (every created element as `trial:<run>:...`, never a bare
- * Revit id), its standing, the method it ran and no private staging receipt.
+ * The host binds the run before Revit sees it: the run id, the checked alternative revision and its
+ * materialized Work inputs, the open document key and opening fence, and any caller-supplied recipe
+ * digest. It never asserts a recipe digest when the caller omitted one: Revit computes it from the
+ * recipe it runs (and refuses a caller's that differs); ingest holds the revision to the recipe its
+ * first kept run pinned, and verifies every admitted binding field BEFORE pinning or storing.
+ *
+ * The person's open document runs it in place when the native legality gate admits that. When the
+ * gate's refusal is one a detached copy can lift (`WORKER_CAN_LIFT`) — and the refusal itself matches
+ * the admitted session binding — the host computes the immutable saved-file identity (path + year +
+ * size + mtime + sha256) on disk and runs the same request in the supervised worker, recycling the
+ * worker whenever the saved file changes. Either outcome is ingested with its typed `AdmittedRehearsal`
+ * binding, and the public answer is the run row ingest kept: spelled once on the way in (every
+ * created element as `trial:<run>:...`, never a bare Revit id), its standing, the method it ran,
+ * and no private staging receipt.
  *
  * A rehearsal keeps durable evidence and may start a background Revit: read-only and non-local
  * callers (Pages included) are refused before Revit sees anything.
@@ -22,17 +23,20 @@
 import type { ExecutionTarget } from "@pe/host-contracts/agent";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
-import { Refused, RequestIdentity, RevitFleet, RevitRead } from "@pe/host-core";
+import { Refused, RequestIdentity, RevitFleet, RevitRead, resolveRoster } from "@pe/host-core";
 import {
+  bindingMismatches,
   decodeRehearsalOutcome,
   ingestRehearsalOutcome,
   keptAnswer,
+  rehearsalSha256Schema,
   revisionInputs,
+  type AdmittedRehearsal,
 } from "@pe/host-core/rehearsal";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Effect } from "effect";
 import { z } from "zod";
-import { RehearsalWorker } from "./rehearsal-worker.ts";
+import { RehearsalWorker, readSavedFileIdentity } from "./rehearsal-worker.ts";
 
 const NATIVE_KEY = "rehearsal.native-run";
 /** Revit's outcome on the native wire; callers get the host's `RehearsalAnswer`. */
@@ -75,27 +79,27 @@ const forWorker = (outcome: Outcome) =>
   outcome.route.kind === "refused" &&
   WORKER_CAN_LIFT[outcome.route.reason];
 
-/** The same bound request in the detached worker, over the saved model the open document came from. */
+/** The same bound request in the detached worker, over the verified saved file on disk. */
 const inWorker = Effect.fn("Rehearsal.inWorker")(function* (
   request: unknown,
-  target: Extract<ExecutionTarget, { kind: "document" }>,
+  openPath: string | null | undefined,
+  year: number,
+  targetKey: string,
   session: Outcome,
 ) {
-  const roster = yield* (yield* RevitFleet).roster;
-  const open = roster.documents.find((d) => d.act.key === target.key);
-  const revit = roster.sessions.find((s) => s.sessionId === open?.sessionId);
-  if (!open?.path || !revit)
+  if (!openPath)
     return yield* refused(
       "rehearsal.worker-unavailable",
       409,
-      `Revit refused it in place (${session.route.reason}), and a detached worker opens the saved model: ${target.key} has no saved path in a connected session.`,
+      `Revit refused it in place (${session.route.reason}), and a detached worker opens the saved model: ${targetKey} has no saved path in a connected session.`,
     );
-  return yield* (yield* RehearsalWorker).run({
-    source: open.path,
-    year: revit.year,
+  const savedFile = yield* readSavedFileIdentity(openPath, year);
+  const raw = yield* (yield* RehearsalWorker).run({
+    basis: savedFile,
     key: NATIVE_KEY,
     body: request,
   });
+  return { raw, savedFile };
 });
 
 export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
@@ -117,7 +121,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const parsed = nativeRequestSchema(NATIVE_KEY).safeParse(request);
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
-  const { alternative, run } = parsed.data;
+  const { alternative, run, recipeSha256 } = parsed.data;
   if (!alternative)
     return yield* refused(
       "rehearsal.unbound",
@@ -126,15 +130,82 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
     );
   if (run != null && !z.uuid().safeParse(run).success)
     return yield* refused("read.invalid", 400, "A rehearsal run id is a UUID the host can key.");
-  yield* revisionInputs(target.key, alternative);
+  const normalizedRecipe = recipeSha256 == null ? null : recipeSha256.trim().toLowerCase();
+  if (normalizedRecipe !== null && !rehearsalSha256Schema.safeParse(normalizedRecipe).success)
+    return yield* refused(
+      "read.invalid",
+      400,
+      "A rehearsal recipeSha256 must be a 64-character hexadecimal SHA-256 digest.",
+    );
+  const inputs = yield* revisionInputs(target.key, alternative);
+  const roster = yield* (yield* RevitFleet).roster;
+  const resolved = resolveRoster(
+    roster,
+    {
+      documentKey: target.key,
+      bridgeSessionId: target.session,
+      documentFence: "fence" in target ? target.fence : undefined,
+    },
+    "native",
+  );
+  if (resolved instanceof Refused) return yield* resolved;
+  const open = resolved.document;
+  if (!open)
+    return yield* refused(
+      "document-closed",
+      409,
+      "No connected Revit session holds the requested document",
+    );
+
   const bound = { ...parsed.data, run: run ?? crypto.randomUUID() };
+  const sessionAdmitted: AdmittedRehearsal = {
+    run: bound.run,
+    document: open.act.key,
+    alternative,
+    recipeSha256: normalizedRecipe,
+    execution: { kind: "session", openingFence: open.act.fence },
+    inputs,
+  };
+  const fencedTarget: ExecutionTarget = {
+    kind: "document",
+    key: open.act.key,
+    fence: open.act.fence,
+    session: resolved.sessionId,
+  };
   const answer = yield* (yield* RevitRead)
-    .owned(NATIVE_KEY, { via: "rehearsal.run", request: bound, target })
+    .owned(NATIVE_KEY, { via: "rehearsal.run", request: bound, target: fencedTarget })
     .pipe(Effect.provide(FeedDepsNoopLayer));
   const first = yield* decoded(answer.body);
-  const worker = forWorker(first);
-  const outcome = worker ? yield* decoded(yield* inWorker(bound, target, first)) : first;
-  const kept = yield* ingestRehearsalOutcome(target.key, outcome, worker ? "worker" : "session");
+
+  // Only a session refusal that matches the admitted session binding may route to the detached worker.
+  const canLift = bindingMismatches(sessionAdmitted, first).length === 0 && forWorker(first);
+  if (canLift) {
+    const { raw, savedFile } = yield* inWorker(
+      bound,
+      open.path,
+      resolved.session.year,
+      open.act.key,
+      first,
+    );
+    const workerOutcome = yield* decoded(raw);
+    const workerRecipe =
+      normalizedRecipe ??
+      (rehearsalSha256Schema.safeParse(first.recipeSha256).success
+        ? first.recipeSha256.toLowerCase()
+        : null);
+    const workerAdmitted: AdmittedRehearsal = {
+      run: bound.run,
+      document: open.act.key,
+      alternative,
+      recipeSha256: workerRecipe,
+      execution: { kind: "worker", savedFile },
+      inputs,
+    };
+    const kept = yield* ingestRehearsalOutcome(workerAdmitted, workerOutcome);
+    return keptAnswer(kept);
+  }
+
+  const kept = yield* ingestRehearsalOutcome(sessionAdmitted, first);
   // The kept row, as ingest spelled and stood behind it: a demoted claim answers `incident`, a
   // worker run answers `detached-worker`, and the region is stored evidence, never a receipt.
   return keptAnswer(kept);

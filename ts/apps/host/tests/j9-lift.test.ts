@@ -696,7 +696,17 @@ test("J9 lift3 (B1): a Pod source under any case of bytesBase64, in any order, i
 
 /* ── L4: the worker supervisor ─────────────────────────────────────────────────────────────── */
 
-const WORKER_JOB = { source: "C:/models/Chadds.rvt", year: 2025, key: NATIVE, body: {} };
+const WORKER_JOB = {
+  basis: {
+    path: "C:/models/Chadds.rvt",
+    year: 2025,
+    sizeBytes: 1024,
+    mtimeMs: 1_700_000_000_000,
+    sha256: "a".repeat(64),
+  },
+  key: NATIVE,
+  body: {},
+};
 const LAUNCH = { cmd: "pe-revit", args: [] };
 const verbs = (calls: ReadonlyArray<string>) =>
   calls.map((c) => c.split(" ").slice(0, 2).join(" "));

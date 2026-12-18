@@ -150,8 +150,10 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(verbs(cli.calls)).toEqual(["session start", "doc open", "op run"]);
 
     // ── Run 2: resave DIFFERENT bytes at the SAME path -> must recycle warm worker, not reuse. ──
+    const pinnedTime = new Date(1_700_000_100_000);
     const v2Bytes = Buffer.from("RVT-SAVE-V2-UPDATED-MODEL-WITH-BEAM", "utf8");
     writeFileSync(modelPath, v2Bytes);
+    utimesSync(modelPath, pinnedTime, pinnedTime);
     const v2 = fileIdentity(modelPath, 2026, v2Bytes);
     expect(v2.sha256).not.toBe(v1.sha256);
 
@@ -176,11 +178,10 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(runRow(host.stateDir, run2)?.savedFile).toEqual(v2);
 
     // ── Run 3: overwrite same path with SAME size & SAME mtime, different bytes -> sha256 differs -> must recycle. ──
-    const v2Stat = statSync(modelPath);
     const v3Bytes = Buffer.from("RVT-SAVE-V3-UPDATED-MODEL-WITH-DUCT", "utf8");
     expect(v3Bytes.byteLength).toBe(v2Bytes.byteLength);
     writeFileSync(modelPath, v3Bytes);
-    utimesSync(modelPath, v2Stat.atime, v2Stat.mtime);
+    utimesSync(modelPath, pinnedTime, pinnedTime);
     const v3 = fileIdentity(modelPath, 2026, v3Bytes);
     expect([v3.sizeBytes, v3.mtimeMs]).toEqual([v2.sizeBytes, v2.mtimeMs]);
     expect(v3.sha256).not.toBe(v2.sha256);
