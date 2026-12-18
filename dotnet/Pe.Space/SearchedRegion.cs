@@ -125,7 +125,10 @@ public static class SpaceCoverage {
 
         var eligible = new List<SearchedBox>(searchedBoxes.Count);
         var eligibleBoxes = new List<Aabb>(searchedBoxes.Count);
+        var cleanEligible = new List<SearchedBox>(searchedBoxes.Count);
+        var cleanEligibleBoxes = new List<Aabb>(searchedBoxes.Count);
         var disclosed = new List<Omission>();
+        var cleanDisclosed = new List<Omission>();
         bool sawBroader = false, sawBoxOmitted = false, hasGlobalOmission = false;
         Omission? firstOmission = null;
 
@@ -135,9 +138,19 @@ public static class SpaceCoverage {
             if (ask.AllowDisclosedOmissions) {
                 // Scene projections disclose omissions, unread sources, and budget cutoffs in Completeness
                 // rather than refusing to draw what was acquired (strict verbs fail closed via the branch below).
+                var hasRelevantDeferred = false;
+                var boxDisclosed = new List<Omission>();
                 foreach (var o in sb.Omissions) {
-                    if (o.Box is not { } ob || requiredBoxes.Any(rb => ob.Overlaps(rb)))
-                        disclosed.Add(o);
+                    if (o.Box is not { } ob || requiredBoxes.Any(rb => ob.Overlaps(rb))) {
+                        boxDisclosed.Add(o);
+                        if (o.Reason == CoverageReason.Deferred) hasRelevantDeferred = true;
+                    }
+                }
+                disclosed.AddRange(boxDisclosed);
+                if (!hasRelevantDeferred) {
+                    cleanEligible.Add(sb);
+                    cleanEligibleBoxes.Add(sb.Box);
+                    cleanDisclosed.AddRange(boxDisclosed);
                 }
             } else if (FindWithholdingOmission(sb.Omissions, unionAsk, ask.Detail, out var isGlobal) is { } om) {
                 firstOmission ??= om;
@@ -150,6 +163,13 @@ public static class SpaceCoverage {
 
         if (hasGlobalOmission)
             return Fail(SpaceReplayGapKind.Omitted, "Persisted observation has an unread-source or partial-geometry omission.", RegionGap.Omitted, firstOmission);
+
+        if (ask.AllowDisclosedOmissions && cleanEligibleBoxes.Count > 0
+            && requiredBoxes.All(reqBox => BoxCoverage.IsCovered(cleanEligibleBoxes, reqBox))) {
+            var allCleanDisclosed = cleanDisclosed.Concat(SourceInventory.UnreadOmissions(basis.Sources)).Distinct().ToArray();
+            var cleanExact = ask.Detail != SpaceDetail.Outline && cleanEligible.All(b => b.Detail >= ask.Detail);
+            return new CoverageResult(new Coverage(basis, unionAsk, ask.Detail, cleanEligible, allCleanDisclosed, cleanExact), null);
+        }
 
         if (eligibleBoxes.Count > 0) {
             Aabb? missing = null;
@@ -180,7 +200,9 @@ public static class SpaceCoverage {
             ? (ask.AllowDisclosedOmissions
                 ? Fail(SpaceReplayGapKind.OutsideReach, "Requested detail exceeds what the persisted observation captured.", RegionGap.OutsideReach,
                     need: unionAsk, needDetail: ask.Detail)
-                : Fail(SpaceReplayGapKind.BroaderRules, "Requested rules or detail exceed what the persisted observation captured.", RegionGap.BroaderRules))
+                : Fail(SpaceReplayGapKind.BroaderRules, "Requested rules or detail exceed what the persisted observation captured.", RegionGap.BroaderRules,
+                    need: ask.Detail <= SpaceDetail.Mesh ? unionAsk : null,
+                    needDetail: ask.Detail <= SpaceDetail.Mesh ? ask.Detail : null))
             : Fail(SpaceReplayGapKind.OutsideReach, "No valid searched box covers the requested reach.", RegionGap.OutsideReach,
                 need: unionAsk, needDetail: ask.Detail);
     }

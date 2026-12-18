@@ -213,9 +213,7 @@ internal sealed class Partition {
     /// </summary>
     /// <param name="reach">Host-frame boxes, each as its 8 corners; mapped into this instance's frame here.</param>
     /// <param name="bound">Host-frame box every reach box is clamped to, as 8 corners: nothing within reach lies outside it.</param>
-    /// <param name="obstacles">A verb's read: skip only the classes Ingest draws no triangle for, and keep
-    ///     insulation, CAD, planting and site, which a sweep or probe can hit.</param>
-    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound, bool obstacles = false) {
+    internal ReachPlan Plan(IReadOnlyList<XYZ[]> reach, XYZ[] bound) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         if (reach.Count == 0) return ReachPlan.Empty(this);
         using var inverse = this.Transform.Inverse;
@@ -239,10 +237,10 @@ internal sealed class Partition {
         // with every class, then each class counted over just what that pass excluded (3 of 32,715 in Chadds' IFC link).
         if (inside.Count > 0) {
             ICollection<ElementId> any;
-            using (var collector = new FilteredElementCollector(this.Doc, inside).WherePasses(obstacles ? AnyTriangleless : AnyExclusion))
+            using (var collector = new FilteredElementCollector(this.Doc, inside).WherePasses(AnyTriangleless))
                 any = collector.ToElementIds();
             keep.ExceptWith(any);
-            foreach (var (name, match) in any.Count == 0 ? [] : obstacles ? Triangleless : Exclusions) {
+            foreach (var (name, match) in any.Count == 0 ? [] : Triangleless) {
                 using var collector = new FilteredElementCollector(this.Doc, any).WherePasses(match);
                 var hits = collector.GetElementCount();
                 if (hits > 0) excluded[name] = hits;
@@ -293,26 +291,21 @@ internal sealed class Partition {
     }
 
     /// <summary>
-    ///     Classes that pass `CategoryType.Model` but are not context, excluded before iteration in every
-    ///     source, each counted per read so every model proves what it matched (READING-REVIT, what passes as
-    ///     geometry but is not): MEP centre-line helpers
-    ///     (class Element), view-owned elements, CAD (model-level CAD is
-    ///     disclosed, not drawn, until kaitpw rules), and the link classes Cleremont found.
+    ///     The one pre-iteration exclusion set shared by <c>Scene.Capture</c>, <c>SpaceWorld.Prepare</c>,
+    ///     and <see cref="IsObstacleCandidate" />:
+    ///     only classes that yield zero triangles (lines, datums, views, rooms, non-import view-specific elements).
+    ///     Real obstacle classes (3D CAD imports, mass, topography/toposolid, planting, beam systems) are kept so
+    ///     captured obstacles and unrestricted <see cref="SearchedBox" /> rules always agree.
     /// </summary>
-    private static readonly (string Name, ElementFilter Match)[] Exclusions = [
+    private static readonly (string Name, ElementFilter Match)[] Triangleless = [
         OfCategories("centre-line", Enum.GetValues(typeof(BuiltInCategory)).Cast<BuiltInCategory>()
             .Where(c => c.ToString().EndsWith("CenterLine", StringComparison.Ordinal)).ToArray()),
-        ("view-specific", new ElementOwnerViewFilter(ElementId.InvalidElementId, true)),
-        OfClasses("cad", typeof(ImportInstance)),
         OfCategories("sketch", BuiltInCategory.OST_SketchLines, BuiltInCategory.OST_Lines,
             BuiltInCategory.OST_RailingRailPathExtensionLines, BuiltInCategory.OST_RailingRailPathLines),
         OfCategories("curtain-grid", BuiltInCategory.OST_CurtainGrids, BuiltInCategory.OST_CurtainGridsWall,
             BuiltInCategory.OST_CurtainGridsRoof, BuiltInCategory.OST_CurtainGridsSystem, BuiltInCategory.OST_CurtainGridsCurtaSystem),
         OfCategories("separation", BuiltInCategory.OST_RoomSeparationLines, BuiltInCategory.OST_MEPSpaceSeparationLines),
         OfClasses("origin", typeof(BasePoint), typeof(InternalOrigin)),
-        OfCategories("beam-system", BuiltInCategory.OST_StructuralFramingSystem),
-        OfCategories("planting", BuiltInCategory.OST_Planting, BuiltInCategory.OST_Entourage),
-        OfCategories("site", BuiltInCategory.OST_Topography, BuiltInCategory.OST_Toposolid, BuiltInCategory.OST_Mass),
         // Ingest.Allowed refuses these after loading; refusing them here first spends no load (326 in one SA 19 link read).
         OfCategories("non-geometry", BuiltInCategory.OST_Cameras, BuiltInCategory.OST_Levels, BuiltInCategory.OST_Grids,
             BuiltInCategory.OST_CLines, BuiltInCategory.OST_ReferenceLines, BuiltInCategory.OST_VolumeOfInterest,
@@ -320,16 +313,6 @@ internal sealed class Partition {
             BuiltInCategory.OST_Areas, BuiltInCategory.OST_Views, BuiltInCategory.OST_Schedules, BuiltInCategory.OST_Sheets,
             BuiltInCategory.OST_DuctSystem, BuiltInCategory.OST_PipingSystem, BuiltInCategory.OST_ElectricalCircuit,
             BuiltInCategory.OST_SwitchSystem),
-    ];
-
-    private static readonly ElementFilter AnyExclusion = new LogicalOrFilter(Exclusions.Select(e => e.Match).ToList());
-
-    /// <summary>
-    ///     The context classes that yield no triangle (lines, datums, views, rooms; `Ingest.Allowed` refuses
-    ///     view-owned elements other than imports), so a verb's answer is the same without loading them.
-    /// </summary>
-    private static readonly (string Name, ElementFilter Match)[] Triangleless = [
-        .. Exclusions.Where(e => e.Name is "centre-line" or "sketch" or "curtain-grid" or "separation" or "origin" or "non-geometry"),
         ("view-specific", new LogicalAndFilter(new ElementOwnerViewFilter(ElementId.InvalidElementId, true),
             new ElementClassFilter(typeof(ImportInstance), true))),
     ];

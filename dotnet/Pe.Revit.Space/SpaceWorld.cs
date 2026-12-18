@@ -176,7 +176,7 @@ public sealed class World {
         }
         this.Rebase = rebase;
         // Plan every source and CAD ribbon reach before geometry acquisition.
-        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners(), obstacles: true)).ToList();
+        var plans = this._partitions.Select(partition => partition.Plan(reach, scope.Corners())).ToList();
         if (this.Curves) plans = plans.Select(plan => plan.Source.WithImports(plan, scope)).ToList();
         this.Acquisition = new GeometryLedger.Read(plans);
         foreach (var plan in plans) {

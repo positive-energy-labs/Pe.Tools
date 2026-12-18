@@ -16,6 +16,7 @@ internal static class SpaceAcquisitionStore {
     private const int MaxRegionsPerOpening = 64;
     // 8M x 40-byte triangles (~320 MB) holds one full warm scene plus headroom so same-order re-reads never self-evict.
     private const long MaxRetainedTriangles = 8_000_000;
+    private const long MaxRetainedOverviews = 500_000;
 
     /// <summary>
     ///     The session keys one bounded scene call's processed prefix (focus, then context candidates in order) needs for
@@ -24,14 +25,18 @@ internal static class SpaceAcquisitionStore {
     /// </summary>
     internal sealed class ReplayPrefix {
         private readonly List<(SourceContentScope Scope, ObservationKey Key)> _keys = [];
+        private readonly List<(SourceContentScope Scope, ObservationKey Key)> _overviewKeys = [];
         private bool _unsessioned;
 
         internal void Add(SourceContentScope scope, ObservationKey key) => this._keys.Add((scope, key));
+        internal void AddOverview(SourceContentScope scope, ObservationKey key) => this._overviewKeys.Add((scope, key));
         /// <summary>An element read outside session memory: the next call re-reads it and spends slice budget again.</summary>
         internal void Unsessioned() => this._unsessioned = true;
         /// <summary>True only when every prefix element is live in session memory right now.</summary>
-        internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._keys);
+        internal bool Retained() => !this._unsessioned && ArePrefixKeysRetained(this._keys, this._overviewKeys);
     }
+
+    internal sealed record CachedOverview(Vec3 LocalMin, Vec3 LocalMax, Frame3 BoundsFrame, SceneRun? LocalRun);
 
     internal sealed record LocalGeometry(
         PrimRow[] Rows,
@@ -71,6 +76,9 @@ internal static class SpaceAcquisitionStore {
     // ONE bounded cache with ONE revision table for both LocalGeometry and lazily memoized PESG chunks.
     private static readonly SourceGeometryCache<CachedLocalCapture> Entries =
         new(MaxRetainedTriangles, entry => entry.Local.Triangles.Length);
+    // Lightweight source-local overview bounds/run cache so cold Overview slices >64 resume warm via slice-budget.
+    private static readonly SourceGeometryCache<CachedOverview> Overviews =
+        new(MaxRetainedOverviews, static _ => 1);
     private static readonly Dictionary<(string HostDocumentKey, DocumentOpenFence Fence), List<RecordedRegion>> Regions = new();
 
     internal static void Closed(string documentKey) {
@@ -117,8 +125,101 @@ internal static class SpaceAcquisitionStore {
         return stored;
     }
 
-    private static bool ArePrefixKeysRetained(IReadOnlyList<(SourceContentScope Scope, ObservationKey Key)> keys) {
-        lock (Sync) return Entries.ContainsAll(keys);
+    private static bool ArePrefixKeysRetained(
+        IReadOnlyList<(SourceContentScope Scope, ObservationKey Key)> keys,
+        IReadOnlyList<(SourceContentScope Scope, ObservationKey Key)> overviewKeys
+    ) {
+        lock (Sync) return Entries.ContainsAll(keys) && Overviews.ContainsAll(overviewKeys);
+    }
+
+    internal static bool TryCaptureOverview(
+        Partition partition,
+        Element element,
+        ReplayPrefix prefix,
+        Func<SceneRun?> readLocalRun,
+        out Aabb bounds,
+        out SceneRun? run,
+        out bool hit,
+        out bool cachedInSession
+    ) {
+        hit = false;
+        cachedInSession = false;
+        var toHost = FrameOf(partition.Transform);
+        if (partition.CanUseSession) {
+            var scope = partition.SessionScope;
+            var key = KeyOf(partition.DocumentKey, element, includeCurves: false);
+            CachedOverview? cached;
+            lock (Sync) { Overviews.TryGet(scope, key, out cached); }
+            if (cached is not null) {
+                hit = true;
+                cachedInSession = true;
+                prefix.AddOverview(scope, key);
+                (bounds, run) = PlaceOverview(cached, toHost);
+                return true;
+            }
+            if (!TryReadLocalOverview(element, readLocalRun, out var local)) {
+                bounds = default;
+                run = null;
+                return false;
+            }
+            lock (Sync) { cachedInSession = Overviews.Put(scope, key, local, CollectPinnedScopesLocked); }
+            prefix.AddOverview(scope, key);
+            (bounds, run) = PlaceOverview(local, toHost);
+            return true;
+        }
+        prefix.Unsessioned();
+        if (partition.SceneBounds(element) is not { } directBox) {
+            bounds = default;
+            run = null;
+            return false;
+        }
+        bounds = directBox;
+        run = Scene.ReadRun(element, partition.Transform);
+        return true;
+    }
+
+    private static bool TryReadLocalOverview(Element element, Func<SceneRun?> readLocalRun, out CachedOverview overview) {
+        try {
+            using var bb = element.get_BoundingBox(null);
+            if (bb is null) { overview = null!; return false; }
+            var min = bb.Min.AsVector();
+            var max = bb.Max.AsVector();
+            if (!min.IsFinite || !max.IsFinite) { overview = null!; return false; }
+            var frame = FrameOf(bb.Transform);
+            var localBox = TransformLocalBox(min, max, frame);
+            if (!BoxCoverage.IsValid(localBox)) { overview = null!; return false; }
+            overview = new CachedOverview(min, max, frame, readLocalRun());
+            return true;
+        } catch {
+            overview = null!;
+            return false;
+        }
+    }
+
+    private static (Aabb Bounds, SceneRun? Run) PlaceOverview(CachedOverview local, Frame3 toHost) {
+        var combined = toHost.IsIdentity ? local.BoundsFrame : toHost.Compose(local.BoundsFrame);
+        var bounds = TransformLocalBox(local.LocalMin, local.LocalMax, combined);
+        var run = local.LocalRun is { } r
+            ? (toHost.IsIdentity
+                ? r
+                : r with {
+                    Start = toHost.Point(Vec3.Of(r.Start)).ToArray(),
+                    End = toHost.Point(Vec3.Of(r.End)).ToArray(),
+                    CrossSectionXAxis = toHost.Vector(Vec3.Of(r.CrossSectionXAxis)).Normalized().ToArray()
+                })
+            : null;
+        return (bounds, run);
+    }
+
+    private static Aabb TransformLocalBox(Vec3 min, Vec3 max, Frame3 frame) {
+        var box = Aabb.Empty;
+        foreach (var x in new[] { min.X, max.X })
+        foreach (var y in new[] { min.Y, max.Y })
+        foreach (var z in new[] { min.Z, max.Z }) {
+            var p = frame.Point(new Vec3(x, y, z));
+            box = box.Include(new Vector3((float)p.X, (float)p.Y, (float)p.Z));
+        }
+        return box;
     }
 
     /// <summary>Returns the memoized <c>PESG</c> chunk on the single cached capture entry, or encodes and memoizes it once.</summary>
@@ -461,6 +562,7 @@ internal static class SpaceAcquisitionStore {
 
     private static void RemoveDocumentLocked(string documentKey) {
         Entries.RemoveDocument(documentKey);
+        Overviews.RemoveDocument(documentKey);
         foreach (var key in Regions.Keys.Where(k => k.HostDocumentKey == documentKey).ToList())
             Regions.Remove(key);
         foreach (var list in Regions.Values)

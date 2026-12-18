@@ -220,14 +220,20 @@ public static partial class SpaceReplay {
 
         var mergedSources = new List<PlacedSourceSnapshot>(placementOrder.Count);
         var acquiredSubjects = new HashSet<(Placement Placement, string SubjectUniqueId)>();
+        var resolvedDeferredSubjects = new HashSet<(Placement Placement, string SubjectUniqueId)>();
+        var hasRemainingDeferred = false;
         for (var i = 0; i < placementOrder.Count; i++) {
             var placement = placementOrder[i];
             var elements = mergedElementsByPlacement[placement].Values
                 .OrderBy(e => e.SubjectUniqueId, StringComparer.Ordinal)
                 .ToArray();
             foreach (var el in elements) {
-                if (el.Outcome == AcquisitionOutcome.Acquired && el.Reason == AcquisitionReason.None)
+                if (el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty && el.Reason == AcquisitionReason.None)
                     acquiredSubjects.Add((placement, el.SubjectUniqueId));
+                if (el.Outcome is AcquisitionOutcome.Acquired or AcquisitionOutcome.Empty or AcquisitionOutcome.Approximate)
+                    resolvedDeferredSubjects.Add((placement, el.SubjectUniqueId));
+                else if (el.Outcome == AcquisitionOutcome.Deferred)
+                    hasRemainingDeferred = true;
             }
             mergedSources.Add(new PlacedSourceSnapshot(
                 i, kindByPlacement[placement], placement, docKeyByPlacement[placement], elements,
@@ -236,11 +242,18 @@ public static partial class SpaceReplay {
                 sdkSourceByPlacement.TryGetValue(placement, out var sdk) ? sdk : null));
         }
 
-        // Drop stale Approximate/Deferred coverage rows for elements that another capture at the same basis acquired cleanly.
+        // Drop stale Approximate gaps once Acquired, and drop stale Deferred gaps once read (Acquired/Empty/Approximate)
+        // or once clean non-deferred searched boxes cover every deferred box with zero remaining deferred elements.
+        var cleanBoxes = searchedBoxes.Where(sb => !sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred)).ToList();
+        var allDeferredBoxesSuperseded = !hasRemainingDeferred && searchedBoxes
+            .Where(sb => sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred))
+            .All(deferredBox => SpaceCoverage.Cover(baseBasis, cleanBoxes,
+                new CoverageAsk(baseBasis, deferredBox.Box, deferredBox.Detail, deferredBox.Rules, AllowDisclosedOmissions: true)).IsCovered);
         var mergedCoverage = coverageGaps
             .Where(cg => !(cg.SubjectUniqueId is not null
-                && cg.Reason is CoverageReason.Approximate or CoverageReason.Deferred
-                && acquiredSubjects.Contains((cg.Placement, cg.SubjectUniqueId))))
+                && ((cg.Reason == CoverageReason.Approximate && acquiredSubjects.Contains((cg.Placement, cg.SubjectUniqueId)))
+                    || (cg.Reason == CoverageReason.Deferred && resolvedDeferredSubjects.Contains((cg.Placement, cg.SubjectUniqueId))))))
+            .Where(cg => !(cg.SubjectUniqueId is null && cg.Reason == CoverageReason.Deferred && allDeferredBoxesSuperseded))
             .Distinct()
             .ToArray();
 
@@ -270,8 +283,8 @@ public static partial class SpaceReplay {
             AcquisitionOutcome.Partial => 1,
             AcquisitionOutcome.Acquired => 2,
             AcquisitionOutcome.Empty => 3,
-            AcquisitionOutcome.Deferred => 4,
-            AcquisitionOutcome.Approximate => 5,
+            AcquisitionOutcome.Approximate => 4,
+            AcquisitionOutcome.Deferred => 5,
             _ => 6
         };
         return ComposeRank(next.Outcome) < ComposeRank(prev.Outcome) ? next : prev;
