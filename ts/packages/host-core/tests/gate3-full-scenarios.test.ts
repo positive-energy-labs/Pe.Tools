@@ -7,13 +7,7 @@ import {
   type DocumentKey,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import {
-  HISTORY_POINT_HEADER,
-  historyHeaders,
-  pointSelection,
-  workContentBytes,
-  type SelectionOrigin,
-} from "../src/selection/index.ts";
+import { workContentBytes, type SelectionOrigin } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
 /**
  * Gate 3: Full Composed Two-Instance Scenarios (ADR 0072).
