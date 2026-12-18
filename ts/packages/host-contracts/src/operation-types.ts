@@ -256,7 +256,16 @@ const workKeyShape = Schema.Union([
   }),
 ]);
 const workPath = Schema.Array(Schema.Union([Schema.String, Schema.Number]));
-const sideGapSchema = Schema.Struct({ subject: Schema.String, reason: Schema.String });
+const sideGap = { subject: Schema.String, reason: Schema.String };
+// A side without a spatial question still names its unresolved opening and the available copies.
+const sideGapSchema = Schema.Union([
+  Schema.Struct({
+    ...sideGap,
+    kind: Schema.Literals(["ambiguous-opening", "stale-opening"]),
+    openings: Schema.Array(spaceBasisSchema.fields.fence),
+  }),
+  Schema.Struct(sideGap),
+]);
 
 /**
  * `decision.compare`: each side is ONE J2 selection, resolved by the one selection owner

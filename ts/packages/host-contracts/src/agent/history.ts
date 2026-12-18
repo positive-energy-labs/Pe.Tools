@@ -32,7 +32,6 @@ export const openingGapSchema = z.strictObject({
   reason: z.string(),
   openings: z.array(openFenceSchema),
 });
-export type OpeningGap = z.infer<typeof openingGapSchema>;
 
 export const historyPointSchema = z.object({
   openingGap: openingGapSchema.optional(),

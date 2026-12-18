@@ -15,7 +15,7 @@ import {
   canonicalRouteInput,
   type DocumentBasisRef,
   type DocumentKey,
-  type OpeningGap,
+  type HistoryPoint,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { and, eq, gte, lt } from "drizzle-orm";
@@ -52,7 +52,11 @@ export interface LiveModelState {
 /** Closed has no live state. An unresolved opening must never fall back to a dated capture. */
 export type LiveOpening =
   | LiveModelState
-  | { readonly kind: "gap"; readonly document: DocumentKey; readonly gap: OpeningGap }
+  | {
+      readonly kind: "gap";
+      readonly document: DocumentKey;
+      readonly gap: NonNullable<HistoryPoint["openingGap"]>;
+    }
   | null;
 
 export const liveModelState = (

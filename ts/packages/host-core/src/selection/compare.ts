@@ -54,7 +54,7 @@ import {
   liveModelState,
   notCaptured,
 } from "../space/live-state.ts";
-import { SpaceObservations, type SpaceObservationRecord } from "../space/observations.ts";
+import { SpaceObservations } from "../space/observations.ts";
 import { listSpacePins, pinGaps } from "../space/pins.ts";
 import { gapResult, querySpace } from "../space/replay.ts";
 import { workContentBytes } from "./inputs.ts";
@@ -198,9 +198,7 @@ const pointSide = Effect.fn("Compare.point")(function* (
     atMs: view.point.atMs,
     gaps: [
       ...view.gaps.map((g) => ({ subject: `${g.role} ${g.subject}`, reason: g.reason })),
-      ...(view.point.openingGap
-        ? [{ subject: "Space evidence", reason: view.point.openingGap.reason }]
-        : []),
+      ...(view.point.openingGap ? [{ subject: "Space evidence", ...view.point.openingGap }] : []),
     ],
   };
   return {
@@ -265,7 +263,7 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
       ),
     );
   const point = base && Option.isSome(base) ? base.value.point : null;
-  if (point?.openingGap) gaps.push({ subject: "Space evidence", reason: point.openingGap.reason });
+  if (point?.openingGap) gaps.push({ subject: "Space evidence", ...point.openingGap });
   const basisId = point?.basisId ?? null;
   const kept = yield* keptPins(view.evidence);
   gaps.push(...kept.gaps);
@@ -347,15 +345,12 @@ const liveSide = Effect.fn("Compare.live")(function* (
         ? activeSet(yield* (yield* SpaceObservations).getByBasisId(last.basisId))
         : [];
   const gaps: SideGap[] = [];
-  if (!now.length) {
-    const reason =
-      state?.kind === "gap"
-        ? state.gap.reason
-        : state
-          ? notCaptured(state, last)
-          : `No capture of ${document} is stored.`;
-    gaps.push({ subject: "Space evidence", reason });
-  }
+  if (state?.kind === "gap") gaps.push({ subject: "Space evidence", ...state.gap });
+  else if (!now.length)
+    gaps.push({
+      subject: "Space evidence",
+      reason: state ? notCaptured(state, last) : `No capture of ${document} is stored.`,
+    });
   const basisId = now[0]?.basisId ?? null;
   const pins: PinRead[] = [];
   for (const pin of yield* listSpacePins(document)) pins.push(yield* pinRead(pin, basisId));
@@ -378,7 +373,7 @@ const liveSide = Effect.fn("Compare.live")(function* (
     atMs: yield* Clock.currentTimeMillis,
     gaps,
   };
-  const host = (now[0] as SpaceObservationRecord | undefined)?.host;
+  const host = now.at(0)?.host;
   const spatialAnswer = !question
     ? null
     : host

@@ -45,7 +45,7 @@ for (const first of [true, false]) {
       const before = host.wire.count();
       const question = sweep(CROSSING);
       const point = await ok(host, "/pe/history", { kind: "captured", document });
-      const compare = (headers = {}) =>
+      const compare = (headers = {}, ask = true) =>
         call(
           host,
           "decision.compare",
@@ -53,7 +53,7 @@ for (const first of [true, false]) {
             document,
             left: { kind: "point", pointId: point.id },
             right: { kind: "live", document },
-            question,
+            ...(ask ? { question } : {}),
           },
           200,
           headers,
@@ -67,11 +67,12 @@ for (const first of [true, false]) {
         reason: expect.stringMatching(/open-1.*open-2/),
       };
       expect.soft(point.openingGap).toEqual(gap);
+      const withoutQuestion = await compare({}, false);
+      expect(withoutQuestion.right.side.gaps).toEqual([{ subject: "Space evidence", ...gap }]);
+      expect(withoutQuestion.right.spatialAnswer).toBeNull();
       for (const view of [left, right]) {
         expect.soft(view.side.basisId).toBeNull();
-        expect
-          .soft(view.side.gaps)
-          .toContainEqual({ subject: "Space evidence", reason: gap.reason });
+        expect.soft(view.side.gaps).toContainEqual({ subject: "Space evidence", ...gap });
         expect.soft(view.spatialAnswer).toMatchObject({ status: "gap", gap, provenance: null });
       }
       expect
