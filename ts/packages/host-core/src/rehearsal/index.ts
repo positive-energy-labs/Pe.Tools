@@ -1,5 +1,28 @@
-export { ingestRehearsalOutcome, revisionInputs } from "./ingest.ts";
-export { decodeRehearsalOutcome, keptAnswer } from "./outcome.ts";
-export { type RehearsalMethod, type RehearsalRun, type RehearsalState } from "./outcome.ts";
-export { RehearsalOutcomes, rehearsalOutcomesLayer, type RevisionRehearsals } from "./store.ts";
+export {
+  bindingMismatches,
+  ingestRehearsalOutcome,
+  revisionInputs,
+  type AdmittedRehearsal,
+  type RehearsalExecution,
+} from "./ingest.ts";
+export {
+  decodeRehearsalOutcome,
+  keptAnswer,
+  rehearsalSha256Schema,
+  sameSavedFile,
+  savedFileIdentitySchema,
+  type RehearsalBindingField,
+  type RehearsalBindingIncident,
+  type RehearsalBindingMismatch,
+  type RehearsalMethod,
+  type RehearsalRun,
+  type RehearsalState,
+  type SavedFileIdentity,
+} from "./outcome.ts";
+export {
+  RehearsalOutcomes,
+  rehearsalOutcomesLayer,
+  type RehearsalBindingIncidentRecord,
+  type RevisionRehearsals,
+} from "./store.ts";
 export { trialIdentity, notReality } from "./trial.ts";

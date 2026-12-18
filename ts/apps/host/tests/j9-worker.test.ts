@@ -5,12 +5,17 @@
  * classified by the one classifier owner (`sdk-cli-step.ts`). Only the process spawn is replaced.
  */
 import { Cause, Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   nextPhase,
+  readSavedFileIdentity,
   RehearsalWorker,
   type RehearsalWorkerCli,
   rehearsalWorkerLayer,
+  type WorkerJob,
   type WorkerPhase,
 } from "../src/local/rehearsal-worker.ts";
 import { effectTest } from "./effect-test.ts";
@@ -26,9 +31,14 @@ import {
   stopRefused,
 } from "./j9-worker-cli.ts";
 
-const JOB = {
-  source: "C:/models/Chadds.rvt",
-  year: 2025,
+const JOB: WorkerJob = {
+  basis: {
+    path: "C:/models/Chadds.rvt",
+    year: 2025,
+    sizeBytes: 1024,
+    mtimeMs: 1_700_000_000_000,
+    sha256: "a".repeat(64),
+  },
   key: "rehearsal.native-run",
   body: { kind: "duct-heal" },
 };
@@ -50,6 +60,7 @@ test("J9 worker: the only way out of wedged is a forced stop", () => {
     "aborted",
     "dispatch",
     "settled",
+    "refresh",
     "wedge",
     "recycled",
     "interrupted",
@@ -67,6 +78,7 @@ test("J9 worker: the only way out of wedged is a forced stop", () => {
     "warming -wedge-> wedged",
     "warming -interrupted-> recycling",
     "warm -dispatch-> busy",
+    "warm -refresh-> recycling",
     "busy -settled-> warm",
     "busy -wedge-> wedged",
     "busy -interrupted-> recycling",
@@ -101,7 +113,11 @@ effectTest(
       );
       // One model at a time: another model is refused, not swapped in under a warm worker.
       expect(
-        problemOf(yield* Effect.exit(worker.run({ ...JOB, source: "C:/models/Other.rvt" }))),
+        problemOf(
+          yield* Effect.exit(
+            worker.run({ ...JOB, basis: { ...JOB.basis, path: "C:/models/Other.rvt" } }),
+          ),
+        ),
       ).toBe("rehearsal.worker-occupied");
 
       // `op.queue-unresponsive` (recorded): wedged → forced stop → cold, and the job is refused by name.
@@ -273,4 +289,51 @@ effectTest("J9 worker: closing the layer (host shutdown) stops a warm worker's R
     expect(cli.calls[0]).toMatch(/--id pe-rehearsal-worker .*--force/);
     expect(yield* worker.phase).toBe("cold");
   }),
+);
+
+effectTest(
+  "J9 worker: resaving the same path recycles warm worker and carries the new saved-file identity",
+  () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(join(tmpdir(), "pe-j9-worker-basis-"));
+      try {
+        const modelPath = join(dir, "Chadds.rvt");
+        writeFileSync(modelPath, "save-one");
+        const v1 = yield* readSavedFileIdentity(modelPath, 2025);
+
+        const cli = scriptedCli();
+        const worker = yield* workerOn(cli.layer);
+        cli.script("session start", ok());
+        cli.script("doc open", ok());
+        cli.script("op run", opRunOk({ run: "r-v1" }));
+        expect(yield* worker.run({ ...JOB, basis: v1 })).toEqual({ run: "r-v1" });
+        expect(yield* worker.basis).toEqual(v1);
+
+        // Save new bytes to the exact same path -> warm worker MUST recycle, never reuse.
+        writeFileSync(modelPath, "save-two-with-changes");
+        const v2 = yield* readSavedFileIdentity(modelPath, 2025);
+        expect(v2.sha256).not.toBe(v1.sha256);
+
+        cli.calls.length = 0;
+        cli.script("session stop", ok());
+        cli.script("session start", ok());
+        cli.script("doc open", ok());
+        cli.script("op run", opRunOk({ run: "r-v2" }));
+        expect(yield* worker.run({ ...JOB, basis: v2 })).toEqual({ run: "r-v2" });
+        expect(verbs(cli.calls)).toEqual(["session stop", "session start", "doc open", "op run"]);
+        expect(yield* worker.basis).toEqual(v2);
+
+        // If forced stop fails while refreshing an outdated save, it wedges and never runs stale.
+        cli.calls.length = 0;
+        cli.script("session stop", stopRefused);
+        const v3 = { ...v2, sha256: "b".repeat(64) };
+        expect(problemOf(yield* Effect.exit(worker.run({ ...JOB, basis: v3 })))).toBe(
+          "rehearsal.worker-wedged",
+        );
+        expect(yield* worker.phase).toBe("wedged");
+        expect(verbs(cli.calls)).toEqual(["session stop"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }),
 );

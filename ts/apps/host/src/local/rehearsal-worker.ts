@@ -24,8 +24,15 @@ import {
   sessionStopArgv,
 } from "@pe/host-contracts/pe-revit-contract";
 import { Refused } from "@pe/host-core";
+import {
+  sameSavedFile,
+  savedFileIdentitySchema,
+  type SavedFileIdentity,
+} from "@pe/host-core/rehearsal";
 import { Context, Deferred, Effect, Layer, Ref, Semaphore } from "effect";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   classifySdkEnvelope,
@@ -45,6 +52,7 @@ type WorkerEvent =
   | "aborted"
   | "dispatch"
   | "settled"
+  | "refresh"
   | "wedge"
   | "recycled"
   | "interrupted";
@@ -53,7 +61,7 @@ type WorkerEvent =
 const NEXT: Record<WorkerPhase, Partial<Record<WorkerEvent, WorkerPhase>>> = {
   cold: { warm: "warming" },
   warming: { warmed: "warm", aborted: "cold", wedge: "wedged", interrupted: "recycling" },
-  warm: { dispatch: "busy" },
+  warm: { dispatch: "busy", refresh: "recycling" },
   busy: { settled: "warm", wedge: "wedged", interrupted: "recycling" },
   wedged: { warm: "recycling" },
   recycling: { recycled: "cold", wedge: "wedged", interrupted: "recycling" },
@@ -107,10 +115,47 @@ export const rehearsalWorkerCliLayer = (
     }),
   );
 
+/**
+ * Computes the immutable saved-file identity (path + Revit year + size + mtime + SHA-256 of bytes)
+ * on the host filesystem before a detached worker opens or reuses a copy. Refuses cleanly when
+ * the file is missing, non-regular, or unreadable so no detached run answers from an unproven file.
+ */
+export const readSavedFileIdentity = (
+  path: string,
+  year: number,
+): Effect.Effect<SavedFileIdentity, Refused> =>
+  Effect.tryPromise({
+    try: async () => {
+      const info = await stat(path);
+      if (!info.isFile()) {
+        throw new Error(`'${path}' is not a regular file.`);
+      }
+      const hash = createHash("sha256");
+      await new Promise<void>((resolve, reject) => {
+        const stream = createReadStream(path);
+        stream.on("data", (chunk) => hash.update(chunk));
+        stream.on("end", resolve);
+        stream.on("error", reject);
+      });
+      return savedFileIdentitySchema.parse({
+        path,
+        year,
+        sizeBytes: info.size,
+        mtimeMs: info.mtimeMs,
+        sha256: hash.digest("hex"),
+      });
+    },
+    catch: (error) =>
+      refused(
+        "rehearsal.worker-basis-unresolved",
+        409,
+        `Cannot verify saved model identity for '${path}': ${error instanceof Error ? error.message : String(error)}.`,
+      ),
+  });
+
 export interface WorkerJob {
-  /** The saved model copy the worker opens (detached), and its Revit year. */
-  readonly source: string;
-  readonly year: number;
+  /** Immutable saved-file identity of the model copy the worker opens (detached) and its Revit year. */
+  readonly basis: SavedFileIdentity;
   readonly key: string;
   readonly body: unknown;
 }
@@ -119,6 +164,7 @@ export class RehearsalWorker extends Context.Service<
   RehearsalWorker,
   {
     readonly phase: Effect.Effect<WorkerPhase>;
+    readonly basis: Effect.Effect<SavedFileIdentity | null>;
     /** The op's response, or a refusal naming why the worker could not (or can no longer) run it. */
     readonly run: (job: WorkerJob) => Effect.Effect<unknown, Refused>;
   }
@@ -134,9 +180,9 @@ const resultOf = (response: unknown) =>
 
 const makeRehearsalWorker = Effect.gen(function* () {
   const cli = yield* RehearsalWorkerCli;
-  const state = yield* Ref.make<{ phase: WorkerPhase; source: string | null }>({
+  const state = yield* Ref.make<{ phase: WorkerPhase; basis: SavedFileIdentity | null }>({
     phase: "cold",
-    source: null,
+    basis: null,
   });
   const lock = yield* Semaphore.make(1);
   /** Done once the host shuts down: the op in flight is interrupted, and nothing new starts. */
@@ -147,12 +193,12 @@ const makeRehearsalWorker = Effect.gen(function* () {
     "The host is shutting down; the rehearsal worker was stopped and runs nothing more.",
   );
 
-  const move = (event: WorkerEvent, source?: string | null) =>
+  const move = (event: WorkerEvent, basis?: SavedFileIdentity | null) =>
     Ref.update(state, (current) => {
       const phase = nextPhase(current.phase, event);
       if (phase === null)
         throw new Error(`Rehearsal worker cannot ${event} while ${current.phase}`);
-      return { phase, source: phase === "cold" ? null : (source ?? current.source) };
+      return { phase, basis: phase === "cold" ? null : (basis ?? current.basis) };
     });
 
   /** One supervisor verb through the one classifier; a spawn failure is an unknown dispatch. */
@@ -208,6 +254,18 @@ const makeRehearsalWorker = Effect.gen(function* () {
     );
   });
 
+  /** Recycle a warm worker when the saved file at the same path changed on disk (or year changed). */
+  const refresh = Effect.gen(function* () {
+    yield* move("refresh");
+    const failed = yield* stopByForce(false);
+    if (failed === null) return;
+    return yield* refused(
+      "rehearsal.worker-wedged",
+      503,
+      `The rehearsal worker held an outdated save and its forced stop did not settle: ${failed}`,
+    );
+  });
+
   /** A worker whose Revit cannot take another op, cleared by force: it starts cold, never warm. */
   const clear = Effect.gen(function* () {
     yield* move("wedge");
@@ -225,18 +283,18 @@ const makeRehearsalWorker = Effect.gen(function* () {
 
   const warm = (job: WorkerJob) =>
     Effect.gen(function* () {
-      yield* move("warm", job.source);
+      yield* move("warm", job.basis);
       for (const argv of [
         sessionStartArgv({
           id: WORKER_ID,
-          year: job.year,
+          year: job.basis.year,
           background: true,
           deadline: "5m",
           requestId: SDK_REQUEST_ID,
         }),
         docOpenArgv({
           id: WORKER_ID,
-          source: job.source,
+          source: job.basis.path,
           detach: true,
           wait: true,
           deadline: "5m",
@@ -255,7 +313,7 @@ const makeRehearsalWorker = Effect.gen(function* () {
         return yield* refused(
           "rehearsal.worker-unavailable",
           503,
-          `The rehearsal worker could not open ${job.source}; it was recycled.`,
+          `The rehearsal worker could not open ${job.basis.path}; it was recycled.`,
         );
       }
       yield* move("warmed");
@@ -277,12 +335,15 @@ const makeRehearsalWorker = Effect.gen(function* () {
         if (yield* Deferred.isDone(closing)) return yield* closed;
         const current = yield* Ref.get(state);
         if (current.phase === "wedged") yield* recycle;
-        else if (current.phase === "warm" && current.source !== job.source)
-          return yield* refused(
-            "rehearsal.worker-occupied",
-            409,
-            `The rehearsal worker holds ${current.source}; one model at a time.`,
-          );
+        else if (current.phase === "warm") {
+          if (current.basis === null || current.basis.path !== job.basis.path)
+            return yield* refused(
+              "rehearsal.worker-occupied",
+              409,
+              `The rehearsal worker holds ${current.basis?.path ?? "another model"}; one model at a time.`,
+            );
+          if (!sameSavedFile(current.basis, job.basis)) yield* refresh;
+        }
         if ((yield* Ref.get(state)).phase === "cold") yield* warm(job);
         yield* move("dispatch");
         const { requestId, classified } = yield* step(
@@ -368,13 +429,17 @@ const makeRehearsalWorker = Effect.gen(function* () {
               requestId: SDK_REQUEST_ID,
             }),
           );
-          yield* Ref.set(state, { phase: "cold", source: null });
+          yield* Ref.set(state, { phase: "cold", basis: null });
         }),
       ),
     ),
   );
 
-  return RehearsalWorker.of({ phase: Effect.map(Ref.get(state), (s) => s.phase), run });
+  return RehearsalWorker.of({
+    phase: Effect.map(Ref.get(state), (s) => s.phase),
+    basis: Effect.map(Ref.get(state), (s) => s.basis),
+    run,
+  });
 });
 
 /** Scoped: closing it (host shutdown) stops the worker's Revit. */
