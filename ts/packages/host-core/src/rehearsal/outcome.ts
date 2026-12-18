@@ -142,6 +142,9 @@ export const rehearsalRunBaseSchema = z.strictObject({
   ductHeal: asWritten<NonNullable<RehearsalAnswer["ductHeal"]>>().nullish(),
   ductAssignFan: asWritten<NonNullable<RehearsalAnswer["ductAssignFan"]>>().nullish(),
   placementReport: z.string().nullish(),
+  /** The draft a convert-current-draft recipe converted (generation and content digest, read by
+   * Revit before the run): a build citing this run is pinned to exactly it. */
+  placementDraft: z.strictObject({ generation: z.uuid(), digest: z.string().min(1) }).nullish(),
   /** The region capture (`origin: rehearsal`), published before this row names it. */
   observationId: sha256Schema.nullable(),
   /** Strictly increasing in record order across the store: "newest" never reads a clock. */
@@ -209,7 +212,7 @@ export type RehearsalBindingIncident = z.infer<typeof rehearsalBindingIncidentSc
  * named (never a spread of the row, so a host column can never ride along), no region receipt.
  */
 export const keptAnswer = (row: RehearsalRun): RehearsalAnswer => {
-  const { epoch, ductHeal, ductAssignFan, placementReport } = row;
+  const { epoch, ductHeal, ductAssignFan, placementReport, placementDraft } = row;
   const answer = {
     run: row.run,
     recipeSha256: row.recipeSha256,
@@ -230,6 +233,7 @@ export const keptAnswer = (row: RehearsalRun): RehearsalAnswer => {
     ...(ductHeal === undefined ? {} : { ductHeal }),
     ...(ductAssignFan === undefined ? {} : { ductAssignFan }),
     ...(placementReport === undefined ? {} : { placementReport }),
+    ...(placementDraft === undefined ? {} : { placementDraft }),
   } satisfies RehearsalAnswer;
   // Every answer member is named: a member the catalog adds fails here until it is kept.
   const named: [Exclude<keyof RehearsalAnswer, keyof typeof answer>] extends [never]

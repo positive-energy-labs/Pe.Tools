@@ -374,14 +374,7 @@ internal static class PlacementBuildExecutor {
             actualTargetTerminalIds: actualTargetTerminals,
             targetSourceLabel: targetSourceLabel);
 
-        string? generationMismatch = null;
-        if (!string.IsNullOrWhiteSpace(request.ExpectedGeneration) && !hasIntent) {
-            var actualGen = FormatGeneration(activeDraft);
-            if (actualGen == null || !string.Equals(actualGen, request.ExpectedGeneration!.Trim(), StringComparison.OrdinalIgnoreCase))
-                generationMismatch = $"Draft generation mismatch: expected '{request.ExpectedGeneration!.Trim()}', found '{actualGen ?? "none"}'.";
-        }
-
-        return (recheck, generationMismatch);
+        return (recheck, PlacementDraftRules.Pin(request, SafeIdentity(doc)));
     }
 
     private static List<long> CollectTargetTerminalIds(
@@ -417,6 +410,11 @@ internal static class PlacementBuildExecutor {
 
     private static SolveDto? SafeReadDraft(Document doc) {
         try { return DraftIdentity.Read(doc); }
+        catch (PlacementRefusedException) { return null; }
+    }
+
+    private static PlacementDraftIdentity? SafeIdentity(Document doc) {
+        try { return DraftIdentity.Identity(doc); }
         catch (PlacementRefusedException) { return null; }
     }
 

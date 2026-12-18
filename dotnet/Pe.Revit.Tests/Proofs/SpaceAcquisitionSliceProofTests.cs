@@ -399,6 +399,49 @@ public sealed class SpaceAcquisitionSliceProofTests {
         }
     }
 
+    [Test]
+    public void ColdOverviewAbove64ElementsResumesWarmAcrossSlicesToCompletion(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            DirectShape focus;
+            using (var tx = new Transaction(doc, "Create >64 cold overview elements")) {
+                tx.Start();
+                focus = Box(doc, 80000, 0, 0, 1, 1, 1);
+                for (var i = 1; i <= 75; i++) Box(doc, 80000 + i * 2, 0, 0, 1, 1, 1);
+                tx.Commit();
+            }
+
+            var request = new SceneRequest(
+                [focus.Id.Value()],
+                ContextPaddingFt: 200,
+                MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Overview,
+                SliceMaxElements: 64);
+
+            using var slice1Bytes = new MemoryStream();
+            var slice1 = Scene.Write(doc, request, slice1Bytes);
+            Assert.That(slice1.Completeness.Complete, Is.False);
+            Assert.That(slice1.Completeness.LimitReason, Is.EqualTo("slice-budget"),
+                "Cold Overview above 64 elements outside a transaction must stop resumably, never slice-budget-exhausted.");
+            Assert.That(slice1.Completeness.DeferredCandidates, Is.EqualTo(11));
+            Assert.That(slice1.Work.SessionHits, Is.Zero);
+
+            using var slice2Bytes = new MemoryStream();
+            var slice2 = Scene.Write(doc, request, slice2Bytes);
+            Assert.That(slice2.Completeness.Complete, Is.True);
+            Assert.That(slice2.Completeness.LimitReason, Is.Null);
+            Assert.That(slice2.Completeness.DeferredCandidates, Is.EqualTo(0));
+            Assert.That(slice2.Work.SessionHits, Is.EqualTo(64),
+                "Slice 2 must replay the first 64 overview elements from SpaceAcquisitionStore without re-reading Revit.");
+            Assert.That(slice2.Elements, Has.Count.EqualTo(76));
+        } finally {
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
     private static DirectShape Box(Document doc, double x, double y, double z, double dx, double dy, double dz) {
         var points = new[] {
             new XYZ(x, y, z),

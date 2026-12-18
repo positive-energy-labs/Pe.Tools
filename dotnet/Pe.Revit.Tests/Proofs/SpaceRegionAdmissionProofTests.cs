@@ -108,7 +108,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             }
             var scope = new Aabb(-1, -1, 4, 11, 1, 5);
             var source = SpaceWorld.SceneSources(doc).Partitions[0];
-            var plan = source.WithImports(source.Plan([scope.Corners()], scope.Corners(), obstacles: true), scope);
+            var plan = source.WithImports(source.Plan([scope.Corners()], scope.Corners()), scope);
             Assert.That(plan.Keep, Does.Contain(imported));
             var world = SpaceWorld.Prepare(doc, scope, curves: true);
             Assert.That(world.GeometryCost!.PlannedCount, Is.GreaterThanOrEqualTo(1));

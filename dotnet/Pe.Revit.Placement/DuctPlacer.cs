@@ -182,6 +182,10 @@ public sealed class DuctPlacer
     public static PlacementBuildOutcome? PreflightBuild(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) =>
         PlacementBuildExecutor.Preflight(doc, request, out plan);
 
+    /// <summary>The current draft's identity (generation and content digest) as it stands, or null without one. A
+    /// rehearsal of "convert the current draft" records it; a build citing that rehearsal is pinned to it.</summary>
+    public static PlacementDraftIdentity? CurrentDraft(Document doc) => DraftIdentity.Identity(doc);
+
     /// <summary>
     ///     Captures pre-transaction duct, fitting, placeholder, draft, and terminal state so an outer transaction owner
     ///     can measure exact post-rollback draft retention, residue, and live surviving generation from the document.
@@ -212,7 +216,7 @@ public sealed class DuctPlacer
     internal SolveDto SolveDraftCore(Intent it, Action<string> Say, List<string> reportLines)
     {
         var prev = DraftIdentity.Read(_doc);
-        Say(Cleared(DraftIdentity.Clear(_doc)));
+        Say(Cleared(DraftIdentity.Replace(_doc)));   // refuses, deleting nothing, over a converted increment someone edited
 
         var solved = Engine.Solve(_doc, it, Say);       // throws with named-blocker refusal on trunk fail
         var made = Draft.Materialize(_doc, solved, Say);   // only CLEAR routes are drafted

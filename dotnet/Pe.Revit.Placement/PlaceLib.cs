@@ -223,7 +223,8 @@ public sealed class ConvertedDto
     public List<LivePathDto> Live { get; set; } = new List<LivePathDto>();        // the centrelines the post-commit check cleared
 }
 
-public sealed class MemberGeometryDto { public string UniqueId { get; set; } = ""; public double[] Points { get; set; } = []; }
+// Fingerprint: what the record's digest bound for this member at conversion, so a replacing call names what changed.
+public sealed class MemberGeometryDto { public string UniqueId { get; set; } = ""; public double[] Points { get; set; } = []; public PlacementDraftMemberFingerprint? Fingerprint { get; set; } }
 public sealed class LivePathDto { public string Key { get; set; } = ""; public double[][] Points { get; set; } = []; }
 
 public sealed class PathDto

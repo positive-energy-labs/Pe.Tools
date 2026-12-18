@@ -25,6 +25,8 @@ import { beam, DOC, FENCE, occupiedSnapshot, stage } from "./space-snapshot-fixt
 
 const key = "placement.build.apply";
 const GENERATION = converted(DOC).generation!;
+/** The draft Revit recorded the rehearsal converted (owner-preland-3): builds citing it are pinned to it. */
+const REHEARSED = { generation: GENERATION, digest: "rehearsed-content" };
 /** The reviewers' build: a manual convert pinned to one draft generation and terminal 55. */
 const request = {
   action: "convert",
@@ -80,7 +82,12 @@ async function open(stateRoot: string, human: ReturnType<typeof mintContext>) {
             createdElementIds: [901, 902],
             createdUniqueIds: ["trial-duct", "trial-elbow"],
           },
-          { region: state.region, placementReport: PLACEMENT_REPORT, state: "confirmed" },
+          {
+            region: state.region,
+            placementReport: PLACEMENT_REPORT,
+            state: "confirmed",
+            placementDraft: REHEARSED,
+          },
         );
       },
     });
@@ -238,9 +245,10 @@ test("own-cut-fable-build-rehearsal-unbound: a build citing a Level 1 rehearsal 
       { ...request, level: "Level 9", expectedTerminalIds: [77], alternative, rehearsalRunId },
       "build.rehearsed-design",
     );
-    // Citing the rehearsal alone builds exactly what it rehearsed: its level, nothing of the caller's.
+    // Citing the rehearsal alone builds exactly what it rehearsed: its level and the draft it converted,
+    // nothing of the caller's.
     const res = await w.submit(
-      { action: "convert", mode: "manual", expectedGeneration: GENERATION, rehearsalRunId },
+      { action: "convert", mode: "manual", rehearsalRunId },
       converted(DOC),
     );
     expect(res.status, res.text).toBe(202);
@@ -250,6 +258,7 @@ test("own-cut-fable-build-rehearsal-unbound: a build citing a Level 1 rehearsal 
       mode: "manual",
       level: "Level 1",
       expectedGeneration: GENERATION,
+      expectedDraftDigest: REHEARSED.digest,
       expectedDocumentKey: DOC,
     });
   });

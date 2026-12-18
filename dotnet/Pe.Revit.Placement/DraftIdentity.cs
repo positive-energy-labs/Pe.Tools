@@ -109,8 +109,62 @@ internal static class DraftIdentity {
         return (draft.Solve, placeholders);
     }
 
-    /// <summary>Removes the current record's members and every genuine copy of a recorded placeholder, for a new
-    /// draft to replace them, and returns the ids it deleted. Nothing else is deleted, whatever its tag.</summary>
+    /// <summary>
+    ///     Clears the recorded draft for a new one (Solve, automatic conversion with an intent, a verbs draft) only when
+    ///     <see cref="PlacementDraftRules.MayReplace" /> proves it is the draft Placement made: a placeholder draft, or a
+    ///     converted increment exactly as conversion left it. Otherwise it refuses and deletes nothing, so a designer's
+    ///     edits to a converted, unkept increment are never replaced (Settled Decision #1 keeps an unchanged one replaceable).
+    /// </summary>
+    internal static (IReadOnlyList<ElementId> Owned, IReadOnlyList<ElementId> Copies) Replace(Document doc) {
+        if (PlacementDraftRules.MayReplace(Snapshot(doc)) is PlacementReplaceDecision.Refused refused)
+            throw new PlacementRefusedException(refused.Reason, failureKind: refused.Kind,
+                blocker: refused.Edited.Count > 0 ? string.Join(", ", refused.Edited) : null);
+        return Clear(doc);
+    }
+
+    /// <summary>The current draft's identity (generation and content digest) as it stands, or null without one.</summary>
+    internal static PlacementDraftIdentity? Identity(Document doc) {
+        var draft = Find(doc);
+        if (draft?.Solve is not { } solve) return null;
+        var geometry = draft.Members.ToDictionary(m => m.UniqueId, m => (IReadOnlyList<double>)KeepProof.Geometry(m), StringComparer.Ordinal);
+        return new PlacementDraftIdentity(solve.Generation.ToString("D"), PlacementDraftDigest.Content(Binding(doc, solve, draft.Members), geometry));
+    }
+
+    /// <summary>One member's identity fingerprint: what the record's digest binds for it.</summary>
+    internal static PlacementDraftMemberFingerprint Fingerprint(Document doc, Element e) => new(
+        UniqueId: e.UniqueId,
+        CategoryId: e.Category?.Id.Value(),
+        Mark: e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
+        IsDuct: e is Duct,
+        IsPlaceholder: (e as Duct)?.IsPlaceholder,
+        Width: Length(e, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
+        Height: Length(e, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
+        Diameter: Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
+        SystemTypeUniqueId: e is Duct && e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
+            ? doc.GetElement(system)?.UniqueId
+            : null);
+
+    // What MayReplace decides on: the record as conversion left it beside the members as they stand now.
+    private static PlacementDraftSnapshot Snapshot(Document doc) {
+        var draft = Find(doc);
+        if (draft == null) return new PlacementDraftSnapshot(false, true, [], null, [], null, []);
+        var converted = draft.Solve?.Converted;
+        var recorded = converted?.Geometry is { Count: > 0 } geometry && geometry.All(g => g.Fingerprint != null)
+            ? geometry.Select(g => new PlacementMemberState(g.Fingerprint!, g.Points)).ToList()
+            : null;
+        return new PlacementDraftSnapshot(
+            Converted: converted != null || draft.Members.Any(m => m is not Duct { IsPlaceholder: true }),
+            IdentityIntact: draft.Solve != null && draft.Digest == Digest(doc, draft.Solve, draft.Members),
+            Owned: draft.Owned,
+            Recorded: recorded,
+            Present: draft.Members.Select(m => new PlacementMemberState(Fingerprint(doc, m), KeepProof.Geometry(m))).ToList(),
+            RecordedJoints: converted?.Joints.Select(j => PlacementJoint.Of(j[0], j[1])).ToList(),
+            PresentJoints: KeepProof.Joints(draft.Members).ToList());
+    }
+
+    /// <summary>Removes the current record's members and every genuine copy of a recorded placeholder, and returns the
+    /// ids it deleted. Nothing else is deleted, whatever its tag. Only Cleanup() calls it directly: an explicit discard
+    /// of the whole increment, edits included; every replacing call goes through <see cref="Replace" />.</summary>
     internal static (IReadOnlyList<ElementId> Owned, IReadOnlyList<ElementId> Copies) Clear(Document doc) {
         var draft = Find(doc);
         var owned = (draft?.Members ?? []).Select(e => e.Id).ToList();
@@ -204,9 +258,11 @@ internal static class DraftIdentity {
         return copies;
     }
 
-    private static string Digest(Document doc, SolveDto s, Element[] members) {
+    private static string Digest(Document doc, SolveDto s, Element[] members) => PlacementDraftDigest.Compute(Binding(doc, s, members));
+
+    private static PlacementDraftBinding Binding(Document doc, SolveDto s, Element[] members) {
         string? Identity(long id) => doc.GetElement(id.ToElementId())?.UniqueId;
-        var binding = new PlacementDraftBinding(
+        return new PlacementDraftBinding(
             DocumentKey: PeDocumentIdentity.KeyOf(doc).Value,
             Generation: s.Generation,
             LevelUniqueId: Identity(s.LevelId),
@@ -214,20 +270,7 @@ internal static class DraftIdentity {
             Targets: s.Paths.Where(p => p.TerminalId != 0)
                 .Select(p => new PlacementDraftTargetFingerprint(p.Key, Identity(p.TerminalId), p.ConnectorId, p.Connect, p.Occupied))
                 .ToArray(),
-            Members: members.Select(e => new PlacementDraftMemberFingerprint(
-                UniqueId: e.UniqueId,
-                CategoryId: e.Category?.Id.Value(),
-                Mark: e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
-                IsDuct: e is Duct,
-                IsPlaceholder: (e as Duct)?.IsPlaceholder,
-                Width: Length(e, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
-                Height: Length(e, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
-                Diameter: Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
-                SystemTypeUniqueId: e is Duct && e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
-                    ? Identity(system.Value())
-                    : null))
-                .ToArray());
-        return PlacementDraftDigest.Compute(binding);
+            Members: members.Select(e => Fingerprint(doc, e)).ToArray());
     }
 
     // A size reads the same however the member is dragged; any resize changes its rounded text. Round ducts have no

@@ -88,6 +88,9 @@ export const hostAnswers: readonly HostAnswer[] = [
       "definitions/DuctHealOutcome/properties/how",
       "definitions/DuctHealOutcome/properties/outcome",
       "definitions/DuctAssignFanResult/properties/outcome",
+      // The draft a convert-current-draft recipe converted: a build citing the run is pinned to it.
+      "definitions/PlacementDraftIdentity/properties/generation",
+      "definitions/PlacementDraftIdentity/properties/digest",
     ],
     freeText: [
       "properties/reason",
