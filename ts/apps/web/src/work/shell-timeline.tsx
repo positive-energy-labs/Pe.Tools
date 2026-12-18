@@ -122,7 +122,7 @@ const glyphs = {
   "document-sync": [RefreshCw, "Synchronized"],
   "history-point": [History, "History point"],
   "alternative-fork": [GitBranch, "Alternative forked"],
-  "alternative-adopted": [GitMerge, "Alternative adopted"],
+  "alternative-adopted": [GitMerge, "Work adopted"],
   "crossing-pin": [Crosshair, "Crossing pinned"],
 } satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
 type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;

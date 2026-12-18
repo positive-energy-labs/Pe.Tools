@@ -19,8 +19,8 @@
  *
  * Portable: no Node module.
  */
-import { canonicalRouteInput, documentKeySchema } from "@pe/host-contracts/agent";
-import type { OpRequestOf } from "@pe/host-contracts/operation-types";
+import { canonicalRouteInput, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import type { HostSessionScope, OpRequestOf } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
@@ -210,11 +210,10 @@ type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
  * gap, and return once that is durable: a restart or a later gap never revives a superseded answer.
  */
 const keep = Effect.fn("Space.keep")(function* (
-  open: FleetDocument,
+  document: DocumentKey,
   input: SpaceQueryInput,
   result: SpaceAnswer,
 ) {
-  const document = open.act.key;
   const argsKey = spaceQuestionKey(input.question);
   const history = yield* CheckpointHistory;
   if (result.status !== "answered") {
@@ -252,6 +251,7 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
   point: string | null,
   /** False while a History point is held (Compare included) or for a Page: never acquires. */
   live: boolean,
+  scope: HostSessionScope = {},
 ) {
   const key = documentKeySchema.safeParse(input.documentKey);
   const state =
@@ -262,11 +262,14 @@ export const answerSpace = Effect.fn("Space.answer")(function* (
     input.observationId === undefined &&
     input.observationIds === undefined &&
     input.basis === undefined
-      ? liveModelState(yield* (yield* RevitFleet).roster, key.data)
+      ? liveModelState(yield* (yield* RevitFleet).roster, key.data, scope)
       : null;
   if (!state) return yield* querySpace(input, point);
-  const result = yield* askLive(input, state);
-  yield* keep(state.open, input, result);
+  const result =
+    state.kind === "gap"
+      ? gapResult(input.question.kind, observedLabel("live", null), null, state.gap)
+      : yield* askLive(input, state);
+  yield* keep(state.kind === "gap" ? state.document : state.host.key, input, result);
   return result;
 });
 

@@ -286,7 +286,7 @@ function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimel
       detail:
         [
           routes.length ? `Work: ${routes.join(", ")}` : "No Work",
-          ...(point.basisId ? [] : ["no attested Space model state"]),
+          ...(point.basisId ? [] : [point.openingGap?.reason ?? "no attested Space model state"]),
           ...gaps.map((g) => `gap: ${g}`),
         ].join("; ") || null,
       target: { kind: "point", id: point.id, document: point.document },
@@ -320,13 +320,19 @@ function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimel
         source: { owner: "design", id: summary.alternativeId, revision: adoption.revision },
         at: adoption.atMs,
         actor: null,
-        label: `Adopted ${summary.name} r${adoption.revision}`,
+        label:
+          adoption.kind === "adopted-with-skips"
+            ? `Adopted Work only from ${summary.name} r${adoption.revision}`
+            : `Adopted ${summary.name} r${adoption.revision}`,
         detail:
           [
             ...adoption.published.map((p) => `${p.key.route} r${p.revision}`),
+            ...(adoption.kind === "adopted-with-skips"
+              ? [`Spatial proposals not applied: ${adoption.skipped.map((p) => p.id).join(", ")}`]
+              : []),
             ...noted(adoption.revision),
           ].join("; ") || null,
-        target: target(adoption.revision),
+        target: { ...target(adoption.revision), adoption },
       });
   }
   for (const pin of design.pins)

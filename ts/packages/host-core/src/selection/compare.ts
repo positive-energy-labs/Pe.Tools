@@ -31,7 +31,11 @@ import {
   type JsonValue,
   type WorkKey,
 } from "@pe/host-contracts/agent";
-import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
+import type {
+  HostSessionScope,
+  OpRequestOf,
+  OpResponseOf,
+} from "@pe/host-contracts/operation-types";
 import { Clock, Effect, Option } from "effect";
 import type { z } from "zod";
 import { makeAlternativeReader } from "../history/alternative-reader.ts";
@@ -50,7 +54,7 @@ import {
   liveModelState,
   notCaptured,
 } from "../space/live-state.ts";
-import { SpaceObservations, type SpaceObservationRecord } from "../space/observations.ts";
+import { SpaceObservations } from "../space/observations.ts";
 import { listSpacePins, pinGaps } from "../space/pins.ts";
 import { gapResult, querySpace } from "../space/replay.ts";
 import { workContentBytes } from "./inputs.ts";
@@ -192,7 +196,10 @@ const pointSide = Effect.fn("Compare.point")(function* (
     alternative: null,
     basisId: view.point.basisId,
     atMs: view.point.atMs,
-    gaps: view.gaps.map((g) => ({ subject: `${g.role} ${g.subject}`, reason: g.reason })),
+    gaps: [
+      ...view.gaps.map((g) => ({ subject: `${g.role} ${g.subject}`, reason: g.reason })),
+      ...(view.point.openingGap ? [{ subject: "Space evidence", ...view.point.openingGap }] : []),
+    ],
   };
   return {
     side,
@@ -255,7 +262,9 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
         (e) => Effect.sync(() => (gaps.push({ subject: "base point", reason: e.message }), null)),
       ),
     );
-  const basisId = base && Option.isSome(base) ? base.value.point.basisId : null;
+  const point = base && Option.isSome(base) ? base.value.point : null;
+  if (point?.openingGap) gaps.push({ subject: "Space evidence", ...point.openingGap });
+  const basisId = point?.basisId ?? null;
   const kept = yield* keptPins(view.evidence);
   gaps.push(...kept.gaps);
   const pins: PinRead[] = [];
@@ -321,34 +330,40 @@ const liveSide = Effect.fn("Compare.live")(function* (
   selection: Extract<CompareSide, { kind: "live" }>,
   document: DocumentKey,
   question: Question | undefined,
+  scope: HostSessionScope,
 ) {
   const routes = yield* WorkRoutes;
   const current = yield* (yield* AuthorityDb)
     .read((db) => documentWorks(db, document, routes, parseWorkKey))
     .pipe(Effect.mapError(unavailable));
-  const state = liveModelState(yield* (yield* RevitFleet).roster, document);
-  const last = yield* lastCaptured(document);
-  const now = state
-    ? activeSet(yield* capturesNow(state))
-    : last
-      ? activeSet(yield* (yield* SpaceObservations).getByBasisId(last.basisId))
-      : [];
-  const gaps: SideGap[] =
-    state && now.length === 0
-      ? [{ subject: "Space evidence", reason: notCaptured(state, last) }]
-      : !state && !last
-        ? [{ subject: "Space evidence", reason: `No capture of ${document} is stored.` }]
+  const state = liveModelState(yield* (yield* RevitFleet).roster, document, scope);
+  const last = state?.kind === "gap" ? null : yield* lastCaptured(document);
+  const now =
+    state?.kind === "open"
+      ? activeSet(yield* capturesNow(state))
+      : last
+        ? activeSet(yield* (yield* SpaceObservations).getByBasisId(last.basisId))
         : [];
+  const gaps: SideGap[] = [];
+  if (state?.kind === "gap") gaps.push({ subject: "Space evidence", ...state.gap });
+  else if (!now.length)
+    gaps.push({
+      subject: "Space evidence",
+      reason: state ? notCaptured(state, last) : `No capture of ${document} is stored.`,
+    });
   const basisId = now[0]?.basisId ?? null;
   const pins: PinRead[] = [];
   for (const pin of yield* listSpacePins(document)) pins.push(yield* pinRead(pin, basisId));
   const side: Side = {
     selection,
-    label: state
-      ? "Live"
-      : last
-        ? `Last captured ${last.observedAt}, opening ${last.host.fence.openId}`
-        : "Not open in Revit, never captured",
+    label:
+      state?.kind === "gap"
+        ? "Live opening unresolved"
+        : state
+          ? "Live"
+          : last
+            ? `Last captured ${last.observedAt}, opening ${last.host.fence.openId}`
+            : "Not open in Revit, never captured",
     origin: "observed",
     rehearsalStanding: null,
     document,
@@ -358,7 +373,7 @@ const liveSide = Effect.fn("Compare.live")(function* (
     atMs: yield* Clock.currentTimeMillis,
     gaps,
   };
-  const host = (now[0] as SpaceObservationRecord | undefined)?.host;
+  const host = now.at(0)?.host;
   const spatialAnswer = !question
     ? null
     : host
@@ -366,10 +381,17 @@ const liveSide = Effect.fn("Compare.live")(function* (
           { basis: host, observationIds: now.map((r) => r.observationId), question },
           null,
         )
-      : gapResult(question.kind, observedLabel("live", null), null, {
-          kind: "missing-observation",
-          reason: gaps[0]!.reason,
-        });
+      : gapResult(
+          question.kind,
+          observedLabel("live", null),
+          null,
+          state?.kind === "gap"
+            ? state.gap
+            : {
+                kind: "missing-observation",
+                reason: gaps[0]!.reason,
+              },
+        );
   return {
     side,
     work: current.map((w) => work(w.key, w.revision, w.doc)),
@@ -482,6 +504,7 @@ const measurementChanges = (left: View, right: View, question: Question | undefi
 /** Both sides, resolved independently by their owners, and their field-level differences. */
 export const compareDecisions = Effect.fn("Selection.compare")(function* (
   request: DecisionCompareRequest,
+  scope: HostSessionScope = {},
 ) {
   const { question } = request;
   // The row carries document keys as strings (the root contract cannot name the agent brand).
@@ -508,7 +531,7 @@ export const compareDecisions = Effect.fn("Selection.compare")(function* (
       ? pointSide(document, selection, question)
       : selection.kind === "alternative"
         ? alternativeSide(document, selection, question)
-        : liveSide(selection, document, question);
+        : liveSide(selection, document, question, scope);
   const left = yield* resolve(request.left);
   const right = yield* resolve(request.right);
   return {

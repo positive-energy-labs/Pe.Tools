@@ -19,6 +19,7 @@ import type {
   Footprint,
   NativeArgs,
   NativeValue,
+  HistoryPoint as WireHistoryPoint,
   RouteStatePatch,
   StatelessRead,
   WorkEdit,
@@ -400,6 +401,7 @@ export interface HistoryPoint {
    * then answer only from an exactly named observation.
    */
   readonly basisId: string | null;
+  readonly openingGap?: WireHistoryPoint["openingGap"];
   readonly reason:
     | { readonly kind: "captured" }
     | { readonly kind: "write"; readonly receipt: string }
