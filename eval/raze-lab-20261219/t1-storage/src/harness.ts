@@ -18,6 +18,7 @@ import { crashTrials, sqliteDeletedBytes, tornCases } from "./faults.ts";
 import type { ContentRecord } from "./model.ts";
 import { meshSettings, repoRoot, restamp } from "./payload.ts";
 import { casSettings } from "./store-cas.ts";
+import { sqliteSettings } from "./store-sqlite.ts";
 import { ALICE, CANARY, MODEL_ID, PROJECT_ID, type WeekResult, buildInputs, runWeek } from "./week.ts";
 
 const arg = (name: string, fallback: string) => {
@@ -184,6 +185,7 @@ async function sessionStampExperiment(backend: Backend, inp: ReturnType<typeof b
 }
 
 async function main() {
+  let extraFailures = 0;
   const started = new Date().toISOString();
   const env = {
     node: process.version,
@@ -255,6 +257,43 @@ async function main() {
           s.indexRebuildMs = r1(performance.now() - t1);
           await st.close();
         }
+        if (backend === "sqlite") {
+          // SQLite's one silent failure is a copy of the main file taken without its log. Price the
+          // cure: fold the log into the main file at every commit, then copy the main file alone
+          // while the store is still open and count what the copy holds.
+          s.checkpointEachCommit = {};
+          for (const on of [false, true]) {
+            sqliteSettings.checkpointEachWrite = on;
+            const dir = path.join(WORK, `sqlite-checkpoint-${on}`);
+            const st = await initStore("sqlite", dir);
+            const p = await Project.create(st, { projectId: PROJECT_ID, modelId: MODEL_ID, name: "x", line: "alice/main", author: ALICE, at: "2026-12-14T09:00:00.000Z" });
+            const o = await p.observe("alice/main", { author: ALICE, at: "2026-12-14T09:30:00.000Z", modelId: MODEL_ID, capture: inp.capA1, snapshots: inp.snaps.map((x) => ({ role: x.role, bytes: x.content })), captureRules: { ruleVersion: "x", detail: "mesh", categories: [], tolerances: {} }, opening: { incarnationId: "x", openId: "x", keyEpoch: 1 }, documentKey: "x", revision: 1, session: {} });
+            const t1 = performance.now();
+            for (let i = 0; i < 20; i++) await p.setParams("alice/main", { author: ALICE, at: `2026-12-14T10:${String(i).padStart(2, "0")}:00.000Z`, scope: "ducts", message: "x", values: [{ uniqueId: "x", parameter: "Size", value: `${i}"x20"` }] });
+            const smallCommitMs = (performance.now() - t1) / 20;
+            const have = (await st.ancestors((await p.head("alice/main"))!)).length;
+            const copy = path.join(WORK, `sqlite-checkpoint-${on}-copy`);
+            fs.mkdirSync(copy, { recursive: true });
+            fs.copyFileSync(path.join(dir, "project.pe.sqlite"), path.join(copy, "project.pe.sqlite"));
+            const walBytes = fs.existsSync(path.join(dir, "project.pe.sqlite-wal")) ? fs.statSync(path.join(dir, "project.pe.sqlite-wal")).size : 0;
+            await st.close();
+            let inCopy = 0;
+            try {
+              const c = await openStore("sqlite", copy);
+              const h = (await c.refs())["alice/main"];
+              inCopy = h ? (await c.ancestors(h)).length : 0;
+              await c.close();
+            } catch {
+              inCopy = 0;
+            }
+            s.checkpointEachCommit[on ? "on" : "off"] = { ingestO1Ms: r1(o.writeMs), smallCommitMs: r1(smallCommitMs), commitsInStore: have, commitsInCopyOfMainFileAlone: inCopy, logBytesLeftBehindByTheCopy: walBytes };
+          }
+          sqliteSettings.checkpointEachWrite = false;
+          const cc = s.checkpointEachCommit;
+          const ok = cc.on.commitsInCopyOfMainFileAlone === cc.on.commitsInStore;
+          if (!ok) extraFailures++;
+          log(`  ${ok ? "PASS" : "FAIL"}  with a checkpoint at every commit, a copy of the main file alone holds every commit  (${cc.on.commitsInCopyOfMainFileAlone}/${cc.on.commitsInStore}; without it ${cc.off.commitsInCopyOfMainFileAlone}/${cc.off.commitsInStore}; O1 ${cc.off.ingestO1Ms} -> ${cc.on.ingestO1Ms} ms, small commit ${cc.off.smallCommitMs} -> ${cc.on.smallCommitMs} ms)`);
+        }
         if (backend === "cas") {
           // Price the folder store's durability: the same first read under the other two modes.
           for (const mode of ["none", "syncfs"] as const) {
@@ -290,7 +329,7 @@ async function main() {
   }
   const sqliteHazard = sqliteDeletedBytes(WORK, CANARY);
   const allChecks = Object.values(profiles).flatMap((p: any) => Object.values(p.stores).flatMap((s: any) => s.checks as { ok: boolean }[]));
-  const failed = allChecks.filter((c) => !c.ok).length + Object.values(profiles).filter((p: any) => !p.crossStoreIdentical).length;
+  const failed = allChecks.filter((c) => !c.ok).length + Object.values(profiles).filter((p: any) => !p.crossStoreIdentical).length + extraFailures;
   const bench = { lab: "raze-lab-20261219", track: "t1-storage", started, finished: new Date().toISOString(), env, summary: { checksRun: allChecks.length + Object.keys(profiles).length, checksFailed: failed }, sqliteDeletedRowBytesRemain: sqliteHazard, profiles };
   fs.writeFileSync(path.join(OUT, "benchmarks.json"), JSON.stringify(bench, null, 1));
   fs.writeFileSync(path.join(OUT, "receipts", "harness-log.txt"), logLines.join("\n"));
@@ -382,6 +421,11 @@ function tables(b: any): string {
   o += row("unreferenced objects the kills left behind (swept by gc)", (s) => s.crash.orphanObjectsSwept);
   o += row("first read of O1 with no flushing at all, for scale (ms)", (s) => s.ingestWithoutFsyncMs ?? "n/a");
   o += row("first read of O1 with one filesystem sync per step (ms)", (s) => s.ingestWithOneFilesystemSyncMs ?? "n/a");
+  const cc = P.stores.sqlite?.checkpointEachCommit;
+  if (cc) {
+    o += `\nSQLite alone: the main \`.sqlite\` file copied by itself while the store is open (no \`-wal\` file).\n\n| | copy holds | first read of O1 (ms) | one small edit (ms) | log bytes the copy left behind |\n|---|---:|---:|---:|---:|\n`;
+    for (const k of ["off", "on"]) o += `| ${k === "off" ? "as benchmarked (log folded in now and then)" : "log folded into the main file at every commit"} | ${cc[k].commitsInCopyOfMainFileAlone} of ${cc[k].commitsInStore} commits | ${cc[k].ingestO1Ms} | ${cc[k].smallCommitMs} | ${cc[k].logBytesLeftBehindByTheCopy} |\n`;
+  }
   o += `\n## Torn files\n\n`;
   for (const x of bs) {
     o += `**${LABEL[x]}**\n\n| damage | opens | commits kept (of 3) | noticed | after the peer's share | writable after |\n|---|---|---:|---|---|---|\n`;

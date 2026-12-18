@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROW
 
 const FILE = "project.pe.sqlite";
 
+/**
+ * `checkpointEachWrite` folds the write-ahead log back into the main file after every write that
+ * moves a line, so the one `.sqlite` file is complete at every acknowledged commit and a copy
+ * taken without its `-wal` neighbour is not behind. Off by default: the harness prices it.
+ */
+export const sqliteSettings = { checkpointEachWrite: false };
+
 const bytesOf = (body: unknown): Uint8Array => (typeof body === "string" ? Buffer.from(body, "utf8") : (body as Uint8Array));
 
 export class SqliteStore implements Store {
@@ -135,6 +142,7 @@ export class SqliteStore implements Store {
       this.db.exec("ROLLBACK");
       throw e;
     }
+    if (sqliteSettings.checkpointEachWrite && refs.length) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
 
   async has(id: string) {
