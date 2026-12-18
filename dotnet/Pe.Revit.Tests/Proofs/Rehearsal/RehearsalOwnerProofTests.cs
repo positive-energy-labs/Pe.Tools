@@ -39,17 +39,34 @@ public sealed class RehearsalOwnerProofTests {
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
         try {
-            var (left, right) = DuctHealPinnedProofTests.Ring(doc);
-            var savePath = Path.Combine(stagingRoot, "ring.rvt");
+            // Use an open round Supply Air duct (with a Caps routing rule) and cap one open end while leaving the
+            // other open. Closing an equipment-less, terminal-less 5-duct ring into a closed loop dissolves Revit's
+            // auto-generated MechanicalSystem at commit; capping one end of an open run keeps the MechanicalSystem
+            // intact so Stage B captures real post-commit system readings before rollback.
+            Duct duct;
+            using (var tx = new Transaction(doc, "rehearsal owner proof: open supply duct")) {
+                _ = tx.Start();
+                var systemType = Rehearse.First<MechanicalSystemType>(doc,
+                    t => t.SystemClassification == MEPSystemClassification.SupplyAir).Id;
+                var ductType = Rehearse.First<DuctType>(doc, d => d.Shape == ConnectorProfileType.Round
+                    && d.RoutingPreferenceManager.GetNumberOfRules(RoutingPreferenceRuleGroupType.Caps) > 0).Id;
+                var levelId = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                    .OrderBy(l => l.Elevation).First().Id;
+                duct = Duct.Create(doc, systemType, ductType, levelId, new XYZ(0, 0, 10), new XYZ(10, 0, 10));
+                _ = duct.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM).Set(8d / 12);
+                _ = tx.Commit();
+            }
+
+            var savePath = Path.Combine(stagingRoot, "open-duct.rvt");
             doc.SaveAs(savePath);
             Assert.That(doc.IsModified, Is.False);
+            var expectedSystemId = (duct.MEPSystem as MechanicalSystem)?.Id.Value();
+            Assert.That(expectedSystemId, Is.Not.Null, "open duct must belong to a MechanicalSystem before rehearsal");
 
-            var (a, b) = (
-                DuctHealPinnedProofTests.End(left, new XYZ(10, 0, 10)),
-                DuctHealPinnedProofTests.End(right, new XYZ(10 + 2.0 / 12, 0, 10)));
+            var openEnd = DuctHealPinnedProofTests.End(duct, new XYZ(10, 0, 10));
             var request = new DuctHealRequest([
-                new DuctHealGroup("ring", [
-                    new DuctHealItem("gap", DuctHealKind.Join, DuctHealPinnedProofTests.Key(a), DuctHealPinnedProofTests.Key(b))
+                new DuctHealGroup("open-duct", [
+                    new DuctHealItem("cap", DuctHealKind.Cap, DuctHealPinnedProofTests.Key(openEnd), null)
                 ])
             ]);
             var expectedSha = DuctHealer.ComputeRecipeSha(request);
@@ -58,7 +75,7 @@ public sealed class RehearsalOwnerProofTests {
                 RecipeKind: RehearsalRecipeKind.DuctHeal,
                 RecipeSha256: expectedSha,
                 Alternative: new RehearsalAlternativeRef("alt-j9", 1),
-                TrackElementIds: [left.Id.Value(), right.Id.Value()]);
+                TrackElementIds: [duct.Id.Value()]);
 
             var exec = DuctHealer.Rehearse(
                 doc,
@@ -66,15 +83,17 @@ public sealed class RehearsalOwnerProofTests {
                 spec,
                 captureRegion: (ctx, _) => {
                     var created = ctx.CollectCreatedUniqueIds();
-                    Assert.That(created, Is.Not.Empty, "union fitting must exist before rollback");
+                    Assert.That(created, Is.Not.Empty, "cap fitting must exist before rollback");
                     using var staging = SpaceStaging.Begin();
                     return Scene.Capture(doc, new SceneRequest(UniqueIds: created, FocusOnly: true, ContextRepresentation: SceneContextRepresentation.None),
                         ctx.CancellationToken, staging).Artifact.Evidence.Staging;
                 });
 
             var outcome = exec.Outcome;
+            var group = exec.Value?.Groups.SingleOrDefault();
             Assert.Multiple(() => {
                 Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
+                Assert.That(group?.Outcome, Is.EqualTo("planned"), group?.Reason);
                 Assert.That(outcome.Method, Is.EqualTo(RehearsalMethod.InPlace));
                 Assert.That(outcome.RecipeSha256, Is.EqualTo(expectedSha));
                 Assert.That(outcome.Restoration.Opened, Is.True);
@@ -82,10 +101,14 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(outcome.Restoration.RollbackSucceeded, Is.True);
                 Assert.That(outcome.Restoration.Residue, Is.Empty);
                 Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-geometry"));
+                Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("tracked-parameter-digests"));
                 Assert.That(outcome.Restoration.RevisionAfter, Is.GreaterThan(outcome.Restoration.RevisionBefore));
                 Assert.That(outcome.Restoration.Opaque, Is.True);
                 Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty, "created unique ids must be recorded");
-                Assert.That(outcome.Systems, Is.Not.Empty, "touched mechanical systems must be captured");
+                Assert.That(outcome.Systems, Is.Not.Empty,
+                    $"touched mechanical systems must be captured (group={group?.Outcome}, before={group?.SystemsBefore.Count}, after={group?.SystemsAfter.Count})");
+                Assert.That(outcome.Systems.Any(s => s.Id == expectedSystemId), Is.True,
+                    $"healed duct's mechanical system {expectedSystemId} must be captured");
                 Assert.That(outcome.Region, Is.Not.Null);
                 Assert.That(outcome.Region!.Snapshot, Is.Not.Null);
                 Assert.That(outcome.Epoch, Is.Not.Null);
