@@ -47,6 +47,17 @@ const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
+/** One link loaded in the host document, as its own roster row. */
+export interface RosterLink {
+  readonly key: string;
+  readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
+  readonly revision: number;
+}
+export interface RosterState {
+  readonly revision: number;
+  readonly links: ReadonlyArray<RosterLink> | null;
+}
+
 export interface WireLog {
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
@@ -87,6 +98,13 @@ export async function bootSpaceHost(options: {
   readonly reply: (key: string, body: unknown) => unknown;
   /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
   readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
+  /**
+   * What the scripted roster reports, read at boot and on every `rosterChanged()`: the host
+   * document's change revision and the links loaded in it, each its own roster row naming the host
+   * in `hosts` (SDK `LiveDocument.Hosts`). `links: null` is a roster that reports no link membership
+   * at all. Default: revision 9 and no links.
+   */
+  readonly roster?: () => RosterState;
 }) {
   const stateDir = options.desktopRoot ?? join(options.stateRoot, "state");
   const userHome = join(options.stateRoot, "user-home");
@@ -108,8 +126,12 @@ export async function bootSpaceHost(options: {
   };
 
   const exchanged: string[] = [];
-  const docFrame = (seq: number) =>
-    JSON.stringify({
+  const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
+  const docFrame = (seq: number) => {
+    const { revision, links } = rosterState();
+    const hosts = (keys: string[]) => (links === null ? {} : { hosts: keys });
+    return JSON.stringify({
+      event: "snapshot",
       incarnationId: options.fence.incarnationId,
       seq,
       documents: [
@@ -122,13 +144,28 @@ export async function bootSpaceHost(options: {
           path: "/models/Space.rvt",
           isActive: true,
           isFamilyDocument: false,
-          changeRevision: 9,
+          changeRevision: revision,
           projectHome: null,
+          ...hosts([]),
         },
+        ...(links ?? []).map((link) => ({
+          openId: link.fence.openId,
+          key: link.key,
+          source: link.key,
+          fence: link.fence,
+          title: `${link.key}.rvt`,
+          path: `/models/${link.key}.rvt`,
+          isActive: false,
+          isFamilyDocument: false,
+          changeRevision: link.revision,
+          ...hosts([options.doc]),
+        })),
       ],
     });
+  };
+  let rosterSeq = 0;
   const sse = await settle(Queue.unbounded<string>());
-  await settle(Queue.offer(sse, docFrame(0)));
+  await settle(Queue.offer(sse, docFrame(rosterSeq)));
   const roster = await settle(
     Queue.unbounded<{ sessions: ReadonlyArray<RevitSessionRef>; complete: true }>(),
   );
@@ -320,6 +357,23 @@ export async function bootSpaceHost(options: {
           return { isError: Boolean(rpc.result?.isError || parsed.isError), parsed, text };
         },
       };
+    },
+    /** Revit reports `roster()` anew (a snapshot frame); waits until the host's roster holds it. */
+    rosterChanged: async () => {
+      const { revision, links } = rosterState();
+      await settle(Queue.offer(sse, docFrame(++rosterSeq)));
+      const want = JSON.stringify([revision, (links ?? []).map((l) => [l.key, l.revision])]);
+      await waitFor(async () => {
+        const { documents } = await settle(fleet.roster);
+        const host = documents.find((d) => d.act.key === options.doc);
+        const loaded = documents.filter((d) => d.act.key !== options.doc);
+        return (
+          JSON.stringify([
+            host?.changeRevision,
+            loaded.map((d) => [d.act.key, d.changeRevision]),
+          ]) === want
+        );
+      }, "the roster to report the new model state");
     },
     /** A Revit session with the document open joins the roster; waits until the wire is quiet. */
     connectRevit: async () => {

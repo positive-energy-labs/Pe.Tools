@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, type RosterState } from "./space-host.ts";
 import { IDENTITY, type Aabb } from "./space-fixtures.ts";
 import {
   DOC,
@@ -45,6 +45,8 @@ const overlaps = (a: Aabb, b: Aabb) =>
   a.minZ < b.maxZ &&
   b.minZ < a.maxZ;
 
+/** The link's own opening: a loaded link is its own roster row, never the host's opening. */
+const LINK_FENCE = { incarnationId: FENCE.incarnationId, openId: "open-sp-link", keyEpoch: 1 };
 /** The one link placement, at a given link revision, loaded or left unloaded. */
 const linkAt = (revision: number, loaded = true) => ({
   placement: { hostDocumentKey: DOC, linkUniqueId: "inst-a" },
@@ -54,8 +56,8 @@ const linkAt = (revision: number, loaded = true) => ({
         kind: "observed",
         changeRevision: revision,
         version: "lv1",
-        opening: FENCE,
-        basis: { key: LINK, source: LINK, fence: FENCE, revision },
+        opening: LINK_FENCE,
+        basis: { key: LINK, source: LINK, fence: LINK_FENCE, revision },
       }
     : { kind: "unavailable", reason: "source-unread" },
   toHost: IDENTITY,
@@ -122,7 +124,11 @@ const probeAt = (x: number) => ({
  */
 async function host(
   stateRoot: string,
-  options: { fence?: typeof FENCE; acquire?: (bounds: Aabb) => ReturnType<typeof capture> } = {},
+  options: {
+    fence?: typeof FENCE;
+    acquire?: (bounds: Aabb) => ReturnType<typeof capture>;
+    roster?: () => RosterState;
+  } = {},
 ) {
   let pending: unknown = null;
   const live = await bootSpaceHost({
@@ -137,6 +143,7 @@ async function host(
       const staged = stage(live.stateDir, options.acquire(bounds));
       return { evidence: { documentKey: DOC, staging: staged.receipt } };
     },
+    ...(options.roster ? { roster: options.roster } : {}),
   });
   return {
     live,
@@ -230,6 +237,117 @@ test("own-astra-live-links / Fable A: an older link capture never answers after 
         ),
     },
   );
+});
+
+/**
+ * `own-cut-astra-live-link`: host revision 9 stands while the link moves from 5 (clear) to 6 (a beam
+ * where the probe stands). Repeating the same question must not reuse the link-5 capture as live, and
+ * History must not seal it as `saved`: a capture is reused only while the roster attests the links it
+ * was read with (each loaded link's key, opening and revision).
+ */
+const linkChange = (roster: (revision: number) => RosterState) => {
+  let linkRevision = 5;
+  return {
+    set: (revision: number) => void (linkRevision = revision),
+    options: {
+      roster: () => roster(linkRevision),
+      acquire: (bounds: Aabb) =>
+        capture(
+          bounds,
+          [hostSource(9), linkAt(linkRevision)],
+          linkRevision === 6 && overlaps(bounds, BEAM_BOX),
+        ),
+    },
+  };
+};
+const sealed = async (h: Host) => {
+  const res = await h.live.http("/pe/history", { kind: "captured", document: DOC }, human);
+  expect(res.status, res.text).toBe(200);
+  return res.json as { id: string; basisId?: string | null };
+};
+
+test("own-cut-astra-live-link: a roster that reports no link membership never lets a capture stand as live or saved", async () => {
+  const link = linkChange(() => ({ revision: 9, links: null }));
+  await withHost(async (h) => {
+    const live = (question: unknown) => h.ask({ documentKey: DOC, question });
+    const first = await live(probeAt(0));
+    expect([...outcome(first), first.nativeCalls, linkRevisionOf(first)]).toEqual([
+      200,
+      "answered",
+      "full-clear",
+      1,
+      5,
+    ]);
+    // Astra's sequence: the link is now 6 with a beam; nothing the host knows says so.
+    link.set(6);
+    const again = await live(probeAt(0));
+    expect([...outcome(again), again.nativeCalls > 0, linkRevisionOf(again)]).toEqual([
+      200,
+      "answered",
+      "full-blocked",
+      true,
+      6,
+    ]);
+    // Sealed with no attested model state: nothing is saved as the point's answer.
+    const point = await sealed(h);
+    expect(point.basisId ?? null).toBeNull();
+    const saved = await h.ask(
+      { documentKey: DOC, question: probeAt(0), intent: "saved" },
+      point.id,
+    );
+    expect([saved.http, saved.error?.code ?? saved.status]).toEqual([409, "history.unavailable"]);
+  }, link.options);
+});
+
+test("own-cut-astra-live-link: the roster's link revision moves, so the link-5 capture is not live and not saved", async () => {
+  const link = linkChange((revision) => ({
+    revision: 9,
+    links: [{ key: LINK, fence: LINK_FENCE, revision }],
+  }));
+  await withHost(async (h) => {
+    const live = (question: unknown) => h.ask({ documentKey: DOC, question });
+    const first = await live(probeAt(0));
+    expect([...outcome(first), first.nativeCalls, linkRevisionOf(first)]).toEqual([
+      200,
+      "answered",
+      "full-clear",
+      1,
+      5,
+    ]);
+    // Control: unchanged and attested, the same question reuses its capture.
+    const hit = await live(probeAt(0));
+    expect([...outcome(hit), hit.nativeCalls, linkRevisionOf(hit)]).toEqual([
+      200,
+      "answered",
+      "full-clear",
+      0,
+      5,
+    ]);
+    // Host revision 9 stands; the roster reports the link at revision 6.
+    link.set(6);
+    await h.live.rosterChanged();
+    const again = await live(probeAt(0));
+    expect([...outcome(again), again.nativeCalls > 0, linkRevisionOf(again)]).toEqual([
+      200,
+      "answered",
+      "full-blocked",
+      true,
+      6,
+    ]);
+    const point = await sealed(h);
+    expect(point.basisId).toEqual(expect.any(String));
+    const saved = await h.ask(
+      { documentKey: DOC, question: probeAt(0), intent: "saved" },
+      point.id,
+    );
+    expect([...outcome(saved), saved.selection?.intent, linkRevisionOf(saved)]).toEqual([
+      200,
+      "answered",
+      "full-blocked",
+      "saved",
+      6,
+    ]);
+  }, link.options);
 });
 
 test("own-astra-analysis-subset: later analysis at a point needs the point's own model state", async () => {

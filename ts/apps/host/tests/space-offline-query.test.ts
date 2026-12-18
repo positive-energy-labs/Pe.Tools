@@ -735,8 +735,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-point",
         ]);
         expect(outside.json.answer).toBeNull();
-        // Compare `now` (the web's `?at=P&compare=now`): this side reads live while the point
-        // stays held, so the same ask the point refuses answers from the live store, labelled live.
+        // `w5-dead-history-compare-header`: Decision Compare owns live-versus-point, so the retired
+        // `x-pe-history-compare: now` header no longer escapes a held point; the point answers.
         const compared = await offline.http(
           "/call",
           {
@@ -747,10 +747,10 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           undefined,
           { "x-pe-history-point": pointId, "x-pe-history-compare": "now" },
         );
-        expect([compared.status, compared.json.status, compared.json.selection]).toEqual([
+        expect([compared.status, compared.json.status, compared.json.gap?.kind]).toEqual([
           200,
-          "answered",
-          { intent: "live", point: null, origin: "observed", alternative: null, laterEvidence: [] },
+          "gap",
+          "outside-point",
         ]);
         // ... with the wrong basis, and against the wrong model entirely.
         const otherBasis = await atPoint("space.query", {
