@@ -85,15 +85,6 @@ public sealed record PlacementTargetRecheck(
     string? Reason = null
 );
 
-/// <summary>Comparison of an actual placement build outcome against a confirmed native rehearsal.</summary>
-public sealed record PlacementRehearsalComparison(
-    string RehearsalRunId,
-    bool MatchesClearance,
-    bool MatchesJoints,
-    string Summary,
-    IReadOnlyList<string> Differences
-);
-
 /// <summary>
 ///     Authoritative wire outcome of one placement build action, enforcing Settled Decision #1 invariants.
 /// </summary>

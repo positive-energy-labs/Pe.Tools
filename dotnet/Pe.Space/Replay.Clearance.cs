@@ -91,7 +91,22 @@ public static partial class SpaceReplay {
         sweep = null;
         filter = Filter.Default;
         if (req is null) { error = "Clearance question requires a SweepClearanceRequest payload."; return false; }
-        return TryParseSweepCore(null, req.Polyline, req.WidthFt, req.HeightFt, req.ClearanceFt, req.Filter,
+        if (req.Proposal is { } shape) {
+            error = ProposalShapes.Validate(shape);
+            if (error is not null) return false;
+            if (shape.Run is not { Profile.Kind: SpaceProposalProfileKind.Round } run ||
+                req.Polyline is not null || req.WidthFt is not null || req.HeightFt is not null || req.ClearanceFt != 0) {
+                error = "Proposal clearance requires a round run alone at zero clearance.";
+                return false;
+            }
+            if (!TryParseFilter(req.Filter, out filter, out error)) return false;
+            var cylinder = ProposalShapes.RoundProfile(run);
+            points = [cylinder.Start, cylinder.End];
+            // Only the coverage envelope is rectangular. RoundTriangle decides every contact.
+            sweep = new SweepPath(points, 2 * cylinder.Radius, 2 * cylinder.Radius, 0);
+            return true;
+        }
+        return TryParseSweepCore(null, req.Polyline, req.WidthFt ?? 0, req.HeightFt ?? 0, req.ClearanceFt, req.Filter,
             out points, out sweep, out filter, out error);
     }
 
@@ -147,26 +162,27 @@ public static partial class SpaceReplay {
     private static SpaceReplayResponse ExecuteClearance(ReplayContext ctx, SweepClearanceRequest? req) =>
         !TryParseClearance(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: false);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), asSweepKind: false,
+                req!.Proposal?.Run is { } run ? ProposalShapes.RoundProfile(run) : null);
 
     private static SpaceReplayResponse ExecuteSweep(ReplayContext ctx, SweepRequest? req) =>
         !TryParseSweepQuestion(req, out var points, out var sweep, out var filter, out var error)
             ? ctx.Gap(SpaceReplayGapKind.UnsupportedQuestion, error!)
-            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), req!.ClearanceFt, asSweepKind: true);
+            : ExecuteSweepCore(ctx, points, sweep!, ctx.Scoped(filter), asSweepKind: true);
 
     private static SpaceReplayResponse ExecuteSweepCore(
         ReplayContext ctx,
         Vec3[] points,
         SweepPath sweep,
         Filter filter,
-        double clearanceFt,
-        bool asSweepKind
+        bool asSweepKind,
+        ProposalShapes.Cylinder? round = null
     ) {
         var askedRules = ctx.BuildAskedRules(filter, sweep.Scope, sweep.Reach);
         if (ctx.VerifyCoverage(sweep.Scope, askedRules) is { } coverageGap) return coverageGap;
 
         var activeSources = ctx.ActiveSources(filter);
-        var trees = activeSources.Select(s => Bvh<Triangle3>.Build(s.Triangles)).ToArray();
+        var clearanceFt = sweep.ClearanceFt;
 
         var totalCandidates = 0;
         var totalExamined = 0;
@@ -189,87 +205,71 @@ public static partial class SpaceReplay {
         // Keyed by subject AND proposal: two added shapes share the empty subject and stay distinct obstructions.
         var obstructionsBySubject = new Dictionary<(SubjectExclusion, string?), SweepObstruction>();
 
-        void RecordObstruction(int segIdx, ReplayedSource src, PrimRow row, string verdict, double distFt, double[]? closestPoint, string surfaceObs) {
-            var subject = new SubjectExclusion(src.DocumentKey, src.Placement, row.UniqueId);
-            var rounded = Math.Round(distFt, 6);
-            if (!obstructionsBySubject.TryGetValue((subject, row.Proposal), out var prev) || rounded < prev.DistanceFt) {
-                obstructionsBySubject[(subject, row.Proposal)] = new SweepObstruction(
-                    segIdx, subject, src.HandleFor(row), verdict, rounded, closestPoint, surfaceObs);
-            }
-        }
+        var unverifiedShell = false;
+        for (var segIdx = 0; segIdx < sweep.Segments.Count; segIdx++) {
+            var envelope = sweep.Segments[segIdx];
+            var segReach = envelope.WorldBounds().Expand(clearanceFt);
+            var checkPoints = new[] { envelope.Centre, points[segIdx], points[segIdx + 1] };
+            SweepSegment? nearest = null;
+            SweepSegment? unknown = null;
 
-        void CollectSegmentSurfaceObstructions(int segIdx) {
-            var obb = sweep.Segments[segIdx];
-            var segReach = obb.WorldBounds().Expand(clearanceFt);
+            // The nearest hit answers the segment, but only a pass over every candidate can name
+            // the subjects. A penetration excuses containment for that primitive alone.
             foreach (var src in activeSources) {
                 for (var r = 0; r < src.Rows.Length; r++) {
-                    var candRow = src.Rows[r];
-                    if (!filter.Wants(candRow, src.DocumentKey, src.Placement) || !candRow.Box.Overlaps(segReach)) continue;
-                    var bestRowGap = clearanceFt;
-                    Vec3 bestRowPt = default;
-                    var triStart = src.RowTriOffsets[r];
-                    var triEnd = triStart + candRow.Triangles;
-                    for (var t = triStart; t < triEnd; t++) {
-                        var d = Geom.BoxTriangle(obb, src.Triangles[t], bestRowGap, out var pt);
-                        if (d < bestRowGap) { bestRowGap = d; bestRowPt = pt; }
+                    ctx.Cancellation.ThrowIfCancellationRequested();
+                    var row = src.Rows[r];
+                    if (!row.Box.Overlaps(segReach) || !filter.Wants(row, src.DocumentKey, src.Placement)) continue;
+                    var offset = src.RowTriOffsets[r];
+                    var gap = clearanceFt;
+                    Vec3 closest = default;
+                    for (var t = offset; t < offset + row.Triangles; t++) {
+                        var triangle = src.Triangles[t];
+                        var d = round is { } cylinder
+                            ? SweepPath.RoundTriangle(cylinder, triangle, out var pt)
+                            : Geom.BoxTriangle(envelope, triangle, gap, out pt);
+                        if (d < gap) { gap = d; closest = pt; }
                     }
-                    if (bestRowGap < clearanceFt) {
-                        RecordObstruction(segIdx, src, candRow, bestRowGap < 0 ? "HIT" : "NEAR",
-                            bestRowGap, bestRowPt.ToArray(), "surface-witness");
+                    totalExamined += row.Triangles;
+
+                    string? burial = null;
+                    if (gap >= 0 && (row.Box.Contains(envelope.Centre) || row.Box.Contains(points[segIdx]) || row.Box.Contains(points[segIdx + 1]))) {
+                        // ClassifyPoints returns the first enclosing solid. Restrict its search to this
+                        // primitive, sharing the source triangle buffer and its original offsets.
+                        var one = src with { Rows = [row], RowTriOffsets = [offset] };
+                        var containment = ctx.ClassifyPoints([one], filter, checkPoints);
+                        if (containment.Verdict == PointContainmentVerdict.Inside) {
+                            gap = Math.Min(-containment.BurialDepthFt, -1e-6);
+                            closest = envelope.Centre;
+                            burial = containment.Reason ?? "Swept segment lies inside a closed solid.";
+                        } else if (containment.Verdict == PointContainmentVerdict.Unknown && gap >= clearanceFt) {
+                            unverifiedShell = true;
+                            unknown ??= new SweepSegment(segIdx, "UNKNOWN", null, containment.Handle, null,
+                                "unverified-enclosing-shell", containment.Reason ?? "Enclosing geometry is not a verified closed solid.");
+                        }
+                    }
+                    if (gap >= clearanceFt) continue;
+
+                    var subject = new SubjectExclusion(src.DocumentKey, src.Placement, row.UniqueId);
+                    var handle = src.HandleFor(row);
+                    var observed = burial is null ? "surface-witness" : "enclosed-in-solid";
+                    var contact = gap < 0 ? "HIT" : "NEAR";
+                    var rounded = Math.Round(gap, 6);
+                    var point = closest.ToArray();
+                    if (!obstructionsBySubject.TryGetValue((subject, row.Proposal), out var prev) || rounded < prev.DistanceFt)
+                        obstructionsBySubject[(subject, row.Proposal)] = new SweepObstruction(
+                            segIdx, subject, handle, contact, rounded, point, observed);
+                    if (nearest is null || rounded < nearest.MinGapFt) {
+                        var reason = burial ?? (gap < 0
+                            ? "Swept profile intersects obstacle surface."
+                            : $"Obstacle surface is {gap:F4} ft away (within {clearanceFt:F4} ft clearance).");
+                        nearest = new SweepSegment(segIdx, contact, rounded, handle, point, observed, reason);
                     }
                 }
             }
-        }
 
-        void RecordSurfaceHit(int segIdx, SurfaceHit witness, ReplayedSource src) {
-            var row = src.Rows[witness.Prim];
-            var cp = witness.Point.ToArray();
-            var reason = witness.Gap < 0
-                ? "Swept profile intersects obstacle surface."
-                : $"Obstacle surface is {witness.Gap:F4} ft away (within {clearanceFt:F4} ft clearance).";
-            segments.Add(new SweepSegment(segIdx, witness.Verdict, Math.Round(witness.Gap, 6), src.HandleFor(row), cp, "surface-witness", reason));
-            RecordObstruction(segIdx, src, row, witness.Verdict, witness.Gap, cp, "surface-witness");
-            CollectSegmentSurfaceObstructions(segIdx);
-        }
-
-        for (var segIdx = 0; segIdx < sweep.Segments.Count; segIdx++) {
-            ctx.Cancellation.ThrowIfCancellationRequested();
-            SurfaceHit? bestHit = null;
-            ReplayedSource? bestSource = null;
-
-            for (var sIdx = 0; sIdx < activeSources.Count; sIdx++) {
-                var src = activeSources[sIdx];
-                var hit = sweep.Nearest(segIdx, trees[sIdx], prim => filter.Wants(src.Rows[prim], src.DocumentKey, src.Placement), out var examined);
-                totalExamined += examined;
-                if (hit is { } h && (bestHit is null || h.Gap < bestHit.Value.Gap)) { bestHit = h; bestSource = src; }
-            }
-
-            if (bestHit is { } witness && bestSource is not null && witness.Gap < 0) {
-                RecordSurfaceHit(segIdx, witness, bestSource);
-                continue;
-            }
-
-            // Always run closed-solid containment when no penetrating (Gap < 0) surface hit exists so a buried
-            // profile whose clearance reaches an enclosing face reports negative burial depth, never positive NEAR.
-            var checkPoints = new[] { sweep.Segments[segIdx].Centre, points[segIdx], points[segIdx + 1] };
-            var containment = ctx.ClassifyPoints(activeSources, filter, checkPoints);
-            if (containment.Verdict == PointContainmentVerdict.Inside && containment.Subject is { } subj && containment.Handle is { } enclosedHandle) {
-                var centre = sweep.Segments[segIdx].Centre.ToArray();
-                var signedDepth = Math.Min(Math.Round(-containment.BurialDepthFt, 6), -1e-6);
-                segments.Add(new SweepSegment(segIdx, "HIT", signedDepth, enclosedHandle, centre,
-                    "enclosed-in-solid", containment.Reason ?? "Swept segment lies inside a closed solid."));
-                if (!obstructionsBySubject.TryGetValue((subj, enclosedHandle.Proposal), out var prev) || signedDepth < prev.DistanceFt)
-                    obstructionsBySubject[(subj, enclosedHandle.Proposal)] = new SweepObstruction(segIdx, subj, enclosedHandle, "HIT", signedDepth, centre, "enclosed-in-solid");
-                if (bestHit is not null) CollectSegmentSurfaceObstructions(segIdx);
-            } else if (bestHit is { } nearWitness && bestSource is not null) {
-                RecordSurfaceHit(segIdx, nearWitness, bestSource);
-            } else if (containment.Verdict == PointContainmentVerdict.Unknown) {
-                segments.Add(new SweepSegment(segIdx, "UNKNOWN", null, containment.Handle, null,
-                    "unverified-enclosing-shell", containment.Reason ?? "Enclosing geometry is not a verified closed solid."));
-            } else {
-                segments.Add(new SweepSegment(segIdx, "CLEAR", null, null, null,
-                    "no-surface-within-clearance", "Cleared all verified surfaces and closed solids."));
-            }
+            segments.Add(nearest ?? unknown ?? new SweepSegment(segIdx, "CLEAR", null, null, null,
+                "no-surface-within-clearance", "Cleared all verified surfaces and closed solids."));
         }
 
         var queryEvidence = ctx.BuildEvidence(sweep.Scope,
@@ -293,7 +293,8 @@ public static partial class SpaceReplay {
 
         var searched = new Searched(activeSources.Count, categories.Count, totalCandidates, totalExamined, totalSkipped);
         var answer = new SweepAnswer(queryEvidence, searched, segments, Math.Round(ctx.Clock.Elapsed.TotalMilliseconds, 3),
-            verdict, minClearanceFt, obstructions);
+            verdict, minClearanceFt, obstructions,
+            AttributionIncomplete: !complete || unverifiedShell || obstructionsBySubject.Count > MaxObstructions);
         return asSweepKind ? ctx.Answered(sweep: answer) : ctx.Answered(clearance: answer);
     }
 }

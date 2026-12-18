@@ -34,6 +34,8 @@ import {
   RehearsalOutcomes,
   revisionInputs,
   trialIdentity,
+  type AdmittedRehearsal,
+  type SavedFileIdentity,
 } from "../src/rehearsal/index.ts";
 import { DesignSelectionResolver } from "../src/selection/index.ts";
 import { NO_INPUTS, OBSERVED } from "../src/selection/schema.ts";
@@ -190,6 +192,18 @@ const outcome = (view: AlternativeView, recipeSha256: string, over: Record<strin
     over,
   );
 
+/** Admitted session binding matching an outcome built by `outcome(...)`. */
+const admittedOf = (
+  raw: ReturnType<typeof outcome>,
+  recipeSha256: string | null = null,
+): AdmittedRehearsal => ({
+  run: raw.run,
+  document: DOC,
+  alternative: raw.alternative,
+  recipeSha256,
+  execution: { kind: "session", openingFence: BASIS.fence },
+});
+
 effectTest(
   "J9: rehearsal outcomes stay trial evidence, bound to their recipe, across restart",
   () =>
@@ -228,7 +242,8 @@ effectTest(
 
       // ── A confirmed rehearsal of A@1 with its changed region: bytes before the row. ──
       const region = staging.stage(7);
-      const r1 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A, { region })));
+      const r1Raw = outcome(a1, RECIPE_A, { region });
+      const r1 = yield* run(ingestRehearsalOutcome(admittedOf(r1Raw), r1Raw));
       expect(staging.pending()).toBe(0);
       expect(r1).toMatchObject({ state: "confirmed", claimed: "confirmed", method: "in-place" });
       expect(r1.observationId).toMatch(/^[0-9a-f]{64}$/);
@@ -276,25 +291,19 @@ effectTest(
       ).toMatchObject({ problem: "rehearsal.conflict" });
 
       // ── Uncertain restoration is an incident: kept, surfaced, never the answer. ──
-      const r2 = yield* run(
-        ingestRehearsalOutcome(
-          DOC,
-          outcome(a1, RECIPE_A, {
-            restoration: {
-              opened: true,
-              revisionBefore: 7,
-              revisionAfter: 11,
-              opaque: true,
-              rollbackSucceeded: true,
-              confirmed: false,
-              residue: [
-                { elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" },
-              ],
-              checksPerformed: ["rollback-status", "modified-element-geometry"],
-            },
-          }),
-        ),
-      );
+      const r2Raw = outcome(a1, RECIPE_A, {
+        restoration: {
+          opened: true,
+          revisionBefore: 7,
+          revisionAfter: 11,
+          opaque: true,
+          rollbackSucceeded: true,
+          confirmed: false,
+          residue: [{ elementId: 977365, uniqueId: null, kind: "still-borrowed", detail: "Duct" }],
+          checksPerformed: ["rollback-status", "modified-element-geometry"],
+        },
+      });
+      const r2 = yield* run(ingestRehearsalOutcome(admittedOf(r2Raw), r2Raw));
       expect(r2).toMatchObject({ state: "incident", claimed: "confirmed" });
       // The standing names residue by kind and UniqueId, never by a bare ElementId.
       expect(r2.reason).toContain("still-borrowed");
@@ -310,9 +319,8 @@ effectTest(
           "no modified-element-geometry check",
         ],
       ] as const) {
-        const doubted = yield* run(
-          ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A, { restoration, createdUniqueIds: [] })),
-        );
+        const doubtedRaw = outcome(a1, RECIPE_A, { restoration, createdUniqueIds: [] });
+        const doubted = yield* run(ingestRehearsalOutcome(admittedOf(doubtedRaw), doubtedRaw));
         expect([doubted.state, doubted.claimed, doubted.reason]).toEqual([
           "incident",
           "confirmed",
@@ -330,7 +338,8 @@ effectTest(
         "confirmed",
       ]);
       expect([afterIncident.runs[3]?.run, afterIncident.runs[4]?.run]).toEqual([r2.run, r1.run]);
-      const r3 = yield* run(ingestRehearsalOutcome(DOC, outcome(a1, RECIPE_A)));
+      const r3Raw = outcome(a1, RECIPE_A);
+      const r3 = yield* run(ingestRehearsalOutcome(admittedOf(r3Raw), r3Raw));
       expect((yield* store.ofRevision({ id: a1.alternativeId, revision: 1 })).rehearsal?.run).toBe(
         r3.run,
       );
@@ -352,7 +361,9 @@ effectTest(
       const stale = staging.stage(9);
       const strays = yield* observations.committedThrough;
       const offRecipe = outcome(a1, RECIPE_B, { region: stale });
-      expect(yield* Effect.flip(run(ingestRehearsalOutcome(DOC, offRecipe)))).toMatchObject({
+      expect(
+        yield* Effect.flip(run(ingestRehearsalOutcome(admittedOf(offRecipe), offRecipe))),
+      ).toMatchObject({
         problem: "rehearsal.recipe-mismatch",
         status: 409,
       });
@@ -363,7 +374,8 @@ effectTest(
         claimed: "confirmed",
         observationId: null,
       });
-      const onA2 = yield* run(ingestRehearsalOutcome(DOC, outcome(a2, RECIPE_B)));
+      const onA2Raw = outcome(a2, RECIPE_B);
+      const onA2 = yield* run(ingestRehearsalOutcome(admittedOf(onA2Raw), onA2Raw));
       expect((yield* store.ofRevision({ id: a2.alternativeId, revision: 2 })).rehearsal?.run).toBe(
         onA2.run,
       );
@@ -374,12 +386,11 @@ effectTest(
       // A run that changed nothing reads the observed model state itself (same `basisId`): its capture
       // is still trial evidence. A rehearsed answer offered to History is never kept, so the next seal,
       // whose model state it shares, counts only observed reality.
-      const noop = yield* run(
-        ingestRehearsalOutcome(
-          DOC,
-          outcome(a1, RECIPE_A, { region: staging.stage(BASIS.revision), createdUniqueIds: [] }),
-        ),
-      );
+      const noopRaw = outcome(a1, RECIPE_A, {
+        region: staging.stage(BASIS.revision),
+        createdUniqueIds: [],
+      });
+      const noop = yield* run(ingestRehearsalOutcome(admittedOf(noopRaw), noopRaw));
       const sameState = Option.getOrThrow(yield* observations.getById(noop.observationId!));
       expect(sameState.basisId).toBe(observed.basisId);
       expect(sameState.observationId).not.toBe(observed.observationId);
@@ -528,24 +539,23 @@ effectTest(
       };
 
       // CE-3a: a refused first run opened nothing, so it pins nothing; a valid recipe still runs.
+      const refusedFirstRaw = outcome(a0, RECIPE_A, {
+        method: null,
+        state: "refused",
+        route: { kind: "refused", reason: "invalid-option-count", detail: "optionCount=0" },
+        restoration: unopened,
+        systems: [],
+        createdUniqueIds: [],
+      });
       const refusedFirst = yield* run(
-        ingestRehearsalOutcome(
-          DOC,
-          outcome(a0, RECIPE_A, {
-            method: null,
-            state: "refused",
-            route: { kind: "refused", reason: "invalid-option-count", detail: "optionCount=0" },
-            restoration: unopened,
-            systems: [],
-            createdUniqueIds: [],
-          }),
-        ),
+        ingestRehearsalOutcome(admittedOf(refusedFirstRaw), refusedFirstRaw),
       );
       expect(refusedFirst.state).toBe("refused");
       expect((yield* store.ofRevision({ id: a0.alternativeId, revision: 0 })).recipeSha256).toBe(
         null,
       );
-      const valid = yield* run(ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B)));
+      const validRaw = outcome(a0, RECIPE_B);
+      const valid = yield* run(ingestRehearsalOutcome(admittedOf(validRaw), validRaw));
       expect(valid.state).toBe("confirmed");
       expect((yield* store.ofRevision({ id: a0.alternativeId, revision: 0 })).recipeSha256).toBe(
         RECIPE_B,
@@ -568,7 +578,9 @@ effectTest(
         reason: "Rollback failed",
       });
       const strays = yield* observations.committedThrough;
-      expect(yield* Effect.flip(run(ingestRehearsalOutcome(DOC, offRecipe)))).toMatchObject({
+      expect(
+        yield* Effect.flip(run(ingestRehearsalOutcome(admittedOf(offRecipe), offRecipe))),
+      ).toMatchObject({
         problem: "rehearsal.recipe-mismatch",
         status: 409,
       });
@@ -590,9 +602,8 @@ effectTest(
           `rollback-failed ${TRIAL_DUCT}`,
         ],
       ] as const) {
-        const kept = yield* run(
-          ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B, { state: claimed, restoration })),
-        );
+        const raw = outcome(a0, RECIPE_B, { state: claimed, restoration });
+        const kept = yield* run(ingestRehearsalOutcome(admittedOf(raw), raw));
         // The reason is built from the spelled outcome: a created element only in its trial spelling.
         expect([kept.state, kept.claimed, kept.reason]).toEqual([
           "incident",
@@ -601,9 +612,8 @@ effectTest(
         ]);
       }
       // A cancel whose rollback Revit proved stays a cancel.
-      const cancelled = yield* run(
-        ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B, { state: "cancelled" })),
-      );
+      const cancelledRaw = outcome(a0, RECIPE_B, { state: "cancelled" });
+      const cancelled = yield* run(ingestRehearsalOutcome(admittedOf(cancelledRaw), cancelledRaw));
       expect(cancelled.state).toBe("cancelled");
 
       // CE-4b: a confirmed claim with no method, or with a refused route, is not confirmed.
@@ -614,7 +624,8 @@ effectTest(
           "route refused (document-modifiable)",
         ],
       ] as const) {
-        const kept = yield* run(ingestRehearsalOutcome(DOC, outcome(a0, RECIPE_B, over)));
+        const raw = outcome(a0, RECIPE_B, over);
+        const kept = yield* run(ingestRehearsalOutcome(admittedOf(raw), raw));
         expect([kept.state, kept.reason]).toEqual([
           "incident",
           `Revit claimed confirmed with uncertain restoration: ${doubt}.`,
@@ -627,7 +638,7 @@ effectTest(
         region: staging.stage(11),
       });
       const before = yield* observations.committedThrough;
-      const incident = yield* run(ingestRehearsalOutcome(DOC, doubted));
+      const incident = yield* run(ingestRehearsalOutcome(admittedOf(doubted), doubted));
       expect([incident.state, incident.observationId]).toEqual(["incident", null]);
       expect([staging.pending(), yield* observations.committedThrough]).toEqual([0, before]);
 
@@ -636,13 +647,175 @@ effectTest(
       const unreadable = staging.stage(12);
       staging.corrupt(unreadable.token);
       const confirmed = outcome(a0, RECIPE_B, { region: unreadable });
-      expect(yield* Effect.flip(run(ingestRehearsalOutcome(DOC, confirmed)))).toMatchObject({
+      expect(
+        yield* Effect.flip(run(ingestRehearsalOutcome(admittedOf(confirmed), confirmed))),
+      ).toMatchObject({
         problem: "native.staging",
       });
       expect(Option.getOrThrow(yield* store.get(confirmed.run))).toMatchObject({
         state: "confirmed",
         observationId: null,
       });
+      yield* host.stop;
+    }),
+);
+
+effectTest(
+  "J9: admitted binding verification quarantines contradictions across restart and detached runs require savedFile",
+  () =>
+    Effect.gen(function* () {
+      const durable = makeDurableStorage();
+      const staging = makeStaging();
+      let host = yield* boot(durable, staging);
+      let run = on(host);
+
+      const p0 = yield* run(CheckpointHistory.use((h) => h.record(DOC, { kind: "captured" })));
+      const alternatives = yield* run(DesignAlternatives);
+      const a0 = yield* run(
+        Effect.flatMap(by, (w) =>
+          alternatives.fork({ document: DOC, point: p0.id, name: "A", readings: [], pins: [] }, w),
+        ),
+      );
+      const b0 = yield* run(
+        Effect.flatMap(by, (w) =>
+          alternatives.fork({ document: DOC, point: p0.id, name: "B", readings: [], pins: [] }, w),
+        ),
+      );
+      const a1 = yield* run(
+        Effect.flatMap(by, (w) =>
+          alternatives.revise(
+            a0.alternativeId,
+            { expectedRevision: 0, work: [{ key: fans, doc: { fans: { F1: { cfm: 450 } } } }] },
+            w,
+          ),
+        ),
+      );
+      const store = yield* run(RehearsalOutcomes);
+      const RECIPE_A = sha256Hex("host-core-recipe-a");
+      const RECIPE_B = sha256Hex("host-core-recipe-b");
+
+      // Every single admitted field verified independently before pinning or storing.
+      const admittedBase = (runId: string): AdmittedRehearsal => ({
+        run: runId,
+        document: DOC,
+        alternative: { id: a0.alternativeId, revision: 0 },
+        recipeSha256: RECIPE_A,
+        execution: { kind: "session", openingFence: BASIS.fence },
+      });
+      const checks: ReadonlyArray<{
+        readonly field: string;
+        readonly reply: (runId: string) => Record<string, unknown>;
+      }> = [
+        {
+          field: "run",
+          reply: () => outcome(a0, RECIPE_A, { region: staging.stage(1) }),
+        },
+        {
+          field: "alternative",
+          reply: (runId) => outcome(b0, RECIPE_A, { run: runId, region: staging.stage(2) }),
+        },
+        {
+          field: "revision",
+          reply: (runId) => outcome(a1, RECIPE_A, { run: runId, region: staging.stage(3) }),
+        },
+        {
+          field: "document",
+          reply: (runId) =>
+            outcome(a0, RECIPE_A, {
+              run: runId,
+              documentKey: "doc-foreign",
+              region: staging.stage(4),
+            }),
+        },
+        {
+          field: "opening",
+          reply: (runId) =>
+            outcome(a0, RECIPE_A, {
+              run: runId,
+              openingFence: { ...BASIS.fence, keyEpoch: BASIS.fence.keyEpoch + 1 },
+              region: staging.stage(5),
+            }),
+        },
+        {
+          field: "recipe",
+          reply: (runId) => outcome(a0, RECIPE_B, { run: runId, region: staging.stage(6) }),
+        },
+      ];
+      const recordedIds: string[] = [];
+      for (const check of checks) {
+        const runId = crypto.randomUUID();
+        recordedIds.push(runId);
+        const failure = yield* Effect.flip(
+          run(ingestRehearsalOutcome(admittedBase(runId), check.reply(runId))),
+        );
+        expect(failure).toMatchObject({ problem: "rehearsal.binding-mismatch", status: 409 });
+        expect(staging.pending()).toBe(0);
+        const incident = Option.getOrThrow(yield* store.getIncident(runId));
+        expect(incident.mismatches.map((m) => m.field)).toEqual([check.field]);
+      }
+      // Zero pins and zero rehearsal runs for both A@0 and B@0.
+      expect(yield* store.ofRevision({ id: a0.alternativeId, revision: 0 })).toMatchObject({
+        recipeSha256: null,
+        rehearsal: null,
+        runs: [],
+      });
+      expect(yield* store.ofRevision({ id: b0.alternativeId, revision: 0 })).toMatchObject({
+        recipeSha256: null,
+        rehearsal: null,
+        runs: [],
+      });
+      expect((yield* store.incidentsOf({ id: a0.alternativeId, revision: 0 })).length).toBe(
+        checks.length,
+      );
+
+      // Detached worker run records durable savedFile provenance; store rejects detached-worker without it.
+      const savedFile: SavedFileIdentity = {
+        path: "/models/Chadds.rvt",
+        year: 2026,
+        sizeBytes: 4096,
+        mtimeMs: 1_700_000_000_123,
+        sha256: sha256Hex("saved-rvt-bytes-v1"),
+      };
+      const detachedRaw = outcome(a0, RECIPE_A, {
+        documentKey: "doc-detached-copy",
+        openingFence: { incarnationId: "inc-w", openId: "open-w", keyEpoch: 1 },
+      });
+      const detached = yield* run(
+        ingestRehearsalOutcome(
+          {
+            run: detachedRaw.run,
+            document: DOC,
+            alternative: { id: a0.alternativeId, revision: 0 },
+            recipeSha256: RECIPE_A,
+            execution: { kind: "worker", savedFile },
+          },
+          detachedRaw,
+        ),
+      );
+      expect(detached.method).toBe("detached-worker");
+      expect(detached.savedFile).toEqual(savedFile);
+
+      const { seq: _s, recordedMs: _m, observationId: _o, ...detachedRec } = detached;
+      expect(
+        yield* Effect.flip(
+          store.record(
+            { ...detachedRec, run: crypto.randomUUID(), savedFile: null },
+            { uniqueIds: [], elementIds: [] },
+          ),
+        ),
+      ).toMatchObject({ problem: "rehearsal.invalid", status: 400 });
+
+      // Restart preserves both the quarantined incidents and the detached savedFile provenance.
+      yield* host.stop;
+      host = yield* boot(durable, staging);
+      run = on(host);
+      const reopened = yield* run(RehearsalOutcomes);
+      expect((yield* reopened.incidentsOf({ id: a0.alternativeId, revision: 0 })).length).toBe(
+        checks.length,
+      );
+      for (const id of recordedIds)
+        expect(Option.isSome(yield* reopened.getIncident(id))).toBe(true);
+      expect(Option.getOrThrow(yield* reopened.get(detached.run)).savedFile).toEqual(savedFile);
       yield* host.stop;
     }),
 );

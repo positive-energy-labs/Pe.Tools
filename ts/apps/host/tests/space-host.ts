@@ -91,6 +91,8 @@ export async function bootSpaceHost(options: {
    */
   readonly desktopRoot?: string;
   readonly doc: string;
+  /** Optional on-disk path reported for the open document (defaults to `/models/Space.rvt`). */
+  readonly docPath?: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   /** Whether a Revit session with the document open is in the roster at boot. */
   readonly sessions: boolean;
@@ -141,7 +143,7 @@ export async function bootSpaceHost(options: {
           source: options.doc,
           fence: options.fence,
           title: "Space.rvt",
-          path: "/models/Space.rvt",
+          path: options.docPath ?? "/models/Space.rvt",
           isActive: true,
           isFamilyDocument: false,
           changeRevision: revision,

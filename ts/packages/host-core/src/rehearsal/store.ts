@@ -36,10 +36,14 @@ import type { FactClock } from "../reads/fact-clock.ts";
 import { makeMovedFacts } from "../reads/reading-facts.ts";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
-  rehearsalRunSchema,
+  checkSavedFileInvariant,
+  rehearsalBindingIncidentSchema,
+  rehearsalRunBaseSchema,
   trialElementsSchema,
   type RehearsalAlternative,
+  type RehearsalBindingIncident,
   type RehearsalRun,
+  type SavedFileIdentity,
   type TrialElements,
 } from "./outcome.ts";
 
@@ -49,10 +53,19 @@ const NS_REGION = "rehearsal_region";
 const NS_SEQ = "rehearsal_seq";
 const NS_PIN = "rehearsal_pin";
 const NS_CREATED = "rehearsal_created";
+const NS_INCIDENT = "rehearsal_incident";
 const SEQ_KEY = "record";
 
 /** A run as recorded, before the store stamps its order; its region attaches afterwards. */
-export type RehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs" | "observationId">;
+export type RehearsalRecord = Omit<
+  RehearsalRun,
+  "seq" | "recordedMs" | "observationId" | "savedFile"
+> & {
+  readonly savedFile?: SavedFileIdentity | null;
+};
+
+/** A binding contradiction incident as recorded before the store stamps its clock. */
+export type RehearsalBindingIncidentRecord = Omit<RehearsalBindingIncident, "recordedMs">;
 
 /** A kept run, and the refusal its caller gets when it ran another recipe than its revision's. */
 export interface RehearsalRecorded {
@@ -92,6 +105,19 @@ export class RehearsalOutcomes extends Context.Service<
     readonly ofRevision: (
       alternative: RehearsalAlternative,
     ) => Effect.Effect<RevisionRehearsals, Refused>;
+    /**
+     * Quarantines a reply that contradicted its admitted binding without pinning or writing any
+     * rehearsal run rows; inspectable by run id or alternative revision.
+     */
+    readonly recordIncident: (
+      incident: RehearsalBindingIncidentRecord,
+    ) => Effect.Effect<RehearsalBindingIncident, Refused>;
+    readonly getIncident: (
+      run: string,
+    ) => Effect.Effect<Option.Option<RehearsalBindingIncident>, Refused>;
+    readonly incidentsOf: (
+      alternative: RehearsalAlternative,
+    ) => Effect.Effect<ReadonlyArray<RehearsalBindingIncident>, Refused>;
   }
 >()("pe/RehearsalOutcomes") {}
 
@@ -119,7 +145,9 @@ const recipeConflict = (
         `Rehearsal ${run.run} ran recipe ${run.recipeSha256}; alternative ${run.alternative.id} revision ${run.alternative.revision} is pinned to recipe ${pinned}. Edit the alternative to rehearse another recipe.`,
       );
 /** A run row as stored: its region is its own row, written once the capture is stored. */
-const storedRunSchema = rehearsalRunSchema.omit({ observationId: true });
+const storedRunSchema = rehearsalRunBaseSchema
+  .omit({ observationId: true })
+  .superRefine(checkSavedFileInvariant);
 const runOf = (db: CoreDb, run: string): RehearsalRun | undefined => {
   const value = readKv(db, NS_RUN, run);
   if (value === undefined) return undefined;
@@ -130,9 +158,14 @@ const createdOf = (db: CoreDb, run: string): TrialElements | undefined => {
   const value = readKv(db, NS_CREATED, run);
   return value === undefined ? undefined : trialElementsSchema.parse(JSON.parse(value));
 };
+const incidentOf = (db: CoreDb, run: string): RehearsalBindingIncident | undefined => {
+  const value = readKv(db, NS_INCIDENT, run);
+  return value === undefined ? undefined : rehearsalBindingIncidentSchema.parse(JSON.parse(value));
+};
+type NormalizedRehearsalRecord = Omit<RehearsalRun, "seq" | "recordedMs" | "observationId">;
 /** What a row claims, apart from when the store took it and the region attached later. */
 const sameRecord = (
-  a: RehearsalRecord,
+  a: NormalizedRehearsalRecord,
   created: TrialElements,
   b: RehearsalRun,
   storedCreated: TrialElements | undefined,
@@ -143,8 +176,12 @@ const sameRecord = (
     canonicalRouteInput(created) === canonicalRouteInput(storedCreated ?? null)
   );
 };
+const sameIncident = (a: RehearsalBindingIncidentRecord, b: RehearsalBindingIncident) => {
+  const { recordedMs: _, ...stored } = b;
+  return canonicalRouteInput(a) === canonicalRouteInput(stored);
+};
 /** Another recipe's run on a pinned revision: kept as it stood, never confirmed for it. */
-const offRecipe = (run: RehearsalRecord, mismatch: Refused): RehearsalRecord =>
+const offRecipe = (run: NormalizedRehearsalRecord, mismatch: Refused): NormalizedRehearsalRecord =>
   run.state === "confirmed" ? { ...run, state: "refused", reason: mismatch.message } : run;
 
 const makeRehearsalOutcomes = Effect.gen(function* () {
@@ -163,7 +200,8 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
     const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
     if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
     const recordedMs = yield* Clock.currentTimeMillis;
-    const valid = storedRunSchema.safeParse({ ...run, seq: 1, recordedMs });
+    const normalized: NormalizedRehearsalRecord = { ...run, savedFile: run.savedFile ?? null };
+    const valid = storedRunSchema.safeParse({ ...normalized, seq: 1, recordedMs });
     const validCreated = trialElementsSchema.safeParse(created);
     if (!valid.success || !validCreated.success)
       return yield* refused(
@@ -173,25 +211,35 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
       );
     const result = yield* authority
       .tx("rehearsal.record", (tx) => {
-        const pinned = readKv(tx, NS_PIN, altKey(run.alternative)) ?? null;
-        const mismatch = recipeConflict(pinned, run);
-        const kept = mismatch ? offRecipe(run, mismatch) : run;
-        const existing = runOf(tx, run.run);
+        const pinned = readKv(tx, NS_PIN, altKey(normalized.alternative)) ?? null;
+        const mismatch = recipeConflict(pinned, normalized);
+        const kept = mismatch ? offRecipe(normalized, mismatch) : normalized;
+        const existing = runOf(tx, normalized.run);
         if (existing)
-          return sameRecord(kept, created, existing, createdOf(tx, run.run))
+          return sameRecord(kept, created, existing, createdOf(tx, normalized.run))
             ? { kind: "stored" as const, row: existing, mismatch }
             : { kind: "conflict" as const };
         const seq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
         const row = { ...valid.data, ...kept, seq };
         // Only a run that opened a rehearsal group ran its recipe: one that opened nothing pins nothing.
-        const pins = pinned === null && run.restoration.opened;
+        const pins = pinned === null && normalized.restoration.opened;
         tx.insert(historyKv)
           .values([
-            { ns: NS_RUN, key: run.run, value: JSON.stringify(row) },
-            { ns: NS_CREATED, key: run.run, value: JSON.stringify(validCreated.data) },
-            { ns: NS_ALT, key: `${altHead(run.alternative)}${padSeq(seq)}`, value: run.run },
+            { ns: NS_RUN, key: normalized.run, value: JSON.stringify(row) },
+            { ns: NS_CREATED, key: normalized.run, value: JSON.stringify(validCreated.data) },
+            {
+              ns: NS_ALT,
+              key: `${altHead(normalized.alternative)}${padSeq(seq)}`,
+              value: normalized.run,
+            },
             ...(pins
-              ? [{ ns: NS_PIN, key: altKey(run.alternative), value: run.recipeSha256 }]
+              ? [
+                  {
+                    ns: NS_PIN,
+                    key: altKey(normalized.alternative),
+                    value: normalized.recipeSha256,
+                  },
+                ]
               : []),
           ])
           .returning({ key: historyKv.key })
@@ -288,7 +336,70 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
       return { alternative, recipeSha256, rehearsal, runs };
     });
 
-  return RehearsalOutcomes.of({ record, attachRegion, get, trialElements, ofRevision });
+  const recordIncident = Effect.fn("RehearsalOutcomes.recordIncident")(function* (
+    incident: RehearsalBindingIncidentRecord,
+  ): Effect.fn.Return<RehearsalBindingIncident, Refused> {
+    const fence = yield* authority.fence.pipe(Effect.mapError(unavailable("Authority fence")));
+    if (!fence.open) return yield* refused("rehearsal.fenced", 409, fence.reason);
+    const recordedMs = yield* Clock.currentTimeMillis;
+    const valid = rehearsalBindingIncidentSchema.safeParse({ ...incident, recordedMs });
+    if (!valid.success)
+      return yield* refused("rehearsal.invalid", 400, `Rehearsal incident: ${valid.error.message}`);
+    const result = yield* authority
+      .tx("rehearsal.incident", (tx) => {
+        const existing = incidentOf(tx, incident.run);
+        if (existing)
+          return sameIncident(incident, existing)
+            ? { kind: "stored" as const, row: existing }
+            : { kind: "conflict" as const };
+        tx.insert(historyKv)
+          .values({ ns: NS_INCIDENT, key: incident.run, value: JSON.stringify(valid.data) })
+          .returning({ key: historyKv.key })
+          .all();
+        moved(tx, [feedDep.document(valid.data.document)], recordedMs);
+        return { kind: "stored" as const, row: valid.data };
+      })
+      .pipe(Effect.mapError(unavailable("Rehearsal incident could not be committed")));
+    if (result.kind === "conflict")
+      return yield* refused(
+        "rehearsal.conflict",
+        409,
+        `Rehearsal incident ${incident.run} is already recorded with another contradiction.`,
+      );
+    return result.row;
+  });
+
+  const getIncident = (run: string) =>
+    read("Rehearsal incident lookup failed", (db) => Option.fromUndefinedOr(incidentOf(db, run)));
+
+  const incidentsOf = (alternative: RehearsalAlternative) =>
+    read(
+      "Rehearsal incident lookup failed",
+      (db): ReadonlyArray<RehearsalBindingIncident> =>
+        db
+          .select({ value: historyKv.value })
+          .from(historyKv)
+          .where(eq(historyKv.ns, NS_INCIDENT))
+          .all()
+          .map(({ value }) => rehearsalBindingIncidentSchema.parse(JSON.parse(value)))
+          .filter(
+            (row) =>
+              row.alternative.id === alternative.id &&
+              row.alternative.revision === alternative.revision,
+          )
+          .sort((a, b) => b.recordedMs - a.recordedMs),
+    );
+
+  return RehearsalOutcomes.of({
+    record,
+    attachRegion,
+    get,
+    trialElements,
+    ofRevision,
+    recordIncident,
+    getIncident,
+    incidentsOf,
+  });
 });
 
 /** `RehearsalOutcomes` over `AuthorityDb`, binding regions through `SpaceObservations`. */

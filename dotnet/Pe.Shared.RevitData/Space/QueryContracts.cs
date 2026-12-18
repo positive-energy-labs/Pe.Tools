@@ -53,14 +53,16 @@ public sealed record SweepSegment(
 /// <param name="Verdict">Aggregate host-derivable clearance verdict.</param>
 /// <param name="MinClearanceFt">Signed host feet: below zero the swept profile runs into the solid by that much (intrudes); zero touches. Null when no obstruction lies within clearance.</param>
 /// <param name="Obstructions">Distinct obstructing subjects ordered nearest first.</param>
+/// <param name="AttributionIncomplete">Some subjects may be missing even when a collision is conclusive.</param>
 public sealed record SweepAnswer(
     SpatialEvidence Evidence,
     Searched Searched,
     IReadOnlyList<SweepSegment> Segments,
     double Ms,
-    SweepClearanceVerdict? Verdict = null,
-    double? MinClearanceFt = null,
-    IReadOnlyList<SweepObstruction>? Obstructions = null
+    SweepClearanceVerdict Verdict,
+    double? MinClearanceFt,
+    IReadOnlyList<SweepObstruction> Obstructions,
+    bool AttributionIncomplete
 ) : IEvidenced<SpatialEvidence>;
 
 /// <summary>One census row. <see cref="Layer" /> is the DWG layer on a Curve2D bucket, null otherwise.</summary>

@@ -266,7 +266,7 @@ internal static class Draft
         return null;
     }
 
-    static IEnumerable<Connector> Physical(Element e) =>
+    internal static IEnumerable<Connector> Physical(Element e) =>
         ((e as MEPCurve)?.ConnectorManager ?? (e as FamilyInstance)?.MEPModel?.ConnectorManager)?.Connectors.Cast<Connector>()
             .Where(c => c.Domain == Domain.DomainHvac && c.ConnectorType is ConnectorType.End or ConnectorType.Curve)
         ?? [];
