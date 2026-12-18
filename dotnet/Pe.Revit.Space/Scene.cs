@@ -433,9 +433,10 @@ public static class Scene {
 
             var searches = new List<SpaceSearch>();
             if (context != SceneContextRepresentation.None && (request.Bounds is not null || plannedMembers.Count > 0)) {
-                var omissions = world.OmissionsFor(world.Partitions).ToList();
+                var omissions = world.OmissionsFor(world.Partitions);
+                // A stopped read may leave candidates it never recorded: withhold the host whole, still one deferral per placement.
                 if (limit is not null && !omissions.Any(o => o.Box is null))
-                    omissions.Add(new Omission(host.Placement, null, CoverageReason.Deferred, null));
+                    omissions = SpaceCoverage.CollapseDeferrals([.. omissions, new Omission(host.Placement, null, CoverageReason.Deferred, null)]);
                 var captureRules = new SpaceCaptureRules(
                     world.Partitions.Select(p => p.Kind).Distinct().ToList(),
                     [],

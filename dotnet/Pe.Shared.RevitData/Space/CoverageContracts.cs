@@ -46,7 +46,12 @@ public sealed record SourceRevision(RevisionKind Kind, long? ChangeRevision, str
 public sealed record SourceObservation(Placement Placement, string? DocumentKey, SourceRevision Revision,
     IReadOnlyList<double> ToHost, SceneSourceState Availability, string OpenWorksets);
 public sealed record Acquisition(Placement Placement, string SubjectUniqueId, AcquisitionOutcome Outcome, AcquisitionReason Reason);
-public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count);
+/// <summary>What a reading left unread, counted. A subject gap names one element (<see cref="Count" /> 1). Subject null means
+///     the whole placement: an unread source, or with <see cref="CoverageReason.Deferred" /> every element a capture deferred
+///     in it, counted exactly once, with <see cref="Box" /> bounding them all, or null when any one's extent was never read.
+///     A slice stop defers tens of thousands of elements, so they are never one gap each (Chadds SA 7 detailed: 35,377 gaps
+///     were 11 MB of one 39 MB snapshot, past the runner's 32 MiB frame).</summary>
+public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count, Aabb? Box = null);
 
 /// <summary>Ordered capture/query geometry detail: <c>Outline &lt; Mesh &lt; MeshWithCurves</c>.
 /// "No context" is zero <see cref="SearchedBox" />es, never a 4th level.</summary>
@@ -135,7 +140,7 @@ public sealed record ObservationKey(string SourceDocumentKey, string UniqueId, s
 
 /// <summary>Something inside a searched reach that was not read. Box null means its extent is unknown,
 /// so it withholds the whole region. Subject null means the whole placement: an unread source, or with
-/// <see cref="CoverageReason.Deferred" /> every deferral in it whose extent was never read.</summary>
+/// <see cref="CoverageReason.Deferred" /> every deferral in it, its Box their union, or null when any one's extent was never read.</summary>
 public sealed record Omission(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, Aabb? Box = null);
 
 /// <summary>Why a searched region cannot answer a question. Every one leaves the question UNKNOWN.</summary>

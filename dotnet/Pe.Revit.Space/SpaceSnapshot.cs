@@ -29,7 +29,8 @@ internal static class SpaceSnapshot {
 
     /// <summary>Builds an immutable observation snapshot export from the operation's world.
     /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
-    /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.</summary>
+    /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.
+    /// Deferred context elements are counted in coverage, never listed as elements.</summary>
     internal static Export Build(
         World world,
         SpatialEvidence evidence,
@@ -38,6 +39,7 @@ internal static class SpaceSnapshot {
         IReadOnlyList<FocusReading>? focusReadings = null
     ) {
         var basis = world.EvidenceBasis;
+        var focus = (focusReadings ?? []).Select(f => (f.Subject.Placement, f.Subject.SubjectUniqueId)).ToHashSet();
         var byKey = new Dictionary<ObservationKey, EncodedGeometryChunk>();
         var sources = new List<PlacedSourceSnapshot>(basis.Sources.Count);
         for (var index = 0; index < basis.Sources.Count; index++) {
@@ -56,6 +58,10 @@ internal static class SpaceSnapshot {
             var elements = new List<PlacedElementRef>();
             foreach (var subject in partition.Outcomes.GroupBy(a => a.SubjectUniqueId, StringComparer.Ordinal)) {
                 var worst = subject.OrderBy(a => SpatialEvidenceRules.OutcomeSeverity(a.Outcome)).First();
+                // A deferred context element was never read: the placement's one deferral omission and counted coverage gap
+                // stand for it, so it is no row (Chadds SA 7 detailed: 35,374 geometry-less rows were 11 MB). A focus subject
+                // keeps its row, so the picture says it was not drawn rather than absent.
+                if (worst.Outcome == AcquisitionOutcome.Deferred && !focus.Contains((partition.Placement, subject.Key))) continue;
                 captured.TryGetValue(subject.Key, out var c);
                 var elementId = c?.ElementId ?? partition.Doc.GetElement(subject.Key)?.Id.Value() ?? 0;
                 var hostBox = partition.KnownBox(subject.Key);

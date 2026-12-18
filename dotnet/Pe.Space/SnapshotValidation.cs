@@ -4,8 +4,9 @@ public static partial class SpaceReplay {
     /// <summary>
     ///     The one structural check a persisted snapshot passes before replay reads it and before composition returns it,
     ///     singleton included: frame, basis, and every search, coverage gap, placed source and element, and focus reading
-    ///     present with defined enums. Every supplied extent (searched box, omission, placed element, focus reading) needs six
-    ///     finite, ordered coordinates; an absent extent stays unknown. Coverage reads non-overlap as proof of absence, so a
+    ///     present with defined enums, every coverage gap counting at least one element. Every supplied extent (searched box,
+    ///     omission, coverage gap, placed element, focus reading) needs six finite, ordered coordinates; an absent extent
+    ///     stays unknown. Coverage reads non-overlap as proof of absence, so a
     ///     malformed extent must be refused here rather than scoped. Null when the snapshot is sound, else the defect.
     /// </summary>
     public static string? SnapshotDefect(SpaceObservationSnapshot? snapshot) {
@@ -19,7 +20,8 @@ public static partial class SpaceReplay {
         if (snapshot.Searches is not { } searches || !searches.All(SpaceCoverage.IsValid))
             return "Observation snapshot contains an invalid search (detail, rules, boxes, or omission extent).";
         if (snapshot.Coverage is not { } coverage
-            || !coverage.All(g => g is { Placement: not null } && Enum.IsDefined(typeof(CoverageReason), g.Reason)))
+            || !coverage.All(g => g is { Placement: not null, Count: >= 1 } && Enum.IsDefined(typeof(CoverageReason), g.Reason)
+                && SpaceCoverage.IsValidExtent(g.Box)))
             return "Observation snapshot is missing its coverage or contains an invalid coverage gap.";
         if (snapshot.Sources is not { } sources || !sources.All(IsValidSource))
             return "Observation snapshot is missing its placed sources or contains an invalid placed element or extent.";

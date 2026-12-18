@@ -73,12 +73,16 @@ export const spaceSearchSchema = z.looseObject({
   omissions: z.array(omissionSchema),
 });
 
-/** C# `CoverageGap`. */
+/**
+ * C# `CoverageGap`: one subject, or (subject absent) a whole placement. A placement's deferrals are
+ * one gap counting them all, bounded by their union or unbounded when any extent is unknown.
+ */
 export const coverageGapSchema = z.looseObject({
   placement: wirePlacementSchema,
   subjectUniqueId: z.string().min(1).nullish(),
   reason: coverageReasonSchema,
-  count: z.int(),
+  count: z.int().min(1),
+  box: extentSchema,
 });
 
 /** C# `PlacedSourceSnapshot` and its `PlacedElementRef`s, each with a valid or unknown extent. */
