@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
@@ -170,15 +170,39 @@ export async function discoverDailyDebugEndpoint(
       : kind
         ? dailyUserDataDirs().filter((entry) => entry.kind === kind)
         : dailyUserDataDirs();
+  // Read all present DevToolsActivePort files and check newest-modified first so a stale file on
+  // default port 9222 (e.g. an older Chrome run) never misattributes a newly enabled Helium/Vivaldi.
+  const readable: Array<{
+    kind: DailyBrowserKind | "custom";
+    profile: string;
+    endpoint: string;
+    mtimeMs: number;
+  }> = [];
   for (const candidate of candidates) {
     try {
-      const endpoint = await activeEndpoint(candidate.path);
-      const port = Number(new URL(endpoint).port);
+      const [endpoint, info] = await Promise.all([
+        activeEndpoint(candidate.path),
+        stat(join(candidate.path, "DevToolsActivePort")),
+      ]);
+      readable.push({
+        kind: candidate.kind,
+        profile: candidate.path,
+        endpoint,
+        mtimeMs: info.mtimeMs,
+      });
+    } catch {
+      // Missing or unreadable DevToolsActivePort; skip.
+    }
+  }
+  readable.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const entry of readable) {
+    try {
+      const port = Number(new URL(entry.endpoint).port);
       if (Number.isInteger(port) && port > 0 && (await probeTcpLoopback(port))) {
-        return { kind: candidate.kind, profile: candidate.path, endpoint };
+        return { kind: entry.kind, profile: entry.profile, endpoint: entry.endpoint };
       }
     } catch {
-      // Missing, unreadable, or stale DevToolsActivePort; try next browser profile.
+      // Stale endpoint; try next candidate.
     }
   }
   const checked = candidates.map((c) => c.path).join(", ");
