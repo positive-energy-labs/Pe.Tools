@@ -25,6 +25,7 @@ import { mintContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { encodeSolidBoxChunk, RUNNER_BINARY } from "./space-fixtures.ts";
 import {
+  LINKED,
   DOC,
   FENCE,
   OCCUPIED,
@@ -143,6 +144,8 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       doc: DOC,
       fence: FENCE,
       sessions: true,
+      // The link the J8 world's captures read is loaded at revision 5: the roster says so.
+      roster: () => LINKED,
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;
         if (key === "scripting.execute") return { status: "Succeeded", output: "" };

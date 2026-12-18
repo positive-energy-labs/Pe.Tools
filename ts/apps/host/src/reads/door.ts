@@ -15,7 +15,7 @@ import {
   type WorkAuthor,
 } from "@pe/host-contracts/agent";
 import { CheckpointHistory, ReadDoor, Refused, RequestIdentity } from "@pe/host-core";
-import { historyHeaders, pointSelection, sideOf, type HeaderBag } from "@pe/host-core/selection";
+import { historyHeaders, pointSelection, type HeaderBag } from "@pe/host-core/selection";
 import { InvalidRead } from "../http-problems.ts";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -90,7 +90,7 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
 
   const held = historyHeaders(headers);
   const docKey = documentKeyOfArgs(args);
-  if (sideOf(held) !== null) {
+  if (held.point !== null) {
     yield* localHistory(identity.caller);
     const selection = docKey ? pointSelection(held, docKey) : null;
     if (!selection)

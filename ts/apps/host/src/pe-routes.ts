@@ -1054,7 +1054,7 @@ export const addPeHttpRoutes = (
               !query.has("file") && !query.has("open") && !query.has("work")
                 ? Agent.documentKeySchema.safeParse(query.get("target")).data
                 : undefined;
-            const selection = target ? pointSelection({ ...held, compare: false }, target) : null;
+            const selection = target ? pointSelection(held, target) : null;
             if (!selection || !rawParams.route)
               return yield* new InvalidRead({
                 message: "History Work is addressed by a document target and route",

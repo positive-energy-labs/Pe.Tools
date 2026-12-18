@@ -22,6 +22,14 @@ import {
 export const DOC = documentKeySchema.parse("doc-space-offline");
 export const LINK = "doc-space-offline-link";
 export const FENCE = { incarnationId: "inc-sp", openId: "open-sp-1", keyEpoch: 1 };
+/** The link's own opening: a loaded link is its own roster row, never the host's opening. */
+export const LINK_FENCE = {
+  incarnationId: FENCE.incarnationId,
+  openId: "open-sp-link",
+  keyEpoch: 1,
+};
+/** The roster Revit reports while `linkSource` is loaded: host revision 9, the link at 5. */
+export const LINKED = { revision: 9, links: [{ key: LINK, fence: LINK_FENCE, revision: 5 }] };
 export const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 export const hostSource = (revision: number) => ({
@@ -46,8 +54,8 @@ export const linkSource = (linkUniqueId: string, toHost: number[], loaded = true
         kind: "observed",
         changeRevision: 5,
         version: "lv1",
-        opening: FENCE,
-        basis: { key: LINK, source: LINK, fence: FENCE, revision: 5 },
+        opening: LINK_FENCE,
+        basis: { key: LINK, source: LINK, fence: LINK_FENCE, revision: 5 },
       }
     : { kind: "unavailable", reason: "source-unread" },
   toHost,
@@ -197,17 +205,20 @@ export const withoutTimings = (value: unknown): unknown =>
         )
       : value;
 
+/** Every source a capture reads while the roster is `LINKED`: the host and both link placements. */
+export const linkedSources = () => [
+  hostSource(9),
+  linkSource("inst-rotated", ROTATED_LINK),
+  linkSource("inst-reflected", REFLECTED_LINK),
+];
+
 export const occupiedSnapshot = (token = "producer") =>
   snapshotOf({
     token,
     revision: 9,
     observedAt: "2026-12-16T10:30:00Z",
     reach: OCCUPIED,
-    sources: [
-      hostSource(9),
-      linkSource("inst-rotated", ROTATED_LINK),
-      linkSource("inst-reflected", REFLECTED_LINK),
-    ],
+    sources: linkedSources(),
     placed: [
       { sourceIndex: 1, elements: [beamRef] },
       { sourceIndex: 2, elements: [beamRef] },

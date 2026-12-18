@@ -3,7 +3,6 @@ import {
   parseWorkKey,
   statelessReadResponse,
   workKeySchema,
-  type DocumentBasisRef,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
 import { consumedInputsSchema, type WorkInputRef } from "../selection/schema.ts";
@@ -35,6 +34,7 @@ import {
 } from "../services.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
+import { capturesNow, type LiveModelState } from "../space/live-state.ts";
 import { newestRead, SpaceObservations } from "../space/observations.ts";
 import { pinsCommittedThrough } from "../space/pin-seq.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
@@ -68,12 +68,13 @@ export const MAX_KEEP_QUEUE = 512;
 const MAX_ASKED_SLOTS = 4096;
 
 /**
- * The open document's live host basis at seal, or null when this host cannot attest one. The host
- * composition answers it from the Revit roster; with no roster every point is sealed with no
- * attested model state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
+ * The open document's model state at seal (`live-state.ts`: its host basis and the links the roster
+ * attests loaded in it), or null when it is not open. The host composition answers it from the Revit
+ * roster; with no roster, or links it cannot attest, every point is sealed with no attested model
+ * state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
  */
 export const HistoryOpening = Context.Reference<
-  (document: DocumentKey) => Effect.Effect<DocumentBasisRef | null>
+  (document: DocumentKey) => Effect.Effect<LiveModelState | null>
 >("pe/HistoryOpening", { defaultValue: () => () => Effect.succeed(null) });
 
 /** The share of `maxBytes` one document's kept-but-unsealed answers may hold (r-host-keep-unbounded). */
@@ -560,12 +561,14 @@ export const makeCheckpointHistory: Effect.Effect<
       ),
     );
     // The model state the point was sealed at: the capture Revit read last, among those committed at
-    // or below the watermark in the document's live opening. None open or captured attests none.
+    // or below the watermark of exactly the document's model state now (its opening, revision and
+    // attested links). None open, attested or captured attests none: no answer is sealed `saved`.
     const opening = yield* openingOf(document);
     const atOpening =
       opening === null
         ? []
-        : yield* observations.getByBasis(opening).pipe(
+        : yield* capturesNow(opening, observedThrough).pipe(
+            Effect.provideService(SpaceObservations, observations),
             Effect.mapError(
               () =>
                 new Refused({
@@ -575,8 +578,7 @@ export const makeCheckpointHistory: Effect.Effect<
                 }),
             ),
           );
-    const basisId =
-      newestRead(atOpening.filter((r) => r.commitSeq <= observedThrough))?.basisId ?? null;
+    const basisId = newestRead(atOpening)?.basisId ?? null;
     // Asked, but given at another model state: not sealed, so its older answer is withdrawn too.
     const pubEntries = keptEntries.filter((entry) => standsAt(entry.read, entry.basisId, basisId));
     const sealing = new Set(pubEntries.map((entry) => slotKey(entry.read, entry.argsKey)));

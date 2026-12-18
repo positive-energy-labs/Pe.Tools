@@ -9,7 +9,12 @@
  *   verified Work documents (`DesignAlternatives.get`), the pins it keeps by content, its rehearsals
  *   (`RehearsalOutcomes.ofRevision`) and its base point's model state;
  * - live: the document's current Work through its owner rows, every pin of the document, and the
- *   newest observed capture: never an acquisition, never a session.
+ *   captures of its model state now, resolved by the same owner as the live Space door and the
+ *   History seal (`space/live-state.ts`): never an acquisition, never a session. No capture of that
+ *   state is a gap, never an older one; with the model closed the side is its last capture, dated.
+ *
+ * A pin measured at another model state than its side's is shown with when it was measured, never
+ * as that side's measurement.
  *
  * Nothing on one side is ever filled from another: an unreadable input is that side's gap. An optional
  * Space question is answered offline on each side through `querySpace`, the one Space dispatch.
@@ -27,27 +32,27 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
-import { and, eq, gte, lt } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import type { z } from "zod";
 import { makeAlternativeReader } from "../history/alternative-reader.ts";
 import { parseRow } from "../history/alternative-rows.ts";
 import { DesignAlternatives, type AlternativeView } from "../history/alternatives.ts";
-import { historyKv } from "../history/schema.ts";
 import { changedPaths, valueAt, workAddress } from "../journal/json.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { AuthorityDb } from "../ports.ts";
 import { RehearsalOutcomes } from "../rehearsal/store.ts";
-import { Refused, WorkRoutes } from "../services.ts";
+import { Refused, RevitFleet, WorkRoutes } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
-  NS_BASIS,
-  newestRead,
-  SpaceObservations,
-  type SpaceObservationRecord,
-} from "../space/observations.ts";
+  activeSet,
+  capturesNow,
+  lastCaptured,
+  liveModelState,
+  notCaptured,
+} from "../space/live-state.ts";
+import { SpaceObservations, type SpaceObservationRecord } from "../space/observations.ts";
 import { listSpacePins, pinGaps } from "../space/pins.ts";
-import { querySpace } from "../space/replay.ts";
+import { gapResult, querySpace } from "../space/replay.ts";
 import { workContentBytes } from "./inputs.ts";
 import { DesignSelectionResolver } from "./resolver.ts";
 import { OBSERVED, observedLabel } from "./schema.ts";
@@ -86,47 +91,6 @@ export const obstructionIds = (obstructions: ReadonlyArray<unknown>): string[] =
     return id ? [id] : [];
   });
 
-const sameOpening = (a: SpaceObservationRecord["host"], b: SpaceObservationRecord["host"]) =>
-  a.key === b.key &&
-  a.source === b.source &&
-  a.fence.incarnationId === b.fence.incarnationId &&
-  a.fence.openId === b.fence.openId &&
-  a.fence.keyEpoch === b.fence.keyEpoch;
-
-/**
- * The live side's model state: inside the opening the host heard from last (its newest committed
- * capture), the state Revit read last there (`newestRead`: one opening is one clock). A capture of an
- * older revision delivered late never moves live backwards. Null when none is stored.
- */
-const liveBasis = Effect.fn("Compare.liveBasis")(function* (document: DocumentKey) {
-  const head = `[${JSON.stringify(document)},`;
-  const ids = yield* (yield* AuthorityDb)
-    .read((db) =>
-      db
-        .select({ value: historyKv.value })
-        .from(historyKv)
-        .where(
-          and(
-            eq(historyKv.ns, NS_BASIS),
-            gte(historyKv.key, head),
-            lt(historyKv.key, `${head}\uffff`),
-          ),
-        )
-        .all()
-        .map((row) => row.value),
-    )
-    .pipe(Effect.mapError(unavailable));
-  const observations = yield* SpaceObservations;
-  const records: SpaceObservationRecord[] = [];
-  for (const id of new Set(ids)) records.push(...Option.toArray(yield* observations.getById(id)));
-  const heardLast = records.reduce<SpaceObservationRecord | undefined>(
-    (last, r) => (last === undefined || r.commitSeq > last.commitSeq ? r : last),
-    undefined,
-  );
-  if (!heardLast) return null;
-  return newestRead(records.filter((r) => sameOpening(r.host, heardLast.host)))?.host ?? null;
-});
-
 /** The crossing pins an alternative revision keeps by content, each verified; any other is a gap. */
 export const keptPins = Effect.fn("Compare.keptPins")(function* (
   evidence: AlternativeView["evidence"],
@@ -160,7 +124,32 @@ const keptReadings = Effect.fn("Compare.keptReadings")(function* (
   return readings;
 });
 
-const pinRead = (pin: Pin) => Effect.map(pinGaps(pin), (gaps) => ({ pin, gaps }));
+/**
+ * One pin as a side holds it: its unreadable evidence, and when it was measured at another model
+ * state than the side's own (`basisId`), a `model-state` gap saying when: never that side's measure.
+ */
+const pinRead = Effect.fn("Compare.pinRead")(function* (pin: Pin, side: string | null) {
+  const gaps: Array<Record<string, JsonValue>> = [...(yield* pinGaps(pin))];
+  const observations = yield* SpaceObservations;
+  const measured = Option.getOrNull(
+    yield* observations.getById(pin.selection.observationIds[0] ?? ""),
+  );
+  if (side === null || measured?.basisId !== side) {
+    const at = measured
+      ? `revision ${measured.host.revision} (opening ${measured.host.fence.openId}), read ${measured.observedAt}`
+      : `revision ${pin.selection.basis.revision}, from evidence no longer stored`;
+    gaps.push({
+      role: "model-state",
+      basisId: measured?.basisId ?? null,
+      observedAt: measured?.observedAt ?? null,
+      reason: `Pinned at another model state: measured at ${at}; ${
+        side === null ? "this side holds no capture of its own" : "this side reads another"
+      }.`,
+    });
+  }
+  return { pin, gaps };
+});
+const current = (read: PinRead) => !read.gaps.some((g) => g.role === "model-state");
 
 /** One Work as the side holds it; `sha256` is the stored digest where the owner kept one. */
 const work = (
@@ -169,17 +158,6 @@ const work = (
   doc: unknown,
   sha256: string = sha256Hex(workContentBytes(doc)),
 ) => ({ key, revision, sha256, doc: jsonValue.parse(doc) }) satisfies Wire["work"][number];
-
-/** A gap the side's question met before anything replayed: no evidence to answer from. */
-const noEvidence = (question: Question, reason: string) => ({
-  kind: question.kind,
-  status: "gap" as const,
-  liveSession: null,
-  provenance: null,
-  gap: { kind: "missing-observation", reason },
-  answer: null,
-  selection: observedLabel("live", null),
-});
 
 const pointSide = Effect.fn("Compare.point")(function* (
   document: DocumentKey,
@@ -202,7 +180,7 @@ const pointSide = Effect.fn("Compare.point")(function* (
       const record = yield* observations.getById(id);
       sealed &&= Option.isSome(record) && record.value.commitSeq <= view.observedThrough;
     }
-    if (sealed) pins.push(yield* pinRead(pin));
+    if (sealed) pins.push(yield* pinRead(pin, view.point.basisId));
   }
   const side: Side = {
     selection,
@@ -236,13 +214,33 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
   const resolver = yield* DesignSelectionResolver;
   const view = yield* (yield* DesignAlternatives).get(selection.alternativeId, selection.revision);
   const gaps: SideGap[] = view.gaps.map((g) => ({ subject: g.subject, reason: g.reason }));
-  // The resolver's own read of this exact revision: another document refuses before anything shows.
-  yield* resolver.proposals({ id: view.alternativeId, revision: view.revision }, document).pipe(
-    Effect.catchIf(
-      (e) => e.problem === "alternative.gap",
-      (e) => Effect.sync(() => gaps.push({ subject: "space-proposals", reason: e.message })),
-    ),
-  );
+  const alternative = { id: view.alternativeId, revision: view.revision };
+  // The revision's proposals are resolved once, by the side's question or else on their own: another
+  // document refuses before anything shows; unreadable proposals are this side's typed gap, beside
+  // its Work, pins and the other side.
+  const unreadable = (e: Refused) =>
+    Effect.sync(() => {
+      gaps.push({ subject: "space-proposals", reason: e.message });
+      return question
+        ? gapResult(
+            question.kind,
+            {
+              intent: "analysis",
+              origin: "proposed",
+              point: view.basePointId,
+              alternative: { ...alternative, proposalsSha256: null },
+              laterEvidence: [],
+            },
+            null,
+            { kind: "proposals-unreadable", reason: e.message },
+          )
+        : null;
+    });
+  const spatialAnswer = yield* (
+    question
+      ? querySpace({ alternative, documentKey: document, question }, null)
+      : Effect.as(resolver.proposals(alternative, document), null)
+  ).pipe(Effect.catchIf((e) => e.problem === "alternative.gap", unreadable));
   const base = yield* resolver
     .point({
       document,
@@ -257,10 +255,11 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
         (e) => Effect.sync(() => (gaps.push({ subject: "base point", reason: e.message }), null)),
       ),
     );
+  const basisId = base && Option.isSome(base) ? base.value.point.basisId : null;
   const kept = yield* keptPins(view.evidence);
   gaps.push(...kept.gaps);
   const pins: PinRead[] = [];
-  for (const pin of kept.pins) pins.push(yield* pinRead(pin));
+  for (const pin of kept.pins) pins.push(yield* pinRead(pin, basisId));
   const outcomes = yield* (yield* RehearsalOutcomes).ofRevision({
     id: view.alternativeId,
     revision: view.revision,
@@ -299,23 +298,25 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
       latest: view.latest,
       basePointId: view.basePointId,
     },
-    basisId: base && Option.isSome(base) ? base.value.point.basisId : null,
+    basisId,
     atMs: view.atMs,
     gaps,
   };
-  const alternative = { id: view.alternativeId, revision: view.revision };
   return {
     side,
     work: view.docs.map((d) => work(d.key, null, d.doc)),
     pins,
     scheduleReadings,
     rehearsals,
-    spatialAnswer: question
-      ? yield* querySpace({ alternative, documentKey: document, question }, null)
-      : null,
+    spatialAnswer,
   } satisfies View;
 });
 
+/**
+ * The Live side: the document's model state now, as the roster attests it (`live-state.ts`), the
+ * same owner as the live Space door and the History seal. Open with no capture of that state is a
+ * gap naming the last capture there is. Closed, the side is its last capture, labelled by it.
+ */
 const liveSide = Effect.fn("Compare.live")(function* (
   selection: Extract<CompareSide, { kind: "live" }>,
   document: DocumentKey,
@@ -325,37 +326,50 @@ const liveSide = Effect.fn("Compare.live")(function* (
   const current = yield* (yield* AuthorityDb)
     .read((db) => documentWorks(db, document, routes, parseWorkKey))
     .pipe(Effect.mapError(unavailable));
+  const state = liveModelState(yield* (yield* RevitFleet).roster, document);
+  const last = yield* lastCaptured(document);
+  const now = state
+    ? activeSet(yield* capturesNow(state))
+    : last
+      ? activeSet(yield* (yield* SpaceObservations).getByBasisId(last.basisId))
+      : [];
+  const gaps: SideGap[] =
+    state && now.length === 0
+      ? [{ subject: "Space evidence", reason: notCaptured(state, last) }]
+      : !state && !last
+        ? [{ subject: "Space evidence", reason: `No capture of ${document} is stored.` }]
+        : [];
+  const basisId = now[0]?.basisId ?? null;
   const pins: PinRead[] = [];
-  for (const pin of yield* listSpacePins(document)) pins.push(yield* pinRead(pin));
-  // One resolved evidence set names the side's model state and answers its question.
-  const basis = yield* liveBasis(document);
-  const evidence = basis
-    ? yield* (yield* DesignSelectionResolver).evidence({
-        document,
-        selection: { target: { kind: "live", basis }, intent: "live", origin: OBSERVED },
-        basis,
-      })
-    : null;
-  const observationIds =
-    evidence?.kind === "resolved" ? evidence.records.map((r) => r.observationId) : undefined;
+  for (const pin of yield* listSpacePins(document)) pins.push(yield* pinRead(pin, basisId));
   const side: Side = {
     selection,
-    label: "Live",
+    label: state
+      ? "Live"
+      : last
+        ? `Last captured ${last.observedAt}, opening ${last.host.fence.openId}`
+        : "Not open in Revit, never captured",
     origin: "observed",
     rehearsalStanding: null,
     document,
     pointId: null,
     alternative: null,
-    basisId: evidence?.kind === "resolved" ? evidence.basisId : null,
+    basisId,
     atMs: yield* Clock.currentTimeMillis,
-    gaps:
-      evidence?.kind === "gap" ? [{ subject: "Space evidence", reason: evidence.gap.reason }] : [],
+    gaps,
   };
+  const host = (now[0] as SpaceObservationRecord | undefined)?.host;
   const spatialAnswer = !question
     ? null
-    : basis
-      ? yield* querySpace({ basis, observationIds, question }, null)
-      : noEvidence(question, `No observed capture of ${document} is stored; nothing is acquired.`);
+    : host
+      ? yield* querySpace(
+          { basis: host, observationIds: now.map((r) => r.observationId), question },
+          null,
+        )
+      : gapResult(question.kind, observedLabel("live", null), null, {
+          kind: "missing-observation",
+          reason: gaps[0]!.reason,
+        });
   return {
     side,
     work: current.map((w) => work(w.key, w.revision, w.doc)),
@@ -444,15 +458,10 @@ const change = (
 const measurementChanges = (left: View, right: View, question: Question | undefined) => {
   const out: MeasurementChange[] = [];
   const ids = [...new Set([...left.pins, ...right.pins].map((p) => p.pin.id))].sort();
+  // A pin measured at another model state is not that side's measurement: null there.
+  const at = (view: View, id: string) => view.pins.find((p) => p.pin.id === id && current(p))?.pin;
   for (const id of ids)
-    out.push(
-      change(
-        "pin",
-        id,
-        measured(left.pins.find((p) => p.pin.id === id)?.pin),
-        measured(right.pins.find((p) => p.pin.id === id)?.pin),
-      ),
-    );
+    out.push(change("pin", id, measured(at(left, id)), measured(at(right, id))));
   const alternative = (view: View) => view.side.alternative !== null;
   if (alternative(left) || alternative(right))
     out.push(

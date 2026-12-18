@@ -248,10 +248,30 @@ const standing = z.object({
 /** The spatial side as measured: the whole answer of the question's kind, or its gap. */
 const spatial = z.object({ status: z.string(), gap: z.unknown(), answer: z.unknown() });
 
+/** A pin measured at a model state this side does not read: its own provenance, not a value. */
+const staleGap = z.object({ role: z.literal("model-state"), reason: z.string() });
+const staleReason = (gaps: readonly unknown[]) =>
+  gaps.map((g) => staleGap.safeParse(g).data?.reason).find((r) => r !== undefined);
+
+/** Each side's stale pins, by pin id: why that side's pin is not its measurement. */
+function staleBySide(result: CompareResult, side: "left" | "right") {
+  const stale = new Map<string, string>();
+  for (const held of result[side].pins) {
+    const pin = pinOf(held.pin);
+    const reason = staleReason(held.gaps);
+    if (pin && reason) stale.set(pin.id, reason);
+  }
+  return stale;
+}
+
 /** One measured value in words; a side that does not hold it says so, never "clear". */
-function measuredText(kind: "pin" | "rehearsal" | "spatial", value: unknown): string {
+function measuredText(
+  kind: "pin" | "rehearsal" | "spatial",
+  value: unknown,
+  stale?: string,
+): string {
   if (value === null || value === undefined)
-    return kind === "rehearsal" ? "not an alternative" : "not held on this side";
+    return kind === "rehearsal" ? "not an alternative" : (stale ?? "not held on this side");
   if (kind === "pin") {
     const pin = pinMeasured.safeParse(value).data;
     return pin
@@ -298,7 +318,10 @@ function pinsById(result: CompareResult) {
 export function MeasureTable({ result }: { result: CompareResult }) {
   const pins = pinsById(result);
   const changes = result.diff.measurementChanges;
-  const unreadable = [...result.left.pins, ...result.right.pins].filter((p) => p.gaps.length);
+  const stale = { left: staleBySide(result, "left"), right: staleBySide(result, "right") };
+  const unreadable = [...result.left.pins, ...result.right.pins]
+    .map((p) => p.gaps.filter((g) => !staleGap.safeParse(g).success))
+    .filter((gaps) => gaps.length);
   return (
     <section aria-label="Measurements" data-compare-measurements className="grid gap-1">
       <h3 className="m-0 font-strong">Measurements</h3>
@@ -336,12 +359,20 @@ export function MeasureTable({ result }: { result: CompareResult }) {
                       `Offline ${m.subject} check`
                     )}
                   </td>
-                  <td className="px-2" data-side="left">
-                    {measuredText(m.kind, m.left)}
-                  </td>
-                  <td className="px-2" data-side="right">
-                    {measuredText(m.kind, m.right)}
-                  </td>
+                  {(["left", "right"] as const).map((side) => {
+                    const why = m.kind === "pin" ? stale[side].get(m.subject) : undefined;
+                    return (
+                      <td
+                        key={side}
+                        className="px-2"
+                        data-side={side}
+                        data-stale-pin={why ? "" : undefined}
+                        data-tone={why ? "caution" : undefined}
+                      >
+                        {measuredText(m.kind, m[side], why)}
+                      </td>
+                    );
+                  })}
                   <td className="px-2" data-tone={m.changed ? "caution" : undefined}>
                     {m.changed ? "changed" : "same"}
                   </td>
@@ -355,9 +386,9 @@ export function MeasureTable({ result }: { result: CompareResult }) {
           Neither side keeps a crossing pin or a rehearsal, and no spatial check was asked.
         </p>
       )}
-      {unreadable.map((held, i) => (
+      {unreadable.map((gaps, i) => (
         <span key={i} role="status" data-tone="caution">
-          Pin evidence unreadable: {valueText(held.gaps)}
+          Pin evidence unreadable: {valueText(gaps)}
         </span>
       ))}
     </section>

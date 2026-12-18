@@ -118,7 +118,10 @@ const pinOver = (observationId: string, scene: Uint8Array) =>
     ),
   );
 
-/** Revision 3 (the open roster's) is sealed in a point; Revit then reads revision 4 (the beam). */
+/**
+ * Revision 3 (the open roster's) is sealed in a point; the model then moves to revision 4 and
+ * Revit reads it (the beam).
+ */
 const sealedThenRead = Effect.gen(function* () {
   const host = yield* boot(engine);
   const run = on(host);
@@ -126,6 +129,7 @@ const sealedThenRead = Effect.gen(function* () {
   const before = yield* run(observe());
   const point = yield* run(CheckpointHistory.use((h) => h.record(DOC, { kind: "captured" })));
   expect(point.basisId).toBe(before.basisId);
+  yield* host.revise(4);
   const after = yield* run(observeAt(4, "2026-12-17T09:00:00Z"));
   withBeam.add(after.observationId);
   const compare = (left: Request["left"], right: Request["right"]) =>

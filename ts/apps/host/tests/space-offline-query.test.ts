@@ -35,12 +35,14 @@ import {
   EMPTY_ROUTE,
   FENCE,
   LINK,
+  LINKED,
   OCCUPIED,
   ROUTE,
   beam,
   direct,
   hostSource,
   linkSource,
+  linkedSources,
   occupiedSnapshot,
   scenePsc1,
   sha,
@@ -74,6 +76,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         fence: FENCE,
         sessions: true,
         reply: (key) => (key.startsWith("revit.detail.space-") ? pendingReply : null),
+        // The link `occupiedSnapshot` captures is loaded at revision 5: the roster says so.
+        roster: () => LINKED,
       });
       let savedPin: { id: string };
       let occupiedId: string;
@@ -286,7 +290,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
             revision: 9,
             observedAt: "2026-12-16T10:31:00Z",
             reach: EMPTY,
-            sources: [hostSource(9)],
+            sources: linkedSources(),
             placed: [],
             chunks: [],
           }),
@@ -354,6 +358,8 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         fence: FENCE,
         sessions: false,
         reply: () => null,
+        // Section 6 reconnects Revit at the same model state: the link still loaded at 5.
+        roster: () => LINKED,
       });
       try {
         const wire: WireLog = offline.wire;
@@ -579,10 +585,11 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           question: route,
         });
         // The newest model state at that basis is the one Revit read last in this opening (the
-        // 10:31 empty capture), whatever order the host committed them in
-        // (`rev-s1-commit-order-newest`): it misses the route, and nothing older stands in for it.
-        expect(exactBasis.provenance.observationId).toBe(emptyId);
-        expect(exactBasis.gap?.kind).toBe("outside-reach");
+        // 10:31 empty capture, links loaded), whatever order the host committed them in
+        // (`rev-s1-commit-order-newest`): the later-committed 10:29 unloaded-link capture never
+        // stands in. The 10:30 capture read the same state, so both answer it together.
+        expect(exactBasis.status).toBe("answered");
+        expect(exactBasis.provenance.observationIds).toEqual([occupiedId, emptyId].toSorted());
 
         // An exact ID with a basis: all four fields must be the observation's own, or nothing replays.
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
@@ -700,19 +707,30 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           "outside-reach",
         ]);
         expect(unreached.json.selection).toEqual(pointLabel("analysis"));
-        // Even an explicit analysis crosses only to later evidence of the point's own model state:
-        // the empty capture saw the host without its two links, so it never stands in for them.
+        // An explicit analysis crosses only to later evidence of the point's own model state: the
+        // empty capture read the same host and links, so it answers, named as later evidence ...
         const later = await atPoint("space.query", {
           documentKey: DOC,
           observationId: emptyId,
           intent: "analysis",
           question: beyond,
         });
-        expect([later.json.status, later.json.gap?.kind, later.json.answer]).toEqual([
-          "gap",
-          "incompatible-evidence",
-          null,
+        expect([later.json.status, later.json.selection?.laterEvidence]).toEqual([
+          "answered",
+          [emptyId],
         ]);
+        // ... while the capture that saw the link unloaded never stands in for it.
+        const unloadedLater = await atPoint("space.query", {
+          documentKey: DOC,
+          observationId: sceneOnlyId,
+          intent: "analysis",
+          question: beyond,
+        });
+        expect([
+          unloadedLater.json.status,
+          unloadedLater.json.gap?.kind,
+          unloadedLater.json.answer,
+        ]).toEqual(["gap", "incompatible-evidence", null]);
         // r-host-page-door-point: the point a Pod views travels on to /call, never stripped. History
         // is local (a local person or Pea), so a Page at a point is refused there, never answered live.
         const podAtPoint = await podCall(
@@ -776,21 +794,6 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           const refused = await atPoint(key, request);
           expect([refused.status, refused.json?.error?.code]).toEqual([409, "history.read-only"]);
         }
-        // Compare reads live, yet never opens a write or a live native read under a held point.
-        const comparedNative = await offline.http(
-          "/call",
-          { key: "revit.detail.space-scene", request: { elementIds: [1] } },
-          human,
-          undefined,
-          {
-            "x-pe-history-point": pointId,
-            "x-pe-history-compare": "now",
-          },
-        );
-        expect([comparedNative.status, comparedNative.json?.error?.code]).toEqual([
-          409,
-          "history.read-only",
-        ]);
         // Pin and picture reads are digest/UUID-addressed and read-only: a held point admits them.
         const held = { "x-pe-history-point": pointId };
         const pinAtPoint = await offline.get(`/pe/space/pins/${savedPin.id}`, human, held);
@@ -852,28 +855,18 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           expect(got.provenance.observationId).toBe(emptyId);
           expect(got.answer.certified[0].verdict).toBe("CLEAR");
         }
-        // A live ask reads the model state Revit read last in this opening (the 10:31 capture),
-        // never the 10:29 one the host merely committed later (`rev-s1-commit-order-newest`); it
-        // covers the route, so it never acquires. Compare under a held point never acquires either.
+        // A live ask reads the model state Revit read last in this opening (the 10:31 capture and
+        // the 10:30 one that read the same host and links), never the 10:29 unloaded-link one the
+        // host merely committed later (`rev-s1-commit-order-newest`). The 10:30 capture's chunk was
+        // corrupted above, so that state answers a named gap, and still never acquires.
         const covered = await viaHttp({
           documentKey: DOC,
           question: { kind: "route", route: emptyRoute },
         });
-        expect([covered.status, covered.gap?.kind, covered.provenance.observationId]).toEqual([
-          "answered",
-          undefined,
-          emptyId,
-        ]);
-        const comparedLive = await offline.http(
-          "/call",
-          { key: "space.query", request: { documentKey: DOC, question: route } },
-          human,
-          undefined,
-          { "x-pe-history-point": pointId, "x-pe-history-compare": "now" },
-        );
-        expect([comparedLive.status, comparedLive.json?.error?.code]).toEqual([
-          400,
-          "read.invalid",
+        expect([covered.status, covered.gap?.kind, covered.gap?.chunkSha256]).toEqual([
+          "gap",
+          "corrupt-chunk",
+          beam.ref.sha256,
         ]);
         // r-host-space-query-axes: a Page asks retained evidence only. Its document alone selects
         // nothing even with Revit open, so a Pod never acquires, whatever the question needs.

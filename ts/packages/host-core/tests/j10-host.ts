@@ -22,24 +22,27 @@ import { BASIS, KEY } from "./space-pin-fixtures.ts";
 const feedSink = Layer.succeed(FeedDeps, { record: () => Effect.void, consume: () => Effect.void });
 /** The document open in one Revit session at the observed basis: a seal attests its model state. */
 const SESSION = "sess-j10";
-const docFrame = JSON.stringify({
-  incarnationId: BASIS.fence.incarnationId,
-  seq: 1,
-  documents: [
-    {
-      openId: BASIS.fence.openId,
-      key: KEY,
-      source: KEY,
-      fence: BASIS.fence,
-      title: "J10.rvt",
-      path: "/models/J10.rvt",
-      isActive: true,
-      isFamilyDocument: false,
-      changeRevision: BASIS.revision,
-      projectHome: null,
-    },
-  ],
-});
+const docFrame = (seq = 1, changeRevision = BASIS.revision) =>
+  JSON.stringify({
+    incarnationId: BASIS.fence.incarnationId,
+    seq,
+    documents: [
+      {
+        openId: BASIS.fence.openId,
+        key: KEY,
+        source: KEY,
+        fence: BASIS.fence,
+        title: "J10.rvt",
+        path: "/models/J10.rvt",
+        isActive: true,
+        isFamilyDocument: false,
+        changeRevision,
+        projectHome: null,
+        // SDK `LiveDocument.Hosts`: a session document, loading no links (its captures read none).
+        hosts: [],
+      },
+    ],
+  });
 
 export const boot = (
   engine: Layer.Layer<SpaceRunner | SpaceStagingInbox>,
@@ -63,13 +66,21 @@ export const boot = (
       selector: { lane: "test", serviceName: SESSION, sourceRoot: null, installedRoot: null },
     });
     const fleet = Context.get(ctx as Context.Context<RevitFleet>, RevitFleet);
-    for (let i = 0; i < 200; i++) {
-      yield* memory.controls.revit.pushEvent(SESSION, docFrame);
-      if ((yield* fleet.roster).documents.some((d) => d.act.key === KEY)) break;
-      yield* Effect.yieldNow;
-    }
+    let seq = 0;
+    /** Revit reports the open document at `revision`; settles once the roster says so. */
+    const revise = (revision: number) =>
+      Effect.gen(function* () {
+        seq += 1;
+        for (let i = 0; i < 200; i++) {
+          yield* memory.controls.revit.pushEvent(SESSION, docFrame(seq, revision));
+          const open = (yield* fleet.roster).documents.find((d) => d.act.key === KEY);
+          if (open?.changeRevision === revision) return;
+          yield* Effect.yieldNow;
+        }
+      });
+    yield* revise(BASIS.revision);
     expect((yield* fleet.roster).documents.map((d) => d.act.key)).toEqual([KEY]);
-    return { ctx, stop: Scope.close(scope, Exit.void) };
+    return { ctx, revise, stop: Scope.close(scope, Exit.void) };
   });
 type Host = Effect.Success<ReturnType<typeof boot>>;
 export const on =

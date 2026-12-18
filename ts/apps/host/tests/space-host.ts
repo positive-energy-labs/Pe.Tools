@@ -48,7 +48,7 @@ const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
 /** One link loaded in the host document, as its own roster row. */
-export interface RosterLink {
+interface RosterLink {
   readonly key: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   readonly revision: number;
@@ -158,6 +158,7 @@ export async function bootSpaceHost(options: {
           isActive: false,
           isFamilyDocument: false,
           changeRevision: link.revision,
+          projectHome: null,
           ...hosts([options.doc]),
         })),
       ],

@@ -83,10 +83,10 @@ test("own-cut-fable-compare-live-stale: the roster is at revision 9 and only rev
       // The duct blocks the crossing at revision 8; Revit has moved on to 9 with no capture yet.
       const obs8 = await w.capture(8);
       const point = await w.point();
-      expect(point.basisId ?? null, "History attests no state it holds no capture of").toBeNull();
       const before = w.host.wire.count();
       const cmp = await w.compare({ kind: "point", pointId: point.id }, LIVE, sweep(CROSSING));
       expect(w.host.wire.count(), "Compare never acquires").toBe(before);
+      expect(cmp.left.side.basisId, "History attests no state it holds no capture of").toBeNull();
       // Live is the open model at revision 9: no capture of it, so a gap, never revision 8's answer.
       expect(cmp.right.side.label).toBe("Live");
       expect(cmp.right.side.basisId).toBeNull();
@@ -140,8 +140,8 @@ test("own-cut-astra-compare-opening: a reopened model never borrows the previous
     const w = await world(root, { revision: 9 }, true, reopened);
     try {
       const point = await w.point();
-      expect(point.basisId ?? null).toBeNull();
       const cmp = await w.compare({ kind: "point", pointId: point.id }, LIVE, sweep(CROSSING));
+      expect(cmp.left.side.basisId).toBeNull();
       expect(cmp.right.side.label).toBe("Live");
       expect(cmp.right.side.basisId).toBeNull();
       expect(spatialOf(cmp.right)).toEqual(["gap", "missing-observation", null]);
@@ -273,7 +273,7 @@ test("own-cut-astra-compare-gap: a lost proposal blob gaps that side's question,
       expect(cmp.left.spatialAnswer.answer).toBeNull();
       // The other side and every other input still answer.
       expect(spatialOf(cmp.right)).toEqual(["answered", "full-clear", expect.any(Array)]);
-      expect(cmp.right.work.length).toBeGreaterThan(0);
+      expect(cmp.right.side.gaps).toEqual([]);
       // Foreign documents and revisions that do not exist are still refused.
       const foreign = await call(
         w.host,
@@ -286,7 +286,7 @@ test("own-cut-astra-compare-gap: a lost proposal blob gaps that side's question,
         { kind: "alternative", alternativeId, revision: 7 },
         { kind: "point", pointId: point.id },
         pipe,
-        409,
+        404,
       );
       expect(unknown.error.code).toBe("alternative.unknown");
     } finally {

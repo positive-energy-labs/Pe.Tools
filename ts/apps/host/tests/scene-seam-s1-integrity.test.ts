@@ -20,6 +20,7 @@ import {
   DOC,
   FENCE,
   LINK,
+  LINK_FENCE,
   beam,
   hostSource,
   snapshotOf,
@@ -45,8 +46,13 @@ const overlaps = (a: Aabb, b: Aabb) =>
   a.minZ < b.maxZ &&
   b.minZ < a.maxZ;
 
-/** The link's own opening: a loaded link is its own roster row, never the host's opening. */
-const LINK_FENCE = { incarnationId: FENCE.incarnationId, openId: "open-sp-link", keyEpoch: 1 };
+/** A host-only model: the roster reports no link loaded. */
+const HOST_ONLY = { roster: () => ({ revision: 9, links: [] }) };
+/** The roster Revit reports: host revision 9 and the link at `state.link`, or none loaded. */
+const linkRoster = (state: { link: number | null }) => (): RosterState => ({
+  revision: 9,
+  links: state.link === null ? [] : [{ key: LINK, fence: LINK_FENCE, revision: state.link }],
+});
 /** The one link placement, at a given link revision, loaded or left unloaded. */
 const linkAt = (revision: number, loaded = true) => ({
   placement: { hostDocumentKey: DOC, linkUniqueId: "inst-a" },
@@ -143,7 +149,7 @@ async function host(
       const staged = stage(live.stateDir, options.acquire(bounds));
       return { evidence: { documentKey: DOC, staging: staged.receipt } };
     },
-    ...(options.roster ? { roster: options.roster } : {}),
+    roster: options.roster ?? linkRoster({ link: 5 }),
   });
   return {
     live,
@@ -211,6 +217,7 @@ test("own-astra-live-links / Fable A: an older link capture never answers after 
       ]);
       // The link moves to revision 6 and now holds a beam where the first probe stands.
       linkRevision = 6;
+      await h.live.rosterChanged();
       const elsewhere = await live(probeAt(100));
       expect([...outcome(elsewhere), linkRevisionOf(elsewhere)]).toEqual([
         200,
@@ -229,6 +236,7 @@ test("own-astra-live-links / Fable A: an older link capture never answers after 
       ]);
     },
     {
+      roster: () => linkRoster({ link: linkRevision })(),
       acquire: (bounds) =>
         capture(
           bounds,
@@ -263,7 +271,7 @@ const linkChange = (roster: (revision: number) => RosterState) => {
 const sealed = async (h: Host) => {
   const res = await h.live.http("/pe/history", { kind: "captured", document: DOC }, human);
   expect(res.status, res.text).toBe(200);
-  return res.json as { id: string; basisId?: string | null };
+  return res.json as { id: string };
 };
 
 test("own-cut-astra-live-link: a roster that reports no link membership never lets a capture stand as live or saved", async () => {
@@ -290,7 +298,6 @@ test("own-cut-astra-live-link: a roster that reports no link membership never le
     ]);
     // Sealed with no attested model state: nothing is saved as the point's answer.
     const point = await sealed(h);
-    expect(point.basisId ?? null).toBeNull();
     const saved = await h.ask(
       { documentKey: DOC, question: probeAt(0), intent: "saved" },
       point.id,
@@ -335,7 +342,6 @@ test("own-cut-astra-live-link: the roster's link revision moves, so the link-5 c
       6,
     ]);
     const point = await sealed(h);
-    expect(point.basisId).toEqual(expect.any(String));
     const saved = await h.ask(
       { documentKey: DOC, question: probeAt(0), intent: "saved" },
       point.id,
@@ -413,31 +419,35 @@ test("own-astra-single-capture / Fable E: adjacent captures of one model state a
     ]);
     const live = await h.ask({ documentKey: DOC, question: sweep(30, 50) });
     expect([...outcome(live), live.nativeCalls]).toEqual([200, "answered", "full-clear", 0]);
-  });
+  }, HOST_ONLY);
   // A 0.001 ft strip nobody searched: the same span is outside the retained reach.
   await withHost(async (h) => {
     await h.capture(capture(box(0, 40), [hostSource(9)]));
     await h.capture(capture(box(40.001, 80), [hostSource(9)]));
     const dated = await h.ask({ documentKey: DOC, basis: BASIS, question: sweep(30, 50) });
     expect([...outcome(dated), dated.nativeCalls]).toEqual([200, "gap", "outside-reach", 0]);
-  });
+  }, HOST_ONLY);
 });
 
 for (const restart of [false, true]) {
   test(`own-astra-history-standing / Fable C: a re-asked question seals its new answer (${restart ? "restart" : "no restart"})`, async () => {
     const stateRoot = fresh();
-    let h = await host(stateRoot);
+    const state = { link: 5 };
+    let h = await host(stateRoot, { roster: linkRoster(state) });
     try {
       const blocked = await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5)], true));
       const ask = (at?: string) => h.ask({ documentKey: DOC, question: probeAt(0) }, at);
       expect(outcome(await ask())).toEqual([200, "answered", "full-blocked"]);
       const p1 = await h.point();
-      // The beam is gone in a newer model state: the same live question now answers clear.
+      // The beam is gone in a newer model state (the roster reports the link at 6): the same live
+      // question now answers clear.
+      state.link = 6;
+      await h.live.rosterChanged();
       const clear = await h.capture(capture(box(0, 40), [hostSource(9), linkAt(6)]));
       expect(outcome(await ask())).toEqual([200, "answered", "full-clear"]);
       if (restart) {
         await h.live.close();
-        h = await host(stateRoot);
+        h = await host(stateRoot, { roster: linkRoster(state) });
       }
       const p2 = await h.point();
       const [atP1, atP2] = [await ask(p1), await ask(p2)];
@@ -462,33 +472,39 @@ for (const restart of [false, true]) {
 }
 
 test("own-astra-history-standing / Fable C: a live gap withdraws the saved answer before the next point", async () => {
-  await withHost(async (h) => {
-    const ask = (at?: string, extra: object = {}) =>
-      h.ask({ documentKey: DOC, question: probeAt(0), ...extra }, at);
-    await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5)]));
-    expect(outcome(await ask())).toEqual([200, "answered", "full-clear"]);
-    const p1 = await h.point();
-    // The link is unloaded now: the same live question can only name that gap.
-    await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5, false)]));
-    expect(outcome(await ask())).toEqual([200, "gap", "unloaded-source"]);
-    const p2 = await h.point();
-    const atP2 = await ask(p2);
-    expect([...outcome(atP2), atP2.selection.intent]).toEqual([
-      200,
-      "gap",
-      "unloaded-source",
-      "analysis",
-    ]);
-    const savedAtP2 = await ask(p2, { intent: "saved" });
-    expect([savedAtP2.http, savedAtP2.error?.code]).toEqual([409, "history.unavailable"]);
-    const atP1 = await ask(p1);
-    expect([...outcome(atP1), atP1.selection.intent]).toEqual([
-      200,
-      "answered",
-      "full-clear",
-      "saved",
-    ]);
-  });
+  const state: { link: number | null } = { link: 5 };
+  await withHost(
+    async (h) => {
+      const ask = (at?: string, extra: object = {}) =>
+        h.ask({ documentKey: DOC, question: probeAt(0), ...extra }, at);
+      await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5)]));
+      expect(outcome(await ask())).toEqual([200, "answered", "full-clear"]);
+      const p1 = await h.point();
+      // The link is unloaded now (gone from the roster): the same live question can only name that gap.
+      state.link = null;
+      await h.live.rosterChanged();
+      await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5, false)]));
+      expect(outcome(await ask())).toEqual([200, "gap", "unloaded-source"]);
+      const p2 = await h.point();
+      const atP2 = await ask(p2);
+      expect([...outcome(atP2), atP2.selection.intent]).toEqual([
+        200,
+        "gap",
+        "unloaded-source",
+        "analysis",
+      ]);
+      const savedAtP2 = await ask(p2, { intent: "saved" });
+      expect([savedAtP2.http, savedAtP2.error?.code]).toEqual([409, "history.unavailable"]);
+      const atP1 = await ask(p1);
+      expect([...outcome(atP1), atP1.selection.intent]).toEqual([
+        200,
+        "answered",
+        "full-clear",
+        "saved",
+      ]);
+    },
+    { roster: linkRoster(state) },
+  );
 });
 
 test("own-astra-saved-replays: intent saved returns the recorded answer or refuses", async () => {
