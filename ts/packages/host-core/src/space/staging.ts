@@ -13,8 +13,12 @@ import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
 import { SpaceStagingInbox, type SpaceStagingReceipt } from "../contributions.ts";
 import { OBSERVED, type SelectionOrigin } from "../selection/schema.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
-import { SPACE_OBSERVATION_SCHEMA, SpaceObservations } from "./observations.ts";
-import { sourceObservationSchema, sourceReadingOf } from "./sources.ts";
+import {
+  replaySnapshotSchema,
+  SPACE_OBSERVATION_SCHEMA,
+  SpaceObservations,
+} from "./observations.ts";
+import { sourceReadingOf } from "./sources.ts";
 import { spaceSceneCacheKey } from "./recipes.ts";
 
 const refused = (problem: string, status: number, message: string) =>
@@ -35,11 +39,12 @@ export const stagingReceiptSchema = z.strictObject({
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
 });
 
-const snapshotSchema = z.looseObject({
-  observedAt: z.string(),
-  ruleVersion: z.string().min(1),
-  basis: z.looseObject({ sources: z.array(sourceObservationSchema).min(1) }),
-  searches: z.array(z.unknown()),
+/**
+ * The producer snapshot exactly as the manifest's `replay` admits it, plus each chunk's observation
+ * key, which the manifest's chunk rows are built from. One schema, so staging and publication never
+ * disagree on what a capture must carry.
+ */
+const snapshotSchema = replaySnapshotSchema.extend({
   chunks: z.array(
     z.looseObject({
       sha256: z.string(),

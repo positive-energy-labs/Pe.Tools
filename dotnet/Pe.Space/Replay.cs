@@ -111,9 +111,9 @@ public static partial class SpaceReplay {
         if (snapshot is null)
             return ExecuteWithoutEvidence(request, chunks, clock);
 
-        if (snapshot.Basis is null || snapshot.Searches is null)
-            return MakeGap(BuildProvenance(snapshot), clock, SpaceReplayGapKind.InvalidSnapshot,
-                "Replay request snapshot is missing its evidence basis or searches.");
+        // Every additional snapshot is checked by Compose, which also checks this one again before any return.
+        if (SnapshotDefect(snapshot) is { } defect)
+            return MakeGap(BuildProvenance(snapshot), clock, SpaceReplayGapKind.InvalidSnapshot, defect);
 
         if (request.AdditionalSnapshots is { Count: > 0 } additional) {
             var all = new List<SpaceObservationSnapshot>(1 + additional.Count) { snapshot };
@@ -148,13 +148,8 @@ public static partial class SpaceReplay {
             return Gap(SpaceReplayGapKind.InvalidSnapshot,
                 $"Unsupported replay schema version (request={request.SchemaVersion}, snapshot={snapshot.SchemaVersion}, supported={SpaceReplayProtocol.SchemaVersion}).");
 
-        if (string.IsNullOrWhiteSpace(snapshot.ObservationId) || snapshot.ObservedAt == default
-            || snapshot.Frame != SpatialEvidence.HostInternalFt || string.IsNullOrWhiteSpace(basis.HostDocumentKey)
-            || basis.Sources is null)
-            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity, timestamp, frame, or basis fields.");
-
-        if (!snapshot.Searches.All(SpaceCoverage.IsValid))
-            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot contains an invalid search.");
+        if (string.IsNullOrWhiteSpace(snapshot.ObservationId) || snapshot.ObservedAt == default)
+            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity or timestamp fields.");
 
         // 1. Caller expectations: refuse document/opening/revision/source mismatches explicitly (never mosaic revisions).
         if (request.ExpectedDocumentKey is not null && request.ExpectedDocumentKey != basis.HostDocumentKey)

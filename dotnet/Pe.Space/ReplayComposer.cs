@@ -36,20 +36,19 @@ public static partial class SpaceReplay {
             conflictingDigests.Add(previous);
         }
 
-        static bool HasRequiredFields(SpaceObservationSnapshot? s) =>
-            s is not null && s.Basis is not null && s.Searches is not null
-            && s.SchemaVersion == SpaceReplayProtocol.SchemaVersion
-            && s.Frame == SpatialEvidence.HostInternalFt
-            && !string.IsNullOrWhiteSpace(s.Basis.HostDocumentKey)
-            && s.Basis.Sources is not null;
+        // One structural check for every input, so a singleton returns only what replay and n-way composition accept.
+        static string? Defect(SpaceObservationSnapshot? s, int index) =>
+            s is not null && s.SchemaVersion != SpaceReplayProtocol.SchemaVersion
+                ? $"Snapshot {index} has unsupported schema version {s.SchemaVersion}."
+                : SnapshotDefect(s) is { } defect ? $"Snapshot {index}: {defect}" : null;
 
         if (snapshots is null || snapshots.Count == 0)
             return Fail(SpaceReplayGapKind.InvalidSnapshot, "At least one observation snapshot is required for composition.");
 
-        var first = snapshots[0];
-        if (!HasRequiredFields(first))
-            return Fail(SpaceReplayGapKind.InvalidSnapshot, "Snapshot 0 is missing required schema, frame, basis, or searches fields.");
+        for (var i = 0; i < snapshots.Count; i++)
+            if (Defect(snapshots[i], i) is { } defect) return Fail(SpaceReplayGapKind.InvalidSnapshot, defect);
 
+        var first = snapshots[0];
         if (snapshots.Count == 1) return new(first, null);
 
         var baseBasis = first.Basis;
@@ -78,8 +77,6 @@ public static partial class SpaceReplay {
 
         for (var sIdx = 0; sIdx < snapshots.Count; sIdx++) {
             var snap = snapshots[sIdx];
-            if (!HasRequiredFields(snap))
-                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} is missing required schema, frame, basis, or searches fields.");
 
             var b = snap.Basis;
             if (b.HostDocumentKey != baseBasis.HostDocumentKey)
@@ -109,10 +106,8 @@ public static partial class SpaceReplay {
             if (snap.ObservedAt > latestObservedAt) latestObservedAt = snap.ObservedAt;
             mergedLevels ??= snap.Levels;
 
-            if (!snap.Searches.All(SpaceCoverage.IsValid))
-                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains an invalid search.");
             searches.AddRange(snap.Searches);
-            if (snap.Coverage is not null) coverageGaps.AddRange(snap.Coverage);
+            coverageGaps.AddRange(snap.Coverage);
 
             foreach (var fr in snap.FocusReadings ?? []) {
                 if (fr?.Subject is null || string.IsNullOrWhiteSpace(fr.Subject.SubjectUniqueId))
@@ -130,7 +125,7 @@ public static partial class SpaceReplay {
                 }
             }
 
-            foreach (var chunk in snap.Chunks ?? []) {
+            foreach (var chunk in snap.Chunks) {
                 if (string.IsNullOrWhiteSpace(chunk.Sha256))
                     return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains a chunk with empty SHA-256.");
                 var sha = chunk.Sha256.ToLowerInvariant();
@@ -153,7 +148,7 @@ public static partial class SpaceReplay {
                 }
             }
 
-            var snapSources = snap.Sources ?? [];
+            var snapSources = snap.Sources;
             if (snapSources.Count != baseBasis.Sources.Count)
                 return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} source count ({snapSources.Count}) does not match basis source count ({baseBasis.Sources.Count}).");
 
@@ -173,7 +168,7 @@ public static partial class SpaceReplay {
                 if (!string.IsNullOrEmpty(src.Name)) nameByPlacement[src.Placement] = src.Name;
                 if (!string.IsNullOrEmpty(src.SdkSource)) sdkSourceByPlacement[src.Placement] = src.SdkSource;
 
-                foreach (var el in src.Elements ?? []) {
+                foreach (var el in src.Elements) {
                     if (string.IsNullOrWhiteSpace(el.SubjectUniqueId))
                         return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} has empty SubjectUniqueId.", placement: src.Placement);
                     if (bySubject.TryGetValue(el.SubjectUniqueId, out var prev)) {

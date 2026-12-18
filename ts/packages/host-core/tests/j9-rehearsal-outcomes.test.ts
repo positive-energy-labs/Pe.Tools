@@ -48,7 +48,7 @@ import {
   type DurableStorage,
 } from "./in-memory-layer.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
-import { BASIS, KEY, observe, PLACED, placedAt } from "./space-pin-fixtures.ts";
+import { BASIS, KEY, observe, snapshotAt } from "./space-pin-fixtures.ts";
 
 const DOC = KEY;
 const fans = bindWork("fans", DOC);
@@ -73,25 +73,13 @@ const makeStaging = () => {
   /** A region captured inside the rehearsal group: same opening, a later (opaque) revision. */
   const stage = (revision: number) => {
     const token = crypto.randomUUID().replaceAll("-", "");
-    const placed = placedAt({ ...BASIS, revision });
+    const captured = snapshotAt({ ...BASIS, revision }, "2026-12-17T09:00:00Z");
+    const trial = { elementId: 900, subjectUniqueId: TRIAL_DUCT, outcome: "empty", reason: "none" };
     const snapshot = encoder.encode(
       JSON.stringify({
-        schemaVersion: 1,
+        ...captured,
         observationId: token,
-        observedAt: "2026-12-17T09:00:00Z",
-        ruleVersion: "space-replay/1",
-        basis: { hostDocumentKey: KEY, fence: BASIS.fence, revision, sources: [placed] },
-        searches: [
-          {
-            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
-            detail: "mesh",
-            rules: {},
-            omissions: [],
-          },
-        ],
-        sources: [{ placement: PLACED.placement, elements: [{ subjectUniqueId: TRIAL_DUCT }] }],
-        coverage: [],
-        chunks: [],
+        sources: [{ ...captured.sources[0], elements: [trial] }],
       }),
     );
     staged.set(token, { snapshot, scene: null });

@@ -708,6 +708,7 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
               schemaVersion: 1,
               observedAt: "2026-12-16T10:00:00.000Z",
               ruleVersion: "space-rules/1",
+              frame: "host-internal-ft",
               basis: {
                 hostDocumentKey: host,
                 fence: basis.fence,
@@ -724,6 +725,16 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
                 ],
               },
               searches: [],
+              coverage: [],
+              sources: [
+                {
+                  sourceIndex: 0,
+                  kind: "Host",
+                  placement: { hostDocumentKey: host },
+                  documentKey: host,
+                  elements: [],
+                },
+              ],
               chunks: [],
             },
           },

@@ -26,6 +26,13 @@ import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import {
+  coverageGapSchema,
+  focusReadingSchema,
+  placedSourceSchema,
+  SNAPSHOT_FRAME,
+  spaceSearchSchema,
+} from "./snapshot-wire.ts";
 import { sourceObservationSchema, sourceReadingOf, sourceSchema } from "./sources.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
@@ -55,34 +62,30 @@ const chunkSchema = blobRefSchema.extend({
   representation: z.enum(["native-mesh", "native-curves"]),
 });
 /**
- * C# `SpaceSearch`: the exact axis-aligned boxes one capture searched at one ordered detail under one
- * rule set, and every omission it found, each once. Pe.Space resolves each box's omissions.
- */
-const searchSchema = z.looseObject({
-  boxes: z.array(z.unknown()).min(1),
-  detail: z.enum(["outline", "mesh", "mesh-with-curves"]),
-  rules: z.unknown(),
-  omissions: z.array(z.unknown()),
-});
-
-/**
  * The replayable C# `SpaceObservationSnapshot` exactly as the Revit producer emitted it. Its own
  * `observationId` is the producer's staging token: the authority ID is this manifest's digest, and
- * replay stamps it at query time. Pe.Space validates the rest; core checks only what binds it here.
+ * replay stamps it at query time. Staging parses a capture through this same schema before it
+ * builds a manifest. Every member that decides what replay may prove is checked here exactly as
+ * Pe.Space's `SnapshotDefect` checks it (`snapshot-wire.ts`); geometry and chunk bytes stay Pe.Space's.
  */
-const replaySnapshotSchema = z.looseObject({
+export const replaySnapshotSchema = z.looseObject({
   schemaVersion: z.literal(1),
   observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
   ruleVersion: z.string().min(1),
+  frame: z.literal(SNAPSHOT_FRAME),
   basis: z.looseObject({
     hostDocumentKey: documentKeySchema,
     fence: openFenceSchema,
     revision: z.int().nonnegative(),
     /** C# `SourceObservation`s as read: the `EvidenceBasis` sources, compared whole. */
-    sources: z.array(sourceObservationSchema),
+    sources: z.array(sourceObservationSchema).min(1),
   }),
-  searches: z.array(searchSchema),
+  /** Empty for a focus-only capture; each search has at least one box. */
+  searches: z.array(spaceSearchSchema),
+  coverage: z.array(coverageGapSchema),
+  sources: z.array(placedSourceSchema),
   chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
+  focusReadings: z.array(focusReadingSchema).nullish(),
 });
 
 const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);

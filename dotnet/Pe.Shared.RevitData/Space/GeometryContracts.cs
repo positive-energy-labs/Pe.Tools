@@ -54,14 +54,15 @@ public sealed record PrimRow(
     [Newtonsoft.Json.JsonIgnore] public string? Proposal { get; init; }
 }
 
-/// <summary>Axis-aligned bounds in host internal feet.</summary>
+/// <summary>Axis-aligned bounds in host internal feet. Every coordinate is required on the wire: a missing one would
+/// read as zero, so <c>{}</c> would arrive as a point box at the origin and prove absence there.</summary>
 public readonly record struct Aabb(
-    double MinX,
-    double MinY,
-    double MinZ,
-    double MaxX,
-    double MaxY,
-    double MaxZ
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MinX,
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MinY,
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MinZ,
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MaxX,
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MaxY,
+    [property: Newtonsoft.Json.JsonProperty(Required = Newtonsoft.Json.Required.Always)] double MaxZ
 ) {
     public static readonly Aabb Empty = new(
         double.MaxValue, double.MaxValue, double.MaxValue,

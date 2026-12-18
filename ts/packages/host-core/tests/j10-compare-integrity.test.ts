@@ -19,7 +19,7 @@ import { OBSERVED } from "../src/selection/schema.ts";
 import { manifestOfSnapshot, saveSpacePin, SpaceObservations } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
 import { boot, on } from "./j10-host.ts";
-import { BASIS, KEY, PLACED, observe, pinBody, placedAt, psc1 } from "./space-pin-fixtures.ts";
+import { BASIS, KEY, observe, pinBody, psc1, snapshotAt } from "./space-pin-fixtures.ts";
 
 type Request = OpRequestOf<"decision.compare">;
 const DOC = KEY;
@@ -67,37 +67,7 @@ const engine = Layer.mergeAll(
 const observeAt = (revision: number, observedAt: string) =>
   Effect.gen(function* () {
     const basis = { ...BASIS, revision };
-    const manifest = manifestOfSnapshot(
-      {
-        schemaVersion: 1,
-        observedAt,
-        ruleVersion: "space-replay/1",
-        basis: {
-          hostDocumentKey: KEY,
-          fence: BASIS.fence,
-          revision,
-          sources: [placedAt(basis)],
-        },
-        searches: [
-          {
-            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
-            detail: "mesh",
-            rules: {},
-            omissions: [],
-          },
-        ],
-        sources: [
-          {
-            placement: PLACED.placement,
-            elements: [{ subjectUniqueId: "wall" }, { subjectUniqueId: "duct" }],
-          },
-        ],
-        coverage: [],
-        chunks: [],
-      },
-      null,
-      OBSERVED,
-    );
+    const manifest = manifestOfSnapshot(snapshotAt(basis, observedAt), null, OBSERVED);
     const { record } = yield* (yield* SpaceObservations).publish({
       manifest,
       chunks: [],
