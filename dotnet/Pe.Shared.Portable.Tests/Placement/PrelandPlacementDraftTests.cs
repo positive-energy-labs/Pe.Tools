@@ -237,9 +237,15 @@ public sealed class PrelandPlacementDraftTests {
     [TestCase("\t\n")]
     [TestCase("draft-1")]
     [TestCase("{6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6}")]
+    // .NET's "D" parse admits a signed or hex-prefixed first group; the host's canonicalGeneration does not.
+    [TestCase("+f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6")]
+    [TestCase("0x1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6")]
     public void preland_astra_3_a_blank_or_non_guid_pin_is_refused_never_read_as_unpinned(string pin) {
+        Assert.That(PlacementDraftRules.CanonicalGeneration(pin), Is.Null, $"'{pin}' is no canonical draft generation");
+        Assert.That(PlacementBuildRules.ValidateGenerationPin(pin), Does.Contain("expectedGeneration"));
         foreach (var (action, mode, intent) in new[] {
-                     (PlacementBuildAction.Solve, PlacementBuildMode.Manual, "{}"), (PlacementBuildAction.Convert, PlacementBuildMode.Automatic, (string?)null),
+                     (PlacementBuildAction.Solve, PlacementBuildMode.Manual, "{}"), (PlacementBuildAction.Solve, PlacementBuildMode.Automatic, "{}"),
+                     (PlacementBuildAction.Convert, PlacementBuildMode.Automatic, (string?)null),
                      (PlacementBuildAction.Convert, PlacementBuildMode.Manual, null), (PlacementBuildAction.Keep, PlacementBuildMode.Manual, null)
                  }) {
             var request = new PlacementBuildRequest(action, "Level 1", mode, IntentJson: intent, ExpectedGeneration: pin);

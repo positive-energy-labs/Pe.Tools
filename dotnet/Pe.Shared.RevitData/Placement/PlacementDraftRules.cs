@@ -130,10 +130,18 @@ public static class PlacementDraftRules {
     /// <summary>
     ///     The one spelling of a draft generation, shared with the host's <c>canonicalGeneration</c>: trimmed and in
     ///     Revit's lowercase <c>"D"</c> GUID form; null when it is no GUID. Two generations are one draft exactly when
-    ///     both canonicalize to the same value, so an uppercase or padded pin of the live draft matches it.
+    ///     both canonicalize to the same value, so an uppercase or padded pin of the live draft matches it. The
+    ///     trimmed text must itself be that form up to case: .NET's <c>"D"</c> parse also admits a signed or
+    ///     <c>0x</c>-prefixed first group, which the host refuses.
     /// </summary>
-    public static string? CanonicalGeneration(string? generation) =>
-        Guid.TryParseExact(generation?.Trim(), "D", out var guid) ? guid.ToString("D") : null;
+    public static string? CanonicalGeneration(string? generation) {
+        var trimmed = generation?.Trim();
+        return Guid.TryParseExact(trimmed, "D", out var guid)
+               && guid.ToString("D") is var canonical
+               && string.Equals(trimmed, canonical, StringComparison.OrdinalIgnoreCase)
+            ? canonical
+            : null;
+    }
 
     private static IEnumerable<string> Changes(PlacementDraftMemberFingerprint was, PlacementDraftMemberFingerprint now) {
         if (was.Width != now.Width || was.Height != now.Height || was.Diameter != now.Diameter) yield return "resized";
