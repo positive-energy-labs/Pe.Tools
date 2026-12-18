@@ -163,6 +163,7 @@ function projectHistoryPoint(snapshot: PointView): HistoryPoint {
     at: point.atMs,
     takingRange: { start: 0, end: point.seq },
     reason: wireReason(point.reason),
+    openingGap: point.openingGap,
     history: {
       address: point.document,
       poses: [...poseMap.values()],

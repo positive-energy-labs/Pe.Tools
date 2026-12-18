@@ -286,7 +286,7 @@ export const alternativeRoutes = (
           const outcome = yield* alternatives
             .adopt(id!, input, by)
             .pipe(Effect.mapError(asInvalid));
-          if (outcome.kind === "adopted") return HttpServerResponse.jsonUnsafe(outcome);
+          if (outcome.kind !== "conflicts") return HttpServerResponse.jsonUnsafe(outcome);
           // Name every element a conflicting target reaches, from the views asked and the
           // alternative's own evidence; nothing was written.
           const chosen = yield* alternatives.get(id!).pipe(Effect.mapError(asInvalid));

@@ -15,9 +15,12 @@ import {
   canonicalRouteInput,
   type DocumentBasisRef,
   type DocumentKey,
+  type HistoryPoint,
 } from "@pe/host-contracts/agent";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { and, eq, gte, lt } from "drizzle-orm";
 import { Effect, Option } from "effect";
+import { resolveRoster } from "../fleet/revit-read.ts";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb } from "../ports.ts";
 import { Refused, type FleetDocument, type FleetRoster } from "../services.ts";
@@ -39,23 +42,65 @@ const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
 
 /** The open document's model state, as the roster attests it now. */
 export interface LiveModelState {
+  readonly kind: "open";
   readonly open: FleetDocument;
   readonly host: DocumentBasisRef;
   /** Every link loaded in the host, as its roster row; null when the roster cannot attest them. */
   readonly links: ReadonlyArray<DocumentBasisRef> | null;
 }
 
-/** The roster's open `document`, or null when no Revit session has it open. */
+/** Closed has no live state. An unresolved opening must never fall back to a dated capture. */
+export type LiveOpening =
+  | LiveModelState
+  | {
+      readonly kind: "gap";
+      readonly document: DocumentKey;
+      readonly gap: NonNullable<HistoryPoint["openingGap"]>;
+    }
+  | null;
+
 export const liveModelState = (
   roster: FleetRoster,
   document: DocumentKey,
-): LiveModelState | null => {
-  const open = roster.documents.find((d) => d.act.key === document);
-  if (!open) return null;
+  scope: HostSessionScope = {},
+): LiveOpening => {
+  const resolved = resolveRoster(roster, { ...scope, documentKey: document });
+  if (
+    resolved instanceof Refused ||
+    !resolved.document ||
+    (scope.documentKey && scope.documentKey !== document)
+  ) {
+    const openings = roster.documents
+      .filter((d) => d.act.key === document)
+      .map((d) => d.act.fence)
+      .sort(
+        (a, b) =>
+          a.incarnationId.localeCompare(b.incarnationId) ||
+          a.openId.localeCompare(b.openId) ||
+          a.keyEpoch - b.keyEpoch,
+      );
+    if (!openings.length && !scope.documentFence && !scope.bridgeSessionId && !scope.session)
+      return null;
+    const ambiguous = resolved instanceof Refused && resolved.problem === "ambiguous";
+    const names = openings.map((f) => `${f.incarnationId}/${f.openId} (epoch ${f.keyEpoch})`);
+    return {
+      kind: "gap",
+      document,
+      gap: {
+        kind: ambiguous ? "ambiguous-opening" : "stale-opening",
+        reason: ambiguous
+          ? `Multiple copies of ${document} are open. Select an opening: ${names.join(", ")}.`
+          : `The selected opening of ${document} is unavailable. Openings: ${names.join(", ") || "none"}.`,
+        openings,
+      },
+    };
+  }
+  const open = resolved.document;
   const session = roster.documents.filter((d) => d.sessionId === open.sessionId);
   // Uninterrupted delivery and membership on every row of the session, or no attestation.
   const attested = open.connection !== undefined && session.every((d) => d.hosts !== undefined);
   return {
+    kind: "open",
     open,
     host: basisOfOpen(open),
     links: attested ? session.filter((d) => d.hosts!.includes(document)).map(basisOfOpen) : null,

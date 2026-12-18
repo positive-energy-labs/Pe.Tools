@@ -3187,7 +3187,12 @@ effectTest(
         ).toBe("work.alternative-only");
         expect(
           yield* alternatives.adopt(id, { expectedRevision: 1, resolutions: [] }, by),
-        ).toMatchObject({ kind: "adopted", published: [] });
+        ).toMatchObject({
+          kind: "nothing-to-adopt",
+          published: [],
+          skipped: [{ id: edit.id, reason: "spatial-proposal" }],
+        });
+        expect((yield* alternatives.get(id)).adoptions).toEqual([]);
         expect(yield* workDocOf(host, key)).toBeNull();
 
         const target = { kind: "alternative", id, revision: 1 } as const;
