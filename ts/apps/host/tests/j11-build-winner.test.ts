@@ -284,15 +284,15 @@ test("J11 live placement admission, verification, independent receipts, journal 
       alternative: null,
       observationId: null,
       rehearsalRunId: null,
-      rehearsalComparison: null,
     });
     expect(issued.at(-1)).toEqual({ ...solve, mode: "manual", expectedDocumentKey: DOC });
     receipts.unshift(draft);
     const apply = async (reply: PlacementBuild.Res.Response, useDo = false) => {
+      // Citing the rehearsal builds its recipe (Level 1, convert the existing draft): no design of its own.
       const input = {
-        ...request,
         mode: reply.mode,
         action: reply.action,
+        expectedGeneration: request.expectedGeneration,
         observationId: observedId,
         alternative,
         rehearsalRunId,
@@ -334,14 +334,17 @@ test("J11 live placement admission, verification, independent receipts, journal 
         mode: reply.mode,
         action: reply.action,
         seq: receipts.length + 1,
-        placedElementIds: reply.placedElementIds,
-        placedUniqueIds: reply.placedUniqueIds,
+        placed: reply.placedElementIds.map((elementId, i) => ({
+          elementId,
+          uniqueId: reply.placedUniqueIds[i],
+        })),
       });
       expect(JSON.stringify(receipt)).not.toContain("trial:");
       expect(issued.at(-1)).toEqual({
-        ...request,
         action: reply.action,
         mode: reply.mode,
+        level: request.level,
+        expectedGeneration: request.expectedGeneration,
         expectedDocumentKey: DOC,
       });
       if (!useDo) {
@@ -360,7 +363,6 @@ test("J11 live placement admission, verification, independent receipts, journal 
       residueCount: 0,
       failureKind: "collision",
       blocker: "Pipe 509",
-      rehearsalComparison: { matchesClearance: false, matchesJoints: false },
     });
     expect(JSON.stringify(await settled(refusal.actionReceiptId!))).toContain(
       "Unrelated PEA-TK-PLACE 888 untouched",
@@ -383,7 +385,6 @@ test("J11 live placement admission, verification, independent receipts, journal 
       replaceable: true,
       jointsVerified: true,
       clearanceVerified: true,
-      rehearsalComparison: { matchesClearance: true, matchesJoints: true, differences: [] },
     });
     const kept = { ...converted(DOC), state: "kept", kept: true, replaceable: false } as const;
     expect(await apply({ ...kept, action: "keep" })).toMatchObject({
@@ -419,24 +420,34 @@ test("J11 live placement admission, verification, independent receipts, journal 
         }),
       );
     expect(issued).toHaveLength(receipts.length);
-    // A reply from the wrong document, a malformed reply, or a contradictory success can never
-    // manufacture a BuildReceipt. The sent attempt stays inspectable as an incomplete action.
-    for (const bad of [
-      converted("another-model"),
-      { ...converted(DOC), state: "other" },
-      { ...converted(DOC), jointsVerified: false },
-    ]) {
+    // A reply from the wrong document or a contradictory success can never manufacture a success
+    // receipt: it is kept verbatim as an incident. A malformed reply has no outcome to keep; the sent
+    // attempt stays inspectable as an incomplete action.
+    for (const [bad, because] of [
+      [converted("another-model"), /document another-model/],
+      [{ ...converted(DOC), jointsVerified: false }, /verified joints/],
+    ] as const) {
       outcome = bad;
       const id = crypto.randomUUID();
       expect((await submit(request, human, {}, { id })).status).toBe(202);
-      expect(await settled(id)).toMatchObject({
-        state: "incomplete",
-        steps: [{ key: "placement.build", state: "succeeded" }],
-      });
+      const action = await settled(id);
+      if (action.state !== "succeeded") throw Error(JSON.stringify(action));
+      const receipt = buildReceiptSchema.parse(action.result);
+      if (receipt.state !== "incident") throw Error(JSON.stringify(receipt));
+      expect(receipt.native).toEqual(bad);
+      expect(receipt.reasons.join(" ")).toMatch(because);
+      receipts.unshift(receipt);
     }
+    outcome = { ...converted(DOC), state: "other" };
+    const malformed = crypto.randomUUID();
+    expect((await submit(request, human, {}, { id: malformed })).status).toBe(202);
+    expect(await settled(malformed)).toMatchObject({
+      state: "incomplete",
+      steps: [{ key: "placement.build", state: "succeeded" }],
+    });
     expect(await builds()).toEqual(receipts);
     expect(host.wire.keys().slice(start)).toEqual(
-      Array(receipts.length + 3).fill("placement.build"),
+      Array(receipts.length + 1).fill("placement.build"),
     );
 
     // FE #1: both IDs were accepted above. Switch only the open document, retaining pe.db.

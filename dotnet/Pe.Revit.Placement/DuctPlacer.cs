@@ -159,26 +159,28 @@ public sealed class DuctPlacer
         return sb.ToString();
     }
 
-    // ---------- Solve: parse intent STRING -> route -> draft placeholders -> report + diff ----------
+    // ---------- Solve: decode intent STRING once -> route -> draft placeholders -> report + diff ----------
     // Old-draft deletion, routing, drafting and the identity write share one owned unit: a refused
     // solve, caught or escaped, leaves the previous draft intact.
-    public string Solve(string intentJson) => SolveDraft(intentJson).Report;
+    public string Solve(string intentJson) => SolveDraft(PlacementIntent.Decode(intentJson)).Report;
 
     /// <summary>
-    ///     Single-owner structured execution entrypoint for Placement Solve, Manual/Automatic Convert, and Keep.
-    ///     Enforces live pre-mutation target recheck, Settled Decision #1 rollback/keep invariants, FE #3 lookalike
-    ///     preservation, and FE #4 terminal loop-back classification over the exact DraftUnit/DraftIdentity/Clearance pipeline.
+    ///     Single-owner structured execution entrypoint for Placement Solve, Manual/Automatic Convert, and Keep, over a
+    ///     plan whose intent <see cref="PreflightBuild" /> decoded once. Enforces live pre-mutation target recheck,
+    ///     Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back
+    ///     classification over the exact DraftUnit/DraftIdentity/Clearance pipeline.
     /// </summary>
-    public PlacementBuildOutcome ExecuteBuild(PlacementBuildRequest request) =>
-        PlacementBuildExecutor.Execute(this, _doc, _level, request);
+    public PlacementBuildOutcome ExecuteBuild(PlacementBuildPlan plan) =>
+        PlacementBuildExecutor.Execute(this, _doc, _level, plan);
 
     /// <summary>
-    ///     Read-only pre-mutation check (read-only document, live target recheck, expected generation) run before opening
-    ///     an outer Revit transaction. Returns a typed <see cref="PlacementBuildState.Refused" /> outcome on failure, or
+    ///     Read-only pre-mutation check run before opening an outer Revit transaction: decodes the intent once
+    ///     (<paramref name="plan" />), then read-only document, request shape, live target recheck and expected
+    ///     generation. Returns a typed <see cref="PlacementBuildState.Refused" /> outcome (and no plan) on failure, or
     ///     null when preflight passes.
     /// </summary>
-    public static PlacementBuildOutcome? PreflightBuild(Document doc, PlacementBuildRequest request) =>
-        PlacementBuildExecutor.Preflight(doc, request);
+    public static PlacementBuildOutcome? PreflightBuild(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) =>
+        PlacementBuildExecutor.Preflight(doc, request, out plan);
 
     /// <summary>
     ///     Captures pre-transaction duct, fitting, placeholder, draft, and terminal state so an outer transaction owner
@@ -186,20 +188,20 @@ public sealed class DuctPlacer
     /// </summary>
     public static Func<(bool DraftRetained, int ResidueCount, string? LiveGeneration)> CapturePostRollbackCheck(
         Document doc,
-        PlacementBuildRequest request)
+        PlacementBuildPlan plan)
     {
-        var snapshot = PlacementBuildExecutor.CaptureResidueSnapshot(doc, request);
+        var snapshot = PlacementBuildExecutor.CaptureResidueSnapshot(doc, plan);
         return () => PlacementBuildExecutor.MeasurePostRollback(doc, snapshot);
     }
 
-    internal (SolveDto Solve, string Report) SolveDraft(string intentJson)
+    internal (SolveDto Solve, string Report) SolveDraft(PlacementIntentSpec spec)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var sb = new StringBuilder();
         var R = new List<string>();
         Action<string> Say = s => { sb.AppendLine(s); R.Add(s); };
 
-        var it = TK.ParseIntent(_doc, intentJson, _level);
+        var it = TK.ParseIntent(_doc, spec, _level);
         foreach (var w in it.Warnings) Say("WARN " + w);
 
         var dto = DraftUnit.Run(_doc, "Placement solve", () => SolveDraftCore(it, Say, R));
@@ -265,6 +267,9 @@ public sealed class DuctPlacer
         }
         Report.EndpointGaps(_doc, s, W);
         W(Report.Verdict(s, true));
+        // What Keep re-verifies before it releases ownership: the joints just proven, each member's converted
+        // geometry, and the live centrelines this check cleared (KeepProof).
+        s.Converted = KeepProof.Converted(_doc, mine, live);
         DraftIdentity.Record(_doc, s, mine);   // the converted increment keeps its record and owned members
 
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");
@@ -311,11 +316,12 @@ public sealed class DuctPlacer
     // (Solve and Cleanup never remove it) nor a real duct. Callers own the unit.
     private string KeepConverted() => KeepConvertedDetailed().Report;
 
-    internal (IReadOnlyList<Element> Kept, string Report) KeepConvertedDetailed()
+    internal (IReadOnlyList<Element> Kept, PlacementKeepProof Proof, string Report) KeepConvertedDetailed()
     {
-        var kept = DraftIdentity.KeepMembers(_doc);
-        var report = $"KEEP: {kept.Count} recorded elements retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
-        return (kept, report);
+        var (kept, proof) = DraftIdentity.KeepMembers(_doc);
+        var report = $"KEEP: verified {proof.Members} members, {proof.Joints} joints and {proof.ClearanceChecks} clearance checks against the current model; " +
+                     $"retagged {TK.DoneMarker} and released from the draft — safe from future Solve()/Cleanup(); the next solve treats them as existing ducts.";
+        return (kept, proof, report);
     }
 
     // ---------- Cleanup: delete the recorded draft members (+ genuine copies of them) and their emptied systems ----------
@@ -351,7 +357,7 @@ public sealed class DuctPlacer
     // NOT COMMITTED with the draft retained: zero fittings, no Keep. Refused solves throw like Solve().
     public string SolveAndCommitIfClean(string intentJson)
     {
-        var (dto, report) = SolveDraft(intentJson);
+        var (dto, report) = SolveDraft(PlacementIntent.Decode(intentJson));
         var sb = new StringBuilder(report);
         if (dto.Incomplete != null)
         {

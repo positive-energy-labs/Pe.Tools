@@ -12,7 +12,7 @@ namespace Pe.App.Host;
 /// <summary>
 ///     Native bridge op for Placement builds (<c>placement.build</c>).
 ///     Thin adapter into the single Placement owner (<see cref="DuctPlacer.ExecuteBuild" /> + <see cref="PlacementBuildExecutor" />):
-///     validates read-only/central posture and pre-mutation live target recheck before opening one Revit Transaction
+///     decodes the intent once, validates read-only/central posture and pre-mutation live target recheck before opening one Revit Transaction
 ///     configured with <see cref="PeToolsFailureHandling.RejectErrors" />, clear-after-rollback, and non-modal handling.
 ///     Any refusal rolls back the outer Transaction so zero residue and zero stray undo entries escape.
 /// </summary>
@@ -44,13 +44,18 @@ internal static class PlacementBuildOps {
             throw BridgeOperationExceptions.BadRequest("placement.build requires level.");
 
         var docKey = PeDocumentIdentity.KeyOf(doc).Value;
-        // Pre-mutation read-only + live target recheck before opening any Revit transaction (zero mutation, zero undo entry).
-        if (DuctPlacer.PreflightBuild(doc, request) is { } preflightRefusal)
+        // The intent is decoded once here; read-only + live target recheck run before opening any Revit transaction
+        // (zero mutation, zero undo entry). The plan is what the snapshot and the write read.
+        if (DuctPlacer.PreflightBuild(doc, request, out var plan) is { } preflightRefusal)
             return preflightRefusal;
 
         EngineEdge.RequireReachableCentral(doc);
 
-        var measureAfterRollback = DuctPlacer.CapturePostRollbackCheck(doc, request);
+        var measureAfterRollback = DuctPlacer.CapturePostRollbackCheck(doc, plan!);
+        // On the paths below no live recheck ran: the outcome says so instead of claiming level and system resolved.
+        PlacementTargetRecheck NotPerformed(string reason) => new(
+            Passed: false, DocumentKey: docKey, DocumentMatched: true, LevelResolved: false, SystemResolved: false,
+            CheckedTerminals: [], Reason: "Live target recheck not performed: " + reason);
         var diagnostics = new List<(bool IsError, string Message)>();
 
         using var transaction = new Transaction(doc, $"Pe Placement {request.Action}");
@@ -62,11 +67,9 @@ internal static class PlacementBuildOps {
 
         if (transaction.Start() != TransactionStatus.Started) {
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
-            var startRecheck = PlacementBuildRules.EvaluateTargetRecheck(
-                docKey, request.ExpectedDocumentKey, levelResolved: true, systemResolved: true,
-                Array.Empty<PlacementCheckedTerminal>(), requireSystem: false, requireSystemCompatibility: false);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: liveGeneration, startRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration,
+                NotPerformed("the transaction could not start."),
                 PlacementFailureKind.TransactionFailed,
                 "Revit could not start the placement build transaction.",
                 blocker: null, draftRetained, residueCount,
@@ -77,7 +80,7 @@ internal static class PlacementBuildOps {
         try {
             cancellationToken.ThrowIfCancellationRequested();
             var placer = new DuctPlacer(doc, request.Level);
-            outcome = placer.ExecuteBuild(request);
+            outcome = placer.ExecuteBuild(plan!);
         } catch (OperationCanceledException) {
             if (transaction.GetStatus() == TransactionStatus.Started)
                 _ = transaction.RollBack();
@@ -86,11 +89,9 @@ internal static class PlacementBuildOps {
             if (transaction.GetStatus() == TransactionStatus.Started)
                 _ = transaction.RollBack();
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
-            var failRecheck = PlacementBuildRules.EvaluateTargetRecheck(
-                docKey, request.ExpectedDocumentKey, levelResolved: true, systemResolved: true,
-                Array.Empty<PlacementCheckedTerminal>(), requireSystem: false, requireSystemCompatibility: false);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: liveGeneration, failRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration,
+                NotPerformed("the build threw before an outcome was read."),
                 PlacementBuildRules.ClassifyFailure(ex.Message),
                 ex.Message, blocker: null, draftRetained, residueCount, ex.Message);
         }

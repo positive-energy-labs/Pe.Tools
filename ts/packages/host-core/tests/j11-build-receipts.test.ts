@@ -4,10 +4,9 @@ import { Effect, Layer, Option } from "effect";
 import { expect } from "vite-plus/test";
 import {
   BuildReceipts,
-  compareBuildToRehearsal,
   hostCoreLayer,
   SpaceObservations,
-  type BuildRecord,
+  type BuildAttempt,
 } from "../src/index.ts";
 import { RehearsalOutcomes, trialIdentity } from "../src/rehearsal/index.ts";
 import { decodeRehearsalOutcome } from "../src/rehearsal/outcome.ts";
@@ -19,32 +18,24 @@ import { rehearsalOutcome } from "./j9-fixtures.ts";
 import { converted, lateBlocker, PLACEMENT_REPORT } from "./j11-fixtures.ts";
 
 const alternative = { id: crypto.randomUUID(), revision: 0 };
-const record = (
+const attempt = (
   document: DocumentKey,
-  outcome: PlacementBuild.Res.Response = converted(document),
-): BuildRecord => {
-  const {
-    documentKey: _document,
-    report: _report,
-    reason,
-    blocker,
-    generation,
-    ...facts
-  } = outcome;
-  return {
-    ...facts,
-    reason: reason ?? null,
-    blocker: blocker ?? null,
-    generation: generation ?? null,
-    document,
-    receiptId: crypto.randomUUID(),
-    actionReceiptId: crypto.randomUUID(),
-    alternative,
-    observationId: null,
-    rehearsalRunId: null,
-    rehearsalComparison: null,
-  };
-};
+  native: PlacementBuild.Res.Response = converted(document),
+): BuildAttempt => ({
+  receiptId: crypto.randomUUID(),
+  actionReceiptId: crypto.randomUUID(),
+  document,
+  observationId: null,
+  alternative,
+  rehearsalRunId: null,
+  request: {
+    action: native.action,
+    mode: native.mode,
+    level: "Level 1",
+    expectedDocumentKey: document,
+  },
+  native,
+});
 const boot = (durable = makeDurableStorage()) =>
   hostCoreLayer().pipe(Layer.provide(createInMemoryTestLayer({ durable }).layer));
 
@@ -54,8 +45,8 @@ effectTest(
     Effect.gen(function* () {
       const durable = makeDurableStorage();
       const other = documentKeySchema.parse(KEY + "|another");
-      const first = record(KEY);
-      const second = { ...record(KEY), alternative: { ...alternative, revision: 1 } };
+      const first = attempt(KEY);
+      const second = { ...attempt(KEY), alternative: { ...alternative, revision: 1 } };
       const [one, two, three] = yield* Effect.gen(function* () {
         const builds = yield* BuildReceipts;
         const one = yield* builds.record(first);
@@ -64,7 +55,7 @@ effectTest(
           (yield* Effect.flip(builds.record({ ...first, actionReceiptId: "changed" }))).problem,
         ).toBe("build.conflict");
         const two = yield* builds.record(second);
-        const three = yield* builds.record({ ...record(other), alternative: null });
+        const three = yield* builds.record({ ...attempt(other), alternative: null });
         expect([one.seq, two.seq, three.seq]).toEqual([1, 2, 3]);
         return [one, two, three];
       }).pipe(Effect.provide(boot(durable)));
@@ -76,77 +67,105 @@ effectTest(
         expect(yield* builds.ofAlternative(alternative)).toEqual([one]);
         expect(yield* builds.ofAlternative(second.alternative)).toEqual([two]);
         expect(yield* builds.record(first)).toEqual(one);
-        expect((yield* builds.record(record(KEY))).seq).toBe(4);
+        expect((yield* builds.record(attempt(KEY))).seq).toBe(4);
       }).pipe(Effect.provide(boot(durable)));
     }),
 );
 
-effectTest("J11 fail closed on contradictory manual, automatic, Keep and rollback claims", () =>
-  Effect.gen(function* () {
-    const builds = yield* BuildReceipts;
-    const manual = record(KEY);
-    const failed = record(KEY, lateBlocker(KEY));
-    const auto: BuildRecord = {
-      ...record(KEY),
-      mode: "automatic",
-      state: "kept",
-      kept: true,
-      replaceable: false,
-    };
-    const rollback: BuildRecord = {
-      ...failed,
-      receiptId: crypto.randomUUID(),
-      mode: "automatic",
-      draftRetained: false,
-    };
-    const keep: BuildRecord = {
-      ...record(KEY),
-      action: "keep",
-      state: "kept",
-      kept: true,
-      replaceable: false,
-    };
-    const invalid: BuildRecord[] = [
-      { ...manual, observationId: "invalid" },
-      { ...manual, kept: true },
-      { ...manual, replaceable: false },
-      { ...manual, mode: "automatic" },
-      { ...manual, jointsVerified: false },
-      { ...manual, clearanceVerified: false },
-      { ...manual, placedUniqueIds: [] },
-      { ...manual, targetRecheck: { ...manual.targetRecheck, passed: false } },
-      { ...auto, kept: false },
-      { ...auto, replaceable: true },
-      { ...auto, jointsVerified: false },
-      { ...auto, clearanceVerified: false },
-      { ...keep, action: "convert" },
-      { ...keep, replaceable: true },
-      { ...keep, kept: false },
-      { ...failed, draftRetained: false },
-      { ...failed, residueCount: 1 },
-      { ...failed, kept: true },
-      { ...failed, placedElementIds: [1], placedUniqueIds: ["one"] },
-      { ...rollback, residueCount: 1 },
-    ];
-    for (const bad of invalid)
-      expect((yield* Effect.flip(builds.record(bad))).problem).toBe("build.invalid");
-    expect(
-      (yield* Effect.flip(
-        builds.record({
-          ...manual,
-          placedUniqueIds: [trialIdentity(crypto.randomUUID(), 1), "two"],
-        }),
-      )).problem,
-    ).toBe("rehearsal.not-reality");
-    expect(yield* builds.list(KEY)).toEqual([]);
-    for (const valid of [manual, failed, auto, rollback, keep])
-      expect(yield* builds.record(valid)).toMatchObject(valid);
-    expect((yield* builds.list(KEY)).map((r) => r.seq)).toEqual([5, 4, 3, 2, 1]);
-  }).pipe(Effect.provide(boot())),
+effectTest(
+  "J11 contradictory manual, automatic, Keep and rollback claims are kept as incidents, never receipts",
+  () =>
+    Effect.gen(function* () {
+      const builds = yield* BuildReceipts;
+      const manual = converted(KEY);
+      const failed = lateBlocker(KEY);
+      const auto = {
+        ...manual,
+        mode: "automatic",
+        state: "kept",
+        kept: true,
+        replaceable: false,
+      } as const;
+      const rollback = { ...failed, mode: "automatic", draftRetained: false } as const;
+      const keep = {
+        ...manual,
+        action: "keep",
+        state: "kept",
+        kept: true,
+        replaceable: false,
+      } as const;
+      const contradictions: ReadonlyArray<readonly [PlacementBuild.Res.Response, RegExp]> = [
+        [{ ...manual, kept: true }, /replaceable until Keep/],
+        [{ ...manual, replaceable: false }, /replaceable until Keep/],
+        [{ ...manual, jointsVerified: false }, /verified joints/],
+        [{ ...manual, clearanceVerified: false }, /clearance/],
+        [{ ...manual, placedUniqueIds: [] }, /unpaired/],
+        [{ ...manual, targetRecheck: { ...manual.targetRecheck, passed: false } }, /recheck/],
+        [{ ...auto, kept: false }, /may keep/],
+        [{ ...auto, replaceable: true }, /may keep/],
+        [{ ...auto, jointsVerified: false }, /verified joints/],
+        [{ ...keep, replaceable: true }, /may keep/],
+        [{ ...keep, kept: false }, /may keep/],
+        [{ ...failed, draftRetained: false }, /lost the editable draft/],
+        [{ ...failed, residueCount: 1 }, /residue/],
+        [{ ...failed, kept: true }, /clean rollback/],
+        [{ ...failed, placedElementIds: [1], placedUniqueIds: ["one"] }, /clean rollback/],
+        [{ ...rollback, residueCount: 1 }, /residue/],
+      ];
+      for (const [native, because] of contradictions) {
+        const kept = yield* builds.record(attempt(KEY, native));
+        if (kept.state !== "incident") throw Error(JSON.stringify(kept));
+        expect(kept.native).toEqual(native);
+        expect(kept.reasons.join(" ")).toMatch(because);
+      }
+      // The admitted request binds the reply: another action, generation or terminal set is an incident.
+      const binding: ReadonlyArray<[Partial<BuildAttempt["request"]>, RegExp]> = [
+        [{ action: "keep" }, /admitted manual keep/],
+        [{ expectedGeneration: crypto.randomUUID() }, /generation/],
+        [{ expectedTerminalIds: [88] }, /terminal/],
+      ];
+      for (const [request, because] of binding) {
+        const bound = attempt(KEY, manual);
+        const kept = yield* builds.record({ ...bound, request: { ...bound.request, ...request } });
+        expect(kept.state === "incident" && kept.reasons.join(" ")).toMatch(because);
+      }
+      expect(
+        (yield* Effect.flip(builds.record({ ...attempt(KEY), observationId: "invalid" }))).problem,
+      ).toBe("build.invalid");
+      expect(
+        (yield* Effect.flip(
+          builds.record(
+            attempt(KEY, {
+              ...manual,
+              placedUniqueIds: [trialIdentity(crypto.randomUUID(), 1), "two"],
+            }),
+          ),
+        )).problem,
+      ).toBe("rehearsal.not-reality");
+      const incidents = (yield* builds.list(KEY)).length;
+      expect(incidents).toBe(contradictions.length + 3);
+      for (const native of [manual, failed, auto, rollback, keep]) {
+        const kept = yield* builds.record(attempt(KEY, native));
+        expect(kept).toMatchObject({ state: native.state, residueCount: 0, action: native.action });
+        expect(kept.state !== "incident" && kept.placed).toEqual(
+          native.placedElementIds.map((elementId, i) => ({
+            elementId,
+            uniqueId: native.placedUniqueIds[i],
+          })),
+        );
+      }
+      expect((yield* builds.list(KEY)).map((r) => r.seq).slice(0, 5)).toEqual([
+        incidents + 5,
+        incidents + 4,
+        incidents + 3,
+        incidents + 2,
+        incidents + 1,
+      ]);
+    }).pipe(Effect.provide(boot())),
 );
 
 effectTest(
-  "J11 compare only evidenced placement facts, preserving real Space observations and the separate rehearsal",
+  "J11 a receipt keeps its evidence provenance immutably, beside real Space observations and the separate rehearsal",
   () =>
     Effect.gen(function* () {
       const observed = yield* observe();
@@ -180,42 +199,33 @@ effectTest(
         },
         created,
       );
-      const actual = converted(KEY);
-      const comparison = compareBuildToRehearsal(actual, run);
-      expect(comparison).toMatchObject({
-        matchesClearance: true,
-        matchesJoints: true,
-        differences: [],
-      });
-      expect(JSON.stringify(comparison)).not.toContain("trial:");
-      expect(compareBuildToRehearsal(lateBlocker(KEY), run)).toMatchObject({
-        matchesClearance: false,
-        matchesJoints: false,
-      });
-      for (const placementReport of [null, "NOT COMMITTED. VERDICT: clear."])
-        expect(compareBuildToRehearsal(actual, { ...run, placementReport })).toMatchObject({
-          matchesClearance: false,
-          matchesJoints: false,
-        });
-      expect(
-        compareBuildToRehearsal(
-          { ...actual, placedElementIds: [1], placedUniqueIds: ["only"] },
-          run,
-        ).summary,
-      ).toContain("created 2 elements, build placed 1");
-      expect(compareBuildToRehearsal({ ...actual, jointsVerified: false }, run)).toMatchObject({
-        matchesClearance: true,
-        matchesJoints: false,
-      });
       const builds = yield* BuildReceipts;
-      const saved = yield* builds.record({
-        ...record(KEY),
+      const recipe = {
+        run: run.run,
+        document: KEY,
+        recipeSha256: run.recipeSha256,
+        placement: { level: "Level 1", intentJson: null, convertDraft: true },
+      };
+      yield* builds.rememberRecipe(recipe);
+      yield* builds.rememberRecipe(recipe);
+      expect(
+        (yield* Effect.flip(
+          builds.rememberRecipe({
+            ...recipe,
+            placement: { ...recipe.placement, level: "Level 9" },
+          }),
+        )).problem,
+      ).toBe("build.conflict");
+      expect(yield* builds.recipe(run.run)).toEqual(Option.some(recipe));
+      const cited = {
+        ...attempt(KEY),
         observationId: observed.observationId,
         rehearsalRunId: run.run,
-        rehearsalComparison: comparison,
-      });
+      };
+      const saved = yield* builds.record(cited);
       expect(saved.observationId).toBe(observed.observationId);
-      expect((yield* Effect.flip(builds.record({ ...saved, observationId: null }))).problem).toBe(
+      expect(JSON.stringify(saved)).not.toContain("trial:");
+      expect((yield* Effect.flip(builds.record({ ...cited, observationId: null }))).problem).toBe(
         "build.conflict",
       );
       expect(yield* builds.get(saved.receiptId)).toEqual(Option.some(saved));

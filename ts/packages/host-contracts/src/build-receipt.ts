@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { PlacementBuild } from "../generated/host-ops.generated.ts";
-import { nativeResponseDefinitionSchema } from "./native-schemas.ts";
+import {
+  nativeRequestSchema,
+  nativeResponseDefinitionSchema,
+  nativeResponseSchema,
+} from "./native-schemas.ts";
 import { documentKeySchema } from "./document-key.ts";
 
 type Outcome = PlacementBuild.Res.Response;
@@ -11,11 +15,13 @@ const mode = definition<"mode">("PlacementBuildMode");
 const observationId = z.string().regex(/^[0-9a-f]{64}$/);
 const alternative = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() });
 
-/** The host supplies expectedDocumentKey from the selected opening. Evidence stays on the host. */
+/** The host supplies expectedDocumentKey from the selected opening. Evidence stays on the host.
+ * A build that cites a rehearsal names no design of its own: it builds the rehearsal's recipe, so
+ * `level`, `intentJson` and `expectedTerminalIds` come only from a build without one. */
 export const placementBuildInputSchema = z.strictObject({
   action,
   mode: mode.optional(),
-  level: z.string().trim().min(1),
+  level: z.string().trim().min(1).nullish(),
   intentJson: z.string().nullish(),
   expectedTerminalIds: z.array(z.int()).nullish(),
   expectedGeneration: z.string().nullish(),
@@ -24,13 +30,23 @@ export const placementBuildInputSchema = z.strictObject({
   observationId: observationId.nullish(),
 });
 
-export const buildReceiptSchema = z.strictObject({
+/** What the host admitted and bound: the exact native request it sent and the evidence cited. */
+const provenance = {
   receiptId: z.uuid(),
   actionReceiptId: z.string().min(1).nullable(),
   document: documentKeySchema,
   observationId: observationId.nullable(),
   alternative: alternative.nullable(),
   rehearsalRunId: z.uuid().nullable(),
+  request: nativeRequestSchema("placement.build"),
+  seq: z.int().positive(),
+  recordedMs: z.int().nonnegative(),
+};
+
+/** A reply the host could stand behind: consistent with the admitted request and Settled Decision
+ * #1, zero residue, every placed element named by both of its ids. */
+const outcomeReceipt = z.strictObject({
+  ...provenance,
   mode,
   action,
   state: definition<"state">("PlacementBuildState"),
@@ -38,25 +54,24 @@ export const buildReceiptSchema = z.strictObject({
   kept: z.boolean(),
   replaceable: z.boolean(),
   draftRetained: z.boolean(),
-  residueCount: z.int().nonnegative(),
+  residueCount: z.literal(0),
   failureKind: definition<"failureKind">("PlacementFailureKind"),
   reason: z.string().nullable(),
   blocker: z.string().nullable(),
   targetRecheck: definition<"targetRecheck">("PlacementTargetRecheck"),
   jointsVerified: z.boolean(),
   clearanceVerified: z.boolean(),
-  rehearsalComparison: z
-    .strictObject({
-      rehearsalRunId: z.uuid(),
-      matchesClearance: z.boolean(),
-      matchesJoints: z.boolean(),
-      summary: z.string(),
-      differences: z.array(z.string()),
-    })
-    .nullable(),
-  placedElementIds: z.array(z.int()),
-  placedUniqueIds: z.array(z.string().min(1)),
-  seq: z.int().positive(),
-  recordedMs: z.int().nonnegative(),
+  placed: z.array(z.strictObject({ elementId: z.int(), uniqueId: z.string().min(1) })),
 });
+
+/** A reply the host cannot stand behind as success or as clean rollback. Revit's outcome is kept
+ * verbatim with the host's reasons; it is never evidence of either. */
+const incidentReceipt = z.strictObject({
+  ...provenance,
+  state: z.literal("incident"),
+  reasons: z.array(z.string().min(1)).min(1),
+  native: nativeResponseSchema("placement.build"),
+});
+
+export const buildReceiptSchema = z.union([outcomeReceipt, incidentReceipt]);
 export type BuildReceipt = z.infer<typeof buildReceiptSchema>;
