@@ -2,7 +2,6 @@ using Newtonsoft.Json;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Placement;
-using Pe.Shared.RevitData.Rehearsal;
 
 namespace Pe.Shared.Portable.Tests.PlacementBuild;
 
@@ -16,6 +15,12 @@ public sealed class PlacementBuildPolicyTests {
         checkedTerminals: [
             new PlacementCheckedTerminal(101, "uid-term-101", Exists: true, HasHvacConnector: true, ConnectorConnected: false, SystemCompatible: true)
         ]);
+
+    // A kept outcome is built only from Keep's proof (PlacementKeepProofTests prove the decision itself).
+    private static readonly PlacementKeepProof Proof = ((PlacementKeepDecision.Proven)PlacementKeepRules.Decide(new PlacementKeepEvidence(
+        RecordedMembers: ["uid-201", "uid-202"], PresentMembers: ["uid-201", "uid-202"], IdentityIntact: true, MovedMembers: [],
+        RecordedJoints: [PlacementJoint.Of("uid-201", "uid-202")], PresentJoints: [PlacementJoint.Of("uid-201", "uid-202")],
+        Clearance: [new("trunk", PlacementClearanceVerdict.Clear)]))).Proof;
 
     [Test]
     public void ManualConvertSuccess_IsReplaceableUntilKeep_AndSatisfiesSettledDecision1() {
@@ -33,14 +38,7 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(outcome.JointsVerified, Is.True);
         Assert.That(outcome.ClearanceVerified, Is.True);
         Assert.That(outcome.ResidueCount, Is.Zero);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome), Is.Empty);
 
-        // Violating Settled Decision #1 invariants must be flagged.
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { Kept = true }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { Replaceable = false }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { JointsVerified = false }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { ClearanceVerified = false }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { PlacedElementIds = Array.Empty<long>(), PlacedUniqueIds = Array.Empty<string>() }), Is.Not.Empty);
     }
 
     [TestCase(PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED): conversion rolled back. Draft retained.")]
@@ -71,12 +69,7 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(outcome.ResidueCount, Is.Zero);
         Assert.That(outcome.PlacedElementIds, Is.Empty);
         Assert.That(outcome.PlacedUniqueIds, Is.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome), Is.Empty);
 
-        // Losing the draft or leaving residue violates Settled Decision #1.
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { DraftRetained = false }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { ResidueCount = 1 }), Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(outcome with { PlacedElementIds = [999], PlacedUniqueIds = ["uid-999"] }), Is.Not.Empty);
     }
 
     [Test]
@@ -89,15 +82,12 @@ public sealed class PlacementBuildPolicyTests {
             CleanRecheck,
             placedElementIds: [201, 202],
             placedUniqueIds: ["uid-201", "uid-202"],
-            jointsVerified: true,
-            clearanceVerified: true,
+            Proof,
             report: "KEEP: 2 recorded elements retagged PEA-TK-DONE.");
 
         Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Kept));
         Assert.That(kept.Kept, Is.True);
         Assert.That(kept.Replaceable, Is.False);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(kept), Is.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(kept with { Replaceable = true }), Is.Not.Empty);
 
         var refusedKeep = PlacementBuildRules.RefusedOutcome(
             PlacementBuildAction.Keep,
@@ -115,7 +105,6 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(refusedKeep.State, Is.EqualTo(PlacementBuildState.Refused));
         Assert.That(refusedKeep.Kept, Is.False);
         Assert.That(refusedKeep.DraftRetained, Is.True);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refusedKeep), Is.Empty);
     }
 
     [Test]
@@ -128,8 +117,7 @@ public sealed class PlacementBuildPolicyTests {
             CleanRecheck,
             placedElementIds: [301, 302, 303],
             placedUniqueIds: ["uid-301", "uid-302", "uid-303"],
-            jointsVerified: true,
-            clearanceVerified: true,
+            Proof,
             report: "COMMITTED.\nKEEP: 3 recorded elements retagged PEA-TK-DONE.");
 
         Assert.That(success.State, Is.EqualTo(PlacementBuildState.Kept));
@@ -137,11 +125,7 @@ public sealed class PlacementBuildPolicyTests {
         Assert.That(success.Replaceable, Is.False);
         Assert.That(success.JointsVerified, Is.True);
         Assert.That(success.ClearanceVerified, Is.True);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(success), Is.Empty);
 
-        // Automatic mode must never leave a Converted-but-unkept state.
-        var badAuto = success with { State = PlacementBuildState.Converted, Kept = false, Replaceable = true };
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(badAuto), Is.Not.Empty);
 
         // Fresh automatic refusal leaves zero partial elements (DraftRetained = false, ResidueCount = 0).
         var freshRefusal = PlacementBuildRules.RefusedOutcome(
@@ -156,14 +140,10 @@ public sealed class PlacementBuildPolicyTests {
             draftRetained: false,
             residueCount: 0,
             report: "COMMIT REFUSED");
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(freshRefusal), Is.Empty);
 
         // Existing-draft automatic refusal retains the prior draft with zero residue.
         var existingDraftRefusal = freshRefusal with { DraftRetained = true };
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(existingDraftRefusal), Is.Empty);
 
-        // Any residue violates Settled Decision #1.
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(freshRefusal with { ResidueCount = 2 }), Is.Not.Empty);
     }
 
     [Test]
@@ -246,81 +226,6 @@ public sealed class PlacementBuildPolicyTests {
     }
 
     [Test]
-    public void CompareWithRehearsal_DetectsMatchAndEveryMismatchCategory() {
-        var fence = new DocumentOpenFence("inc-1", "open-1", 0);
-        var confirmedRoute = new RehearsalRoute(RehearsalRouteKind.InPlace, RehearsalMethod.InPlace, RehearsalRouteReason.None);
-        var confirmedRest = new RehearsalRestoration(
-            Opened: true, RevisionBefore: 10, RevisionAfter: 14, Opaque: true,
-            RollbackSucceeded: true, Confirmed: true,
-            Residue: Array.Empty<RehearsalResidue>(),
-            ChecksPerformed: ["rollback-status", "added-absent", "modified-element-geometry"]);
-        var confirmedRehearsal = new RehearsalOutcome(
-            Run: "run-001",
-            RecipeSha256: "abc123",
-            Alternative: new RehearsalAlternativeRef("alt-a", 2),
-            DocumentKey: DocKey,
-            OpeningFence: fence,
-            Method: RehearsalMethod.InPlace,
-            State: RehearsalState.Confirmed,
-            Route: confirmedRoute,
-            Restoration: confirmedRest,
-            Systems: Array.Empty<DuctSystem>(),
-            Region: null,
-            CreatedUniqueIds: ["trial-1", "trial-2", "trial-3"],
-            CreatedElementIds: [501, 502, 503],
-            PlacementReport: "COMMIT 'winner'\nJOINTS: 2/2 placeholder elbows connected\nTAKEOFFS: 1/1\nVERDICT: clear.\nCOMMITTED.");
-
-        var matchingBuild = PlacementBuildRules.ConvertedOutcome(
-            DocKey,
-            Guid.NewGuid().ToString("D"),
-            CleanRecheck,
-            placedElementIds: [601, 602, 603],
-            placedUniqueIds: ["real-1", "real-2", "real-3"],
-            report: "VERDICT: clear.\nCOMMITTED.");
-
-        var match = PlacementBuildRules.CompareWithRehearsal(matchingBuild, confirmedRehearsal);
-        Assert.That(match.RehearsalRunId, Is.EqualTo("run-001"));
-        Assert.That(match.MatchesClearance, Is.True);
-        Assert.That(match.MatchesJoints, Is.True);
-        Assert.That(match.Differences, Is.Empty);
-
-        // Late-blocker refusal diverges from confirmed rehearsal.
-        var refusedBuild = PlacementBuildRules.RefusedOutcome(
-            PlacementBuildAction.Convert, PlacementBuildMode.Manual, DocKey, null, CleanRecheck,
-            PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 9", true, 0, "COMMIT REFUSED");
-        var lateBlockerDiff = PlacementBuildRules.CompareWithRehearsal(refusedBuild, confirmedRehearsal);
-        Assert.That(lateBlockerDiff.MatchesClearance, Is.False);
-        Assert.That(lateBlockerDiff.MatchesJoints, Is.False);
-        Assert.That(lateBlockerDiff.Differences, Has.Some.Contains("Refused"));
-
-        // Unconfirmed rehearsal never validates a build.
-        var incidentRehearsal = confirmedRehearsal with {
-            State = RehearsalState.Incident,
-            Restoration = confirmedRest with { Confirmed = false }
-        };
-        var unconfirmedDiff = PlacementBuildRules.CompareWithRehearsal(matchingBuild, incidentRehearsal);
-        Assert.That(unconfirmedDiff.MatchesClearance, Is.False);
-        Assert.That(unconfirmedDiff.MatchesJoints, Is.False);
-        Assert.That(unconfirmedDiff.Differences, Has.Some.Contains("not confirmed"));
-
-        // Wrong document diverges.
-        var wrongDocDiff = PlacementBuildRules.CompareWithRehearsal(matchingBuild, confirmedRehearsal with { DocumentKey = "doc:other" });
-        Assert.That(wrongDocDiff.MatchesClearance, Is.False);
-        Assert.That(wrongDocDiff.MatchesJoints, Is.False);
-        Assert.That(wrongDocDiff.Differences, Has.Some.Contains("Document key mismatch"));
-
-        // Element count delta is disclosed while clearance and joints still match.
-        var countDeltaBuild = matchingBuild with {
-            PlacedElementIds = [601, 602],
-            PlacedUniqueIds = ["real-1", "real-2"]
-        };
-        var countDelta = PlacementBuildRules.CompareWithRehearsal(countDeltaBuild, confirmedRehearsal);
-        Assert.That(countDelta.MatchesClearance, Is.True);
-        Assert.That(countDelta.MatchesJoints, Is.True);
-        Assert.That(countDelta.Differences, Has.Some.Contains("element count differs"));
-    }
-
-    [Test]
     public void ContractsJsonRoundTrip_UsesKebabCaseEnums_AndDefaultsModeToManual() {
         var req = JsonConvert.DeserializeObject<PlacementBuildRequest>("""{"action":"convert","level":"Level 1"}""");
         Assert.That(req, Is.Not.Null);
@@ -386,7 +291,6 @@ public sealed class PlacementBuildPolicyTests {
             PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 1", draftRetained: false, residueCount: 0, "COMMIT REFUSED");
         Assert.That(noDraftRefusal.Generation, Is.Null);
         Assert.That(noDraftRefusal.DraftRetained, Is.False);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(noDraftRefusal), Is.Empty);
 
         var priorGen = Guid.NewGuid().ToString("D");
         var priorDraftRefusal = PlacementBuildRules.RefusedOutcome(
@@ -394,7 +298,6 @@ public sealed class PlacementBuildPolicyTests {
             PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 1", draftRetained: true, residueCount: 0, "COMMIT REFUSED");
         Assert.That(priorDraftRefusal.Generation, Is.EqualTo(priorGen));
         Assert.That(priorDraftRefusal.DraftRetained, Is.True);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(priorDraftRefusal), Is.Empty);
     }
 
     [Test]

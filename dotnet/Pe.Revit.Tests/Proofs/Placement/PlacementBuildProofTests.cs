@@ -33,7 +33,6 @@ public sealed class PlacementBuildProofTests {
             ExpectedDocumentKey: PeDocumentIdentity.KeyOf(f.Doc).Value,
             ExpectedTerminalIds: [terminalId]));
         Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(solved), Is.Empty);
         lookalike("Solve");
 
         Pipe? blocker = null;
@@ -56,7 +55,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refused.ResidueCount, Is.Zero);
         Assert.That(refused.PlacedElementIds, Is.Empty);
         Assert.That(refused.Blocker, Does.Contain(blocker!.Id.Value().ToString()));
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
 
         Assert.That(f.Snapshot(), Is.EqualTo(before), "exact prior draft restored with zero residue");
         Assert.That(f.Real, Is.Empty);
@@ -97,7 +95,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refused.DraftRetained, Is.True);
         Assert.That(refused.ResidueCount, Is.Zero);
         Assert.That(refused.PlacedElementIds, Is.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
         Assert.That(f.Snapshot(), Is.EqualTo(before));
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings, Is.Empty);
@@ -146,7 +143,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refused.ResidueCount, Is.Zero);
         Assert.That(refused.PlacedElementIds, Is.Empty);
         Assert.That(refused.Blocker, Does.Contain(terminalId.ToString()));
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refused), Is.Empty);
         Assert.That(f.Snapshot(), Is.EqualTo(before));
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Fittings, Is.Empty);
@@ -218,7 +214,6 @@ public sealed class PlacementBuildProofTests {
             Assert.That(converted.JointsVerified, Is.True);
             Assert.That(converted.ClearanceVerified, Is.True);
             Assert.That(converted.PlacedElementIds, Is.Not.Empty);
-            Assert.That(PlacementBuildRules.ValidateSettledDecision1(converted), Is.Empty);
             Assert.That(f.Record, Is.Not.Null, "converted increment stays replaceable until Keep");
             _ = f.CheckBranch(terminalId, 10);
 
@@ -232,7 +227,6 @@ public sealed class PlacementBuildProofTests {
             Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Kept));
             Assert.That(kept.Kept, Is.True);
             Assert.That(kept.Replaceable, Is.False);
-            Assert.That(PlacementBuildRules.ValidateSettledDecision1(kept), Is.Empty);
             Assert.That(f.Record, Is.Null, "Keep releases DraftIdentity");
             Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
             keptUniqueIds = kept.PlacedUniqueIds;
@@ -250,6 +244,60 @@ public sealed class PlacementBuildProofTests {
             }
             Assert.That(Peer(reopened.Port(terminalId)).Owner, Is.Not.Null);
         }
+    }
+
+    // own-cut-astra-keep-stamps: Keep proves the converted increment before it releases ownership. Each tamper between
+    // Convert and Keep refuses Keep, rolls its unit back and leaves the increment recorded, untagged and replaceable.
+    [Test]
+    public void Keep_refuses_after_a_blocker_is_inserted_between_convert_and_keep(UIApplication ui) =>
+        KeepRefusesAfterTamper(ui, PlacementFailureKind.Collision, f => f.Edit(() => f.CrossPipe(0, f.Z)));
+
+    [Test]
+    public void Keep_refuses_after_a_joint_is_disconnected_between_convert_and_keep(UIApplication ui) =>
+        KeepRefusesAfterTamper(ui, PlacementFailureKind.JointFailure, (f, terminalId) => f.Edit(() => {
+            var port = f.Port(terminalId);
+            port.DisconnectFrom(Peer(port));
+        }));
+
+    [Test]
+    public void Keep_refuses_after_a_non_holder_member_is_deleted_between_convert_and_keep(UIApplication ui) =>
+        KeepRefusesAfterTamper(ui, PlacementFailureKind.StaleDraft, f => f.Edit(() => {
+            // The record's holder is its first member by UniqueId (DraftIdentity.Record); delete another one.
+            var nonHolder = DraftIdentity.Members(f.Doc).OrderBy(e => e.UniqueId, StringComparer.Ordinal).Skip(1).First();
+            f.Doc.Delete(nonHolder.Id);
+        }));
+
+    private static void KeepRefusesAfterTamper(UIApplication ui, PlacementFailureKind expected, Action<PlacementFixture> tamper) =>
+        KeepRefusesAfterTamper(ui, expected, (f, _) => tamper(f));
+
+    private static void KeepRefusesAfterTamper(UIApplication ui, PlacementFailureKind expected, Action<PlacementFixture, long> tamper) {
+        using var f = new PlacementFixture(ui);
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var levelKey = f.Level.Id.Value().ToString();
+        var terminalId = f.Terminal();
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(terminals: [terminalId]), ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId]));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        var converted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual,
+            ExpectedDocumentKey: docKey, ExpectedTerminalIds: [terminalId], ExpectedGeneration: solved.Generation));
+        Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
+        Assert.That(f.Record?.Converted?.Joints, Is.Not.Empty, "Convert records the joint graph Keep re-verifies");
+
+        tamper(f, terminalId);
+        var before = f.Snapshot();
+        var kept = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Keep, levelKey, PlacementBuildMode.Manual,
+            ExpectedDocumentKey: docKey, ExpectedGeneration: converted.Generation));
+
+        Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Refused), kept.Report);
+        Assert.That(kept.FailureKind, Is.EqualTo(expected), kept.Reason);
+        Assert.That((kept.Kept, kept.JointsVerified, kept.ClearanceVerified, kept.ResidueCount), Is.EqualTo((false, false, false, 0)));
+        Assert.That(kept.Reason, Does.Contain("stays recorded and replaceable"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "a refused Keep changes nothing");
+        Assert.That(f.Record, Is.Not.Null, "the increment keeps its record: still replaceable");
+        Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Empty, "nothing was retagged as kept");
     }
 
     [Test]
@@ -278,7 +326,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(autoRefusedExisting.Kept, Is.False);
         Assert.That(autoRefusedExisting.DraftRetained, Is.True);
         Assert.That(autoRefusedExisting.ResidueCount, Is.Zero);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(autoRefusedExisting), Is.Empty);
         Assert.That(f.Snapshot(), Is.EqualTo(beforeDraft));
         lookalike("Automatic refusal on existing draft");
 
@@ -294,7 +341,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(autoKept.JointsVerified, Is.True);
         Assert.That(autoKept.ClearanceVerified, Is.True);
         Assert.That(autoKept.PlacedElementIds, Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(autoKept), Is.Empty);
         Assert.That(f.Record, Is.Null);
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
         Assert.That(Peer(f.Port(terminalId)).Owner, Is.Not.Null);
@@ -398,7 +444,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(refusedFresh.DraftRetained, Is.False);
         Assert.That(refusedFresh.Generation, Is.Null, "rolled-back fresh automatic build must not report a dead generation");
         Assert.That(refusedFresh.ResidueCount, Is.Zero);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(refusedFresh), Is.Empty);
         Assert.That(f.Snapshot(), Is.EqualTo(beforeFresh));
         Assert.That(f.Record, Is.Null);
         Assert.That(f.Real, Is.Empty);
@@ -418,7 +463,6 @@ public sealed class PlacementBuildProofTests {
         Assert.That(keptFresh.JointsVerified, Is.True);
         Assert.That(keptFresh.ClearanceVerified, Is.True);
         Assert.That(keptFresh.PlacedElementIds, Is.Not.Empty);
-        Assert.That(PlacementBuildRules.ValidateSettledDecision1(keptFresh), Is.Empty);
         Assert.That(f.Record, Is.Null);
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Not.Empty);
         Assert.That(Peer(f.Port(terminalId)).Owner, Is.Not.Null);

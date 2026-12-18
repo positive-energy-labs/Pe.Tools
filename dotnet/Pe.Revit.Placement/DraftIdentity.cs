@@ -119,16 +119,24 @@ internal static class DraftIdentity {
         return (owned, copies);
     }
 
-    /// <summary>Graduates the converted increment: retags exactly its recorded members and drops the record, so
-    /// no later call can replace them. Refuses a placeholder draft or a missing record.</summary>
-    internal static int Keep(Document doc) => KeepMembers(doc).Count;
+    /// <summary>Graduates the converted increment: proves it still stands (KeepProof), then retags exactly its recorded
+    /// members and drops the record, so no later call can replace them. Refuses a placeholder draft, a missing record or
+    /// any failed proof, leaving the increment recorded and replaceable.</summary>
+    internal static int Keep(Document doc) => KeepMembers(doc).Members.Count;
 
-    internal static IReadOnlyList<Element> KeepMembers(Document doc) {
+    internal static (IReadOnlyList<Element> Members, PlacementKeepProof Proof) KeepMembers(Document doc) {
         var draft = Find(doc);
         if (draft?.Members.Any(m => m is Duct { IsPlaceholder: true }) == true)
             throw new PlacementRefusedException("KEEP refused: the draft is not converted. Commit() it first, then Keep().", failureKind: PlacementFailureKind.StaleDraft);
-        if (draft == null || draft.Members.Length == 0)
-            throw new PlacementRefusedException($"KEEP refused: no converted increment is recorded. Commit() first, then Keep().", failureKind: PlacementFailureKind.StaleDraft);
+        if (draft?.Solve is not { } solve || draft.Owned.Count == 0)
+            throw new PlacementRefusedException("KEEP refused: no converted increment is recorded. Commit() first, then Keep().", failureKind: PlacementFailureKind.StaleDraft);
+        // Every recorded member, not only the survivors Find() returns: a member deleted since conversion refuses.
+        var identityIntact = draft.Members.Length == draft.Owned.Count && draft.Digest == Digest(doc, solve, draft.Members);
+        var proof = PlacementKeepRules.Decide(KeepProof.Read(doc, solve, draft.Owned, draft.Members, identityIntact)) switch {
+            PlacementKeepDecision.Proven proven => proven.Proof,
+            PlacementKeepDecision.Refused refused => throw new PlacementRefusedException(refused.Reason, failureKind: refused.Kind, blocker: refused.Blocker),
+            var other => throw new InvalidOperationException($"Unknown keep decision {other}.")
+        };
         foreach (var e in draft.Members) {
             var p = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
             if (p == null || p.IsReadOnly || !p.Set(TK.DoneMarker))
@@ -139,7 +147,7 @@ internal static class DraftIdentity {
         var stamp = Schema.Lookup(MemberSchemaId);
         if (stamp == null || draft.Members.Any(m => !m.DeleteEntity(stamp)))
             throw new PlacementRefusedException("KEEP: a member stamp could not be released.", failureKind: PlacementFailureKind.TransactionFailed);
-        return draft.Members;
+        return (draft.Members, proof);
     }
 
     internal static Connector Target(Document doc, PathDto path) =>

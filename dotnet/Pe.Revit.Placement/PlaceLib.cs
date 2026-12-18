@@ -1,11 +1,10 @@
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
 
-// TK = toolkit core: marker, intent parsing, solve DTOs, resolution helpers, diff.
+// TK = toolkit core: marker, intent resolution, solve DTOs, resolution helpers, diff.
 // Combined toolkit (mep-place): intent front door from mep-solve, placeholder draft medium from
 // mep-sketch, route-grammar feedback from mep-route. Everything is model feet unless a name says In.
 // Config de-hardcoded from the pod: views/level are injected by DuctPlacer, not consts. The solve
@@ -36,120 +35,50 @@ internal static class TK
         }
     }
 
-    // ---------- intent parsing (loose: unknown fields warn, bad values name valid options) ----------
-    // Parses from a JSON STRING (the pod parsed from a file path). `authoritativeLevel` is the
-    // DuctPlacer constructor's level; if the JSON's `level` field mismatches, warn and keep it.
-    public static Intent ParseIntent(Document doc, string json, Level authoritativeLevel)
+    // ---------- intent resolution: the decoded intent (PlacementIntent, the one reader of intent JSON) -> Revit objects ----------
+    // `authoritativeLevel` is the DuctPlacer constructor's level; a mismatching intent level warns and is ignored.
+    public static Intent ParseIntent(Document doc, PlacementIntentSpec spec, Level authoritativeLevel)
     {
-        if (string.IsNullOrWhiteSpace(json))
-            throw new InvalidOperationException("intent JSON is empty. Pass an intent JSON string (schema: see INTENT.md).");
-        JObject jd;
-        try { jd = JObject.Parse(json); }
-        catch (JsonReaderException ex) { throw new InvalidOperationException($"intent JSON is not valid JSON: {ex.Message}"); }
+        var it = new Intent { Name = spec.Name, Level = authoritativeLevel };
+        it.Warnings.AddRange(spec.Warnings);
+        if (spec.Level != null)
         {
-            var root = jd;
-            var it = new Intent();
-            WarnUnknown(it, root, "intent", "name", "level", "system", "trunk", "branches", "constraints");
-
-            it.Name = Str(root, "name") ?? "unnamed";
-
-            // constructor's level is authoritative; a mismatching intent.level only warns.
-            it.Level = authoritativeLevel;
-            var jsonLevel = Str(root, "level");
-            if (jsonLevel != null)
-            {
-                var byName = TryResolveLevel(doc, jsonLevel);
-                if (byName == null)
-                    it.Warnings.Add($"intent.level '{jsonLevel}' not resolvable — using constructor level '{authoritativeLevel.Name}'");
-                else if (byName.Id.Value() != authoritativeLevel.Id.Value())
-                    it.Warnings.Add($"intent.level '{jsonLevel}' ({byName.Name}) differs from constructor level '{authoritativeLevel.Name}' — using the constructor's (authoritative)");
-            }
-
-            it.System = ResolveSystem(doc, Str(root, "system") ?? "Supply Air");
-
-            if (!root.TryGetValue("trunk", out var trunkToken) || trunkToken is not JObject tr)
-                throw new InvalidOperationException("intent.trunk missing. Need: { ductType, size, elevationFt, from:[x,y], to:[x,y] }");
-            WarnUnknown(it, tr, "trunk", "ductType", "size", "elevationFt", "from", "to");
-            it.TrunkType = ResolveDuctType(doc, Str(tr, "ductType") ?? "Rectangular Duct: Mitered Elbows / Taps");
-            var size = ParseRectSize(Str(tr, "size") ?? "12x8");
-            it.TrunkWFt = size.Item1; it.TrunkHFt = size.Item2;
-            it.TrunkElevFt = Num(tr, "elevationFt") ?? 9.0;
-            var f = ResolvePoint(doc, tr, "from"); it.FromX = f.Item1; it.FromY = f.Item2; it.FromElementId = f.Item3;
-            var t2 = ResolvePoint(doc, tr, "to"); it.ToX = t2.Item1; it.ToY = t2.Item2; it.ToElementId = t2.Item3;
-
-            if (root.TryGetValue("branches", out var branchesToken) && branchesToken is JObject br)
-            {
-                WarnUnknown(it, br, "branches", "ductType", "sizeIn", "terminals", "connect");
-                it.BranchType = ResolveDuctType(doc, Str(br, "ductType") ?? "Round Duct: Taps");
-                it.BranchDiaFt = (Num(br, "sizeIn") ?? 8.0) / 12.0;
-                it.Connect = Bool(br, "connect") ?? true;
-                if (br.TryGetValue("terminals", out var terminalsToken) && terminalsToken is JArray terms)
-                    foreach (var value in terms) it.Terminals.Add(value.Value<long>());
-            }
-            else it.BranchType = ResolveDuctType(doc, "Round Duct: Taps");
-
-            if (root.TryGetValue("constraints", out var constraintsToken) && constraintsToken is JObject cs)
-            {
-                WarnUnknown(it, cs, "constraints", "clearanceIn", "maxBends", "gridFt", "keepOut");
-                it.ClearanceFt = (Num(cs, "clearanceIn") ?? 2.0) / 12.0;
-                it.MaxBends = (int)(Num(cs, "maxBends") ?? 8);
-                it.GridFt = Num(cs, "gridFt") ?? 0.5;
-                if (cs.TryGetValue("keepOut", out var keepOutToken) && keepOutToken is JArray ko)
-                    foreach (var value in ko)
-                    {
-                        var k = (JObject)value;
-                        var mn = (JArray)k["min"]!; var mx = (JArray)k["max"]!;
-                        it.KeepOut.Add(new double[] { mn[0]!.Value<double>(), mn[1]!.Value<double>(), mx[0]!.Value<double>(), mx[1]!.Value<double>() });
-                        it.KeepOutNames.Add(Str(k, "name") ?? $"keepOut{it.KeepOut.Count}");
-                    }
-            }
-            return it;
+            var byName = TryResolveLevel(doc, spec.Level);
+            if (byName == null)
+                it.Warnings.Add($"intent.level '{spec.Level}' not resolvable — using constructor level '{authoritativeLevel.Name}'");
+            else if (byName.Id.Value() != authoritativeLevel.Id.Value())
+                it.Warnings.Add($"intent.level '{spec.Level}' ({byName.Name}) differs from constructor level '{authoritativeLevel.Name}' — using the constructor's (authoritative)");
         }
-    }
-
-    static void WarnUnknown(Intent it, JObject obj, string where, params string[] known)
-    {
-        foreach (var property in obj.Properties())
-            if (!known.Contains(property.Name, StringComparer.OrdinalIgnoreCase))
-                it.Warnings.Add($"{where}.{property.Name}: unknown field ignored (known: {string.Join(",", known)})");
-    }
-
-    static string Str(JObject obj, string name)
-        => obj.TryGetValue(name, out var value) && value.Type == JTokenType.String ? value.Value<string>() : null;
-
-    static double? Num(JObject obj, string name)
-        => obj.TryGetValue(name, out var value) && value.Type is JTokenType.Integer or JTokenType.Float
-            ? value.Value<double>() : (double?)null;
-
-    static bool? Bool(JObject obj, string name)
-        => obj.TryGetValue(name, out var value) && value.Type == JTokenType.Boolean
-            ? value.Value<bool>() : (bool?)null;
-
-    static (double, double) ParseRectSize(string s)
-    {
-        var parts = s.ToLowerInvariant().Replace("\"", "").Split('x');
-        if (parts.Length != 2 || !double.TryParse(parts[0], out var w) || !double.TryParse(parts[1], out var h))
-            throw new InvalidOperationException($"trunk.size '{s}' unreadable. Use inches as \"WxH\", e.g. \"12x8\".");
-        return (w / 12.0, h / 12.0);
-    }
-
-    static (double, double, long?) ResolvePoint(Document doc, JObject parent, string name)
-    {
-        if (!parent.TryGetValue(name, out var value))
-            throw new InvalidOperationException($"trunk.{name} missing. Use [x,y] in model feet or {{\"element\": <id>}}.");
-        if (value is JArray points && points.Count >= 2)
-            return (points[0]!.Value<double>(), points[1]!.Value<double>(), null);
-        if (value is JObject point && point.TryGetValue("element", out var idToken))
+        it.System = ResolveSystem(doc, spec.System);
+        it.TrunkType = ResolveDuctType(doc, spec.Trunk.DuctType);
+        it.TrunkWFt = spec.Trunk.WidthIn / 12.0; it.TrunkHFt = spec.Trunk.HeightIn / 12.0;
+        it.TrunkElevFt = spec.Trunk.ElevationFt;
+        (it.FromX, it.FromY, it.FromElementId) = ResolvePoint(doc, spec.Trunk.From, "from");
+        (it.ToX, it.ToY, it.ToElementId) = ResolvePoint(doc, spec.Trunk.To, "to");
+        it.BranchType = ResolveDuctType(doc, spec.BranchType);
+        it.BranchDiaFt = spec.BranchSizeIn / 12.0;
+        it.Connect = spec.Connect;
+        it.Terminals.AddRange(spec.Terminals);
+        it.ClearanceFt = spec.ClearanceIn / 12.0;
+        it.MaxBends = spec.MaxBends;
+        it.GridFt = spec.GridFt;
+        foreach (var box in spec.KeepOut)
         {
-            var idv = idToken.Value<long>();
-            var el = doc.GetElement(idv.ToElementId());
-            if (el == null) throw new InvalidOperationException($"trunk.{name}.element {idv} not found in model.");
-            if (el.Location is LocationPoint lp) return (lp.Point.X, lp.Point.Y, idv);
-            var bb = el.get_BoundingBox(null);
-            if (bb == null) throw new InvalidOperationException($"trunk.{name}.element {idv} has no location/bbox.");
-            return ((bb.Min.X + bb.Max.X) / 2, (bb.Min.Y + bb.Max.Y) / 2, idv);
+            it.KeepOut.Add(new[] { box.MinX, box.MinY, box.MaxX, box.MaxY });
+            it.KeepOutNames.Add(box.Name);
         }
-        throw new InvalidOperationException($"trunk.{name} must be [x,y] or {{\"element\": id}}.");
+        return it;
+    }
+
+    static (double, double, long?) ResolvePoint(Document doc, PlacementIntentPoint point, string name)
+    {
+        if (point.ElementId is not { } idv) return (point.X, point.Y, null);
+        var el = doc.GetElement(idv.ToElementId());
+        if (el == null) throw new InvalidOperationException($"trunk.{name}.element {idv} not found in model.");
+        if (el.Location is LocationPoint lp) return (lp.Point.X, lp.Point.Y, idv);
+        var bb = el.get_BoundingBox(null);
+        if (bb == null) throw new InvalidOperationException($"trunk.{name}.element {idv} has no location/bbox.");
+        return ((bb.Min.X + bb.Max.X) / 2, (bb.Min.Y + bb.Max.Y) / 2, idv);
     }
 
     public static Level? TryResolveLevel(Document doc, string q)
@@ -196,24 +125,6 @@ internal static class TK
         var all = new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystemType)).Cast<MechanicalSystemType>().ToList();
         var hits = all.Where(s => s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         throw new InvalidOperationException($"system '{q}' matched {hits.Count} of: {string.Join(", ", all.Select(s => s.Name))}");
-    }
-
-    /// <summary>Inspects target metadata (system name, terminal IDs, connect flag) from intent JSON without mutating.</summary>
-    public static bool TryInspectIntentTargets(
-        string json,
-        out string systemName,
-        out List<long> terminals,
-        out bool connect,
-        out string? error
-    ) {
-        try {
-            var spec = PlacementIntent.Decode(json);
-            (systemName, terminals, connect, error) = (spec.System, spec.Terminals.ToList(), spec.Connect, null);
-            return true;
-        } catch (PlacementIntentException ex) {
-            (systemName, terminals, connect, error) = ("Supply Air", new List<long>(), true, ex.Message);
-            return false;
-        }
     }
 
     public static DuctType ResolveDuctType(Document doc, string q)
@@ -301,7 +212,19 @@ public sealed class SolveDto
     public long? FromElementId { get; set; }   // trunk endpoints declared as {"element": id}
     public long? ToElementId { get; set; }
     public List<string> Report { get; set; } = new List<string>();
+    public ConvertedDto? Converted { get; set; }   // set when the draft converts; what Keep re-verifies (KeepProof)
 }
+
+/// <summary>What a conversion proved, recorded with the converted increment so Keep can prove it still holds.</summary>
+public sealed class ConvertedDto
+{
+    public List<string[]> Joints { get; set; } = new List<string[]>();            // [uniqueIdA, uniqueIdB], ordinal-sorted pairs
+    public List<MemberGeometryDto> Geometry { get; set; } = new List<MemberGeometryDto>();
+    public List<LivePathDto> Live { get; set; } = new List<LivePathDto>();        // the centrelines the post-commit check cleared
+}
+
+public sealed class MemberGeometryDto { public string UniqueId { get; set; } = ""; public double[] Points { get; set; } = []; }
+public sealed class LivePathDto { public string Key { get; set; } = ""; public double[][] Points { get; set; } = []; }
 
 public sealed class PathDto
 {
