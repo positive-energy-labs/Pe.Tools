@@ -65,24 +65,39 @@ export function AlternativeDetail(p: {
 }) {
   const document = p.event.scope.document;
   const base = useWorkAgainstBase(document, p.target);
-  const alternative = { kind: "alternative", alternativeId: p.target.id } as const;
+  // The event's own revision (0 for its fork): what this mark is about, here and in Compare.
+  const alternative = {
+    kind: "alternative",
+    alternativeId: p.target.id,
+    revision: p.target.revision,
+  } as const;
   const changes = base?.result?.diff.workChanges ?? [];
-  const rehearsal = base?.result?.right.rehearsals.find((r) => r.answering);
   return (
-    <div
-      className="grid max-w-md gap-1 p-gutter text-small wrap-anywhere"
-      data-alternative-detail={p.target.id}
-      data-rejected={p.target.reason ? "true" : "false"}
-    >
+    <div className="grid min-w-0 gap-1 text-small" data-alternative-detail={p.target.id}>
       <span className="font-strong">
         {p.event.label} · r{p.target.revision}
       </span>
-      {p.target.reason ? (
-        <span data-tone="alarm" data-rejection>
-          Rejected: {p.target.reason}
-        </span>
+      {/* What this revision's kept evidence says, as the host read it. Evidence is never a decision. */}
+      {p.target.evidence.length ? (
+        p.target.evidence.map((e) => (
+          <span
+            key={`${e.kind}:${e.subject}`}
+            data-evidence={e.kind}
+            data-tone={
+              e.kind === "unreadable-input"
+                ? "caution"
+                : e.kind === "blocked-crossing" || e.state === "refused" || e.state === "incident"
+                  ? "alarm"
+                  : undefined
+            }
+          >
+            {e.text}
+          </span>
+        ))
       ) : (
-        <span className="text-ink-2">Not rejected: no blocked pin or refused rehearsal kept</span>
+        <span className="text-ink-2" data-evidence="none">
+          No blocked crossing, unreadable input or rehearsal kept for this revision
+        </span>
       )}
       <span>
         Forked from History point{" "}
@@ -122,11 +137,6 @@ export function AlternativeDetail(p: {
           ) : (
             <span className="text-ink-2">Same Work as its base point</span>
           )}
-          <span>
-            {rehearsal
-              ? `Rehearsal ${rehearsal.state}${rehearsal.reason ? `: ${rehearsal.reason}` : ""}`
-              : "No rehearsal answers this revision"}
-          </span>
         </div>
       )}
       <a
@@ -141,10 +151,7 @@ export function AlternativeDetail(p: {
 
 export function SyncDetail(p: { event: ShellTimelineEvent; previous: string | null }) {
   return (
-    <div
-      className="grid max-w-md gap-1 p-gutter text-small wrap-anywhere"
-      data-sync-detail={p.event.source.id}
-    >
+    <div className="grid min-w-0 gap-1 text-small" data-sync-detail={p.event.source.id}>
       <span className="font-strong">{p.event.label}</span>
       {p.event.detail && <span>{p.event.detail}</span>}
       {p.previous ? (

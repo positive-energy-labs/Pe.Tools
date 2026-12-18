@@ -576,7 +576,7 @@ export async function actCapability(
             payload,
             docTarget ? { session: docTarget.session, target: docTarget } : undefined,
           )
-      : isTsOnlyOperationKey(operation)
+      : isTsOnlyOperationKey(operation) && !docTarget
         ? { kind: "host" }
         : (docTarget ?? (await resolveSession()));
     if (admissionTarget.kind === "document" && !("fence" in admissionTarget))

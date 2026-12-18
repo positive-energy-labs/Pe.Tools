@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { documentKeySchema, type StatelessRead } from "@pe/host-contracts/agent";
 import { NO_INPUTS } from "@pe/host-core/selection";
-import { CheckpointHistory } from "@pe/host-core";
+import { CheckpointHistory, FactClock } from "@pe/host-core";
 import { checkpointHistoryLayer } from "@pe/host-core/history";
 import { workRoutesLayer } from "@pe/host-core/journal";
 import { spaceObservationsLayer } from "@pe/host-core/space";
@@ -64,6 +64,7 @@ const bench = Effect.scoped(
           desktopAuthorityDbLayer(join(bundle, "pe.db"), { walCheckpointInterval: "250 millis" }),
           desktopBlobStoreLayer(bundle),
           workRoutesLayer,
+          FactClock.layer(),
         ),
       ),
     );

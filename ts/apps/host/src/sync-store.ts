@@ -104,8 +104,42 @@ const getSyncOccurrence = Effect.fn("SyncHandoff.get")(function* (id: string) {
 });
 
 /**
+ * Whether a sync's capture can be served now: `retained` (bytes in the durable `BlobStore`, verified on
+ * read), `none` (Revit retained nothing), or the retained bytes are `missing` or `corrupt`. The one
+ * answer the Timeline and every compare share, so a lost blob is never "changed content" in one and a
+ * gap in the other.
+ */
+export type CaptureState = "retained" | "none" | "missing" | "corrupt";
+const captureOf = Effect.fn("SyncHandoff.capture")(function* (record: SyncOccurrence) {
+  if (!record.capture.blob) return { state: "none" as const, bytes: null };
+  const blobs = yield* BlobStore;
+  const read = yield* blobs.get(record.capture.blob.sha256 as Sha256).pipe(
+    Effect.map(Option.getOrNull),
+    Effect.catchIf(
+      (e) => e.code === "corrupt",
+      () => Effect.succeed("corrupt" as const),
+    ),
+    Effect.mapError(() => refused("sync.unavailable", 503, "Sync capture bytes could not be read")),
+  );
+  return read === null
+    ? { state: "missing" as const, bytes: null }
+    : read === "corrupt"
+      ? { state: "corrupt" as const, bytes: null }
+      : { state: "retained" as const, bytes: read };
+});
+/** Why a sync has no capture to compare, in its own words. */
+export const captureGapReason = (
+  record: SyncOccurrence,
+  state: Exclude<CaptureState, "retained">,
+) =>
+  state === "none"
+    ? `This sync retained no capture (${record.capture.outcome}${record.capture.reason ? `: ${record.capture.reason}` : ""}).`
+    : `The retained capture bytes are ${state}.`;
+
+/**
  * The Timeline's sync rows for these document keys, each joined to the Space observations taken at
- * exactly its `After` basis (all four fields, `SpaceObservations.getByBasis`). Never joined by time.
+ * exactly its `After` basis (all four fields, `SpaceObservations.getByBasis`) and with its capture's
+ * state now. Never joined by time.
  */
 export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
   documents: ReadonlyArray<DocumentKey>,
@@ -113,10 +147,14 @@ export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
   const observations = yield* SpaceObservations;
   const found = (yield* Effect.forEach(documents, listSyncOccurrences)).flat();
   return yield* Effect.forEach(found, (occurrence) =>
-    observations.getByBasis(occurrence.after).pipe(
-      Effect.map((records) => ({
+    Effect.all({
+      records: observations.getByBasis(occurrence.after),
+      capture: captureOf(occurrence),
+    }).pipe(
+      Effect.map(({ records, capture }) => ({
         occurrence,
         observations: records.map((r) => r.observationId as string),
+        capture: capture.state,
       })),
     ),
   );
@@ -140,17 +178,31 @@ export type SyncCompareResult =
 
 /**
  * Compare two sync captures by occurrence ID, from host storage only (zero Revit calls). A side whose
- * capture was not retained or whose bytes are missing or corrupt is a dated gap; mixed scopes refuse.
+ * capture was not retained or whose bytes are missing or corrupt is a dated gap; syncs of two Sources
+ * (two central models) and mixed scopes refuse.
  */
 export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function* (
   beforeId: string,
   afterId: string,
 ): Effect.fn.Return<SyncCompareResult, Refused, AuthorityDb | BlobStore> {
-  const blobs = yield* BlobStore;
   const sides: Array<{ record: SyncOccurrence; digest: ElementVersionDigest }> = [];
   const gaps: SyncCompareGap[] = [];
-  for (const id of [beforeId, afterId]) {
-    const found = yield* getSyncOccurrence(id);
+  const records = [
+    [beforeId, yield* getSyncOccurrence(beforeId)],
+    [afterId, yield* getSyncOccurrence(afterId)],
+  ] as const;
+  // Unique IDs join only inside one model: two locals of one central share its Source; an unrelated
+  // document's identical IDs are not the same elements.
+  const [first, second] = records.flatMap(([, found]) =>
+    Option.isSome(found) ? [found.value] : [],
+  );
+  if (first && second && first.after.source !== second.after.source)
+    return yield* refused(
+      "selection.document-mismatch",
+      409,
+      `Sync ${beforeId} is of Source ${first.after.source} and sync ${afterId} of Source ${second.after.source}: two models' syncs do not compare.`,
+    );
+  for (const [id, found] of records) {
     if (Option.isNone(found)) {
       gaps.push({
         occurrenceId: id,
@@ -160,26 +212,14 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
       continue;
     }
     const record = found.value;
-    const gap = (reason: string) => gaps.push({ occurrenceId: id, at: record.at, reason });
-    if (!record.capture.blob) {
-      gap(
-        `This sync retained no capture (${record.capture.outcome}${record.capture.reason ? `: ${record.capture.reason}` : ""}).`,
-      );
-      continue;
-    }
-    const bytes = yield* blobs.get(record.capture.blob.sha256 as Sha256).pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.catchIf(
-        (e) => e.code === "corrupt",
-        () => Effect.succeed("corrupt" as const),
-      ),
-      Effect.mapError(() =>
-        refused("sync.unavailable", 503, "Sync capture bytes could not be read"),
-      ),
-    );
-    if (bytes === undefined) gap("The retained capture bytes are missing.");
-    else if (bytes === "corrupt") gap("The retained capture bytes are corrupt.");
-    else sides.push({ record, digest: decodeDigest(bytes) });
+    const capture = yield* captureOf(record);
+    if (capture.state === "retained") sides.push({ record, digest: decodeDigest(capture.bytes) });
+    else
+      gaps.push({
+        occurrenceId: id,
+        at: record.at,
+        reason: captureGapReason(record, capture.state),
+      });
   }
   if (gaps.length) return { status: "gap", gaps };
   const [before, after] = sides as [(typeof sides)[0], (typeof sides)[0]];

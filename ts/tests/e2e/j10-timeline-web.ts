@@ -251,12 +251,22 @@ async function agreeWithPea(page: BrowserPage, hostOrigin: string, left: string,
     for (const [side, value] of [
       [row.left, m.left],
       [row.right, m.right],
-    ] as const)
-      if (value && typeof value === "object" && "verdict" in value && value.verdict)
-        assert.ok(
-          side.includes(String(value.verdict)),
-          `${m.kind} cell ${side} names ${value.verdict}`,
-        );
+    ] as const) {
+      // A pin or rehearsal names its verdict; a spatial side nests it in its whole answer.
+      const verdict =
+        value && typeof value === "object"
+          ? "verdict" in value
+            ? value.verdict
+            : "answer" in value &&
+                value.answer &&
+                typeof value.answer === "object" &&
+                "verdict" in value.answer
+              ? value.answer.verdict
+              : null
+          : null;
+      if (verdict)
+        assert.ok(side.includes(String(verdict)), `${m.kind} cell ${side} names ${verdict}`);
+    }
   }
   return { request: web.request, result: cli, rows, measures };
 }
@@ -299,7 +309,7 @@ try {
   current = opened;
   const fansLive = `${origin}/fans?place=${seed.place}`;
 
-  /* ── 1. Timeline: why Alternative B was rejected, as the host says and Pea reads ─────────── */
+  /* ── 1. Timeline: what Alternative B's kept evidence says, as the host says and Pea reads ── */
   await page.send("Page.navigate", { url: fansLive });
   const B = seed.alternatives.B;
   const markB = `[data-timeline="mark"][data-source="${B.id}"] button`;
@@ -313,16 +323,46 @@ try {
     "B's provenance",
     async () => !!(await text(page, `${detail} [data-alternative-work]`)),
   );
-  const rejection = (await text(page, `${detail} [data-rejection]`))!;
+  const evidence = await evaluate<string[]>(
+    page,
+    (sel) =>
+      JSON.stringify(
+        [...document.querySelectorAll(`${sel} [data-evidence]`)].map((e) =>
+          (e as HTMLElement).innerText.trim(),
+        ),
+      ),
+    detail,
+  );
   const bWork = (await text(page, `${detail} [data-alternative-work]`))!;
   const timeline = await pea(hostOrigin, "http:reads.value", {
     body: { read: "shell.timeline", args: { document: DOC } },
   });
   const events: any[] = timeline.value.events;
   const forkB = events.find((e) => e.kind === "alternative-fork" && e.target?.id === B.id);
-  assert.ok(forkB?.target.reason, "Pea's Timeline names B's rejection");
-  assert.equal(rejection, `Rejected: ${forkB.target.reason}`);
-  assert.match(rejection, new RegExp(`full-blocked by ${seed.obstruction}`));
+  // The mark's own revision: the fork is revision 0, kept with B's crossing pin.
+  const peaEvidence: string[] = forkB.target.evidence.map((e: any) => e.text);
+  assert.deepEqual(evidence, peaEvidence, "the mark shows the evidence Pea's Timeline reads");
+  assert.ok(
+    forkB.target.evidence.some(
+      (e: any) => e.kind === "blocked-crossing" && e.text.includes(seed.obstruction),
+    ),
+    "B's kept crossing is blocked by the duct",
+  );
+  // What the mark's revision changed against its point, as Pea's compare says it.
+  const markVsPoint = await pea(hostOrigin, "decision.compare", {
+    document: DOC,
+    left: { kind: "point", pointId: seed.point },
+    right: { kind: "alternative", alternativeId: B.id, revision: forkB.target.revision },
+  });
+  const markLines = markVsPoint.diff.workChanges.flatMap((c: any) =>
+    c.changed.map(
+      (d: any) =>
+        `${c.key.route} › ${d.path.join(" › ")}: ${valueText(d.left)} → ${valueText(d.right)}`,
+    ),
+  );
+  if (markLines.length) for (const line of markLines) assert.ok(bWork.includes(line), bWork);
+  else assert.ok(bWork.includes("Same Work as its base point"), bWork);
+  // B's latest revision carries its duct change: 1200 → 900, as Pea compares it.
   const bVsPoint = await pea(hostOrigin, "decision.compare", {
     document: DOC,
     left: { kind: "point", pointId: seed.point },
@@ -333,9 +373,14 @@ try {
     ductChange.changed.map((c: any) => [c.left, c.right]),
     [[1200, 900]],
   );
-  assert.ok(bWork.includes("velocitySupplyFpm › edit › value: 1200 → 900"), bWork);
   await shot(page, OUT, "j10-1-timeline.png");
-  verdict.timeline = { rejection, work: bWork, peaReason: forkB.target.reason };
+  verdict.timeline = {
+    revision: forkB.target.revision,
+    evidence,
+    peaEvidence,
+    work: bWork,
+    peaWork: markLines,
+  };
 
   /* ── 2. The History point, read-only: recorded Work, never live ──────────────────────────── */
   const pointMark = `[data-timeline="mark"][data-event="history-point"] a`;
@@ -430,7 +475,11 @@ try {
   await choose(page, "Offline spatial check", /^Sweep UniqueId:duct-uid-202/);
   const ab = await agreeWithPea(page, hostOrigin, altSide(A), altSide(B));
   const spatial = ab.result.diff.measurementChanges.find((m: any) => m.kind === "spatial");
-  assert.deepEqual([spatial.left.verdict, spatial.right.verdict], ["full-blocked", "full-blocked"]);
+  // A spatial side is { status, gap, answer }: the whole clearance answer, timings removed.
+  assert.deepEqual(
+    [spatial.left.answer?.verdict, spatial.right.answer?.verdict],
+    ["full-blocked", "full-blocked"],
+  );
   const abFans = ab.rows.find((r) => r.route === "fans" && r.path === JSON.stringify(FAN_PATH));
   assert.deepEqual([abFans?.left, abFans?.right], ["650", "400"]);
   const abUrl = await url(page);

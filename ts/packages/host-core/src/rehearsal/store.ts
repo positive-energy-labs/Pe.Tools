@@ -32,6 +32,9 @@ import { padSeq } from "../history/answer-timeline.ts";
 import { AuthorityDb, type CoreDb, type Sync } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "../space/observations.ts";
+import type { FactClock } from "../reads/fact-clock.ts";
+import { makeMovedFacts } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import {
   rehearsalRunSchema,
   trialElementsSchema,
@@ -147,6 +150,8 @@ const offRecipe = (run: RehearsalRecord, mismatch: Refused): RehearsalRecord =>
 const makeRehearsalOutcomes = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
   const observations = yield* SpaceObservations;
+  // A recorded run moves its document's Timeline (`feedDep.document`).
+  const moved = yield* makeMovedFacts;
 
   const read = <A>(label: string, f: (db: CoreDb) => Sync<A>) =>
     authority.read(f).pipe(Effect.mapError(unavailable(label)));
@@ -199,6 +204,7 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
           })
           .returning({ key: historyKv.key })
           .all();
+        moved(tx, [feedDep.document(row.document)], recordedMs);
         return { kind: "stored" as const, row: { ...row, observationId: null }, mismatch };
       })
       .pipe(Effect.mapError(unavailable("Rehearsal outcome could not be committed")));
@@ -289,5 +295,5 @@ const makeRehearsalOutcomes = Effect.gen(function* () {
 export const rehearsalOutcomesLayer: Layer.Layer<
   RehearsalOutcomes,
   never,
-  AuthorityDb | SpaceObservations
+  AuthorityDb | FactClock | SpaceObservations
 > = Layer.effect(RehearsalOutcomes, makeRehearsalOutcomes);

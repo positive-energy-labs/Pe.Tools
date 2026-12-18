@@ -8,5 +8,6 @@ export * from "./door.ts";
 export * from "./compose.ts";
 export { FactClock, makeFactClock, type FactClockService } from "./reads/fact-clock.ts";
 export { documentFreshnessVersion, sessionFreshnessVersion } from "./fleet/revit-read.ts";
+export * from "./build/index.ts";
 export * from "./space/index.ts";
 export * from "./selection/index.ts";

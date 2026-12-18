@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { Chip } from "@pe/ui/write";
 import {
+  clearanceOf,
   crossingHref,
   feet,
   isUnset,
@@ -30,15 +31,18 @@ const statusWords: Record<Status, string> = {
   "left-only": "left only",
   "right-only": "right only",
 };
-const originWords = {
-  observed: "Observed",
-  proposed: "Proposed · unbuilt",
-  rehearsed: "Rehearsed in Revit",
+const originWords = { observed: "Observed", proposed: "Proposed · unbuilt" } as const;
+const standingTone = {
+  confirmed: "done",
+  cancelled: "caution",
+  refused: "alarm",
+  incident: "alarm",
 } as const;
 
 /** One side's identity: what it is, when it was sealed or read, and what it cannot show. */
 export function SideHeading({ view, place }: { view: SideView; place: "left" | "right" }) {
-  const { side, rehearsals } = view;
+  const { side, rehearsals, scheduleReadings } = view;
+  const unverified = scheduleReadings.filter((r) => r.state !== "verified");
   return (
     <section
       aria-label={`${place === "left" ? "Left" : "Right"} side`}
@@ -48,6 +52,11 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
       <h2 className="m-0 font-strong">{side.label}</h2>
       <div className="flex flex-wrap items-baseline gap-1">
         <Chip dashed={side.origin !== "observed"}>{originWords[side.origin]}</Chip>
+        {side.rehearsalStanding && (
+          <Chip tone={standingTone[side.rehearsalStanding]}>
+            Rehearsal {side.rehearsalStanding}
+          </Chip>
+        )}
         <span className="text-ink-2">
           {side.selection.kind === "live" ? "Read" : "Sealed"}{" "}
           {new Date(side.atMs).toLocaleString()}
@@ -71,6 +80,12 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
           {r.restorationConfirmed ? "restoration confirmed" : "restoration unconfirmed"}
         </span>
       ))}
+      {scheduleReadings.length > 0 && (
+        <span className="text-ink-2" data-compare-readings={scheduleReadings.length}>
+          Schedule readings kept: {scheduleReadings.length - unverified.length} verified
+          {unverified.map((r) => ` · ${r.id} ${r.state}`).join("")}
+        </span>
+      )}
       {side.gaps.map((gap) => (
         <span key={`${gap.subject}:${gap.reason}`} role="status" data-tone="caution">
           Gap · {gap.subject}: {gap.reason}
@@ -103,7 +118,11 @@ function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): 
   for (const leaf of right === undefined ? [] : workLeaves(right))
     put(leaf.path, "right", leaf.value);
   // A difference the leaf list folds away (a stamp, a whole subtree) still shows, as the host said.
-  const folded = (path: readonly (string | number)[]) => !rows.has(JSON.stringify(path));
+  // A path the leaves already list at or under it (a whole Work or subtree) is not drawn twice.
+  const folded = (path: readonly (string | number)[]) =>
+    ![...rows.values()].some(
+      (row) => row.path.length >= path.length && path.every((part, i) => row.path[i] === part),
+    );
   for (const c of (change?.changed ?? []).filter((c) => folded(c.path))) {
     put(c.path, "left", c.left);
     put(c.path, "right", c.right);
@@ -112,7 +131,17 @@ function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): 
     put(c.path, "right", c.right);
   for (const c of (change?.removed ?? []).filter((c) => folded(c.path)))
     put(c.path, "left", c.left);
-  return [...rows.values()];
+  // A leaf held on one side only is that side's, even when the host names only its parent path
+  // (a whole Work or subtree added or removed): never "same" beside an absent side.
+  return [...rows.values()].map((row) =>
+    row.status !== "same"
+      ? row
+      : row.right === undefined
+        ? { ...row, status: "left-only" }
+        : row.left === undefined
+          ? { ...row, status: "right-only" }
+          : row,
+  );
 }
 
 const cell = (present: boolean, value: unknown) => (present ? valueText(value) : "absent");
@@ -161,10 +190,18 @@ export function WorkTables({ result }: { result: CompareResult }) {
               <table className="w-full text-small">
                 <thead>
                   <tr>
-                    <th scope="col">Field</th>
-                    <th scope="col">Left</th>
-                    <th scope="col">Right</th>
-                    <th scope="col">Difference</th>
+                    <th scope="col" className="px-2">
+                      Field
+                    </th>
+                    <th scope="col" className="px-2">
+                      Left
+                    </th>
+                    <th scope="col" className="px-2">
+                      Right
+                    </th>
+                    <th scope="col" className="px-2">
+                      Difference
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -174,14 +211,17 @@ export function WorkTables({ result }: { result: CompareResult }) {
                       data-change={row.status}
                       data-path={JSON.stringify(row.path)}
                     >
-                      <td>{pathText(row.path)}</td>
-                      <td className="font-mono" data-side="left">
+                      <td className="px-2">{pathText(row.path)}</td>
+                      <td className="px-2 font-mono" data-side="left">
                         {cell(!!l && row.status !== "right-only", row.left)}
                       </td>
-                      <td className="font-mono" data-side="right">
+                      <td className="px-2 font-mono" data-side="right">
                         {cell(!!r && row.status !== "left-only", row.right)}
                       </td>
-                      <td data-tone={row.status === "same" ? undefined : "caution"}>
+                      <td
+                        className="px-2"
+                        data-tone={row.status === "same" ? undefined : "caution"}
+                      >
                         {statusWords[row.status]}
                       </td>
                     </tr>
@@ -205,15 +245,8 @@ const standing = z.object({
   state: z.string(),
   reason: z.string().nullable(),
 });
-const spatial = z.union([
-  z.object({
-    status: z.literal("answered"),
-    verdict: z.string().nullable(),
-    minClearanceFt: z.number().nullable(),
-    obstructions: z.array(z.string()),
-  }),
-  z.object({ status: z.literal("gap"), gap: z.unknown() }),
-]);
+/** The spatial side as measured: the whole answer of the question's kind, or its gap. */
+const spatial = z.object({ status: z.string(), gap: z.unknown(), answer: z.unknown() });
 
 /** One measured value in words; a side that does not hold it says so, never "clear". */
 function measuredText(kind: "pin" | "rehearsal" | "spatial", value: unknown): string {
@@ -236,13 +269,16 @@ function measuredText(kind: "pin" | "rehearsal" | "spatial", value: unknown): st
     if (!s) return valueText(value);
     return s.state === "none" ? "never rehearsed" : `${s.state}${s.reason ? `: ${s.reason}` : ""}`;
   }
-  const answer = spatial.safeParse(value).data;
-  if (!answer) return valueText(value);
-  if (answer.status === "gap") return `gap · ${valueText(answer.gap)}`;
+  const measured = spatial.safeParse(value).data;
+  if (!measured) return valueText(value);
+  if (measured.status !== "answered") return `${measured.status} · ${valueText(measured.gap)}`;
+  const clearance = clearanceOf(measured.answer);
+  if (!clearance) return valueText(measured.answer);
+  const blockers = obstructionNames(clearance.obstructions);
   return [
-    answer.verdict ?? "no verdict",
-    feet(answer.minClearanceFt),
-    answer.obstructions.length ? `blocked by ${answer.obstructions.join(", ")}` : null,
+    clearance.verdict,
+    feet(clearance.minClearanceFt),
+    blockers.length ? `blocked by ${blockers.join(", ")}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -270,10 +306,18 @@ export function MeasureTable({ result }: { result: CompareResult }) {
         <table className="w-full text-small">
           <thead>
             <tr>
-              <th scope="col">Measured</th>
-              <th scope="col">Left</th>
-              <th scope="col">Right</th>
-              <th scope="col">Difference</th>
+              <th scope="col" className="px-2">
+                Measured
+              </th>
+              <th scope="col" className="px-2">
+                Left
+              </th>
+              <th scope="col" className="px-2">
+                Right
+              </th>
+              <th scope="col" className="px-2">
+                Difference
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -281,7 +325,7 @@ export function MeasureTable({ result }: { result: CompareResult }) {
               const pin = m.kind === "pin" ? pins.get(m.subject) : undefined;
               return (
                 <tr key={`${m.kind}:${m.subject}`} data-measure={m.kind} data-subject={m.subject}>
-                  <td>
+                  <td className="px-2">
                     {m.kind === "pin" ? (
                       <a href={crossingHref(m.subject)}>
                         Crossing {pin ? pin.subject : m.subject.slice(0, 8)}
@@ -292,9 +336,13 @@ export function MeasureTable({ result }: { result: CompareResult }) {
                       `Offline ${m.subject} check`
                     )}
                   </td>
-                  <td data-side="left">{measuredText(m.kind, m.left)}</td>
-                  <td data-side="right">{measuredText(m.kind, m.right)}</td>
-                  <td data-tone={m.changed ? "caution" : undefined}>
+                  <td className="px-2" data-side="left">
+                    {measuredText(m.kind, m.left)}
+                  </td>
+                  <td className="px-2" data-side="right">
+                    {measuredText(m.kind, m.right)}
+                  </td>
+                  <td className="px-2" data-tone={m.changed ? "caution" : undefined}>
                     {m.changed ? "changed" : "same"}
                   </td>
                 </tr>

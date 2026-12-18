@@ -248,3 +248,62 @@ test("FE #2: every malformed occurrence shape ahead of a valid sync is set aside
   rmSync(root, { recursive: true, force: true });
 });
 const stemOfFile = (file: string) => file.slice(0, file.indexOf("."));
+
+test("F1: a malformed name never claims a valid sync's files; only the offending file is set aside", async () => {
+  const { root, spoolRoot } = fresh();
+  // Each malformed name sorts ahead of the valid triple it shares a UUID prefix with.
+  const valid = spool(spoolRoot, {
+    at,
+    after: basis(4),
+    id: FIRST,
+    digest: digestOf([wall(0)], 7),
+  });
+  const strays = [
+    `${valid}.bad.sync.json`,
+    `${valid}.bad.capture.json`,
+    `${valid}.old.digest.json.gz`,
+    `${valid.toUpperCase()}x.sync.json`,
+  ];
+  for (const stray of strays) writeFileSync(join(spoolRoot, stray), "{}");
+
+  const report = await lifetime(root, importSyncSpool(spoolRoot));
+  expect(report.imported).toEqual([valid]);
+  expect(report.rejected.map((r) => r.file).sort()).toEqual([...strays].sort());
+  for (const note of report.rejected) expect(note.reason).toMatch(/not a sync spool name/);
+  expect(readdirSync(spoolRoot)).toEqual(["rejected"]);
+  expect(readdirSync(join(spoolRoot, "rejected")).sort()).toEqual([...strays].sort());
+  const row = await rowOf(root, valid);
+  expect([row.capture.outcome, row.capture.blob === null]).toEqual(["captured", false]);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("F2: a cleanup fault after commit is reported per file and never stops the next valid sync", async () => {
+  const { root, spoolRoot } = fresh();
+  // A failed capture names no digest, so nothing reads the directory squatting on its digest name.
+  const squatted = spool(spoolRoot, { at, after: basis(4), id: FIRST, capture: "abandoned" });
+  const dir = join(spoolRoot, `${squatted}.digest.json.gz`);
+  mkdirSync(join(dir, "inner"), { recursive: true });
+  const valid = spool(spoolRoot, { at, after: basis(5), digest: digestOf([wall(0)], 7) });
+
+  const report = await lifetime(root, importSyncSpool(spoolRoot));
+  expect(report.imported).toEqual([squatted, valid]);
+  expect(report.unreadable.map((u) => u.file)).toEqual([`${squatted}.digest.json.gz`]);
+  expect(report.unreadable[0]!.reason).toMatch(/could not be removed.*EISDIR/);
+  // Never deleted recursively: the directory and its contents stay for the operator.
+  expect(existsSync(join(dir, "inner"))).toBe(true);
+  expect(readdirSync(spoolRoot)).toEqual([`${squatted}.digest.json.gz`]);
+
+  // The committed orphan path retries the same cleanup and still never throws.
+  const again = await lifetime(root, importSyncSpool(spoolRoot));
+  expect([again.imported, again.unreadable.map((u) => u.file)]).toEqual([
+    [],
+    [`${squatted}.digest.json.gz`],
+  ]);
+  rmSync(dir, { recursive: true });
+  const healed = await lifetime(root, importSyncSpool(spoolRoot));
+  expect([healed.imported, healed.unreadable, readdirSync(spoolRoot)]).toEqual([[], [], []]);
+  expect((await lifetime(root, listSyncOccurrences(local1))).map((r) => r.id).sort()).toEqual(
+    [squatted, valid].sort(),
+  );
+  rmSync(root, { recursive: true, force: true });
+});

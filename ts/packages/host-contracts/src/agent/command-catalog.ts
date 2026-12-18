@@ -25,6 +25,7 @@ import {
   type ActionReceipt,
   type ActionStatus,
 } from "./action-receipts.ts";
+import { buildReceiptSchema } from "../build-receipt.ts";
 import { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 import {
   capabilityActOutcomeSchema,
@@ -469,6 +470,20 @@ export const httpRoutes = {
     "/pe/space/pins/:id",
     none,
     spacePinReadSchema,
+    axes("Document", "Read", "Bounded"),
+  ),
+  "builds.list": history(
+    "GET",
+    "/pe/builds",
+    none,
+    z.array(buildReceiptSchema),
+    axes("Document", "Read", "Bounded"),
+  ),
+  "builds.get": history(
+    "GET",
+    "/pe/builds/:id",
+    none,
+    buildReceiptSchema,
     axes("Document", "Read", "Bounded"),
   ),
   // Design alternatives (ADR 0075, J6): forked from one History point, adopted into live Work by

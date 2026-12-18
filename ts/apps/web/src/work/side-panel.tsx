@@ -202,7 +202,7 @@ export function SidePanel(p: { document: DocumentKey; route: string; snapshot?: 
   const differ = side?.result?.diff.workChanges.length ?? 0;
   return (
     <div
-      className="grid gap-1 text-small"
+      className="grid min-w-0 gap-1 text-small"
       data-side-panel={point ? "point" : "live"}
       data-side-point={point ?? undefined}
     >

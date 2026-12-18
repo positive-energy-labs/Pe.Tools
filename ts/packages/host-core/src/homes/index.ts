@@ -19,6 +19,7 @@ import {
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { FactClock } from "../reads/fact-clock.ts";
+import { insertReadingFacts } from "../reads/reading-facts.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -45,7 +46,6 @@ import {
   type HomeWrite,
   type SettingTier,
 } from "../services.ts";
-import { hostFact } from "../../../host-internal/src/sqlite/schema-facts.ts";
 import { homeWrite } from "./schema.ts";
 
 export { homeWrite } from "./schema.ts";
@@ -170,21 +170,6 @@ export const contentDeps = (at: ContentAddress): ReadonlyArray<FeedDep> => {
 export const JournaledHomeWrite = Context.Reference<boolean>("pe/JournaledHomeWrite", {
   defaultValue: () => false,
 });
-
-export function insertReadingFacts(tx: CoreDb, deps: readonly FeedDep[], createdMs: number) {
-  return deps.map((dep) => ({
-    dep,
-    seq: tx
-      .insert(hostFact)
-      .values({
-        kind: "reading",
-        payloadJson: JSON.stringify({ kind: "reading", key: dep, dep }),
-        createdMs,
-      })
-      .returning({ seq: hostFact.seq })
-      .get()!.seq,
-  }));
-}
 
 const makeHomesService = Effect.gen(function* () {
   const db = yield* AuthorityDb;

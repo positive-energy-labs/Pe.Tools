@@ -20,27 +20,18 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
-import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import {
-  CheckpointHistory,
-  hostCoreLayer,
-  RunRegistry,
-  sha256Hex,
-  WorkRead,
-  WorkWrite,
-  writer,
-} from "../src/index.ts";
+import { CheckpointHistory, sha256Hex } from "../src/index.ts";
 import { SpaceRunner, SpaceStagingInbox } from "../src/contributions.ts";
 import { DesignAlternatives, type AlternativeView } from "../src/history/index.ts";
 import { ingestRehearsalOutcome } from "../src/rehearsal/index.ts";
 import { compareDecisions } from "../src/selection/index.ts";
-import { FeedDeps, RevitFleet } from "../src/services.ts";
 import { saveSpacePin } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, makeDurableStorage } from "./in-memory-layer.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
+import { boot, by, on, put } from "./j10-host.ts";
 import { BASIS, KEY, observe, pinBody, psc1 } from "./space-pin-fixtures.ts";
 
 type DecisionCompareRequest = OpRequestOf<"decision.compare">;
@@ -49,7 +40,6 @@ const OTHER = documentKeySchema.parse("project:other");
 const fans = bindWork("fans", DOC);
 const ducts = bindWork("ducts", DOC);
 const proposals = bindWork(SPACE_PROPOSALS_ROUTE, DOC);
-const feedSink = Layer.succeed(FeedDeps, { record: () => Effect.void, consume: () => Effect.void });
 const DUCT = { handle: { uniqueId: "duct" }, distanceFt: 0 };
 const REMOVE_DUCT = {
   kind: "remove",
@@ -88,70 +78,6 @@ const sweepEngine = Layer.mergeAll(
   SpaceStagingInbox.unavailable,
 );
 
-/** The document open in one Revit session at the observed basis: a seal attests its model state. */
-const SESSION = "sess-j10";
-const docFrame = JSON.stringify({
-  incarnationId: BASIS.fence.incarnationId,
-  seq: 1,
-  documents: [
-    {
-      openId: BASIS.fence.openId,
-      key: KEY,
-      source: KEY,
-      fence: BASIS.fence,
-      title: "J10.rvt",
-      path: "/models/J10.rvt",
-      isActive: true,
-      isFamilyDocument: false,
-      changeRevision: BASIS.revision,
-      projectHome: null,
-    },
-  ],
-});
-
-const boot = Effect.gen(function* () {
-  const memory = createInMemoryTestLayer({ serviceName: "j10", durable: makeDurableStorage() });
-  const scope = yield* Scope.make();
-  const ctx = yield* Layer.buildWithScope(
-    Layer.mergeAll(hostCoreLayer(), feedSink, sweepEngine).pipe(Layer.provideMerge(memory.layer)),
-    scope,
-  );
-  yield* memory.controls.revit.addSession({
-    sessionId: SESSION,
-    process: { id: 4343, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-j10" },
-    year: 2026,
-    sdkSessionId: null,
-    buildStamp: null,
-    selector: { lane: "test", serviceName: SESSION, sourceRoot: null, installedRoot: null },
-  });
-  const fleet = Context.get(ctx as Context.Context<RevitFleet>, RevitFleet);
-  for (let i = 0; i < 200; i++) {
-    yield* memory.controls.revit.pushEvent(SESSION, docFrame);
-    if ((yield* fleet.roster).documents.some((d) => d.act.key === KEY)) break;
-    yield* Effect.yieldNow;
-  }
-  expect((yield* fleet.roster).documents.map((d) => d.act.key)).toEqual([KEY]);
-  return { ctx, stop: Scope.close(scope, Exit.void) };
-});
-type Host = Effect.Success<typeof boot>;
-const on =
-  (host: Host) =>
-  <A, E>(effect: Effect.Effect<A, E, any>): Effect.Effect<A, E> =>
-    effect.pipe(Effect.provideContext(host.ctx as Context.Context<any>)) as Effect.Effect<A, E>;
-
-const by = Effect.gen(function* () {
-  return yield* writer({
-    requestId: crypto.randomUUID(),
-    caller: { kind: "human", via: "local" },
-    readOnly: false,
-  }).pipe(Effect.provideService(RunRegistry, yield* RunRegistry));
-});
-const put = (key: WorkKey, doc: unknown) =>
-  Effect.gen(function* () {
-    const { revision } = yield* (yield* WorkRead).get(key);
-    return yield* (yield* WorkWrite).put(key, { doc, expectedRevision: revision }, yield* by);
-  });
-
 /** The crossing the journey pins: a host-derived sweep of the wall's path, blocked by the duct. */
 const crossing = (observationId: string, scene: Uint8Array) =>
   saveSpacePin(
@@ -179,7 +105,7 @@ const QUESTION = {
 
 effectTest("J10: Decision Compare resolves each side by its own owner, by actual values", () =>
   Effect.gen(function* () {
-    const host = yield* boot;
+    const host = yield* boot(sweepEngine);
     const run = on(host);
     yield* Effect.addFinalizer(() => host.stop);
 
@@ -249,13 +175,20 @@ effectTest("J10: Decision Compare resolves each side by its own owner, by actual
 
     // ── A vs B: actual Work values, kept pins, rehearsal standing, the spatial answer. ──
     const ab = yield* compare(A, B);
+    // The side compares A's proposals; Revit's confirmed rehearsal stands beside, never as origin.
     expect(ab.left.side).toMatchObject({
-      origin: "rehearsed",
+      origin: "proposed",
+      rehearsalStanding: "confirmed",
       alternative: { name: "A", revision: 1, latest: 1, basePointId: point.id },
       basisId: point.basisId,
       gaps: [],
     });
-    expect(ab.right.side).toMatchObject({ origin: "proposed", alternative: { name: "B" } });
+    expect(ab.right.side).toMatchObject({
+      origin: "proposed",
+      rehearsalStanding: "cancelled",
+      alternative: { name: "B" },
+    });
+    expect([ab.left.scheduleReadings, ab.right.scheduleReadings]).toEqual([[], []]);
     const docs = (view: typeof ab.left) =>
       Object.fromEntries(view.work.map((w) => [w.key.route, w.doc]));
     expect(docs(ab.left)).toEqual({
@@ -319,15 +252,13 @@ effectTest("J10: Decision Compare resolves each side by its own owner, by actual
         subject: "clearance",
         left: {
           status: "answered",
-          verdict: "full-blocked",
-          minClearanceFt: 0,
-          obstructions: ["duct"],
+          gap: null,
+          answer: { verdict: "full-blocked", minClearanceFt: 0, obstructions: [DUCT] },
         },
         right: {
           status: "answered",
-          verdict: "full-clear",
-          minClearanceFt: null,
-          obstructions: [],
+          gap: null,
+          answer: { verdict: "full-clear", minClearanceFt: null, obstructions: [] },
         },
         changed: true,
       },
@@ -359,7 +290,7 @@ effectTest("J10: Decision Compare resolves each side by its own owner, by actual
     expect(byRoute(bp.diff.workChanges).fans).toBeUndefined();
     expect(bp.diff.measurementChanges.find((m) => m.kind === "pin")?.changed).toBe(false);
     expect(bp.diff.measurementChanges.find((m) => m.kind === "spatial")).toMatchObject({
-      right: { status: "answered", verdict: "full-blocked", obstructions: ["duct"] },
+      right: { status: "answered", answer: { verdict: "full-blocked", obstructions: [DUCT] } },
       changed: true,
     });
 

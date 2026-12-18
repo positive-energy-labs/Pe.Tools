@@ -28,6 +28,9 @@ import { workAddress } from "../journal/json.ts";
 import { authorOf, readWork } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
 import { readKv } from "../space/observations.ts";
+import type { FactClock } from "../reads/fact-clock.ts";
+import { makeMovedFacts } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { parameterValuesDocSchema, type ParameterValue } from "../selection/targets.ts";
 import { mergeAdoption, type AdoptionResolution, type MergedConflict } from "./adoption.ts";
 import {
@@ -138,6 +141,10 @@ export const makeDesignAlternatives = Effect.gen(function* () {
   const history = yield* CheckpointHistory;
   const routes = yield* WorkRoutes;
   const workWrite = yield* WorkWrite;
+  // Fork, revision and adoption move the document's Timeline (`feedDep.document`).
+  const movedFacts = yield* makeMovedFacts;
+  const moved = (tx: CoreDb, document: DocumentKey, atMs: number) =>
+    movedFacts(tx, [feedDep.document(document)], atMs);
 
   // The canonical owner's own rules: a staged value is keyed by its target, nothing else.
   yield* Effect.acquireRelease(
@@ -309,6 +316,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         insert(tx, NS_DOC, `${input.document}\0${alternativeId}`, alternativeId);
         insert(tx, NS_HEAD, alternativeId, head);
         insert(tx, NS_REV, revKey(alternativeId, 0), rev);
+        moved(tx, input.document, atMs);
         return "ok" as const;
       })
       .pipe(Effect.mapError(unavailable));
@@ -418,6 +426,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         if (stored?.latest !== head.latest) return false;
         insert(tx, NS_REV, revKey(id, rev.revision), rev);
         upsert(tx, NS_HEAD, id, nextHead);
+        moved(tx, head.document, rev.atMs);
         return true;
       })
       .pipe(Effect.mapError(unavailable));
@@ -527,6 +536,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
               atMs,
               published: result.published,
             });
+            moved(tx, head.document, atMs);
           })
           .pipe(Effect.ignore);
       }
@@ -553,5 +563,5 @@ export const makeDesignAlternatives = Effect.gen(function* () {
 export const designAlternativesLayer: Layer.Layer<
   DesignAlternatives,
   never,
-  AuthorityDb | BlobStore | CheckpointHistory | WorkRoutes | WorkWrite
+  AuthorityDb | BlobStore | CheckpointHistory | FactClock | WorkRoutes | WorkWrite
 > = Layer.effect(DesignAlternatives, makeDesignAlternatives);

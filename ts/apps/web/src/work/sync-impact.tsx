@@ -67,7 +67,10 @@ function ImpactReport({ document, impact }: { document: DocumentKey; impact: Syn
           Not swept again: {impact.observationGap}
         </span>
       )}
-      {impact.affectedAlternatives.map(({ alternative, findings }) => (
+      <span className="text-ink-2">
+        Each kept crossing and proposed round run was swept alone over the observed post-sync model
+      </span>
+      {impact.affectedAlternatives.map(({ alternative, findings, unknowns }) => (
         <div key={alternative.id} data-impact-affected={alternative.name} className="grid">
           <span className="font-strong" data-tone="caution">
             Alternative {alternative.name} r{alternative.revision} is affected
@@ -78,6 +81,7 @@ function ImpactReport({ document, impact }: { document: DocumentKey; impact: Syn
               {f.verdict ? ` · ${f.verdict} · ${feet(f.minClearanceFt)}` : ""}
             </span>
           ))}
+          <Unknowns items={unknowns} />
           <a
             href={compareHref(
               document,
@@ -89,12 +93,24 @@ function ImpactReport({ document, impact }: { document: DocumentKey; impact: Syn
           </a>
         </div>
       ))}
-      {impact.otherAlternatives.map(({ alternative, status, reason }) => (
-        <span key={alternative.id} data-impact-other={alternative.name}>
-          Alternative {alternative.name} r{alternative.revision}: {status}
-          {reason ? ` · ${reason}` : ""}
-        </span>
+      {impact.otherAlternatives.map(({ alternative, status, reason, unknowns }) => (
+        <div key={alternative.id} data-impact-other={alternative.name} className="grid">
+          <span>
+            Alternative {alternative.name} r{alternative.revision}: {status}
+            {reason ? ` · ${reason}` : ""}
+          </span>
+          <Unknowns items={unknowns} />
+        </div>
       ))}
     </div>
   );
+}
+
+/** What stays unresolved beside the findings: never folded into "unaffected". */
+function Unknowns({ items }: { items: readonly string[] }) {
+  return items.map((item) => (
+    <span key={item} className="text-ink-2" data-impact-unknown>
+      Unknown: {item}
+    </span>
+  ));
 }

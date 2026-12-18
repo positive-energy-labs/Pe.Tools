@@ -206,7 +206,7 @@ export function RecordedPoints({
     captureProblem ??
     (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   return (
-    <div className="grid w-96 gap-1">
+    <div className="grid min-w-0 gap-1">
       {captureOff && <Chip>Capture off</Chip>}
       <div className="h-48">
         <List

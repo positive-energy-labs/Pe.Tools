@@ -130,6 +130,7 @@ import {
   writeMember,
 } from "./settings.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
+import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
@@ -238,6 +239,12 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
     request ?? {},
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
+
+/** Local operations whose request body selects History points or alternatives. */
+const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
+  "decision.compare",
+  "document.sync.impact",
+] satisfies ReadonlyArray<keyof typeof localReadEntries>);
 
 type LocalCall = {
   readonly request: unknown;
@@ -879,15 +886,13 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   );
   type LocalWriteDispatch = (
     localInput: unknown,
-    localScope: unknown,
+    localScope: HostSessionScope | undefined,
     identity: RequestIdentityValue,
   ) => Effect.Effect<unknown, unknown>;
 
-  const homesCtxFor = (localScope: unknown) =>
+  const homesCtxFor = (localScope: HostSessionScope | undefined) =>
     Effect.gen(function* () {
-      const pointer = localScope
-        ? (yield* targetHomes(fleet, localScope as never)).pointer
-        : undefined;
+      const pointer = localScope ? (yield* targetHomes(fleet, localScope)).pointer : undefined;
       return { pointer, homesServices };
     });
 
@@ -946,7 +951,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       if (Object.hasOwn(settingsLocal, localKey)) {
         return yield* Effect.tryPromise({
           try: () =>
-            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope as never, {
+            settingsLocal[localKey as keyof typeof settingsLocal](localInput, localScope, {
               caller: identity.caller,
               identity,
               expectedPath: localCtx?.settingPath,
@@ -984,6 +989,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       families: composition.families,
       homesServices,
       nativeRead: revitRead,
+      placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
       downloadVersion: cloudVersionDownloader(aps),
       findings,
@@ -1157,12 +1163,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
     // closed. The point travels on, never stripped; Compare `now` makes this side read live.
-    if (held.point !== null) {
-      if (!Object.hasOwn(pointReadEntries, key)) return yield* historyReadOnly();
+    if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
+      return yield* historyReadOnly();
+    // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
+    // history: a held point, or points and alternatives named in the body.
+    if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
       yield* localHistory(identity.caller).pipe(
         Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
       );
-    }
     const point = sideOf(held) ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
