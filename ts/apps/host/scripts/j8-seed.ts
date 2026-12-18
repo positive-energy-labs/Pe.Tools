@@ -16,7 +16,7 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { DOC, FENCE, basis, duct, edits, fan, snapshot } from "../tests/j8-world.ts";
 import { bootSpaceHost } from "../tests/space-host.ts";
-import { stage } from "../tests/space-snapshot-fixtures.ts";
+import { LINKED, stage } from "../tests/space-snapshot-fixtures.ts";
 
 const [stateRoot] = process.argv.slice(2);
 if (!stateRoot || process.env.PE_HOST_RUNTIME_ROOT || !process.env.PE_TOOLS_PRODUCT_HOME)
@@ -32,6 +32,9 @@ const host = await bootSpaceHost({
   fence: FENCE,
   sessions: true,
   reply: (key) => (key === "revit.detail.space-scene" ? pending : null),
+  // The link both placements capture is loaded at revision 5: the roster says so, so the point
+  // seals the model state these captures read.
+  roster: () => LINKED,
 });
 const post = async (path: string, body: unknown, target?: { document: string }) => {
   const res = await host.http(path, body, human, target);
