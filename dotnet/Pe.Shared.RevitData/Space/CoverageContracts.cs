@@ -61,9 +61,7 @@ public enum SpaceDetail {
 public sealed record EvidenceBasis(string HostDocumentKey, DocumentOpenFence Fence, long Revision, IReadOnlyList<SourceObservation> Sources);
 /// <summary>Capture or query rule gate for one <see cref="SearchedBox" />.</summary>
 public sealed record SpaceCaptureRules(IReadOnlyList<SourceKind> Sources, IReadOnlyList<string> Categories,
-    IReadOnlyList<PrimKind> Kinds, IReadOnlyList<string> Layers, IReadOnlyList<SubjectExclusion> Exclusions,
-    bool AcquisitionRequested = true,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Ignore)] IReadOnlyList<string>? ExcludedClasses = null);
+    IReadOnlyList<PrimKind> Kinds, IReadOnlyList<string> Layers, IReadOnlyList<SubjectExclusion> Exclusions, bool AcquisitionRequested = true);
 /// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull).</summary>
 public sealed record SearchedBox(Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 

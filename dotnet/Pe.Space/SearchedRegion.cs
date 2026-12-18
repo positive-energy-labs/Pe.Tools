@@ -219,13 +219,7 @@ public static class SpaceCoverage {
         && asked.Sources.All(searched.Sources.Contains) && asked.Kinds.All(searched.Kinds.Contains)
         && (searched.Categories.Count == 0 || (asked.Categories.Count > 0 && asked.Categories.All(c => searched.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))))
         && (searched.Layers.Count == 0 || asked.Layers.SequenceEqual(searched.Layers))
-        && searched.Exclusions.All(asked.Exclusions.Contains)
-        && ExcludedClassesDominate(searched.ExcludedClasses, asked.ExcludedClasses);
-
-    private static bool ExcludedClassesDominate(IReadOnlyList<string>? searchedExcluded, IReadOnlyList<string>? askedExcluded) =>
-        searchedExcluded is not { Count: > 0 }
-        || (askedExcluded is { Count: > 0 }
-            && searchedExcluded.All(c => askedExcluded.Contains(c, StringComparer.OrdinalIgnoreCase)));
+        && searched.Exclusions.All(asked.Exclusions.Contains);
 
     private static Omission? FindWithholdingOmission(IReadOnlyList<Omission>? omissions, Aabb askBox, SpaceDetail askDetail, out bool isGlobal) {
         isGlobal = false;

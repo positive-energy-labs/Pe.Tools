@@ -436,9 +436,13 @@ public static class Scene {
                 var omissions = world.OmissionsFor(world.Partitions).ToList();
                 if (limit is not null && !omissions.Any(o => o.Box is null))
                     omissions.Add(new Omission(host.Placement, null, CoverageReason.Deferred, null));
-                var captureRules = SpaceCapturePolicy.BuildSceneCaptureRules(
+                var captureRules = new SpaceCaptureRules(
                     world.Partitions.Select(p => p.Kind).Distinct().ToList(),
-                    detail);
+                    [],
+                    [PrimKind.Solid, PrimKind.Mesh],
+                    [],
+                    [],
+                    AcquisitionRequested: !overview);
                 if (request.Bounds is { } explicitBox) {
                     searchedBoxes.Add(new SearchedBox(explicitBox, detail, captureRules, omissions));
                     if (!overview) {

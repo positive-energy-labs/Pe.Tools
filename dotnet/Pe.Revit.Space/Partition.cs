@@ -291,8 +291,8 @@ internal sealed class Partition {
     }
 
     /// <summary>
-    ///     The one pre-iteration exclusion set shared by <see cref="Scene.Capture" />, <see cref="SpaceWorld.Prepare" />,
-    ///     and <see cref="IsObstacleCandidate" /> (aligned with <see cref="SpaceCapturePolicy.TrianglelessClasses" />):
+    ///     The one pre-iteration exclusion set shared by <c>Scene.Capture</c>, <c>SpaceWorld.Prepare</c>,
+    ///     and <see cref="IsObstacleCandidate" />:
     ///     only classes that yield zero triangles (lines, datums, views, rooms, non-import view-specific elements).
     ///     Real obstacle classes (3D CAD imports, mass, topography/toposolid, planting, beam systems) are kept so
     ///     captured obstacles and unrestricted <see cref="SearchedBox" /> rules always agree.
