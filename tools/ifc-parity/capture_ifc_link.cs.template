@@ -126,8 +126,14 @@ public sealed class CaptureIfcLink : PeScriptContainer {
         string? resolvedIfcPath = externalIfcOverride;
         if (string.IsNullOrWhiteSpace(resolvedIfcPath)) {
             var linkType = doc.GetElement(target.GetTypeId()) as RevitLinkType;
-            var efr = linkType?.GetExternalFileReference();
-            var mpath = efr is not null ? ModelPathUtils.ConvertModelPathToUserVisiblePath(efr.GetAbsolutePath()) : linkDoc.PathName;
+            var mpath = "";
+            try {
+                if (linkType is not null && linkType.IsExternalFileReference()) {
+                    var efr = linkType.GetExternalFileReference();
+                    if (efr is not null) mpath = ModelPathUtils.ConvertModelPathToUserVisiblePath(efr.GetAbsolutePath());
+                }
+            } catch { }
+            if (string.IsNullOrWhiteSpace(mpath)) mpath = linkDoc.PathName;
             if (!string.IsNullOrWhiteSpace(mpath)) {
                 if (mpath.EndsWith(".ifc.rvt", StringComparison.OrdinalIgnoreCase))
                     resolvedIfcPath = mpath.Substring(0, mpath.Length - 4);

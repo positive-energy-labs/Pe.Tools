@@ -154,7 +154,8 @@ public static class IfcNativeParity {
 
             matched++;
             var nBox = ParseBox(ne.HostBox);
-            var dBox = IfcSpaceAdapter.TransformBounds(toHost, de.LocalBox);
+            // Compute exact host AABB from transformed vertices (never 8-corner AABB-of-rotated-AABB inflation under rotated link transforms!).
+            var dBox = TransformVertexBounds(toHost, de.LocalVertices);
 
             var aabbErr = Math.Max(
                 Math.Max(Math.Abs(nBox.MinX - dBox.MinX), Math.Abs(nBox.MaxX - dBox.MaxX)),
@@ -263,6 +264,15 @@ public static class IfcNativeParity {
 
     private static Aabb ParseBox(double[] b) =>
         b is { Length: 6 } ? new Aabb(b[0], b[1], b[2], b[3], b[4], b[5]) : Aabb.Empty;
+
+    private static Aabb TransformVertexBounds(Frame3 toHost, Vector3[] localVerts) {
+        var box = Aabb.Empty;
+        for (var i = 0; i < localVerts.Length; i++) {
+            var v = localVerts[i];
+            box = box.Include(toHost.Point(new Vec3(v.X, v.Y, v.Z)));
+        }
+        return box;
+    }
 
     private static double Percentile(List<double> sorted, double p) {
         if (sorted.Count == 0) return 0;
