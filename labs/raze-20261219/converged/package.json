@@ -1,0 +1,6 @@
+{
+  "name": "raze-lab-converged",
+  "private": true,
+  "type": "module",
+  "description": "Lab only (raze-lab-20261219): the converged Fans vertical. Runs on plain Node 26; no install step."
+}

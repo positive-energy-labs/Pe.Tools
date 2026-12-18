@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fans alternatives</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
+    --warn-bg: #fff4e0; --warn-ink: #7a4a00; --warn-line: #f0c070;
+    --inc-bg: #eef1f6; --inc-ink: #2f4a73; --ok: #2f6b3a; --block: #8a2b1f; --accent: #3156a3;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding: 16px 24px 8px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  .live { font-size: 12px; color: var(--ok); }
+  main { padding: 8px 24px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 10px; align-content: start; }
+  .card h2 { font-size: 15px; margin: 0; display: flex; justify-content: space-between; gap: 8px; }
+  .card h2 small { color: var(--muted); font-weight: 400; }
+  .gap { font-size: 28px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 150px 1fr; gap: 8px; }
+  .row > span:first-child { color: var(--muted); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge.incomplete { background: var(--inc-bg); color: var(--inc-ink); }
+  .badge.joined { background: #e6f2e8; color: var(--ok); }
+  .badge.blocked { background: #f8e6e3; color: var(--block); }
+  .badge.adopted { background: #e7ecf8; color: var(--accent); }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); border-radius: 6px; padding: 8px 10px; }
+  .warn b { display: block; }
+  ul { margin: 0; padding-left: 18px; }
+  code, .hash { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+  .hash { color: var(--muted); word-break: break-all; }
+  .history li { color: var(--muted); }
+  .history li b { color: var(--ink); font-weight: 500; }
+  section.compare { grid-column: 1 / -1; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.diff { font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chadds FC-4 return inlet · auto-join alternatives</h1>
+  <span class="meta" data-testid="project"></span>
+  <span class="live" data-testid="live">connecting…</span>
+</header>
+<main id="cards"></main>
+<script>
+const token = new URLSearchParams(location.search).get("t");
+window.__pe = { paints: [], state: null };
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "text" ? (e.textContent = v) : e.setAttribute(k, v);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+const inch = (x) => (x == null ? "—" : `${(+x).toFixed(3)} in`);
+const row = (label, value, testid) => el("div", { class: "row", ...(testid ? { "data-testid": testid } : {}) }, el("span", { text: label }), typeof value === "string" ? el("span", { text: value }) : value);
+
+function card(v) {
+  const d = v.decision;
+  const joined = d.joinsInCalc;
+  const adopted = v.commit.act === "adopt";
+  const c = el("article", { class: "card", "data-testid": `line-${v.line.name}`, "data-result-hash": v.engine.resultHash, "data-view-hash": v.viewHash });
+  c.append(el("h2", {}, el("span", { text: v.line.name }), el("small", { text: `${v.commit.actor === "agent" ? `agent for ${v.commit.onBehalfOf}` : v.commit.author} · ${v.commit.act}` })));
+  if (adopted) c.append(el("div", { "data-testid": "adopted" }, el("span", { class: "badge adopted", text: "adopted" }), " ", v.commit.message));
+  c.append(el("div", {}, el("span", { class: "gap", "data-testid": "criterion", text: `${v.criterion.autoJoinGapIn}"` }), " ", el("span", { class: "meta", text: `auto-join gap · ${v.criterion.source}` })));
+  c.append(row("FC-4 ↔ FR-1 in calc", el("span", { class: `badge ${joined ? "joined" : "blocked"}`, "data-testid": "pair", text: joined ? "treated as joined" : "blocked" })));
+  c.append(row("Measured", `${inch(v.measured.capturedGapIn)} apart · axial ${inch(v.measured.axialIn)} · lateral ${inch(v.measured.lateralIn)}`, "measured"));
+  for (const w of d.warnings) c.append(el("div", { class: "warn", "data-testid": `warning-${w.kind}` }, el("b", { text: w.kind === "overlap" ? "Overlap, not a gap" : "Off axis" }), w.text));
+  if (v.capturedPairUnderCriterion?.endBlocker) c.append(row("Calc says", v.capturedPairUnderCriterion.endBlocker));
+  const fp = v.fanPressure;
+  c.append(row("Fan external static", el("span", {}, el("span", { class: "badge incomplete", "data-testid": "pressure-badge", text: fp.status }), " ",
+    el("span", { "data-testid": "required-esp", text: `requiredEspInWg: ${fp.requiredEspInWg === null ? "null (withheld)" : fp.requiredEspInWg}` }))));
+  c.append(row("Withheld because", el("ul", { "data-testid": "withheld" }, ...fp.withheldBecause.map((w) => el("li", { text: w })))));
+  c.append(row("Proposal", `${v.proposal.selected}${v.proposal.criterionIndependent ? " (criterion-independent)" : ""}`));
+  c.append(row("Revit healer", `${v.native.asCaptured.outcome}: ${v.native.asCaptured.reason ?? v.native.asCaptured.why ?? ""}`));
+  c.append(row("History", el("ul", { class: "history" }, ...v.history.map((h) => el("li", {}, el("b", { text: h.act }), ` ${h.actor === "agent" ? `agent for ${h.onBehalfOf}` : h.author}: ${h.message}`)))));
+  c.append(row("Result", el("span", { class: "hash", "data-testid": "result-hash", text: v.engine.resultHash })));
+  return c;
+}
+
+function render(s) {
+  window.__pe.state = s;
+  document.querySelector('[data-testid="project"]').textContent = `${s.project.file} · project ${s.project.id.slice(0, 8)}`;
+  const cards = document.getElementById("cards");
+  cards.replaceChildren(...s.lines.map(card));
+  if (s.comparison) {
+    const cmp = s.comparison;
+    const keys = Object.keys(cmp.a).filter((k) => k !== "line");
+    const fmt = (x) => (x === null ? "null" : typeof x === "object" ? JSON.stringify(x) : String(x));
+    cards.append(el("section", { class: "compare", "data-testid": "comparison" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: cmp.a.line }), el("th", { text: cmp.b.line }))),
+      el("tbody", {}, ...keys.map((k) => el("tr", {}, el("th", { text: k }), el("td", { class: cmp.differs.includes(k) ? "diff" : "", text: fmt(cmp.a[k]) }), el("td", { class: cmp.differs.includes(k) ? "diff" : "", text: fmt(cmp.b[k]) })))))));
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => window.__pe.paints.push({ stateHash: s.stateHash, at: performance.timeOrigin + performance.now() })));
+}
+
+const es = new EventSource(`/events?t=${token}`);
+es.addEventListener("state", (e) => { render(JSON.parse(e.data)); document.querySelector('[data-testid="live"]').textContent = "live from disk"; });
+es.onerror = () => { document.querySelector('[data-testid="live"]').textContent = "disconnected"; };
+</script>
+</body>
+</html>
