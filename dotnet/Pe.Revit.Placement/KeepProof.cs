@@ -11,8 +11,6 @@ namespace Pe.Revit.Placement;
 ///     between Convert and Keep refuses instead of being kept.
 /// </summary>
 internal static class KeepProof {
-    private const double Tolerance = 1e-6;
-
     internal static ConvertedDto Converted(Document doc, IReadOnlyList<Element> members, IReadOnlyDictionary<string, double[][]> live) => new() {
         Joints = Joints(members).Select(j => new[] { j.A, j.B }).ToList(),
         Geometry = members.Select(m => new MemberGeometryDto { UniqueId = m.UniqueId, Points = Geometry(m), Fingerprint = DraftIdentity.Fingerprint(doc, m) }).ToList(),
@@ -29,7 +27,7 @@ internal static class KeepProof {
         var converted = solve.Converted;
         var recorded = converted?.Geometry.ToDictionary(g => g.UniqueId, g => g.Points, StringComparer.Ordinal);
         var moved = present
-            .Where(m => recorded == null || !recorded.TryGetValue(m.UniqueId, out var points) || !Same(points, Geometry(m)))
+            .Where(m => recorded == null || !recorded.TryGetValue(m.UniqueId, out var points) || !PlacementDraftRules.SameGeometry(points, Geometry(m)))
             .Select(m => m.UniqueId)
             .ToList();
         return new PlacementKeepEvidence(
@@ -55,18 +53,16 @@ internal static class KeepProof {
         return runs.Concat(fittings).ToList();
     }
 
-    // Joints are read from connectors, both ways: one owned member to another, or to an air terminal it serves.
-    internal static IEnumerable<PlacementJoint> Joints(IEnumerable<Element> members) {
-        var list = members.ToList();
-        var own = list.Select(m => m.Id).ToHashSet();
-        return list.SelectMany(member => Draft.Physical(member).SelectMany(c => c.AllRefs.Cast<Connector>()
+    // Every physical joint a member holds, read from connectors both ways: to another owned member, to an air terminal it
+    // serves, or to anything else. Conversion joins only its own members and their terminals, so a joint to any other
+    // element is one someone made since (owner-preland-1: a replacing call must not cut it; Keep still requires the rest).
+    internal static IEnumerable<PlacementJoint> Joints(IEnumerable<Element> members) =>
+        members.SelectMany(member => Draft.Physical(member).SelectMany(c => c.AllRefs.Cast<Connector>()
                 .Where(r => r.Owner.Id != member.Id
                             && r.ConnectorType is ConnectorType.End or ConnectorType.Curve
-                            && c.IsConnectedTo(r) && r.IsConnectedTo(c)
-                            && (own.Contains(r.Owner.Id) || r.Owner.Category?.Id.Value() == (long)BuiltInCategory.OST_DuctTerminal))
+                            && c.IsConnectedTo(r) && r.IsConnectedTo(c))
                 .Select(r => PlacementJoint.Of(member.UniqueId, r.Owner.UniqueId))))
             .Distinct();
-    }
 
     internal static double[] Geometry(Element e) => e.Location switch {
         LocationCurve { Curve: { } curve } => [..Xyz(curve.GetEndPoint(0)), ..Xyz(curve.GetEndPoint(1))],
@@ -75,9 +71,6 @@ internal static class KeepProof {
     };
 
     private static double[] Xyz(XYZ p) => [p.X, p.Y, p.Z];
-
-    private static bool Same(double[] a, double[] b) =>
-        a.Length == b.Length && a.Zip(b, (x, y) => Math.Abs(x - y) <= Tolerance).All(same => same);
 
     private static PlacementClearanceVerdict Verdict(RouteVerdict verdict) => verdict switch {
         RouteVerdict.Clear => PlacementClearanceVerdict.Clear,
