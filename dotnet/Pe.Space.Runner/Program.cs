@@ -11,8 +11,9 @@ namespace Pe.Space.Runner;
 ///     Thin portable process shell around <see cref="SpaceReplay" /> with zero Revit dependencies.
 ///     One dispatcher handles both one-shot (serve-of-one) and <c>--serve</c> persistent framing:
 ///     - <c>--serve</c>: repeat PESR v1 requests on stdin until clean EOF between frames; flush exactly one
-///       PESR v1 response frame per request in order (UTF-8 response JSON, zero chunks); malformed or truncated
-///       frames exit nonzero with a stderr diagnostic.
+///       PESR v1 response frame per request in order (UTF-8 response JSON, zero chunks); a whole frame whose JSON cannot be
+///       read is answered with a typed gap and the runner reads on; malformed or truncated frames exit nonzero with a
+///       stderr diagnostic.
 ///     - one-shot (default): read exactly one PESR v1 request (no trailing bytes) and write UTF-8 response JSON to stdout.
 /// </summary>
 public static class Program {
@@ -113,12 +114,9 @@ public static class Program {
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
 
-        SpaceReplayResponse response;
-        try {
-            response = SpaceReplay.ExecuteJson(requestJson, chunks, cache, stageScene);
-        } catch (JsonReaderException ex) {
-            throw new ProtocolException(ExitInvalidJson, $"Failed to parse SpaceReplayRequest JSON: {ex.Message}");
-        }
+        // A request whose JSON cannot be read is a typed gap for its own frame (SpaceReplay.ExecuteJson), so one bad frame
+        // never ends a persistent runner; only a broken frame (framing, UTF-8) is fatal.
+        var response = SpaceReplay.ExecuteJson(requestJson, chunks, cache, stageScene);
         if (response.Status == SpaceReplayStatus.Gap && response.Gap is { } gap) {
             Console.Error.WriteLine($"space-runner: replay gap kind={gap.Kind} reason={gap.Reason}");
         }

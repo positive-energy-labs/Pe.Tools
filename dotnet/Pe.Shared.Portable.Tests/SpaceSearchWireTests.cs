@@ -663,6 +663,177 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
+    // ---- Integrity hold on the deferral fix: unpaired gaps, distinct counts, strict count tokens ---------------------------
+
+    /// <summary>
+    ///     The hold's probe: a mesh search over [0,20]³ with no element rows and one placement-wide deferral gap at [4,6]³ or
+    ///     of unknown extent, host or loaded link, under a 1 ft sweep from (3,5,5) to (7,5,5). Without the matching omission
+    ///     the snapshot contradicts itself and composition once let a clean capture of x=10..20 clear the gap (vacuously: no
+    ///     searched box deferred), answering full-clear through the deferred duct. It is now refused, alone or composed in
+    ///     either order. With the omission it stays withheld beside the disjoint capture and clears only under a clean
+    ///     recapture of the deferring box.
+    /// </summary>
+    [Test]
+    public void ADisjointCaptureNeverClearsAnUnpairedOrUnprovenDeferral() {
+        var settings = SpaceReplayProtocol.CreateJsonSettings();
+        var question = new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance,
+            Clearance: new SweepClearanceRequest([[3, 5, 5], [7, 5, 5]], 1, 1, 0));
+        SpaceReplayResponse Run(SpaceObservationSnapshot a, SpaceObservationSnapshot? b) =>
+            SpaceReplay.ExecuteJson(JsonConvert.SerializeObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, a, question,
+                AdditionalSnapshots: b is null ? null : [b]), settings), new Dictionary<string, byte[]>());
+        SpaceObservationSnapshot Capture(string id, Aabb searched, IReadOnlyList<Omission> omissions, IReadOnlyList<CoverageGap> gaps) =>
+            new(SpaceReplayProtocol.SchemaVersion, id, T0, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
+                Basis(), [new SpaceSearch([searched], SpaceDetail.Mesh, ChaddsMeshRules, omissions)], gaps,
+                [
+                    new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, []),
+                    new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, [])
+                ], []);
+        var whole = new Aabb(0, 0, 0, 20, 20, 20);
+        var disjoint = Capture("obs-clean-east", new Aabb(10, 0, 0, 20, 20, 20), [], []);
+        var recapture = Capture("obs-clean-whole", whole, [], []);
+
+        foreach (var placement in new[] { HostPlacement, LinkPlacement })
+        foreach (var extent in new Aabb?[] { new Aabb(4, 4, 4, 6, 6, 6), null }) {
+            var context = $"{(placement.LinkUniqueId is null ? "host" : "link")} extent={extent?.ToString() ?? "unknown"}";
+            var gap = new CoverageGap(placement, null, CoverageReason.Deferred, 1, extent);
+            var unpaired = Capture("obs-deferred", whole, [], [gap]);
+            var paired = Capture("obs-deferred", whole, [new Omission(placement, null, CoverageReason.Deferred, extent)], [gap]);
+
+            Assert.That(SpaceReplay.SnapshotDefect(unpaired), Does.Contain("none of its searches omits"), context);
+            Assert.That(SpaceReplay.SnapshotDefect(paired), Is.Null, context);
+            foreach (var (a, b, order) in new[] { (unpaired, (SpaceObservationSnapshot?)null, "alone"), (unpaired, disjoint, "first"), (disjoint, unpaired, "second") }) {
+                var replay = Run(a, b);
+                Assert.That(replay.Clearance, Is.Null, $"{context} unpaired {order}");
+                Assert.That(replay.Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), $"{context} unpaired {order}");
+            }
+            Assert.That(Run(paired, null).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"{context} paired alone");
+            foreach (var (a, b, order) in new[] { (paired, disjoint, "first"), (disjoint, paired, "second") }) {
+                var composed = SpaceReplay.Compose([a, b]);
+                Assert.That(composed.Snapshot!.Coverage, Is.EqualTo(new[] { gap }), $"{context} paired {order}: the gap stands");
+                var replay = Run(a, b);
+                Assert.That(replay.Clearance, Is.Null, $"{context} paired {order}");
+                Assert.That(replay.Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"{context} paired {order}");
+                var cleared = Run(b == disjoint ? paired : recapture, b == disjoint ? recapture : paired);
+                Assert.That(cleared.Clearance?.Verdict, Is.EqualTo(SweepClearanceVerdict.FullClear),
+                    $"{context} {order}: a clean recapture of the deferring box supersedes it ({cleared.Gap?.Kind} {cleared.Gap?.Reason})");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Two distinct overview captures of one placement, both in focus, each deferring seven unbounded candidates, once
+    ///     disclosed seven: value-equal gaps were deduplicated before summing, though equal counts never prove equal subjects.
+    ///     They now disclose fourteen (eight and seven disclose fifteen); only the same observation repeated counts once.
+    /// </summary>
+    [Test]
+    public void DistinctCapturesDeferringEqualCountsAddUp() {
+        var (west, east) = (OverviewDeferral("obs-west", new Aabb(0, 0, 0, 10, 20, 12), 7), OverviewDeferral("obs-east", new Aabb(10, 0, 0, 20, 20, 12), 7));
+        int Disclosed(SpaceObservationSnapshot a, params SpaceObservationSnapshot[] more) {
+            // The picture asks for exactly what the captures searched.
+            var scene = new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene, Scene: new SceneReplayRequest([], 10,
+                SceneContextRepresentation.Overview, Bounds: more.Prepend(a).SelectMany(c => c.Searches[0].Boxes).Aggregate((x, y) => x.Union(y))));
+            var drawn = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, a, scene, AdditionalSnapshots: more),
+                new Dictionary<string, byte[]>());
+            Assert.That(drawn.Status, Is.EqualTo(SpaceReplayStatus.Answered), $"{drawn.Gap?.Kind} {drawn.Gap?.Reason}");
+            Assert.That(drawn.Scene!.Artifact.Scene.Completeness.DeferredCandidates,
+                Is.EqualTo(drawn.Scene.Omissions.Where(o => o.Reason == CoverageReason.Deferred).Sum(o => o.Count)));
+            return drawn.Scene.Artifact.Scene.Completeness.DeferredCandidates ?? 0;
+        }
+
+        Assert.That(SpaceReplay.Compose([west, east]).Snapshot!.Coverage.Where(g => g.Reason == CoverageReason.Deferred),
+            Is.EqualTo(new[] { new CoverageGap(HostPlacement, null, CoverageReason.Deferred, 14) }));
+        Assert.That(Disclosed(west, east), Is.EqualTo(14));
+        Assert.That(Disclosed(east, west), Is.EqualTo(14));
+        Assert.That(Disclosed(west, OverviewDeferral("obs-east", new Aabb(10, 0, 0, 20, 20, 12), 8)), Is.EqualTo(15));
+        Assert.That(Disclosed(west, west), Is.EqualTo(7), "One observation sent twice is one capture.");
+    }
+
+    /// <summary>
+    ///     A deferral total no <see cref="CoverageGap.Count" /> can carry is invalid evidence, never an overflow: 2,147,483,647
+    ///     and seven composed once ended the persistent runner with exit 1, and two placements of one snapshot overflowed the
+    ///     picture's tally. Both are refused as typed invalid snapshots, through JSON as the runner reads them.
+    /// </summary>
+    [Test]
+    public void DeferralTotalsPastInt32AreInvalidEvidenceNotAnOverflow() {
+        var settings = SpaceReplayProtocol.CreateJsonSettings();
+        var scene = new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
+            Scene: new SceneReplayRequest([], 10, SceneContextRepresentation.Overview, Bounds: new Aabb(0, 0, 0, 10, 20, 12)));
+        SpaceReplayResponse Run(SpaceObservationSnapshot a, SpaceObservationSnapshot? b = null) =>
+            SpaceReplay.ExecuteJson(JsonConvert.SerializeObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, a, scene,
+                AdditionalSnapshots: b is null ? null : [b]), settings), new Dictionary<string, byte[]>());
+        var most = OverviewDeferral("obs-west", new Aabb(0, 0, 0, 10, 20, 12), int.MaxValue);
+        var seven = OverviewDeferral("obs-east", new Aabb(10, 0, 0, 20, 20, 12), 7);
+
+        Assert.That(Run(most).Status, Is.EqualTo(SpaceReplayStatus.Answered), "Int32.MaxValue alone is a count.");
+        Assert.That(SpaceReplay.Compose([most, seven]).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
+        Assert.That(Run(most, seven).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
+        Assert.That(Run(seven, most).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
+
+        var bothPlacements = most with {
+            Searches = [most.Searches[0] with {
+                Omissions = [.. most.Searches[0].Omissions, new Omission(LinkPlacement, null, CoverageReason.Deferred)] }],
+            Coverage = [.. most.Coverage, new CoverageGap(LinkPlacement, null, CoverageReason.Deferred, 7)]
+        };
+        Assert.That(SpaceReplay.SnapshotDefect(bothPlacements), Does.Contain("coverage count can carry"));
+        Assert.That(Run(bothPlacements).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot));
+    }
+
+    /// <summary>
+    ///     A coverage count is a JSON integer in Int32 range, as TypeScript reads it: the string <c>"1"</c> was coerced to one,
+    ///     and <c>1.5</c> or <c>2147483648</c> threw a reader exception that ended the runner with exit 4. Each is now a typed
+    ///     invalid snapshot for its own request, in the primary or an additional snapshot.
+    /// </summary>
+    [Test]
+    public void CoverageCountsAreStrictInt32OnTheWire() {
+        var (snapshot, question) = DeferredDuctWorld();
+        snapshot = snapshot with { Coverage = [new CoverageGap(HostPlacement, null, CoverageReason.Deferred, 1, new Aabb(4, 4, 4, 6, 6, 6))] };
+        var request = JObject.FromObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question),
+            JsonSerializer.Create(SpaceReplayProtocol.CreateJsonSettings()));
+        SpaceReplayResponse Run(string count, bool additional) {
+            var json = (JObject)request.DeepClone();
+            var target = (JObject)json["snapshot"]!;
+            if (additional) {
+                target = (JObject)target.DeepClone();
+                target["observationId"] = "obs-deferred-again";
+                json["additionalSnapshots"] = new JArray(target);
+            }
+            target["coverage"]![0]!["count"] = JToken.Parse(count);
+            return SpaceReplay.ExecuteJson(json.ToString(), new Dictionary<string, byte[]>());
+        }
+
+        foreach (var additional in new[] { false, true }) {
+            Assert.That(Run("1", additional).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"1 additional={additional}");
+            // Alone the largest count reads; beside the primary's one it is a total no count can carry.
+            Assert.That(Run("2147483647", additional).Gap?.Kind,
+                Is.EqualTo(additional ? SpaceReplayGapKind.InvalidSnapshot : SpaceReplayGapKind.Omitted), $"max additional={additional}");
+            foreach (var bad in new[] { "\"1\"", "1.5", "1.0", "2147483648", "-2147483649", "1e3", "true", "null" }) {
+                var replay = Run(bad, additional);
+                Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Gap), $"{bad} additional={additional}");
+                Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), $"{bad} additional={additional}: {replay.Gap.Reason}");
+            }
+        }
+    }
+
+    /// <summary>An outline capture of <paramref name="searched" /> that drew one duct approximately before its slice stop
+    ///     deferred <paramref name="count" /> host candidates of unknown extent, recorded as the producer records them: one
+    ///     omission and one counted gap.</summary>
+    private static SpaceObservationSnapshot OverviewDeferral(string id, Aabb searched, int count) {
+        var uid = $"{id}-duct";
+        var (cx, cy, cz) = ((searched.MinX + searched.MaxX) / 2, (searched.MinY + searched.MaxY) / 2, (searched.MinZ + searched.MaxZ) / 2);
+        var box = new Aabb(cx - 1, cy - 0.5, cz - 0.5, cx + 1, cy + 0.5, cz + 0.5);
+        var duct = new PlacedElementRef(id.Length * 1000 + (int)cx, uid, null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported,
+            box, "Ducts", -2008000, HeightRole.None, null,
+            new SceneOrientedBox([cx, cy, cz], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0.5, 0.5], SceneBoxFrame.Bounds));
+        return new(SpaceReplayProtocol.SchemaVersion, id, T0, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, Basis(),
+            [new SpaceSearch([searched], SpaceDetail.Outline, ChaddsOverviewRules, [
+                new Omission(HostPlacement, uid, CoverageReason.Approximate, box), new Omission(HostPlacement, null, CoverageReason.Deferred)])],
+            [new CoverageGap(HostPlacement, uid, CoverageReason.Approximate, 1), new CoverageGap(HostPlacement, null, CoverageReason.Deferred, count)],
+            [
+                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, [duct]),
+                new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, [])
+            ], []);
+    }
+
     private static string Describe(SearchedBox box) =>
         $"{box.Box}|{box.Detail}|{box.Rules.AcquisitionRequested}|{string.Join(";", box.Omissions)}";
 
