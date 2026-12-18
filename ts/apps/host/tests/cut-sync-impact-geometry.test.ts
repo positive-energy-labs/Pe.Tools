@@ -91,3 +91,29 @@ test("own-cut-astra-sync-small: a same-GUID beam crosses the pipe by 0.003 ft", 
     ],
   });
 }, 60_000);
+
+test.each(["Pipes", "Ducts"])(
+  "own-cut-astra-sync-round: corner outside round %s clears",
+  async (category) => {
+    const corner = {
+      ...beam,
+      box: { minX: 14, minY: 15.22, minZ: 4.22, maxX: 15, maxY: 16.22, maxZ: 5.22 },
+    };
+    const { result } = await impacts(BEFORE, [...BEFORE, corner], {
+      ...PIPE,
+      shape: { ...PIPE.shape, category },
+    });
+    expect(result).toMatchObject({
+      arrived: [beamId],
+      affectedAlternatives: [],
+      otherAlternatives: [
+        {
+          status: "unaffected",
+          checks: [{ verdict: "full-clear", obstructions: [] }],
+          unknowns: [],
+        },
+      ],
+    });
+  },
+  60_000,
+);
