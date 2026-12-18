@@ -1,0 +1,93 @@
+import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { at, boot, call, human, imported, ok, spoolOf, type Host } from "./j10-door.ts";
+import { BEFORE, PIPE, beam, capture, sweep } from "./j10-world.ts";
+import { basis, digestOf, duct, local2 as document, spool } from "./sync-spool-fixtures.ts";
+
+type Row = typeof beam;
+const beamId = { uniqueId: beam.uniqueId, elementId: beam.elementId };
+
+// Keep the digest and the observed geometry in lockstep across both captures. Repeat the
+// comparison with Revit closed, using only the restarted desktop host's database and blobs.
+async function impacts(beforeRows: Row[], afterRows: Row[], edit = PIPE) {
+  const root = mkdtempSync(join(tmpdir(), "pe-impact-"));
+  const state = join(root, "state");
+  const sync = (revision: number, rows: Row[]) =>
+    spool(spoolOf(state), {
+      at: at(revision),
+      after: basis(revision, document),
+      digest: digestOf(rows, revision, document),
+    });
+  let host: Host | undefined;
+  let pending: unknown;
+  const observe = async (server: Host, revision: number, rows: Row[]) => {
+    pending = capture(state, document, revision, rows);
+    const res = await server.http(
+      "/call",
+      { key: "revit.detail.space-scene", request: { elementIds: [duct.elementId] } },
+      human,
+      { document },
+    );
+    pending = null;
+    expect(res.status, res.text).toBe(200);
+    return res.json.evidence.observationId;
+  };
+  try {
+    const request = { document, before: sync(9, beforeRows), after: sync(10, afterRows) };
+    host = await boot(root, document, true, () => pending);
+    await imported(state);
+    const observationId = await observe(host, 9, beforeRows);
+    const original = await call(host, "space.query", {
+      observationId,
+      question: sweep([edit.shape.run.start, edit.shape.run.end]),
+    });
+    const point = await ok(host, "/pe/history", { kind: "captured", document });
+    const fork = await ok(host, "/pe/alternatives", { document, point: point.id, name: "Pipe" });
+    await ok(host, `/pe/alternatives/${fork.alternativeId}/work`, {
+      expectedRevision: 0,
+      work: [{ key: bindWork(SPACE_PROPOSALS_ROUTE, document), doc: { edits: [edit] } }],
+    });
+    const afterId = await observe(host, 10, afterRows);
+    const first = await call(host, "document.sync.impact", request);
+    expect(first.observation.observationIds).toEqual([afterId]);
+    await host.close();
+    host = await boot(root, document, false);
+    const restarted = await call(host, "document.sync.impact", request);
+    expect(host.wire.count()).toBe(0);
+    expect(restarted).toEqual(first);
+    return { original: original.answer.verdict, result: restarted };
+  } finally {
+    await host?.close();
+    rmSync(root, { force: true, recursive: true });
+  }
+}
+
+test("own-cut-astra-sync-small: a same-GUID beam crosses the pipe by 0.003 ft", async () => {
+  const rows = (minY: number) => [
+    ...BEFORE,
+    { ...beam, box: { minX: 14, minY, minZ: 0, maxX: 15, maxY: minY + 1, maxZ: 14 } },
+  ];
+  const { original, result } = await impacts(rows(15.253), rows(15.247));
+  expect(original).toBe("full-clear");
+  expect(result).toMatchObject({
+    changed: [beamId],
+    unchanged: 2,
+    affectedAlternatives: [
+      {
+        findings: [
+          {
+            ...beamId,
+            change: "changed",
+            effect: "now-blocks",
+            edit: PIPE.id,
+            minClearanceFt: -0.003,
+          },
+        ],
+        unknowns: [],
+      },
+    ],
+  });
+}, 60_000);
