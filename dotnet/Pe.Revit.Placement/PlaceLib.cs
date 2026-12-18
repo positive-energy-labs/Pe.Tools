@@ -206,28 +206,14 @@ internal static class TK
         out bool connect,
         out string? error
     ) {
-        systemName = "Supply Air";
-        terminals = new List<long>();
-        connect = true;
-        error = null;
-        if (string.IsNullOrWhiteSpace(json)) {
-            error = "intent JSON is empty.";
+        try {
+            var spec = PlacementIntent.Decode(json);
+            (systemName, terminals, connect, error) = (spec.System, spec.Terminals.ToList(), spec.Connect, null);
+            return true;
+        } catch (PlacementIntentException ex) {
+            (systemName, terminals, connect, error) = ("Supply Air", new List<long>(), true, ex.Message);
             return false;
         }
-        JObject root;
-        try { root = JObject.Parse(json); }
-        catch (JsonReaderException ex) { error = $"intent JSON is not valid JSON: {ex.Message}"; return false; }
-
-        systemName = Str(root, "system") ?? "Supply Air";
-        if (root.TryGetValue("branches", out var branchesToken) && branchesToken is JObject br) {
-            connect = Bool(br, "connect") ?? true;
-            if (br.TryGetValue("terminals", out var terminalsToken) && terminalsToken is JArray terms) {
-                foreach (var value in terms) {
-                    if (value.Type == JTokenType.Integer) terminals.Add(value.Value<long>());
-                }
-            }
-        }
-        return true;
     }
 
     public static DuctType ResolveDuctType(Document doc, string q)
