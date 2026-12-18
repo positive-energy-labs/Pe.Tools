@@ -9,7 +9,7 @@ const read = (f: string) => (existsSync(resolve(OUT, f)) ? JSON.parse(readFileSy
 const rt = read("bench-runtime.json"), br = read("bench-browser.json"), ec = read("bench-editcycle.json"), fe = read("bench-feasibility.json"), cc = read("crosscheck-real-buildcalc.json");
 const git = (...a: string[]) => spawnSync("git", a, { cwd: ROOT }).stdout.toString().trim();
 const med = (x: any) => x?.median ?? null;
-const ruleHomes = git("grep", "-n", "-E", "autoJoinGapIn|AutoJoinGapIn|JoinGapIn", "HEAD", "--", "dotnet", "ts", ":!*Tests*", ":!*.test.ts", ":!*journeys*", ":!*product.ts")
+const ruleHomes = git("grep", "-n", "-E", "autoJoinGapIn|AutoJoinGapIn|JoinGapIn", "HEAD", "--", "dotnet/*.cs", "ts/*.ts", ":!*Tests*", ":!*.test.ts", ":!*journeys*", ":!*product.ts", ":!*fixture*")
   .split("\n").filter(Boolean).map((l) => l.replace(/^HEAD:/, ""));
 
 const headline = {
