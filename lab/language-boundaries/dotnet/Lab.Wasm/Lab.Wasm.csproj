@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- C#-to-WASM feasibility: the SAME Kernel.cs/Rules.cs/Space.cs and the real Pe.Space + Pe.Shared.RevitData
+       (DuctHealth) assemblies, run in a browser tab on the Mono WebAssembly runtime. No workload is installed: the
+       base SDK's WebAssembly SDK builds the interpreter flavour (no AOT, no native relink). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PeRefBin Condition="'$(PeRefBin)' == ''">$(MSBuildThisFileDirectory)../../../../.artifacts/ref-54b75cdd1/dotnet/Pe.Space.Runner/bin/Release/net8.0/</PeRefBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Lab.Engine/Kernel.cs;../Lab.Engine/Rules.cs;../Lab.Engine/Space.cs" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="Pe.Space"><HintPath>$(PeRefBin)Pe.Space.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.RevitData"><HintPath>$(PeRefBin)Pe.Shared.RevitData.dll</HintPath></Reference>
+    <Reference Include="Pe.Bcl.Compat"><HintPath>$(PeRefBin)Pe.Bcl.Compat.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.Product"><HintPath>$(PeRefBin)Pe.Shared.Product.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.StorageRuntime"><HintPath>$(PeRefBin)Pe.Shared.StorageRuntime.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>lab: wasm</title></head>
+<body><pre id="out">loading</pre>
+<script type="module">
+  const t0 = performance.now();
+  const { dotnet } = await import("./_framework/dotnet.js");
+  const runtime = await dotnet.create();
+  const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
+  const readyMs = performance.now() - t0;
+  window.lab = {
+    readyMs,
+    async run(n) {
+      const fixture = await (await fetch("/lab-data/fc4.json")).text();
+      const plenum = new Uint8Array(await (await fetch("/lab-data/plenum-sa7.bin")).arrayBuffer());
+      const ducts = [], space = [];
+      let d, s;
+      for (let i = 0; i < n; i++) {
+        let a = performance.now(); d = JSON.parse(exports.LabWasm.Ducts(fixture)); ducts.push(performance.now() - a);
+        a = performance.now(); s = JSON.parse(exports.LabWasm.SpaceRun(plenum)); space.push(performance.now() - a);
+      }
+      return { ducts, space, diff: d.diff, spaceResult: s };
+    },
+  };
+  document.getElementById("out").textContent = "ready";
+</script></body></html>

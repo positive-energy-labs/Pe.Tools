@@ -1,0 +1,9 @@
+<Project>
+  <!-- Lab isolation: stop the repo-root Directory.Build.props (Revit configurations, Pe.Revit.Sdk knobs) from
+       applying. The lab is a plain .NET 10 console that binds the reference commit's built Pe.Space and
+       Pe.Shared.RevitData assemblies (54b75cdd1), so a rule edit here recompiles only this project. -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../../.artifacts/lab-obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../.artifacts/lab-bin/$(MSBuildProjectName)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

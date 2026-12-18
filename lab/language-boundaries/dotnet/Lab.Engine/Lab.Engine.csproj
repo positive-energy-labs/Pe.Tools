@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+    <!-- The reference commit's own Release build of Pe.Space.Runner (54b75cdd1), which carries Pe.Space.dll and
+         Pe.Shared.RevitData.dll. lab/language-boundaries/setup.sh builds it. -->
+    <PeRefBin Condition="'$(PeRefBin)' == ''">$(MSBuildThisFileDirectory)../../../../.artifacts/ref-54b75cdd1/dotnet/Pe.Space.Runner/bin/Release/net8.0/</PeRefBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="Pe.Space"><HintPath>$(PeRefBin)Pe.Space.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.RevitData"><HintPath>$(PeRefBin)Pe.Shared.RevitData.dll</HintPath></Reference>
+    <Reference Include="Pe.Bcl.Compat"><HintPath>$(PeRefBin)Pe.Bcl.Compat.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.Product"><HintPath>$(PeRefBin)Pe.Shared.Product.dll</HintPath></Reference>
+    <Reference Include="Pe.Shared.StorageRuntime"><HintPath>$(PeRefBin)Pe.Shared.StorageRuntime.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
