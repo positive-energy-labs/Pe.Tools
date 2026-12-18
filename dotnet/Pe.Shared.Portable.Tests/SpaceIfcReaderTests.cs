@@ -375,16 +375,17 @@ public sealed class SpaceIfcReaderTests {
         Assert.That(sceneA.Scene!.Artifact.Scene.Completeness.Complete, Is.False);
         Assert.That(sceneA.Scene.Artifact.Scene.Completeness.Class, Is.EqualTo(SceneCompletenessClass.Limited));
 
-        // Case B: Face with inner void (IfcIndexedPolygonalFaceWithVoids) -> GeometryExact == false, Sweep withheld, Scene Approximate!
-        var withVoid = StepEnvelope(FootUnit, """
-            #100=IFCCARTESIANPOINTLIST3D(((0,0,8),(6,0,8),(6,6,8),(0,6,8),(2,2,8),(4,2,8),(4,4,8),(2,4,8)));
-            #101=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7,8)));
+        // Case B: Degenerate/overlapping inner void -> fails closed to outer-only approximation,
+        //         GeometryExact == false, Sweep withheld, Scene Approximate!
+        var withDegenerateVoid = StepEnvelope(FootUnit, """
+            #100=IFCCARTESIANPOINTLIST3D(((0,0,8),(6,0,8),(6,6,8),(0,6,8),(2,2,8),(2,2,8),(2,2,8)));
+            #101=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7)));
             #102=IFCPOLYGONALFACESET(#100,.F.,(#101),$);
             #103=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#102));
             #104=IFCPRODUCTDEFINITIONSHAPE($,$,(#103));
             #105=IFCSLAB('GLB_VOID_SLAB_00000001',$,'VoidSlab',$,$,$,#104,$);
             """);
-        var parsedB = IfcFastReader.Parse(Utf8(withVoid), threads: 1);
+        var parsedB = IfcFastReader.Parse(Utf8(withDegenerateVoid), threads: 1);
         Assert.That(parsedB.CoverageComplete, Is.True);
         Assert.That(parsedB.GeometryExact, Is.False);
         Assert.That(parsedB.FacesWithVoidsOuterOnly, Is.EqualTo(1));
@@ -453,9 +454,15 @@ public sealed class SpaceIfcReaderTests {
                 PolygonalBox(20, "IFCBEAM", "GLB_VOIDED_WALL_000001", 0, 0, 0, 5, 2, 2, 7) + """
                 #90=IFCRELVOIDSELEMENT('GLB_REL_VOID_000000001',$,$,$,#30,#91);
                 """)),
-            ("MappedItem", StepEnvelope(FootUnit,
-                PolygonalBox(20, "IFCBEAM", "GLB_MAPPED_HOST_000001", 0, 0, 0, 5, 2, 2, 7) + """
-                #90=IFCMAPPEDITEM(#91,#92);
+            ("VoidPropagatedThroughAggregates", StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBUILDINGELEMENTPART", "GLB_WALL_LAYER_0000001", 0, 0, 0, 5, 2, 2, 7) + """
+                #80=IFCWALL('GLB_PARENT_WALL_000001',$,'Wall',$,$,$,$,$);
+                #81=IFCRELAGGREGATES('GLB_REL_AGG_0000000001',$,$,$,#80,(#30));
+                #90=IFCRELVOIDSELEMENT('GLB_REL_VOID_000000002',$,$,$,#80,#91);
+                """)),
+            ("BooleanClippingResult", StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBEAM", "GLB_BOOL_HOST_00000001", 0, 0, 0, 5, 2, 2, 7) + """
+                #90=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#91,#92);
                 """)),
             ("TruncatedRecord", StepEnvelope(FootUnit,
                 PolygonalBox(20, "IFCBEAM", "GLB_TRUNC_BEAM_0000001", 0, 0, 0, 5, 2, 2, 7)) + "\n#999=IFCBEAM('UNTERMINATED"),
@@ -465,6 +472,10 @@ public sealed class SpaceIfcReaderTests {
             var p = IfcFastReader.Parse(Utf8(stepText), threads: 1);
             Assert.That(p.CoverageComplete, Is.False, $"{name} must not claim CoverageComplete.");
             Assert.That(IfcSpaceAdapter.AssessFallback(p).NeedsNativeFallbackForFullCoverage, Is.True, $"{name} must require native fallback.");
+            if (name == "VoidPropagatedThroughAggregates") {
+                Assert.That(p.ProductsAffectedByVoids, Is.EqualTo(1));
+                Assert.That(p.Elements[0].HasUnsupportedItems, Is.True, "Aggregated child layer of voided wall must be flagged.");
+            }
             var sc = IfcSpaceAdapter.BuildScopedSnapshot(p, MakeHost(), [MakeLink($"link-{name}", 3001, Frame3.Identity)], [new Aabb(-2, -2, 0, 12, 12, 12)]);
             var r = SpaceReplay.Execute(new SpaceReplayRequest(
                 SpaceReplayProtocol.SchemaVersion, sc.Snapshot,
@@ -473,6 +484,179 @@ public sealed class SpaceIfcReaderTests {
             Assert.That(r.Status, Is.EqualTo(SpaceReplayStatus.Gap), $"{name} must refuse clearance/corridor queries.");
             Assert.That(r.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), $"{name} must report Omitted gap.");
         }
+    }
+
+    [Test]
+    public void FacesWithVoidsAndSurfaceModels_TriangulateHolesExactly_AndPassProbeThroughHole() {
+        // 1) IfcIndexedPolygonalFaceWithVoids: [0..6]x[0..6] slab at z=8 with [2..4]x[2..4] square hole.
+        // 2) IfcShellBasedSurfaceModel (IfcOpenShell -> IfcFace with outer + inner IfcFaceBound hole) at X=[10..16], Y=[0..6], z=8.
+        // 3) IfcFaceBasedSurfaceModel (IfcConnectedFaceSet) quad at X=[20..24], Y=[0..4], z=8.
+        var step = StepEnvelope(FootUnit, """
+            #100=IFCCARTESIANPOINTLIST3D(((0,0,8),(6,0,8),(6,6,8),(0,6,8),(2,2,8),(4,2,8),(4,4,8),(2,4,8)));
+            #101=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7,8)));
+            #102=IFCPOLYGONALFACESET(#100,.F.,(#101),$);
+            #103=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#102));
+            #104=IFCPRODUCTDEFINITIONSHAPE($,$,(#103));
+            #105=IFCSLAB('GLB_EXACT_HOLE_SLAB_01',$,'HoleSlab',$,$,$,#104,$);
+
+            #200=IFCCARTESIANPOINT((10,0,8));
+            #201=IFCCARTESIANPOINT((16,0,8));
+            #202=IFCCARTESIANPOINT((16,6,8));
+            #203=IFCCARTESIANPOINT((10,6,8));
+            #204=IFCCARTESIANPOINT((12,2,8));
+            #205=IFCCARTESIANPOINT((14,2,8));
+            #206=IFCCARTESIANPOINT((14,4,8));
+            #207=IFCCARTESIANPOINT((12,4,8));
+            #208=IFCPOLYLOOP((#200,#201,#202,#203));
+            #209=IFCPOLYLOOP((#204,#205,#206,#207));
+            #210=IFCFACEOUTERBOUND(#208,.T.);
+            #211=IFCFACEBOUND(#209,.T.);
+            #212=IFCFACE((#210,#211));
+            #213=IFCOPENSHELL((#212));
+            #214=IFCSHELLBASEDSURFACEMODEL((#213));
+            #215=IFCSHAPEREPRESENTATION($,'Body','SurfaceModel',(#214));
+            #216=IFCPRODUCTDEFINITIONSHAPE($,$,(#215));
+            #217=IFCSLAB('GLB_OPENSHELL_HOLE_002',$,'OpenShellHole',$,$,$,#216,$);
+
+            #300=IFCCARTESIANPOINT((20,0,8));
+            #301=IFCCARTESIANPOINT((24,0,8));
+            #302=IFCCARTESIANPOINT((24,4,8));
+            #303=IFCCARTESIANPOINT((20,4,8));
+            #304=IFCPOLYLOOP((#300,#301,#302,#303));
+            #305=IFCFACEOUTERBOUND(#304,.T.);
+            #306=IFCFACE((#305));
+            #307=IFCCONNECTEDFACESET((#306));
+            #308=IFCFACEBASEDSURFACEMODEL((#307));
+            #309=IFCSHAPEREPRESENTATION($,'Body','SurfaceModel',(#308));
+            #310=IFCPRODUCTDEFINITIONSHAPE($,$,(#309));
+            #311=IFCEQUIPMENTELEMENT('GLB_FACEBASED_EQ_00003',$,'Equip',$,$,$,#310,$);
+            """);
+
+        var parsed = IfcFastReader.Parse(Utf8(step), threads: 1);
+        Assert.That(parsed.CoverageComplete, Is.True);
+        Assert.That(parsed.GeometryExact, Is.True);
+        Assert.That(parsed.Elements.Length, Is.EqualTo(3));
+        Assert.That(parsed.FacesWithVoidsTriangulated, Is.EqualTo(2));
+        Assert.That(parsed.FacesWithVoidsOuterOnly, Is.EqualTo(0));
+
+        var scoped = IfcSpaceAdapter.BuildScopedSnapshot(
+            parsed, MakeHost(), [MakeLink("link-holes", 6001, Frame3.Identity)], [new Aabb(-2, -2, -6, 28, 10, 18)]);
+
+        // Probe through BOTH holes must miss (Ceiling == null); probes on rims must hit z = 8!
+        foreach (var (x, y, expectHit) in new[] { (3.0, 3.0, false), (1.0, 1.0, true), (13.0, 3.0, false), (11.0, 1.0, true), (22.0, 2.0, true) }) {
+            var resp = SpaceReplay.Execute(new SpaceReplayRequest(
+                SpaceReplayProtocol.SchemaVersion, scoped.Snapshot,
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Probe,
+                    Probe: new ProbeRequest(new Region("box", Box: [-1, -1, -5, 27, 9, 17]), [x, y, 4], MaxDistanceFt: 8))),
+                scoped.Chunks);
+            Assert.That(resp.Status, Is.EqualTo(SpaceReplayStatus.Answered), resp.Gap?.Reason);
+            if (expectHit) {
+                Assert.That(resp.Probe!.Ceiling, Is.Not.Null, $"Expected hit at ({x},{y})");
+                Assert.That(resp.Probe.Ceiling!.Z, Is.EqualTo(8.0).Within(1e-4));
+            } else {
+                Assert.That(resp.Probe!.Ceiling, Is.Null, $"Expected clean pass through hole at ({x},{y})");
+            }
+        }
+    }
+
+    [Test]
+    public void MappedItem_RotationScaleReflection_AndIfcProxy_ResolveAccurately() {
+        // RepresentationMap holds a unit triangle in local XY at z=0: (0,0,0), (2,0,0), (0,1,0)
+        // with MappingOrigin at (1,0,0) -> map-local points are (1,0,0), (3,0,0), (1,1,0).
+        // Instance 1 (IFCPROXY): uniform scale 2, rotated 90 deg CCW around Z, translated to (10, 5, 3).
+        //   Axis1=(0,1,0), Axis2=(-1,0,0), Axis3=(0,0,1), Scale=2, Origin=(10,5,3).
+        //   (1,0,0) -> (10, 7, 3); (3,0,0) -> (10, 11, 3); (1,1,0) -> (8, 7, 3).
+        // Instance 2 (IFCFURNISHINGELEMENT): non-uniform scale (-2, 3, 1) (mirror/reflection!) at Origin=(20, 0, 4).
+        //   (1,0,0) -> (18, 0, 4); (3,0,0) -> (14, 0, 4); (1,1,0) -> (18, 3, 4).
+        var step = StepEnvelope(FootUnit, """
+            #10=IFCCARTESIANPOINTLIST3D(((0,0,0),(2,0,0),(0,1,0)));
+            #11=IFCINDEXEDPOLYGONALFACE((1,2,3));
+            #12=IFCPOLYGONALFACESET(#10,.F.,(#11),$);
+            #13=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#12));
+            #14=IFCCARTESIANPOINT((1,0,0));
+            #15=IFCAXIS2PLACEMENT3D(#14,$,$);
+            #16=IFCREPRESENTATIONMAP(#15,#13);
+
+            #20=IFCDIRECTION((0,1,0));
+            #21=IFCDIRECTION((-1,0,0));
+            #22=IFCCARTESIANPOINT((10,5,3));
+            #23=IFCDIRECTION((0,0,1));
+            #24=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#20,#21,#22,2.,#23);
+            #25=IFCMAPPEDITEM(#16,#24);
+            #26=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#25));
+            #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+            #28=IFCPROXY('GLB_MAPPED_PROXY_00001',$,'MappedProxy',$,$,$,#27,$);
+
+            #30=IFCCARTESIANPOINT((20,0,4));
+            #31=IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,#30,-2.,$,3.,1.);
+            #32=IFCMAPPEDITEM(#16,#31);
+            #33=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#32));
+            #34=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));
+            #35=IFCFURNISHINGELEMENT('GLB_MAPPED_MIRROR_0002',$,'MirroredEquip',$,$,$,#34,$);
+            """);
+
+        var parsed = IfcFastReader.Parse(Utf8(step), threads: 1);
+        Assert.That(parsed.CoverageComplete, Is.True);
+        Assert.That(parsed.GeometryExact, Is.True);
+        Assert.That(parsed.Elements.Length, Is.EqualTo(2));
+
+        var byGid = parsed.Elements.ToDictionary(e => e.GlobalId);
+        var pBox = byGid["GLB_MAPPED_PROXY_00001"].LocalBox;
+        Assert.That(pBox.MinX, Is.EqualTo(8.0).Within(1e-4));
+        Assert.That(pBox.MaxX, Is.EqualTo(10.0).Within(1e-4));
+        Assert.That(pBox.MinY, Is.EqualTo(7.0).Within(1e-4));
+        Assert.That(pBox.MaxY, Is.EqualTo(11.0).Within(1e-4));
+        Assert.That(pBox.MinZ, Is.EqualTo(3.0).Within(1e-4));
+
+        var mElem = byGid["GLB_MAPPED_MIRROR_0002"];
+        Assert.That(mElem.LocalBox.MinX, Is.EqualTo(14.0).Within(1e-4));
+        Assert.That(mElem.LocalBox.MaxX, Is.EqualTo(18.0).Within(1e-4));
+        Assert.That(mElem.LocalBox.MinY, Is.EqualTo(0.0).Within(1e-4));
+        Assert.That(mElem.LocalBox.MaxY, Is.EqualTo(3.0).Within(1e-4));
+        Assert.That(mElem.LocalBox.MinZ, Is.EqualTo(4.0).Within(1e-4));
+        // Reflection must flip winding so triangle normal still points +Z (not inverted -Z).
+        var n = Vector3.Cross(mElem.LocalVertices[1] - mElem.LocalVertices[0], mElem.LocalVertices[2] - mElem.LocalVertices[0]);
+        Assert.That(n.Z, Is.GreaterThan(0.0f), "Mirrored MappedItem must flip triangle winding to preserve outward normal.");
+    }
+
+    [Test]
+    public void NativeParityComparator_VerifiesExactRotatedMatch_AndDetectsHashShiftAndGeometryMismatch() {
+        var step = StepEnvelope(FootUnit, PolygonalBox(20, "IFCBEAM", "GLB_PARITY_BEAM_000001", 0, 0, 0, 5, 4, 2, 7));
+        var parsed = IfcFastReader.Parse(Utf8(step), threads: 1);
+        var metrics = new NativeIfcCaptureMetrics(100_000, 120_000, 110_000, 12.5, 12.5, 12.5);
+        // Rotated90At10_4 maps [0..4]x[0..2]x[5..7] -> [8..10]x[4..8]x[5..7].
+        // Sampled host points on the rotated box faces: (8, 4, 5), (10, 8, 7), (9, 6, 7).
+        var exactCapture = new NativeIfcLinkCapture(
+            ProjectCode: "P00", LinkUniqueId: "lnk-1", LinkInstanceId: 500, LinkName: "test-link",
+            LinkRevitVersion: "v1", ExternalFileSha256: parsed.Identity.FileSha256, ExternalFileBytes: parsed.Identity.FileByteLength,
+            ToHostMatrix: Rotated90At10_4.ToMatrix().ToArray(),
+            ScopeHostBox: [0, 0, 0, 20, 20, 15],
+            Metrics: metrics,
+            Elements: [
+                new NativeIfcElementSample(101, "rvt-u1", "GLB_PARITY_BEAM_000001", "Structural Framing",
+                    [8, 4, 5, 10, 8, 7], 12, [8, 4, 5, 10, 8, 7, 9, 6, 7])
+            ]);
+
+        var okReport = IfcNativeParity.Compare(parsed, exactCapture);
+        Assert.That(okReport.Verdict, Is.EqualTo(IfcNativeParityVerdict.VerifiedWithinTolerance));
+        Assert.That(okReport.MatchedByIfcGuid, Is.EqualTo(1));
+        Assert.That(okReport.AabbErrorMaxFt, Is.EqualTo(0.0).Within(1e-5));
+        Assert.That(okReport.SurfaceDistMaxFt, Is.EqualTo(0.0).Within(1e-5));
+
+        // Wrong SHA-256 must fail closed with SourceHashMismatch!
+        var wrongHash = IfcNativeParity.Compare(parsed, exactCapture with { ExternalFileSha256 = new string('0', 64) });
+        Assert.That(wrongHash.Verdict, Is.EqualTo(IfcNativeParityVerdict.SourceHashMismatch));
+
+        // Shifted native box (simulating Internal Origin vs Project Base Point offset of +10 ft in X) -> GeometryMismatch + exact centroid delta!
+        var shifted = IfcNativeParity.Compare(parsed, exactCapture with {
+            Elements = [
+                new NativeIfcElementSample(101, "rvt-u1", "GLB_PARITY_BEAM_000001", "Structural Framing",
+                    [18, 4, 5, 20, 8, 7], 12, [18, 4, 5, 20, 8, 7])
+            ]
+        });
+        Assert.That(shifted.Verdict, Is.EqualTo(IfcNativeParityVerdict.GeometryMismatch));
+        Assert.That(shifted.MedianCentroidDeltaFt![0], Is.EqualTo(-10.0).Within(1e-4));
+        Assert.That(shifted.SurfaceDistMaxFt, Is.GreaterThan(9.9));
     }
 
     [Test]
