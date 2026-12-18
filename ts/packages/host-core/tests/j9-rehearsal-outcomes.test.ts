@@ -48,7 +48,7 @@ import {
   type DurableStorage,
 } from "./in-memory-layer.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
-import { BASIS, KEY, observe, PLACED } from "./space-pin-fixtures.ts";
+import { BASIS, KEY, observe, PLACED, placedAt } from "./space-pin-fixtures.ts";
 
 const DOC = KEY;
 const fans = bindWork("fans", DOC);
@@ -73,7 +73,7 @@ const makeStaging = () => {
   /** A region captured inside the rehearsal group: same opening, a later (opaque) revision. */
   const stage = (revision: number) => {
     const token = crypto.randomUUID().replaceAll("-", "");
-    const placed = { ...PLACED, revision: { basis: { ...BASIS, revision } } };
+    const placed = placedAt({ ...BASIS, revision });
     const snapshot = encoder.encode(
       JSON.stringify({
         schemaVersion: 1,

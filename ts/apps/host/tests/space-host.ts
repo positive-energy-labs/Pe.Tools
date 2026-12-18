@@ -57,12 +57,14 @@ type Context_ = ReturnType<typeof mintContext>;
  * opening and revision, under which instance and transform. A capture binds every field, so a test
  * names the placements and transforms its captures read (`inst-a`, `inst-b`, ... and identity when
  * omitted). `unloaded` is a placement Revit reads with no document; `basis: false` is a loaded row
- * Revit reports without the basis a capture needs (an incomplete reading).
+ * Revit reports without the basis a capture needs (an incomplete reading). `version` is the
+ * document's version GUID (`lv1` when omitted, as the snapshot fixtures record it).
  */
 interface RosterLink {
   readonly key: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   readonly revision: number;
+  readonly version?: string;
   readonly placement?: string;
   readonly toHost?: ReadonlyArray<number>;
   readonly unloaded?: boolean;
@@ -178,7 +180,7 @@ export async function bootSpaceHost(options: {
     const { revision, links } = rosterState();
     if (links === null) return null;
     const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    const observed = (l: RosterLink, link: string | null) =>
+    const observed = (l: RosterLink, link: string | null, version = l.version ?? "lv1") =>
       l.unloaded
         ? {
             placement: { hostDocumentKey: options.doc, linkUniqueId: link },
@@ -194,6 +196,7 @@ export async function bootSpaceHost(options: {
             revision: {
               kind: "observed",
               changeRevision: l.revision,
+              version,
               opening: l.fence,
               ...(l.basis === false
                 ? {}
@@ -208,7 +211,7 @@ export async function bootSpaceHost(options: {
         documentKey: options.doc,
         revision,
         sources: [
-          observed({ key: options.doc, fence: options.fence, revision }, null),
+          observed({ key: options.doc, fence: options.fence, revision }, null, "v1"),
           ...links.map((l, i) => observed(l, l.placement ?? `inst-${String.fromCharCode(97 + i)}`)),
         ],
       },

@@ -19,7 +19,7 @@ import { OBSERVED } from "../src/selection/schema.ts";
 import { manifestOfSnapshot, saveSpacePin, SpaceObservations } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
 import { boot, on } from "./j10-host.ts";
-import { BASIS, KEY, PLACED, observe, pinBody, psc1 } from "./space-pin-fixtures.ts";
+import { BASIS, KEY, PLACED, observe, pinBody, placedAt, psc1 } from "./space-pin-fixtures.ts";
 
 type Request = OpRequestOf<"decision.compare">;
 const DOC = KEY;
@@ -76,7 +76,7 @@ const observeAt = (revision: number, observedAt: string) =>
           hostDocumentKey: KEY,
           fence: BASIS.fence,
           revision,
-          sources: [{ ...PLACED, revision: { basis } }],
+          sources: [placedAt(basis)],
         },
         searchedBoxes: [
           {

@@ -13,8 +13,9 @@
  * host are what Revit answers to `revit.detail.space-status`. Host-only, RVT-linked and IFC-linked
  * models reuse, seal and compare; a link that moves while the host revision stands never lets the
  * older capture stand (`own-cut-astra-live-link`). Nor does a link placement translated, or a second
- * placement of the same link document, while every revision stands; and a loaded row Revit reports
- * without its basis attests nothing (`preland-astra-01` #5).
+ * placement of the same link document, while every revision stands; nor a link whose version GUID
+ * alone changed; and a loaded row Revit reports without its basis attests nothing
+ * (`preland-astra-01` #5).
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -34,6 +35,8 @@ interface Link {
   readonly placement: string;
   readonly kind: "RevitLink" | "IfcLink";
   readonly toHost?: number[];
+  /** The link document's version GUID (`lv1` when omitted). */
+  readonly version?: string;
   /** `false`: Revit reports this loaded placement without the basis a capture needs. */
   readonly basis?: false;
 }
@@ -61,7 +64,7 @@ const linkSource = (link: Link) => ({
   revision: {
     kind: "observed",
     changeRevision: link.revision,
-    version: "lv1",
+    version: link.version ?? "lv1",
     opening: link.fence,
     basis: { key: link.key, source: link.key, fence: link.fence, revision: link.revision },
   },
@@ -328,6 +331,30 @@ test("preland-astra-01 #5 · a second placement of the same link document never 
     ).toBe(2);
     const cmp = await h.compareLive((await h.seal()).id);
     expect(cmp.left.side.basisId).not.toBe(basisId);
+    expect(cmp.right.side.basisId).toBe(cmp.left.side.basisId);
+  } finally {
+    await h.live.close();
+  }
+}, 120_000);
+
+test("preland-astra-01 #5 · a link whose version alone changes, every change count held, never lets the older capture stand", async () => {
+  const at = (version: string): Link => ({ ...CHADDS_IFC, version });
+  const model = { links: [at("10000000-0000-4000-8000-000000000001")] as Link[] | null };
+  const h = await linkedHost(model);
+  try {
+    const { first, basisId } = await capturedAndReused(h);
+    // Host and link stay at their revisions and openings; only the link's document version moves.
+    model.links = [at("10000000-0000-4000-8000-000000000002")];
+    const again = await h.ask({ documentKey: DOC, question: probe });
+    expect([...verdict(again), again.captures], "the re-versioned link is re-read").toEqual([
+      200,
+      "answered",
+      "full-clear",
+      1,
+    ]);
+    expect(again.provenance.observationIds).not.toEqual(first.provenance.observationIds);
+    const cmp = await h.compareLive((await h.seal()).id);
+    expect(cmp.left.side.basisId, "the seal names the re-versioned state").not.toBe(basisId);
     expect(cmp.right.side.basisId).toBe(cmp.left.side.basisId);
   } finally {
     await h.live.close();

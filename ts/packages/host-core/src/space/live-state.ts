@@ -160,7 +160,8 @@ export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveMo
   const read = readSources.get(state);
   if (read !== undefined) return read;
   const status = statusSchema.safeParse(yield* (yield* LiveSources)(state.open));
-  const rows = status.success ? status.data.evidence.sources.map(sourceReadingOf) : null;
+  const observed = status.success ? status.data.evidence.sources : null;
+  const rows = observed?.map(sourceReadingOf) ?? null;
   const host = rows?.filter((s) => s.placement.linkUniqueId === null) ?? [];
   const placements = new Set(rows?.map((s) => canonicalRouteInput(s.placement)));
   const now =
@@ -171,7 +172,7 @@ export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveMo
     host.length === 1 &&
     host[0]!.basis &&
     sameBasis(host[0]!.basis, state.host)
-      ? sourcesKey(rows)
+      ? sourcesKey(observed!)
       : null;
   readSources.set(state, now);
   return now;
@@ -206,9 +207,10 @@ export const capturesNow = Effect.fn("Space.capturesNow")(function* (
             ),
           ).data
         : undefined;
-    // Every placement compared whole (C# `SameSources`): a moved, repeated or re-admitted link is
-    // another model state even while every document revision stands.
-    if (manifest && sourcesKey(manifest.sources) === want)
+    // Every placement compared whole against the C# `SourceObservation`s the capture read (C#
+    // `SameSources`): a moved, repeated, re-admitted or re-versioned link is another model state
+    // even while every document change count stands.
+    if (manifest && sourcesKey(manifest.replay.basis.sources) === want)
       attested.push(...atHost.filter((r) => r.basisId === basisId));
   }
   return attested;

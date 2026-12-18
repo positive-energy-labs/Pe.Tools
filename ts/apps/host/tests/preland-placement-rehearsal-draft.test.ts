@@ -5,7 +5,8 @@
  * portable `PrelandPlacementDraftTests` and the R25 rehearsal proof; here the host must carry the
  * rehearsed pins it alone may set, and refuse early when it already holds a re-solve.
  * preland-astra-01: a blank intent is refused at both doors before Revit sees it (#1), and a pinned
- * replacement earns its receipt by the generation Revit checked, not the one it made (#3). */
+ * replacement earns its receipt by the generation Revit checked, not the one it made (#3); a pin is
+ * admitted in Revit's canonical spelling, and a blank one is refused before Revit sees it (#3). */
 import { actionReceiptSchema, type ActionReceipt } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -362,5 +363,45 @@ test("preland-astra-01 #3: a pinned replacement earns its receipt by the generat
     expect(manual.reasons).toEqual([
       expect.stringMatching(/reported draft generation .* not the admitted/),
     ]);
+  });
+}, 120_000);
+
+test("preland-astra-01 #3: an uppercase or padded pin is admitted canonical and earns its receipt; a blank pin is refused before Revit", async () => {
+  await world(REHEARSED, async (w) => {
+    const design = { level: "Level 1", intentJson: JSON.stringify({ terminal: 55 }) };
+    for (const pin of [G1.toUpperCase(), `  ${G1} `]) {
+      // Solve pinned to G1 (spelled otherwise): Revit checked canonical G1 and made G2.
+      const solved = await built(
+        w,
+        { action: "solve", ...design, expectedGeneration: pin },
+        { ...drafted(G2), checkedGeneration: G1 },
+      );
+      expect(solved, pin).toMatchObject({
+        state: "drafted",
+        generation: G2,
+        checkedGeneration: G1,
+      });
+      expect(w.issued.at(-1), "Revit is sent the canonical pin").toMatchObject({
+        expectedGeneration: G1,
+      });
+      // Manual conversion pinned to G1 leaves G1.
+      const manual = await built(
+        w,
+        { action: "convert", mode: "manual", level: "Level 1", expectedGeneration: pin },
+        converted(DOC),
+      );
+      expect(manual.state, pin).toBe("converted");
+    }
+    for (const expectedGeneration of ["", "   ", "draft-1"]) {
+      const before = await w.builds();
+      const res = await w.submit(
+        { action: "convert", mode: "manual", level: "Level 1", expectedGeneration },
+        converted(DOC),
+      );
+      expect([res.status, res.code], res.text).toEqual([400, "build.input"]);
+      expect(res.text).toMatch(/expectedGeneration/);
+      expect(res.sent()).toEqual([]);
+      expect(await w.builds()).toEqual(before);
+    }
   });
 }, 120_000);

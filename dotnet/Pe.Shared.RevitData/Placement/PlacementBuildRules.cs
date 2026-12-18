@@ -19,6 +19,8 @@ public static class PlacementBuildRules {
             return "Placement build requires level.";
         if (ValidateIntentPresence(request.IntentJson) is { } blank)
             return blank;
+        if (ValidateGenerationPin(request.ExpectedGeneration) is { } badPin)
+            return badPin;
 
         var hasIntent = request.IntentJson is not null;
         if (request.Action == PlacementBuildAction.Solve && !hasIntent)
@@ -41,6 +43,21 @@ public static class PlacementBuildRules {
         intentJson is not null && string.IsNullOrWhiteSpace(intentJson)
             ? "intentJson is blank: omit it (null) for no solve, or pass an intent JSON string."
             : null;
+
+    /// <summary>
+    ///     The one absence rule for a draft pin (mirrored by the host's <c>draftGenerationPinSchema</c>): null means
+    ///     unpinned; a present pin is a draft generation GUID (<see cref="PlacementDraftRules.CanonicalGeneration" />).
+    ///     A blank pin would otherwise read as unpinned here while the host held it as a pin (preland-astra-01 #3).
+    /// </summary>
+    public static string? ValidateGenerationPin(string? expectedGeneration) =>
+        expectedGeneration switch {
+            null => null,
+            _ when string.IsNullOrWhiteSpace(expectedGeneration) =>
+                "expectedGeneration is blank: omit it (null) for no pin, or pass the draft generation.",
+            _ when PlacementDraftRules.CanonicalGeneration(expectedGeneration) is null =>
+                $"expectedGeneration '{expectedGeneration.Trim()}' is not a draft generation GUID.",
+            _ => null
+        };
 
     /// <summary>
     ///     Verifies that caller-supplied <paramref name="expectedTerminalIds" /> matches the actual target terminal set

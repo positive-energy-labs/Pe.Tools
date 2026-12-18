@@ -325,7 +325,21 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
           hostDocumentKey: host.key,
           fence: host.fence,
           revision: host.revision,
-          sources: [{ placement: { hostDocumentKey: host.key }, documentKey: host.key }],
+          sources: [
+            {
+              placement: { hostDocumentKey: host.key },
+              documentKey: host.key,
+              revision: {
+                kind: "observed",
+                changeRevision: host.revision,
+                opening: host.fence,
+                basis: host,
+              },
+              toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+              availability: "loaded",
+              openWorksets: "",
+            },
+          ],
         },
         searchedBoxes: [],
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],

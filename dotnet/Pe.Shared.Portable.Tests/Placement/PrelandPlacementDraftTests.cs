@@ -221,6 +221,35 @@ public sealed class PrelandPlacementDraftTests {
         Assert.That(JsonConvert.SerializeObject(solved, settings), Does.Contain($"\"checkedGeneration\":\"{G1}\""));
     }
 
+    [TestCase("6F1A3E0C-1D2B-4C5E-8F90-A1B2C3D4E5F6")]
+    [TestCase("  6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6 ")]
+    [TestCase("\t6F1A3E0C-1d2b-4C5E-8f90-A1B2C3D4E5F6\n")]
+    public void preland_astra_3_an_uppercase_or_padded_pin_is_the_canonical_generation(string spelled) {
+        Assert.That(PlacementDraftRules.CanonicalGeneration(spelled), Is.EqualTo(G1), "one spelling, Revit's \"D\" form");
+        var solve = new PlacementBuildRequest(PlacementBuildAction.Solve, "Level 1", IntentJson: "{}", ExpectedGeneration: spelled);
+        Assert.That(PlacementBuildRules.ValidateRequestShape(solve), Is.Null, "a valid GUID pin is admitted");
+        Assert.That(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G1, "content-g1"), null), Is.Null, "it pins the live draft");
+        Mismatch(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G2, "content-g2"), null), "generation mismatch");
+    }
+
+    [TestCase("")]
+    [TestCase("   ")]
+    [TestCase("\t\n")]
+    [TestCase("draft-1")]
+    [TestCase("{6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6}")]
+    public void preland_astra_3_a_blank_or_non_guid_pin_is_refused_never_read_as_unpinned(string pin) {
+        foreach (var (action, mode, intent) in new[] {
+                     (PlacementBuildAction.Solve, PlacementBuildMode.Manual, "{}"), (PlacementBuildAction.Convert, PlacementBuildMode.Automatic, (string?)null),
+                     (PlacementBuildAction.Convert, PlacementBuildMode.Manual, null), (PlacementBuildAction.Keep, PlacementBuildMode.Manual, null)
+                 }) {
+            var request = new PlacementBuildRequest(action, "Level 1", mode, IntentJson: intent, ExpectedGeneration: pin);
+            Assert.That(PlacementBuildRules.ValidateRequestShape(request), Does.Contain("expectedGeneration"),
+                $"{mode} {action} admitted the pin '{pin}' before mutation");
+            Mismatch(PlacementDraftRules.Pin(request, new PlacementDraftIdentity(G1, "content-g1"), null), "generation mismatch");
+        }
+        Assert.That(PlacementBuildRules.ValidateGenerationPin(null), Is.Null, "null is the one spelling of unpinned");
+    }
+
     [Test]
     public void preland_astra_4_a_comments_only_edit_refuses_replacement_naming_it() {
         var edited = Refused(With(0, new(Fingerprint(Duct, comments: "designer: keep this run"), Recorded[0].Geometry)) with { IdentityIntact = false },
