@@ -420,14 +420,26 @@ async function ensureWindowViewport(
   targetId: string,
   viewport: Viewport,
   required: boolean,
+  hasExtensionUiShell = false,
 ): Promise<void> {
   try {
+    const { windowId, bounds } = await client.send("Browser.getWindowForTarget", { targetId });
+    // Extension-shell browsers (e.g. Vivaldi's `window.html`) mount tabs as lazy `<webview>`s
+    // whose boot `about:blank` renderer can pause before the UI shell finishes hydrating.
+    if (hasExtensionUiShell) {
+      if (bounds.width !== viewport.width || bounds.height !== viewport.height) {
+        await client.send("Browser.setWindowBounds", {
+          windowId,
+          bounds: { width: viewport.width, height: viewport.height, windowState: "normal" },
+        });
+      }
+      return;
+    }
     const { sessionId } = await client.send("Target.attachToTarget", {
       targetId,
       flatten: true,
     });
     try {
-      const { windowId, bounds } = await client.send("Browser.getWindowForTarget", { targetId });
       let lastInner: [number, number] = [0, 0];
       for (let attempt = 0; attempt < 4; attempt++) {
         const evalRes = (await client.sendRaw(
@@ -436,7 +448,7 @@ async function ensureWindowViewport(
             expression: "JSON.stringify([window.innerWidth, window.innerHeight])",
             returnByValue: true,
           },
-          { sessionId },
+          { sessionId, timeoutMs: 2_500 },
         )) as { result?: { value?: string } };
         const [innerW, innerH] = JSON.parse(evalRes.result?.value ?? "[0,0]") as [number, number];
         lastInner = [innerW, innerH];
@@ -985,9 +997,16 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
       client = await connectCdp(endpoint, { timeoutMs });
       const version = await client.send("Browser.getVersion");
       const { targetInfos } = await client.send("Target.getTargets");
-      const firstPage = targetInfos.find((t) => t.type === "page");
+      const hasExtensionUiShell = targetInfos.some((t) => isInternalUiTarget(t));
+      const firstPage = targetInfos.find((t) => t.type === "page" && !isInternalUiTarget(t));
       if (firstPage) {
-        await ensureWindowViewport(client, firstPage.targetId, viewport, explicitViewport);
+        await ensureWindowViewport(
+          client,
+          firstPage.targetId,
+          viewport,
+          explicitViewport,
+          hasExtensionUiShell,
+        );
       }
       const info: SessionInfo = {
         id,
