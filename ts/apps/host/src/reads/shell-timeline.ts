@@ -332,7 +332,7 @@ function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimel
               : []),
             ...noted(adoption.revision),
           ].join("; ") || null,
-        target: target(adoption.revision),
+        target: { ...target(adoption.revision), adoption },
       });
   }
   for (const pin of design.pins)

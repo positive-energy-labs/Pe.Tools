@@ -395,7 +395,10 @@ for (const kind of ["nothing-to-adopt", "adopted", "adopted-with-skips"] as cons
         (event) => event.kind === "alternative-adopted",
       );
       expect(events).toHaveLength(work ? 1 : 0);
-      if (work) expect(events[0]?.detail).toContain("parameter-values r1");
+      if (work) {
+        expect(events[0]?.target.adoption).toMatchObject({ kind, revision: 1, published, skipped });
+        expect(events[0]?.detail).toContain("parameter-values r1");
+      }
       if (mixed) expect(events[0]?.detail).toContain("Spatial proposals not applied: pipe-a");
       expect(host.wire.count()).toBe(before);
     } finally {

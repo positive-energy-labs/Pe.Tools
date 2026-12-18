@@ -65,6 +65,7 @@ export function AlternativeDetail(p: {
 }) {
   const document = p.event.scope.document;
   const base = useWorkAgainstBase(document, p.target);
+  const { adoption } = p.target;
   // The event's own revision (0 for its fork): what this mark is about, here and in Compare.
   const alternative = {
     kind: "alternative",
@@ -75,8 +76,23 @@ export function AlternativeDetail(p: {
   return (
     <div className="grid min-w-0 gap-1 text-small" data-alternative-detail={p.target.id}>
       <span className="font-strong">
-        {p.event.label} · r{p.target.revision}
+        {p.event.label}
+        {!adoption && ` · r${p.target.revision}`}
       </span>
+      {adoption && (
+        <span>
+          Published{" "}
+          {adoption.published
+            .map(({ key, revision }) => `${workName(key)} r${revision}`)
+            .join(", ")}
+        </span>
+      )}
+      {adoption?.kind === "adopted-with-skips" && (
+        <span data-tone="caution">
+          Spatial proposals left on the alternative:{" "}
+          {adoption.skipped.map(({ id }) => id).join(", ")}
+        </span>
+      )}
       {/* What this revision's kept evidence says, as the host read it. Evidence is never a decision. */}
       {p.target.evidence.length ? (
         p.target.evidence.map((e) => (
