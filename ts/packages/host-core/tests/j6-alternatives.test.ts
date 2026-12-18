@@ -8,6 +8,7 @@ import {
   canonicalTargetKey,
   parameterValuesWork,
   spacePinInputSchema,
+  SPACE_PROPOSALS_ROUTE,
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
@@ -482,3 +483,60 @@ effectTest(
       yield* host.stop;
     }),
 );
+
+for (const kind of ["nothing-to-adopt", "adopted", "adopted-with-skips"] as const) {
+  effectTest(`owner-preland-6: ${kind} publishes only changed Work and keeps the proposals`, () =>
+    Effect.gen(function* () {
+      const host = yield* boot(makeDurableStorage());
+      yield* Effect.addFinalizer(() => host.stop);
+      const run = on(host);
+      const store = Context.get(host.ctx, DesignAlternatives);
+      const user = yield* run(by);
+      const point = yield* run(
+        Context.get(host.ctx, CheckpointHistory).record(DOC, { kind: "captured" }),
+      );
+      const { alternativeId } = yield* run(
+        store.fork({ document: DOC, point: point.id, name: kind, pins: [], readings: [] }, user),
+      );
+      const proposal = bindWork(SPACE_PROPOSALS_ROUTE, DOC);
+      const edits =
+        kind === "adopted"
+          ? []
+          : ["duct", "pipe"].map((id) => ({
+              id,
+              kind: "remove",
+              subject: { placement: { hostDocumentKey: DOC }, uniqueId: id },
+            }));
+      const skipped = edits.map(({ id }) => ({ id, reason: "spatial-proposal" }));
+      const doc = { fans: { F1: { cfm: 400 } } };
+      const work = kind !== "nothing-to-adopt";
+      yield* run(
+        store.revise(
+          alternativeId,
+          {
+            expectedRevision: 0,
+            work: [...(work ? [{ key: fans, doc }] : []), { key: proposal, doc: { edits } }],
+          },
+          user,
+        ),
+      );
+      const adopt = () =>
+        run(store.adopt(alternativeId, { expectedRevision: 1, resolutions: [] }, user));
+      const published = work ? [{ key: fans, revision: 1 }] : [];
+      expect(yield* adopt()).toEqual({
+        kind,
+        alternative: { alternativeId, revision: 1 },
+        published,
+        skipped,
+      });
+      expect(yield* adopt()).toMatchObject({ kind: "nothing-to-adopt", published: [], skipped });
+      const retained = yield* run(store.get(alternativeId));
+      expect(retained.adoptions).toMatchObject(
+        work ? [{ kind, published, skipped, revision: 1 }] : [],
+      );
+      expect(docOf(retained, proposal)).toEqual({ edits });
+      expect((yield* run(liveSnapshot)).fans?.revision).toBe(work ? 1 : 0);
+      expect(host.exchanges).toEqual([]);
+    }),
+  );
+}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { callerRunRefSchema, shellTimelineActorSchema } from "./caller.ts";
+import { adoptionRecordSchema } from "./design-alternatives.ts";
 import { documentBasisSchema, documentKeySchema } from "./document-key.ts";
 import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
@@ -42,6 +43,7 @@ const targetSchema = z.discriminatedUnion("kind", [
     id: z.uuid(),
     revision: z.int().nonnegative(),
     basePointId: z.string(),
+    adoption: adoptionRecordSchema.optional(),
     pins: z.array(z.uuid()),
     evidence: z.array(
       z.strictObject({

@@ -5,6 +5,7 @@
  */
 import {
   alternativeEvidenceSchema,
+  adoptionRecordSchema,
   documentKeySchema,
   type alternativeListSchema,
   workKeySchema,
@@ -46,11 +47,6 @@ export const revisionSchema = z.strictObject({
   work: z.array(contentSchema),
   evidence: z.array(alternativeEvidenceSchema),
 });
-const adoptionSchema = z.strictObject({
-  revision: z.int().nonnegative(),
-  atMs: z.int(),
-  published: z.array(z.strictObject({ key: workKeySchema, revision: z.int() })),
-});
 export type Head = z.infer<typeof headSchema>;
 export type Revision = z.infer<typeof revisionSchema>;
 export type AlternativeEvidence = z.infer<typeof alternativeEvidenceSchema>;
@@ -69,7 +65,7 @@ export const summarize = (head: Head, rev: Revision, adoptions: unknown[]): Alte
   work: rev.work,
   evidence: rev.evidence,
   adoptions: adoptions.flatMap((raw) => {
-    const parsed = adoptionSchema.safeParse(raw);
+    const parsed = adoptionRecordSchema.safeParse(raw);
     return parsed.success ? [parsed.data] : [];
   }),
 });

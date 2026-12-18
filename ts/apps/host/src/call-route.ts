@@ -315,6 +315,7 @@ const pointReadEntries = {
             call.point ?? null,
             // A Page asks retained evidence only (r-host-space-query-axes): its door binds no opening.
             !call.held && call.identity.caller.kind !== "page",
+            call.scope,
           ).pipe(Effect.provideService(RequestIdentity, call.identity)),
     ),
 };
@@ -384,7 +385,9 @@ const localReadEntries = {
     Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact),
   // J10: one selection owner resolves both sides, for the web Compare view and Pea alike.
   "decision.compare": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("decision.compare", call.request), compareDecisions),
+    Effect.flatMap(decodeRequest("decision.compare", call.request), (input) =>
+      compareDecisions(input, call.scope),
+    ),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pod.list", call.request);

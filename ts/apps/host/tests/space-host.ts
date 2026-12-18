@@ -96,6 +96,8 @@ export async function bootSpaceHost(options: {
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   /** Whether a Revit session with the document open is in the roster at boot. */
   readonly sessions: boolean;
+  /** A second session holding another open copy, sorted by session id in the real fleet. */
+  readonly copy?: { sessionId: string; fence: RosterLink["fence"] };
   /** The op result for a dispatched native key, or null for an empty result. */
   readonly reply: (key: string, body: unknown) => unknown;
   /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
@@ -129,19 +131,19 @@ export async function bootSpaceHost(options: {
 
   const exchanged: string[] = [];
   const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
-  const docFrame = (seq: number) => {
+  const docFrame = (seq: number, fence = options.fence) => {
     const { revision, links } = rosterState();
     const hosts = (keys: string[]) => (links === null ? {} : { hosts: keys });
     return JSON.stringify({
       event: "snapshot",
-      incarnationId: options.fence.incarnationId,
+      incarnationId: fence.incarnationId,
       seq,
       documents: [
         {
-          openId: options.fence.openId,
+          openId: fence.openId,
           key: options.doc,
           source: options.doc,
-          fence: options.fence,
+          fence,
           title: "Space.rvt",
           path: options.docPath ?? "/models/Space.rvt",
           isActive: true,
@@ -172,9 +174,19 @@ export async function bootSpaceHost(options: {
   const roster = await settle(
     Queue.unbounded<{ sessions: ReadonlyArray<RevitSessionRef>; complete: true }>(),
   );
-  await settle(
-    Queue.offer(roster, { sessions: options.sessions ? [sessionRef()] : [], complete: true }),
-  );
+  const sessions = options.sessions ? [sessionRef()] : [];
+  const copyEvents = await settle(Queue.unbounded<string>());
+  if (options.copy) {
+    const first = sessionRef();
+    sessions.push({
+      ...first,
+      sessionId: options.copy.sessionId,
+      sdkSessionId: "sdk-copy",
+      process: { ...first.process, id: first.process.id + 1, instanceId: "inst-copy" },
+    });
+    await settle(Queue.offer(copyEvents, docFrame(0, options.copy.fence)));
+  }
+  await settle(Queue.offer(roster, { sessions, complete: true }));
   const exchange = (_sessionId: string, request: WireRequest) => {
     const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
     const key = String(body.key ?? "");
@@ -193,7 +205,7 @@ export async function bootSpaceHost(options: {
     RevitTransport,
     RevitTransport.of({
       roster: Stream.fromQueue(roster),
-      events: () => Stream.fromQueue(sse),
+      events: (id) => Stream.fromQueue(id === SESSION ? sse : copyEvents),
       exchange,
     }),
   );
@@ -269,6 +281,11 @@ export async function bootSpaceHost(options: {
   const documentOpen = async () =>
     (await settle(fleet.roster)).documents.some((d) => d.act.key === options.doc);
   if (options.sessions) await waitFor(documentOpen, "the Revit document to open");
+  const openings = async () =>
+    (await settle(fleet.roster)).documents
+      .filter((d) => d.act.key === options.doc)
+      .map((d) => d.act.fence.openId);
+  if (options.copy) await waitFor(async () => (await openings()).length === 2, "both copies");
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = (who: Context_) => ({
     "content-type": "application/json",
@@ -280,6 +297,7 @@ export async function bootSpaceHost(options: {
     stateDir,
     dbPath,
     baseUrl,
+    openings,
     wire: { count: () => exchanged.length, keys: () => [...exchanged] } satisfies WireLog,
     http: async (
       path: string,

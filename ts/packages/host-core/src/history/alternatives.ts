@@ -13,6 +13,7 @@ import {
   spacePinSchema,
   PARAMETER_VALUES_ROUTE,
   SPACE_PROPOSALS_ROUTE,
+  type adoptedSchema,
   type alternativeViewSchema,
   type CanonicalTarget,
   type DocumentKey,
@@ -23,7 +24,7 @@ import { z } from "zod";
 import { AuthorityDb, BlobStore, type CoreDb, type Sync, type Writer } from "../ports.ts";
 import { CheckpointHistory, Refused, WorkRoutes, WorkWrite } from "../services.ts";
 import { makeAlternativeReader } from "./alternative-reader.ts";
-import { validateProposals } from "../selection/proposals.ts";
+import { proposalsSchema, validateProposals } from "../selection/proposals.ts";
 import { workAddress } from "../journal/json.ts";
 import { authorOf, readWork } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
@@ -86,11 +87,7 @@ export type ReviseInput = {
 /** Null `value` withdraws the staged value. */
 type StagedValue = { target: CanonicalTarget; name: string | null; value: ParameterValue | null };
 export type AdoptResult =
-  | {
-      readonly kind: "adopted";
-      readonly alternative: { readonly alternativeId: string; readonly revision: number };
-      readonly published: ReadonlyArray<{ readonly key: WorkKey; readonly revision: number }>;
-    }
+  | z.infer<typeof adoptedSchema>
   | {
       readonly kind: "conflicts";
       readonly alternative: { readonly alternativeId: string; readonly revision: number };
@@ -444,7 +441,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
     chosen: AlternativeView,
     resolutions: ReadonlyArray<AdoptionResolution>,
     by: Writer,
-  ) {
+  ): Effect.fn.Return<AdoptResult, Refused> {
     const { docs: baseDocs, gaps } = yield* docsOf(head.base);
     if (gaps.length > 0)
       return yield* refused("alternative.base-gap", 409, "The base point's Work is unreadable");
@@ -472,7 +469,22 @@ export const makeDesignAlternatives = Effect.gen(function* () {
         live: live.map(({ key, revision }) => ({ key, revision })),
         conflicts: merge.conflicts,
       };
-    const published = yield* workWrite.putAll(
+    // A withdrawn sketch holds zero edits. Report each remaining edit without publishing it.
+    const proposals = chosen.docs.find(({ key }) => key.route === SPACE_PROPOSALS_ROUTE);
+    const parsed = proposals && proposalsSchema.safeParse(proposals.doc);
+    if (parsed && !parsed.success)
+      return yield* refused(
+        "alternative.gap",
+        409,
+        "The alternative’s spatial proposals cannot be read.",
+      );
+    const skipped = (parsed?.data.edits ?? []).map(({ id }) => ({
+      id,
+      reason: "spatial-proposal" as const,
+    }));
+    if (!merge.puts.length)
+      return { kind: "nothing-to-adopt", alternative, published: [], skipped };
+    const writes = yield* workWrite.putAll(
       merge.puts.map(({ key, doc, expectedRevision }) => ({
         key,
         update: {
@@ -484,11 +496,17 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       })),
       by,
     );
-    return {
-      kind: "adopted" as const,
-      alternative,
-      published: published.map(({ key, revision }) => ({ key, revision })),
-    };
+    const [first, ...others] = writes.map(({ key, revision }) => ({ key, revision }));
+    if (!first) return yield* Effect.die(new Error("Work publication returned no revisions"));
+    const [proposal, ...rest] = skipped;
+    return proposal
+      ? {
+          kind: "adopted-with-skips",
+          alternative,
+          published: [first, ...others],
+          skipped: [proposal, ...rest],
+        }
+      : { kind: "adopted", alternative, published: [first, ...others], skipped: [] };
   });
 
   const adopt = Effect.fn("Alternatives.adopt")(function* (
@@ -525,7 +543,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       );
       if (!outcome) continue;
       const result: AdoptResult = outcome.value;
-      if (result.kind === "adopted") {
+      if (result.kind === "adopted" || result.kind === "adopted-with-skips") {
         const atMs = yield* Clock.currentTimeMillis;
         // Provenance only: the publication above already committed and stands either way.
         yield* authority
@@ -534,7 +552,9 @@ export const makeDesignAlternatives = Effect.gen(function* () {
             insert(tx, NS_ADOPT, revKey(id, seq), {
               revision: chosen.revision,
               atMs,
+              kind: result.kind,
               published: result.published,
+              skipped: result.skipped,
             });
             moved(tx, head.document, atMs);
           })

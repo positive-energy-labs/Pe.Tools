@@ -161,6 +161,39 @@ const alternativeRefSchema = z.strictObject({
   revision: z.int().nonnegative(),
 });
 
+const liveRevisionSchema = z.strictObject({ key: workKeySchema, revision: z.int() });
+const skippedProposal = z.strictObject({
+  id: z.string().min(1),
+  reason: z.literal("spatial-proposal"),
+});
+const publishedWork = z.tuple([liveRevisionSchema], liveRevisionSchema);
+const adopted = z.strictObject({
+  kind: z.literal("adopted"),
+  published: publishedWork,
+  skipped: z.tuple([]),
+});
+const mixed = z.strictObject({
+  kind: z.literal("adopted-with-skips"),
+  published: publishedWork,
+  skipped: z.tuple([skippedProposal], skippedProposal),
+});
+const recorded = { revision: z.int().nonnegative(), atMs: z.int().nonnegative() };
+/** Only actual Work publications appear in the alternative's history. */
+export const adoptionRecordSchema = z.discriminatedUnion("kind", [
+  adopted.extend(recorded),
+  mixed.extend(recorded),
+]);
+export const adoptedSchema = z.discriminatedUnion("kind", [
+  adopted.extend({ alternative: alternativeRefSchema }),
+  mixed.extend({ alternative: alternativeRefSchema }),
+  z.strictObject({
+    kind: z.literal("nothing-to-adopt"),
+    alternative: alternativeRefSchema,
+    published: z.tuple([]),
+    skipped: z.array(skippedProposal),
+  }),
+]);
+
 const alternativeSummarySchema = z.strictObject({
   document: documentKeySchema,
   alternativeId: z.uuid(),
@@ -175,13 +208,7 @@ const alternativeSummarySchema = z.strictObject({
   atMs: z.int().nonnegative(),
   work: z.array(workContentSchema),
   evidence: z.array(alternativeEvidenceSchema),
-  adoptions: z.array(
-    z.strictObject({
-      revision: z.int().nonnegative(),
-      atMs: z.int().nonnegative(),
-      published: z.array(z.strictObject({ key: workKeySchema, revision: z.int() })),
-    }),
-  ),
+  adoptions: z.array(adoptionRecordSchema),
 });
 
 export const alternativeViewSchema = alternativeSummarySchema.extend({
@@ -250,12 +277,6 @@ export const alternativeAdoptRequestSchema = z.strictObject({
   resolutions: z.array(adoptionResolutionSchema).max(512).default([]),
 });
 
-const liveRevisionSchema = z.strictObject({ key: workKeySchema, revision: z.int() });
-export const adoptedSchema = z.strictObject({
-  kind: z.literal("adopted"),
-  alternative: alternativeRefSchema,
-  published: z.array(liveRevisionSchema),
-});
 /** `details` of the 409 `alternative.conflicts` error: live Work as compared; nothing was written. */
 export const adoptionConflictsSchema = z.strictObject({
   kind: z.literal("conflicts"),

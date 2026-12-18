@@ -75,6 +75,7 @@ const proposalsSchema = z.strictObject({ edits: z.array(edit) }).superRefine(({ 
     targets.add(target);
   }
 });
+export { proposalsSchema };
 export type Proposals = z.infer<typeof proposalsSchema>;
 
 const matchesDocument = (doc: Proposals, document: DocumentKey) =>

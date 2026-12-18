@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { workHandleSchema } from "./command.ts";
-import { documentKeySchema } from "./document-key.ts";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 
 export const historyPoseSchema = z.object({
   instance: z.string().min(1).max(256),
@@ -27,7 +27,14 @@ const historyStateSchema = z.object({
   poses: z.array(historyPoseSchema),
   publications: z.array(historyBindingSchema).max(128),
 });
+export const openingGapSchema = z.strictObject({
+  kind: z.enum(["ambiguous-opening", "stale-opening"]),
+  reason: z.string(),
+  openings: z.array(openFenceSchema),
+});
+
 export const historyPointSchema = z.object({
+  openingGap: openingGapSchema.optional(),
   id: z.uuid(),
   document: documentKeySchema,
   at: z.number(),
