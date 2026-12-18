@@ -323,6 +323,7 @@ export const ingestRehearsalOutcome = Effect.fn("Rehearsal.ingest")(function* (
         ductHeal: answer.ductHeal,
         ductAssignFan: answer.ductAssignFan,
         placementReport: answer.placementReport,
+        placementDraft: answer.placementDraft,
       },
       created,
     )

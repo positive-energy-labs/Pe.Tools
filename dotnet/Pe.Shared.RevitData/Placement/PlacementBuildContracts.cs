@@ -47,11 +47,18 @@ public enum PlacementFailureKind {
     [EnumMember(Value = "joint-failure")] JointFailure,
     [EnumMember(Value = "terminal-loop")] TerminalLoop,
     [EnumMember(Value = "read-only-document")] ReadOnlyDocument,
-    [EnumMember(Value = "transaction-failed")] TransactionFailed
+    [EnumMember(Value = "transaction-failed")] TransactionFailed,
+
+    /// <summary>A replacing call met a converted, unkept increment the designer edited (or one that cannot be proven
+    /// unchanged): it deleted nothing, so the edits stand.</summary>
+    [EnumMember(Value = "draft-edited")] DraftEdited
 }
 
 /// <summary>
 ///     Request to execute one placement build action (Solve, Convert, or Keep) through the single native owner.
+///     <see cref="ExpectedGeneration" /> and <see cref="ExpectedDraftDigest" /> pin the draft the action acts on, for
+///     every action, with or without an intent (<see cref="PlacementDraftRules.Pin" />). A build citing a rehearsal of
+///     "convert the current draft" carries both from that rehearsal's record (<see cref="PlacementDraftIdentity" />).
 /// </summary>
 public sealed record PlacementBuildRequest(
     PlacementBuildAction Action,
@@ -60,7 +67,8 @@ public sealed record PlacementBuildRequest(
     string? IntentJson = null,
     string? ExpectedDocumentKey = null,
     IReadOnlyList<long>? ExpectedTerminalIds = null,
-    string? ExpectedGeneration = null
+    string? ExpectedGeneration = null,
+    string? ExpectedDraftDigest = null
 );
 
 /// <summary>Live target recheck reading for one air terminal before any mutation opens.</summary>

@@ -15,7 +15,7 @@ internal static class KeepProof {
 
     internal static ConvertedDto Converted(Document doc, IReadOnlyList<Element> members, IReadOnlyDictionary<string, double[][]> live) => new() {
         Joints = Joints(members).Select(j => new[] { j.A, j.B }).ToList(),
-        Geometry = members.Select(m => new MemberGeometryDto { UniqueId = m.UniqueId, Points = Geometry(m) }).ToList(),
+        Geometry = members.Select(m => new MemberGeometryDto { UniqueId = m.UniqueId, Points = Geometry(m), Fingerprint = DraftIdentity.Fingerprint(doc, m) }).ToList(),
         Live = live.Select(path => new LivePathDto { Key = path.Key, Points = path.Value }).ToList()
     };
 
@@ -56,7 +56,7 @@ internal static class KeepProof {
     }
 
     // Joints are read from connectors, both ways: one owned member to another, or to an air terminal it serves.
-    private static IEnumerable<PlacementJoint> Joints(IEnumerable<Element> members) {
+    internal static IEnumerable<PlacementJoint> Joints(IEnumerable<Element> members) {
         var list = members.ToList();
         var own = list.Select(m => m.Id).ToHashSet();
         return list.SelectMany(member => Draft.Physical(member).SelectMany(c => c.AllRefs.Cast<Connector>()
@@ -68,7 +68,7 @@ internal static class KeepProof {
             .Distinct();
     }
 
-    private static double[] Geometry(Element e) => e.Location switch {
+    internal static double[] Geometry(Element e) => e.Location switch {
         LocationCurve { Curve: { } curve } => [..Xyz(curve.GetEndPoint(0)), ..Xyz(curve.GetEndPoint(1))],
         LocationPoint { Point: { } point } => Xyz(point),
         _ => e.get_BoundingBox(null) is { } bb ? [..Xyz(bb.Min), ..Xyz(bb.Max)] : []

@@ -2,6 +2,7 @@ using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Pe.Shared.RevitData.Ducts;
+using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Space;
 
 namespace Pe.Shared.RevitData.Rehearsal;
@@ -180,6 +181,8 @@ public sealed record RehearsalRunRequest(
 ///     <see cref="CreatedUniqueIds" /> lists trial-created UniqueIds so host write admission refuses them (<c>rehearsal.not-reality</c>);
 ///     <see cref="CreatedElementIds" /> lists the same elements' ElementIds, so the host re-spells a created ElementId from
 ///     what Revit observed rather than inferring it from a UniqueId's spelling.
+///     <see cref="PlacementDraft" /> is the draft a placement-commit recipe that converts the current draft found before
+///     it ran (null for every other recipe): a build citing the run is pinned to exactly that generation and content.
 /// </summary>
 public sealed record RehearsalOutcome(
     string Run,
@@ -199,5 +202,6 @@ public sealed record RehearsalOutcome(
     string? Reason = null,
     DuctHealResult? DuctHeal = null,
     DuctAssignFanResult? DuctAssignFan = null,
-    string? PlacementReport = null
+    string? PlacementReport = null,
+    PlacementDraftIdentity? PlacementDraft = null
 );
