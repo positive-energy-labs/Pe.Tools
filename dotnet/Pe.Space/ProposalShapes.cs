@@ -58,17 +58,23 @@ internal static class ProposalShapes {
         if (shape.Box is { } box)
             return OrientedBox(Vec3.Of(box.Center), Vec3.Of(box.AxisX), Vec3.Of(box.AxisY), Vec3.Of(box.AxisZ), Vec3.Of(box.HalfSize));
         var run = shape.Run!;
+        if (run.Profile.Kind == SpaceProposalProfileKind.Round) return RoundRun(RoundProfile(run));
         var start = Vec3.Of(run.Start);
         var end = Vec3.Of(run.End);
         var along = (end - start).Normalized();
-        if (run.Profile.Kind == SpaceProposalProfileKind.Rect) {
-            var width = Vec3.Of(run.Profile.Up!).Cross(along).Normalized();
-            var up = along.Cross(width);
-            var half = new Vec3((end - start).Length / 2, run.Profile.WidthFt!.Value / 2, run.Profile.HeightFt!.Value / 2);
-            return OrientedBox((start + end) * 0.5, along, width, up, half);
-        }
-        return RoundRun(start, end, along, run.Profile.DiameterFt!.Value / 2);
+        var width = Vec3.Of(run.Profile.Up!).Cross(along).Normalized();
+        var up = along.Cross(width);
+        var half = new Vec3((end - start).Length / 2, run.Profile.WidthFt!.Value / 2, run.Profile.HeightFt!.Value / 2);
+        return OrientedBox((start + end) * 0.5, along, width, up, half);
     }
+
+    /// <summary>The same finite cylinder drives proposal tessellation and exact clearance against observed triangles.</summary>
+    internal readonly record struct Cylinder(Vec3 Start, Vec3 End, double Radius) {
+        internal Vec3 Along { get; } = (End - Start).Normalized();
+    }
+
+    internal static Cylinder RoundProfile(SpaceProposalRun run) =>
+        new(Vec3.Of(run.Start), Vec3.Of(run.End), run.Profile.DiameterFt!.Value / 2);
 
     internal static Aabb Bounds(IReadOnlyList<Triangle3> triangles) {
         var b = Aabb.Empty;
@@ -92,7 +98,9 @@ internal static class ProposalShapes {
         ]);
     }
 
-    private static Triangle3[] RoundRun(Vec3 start, Vec3 end, Vec3 along, double radius) {
+    private static Triangle3[] RoundRun(Cylinder cylinder) {
+        var (start, end, radius) = cylinder;
+        var along = cylinder.Along;
         var seed = Math.Abs(along.X) < 0.9 ? Vec3.UnitX : Vec3.UnitY;
         var x = (seed - along * seed.Dot(along)).Normalized();
         var y = along.Cross(x);
