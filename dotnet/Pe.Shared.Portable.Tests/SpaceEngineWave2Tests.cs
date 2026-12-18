@@ -94,13 +94,13 @@ public sealed class SpaceEngineWave2Tests {
         return pts.ToArray();
     }
 
-    private static (EvidenceBasis Basis, IReadOnlyList<SearchedBox> Boxes) BoxFor(
+    private static (EvidenceBasis Basis, IReadOnlyList<SpaceSearch> Searches) BoxFor(
         Aabb reach,
         IReadOnlyList<SourceObservation> sources,
         IReadOnlyList<Omission>? omissions = null
     ) => (
         new EvidenceBasis("host-doc", OpenFence, 9, sources),
-        [new SearchedBox(reach, SpaceDetail.Mesh,
+        [new SpaceSearch([reach], SpaceDetail.Mesh,
             new SpaceCaptureRules(
                 sources.Select(s => s.Placement.LinkUniqueId is null ? SourceKind.Host : SourceKind.RevitLink).Distinct().ToArray(),
                 [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
@@ -357,7 +357,7 @@ public sealed class SpaceEngineWave2Tests {
         };
         var cover = SpaceCoverage.Cover(
             snapshot.Basis,
-            snapshot.SearchedBoxes,
+            snapshot.SearchedBoxes(),
             new CoverageAsk(
                 snapshot.Basis,
                 new Aabb(5, 5, 1, 19, 17, 13),
@@ -468,7 +468,7 @@ public sealed class SpaceEngineWave2Tests {
         // Verify SceneProjector.Project directly stamps post-emission FocusOutcomes and Truncated.
         var truncCover = SpaceCoverage.Cover(
             snapshotWithConfirmedAbsent.Basis,
-            snapshotWithConfirmedAbsent.SearchedBoxes,
+            snapshotWithConfirmedAbsent.SearchedBoxes(),
             new CoverageAsk(
                 snapshotWithConfirmedAbsent.Basis,
                 new Aabb(0, 0, 0, 12, 12, 12),

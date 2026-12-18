@@ -78,9 +78,9 @@ const observeAt = (revision: number, observedAt: string) =>
           revision,
           sources: [placedAt(basis)],
         },
-        searchedBoxes: [
+        searches: [
           {
-            box: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 },
+            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
             detail: "mesh",
             rules: {},
             omissions: [],

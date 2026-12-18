@@ -443,9 +443,10 @@ public sealed class SpaceAcquisitionSliceProofTests {
     }
 
     /// <summary>
-    ///     One searched box per focus member, each staging only the omissions that bear on it: the overview slice stop's
-    ///     unbounded deferrals as one placement-wide omission, and every bounded omission on the member box it lies in
-    ///     only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37 detailed repeated the whole list on every box).
+    ///     One search per capture with one box per focus member, staging each omission once and resolving each box to only
+    ///     the omissions that bear on it: the overview slice stop's unbounded deferrals as one placement-wide omission, and
+    ///     every bounded omission on the member box it lies in only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37
+    ///     detailed once repeated the whole list on every box, then each overlapping-box omission once per box).
     /// </summary>
     [Test]
     public void ManyMemberSlicesStageEachBoxWithOnlyTheOmissionsThatBearOnIt(UIApplication uiApplication) {
@@ -474,10 +475,14 @@ public sealed class SpaceAcquisitionSliceProofTests {
                     File.ReadAllText(Path.Combine(staging.Folder, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
             }
             void EachBoundedOmissionOnExactlyItsBox(SpaceObservationSnapshot snapshot) {
-                Assert.That(snapshot.SearchedBoxes, Has.Count.EqualTo(3));
-                foreach (var sb in snapshot.SearchedBoxes)
+                Assert.That(snapshot.Searches, Has.Count.EqualTo(1), "One capture stages one search.");
+                var staged = snapshot.Searches[0].Omissions;
+                Assert.That(staged, Has.Count.EqualTo(staged.Distinct().Count()), "The search stages each omission once.");
+                var boxes = snapshot.SearchedBoxes();
+                Assert.That(boxes, Has.Count.EqualTo(3));
+                foreach (var sb in boxes)
                     Assert.That(sb.Omissions.Where(o => o.Box is not null).All(o => o.Box!.Value.Overlaps(sb.Box)), Is.True);
-                var bounded = snapshot.SearchedBoxes.SelectMany(sb => sb.Omissions.Where(o => o.Box is not null)).ToList();
+                var bounded = boxes.SelectMany(sb => sb.Omissions.Where(o => o.Box is not null)).ToList();
                 Assert.That(bounded, Has.Count.EqualTo(bounded.Distinct().Count()), "Disjoint member boxes share no bounded omission.");
             }
 
@@ -486,7 +491,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
             Assert.That(overviewRead.Completeness.Complete, Is.False);
             Assert.That(overviewRead.Completeness.DeferredCandidates, Is.EqualTo(26));
             EachBoundedOmissionOnExactlyItsBox(overview);
-            foreach (var sb in overview.SearchedBoxes)
+            foreach (var sb in overview.SearchedBoxes())
                 Assert.That(sb.Omissions.Where(o => o.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
                     new Omission(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred)
                 }), "The slice stop's 26 unbounded deferrals are one placement-wide omission on each box.");
@@ -497,7 +502,7 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 10), out var detailedRead);
             Assert.That(detailedRead.Completeness.Complete, Is.False);
             EachBoundedOmissionOnExactlyItsBox(detailed);
-            Assert.That(detailed.SearchedBoxes.SelectMany(sb => sb.Omissions)
+            Assert.That(detailed.SearchedBoxes().SelectMany(sb => sb.Omissions)
                 .Any(o => o is { Reason: CoverageReason.Deferred, Box: not null }), Is.True, "Detailed deferrals keep their bounds.");
         } finally {
             SpaceStaging.RootOverride = null;

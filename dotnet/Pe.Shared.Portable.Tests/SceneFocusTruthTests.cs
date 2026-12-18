@@ -69,7 +69,7 @@ public sealed class SceneFocusTruthTests {
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-unrelated", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-20, -20, -20, 20, 20, 20), SpaceDetail.Mesh, MeshRules(), [])],
+            [new SpaceSearch([new Aabb(-20, -20, -20, 20, 20, 20)], SpaceDetail.Mesh, MeshRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-other", other.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, new Aabb(0, 0, 0, 2, 2, 2), "Ducts")])],
@@ -97,7 +97,7 @@ public sealed class SceneFocusTruthTests {
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-crop", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-20, -20, -20, 30, 20, 20), SpaceDetail.Mesh, MeshRules(), [])],
+            [new SpaceSearch([new Aabb(-20, -20, -20, 30, 20, 20)], SpaceDetail.Mesh, MeshRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", duct.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")])],
@@ -128,7 +128,7 @@ public sealed class SceneFocusTruthTests {
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-unresolved", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-10, -10, -10, 12, 12, 12), SpaceDetail.Mesh, MeshRules(), [])],
+            [new SpaceSearch([new Aabb(-10, -10, -10, 12, 12, 12)], SpaceDetail.Mesh, MeshRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", duct.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")])],
@@ -166,7 +166,7 @@ public sealed class SceneFocusTruthTests {
         var snapshot = new SpaceObservationSnapshot(
             1, "obs-dup", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-10, -10, -10, 12, 12, 12), SpaceDetail.Mesh, MeshRules(), [])],
+            [new SpaceSearch([new Aabb(-10, -10, -10, 12, 12, 12)], SpaceDetail.Mesh, MeshRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", duct.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")])],
@@ -195,7 +195,7 @@ public sealed class SceneFocusTruthTests {
         var overviewSnap = new SpaceObservationSnapshot(
             1, "obs-overview", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-10, -10, -10, 12, 12, 12), SpaceDetail.Outline, MeshRules(acq: false), [])],
+            [new SpaceSearch([new Aabb(-10, -10, -10, 12, 12, 12)], SpaceDetail.Outline, MeshRules(acq: false), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, focusBox, "Ducts",
@@ -216,7 +216,7 @@ public sealed class SceneFocusTruthTests {
         var meshSnap = new SpaceObservationSnapshot(
             1, "obs-mesh", FixedTime, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(new Aabb(-10, -10, -10, 12, 12, 12), SpaceDetail.Mesh, MeshRules(), [])],
+            [new SpaceSearch([new Aabb(-10, -10, -10, 12, 12, 12)], SpaceDetail.Mesh, MeshRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "doc-s3",
                 [new PlacedElementRef(101, "duct-a", ductMesh.Ref.Sha256, AcquisitionOutcome.Acquired, AcquisitionReason.None, focusBox, "Ducts")])],

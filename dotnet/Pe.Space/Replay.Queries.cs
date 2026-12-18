@@ -491,7 +491,7 @@ public static partial class SpaceReplay {
             sceneRules,
             Boxes: requiredBoxes,
             AllowDisclosedOmissions: true);
-        var covered = SpaceCoverage.Cover(snapshot.Basis, snapshot.SearchedBoxes, coverAsk);
+        var covered = SpaceCoverage.Cover(snapshot.Basis, snapshot.SearchedBoxes(), coverAsk);
         if (!covered.IsCovered) {
             return new SpaceReplayResponse(
                 SpaceReplayProtocol.SchemaVersion,

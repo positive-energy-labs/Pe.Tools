@@ -59,7 +59,7 @@ public sealed class SpaceSweepStrictTests {
             new(RevisionKind.Observed, 3, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 3)),
             Identity, SceneSourceState.Loaded, "");
         var basis = new EvidenceBasis("host-doc", OpenFence, 3, [hostObs]);
-        var searched = new SearchedBox(WorldReach, SpaceDetail.Mesh,
+        var searched = new SpaceSearch([WorldReach], SpaceDetail.Mesh,
             new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true), []);
         var snap = new SpaceObservationSnapshot(1, "obs-strict", FixedObservedAt, "space-replay/1",
             SpatialEvidence.HostInternalFt, basis, [searched], [],

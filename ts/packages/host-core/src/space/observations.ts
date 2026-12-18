@@ -54,9 +54,12 @@ const chunkSchema = blobRefSchema.extend({
   versionGuid: z.string().min(1),
   representation: z.enum(["native-mesh", "native-curves"]),
 });
-/** C# `SearchedBox`: one axis-aligned searched box with its ordered detail, capture rules, and scoped omissions. */
-const searchedBoxSchema = z.looseObject({
-  box: z.unknown(),
+/**
+ * C# `SpaceSearch`: the exact axis-aligned boxes one capture searched at one ordered detail under one
+ * rule set, and every omission it found, each once. Pe.Space resolves each box's omissions.
+ */
+const searchSchema = z.looseObject({
+  boxes: z.array(z.unknown()).min(1),
   detail: z.enum(["outline", "mesh", "mesh-with-curves"]),
   rules: z.unknown(),
   omissions: z.array(z.unknown()),
@@ -78,7 +81,7 @@ const replaySnapshotSchema = z.looseObject({
     /** C# `SourceObservation`s as read: the `EvidenceBasis` sources, compared whole. */
     sources: z.array(sourceObservationSchema),
   }),
-  searchedBoxes: z.array(searchedBoxSchema),
+  searches: z.array(searchSchema),
   chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
 });
 

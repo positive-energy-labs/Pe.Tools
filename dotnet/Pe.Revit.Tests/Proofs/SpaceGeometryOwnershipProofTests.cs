@@ -95,7 +95,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
             [new PrimRow(0, 7, "element", "Generic Models", PrimKind.Solid, new Aabb(0, 0, 0, 2, 2, 0), 1)],
             [new Triangle3(new Vec3(0, 0, 0), new Vec3(2, 0, 0), new Vec3(0, 2, 0))], GeometryCoordinatePrecision.Float32);
         var basis = new EvidenceBasis("host", fence, 3, []);
-        var searched = new SearchedBox(reach, SpaceDetail.Mesh,
+        var searched = new SpaceSearch([reach], SpaceDetail.Mesh,
             new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true), []);
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", DateTime.UtcNow, SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt, basis, [searched], [],

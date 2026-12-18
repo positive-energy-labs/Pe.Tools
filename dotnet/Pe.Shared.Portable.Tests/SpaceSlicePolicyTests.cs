@@ -230,8 +230,8 @@ public sealed class SpaceSlicePolicyTests {
             new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
             Identity, SceneSourceState.Loaded, "1");
         var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
-        var searched = new SearchedBox(
-            reach,
+        var searched = new SpaceSearch(
+            [reach],
             SpaceDetail.Mesh,
             new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
             [
@@ -263,7 +263,7 @@ public sealed class SpaceSlicePolicyTests {
         var replayReq = new SceneReplayRequest([], 5, SceneContextRepresentation.Meshes, MaxTriangles: 100_000, Bounds: reach);
         var cover = SpaceCoverage.Cover(
             basis,
-            [searched],
+            searched.SearchedBoxes(),
             new CoverageAsk(
                 basis,
                 reach,
@@ -312,10 +312,10 @@ public sealed class SpaceSlicePolicyTests {
         foreach (var context in Enum.GetValues<SceneContextRepresentation>()) {
             var expectedDetail = context == SceneContextRepresentation.Overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
             var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
-            // "No context" is SearchedBoxes: [], not a 4th Detail enum value.
-            IReadOnlyList<SearchedBox> searchedBoxes = context == SceneContextRepresentation.None
+            // "No context" is Searches: [], not a 4th Detail enum value.
+            IReadOnlyList<SpaceSearch> searchedBoxes = context == SceneContextRepresentation.None
                 ? []
-                : [new SearchedBox(reach, expectedDetail,
+                : [new SpaceSearch([reach], expectedDetail,
                     new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], context != SceneContextRepresentation.Overview),
                     [])];
             var snapshot = new SpaceObservationSnapshot(
@@ -334,7 +334,7 @@ public sealed class SpaceSlicePolicyTests {
             var sceneReq = new SceneReplayRequest([focus], 5, context, MaxTriangles: 100_000, Bounds: context == SceneContextRepresentation.None ? null : reach);
             var cover = SpaceCoverage.Cover(
                 basis,
-                searchedBoxes,
+                searchedBoxes.SelectMany(s => s.SearchedBoxes()).ToArray(),
                 new CoverageAsk(
                     basis,
                     context == SceneContextRepresentation.None ? Aabb.Empty : reach,
@@ -457,8 +457,8 @@ public sealed class SpaceSlicePolicyTests {
             new(RevisionKind.Observed, 1, "v1", null, OpenFence, new("host-doc", "local", OpenFence, 1)),
             Identity, SceneSourceState.Loaded, "1");
         var basis = new EvidenceBasis("host-doc", OpenFence, 1, [hostObs]);
-        var searched = new SearchedBox(
-            crop,
+        var searched = new SpaceSearch(
+            [crop],
             SpaceDetail.Mesh,
             new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], true),
             []);
@@ -484,7 +484,7 @@ public sealed class SpaceSlicePolicyTests {
             MaxTriangles: 36);
         var cover = SpaceCoverage.Cover(
             basis,
-            [searched],
+            searched.SearchedBoxes(),
             new CoverageAsk(
                 basis,
                 crop,

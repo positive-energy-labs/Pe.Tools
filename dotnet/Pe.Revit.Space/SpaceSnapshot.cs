@@ -28,13 +28,13 @@ internal static class SpaceSnapshot {
     internal sealed record Export(SpaceObservationSnapshot Snapshot, IReadOnlyList<EncodedGeometryChunk> Chunks);
 
     /// <summary>Builds an immutable observation snapshot export from the operation's world.
-    /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searchedBoxes" />
+    /// Every retainable capture (including overview and focus-only) exports its exact <paramref name="searches" />
     /// (empty for focus-only/no-context; never fabricating a fallback region) and <paramref name="focusReadings" />.</summary>
     internal static Export Build(
         World world,
         SpatialEvidence evidence,
         SceneLevels? levels,
-        IReadOnlyList<SearchedBox> searchedBoxes,
+        IReadOnlyList<SpaceSearch> searches,
         IReadOnlyList<FocusReading>? focusReadings = null
     ) {
         var basis = world.EvidenceBasis;
@@ -99,7 +99,7 @@ internal static class SpaceSnapshot {
         var chunks = byKey.Values.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var readings = focusReadings is { Count: > 0 } ? focusReadings : null;
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "", evidence.ObservedAt,
-            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searchedBoxes, evidence.Coverage, sources,
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis, searches, evidence.Coverage, sources,
             chunks.Select(c => c.Ref).ToArray(), Levels: levels, FocusReadings: readings);
         return new Export(snapshot, chunks);
     }

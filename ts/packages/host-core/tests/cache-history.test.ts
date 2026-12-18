@@ -723,7 +723,7 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
                   },
                 ],
               },
-              searchedBoxes: [],
+              searches: [],
               chunks: [],
             },
           },

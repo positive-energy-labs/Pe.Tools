@@ -111,9 +111,9 @@ public static partial class SpaceReplay {
         if (snapshot is null)
             return ExecuteWithoutEvidence(request, chunks, clock);
 
-        if (snapshot.Basis is null || snapshot.SearchedBoxes is null)
+        if (snapshot.Basis is null || snapshot.Searches is null)
             return MakeGap(BuildProvenance(snapshot), clock, SpaceReplayGapKind.InvalidSnapshot,
-                "Replay request snapshot is missing its evidence basis or searchedBoxes.");
+                "Replay request snapshot is missing its evidence basis or searches.");
 
         if (request.AdditionalSnapshots is { Count: > 0 } additional) {
             var all = new List<SpaceObservationSnapshot>(1 + additional.Count) { snapshot };
@@ -153,10 +153,8 @@ public static partial class SpaceReplay {
             || basis.Sources is null)
             return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot is missing required identity, timestamp, frame, or basis fields.");
 
-        foreach (var sb in snapshot.SearchedBoxes) {
-            if (sb is null || sb.Rules is null || sb.Omissions is null || !BoxCoverage.IsValid(sb.Box))
-                return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot contains an invalid searched box.");
-        }
+        if (!snapshot.Searches.All(SpaceCoverage.IsValid))
+            return Gap(SpaceReplayGapKind.InvalidSnapshot, "Observation snapshot contains an invalid search.");
 
         // 1. Caller expectations: refuse document/opening/revision/source mismatches explicitly (never mosaic revisions).
         if (request.ExpectedDocumentKey is not null && request.ExpectedDocumentKey != basis.HostDocumentKey)

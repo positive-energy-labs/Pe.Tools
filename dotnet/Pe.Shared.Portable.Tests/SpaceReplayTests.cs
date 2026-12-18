@@ -97,7 +97,7 @@ public sealed class SpaceReplayTests {
             [],
             AcquisitionRequested: detail != SpaceDetail.Outline);
         var basis = new EvidenceBasis("host-doc", OpenFence, revision, srcObs);
-        var searched = new SearchedBox(box, detail, rules, omissions ?? []);
+        var searched = new SpaceSearch([box], detail, rules, omissions ?? []);
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
         var snapshot = new SpaceObservationSnapshot(
@@ -276,9 +276,8 @@ public sealed class SpaceReplayTests {
 
         // Disjoint multi-box scene (two focus boxes, not one complete covering box) cannot certify the gap between them!
         var disjointSnap = snap with {
-            SearchedBoxes = [
-                snap.SearchedBoxes.Single() with { Box = new Aabb(0, 0, 0.5, 10, 20, 11.5) },
-                snap.SearchedBoxes.Single() with { Box = new Aabb(22, 0, 0.5, 32, 20, 11.5) }
+            Searches = [
+                snap.Searches.Single() with { Boxes = [new Aabb(0, 0, 0.5, 10, 20, 11.5), new Aabb(22, 0, 0.5, 32, 20, 11.5)] }
             ]
         };
         var croppedGap = SpaceReplay.Execute(

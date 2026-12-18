@@ -263,9 +263,9 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
             ),
           ],
         },
-        searchedBoxes: [
+        searches: [
           {
-            box: { minX: 0, minY: 0, minZ: 0, maxX: 30, maxY: 10, maxZ: 10 },
+            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 30, maxY: 10, maxZ: 10 }],
             detail: "mesh",
             rules: { categories: ["Ducts", "Walls"] },
             omissions: [],

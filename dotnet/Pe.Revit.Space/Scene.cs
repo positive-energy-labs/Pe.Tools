@@ -154,7 +154,7 @@ public static class Scene {
             var run = ReadRun(element, source.Transform);
             if (run is not null) box = run.Bounds();
             var searchBox = box.Expand(effectivePadding);
-            // Always plan axis-aligned search boxes so every partition searches the exact box recorded in SearchedBoxes.
+            // Always plan axis-aligned search boxes so every partition searches the exact box recorded in its search.
             plannedMembers.Add((element.Id.Value(), box, searchBox, searchBox.Corners()));
         }
         var plannedBound = request.Bounds ?? plannedMembers.Select(m => m.SearchBox).Aggregate(Aabb.Empty, SpatialBounds.Union);
@@ -423,7 +423,7 @@ public static class Scene {
                 }
             }
 
-            // 3. Build immutable snapshot (SearchedBoxes + FocusReadings + chunks) and stage every retainable capture.
+            // 3. Build immutable snapshot (Searches + FocusReadings + chunks) and stage every retainable capture.
             var detail = overview ? SpaceDetail.Outline : SpaceDetail.Mesh;
             world.QuestionScope = crop;
             world.Reach = reach.Select(box => (IReadOnlyList<double>)box.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()).ToArray();
@@ -431,7 +431,7 @@ public static class Scene {
             world.AcquisitionRequested = !overview;
             world.Reused = sessionHits > 0 && budget.GeometryCalls == 0;
 
-            var searchedBoxes = new List<SearchedBox>();
+            var searches = new List<SpaceSearch>();
             if (context != SceneContextRepresentation.None && (request.Bounds is not null || plannedMembers.Count > 0)) {
                 var omissions = world.OmissionsFor(world.Partitions).ToList();
                 if (limit is not null && !omissions.Any(o => o.Box is null))
@@ -443,21 +443,23 @@ public static class Scene {
                     [],
                     [],
                     AcquisitionRequested: !overview);
-                // Each box carries only the omissions that bear on it (SpaceCoverage.ScopeTo): one box per focus
-                // member once repeated the whole list, members × omissions past the runner's frame and Revit's heap.
+                // One search records every omission once; each of its boxes answers for the ones that bear on it
+                // (SpaceCoverage.ScopeTo). Per-box lists once repeated an omission per overlapping focus member box,
+                // members × omissions past the runner's frame and Revit's heap.
                 if (request.Bounds is { } explicitBox) {
-                    searchedBoxes.AddRange(SpaceCoverage.SearchedBoxes([explicitBox], detail, captureRules, omissions));
+                    searches.Add(new SpaceSearch([explicitBox], detail, captureRules, omissions));
                     if (!overview) {
                         var sr = world.AskedRegion(explicitBox, curves: false);
-                        if (sr.Rules.CoversBox(explicitBox)) world.SearchedRegion = sr with { Omissions = searchedBoxes[0].Omissions };
+                        if (sr.Rules.CoversBox(explicitBox))
+                            world.SearchedRegion = sr with { Omissions = SpaceCoverage.ScopeTo(explicitBox, omissions) };
                     }
                 } else {
-                    searchedBoxes.AddRange(SpaceCoverage.SearchedBoxes(plannedMembers.Select(m => m.SearchBox), detail, captureRules, omissions));
+                    searches.Add(new SpaceSearch(plannedMembers.Select(m => m.SearchBox).ToArray(), detail, captureRules, omissions));
                 }
             }
 
             var evidence = world.EvidenceFor(world.Partitions, Filter.Default);
-            var export = SpaceSnapshot.Build(world, evidence, levels, searchedBoxes, focusReadings);
+            var export = SpaceSnapshot.Build(world, evidence, levels, searches, focusReadings);
             SpaceStagingReceipt? stagingReceipt = null;
             if (staging is not null && !document.IsModifiable) {
                 staging.Snapshot(export);
@@ -544,7 +546,7 @@ public static class Scene {
             new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], [], detail != SpaceDetail.Outline),
             Boxes: [],
             AllowDisclosedOmissions: true);
-        var coverage = SpaceCoverage.Cover(basis, export.Snapshot.SearchedBoxes, coverAsk).Covered!;
+        var coverage = SpaceCoverage.Cover(basis, export.Snapshot.SearchedBoxes(), coverAsk).Covered!;
         var projected = SceneProjector.Project(export.Snapshot, decodedChunks, capture.ReplayRequest, coverage, vertices, cancellationToken);
         var m = projected.Metadata;
         var sources = m.Sources.Select(s => capture.SourceReads.TryGetValue(s.Placement, out var r) ? s with { Read = r } : s).ToList();

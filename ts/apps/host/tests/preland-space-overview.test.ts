@@ -118,9 +118,9 @@ function buildOverviewSnapshot(token: string, observedAt: string, capturedCount:
   return {
     ...base,
     coverage,
-    searchedBoxes: [
+    searches: [
       {
-        box: REACH,
+        boxes: [REACH],
         detail: "outline",
         rules: {
           sources: ["Host"],
@@ -214,7 +214,7 @@ describe("owner-preland-5: cold Overview >64 elements, partial recovery, and det
           ],
           chunks: [blockerChunk.ref],
         });
-        meshSnap.searchedBoxes[0]!.rules.sources = ["Host"];
+        meshSnap.searches[0]!.rules.sources = ["Host"];
         const staged = stage(host.stateDir, {
           snapshot: meshSnap,
           chunks: [blockerChunk.chunk.bytes],
@@ -418,7 +418,7 @@ describe("owner-preland-5: cold Overview >64 elements, partial recovery, and det
           ],
           chunks: [blockerChunk.ref],
         });
-        meshSnap.searchedBoxes[0]!.rules.sources = ["Host"];
+        meshSnap.searches[0]!.rules.sources = ["Host"];
         const staged = stage(host.stateDir, {
           snapshot: meshSnap,
           chunks: [blockerChunk.chunk.bytes],

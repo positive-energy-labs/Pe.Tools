@@ -79,7 +79,8 @@ public static partial class SpaceReplay {
         internal SpaceObservationSnapshot Snapshot { get; } = snapshot;
         internal SpaceReplayProvenance Provenance { get; } = provenance;
         internal EvidenceBasis Basis => this.Snapshot.Basis;
-        internal IReadOnlyList<SearchedBox> SearchedBoxes => this.Snapshot.SearchedBoxes;
+        /// <summary>The snapshot's searches resolved once per replay, each box with the omissions that bear on it.</summary>
+        internal IReadOnlyList<SearchedBox> SearchedBoxes { get; } = snapshot.SearchedBoxes();
         internal List<ReplayedSource> Sources { get; } = sources;
         internal List<Acquisition> Acquisitions { get; } = acquisitions;
         internal Stopwatch Clock { get; } = clock;
@@ -212,7 +213,9 @@ public static partial class SpaceReplay {
 
             // Refuse any snapshot-level coverage gap that isn't explicitly proven located strictly outside askedReach.
             if (this.Snapshot.Coverage is { Count: > 0 } coverageGaps) {
-                var allOmissions = this.SearchedBoxes.SelectMany(b => b.Omissions).ToArray();
+                // Boxes of one search share omission instances: look each subject up once, not once per overlapping box.
+                var omissionsBySubject = this.SearchedBoxes.SelectMany(b => b.Omissions).Distinct()
+                    .ToLookup(o => (o.Placement, o.SubjectUniqueId));
                 var placedBoxes = new Dictionary<(Placement Placement, string SubjectUniqueId), Aabb?>();
                 foreach (var src in this.Sources) {
                     foreach (var el in src.Elements)
@@ -222,9 +225,7 @@ public static partial class SpaceReplay {
                     var boundedOutside = false;
                     if (cg.SubjectUniqueId is not null
                         && cg.Reason is not (CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested)) {
-                        var matching = allOmissions
-                            .Where(o => o.Placement == cg.Placement && o.SubjectUniqueId == cg.SubjectUniqueId)
-                            .ToArray();
+                        var matching = omissionsBySubject[(cg.Placement, cg.SubjectUniqueId)].ToArray();
                         if (matching.Length > 0) {
                             boundedOutside = matching.All(o => o.Box is { } b && !b.Overlaps(askedReach));
                         } else if (placedBoxes.TryGetValue((cg.Placement, cg.SubjectUniqueId), out var placedBox)

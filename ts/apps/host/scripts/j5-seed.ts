@@ -95,7 +95,7 @@ function chaddsSeed(scenePath: string): Seed {
       revision: REVISION,
       sources,
     },
-    searchedBoxes: [],
+    searches: [],
     coverage: meta.evidence.coverage,
     sources: sources.map((s: any, i: number) => ({
       sourceIndex: i,
@@ -163,9 +163,9 @@ function worldSeed(): Seed {
       revision: REVISION,
       sources: [source],
     },
-    searchedBoxes: [
+    searches: [
       {
-        box: reach,
+        boxes: [reach],
         detail: "mesh",
         rules: {
           sources: ["Host", "RevitLink"],

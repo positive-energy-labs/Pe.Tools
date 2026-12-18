@@ -2443,9 +2443,9 @@ const spaceCapture = (o: {
           revision: 9,
           sources: searched.sources,
         },
-        searchedBoxes: [
+        searches: [
           {
-            box: searched.reach,
+            boxes: [searched.reach],
             detail: "mesh",
             rules: searched.rules,
             omissions: searched.omissions,
@@ -2706,10 +2706,10 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               },
             });
             const replayed = asked.at(-1)!.request as {
-              snapshot: { observationId: string; searchedBoxes: Array<{ omissions: unknown[] }> };
+              snapshot: { observationId: string; searches: Array<{ omissions: unknown[] }> };
             };
             expect(replayed.snapshot.observationId).toBe(a.observationId);
-            expect(replayed.snapshot.searchedBoxes[0]?.omissions).toEqual([SEEN_OMISSION]);
+            expect(replayed.snapshot.searches[0]?.omissions).toEqual([SEEN_OMISSION]);
 
             // B is not point A's evidence: saved intent gaps it without replaying anything.
             const before = asked.length;
@@ -2766,7 +2766,7 @@ describe("J2 · one host selection rule over immutable retained inputs", () => {
               yield* space.readVerifiedObservation(a.observationId),
             );
             expect(
-              reopened.kind === "verified" && reopened.manifest.replay.searchedBoxes[0]?.omissions,
+              reopened.kind === "verified" && reopened.manifest.replay.searches[0]?.omissions,
             ).toEqual([SEEN_OMISSION]);
           }),
         );

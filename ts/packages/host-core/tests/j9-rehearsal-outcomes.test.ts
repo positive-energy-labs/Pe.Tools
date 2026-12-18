@@ -81,9 +81,9 @@ const makeStaging = () => {
         observedAt: "2026-12-17T09:00:00Z",
         ruleVersion: "space-replay/1",
         basis: { hostDocumentKey: KEY, fence: BASIS.fence, revision, sources: [placed] },
-        searchedBoxes: [
+        searches: [
           {
-            box: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 },
+            boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
             detail: "mesh",
             rules: {},
             omissions: [],

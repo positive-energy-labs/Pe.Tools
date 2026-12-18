@@ -37,9 +37,9 @@ const HOST_PLACEMENT = { hostDocumentKey: "host-doc", linkUniqueId: null };
 const OPEN_FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
 const OBSERVED_AT = "2026-12-16T10:30:00Z";
 
-function searchedBox(box: Aabb, sources: string[] = ["Host"]) {
+function search(box: Aabb, sources: string[] = ["Host"]) {
   return {
-    box,
+    boxes: [box],
     detail: "mesh",
     rules: {
       sources,
@@ -135,7 +135,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       ruleVersion: "space-replay/1",
       frame: "host-internal-ft",
       basis: { hostDocumentKey: "host-doc", fence: OPEN_FENCE, revision: 9, sources },
-      searchedBoxes: [searchedBox(reach, ["Host", "RevitLink"])],
+      searches: [search(reach, ["Host", "RevitLink"])],
       coverage: [],
       sources: [
         {
@@ -254,7 +254,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 9,
         sources: [hostSourceObs()],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -318,7 +318,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 9,
         sources: [hostSourceObs()],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -384,7 +384,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 9,
         sources: [hostSourceObs()],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -463,7 +463,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 9,
         sources: [hostSourceObs()],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -674,7 +674,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 9,
         sources: [hostSourceObs()],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -879,7 +879,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         revision: 1,
         sources: [hostSourceObs(1)],
       },
-      searchedBoxes: [searchedBox(reach)],
+      searches: [search(reach)],
       coverage: [],
       sources: [
         {
@@ -1019,7 +1019,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
                   revision: 1,
                   sources: [hostSourceObs(1)],
                 },
-                searchedBoxes: [searchedBox(reach)],
+                searches: [search(reach)],
                 coverage: [],
                 sources: [
                   {

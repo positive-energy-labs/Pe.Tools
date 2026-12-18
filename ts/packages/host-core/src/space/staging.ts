@@ -39,7 +39,7 @@ const snapshotSchema = z.looseObject({
   observedAt: z.string(),
   ruleVersion: z.string().min(1),
   basis: z.looseObject({ sources: z.array(sourceObservationSchema).min(1) }),
-  searchedBoxes: z.array(z.unknown()),
+  searches: z.array(z.unknown()),
   chunks: z.array(
     z.looseObject({
       sha256: z.string(),

@@ -190,9 +190,9 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
                 ],
                 chunks: [],
               }),
-              searchedBoxes: [
+              searches: [
                 {
-                  box: REACH_WIDE,
+                  boxes: [REACH_WIDE],
                   detail: "outline",
                   rules: {
                     sources: ["Host"],
@@ -250,10 +250,10 @@ describe("Slice 3: compose gap recovery, host NeededFocus, bounded slice continu
                 : [],
               chunks: complete ? [duct.ref] : [],
             }),
-            searchedBoxes: complete
+            searches: complete
               ? [
                   {
-                    box: REACH_WIDE,
+                    boxes: [REACH_WIDE],
                     detail: "mesh",
                     rules: {
                       sources: ["Host"],
