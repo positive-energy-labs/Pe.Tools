@@ -93,9 +93,9 @@ const snapshot = (coverage: unknown[] = []) => ({
     revision: 3,
     sources: [PLACED],
   },
-  searchedBoxes: [
+  searches: [
     {
-      box: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 },
+      boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
       detail: "mesh",
       rules: {},
       omissions: [],

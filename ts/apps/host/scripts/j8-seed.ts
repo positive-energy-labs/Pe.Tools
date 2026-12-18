@@ -45,13 +45,13 @@ try {
   // The newer western capture alone cannot explain the duct obstruction in the east.
   const observationIds: string[] = [];
   for (const west of [false, true]) {
-    const bounds = { ...snapshot.searchedBoxes[0]!.box, ...(west ? { minX: 20 } : { maxX: 20 }) };
+    const bounds = { ...snapshot.searches[0]!.boxes[0]!, ...(west ? { minX: 20 } : { maxX: 20 }) };
     const pieces = west ? [fan] : [fan, duct];
     const staging = stage(host.stateDir, {
       snapshot: {
         ...snapshot,
         observedAt: west ? "2026-12-17T09:00:01Z" : snapshot.observedAt,
-        searchedBoxes: [{ ...snapshot.searchedBoxes[0], box: bounds }],
+        searches: [{ ...snapshot.searches[0]!, boxes: [bounds] }],
         sources: snapshot.sources.map((source) =>
           (source.sourceIndex === 2) === west ? source : { ...source, elements: [] },
         ),

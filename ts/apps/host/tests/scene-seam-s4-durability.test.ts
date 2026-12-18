@@ -199,7 +199,7 @@ const sealThenEvict = async (h: Host) => {
   const base = occupiedSnapshot();
   const snapshot = {
     ...base,
-    searchedBoxes: [{ ...base.searchedBoxes[0], box: WIDE_REACH }],
+    searches: [{ ...base.searches[0], boxes: [WIDE_REACH] }],
   };
   await h.capture({ snapshot, chunks: [beam.chunk.bytes] });
   const first = await h.ask({ documentKey: DOC, question: sceneQ(5) });

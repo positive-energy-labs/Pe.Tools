@@ -31,8 +31,8 @@ public sealed class SpaceZeroEvidenceTests {
             SceneSourceState.Loaded,
             "1");
         var basis = new EvidenceBasis("host-doc", OpenFence, 9, [host]);
-        var searched = new SearchedBox(
-            reach,
+        var searched = new SpaceSearch(
+            [reach],
             SpaceDetail.Mesh,
             new SpaceCaptureRules(
                 [SourceKind.Host],

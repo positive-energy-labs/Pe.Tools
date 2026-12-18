@@ -100,9 +100,9 @@ export function snapshotOf(opts: {
       revision: opts.revision,
       sources: opts.sources,
     },
-    searchedBoxes: [
+    searches: [
       {
-        box: opts.reach,
+        boxes: [opts.reach],
         detail: "mesh",
         rules: {
           sources: ["Host", "RevitLink"],

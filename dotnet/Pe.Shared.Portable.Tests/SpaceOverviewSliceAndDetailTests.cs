@@ -41,7 +41,7 @@ public sealed class SpaceOverviewSliceAndDetailTests {
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(Reach, SpaceDetail.Outline, OverviewRules(), [])],
+            [new SpaceSearch([Reach], SpaceDetail.Outline, OverviewRules(), [])],
             [],
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])],
             []);
@@ -117,7 +117,7 @@ public sealed class SpaceOverviewSliceAndDetailTests {
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(Reach, SpaceDetail.Outline, OverviewRules(), partialOmissions)],
+            [new SpaceSearch([Reach], SpaceDetail.Outline, OverviewRules(), partialOmissions)],
             partialCoverage,
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", partialElements)],
             []);
@@ -129,7 +129,7 @@ public sealed class SpaceOverviewSliceAndDetailTests {
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
             basis,
-            [new SearchedBox(Reach, SpaceDetail.Outline, OverviewRules(), [])],
+            [new SpaceSearch([Reach], SpaceDetail.Outline, OverviewRules(), [])],
             completeCoverage,
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", completeElements)],
             []);

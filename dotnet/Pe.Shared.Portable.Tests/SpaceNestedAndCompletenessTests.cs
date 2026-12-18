@@ -278,7 +278,7 @@ public sealed class SpaceNestedAndCompletenessTests {
             SpaceReplayProtocol.DefaultRuleVersion,
             SpatialEvidence.HostInternalFt,
             region.ToBasis(),
-            region.ToSearchedBoxes(),
+            region.ToSearchedBoxes().Select(sb => new SpaceSearch([sb.Box], sb.Detail, sb.Rules, sb.Omissions)).ToArray(),
             evidence.Coverage,
             [
                 new PlacedSourceSnapshot(0, SourceKind.Host, Host, host.Key, []),

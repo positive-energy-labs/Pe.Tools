@@ -341,7 +341,7 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
             },
           ],
         },
-        searchedBoxes: [],
+        searches: [],
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],
       },
     },

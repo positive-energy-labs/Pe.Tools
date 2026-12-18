@@ -127,7 +127,7 @@ public sealed class SpaceOmissionScopeTests {
             .Select(i => new Omission(HostPlacement, Uid(i), CoverageReason.Deferred, new Aabb(i, i % 20, 0, i + 1, i % 20 + 1, 10)))
             .ToArray();
         var members = Enumerable.Range(0, 150).Select(m => new Aabb(m * 3, 0, 0, m * 3 + 20, 20, 12)).ToArray();
-        var snapshot = Snapshot(SpaceCoverage.SearchedBoxes(members, SpaceDetail.Mesh, MeshRules, omissions), omissions);
+        var snapshot = Snapshot([new SpaceSearch(members, SpaceDetail.Mesh, MeshRules, omissions)], omissions);
 
         var bytes = JsonBytes(snapshot);
         TestContext.WriteLine($"150 members x 700 bounded omissions: {bytes} bytes ({bytes / 1048576.0:F2} MiB)");
@@ -139,7 +139,7 @@ public sealed class SpaceOmissionScopeTests {
             AdditionalSnapshots: [snapshot with { ObservationId = "obs-detailed" }]);
         Assert.That(JsonBytes(request), Is.LessThan(SpaceReplayProtocol.MaxJsonBytes / 8));
         foreach (var o in omissions)
-            Assert.That(snapshot.SearchedBoxes.Where(sb => sb.Box.Overlaps(o.Box!.Value)).All(sb => sb.Omissions.Contains(o)), Is.True);
+            Assert.That(snapshot.SearchedBoxes().Where(sb => sb.Box.Overlaps(o.Box!.Value)).All(sb => sb.Omissions.Contains(o)), Is.True);
     }
 
     [Test]
@@ -159,7 +159,7 @@ public sealed class SpaceOmissionScopeTests {
         }), "One placement-wide deferral per source model; bounded deferrals and every other reason stay as they were.");
 
         var members = Enumerable.Range(0, 501).Select(m => new Aabb(m * 3, 0, 0, m * 3 + 20, 20, 12)).ToArray();
-        var snapshot = Snapshot(SpaceCoverage.SearchedBoxes(members, SpaceDetail.Outline, OverviewRules, collapsed), []);
+        var snapshot = Snapshot([new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, collapsed)], []);
         var bytes = JsonBytes(snapshot);
         TestContext.WriteLine($"501 members x 2,300 unbounded deferrals: {bytes} bytes ({bytes / 1048576.0:F2} MiB)");
         Assert.That(bytes, Is.LessThan(2L * 1024 * 1024), "Today's shape wrote about 280 MiB.");
@@ -196,11 +196,12 @@ public sealed class SpaceOmissionScopeTests {
             }
         }
         var omissions = SpaceCoverage.CollapseUnboundedDeferrals(perElement);
-        var partialBoxes = SpaceCoverage.SearchedBoxes(members, SpaceDetail.Outline, OverviewRules, omissions);
+        var partialSearch = new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, omissions);
+        var partialBoxes = partialSearch.SearchedBoxes();
         Assert.That(partialBoxes.All(sb => sb.Omissions.Count == 1), Is.True, "One deferral per placement on each box, not 56.");
 
         var partial = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-partial", T0, SpaceReplayProtocol.DefaultRuleVersion,
-            SpatialEvidence.HostInternalFt, basis, partialBoxes, partialCoverage,
+            SpatialEvidence.HostInternalFt, basis, [partialSearch], partialCoverage,
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, partialElements)], []);
         var scene = new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
             Scene: new SceneReplayRequest([], 0, SceneContextRepresentation.Overview, Bounds: reach));
@@ -218,7 +219,7 @@ public sealed class SpaceOmissionScopeTests {
         var complete = partial with {
             ObservationId = "obs-complete",
             ObservedAt = T0.AddSeconds(2),
-            SearchedBoxes = SpaceCoverage.SearchedBoxes(members, SpaceDetail.Outline, OverviewRules, []),
+            Searches = [new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, [])],
             Coverage = completeElements.Select(e => new CoverageGap(HostPlacement, e.SubjectUniqueId, CoverageReason.Approximate, 1)).ToArray(),
             Sources = [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, completeElements)]
         };
@@ -235,8 +236,8 @@ public sealed class SpaceOmissionScopeTests {
             .Select(i => new Omission(HostPlacement, Uid(i), CoverageReason.Deferred, i % 5 == 0 ? null : new Aabb(i, 0, 0, i + 1, 1, 1)))
             .ToArray();
         var members = Enumerable.Range(0, 12).Select(m => new Aabb(m * 3, 0, 0, m * 3 + 20, 20, 12)).ToArray();
-        var snapshot = Snapshot(SpaceCoverage.SearchedBoxes(members, SpaceDetail.Mesh, MeshRules,
-            SpaceCoverage.CollapseUnboundedDeferrals(omissions)), omissions);
+        var snapshot = Snapshot([new SpaceSearch(members, SpaceDetail.Mesh, MeshRules,
+            SpaceCoverage.CollapseUnboundedDeferrals(omissions))], omissions);
         var settings = SpaceReplayProtocol.CreateJsonSettings();
 
         using var streamed = new MemoryStream();
@@ -247,12 +248,12 @@ public sealed class SpaceOmissionScopeTests {
         Assert.That(bytes, Is.EqualTo(new UTF8Encoding(false).GetBytes(whole)), "Streaming writes the same bytes, without a BOM.");
         var read = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(Encoding.UTF8.GetString(bytes), settings)!;
         Assert.That(JsonConvert.SerializeObject(read, settings), Is.EqualTo(whole));
-        Assert.That(read.SearchedBoxes.Select(sb => sb.Omissions.Count), Is.EqualTo(snapshot.SearchedBoxes.Select(sb => sb.Omissions.Count)));
+        Assert.That(read.SearchedBoxes().Select(sb => sb.Omissions), Is.EqualTo(snapshot.SearchedBoxes().Select(sb => sb.Omissions)));
     }
 
-    private static SpaceObservationSnapshot Snapshot(IReadOnlyList<SearchedBox> boxes, IReadOnlyList<Omission> omitted) =>
+    private static SpaceObservationSnapshot Snapshot(IReadOnlyList<SpaceSearch> searches, IReadOnlyList<Omission> omitted) =>
         new(SpaceReplayProtocol.SchemaVersion, "obs-scope", T0, SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt,
-            Basis(), boxes, omitted.Select(o => new CoverageGap(o.Placement, o.SubjectUniqueId, o.Reason, 1)).ToArray(),
+            Basis(), searches, omitted.Select(o => new CoverageGap(o.Placement, o.SubjectUniqueId, o.Reason, 1)).ToArray(),
             [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host,
                 omitted.Select((o, i) => new PlacedElementRef(1000 + i, o.SubjectUniqueId!, null, AcquisitionOutcome.Deferred,
                     AcquisitionReason.Budget, o.Box, "Ducts")).ToArray())],

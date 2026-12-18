@@ -147,8 +147,8 @@ public sealed record PlacedSourceSnapshot(
 
 /// <summary>Immutable persisted observation snapshot binding observation identity, one attested
 /// <see cref="EvidenceBasis" /> (host document, opening fence, revision, and full source placement inventory),
-/// exact single-box <see cref="SearchedBoxes" /> (empty for focus-only/no-context captures; never a hull),
-/// placed elements, and content-addressed chunks.</summary>
+/// exact <see cref="Searches" /> (empty for focus-only/no-context captures; never a hull), placed elements, and
+/// content-addressed chunks.</summary>
 public sealed record SpaceObservationSnapshot(
     int SchemaVersion,
     string ObservationId,
@@ -156,7 +156,7 @@ public sealed record SpaceObservationSnapshot(
     string RuleVersion,
     string Frame,
     EvidenceBasis Basis,
-    IReadOnlyList<SearchedBox> SearchedBoxes,
+    IReadOnlyList<SpaceSearch> Searches,
     IReadOnlyList<CoverageGap> Coverage,
     IReadOnlyList<PlacedSourceSnapshot> Sources,
     IReadOnlyList<GeometryChunkRef> Chunks,

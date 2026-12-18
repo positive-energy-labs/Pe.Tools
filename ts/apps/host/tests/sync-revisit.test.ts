@@ -61,9 +61,9 @@ const snapshotOf = (revision: number, observedAt: string, withBeam: boolean) => 
       revision,
       sources: [source],
     },
-    searchedBoxes: [
+    searches: [
       {
-        box: REACH,
+        boxes: [REACH],
         detail: "mesh",
         rules: {
           sources: ["Host"],

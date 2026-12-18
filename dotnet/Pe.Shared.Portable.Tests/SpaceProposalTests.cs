@@ -43,7 +43,7 @@ internal static class ProposalFixture {
         var distinct = chunks.GroupBy(c => c.Ref.Sha256).Select(g => g.First()).ToArray();
         var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-j8-001", ObservedAt,
             SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, new EvidenceBasis("host-doc", Fence, 9, observations),
-            [new SearchedBox(observed ?? Observed, SpaceDetail.Mesh, rules, [])], [], sources, distinct.Select(c => c.Ref).ToArray());
+            [new SpaceSearch([observed ?? Observed], SpaceDetail.Mesh, rules, [])], [], sources, distinct.Select(c => c.Ref).ToArray());
         return (snapshot, distinct.ToDictionary(c => c.Ref.Sha256, c => c.Bytes));
     }
 

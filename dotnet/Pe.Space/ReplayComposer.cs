@@ -9,7 +9,7 @@ public static partial class SpaceReplay {
     /// <summary>
     ///     Composes compatible <see cref="SpaceObservationSnapshot" />s taken at the exact same <see cref="EvidenceBasis" />
     ///     (host document, opening fence, revision, source set, placement transforms, open worksets) and rule version into
-    ///     one snapshot carrying the exact list of constituent <see cref="SearchedBox" />es — never fabricating a hull or
+    ///     one snapshot carrying the exact list of constituent <see cref="SpaceSearch" />es — never fabricating a hull or
     ///     synthesizing summary rules. Refuses incompatible bases or conflicting chunk/element metadata.
     /// </summary>
     public static SpaceSnapshotComposeResult Compose(
@@ -37,7 +37,7 @@ public static partial class SpaceReplay {
         }
 
         static bool HasRequiredFields(SpaceObservationSnapshot? s) =>
-            s is not null && s.Basis is not null && s.SearchedBoxes is not null
+            s is not null && s.Basis is not null && s.Searches is not null
             && s.SchemaVersion == SpaceReplayProtocol.SchemaVersion
             && s.Frame == SpatialEvidence.HostInternalFt
             && !string.IsNullOrWhiteSpace(s.Basis.HostDocumentKey)
@@ -48,7 +48,7 @@ public static partial class SpaceReplay {
 
         var first = snapshots[0];
         if (!HasRequiredFields(first))
-            return Fail(SpaceReplayGapKind.InvalidSnapshot, "Snapshot 0 is missing required schema, frame, basis, or searchedBoxes fields.");
+            return Fail(SpaceReplayGapKind.InvalidSnapshot, "Snapshot 0 is missing required schema, frame, basis, or searches fields.");
 
         if (snapshots.Count == 1) return new(first, null);
 
@@ -57,7 +57,8 @@ public static partial class SpaceReplay {
             ? SpaceReplayProtocol.DefaultRuleVersion
             : first.RuleVersion;
 
-        var searchedBoxes = new List<SearchedBox>();
+        // Each constituent search keeps its own omissions: one capture's omission never withholds another capture's box.
+        var searches = new List<SpaceSearch>();
         var coverageGaps = new List<CoverageGap>();
         var focusReadings = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
         var chunksBySha = new Dictionary<string, GeometryChunkRef>(StringComparer.OrdinalIgnoreCase);
@@ -78,7 +79,7 @@ public static partial class SpaceReplay {
         for (var sIdx = 0; sIdx < snapshots.Count; sIdx++) {
             var snap = snapshots[sIdx];
             if (!HasRequiredFields(snap))
-                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} is missing required schema, frame, basis, or searchedBoxes fields.");
+                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} is missing required schema, frame, basis, or searches fields.");
 
             var b = snap.Basis;
             if (b.HostDocumentKey != baseBasis.HostDocumentKey)
@@ -108,11 +109,9 @@ public static partial class SpaceReplay {
             if (snap.ObservedAt > latestObservedAt) latestObservedAt = snap.ObservedAt;
             mergedLevels ??= snap.Levels;
 
-            foreach (var sb in snap.SearchedBoxes) {
-                if (sb is null || sb.Rules is null || sb.Omissions is null || !BoxCoverage.IsValid(sb.Box))
-                    return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains an invalid searched box.");
-                searchedBoxes.Add(sb);
-            }
+            if (!snap.Searches.All(SpaceCoverage.IsValid))
+                return Fail(SpaceReplayGapKind.InvalidSnapshot, $"Snapshot {sIdx} contains an invalid search.");
+            searches.AddRange(snap.Searches);
             if (snap.Coverage is not null) coverageGaps.AddRange(snap.Coverage);
 
             foreach (var fr in snap.FocusReadings ?? []) {
@@ -244,6 +243,7 @@ public static partial class SpaceReplay {
 
         // Drop stale Approximate gaps once Acquired, and drop stale Deferred gaps once read (Acquired/Empty/Approximate)
         // or once clean non-deferred searched boxes cover every deferred box with zero remaining deferred elements.
+        var searchedBoxes = searches.SelectMany(s => s.SearchedBoxes()).ToList();
         var cleanBoxes = searchedBoxes.Where(sb => !sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred)).ToList();
         var allDeferredBoxesSuperseded = !hasRemainingDeferred && searchedBoxes
             .Where(sb => sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred))
@@ -272,7 +272,7 @@ public static partial class SpaceReplay {
 
         var composed = new SpaceObservationSnapshot(
             SpaceReplayProtocol.SchemaVersion, obsId, latestObservedAt, baseRuleVersion,
-            SpatialEvidence.HostInternalFt, baseBasis, searchedBoxes, mergedCoverage,
+            SpatialEvidence.HostInternalFt, baseBasis, searches, mergedCoverage,
             mergedSources, chunksBySha.Values.ToArray(), mergedLevels, mergedFocusReadings);
         return new(composed, null);
     }

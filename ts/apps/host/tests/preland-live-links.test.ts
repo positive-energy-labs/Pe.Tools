@@ -94,7 +94,7 @@ const captureOf = (reach: Aabb, links: ReadonlyArray<Link>) => {
   return {
     snapshot: {
       ...snapshot,
-      searchedBoxes: snapshot.searchedBoxes.map((b) => ({
+      searches: snapshot.searches.map((b) => ({
         ...b,
         rules: { ...b.rules, sources: kinds },
       })),

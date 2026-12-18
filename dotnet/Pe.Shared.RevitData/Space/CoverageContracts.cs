@@ -62,8 +62,15 @@ public sealed record EvidenceBasis(string HostDocumentKey, DocumentOpenFence Fen
 /// <summary>Capture or query rule gate for one <see cref="SearchedBox" />.</summary>
 public sealed record SpaceCaptureRules(IReadOnlyList<SourceKind> Sources, IReadOnlyList<string> Categories,
     IReadOnlyList<PrimKind> Kinds, IReadOnlyList<string> Layers, IReadOnlyList<SubjectExclusion> Exclusions, bool AcquisitionRequested = true);
-/// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull).</summary>
+/// <summary>Exactly one searched axis-aligned box with its detail, rules, and scoped omissions (never a hull). The coverage
+/// engine's unit; a persisted snapshot records <see cref="SpaceSearch" />es, which <c>Pe.Space</c> resolves into these.</summary>
 public sealed record SearchedBox(Aabb Box, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
+
+/// <summary>One search a capture ran: the exact axis-aligned boxes it searched (never a hull) at one detail under one rule
+/// set, and every omission it found, each recorded once. Each box answers for exactly the omissions that bear on it
+/// (<c>Pe.Space.SpaceCoverage.ScopeTo</c>), so a box can never claim fewer than bear on it, and overlapping member boxes
+/// no longer repeat one omission per box (Chadds SA 7: 501 boxes wrote 41 MB, past the runner's 32 MiB frame).</summary>
+public sealed record SpaceSearch(IReadOnlyList<Aabb> Boxes, SpaceDetail Detail, SpaceCaptureRules Rules, IReadOnlyList<Omission> Omissions);
 
 /// <summary>Whether a requested focus subject was observed in the document at this basis, or confirmed absent.</summary>
 [JsonConverter(typeof(StringEnumConverter))]

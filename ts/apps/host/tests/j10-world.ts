@@ -68,9 +68,9 @@ export const capture = (
     ruleVersion: "space-replay/1",
     frame: "host-internal-ft",
     basis: { hostDocumentKey: doc, fence: FENCE, revision, sources: [source] },
-    searchedBoxes: [
+    searches: [
       {
-        box: REACH,
+        boxes: [REACH],
         detail: "mesh",
         rules: {
           sources: ["Host"],

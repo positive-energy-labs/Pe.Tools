@@ -81,8 +81,8 @@ function files(minute: number, geometry: typeof beam | "outline" | null = beam, 
     chunks: mesh ? [mesh.ref] : [],
   });
   if (geometry === "outline") {
-    snapshot.searchedBoxes[0]!.detail = "outline";
-    snapshot.searchedBoxes[0]!.rules.acquisitionRequested = false;
+    snapshot.searches[0]!.detail = "outline";
+    snapshot.searches[0]!.rules.acquisitionRequested = false;
   }
   return { snapshot, chunks: mesh ? [mesh.chunk.bytes] : [] };
 }

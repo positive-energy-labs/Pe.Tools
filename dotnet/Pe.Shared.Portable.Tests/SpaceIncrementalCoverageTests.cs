@@ -67,7 +67,7 @@ public sealed class SpaceIncrementalCoverageTests {
         long revision = 9,
         DocumentOpenFence? fence = null,
         DateTime? observedAt = null,
-        IReadOnlyList<SearchedBox>? searchedBoxes = null,
+        IReadOnlyList<SpaceSearch>? searches = null,
         SpaceDetail detail = SpaceDetail.Mesh,
         SpaceCaptureRules? rulesOverride = null
     ) {
@@ -83,7 +83,7 @@ public sealed class SpaceIncrementalCoverageTests {
             [],
             AcquisitionRequested: detail != SpaceDetail.Outline);
         var basis = new EvidenceBasis("host-doc", f, revision, srcObs);
-        var boxes = searchedBoxes ?? [new SearchedBox(reach, detail, rules, omissions ?? [])];
+        var boxes = searches ?? [new SpaceSearch([reach], detail, rules, omissions ?? [])];
         var pSources = placedSources ?? [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, "host-doc", [])];
         var chunkList = encodedChunks ?? [];
         var snapshot = new SpaceObservationSnapshot(
@@ -145,12 +145,12 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(onlyAGap.Status, Is.EqualTo(SpaceReplayStatus.Gap));
         Assert.That(onlyAGap.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
-        // Composing compatible A + B produces a snapshot carrying both exact SearchedBoxes (never a hull).
+        // Composing compatible A + B produces a snapshot carrying both exact searches (never a hull).
         var composedResult = SpaceReplay.Compose([snapA, snapB]);
         Assert.That(composedResult.Gap, Is.Null);
         var composed = composedResult.Snapshot!;
-        Assert.That(composed.SearchedBoxes, Has.Count.EqualTo(2));
-        Assert.That(composed.SearchedBoxes.Select(b => b.Box), Is.EqualTo(new[] { reachA, reachB }));
+        Assert.That(composed.SearchedBoxes(), Has.Count.EqualTo(2));
+        Assert.That(composed.SearchedBoxes().Select(b => b.Box), Is.EqualTo(new[] { reachA, reachB }));
         Assert.That(composed.Chunks, Has.Count.EqualTo(2));
 
         // 1a. Route spanning A ∪ B certifies a detour around BOTH obstacles, and straight line blocks on col-A.
@@ -210,15 +210,15 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(insideB.Containment!.Verdict, Is.EqualTo(PointContainmentVerdict.Inside));
         Assert.That(insideB.Containment.ContainingSubject!.SubjectUniqueId, Is.EqualTo("col-B"));
 
-        // 1e. Wire round-trip: single and composed snapshots use ONE canonical basis + searchedBoxes schema (no region/regions duality).
+        // 1e. Wire round-trip: single and composed snapshots use ONE canonical basis + searches schema (no region/regions duality).
         var settings = SpaceReplayProtocol.CreateJsonSettings();
         var singleJson = JsonConvert.SerializeObject(snapA, settings);
         Assert.That(singleJson, Does.Not.Contain("\"regions\""));
-        Assert.That(singleJson, Does.Contain("\"searchedBoxes\""));
+        Assert.That(singleJson, Does.Contain("\"searches\""));
         var composedJson = JsonConvert.SerializeObject(composed, settings);
-        Assert.That(composedJson, Does.Contain("\"searchedBoxes\""));
+        Assert.That(composedJson, Does.Contain("\"searches\""));
         var roundTripped = JsonConvert.DeserializeObject<SpaceObservationSnapshot>(composedJson, settings)!;
-        Assert.That(roundTripped.SearchedBoxes, Has.Count.EqualTo(2));
+        Assert.That(roundTripped.SearchedBoxes(), Has.Count.EqualTo(2));
         var roundTrippedResp = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, roundTripped,
                 new SpaceReplayQuestion(SpaceReplayQuestionKind.Corridor, Corridor: new CorridorQueryRequest([0, 0, 0.5, 32, 20, 11.5]))),
@@ -236,8 +236,8 @@ public sealed class SpaceIncrementalCoverageTests {
         var (snapB, _) = BuildSnapshot("obs-L-B", legB);
         var composed = SpaceReplay.Compose([snapA, snapB]).Snapshot!;
 
-        // No bounding hull exists on the snapshot — only the two exact SearchedBoxes.
-        Assert.That(composed.SearchedBoxes.Select(b => b.Box), Is.EqualTo(new[] { legA, legB }));
+        // No bounding hull exists on the snapshot — only the two exact searched boxes.
+        Assert.That(composed.SearchedBoxes().Select(b => b.Box), Is.EqualTo(new[] { legA, legB }));
 
         // Query strictly inside the L-shaped union (Y in [1..9], spanning X=[2..30]) succeeds.
         var insideL = SpaceReplay.Execute(
@@ -276,8 +276,8 @@ public sealed class SpaceIncrementalCoverageTests {
         var half = stripWidthFt * 0.5;
         var seamStrip = new Aabb(16.0 - half, 0, 0.5, 16.0 + half, 20, 11.5);
         var strippedSnapshot = ComposePieces(reachA with { MaxX = 16.0 - half }, reachB with { MinX = 16.0 + half });
-        Assert.That(strippedSnapshot.SearchedBoxes, Has.Count.EqualTo(2));
-        var strippedBoxes = strippedSnapshot.SearchedBoxes.Select(b => b.Box).ToArray();
+        Assert.That(strippedSnapshot.SearchedBoxes(), Has.Count.EqualTo(2));
+        var strippedBoxes = strippedSnapshot.SearchedBoxes().Select(b => b.Box).ToArray();
         Assert.That(BoxCoverage.IsCovered(strippedBoxes, seamStrip), Is.False);
         Assert.That(BoxCoverage.IsCovered(strippedBoxes, new Aabb(0, 0, 0.5, 32, 20, 11.5)), Is.False);
 
@@ -332,7 +332,7 @@ public sealed class SpaceIncrementalCoverageTests {
         // 2b. Remove a thin strip strictly INSIDE A (at X = 8): splits A into [0..8-half] and [8+half..16],
         //     while right-of-strip + B ([8+half..32]) STILL merges seamlessly across X = 16!
         var interiorSnapshot = ComposePieces(reachA with { MaxX = 8.0 - half }, reachA with { MinX = 8.0 + half }, reachB);
-        Assert.That(interiorSnapshot.SearchedBoxes, Has.Count.EqualTo(3));
+        Assert.That(interiorSnapshot.SearchedBoxes(), Has.Count.EqualTo(3));
 
         var acrossInteriorGap = SpaceReplay.Execute(
             new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, interiorSnapshot,
@@ -444,7 +444,7 @@ public sealed class SpaceIncrementalCoverageTests {
         var movedFrame1 = new Frame3(new(6, 14, 0), Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ); // moved +12 ft in Y -> [6..8, 14..20, 4..8]
         var movedLink1 = LinkObs("inst-1", movedFrame1.ToMatrix().ToArray(), revision: 5);
         var hostAfterMove = HostObs(revision: 10);
-        var reusedBox = reusedSnap.SearchedBoxes.Single();
+        var reusedBox = reusedSnap.SearchedBoxes().Single();
         var reusedRegion = new SearchedRegion(reusedSnap.Basis.HostDocumentKey, reusedSnap.Basis.Fence, reusedSnap.Basis.Revision,
             reusedBox.Box,
             new Resolved(reusedBox.Rules.Sources, reusedBox.Rules.Categories, reusedBox.Rules.Kinds, reusedBox.Rules.Layers,
@@ -524,7 +524,7 @@ public sealed class SpaceIncrementalCoverageTests {
 
         // 4d. SearchedRegion.Rebase refuses reuse across reopen, opaque interval, or edited-inside-reach element.
         var (snapRev9, chunks9) = BuildSnapshot("obs-v9", new Aabb(0, 0, 0, 20, 20, 10), revision: 9);
-        var rev9Box = snapRev9.SearchedBoxes.Single();
+        var rev9Box = snapRev9.SearchedBoxes().Single();
         var rev9Region = new SearchedRegion(snapRev9.Basis.HostDocumentKey, snapRev9.Basis.Fence, snapRev9.Basis.Revision,
             rev9Box.Box,
             new Resolved(rev9Box.Rules.Sources, rev9Box.Rules.Categories, rev9Box.Rules.Kinds, rev9Box.Rules.Layers,
@@ -688,10 +688,10 @@ public sealed class SpaceIncrementalCoverageTests {
         var ducts = RuledSnapshot("A", new Aabb(0, 0, 0, 10, 10, 10), ["Ducts"], []);
         var pipes = RuledSnapshot("B", new Aabb(10, 0, 0, 20, 10, 10), ["Pipes"], []);
         var composed = SpaceReplay.Compose([ducts, pipes]).Snapshot!;
-        Assert.That(composed.SearchedBoxes, Has.Count.EqualTo(2));
+        Assert.That(composed.SearchedBoxes(), Has.Count.EqualTo(2));
 
         // Neither box individually dominates Categories: [] -> BroaderRules!
-        var unrestricted = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 19, 9, 9)));
+        var unrestricted = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 19, 9, 9)));
         Assert.That(unrestricted.IsCovered, Is.False);
         Assert.That(unrestricted.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
 
@@ -702,9 +702,9 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(replayUnrestricted.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
 
         // Asking ONLY for ["Ducts"] inside box A succeeds; spanning into box B returns OutsideReach (box B filtered out!).
-        var ductsInsideA = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), categories: ["Ducts"]));
+        var ductsInsideA = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), categories: ["Ducts"]));
         Assert.That(ductsInsideA.IsCovered, Is.True);
-        var ductsSpanningB = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 19, 9, 9), categories: ["Ducts"]));
+        var ductsSpanningB = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 19, 9, 9), categories: ["Ducts"]));
         Assert.That(ductsSpanningB.IsCovered, Is.False);
         Assert.That(ductsSpanningB.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
 
@@ -712,7 +712,7 @@ public sealed class SpaceIncrementalCoverageTests {
         var l1 = RuledSnapshot("L1", new Aabb(0, 0, 0, 10, 10, 10), [], ["L1"]);
         var l2 = RuledSnapshot("L2", new Aabb(10, 0, 0, 20, 10, 10), [], ["L2"]);
         var composedLayers = SpaceReplay.Compose([l1, l2]).Snapshot!;
-        var layerUnrestricted = SpaceCoverage.Cover(composedLayers.Basis, composedLayers.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 19, 9, 9)));
+        var layerUnrestricted = SpaceCoverage.Cover(composedLayers.Basis, composedLayers.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 19, 9, 9)));
         Assert.That(layerUnrestricted.IsCovered, Is.False);
         Assert.That(layerUnrestricted.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
     }
@@ -739,8 +739,8 @@ public sealed class SpaceIncrementalCoverageTests {
 
         // 1. Composing Outline FIRST + Mesh SECOND: Outline never blocks Mesh ask!
         var composed = SpaceReplay.Compose([outlineSnap, meshSnap]).Snapshot!;
-        Assert.That(composed.SearchedBoxes, Has.Count.EqualTo(2));
-        var meshCover = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh));
+        Assert.That(composed.SearchedBoxes(), Has.Count.EqualTo(2));
+        var meshCover = SpaceCoverage.Cover(composed.Basis, composed.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh));
         Assert.That(meshCover.IsCovered, Is.True);
         Assert.That(meshCover.Covered!.Contributing.Select(b => b.Detail), Is.EqualTo(new[] { SpaceDetail.Mesh }));
 
@@ -751,24 +751,24 @@ public sealed class SpaceIncrementalCoverageTests {
         Assert.That(meshReplay.Corridor!.Obstacles.Single().Handle.UniqueId, Is.EqualTo("col-1"));
 
         // 2. Outline-only refuses Mesh ask (BroaderRules), while Mesh-only satisfies Outline ask!
-        var outlineCannotAnswerMesh = SpaceCoverage.Cover(outlineSnap.Basis, outlineSnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh));
+        var outlineCannotAnswerMesh = SpaceCoverage.Cover(outlineSnap.Basis, outlineSnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh));
         Assert.That(outlineCannotAnswerMesh.IsCovered, Is.False);
         Assert.That(outlineCannotAnswerMesh.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
 
-        var meshAnswersOutline = SpaceCoverage.Cover(meshSnap.Basis, meshSnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline));
+        var meshAnswersOutline = SpaceCoverage.Cover(meshSnap.Basis, meshSnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline));
         Assert.That(meshAnswersOutline.IsCovered, Is.True);
 
         // 3. MeshWithCurves > Mesh > Outline ordering.
         var (curvesSnap, _) = BuildSnapshot("curves-1", box, detail: SpaceDetail.MeshWithCurves);
-        Assert.That(SpaceCoverage.Cover(curvesSnap.Basis, curvesSnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh)).IsCovered, Is.True);
-        Assert.That(SpaceCoverage.Cover(curvesSnap.Basis, curvesSnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline)).IsCovered, Is.True);
-        var meshCannotAnswerCurves = SpaceCoverage.Cover(meshSnap.Basis, meshSnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.MeshWithCurves));
+        Assert.That(SpaceCoverage.Cover(curvesSnap.Basis, curvesSnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Mesh)).IsCovered, Is.True);
+        Assert.That(SpaceCoverage.Cover(curvesSnap.Basis, curvesSnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline)).IsCovered, Is.True);
+        var meshCannotAnswerCurves = SpaceCoverage.Cover(meshSnap.Basis, meshSnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.MeshWithCurves));
         Assert.That(meshCannotAnswerCurves.IsCovered, Is.False);
         Assert.That(meshCannotAnswerCurves.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.BroaderRules));
 
         // 4. Zero searched boxes (focus-only / no-context capture) NEVER certifies empty surrounding space.
-        var (focusOnlySnap, _) = BuildSnapshot("focus-only-1", box, searchedBoxes: []);
-        var emptyCover = SpaceCoverage.Cover(focusOnlySnap.Basis, focusOnlySnap.SearchedBoxes, AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline));
+        var (focusOnlySnap, _) = BuildSnapshot("focus-only-1", box, searches: []);
+        var emptyCover = SpaceCoverage.Cover(focusOnlySnap.Basis, focusOnlySnap.SearchedBoxes(), AskBox(new Aabb(1, 1, 1, 9, 9, 9), SpaceDetail.Outline));
         Assert.That(emptyCover.IsCovered, Is.False);
         Assert.That(emptyCover.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.OutsideReach));
         Assert.That(emptyCover.Gap.NeededBox, Is.EqualTo(new Aabb(1, 1, 1, 9, 9, 9)));
@@ -795,7 +795,7 @@ public sealed class SpaceIncrementalCoverageTests {
             encodedChunks: [solidB]);
 
         var composed = SpaceReplay.Compose([snapA, snapB]).Snapshot!;
-        Assert.That(composed.SearchedBoxes.Select(b => b.Box), Is.EqualTo(new[] { boxA, boxB }));
+        Assert.That(composed.SearchedBoxes().Select(b => b.Box), Is.EqualTo(new[] { boxA, boxB }));
 
         // Unsearched gap [12..18] between disjoint runs MUST refuse with OutsideReach.
         var allChunks = chunksA.Concat(chunksB).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);

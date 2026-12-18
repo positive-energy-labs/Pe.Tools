@@ -212,6 +212,20 @@ public static class SpaceCoverage {
         IEnumerable<Aabb> boxes, SpaceDetail detail, SpaceCaptureRules rules, IReadOnlyList<Omission> omissions
     ) => boxes.Select(box => new SearchedBox(box, detail, rules, ScopeTo(box, omissions))).ToArray();
 
+    /// <summary>The searched boxes one recorded search stands for: each of its boxes with the omissions that bear on it.
+    /// Every box of one search shares the omission instances, so memory stays boxes + omissions, never their product.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(this SpaceSearch search) =>
+        SearchedBoxes(search.Boxes, search.Detail, search.Rules, search.Omissions);
+
+    /// <summary>Every searched box a snapshot's searches stand for, in search then box order.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(this SpaceObservationSnapshot snapshot) =>
+        snapshot.Searches.SelectMany(search => search.SearchedBoxes()).ToArray();
+
+    /// <summary>A recorded search Pe.Space can resolve: rules, omissions and at least one valid box.</summary>
+    public static bool IsValid(SpaceSearch? search) =>
+        search is { Rules: not null, Omissions: not null, Boxes: { Count: > 0 } boxes }
+        && boxes.All(BoxCoverage.IsValid) && search.Omissions.All(o => o is not null);
+
     /// <summary>
     ///     The omissions one searched box must record: every global omission, every omission of unknown extent, and every
     ///     bounded one whose box overlaps it (closed, so a shared face still counts). Sound for any union of boxes: an
