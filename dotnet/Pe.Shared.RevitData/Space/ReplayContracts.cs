@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.Serialization;
+using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
@@ -15,6 +16,8 @@ public static class SpaceReplayProtocol {
     public const string FrameMagic = "PESR";
     /// <summary>4-byte ASCII magic header for binary source-local geometry chunks.</summary>
     public const string ChunkMagic = "PESG";
+    /// <summary>Largest JSON request one Pe.Space.Runner frame carries (the host's encoder holds the same limit).</summary>
+    public const int MaxJsonBytes = 32 * 1024 * 1024;
 
     public static JsonSerializerSettings CreateJsonSettings() => new() {
         NullValueHandling = NullValueHandling.Ignore,
@@ -28,6 +31,17 @@ public static class SpaceReplayProtocol {
         },
         Converters = [new StringEnumConverter()]
     };
+
+    /// <summary>
+    ///     Writes <paramref name="value" /> to <paramref name="output" /> as UTF-8 JSON (no BOM) with the canonical settings,
+    ///     streaming: no whole-document string or byte array is ever held, so a large capture never asks the managed heap
+    ///     for one contiguous block. Leaves <paramref name="output" /> open.
+    /// </summary>
+    public static void WriteJson(Stream output, object value) {
+        using var text = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 1 << 16, leaveOpen: true);
+        using var json = new JsonTextWriter(text);
+        JsonSerializer.Create(CreateJsonSettings()).Serialize(json, value);
+    }
 }
 
 /// <summary>Vertex coordinate precision recorded inside a persisted source-local geometry chunk.</summary>

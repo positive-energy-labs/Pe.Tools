@@ -1,6 +1,4 @@
 using System.IO;
-using System.Text;
-using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 
@@ -119,7 +117,6 @@ public sealed class SpaceStaging : IDisposable {
     internal static string? RootOverride;
     /// <summary>Set only by proofs: runs after each staged file lands (relative name), as a failed write would throw.</summary>
     internal static Action<string>? WriteFault;
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
     private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-staging");
 
     private readonly List<SpaceStagedFile> _chunks = [];
@@ -149,20 +146,15 @@ public sealed class SpaceStaging : IDisposable {
                 throw new InvalidOperationException($"Chunk {chunk.Ref.Sha256} does not match its own bytes.");
             this._chunks.Add(this.Write(Path.Combine("chunks", sha + ".pesg"), chunk.Bytes));
         }
-        var json = JsonConvert.SerializeObject(export.Snapshot with { ObservationId = this.Token }, SpaceReplayProtocol.CreateJsonSettings());
-        this._snapshot = this.Write("snapshot.json", Utf8.GetBytes(json));
+        // Streamed: a large capture never asks Revit's managed heap for the whole document as one string.
+        var snapshot = export.Snapshot with { ObservationId = this.Token };
+        this._snapshot = this.WriteStreamed("snapshot.json", output => SpaceReplayProtocol.WriteJson(output, snapshot));
     }
 
     /// <summary>Streams the scene bytes into <c>scene.psc1</c> and returns their length and digest.</summary>
     public SpaceStagedFile Scene(Action<Stream> write) {
         if (this._scene is not null) throw new InvalidOperationException("One scene per staging.");
-        var path = Path.Combine(this.Folder, "scene.psc1");
-        using (var output = File.Create(path)) write(output);
-        WriteFault?.Invoke("scene.psc1");
-        using (var input = File.OpenRead(path))
-        using (var sha = System.Security.Cryptography.SHA256.Create())
-            this._scene = new SpaceStagedFile(Hex(sha.ComputeHash(input)), new FileInfo(path).Length);
-        return this._scene;
+        return this._scene = this.WriteStreamed("scene.psc1", write);
     }
 
     /// <summary>A scratch file inside this staging, deleted with it; never named in the receipt.</summary>
@@ -185,6 +177,15 @@ public sealed class SpaceStaging : IDisposable {
         File.WriteAllBytes(Path.Combine(this.Folder, relative), bytes);
         WriteFault?.Invoke(relative);
         return new SpaceStagedFile(SpaceGeometryChunkCodec.ComputeSha256Hex(bytes), bytes.LongLength);
+    }
+
+    private SpaceStagedFile WriteStreamed(string relative, Action<Stream> write) {
+        var path = Path.Combine(this.Folder, relative);
+        using (var output = File.Create(path)) write(output);
+        WriteFault?.Invoke(relative);
+        using (var input = File.OpenRead(path))
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            return new SpaceStagedFile(Hex(sha.ComputeHash(input)), new FileInfo(path).Length);
     }
 
     private static string Hex(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
