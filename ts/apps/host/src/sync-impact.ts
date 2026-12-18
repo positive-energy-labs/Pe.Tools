@@ -48,13 +48,14 @@ type Synced = { uniqueId: string; elementId: number; change: SyncImpactFinding["
 type Question = Parameters<typeof querySpace>[0]["question"];
 type Edit = Proposals["edits"][number];
 
-/** Pe.Space lists at most this many obstructions per sweep (`Replay.Clearance` `MaxObstructions`). */
-const MAX_WITNESSES = 64;
+/** A stored pin retains at most this many witnesses, without the sweep's attribution flag. */
+const PIN_WITNESS_LIMIT = 64;
 /** A sweep's verdict and witnesses, as Pe.Space answers a clearance question. */
 const sweepSchema = z.looseObject({
   verdict: z.enum(["full-clear", "full-blocked", "sampled-gap", "unknown"]),
   minClearanceFt: z.number().nullish(),
   obstructions: z.array(z.unknown()),
+  attributionIncomplete: z.boolean(),
 });
 const handleSchema = z.looseObject({
   handle: z.looseObject({
@@ -83,13 +84,12 @@ const sweptRun = (edit: Edit) => {
   if (edit.kind === "move" || edit.kind === "remove")
     return `${what} is not applied to the observed post-sync capture; its effect is not checked.`;
   if (!("run" in edit.shape)) return `${what} proposes a box; only runs are swept.`;
-  const { start, end, profile } = edit.shape.run;
-  if (profile.kind !== "round")
+  if (edit.shape.run.profile.kind !== "round")
     return `${what} is a rectangular run; its orientation is not swept, so it is not checked.`;
   // A replacement's subject is still in the observed capture, so its own sweep cannot be trusted.
   if (edit.kind === "replace")
     return `${what} replaces ${edit.subject.uniqueId}, which the observed capture still holds; its run is not checked.`;
-  return { polyline: [start, end], widthFt: profile.diameterFt, heightFt: profile.diameterFt };
+  return edit.shape;
 };
 
 export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: SyncImpactRequest) {
@@ -157,8 +157,8 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
       ? `${kind} ${id}: ${gap}`
       : check.verdict !== "full-clear" && check.verdict !== "full-blocked"
         ? `${kind} ${id}: Pe.Space answered ${check.verdict} (incomplete coverage); a synced element it does not name may still block.`
-        : (sweep?.obstructions.length ?? 0) >= MAX_WITNESSES
-          ? `${kind} ${id}: Pe.Space named only its nearest ${MAX_WITNESSES} obstructions; a synced element beyond them is not seen.`
+        : sweep?.attributionIncomplete
+          ? `${kind} ${id}: Pe.Space could not list every obstruction; an unnamed synced element may still block.`
           : null;
     return { check, unknown };
   });
@@ -244,7 +244,7 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
         continue;
       }
       sweepable = true;
-      const question = { kind: "clearance", clearance: { ...run, clearanceFt: 0 } } as const;
+      const question = { kind: "clearance", clearance: { proposal: run } } as const;
       swept(yield* sweep("edit", edit.id, question), { edit: edit.id });
     }
 
@@ -269,9 +269,9 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
       const recorded = hostObstructions(measured.obstructions);
       // A capped list when pinned is not every obstruction then: a departed element beyond it, or one
       // a clear path today no longer meets, cannot be ruled out of the pin's past.
-      if (measured.obstructions.length >= MAX_WITNESSES)
+      if (measured.obstructions.length >= PIN_WITNESS_LIMIT)
         unknowns.push(
-          `pin ${pin.id}: Pe.Space named only its nearest ${MAX_WITNESSES} obstructions when it was pinned; a synced element beyond them is not seen.`,
+          `pin ${pin.id}: Pe.Space named only its nearest ${PIN_WITNESS_LIMIT} obstructions when it was pinned; a synced element beyond them is not seen.`,
         );
       for (const uid of recorded) {
         const s = synced.get(uid);

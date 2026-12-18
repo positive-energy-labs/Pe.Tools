@@ -159,13 +159,14 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
 ///     <see cref="Snapshot" /> is null (and <see cref="Chunks" /> empty) when no complete region was searched; a scene still stages its PSC1.</summary>
 public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
-/// <summary>Swept profile clearance check along an ordered polyline in host internal feet.</summary>
+/// <summary>Either a rectangular profile along a polyline or a proposed round run at zero clearance, in host feet.</summary>
 public sealed record SweepClearanceRequest(
-    double[][] Polyline,
-    double WidthFt,
-    double HeightFt,
-    double ClearanceFt,
-    FilterRequest? Filter = null
+    double[][]? Polyline = null,
+    double? WidthFt = null,
+    double? HeightFt = null,
+    double ClearanceFt = 0,
+    FilterRequest? Filter = null,
+    SpaceProposalShape? Proposal = null
 );
 
 /// <summary>Point containment query against closed solids in host internal feet.</summary>

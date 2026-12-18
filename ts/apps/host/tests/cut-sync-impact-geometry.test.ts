@@ -135,6 +135,25 @@ test("own-cut-astra-sync-enclosed: an existing penetration cannot hide an arrivi
   });
 }, 60_000);
 
+test("own-cut-astra-sync-enclosed: an arriving blocker beyond the witness limit stays unknown", async () => {
+  const enclosures = Array.from({ length: 64 }, (_, i) => ({
+    ...beam,
+    elementId: 400 + i,
+    uniqueId: `enclosure-${i}`,
+    box: { minX: 11, minY: 0, minZ: 0, maxX: 19, maxY: 20, maxZ: 14 },
+  }));
+  const rows = [...BEFORE, ...enclosures];
+  const { result } = await impacts(rows, [...rows, beam]);
+  expect(result.affectedAlternatives).toEqual([]);
+  expect(result.otherAlternatives).toMatchObject([
+    {
+      status: "unknown",
+      checks: [{ verdict: "full-blocked" }],
+      unknowns: [expect.stringMatching(/could not list every obstruction/)],
+    },
+  ]);
+}, 60_000);
+
 test.each(["Pipes", "Ducts"])(
   "own-cut-astra-sync-round: corner outside round %s clears",
   async (category) => {
