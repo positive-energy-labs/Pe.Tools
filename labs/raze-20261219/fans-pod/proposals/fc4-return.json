@@ -1,0 +1,33 @@
+{
+  "schema": "pe.fans-pod.proposal/1",
+  "id": "fc4-return-inlet",
+  "fan": { "unitId": 6034271, "portIndex": 1 },
+  "end": { "elementId": 6034271, "connector": 3 },
+  "partner": { "elementId": 6404729, "connector": 4 },
+  "terminalFlowSlot": "revit:Flow",
+  "selected": "move-return-run",
+  "alternatives": [
+    {
+      "id": "assume-joined",
+      "label": "Treat FC-4 and FR-1 as joined in the calc only",
+      "edits": [],
+      "note": "Calc-only design assumption under the fork's 4 in gap. Nothing is written to Revit."
+    },
+    {
+      "id": "move-return-run",
+      "label": "Move FR-1 and its return run so FR-1's top port meets FC-4's return inlet",
+      "edits": [
+        { "kind": "move", "elementIds": [6404729, 6811131, 6811111, 6815941], "deltaFt": "close-gap" },
+        { "kind": "connect", "end": "6034271:3", "other": "6404729:4" }
+      ],
+      "note": "The run moves as one so its own joints stay made. The connect step is a person's: sizes differ (17.5x21 vs 21.188x19.75) and both ends are equipment."
+    },
+    {
+      "id": "rule-capped",
+      "label": "Leave FC-4's return inlet open and rule it capped",
+      "edits": [],
+      "endRulings": [{ "elementId": 6034271, "connector": 3, "verdict": "capped" }],
+      "note": "Prices the return side as closed at the unit. Only honest if the return really is ducted elsewhere."
+    }
+  ]
+}

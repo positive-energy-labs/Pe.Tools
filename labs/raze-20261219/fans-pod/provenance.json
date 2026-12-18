@@ -1,0 +1,517 @@
+{
+  "schema": "pe.fans-pod.provenance/1",
+  "pod": "fans-chadds-fork",
+  "forkedFrom": {
+    "product": "Fans (first-party route /fans, ts/products/ducts)",
+    "repo": "Pe.Tools",
+    "commit": "09b1d669f61ebaa380b6e8cfc0bfd311a3a0d9bc",
+    "baseCommit": "09b1d669f61ebaa380b6e8cfc0bfd311a3a0d9bc",
+    "libraries": [
+      "@pe/ducts-domain",
+      "@pe/ducts-contract",
+      "@pe/host-contracts/decoders"
+    ]
+  },
+  "criteria": {
+    "file": "criteria/firm.fork.json",
+    "sha256": "9fa5dfec54c5a777203ed9efd1a9ebe08e69d40cbcfaf6e72f586e9a58129a3c",
+    "forks": {
+      "autoJoinGapIn": {
+        "upstreamValue": 3,
+        "value": 4
+      }
+    }
+  },
+  "capture": {
+    "file": "captures/chadds-fc4-extension.capture.json",
+    "sha256": "df2534ba656c68fd5ecfac5cd7780184f61d3673ed8956a02c9da1bf096087d9",
+    "upstreamFixture": "ts/products/ducts/domain/src/fans/calc/fixtures/chadds-fc4-extension.json",
+    "upstreamSha256": "df2534ba656c68fd5ecfac5cd7780184f61d3673ed8956a02c9da1bf096087d9"
+  },
+  "engine": {
+    "file": "engine/engine.mjs",
+    "sha256": "16600319a217a134ef849d779d5c76c6fc6cee8c7a0e5d78d5be81e555742418",
+    "bytes": 2544870,
+    "vendoredModules": 211,
+    "firstParty": [
+      {
+        "path": "ts/packages/host-contracts/generated/host-catalog.generated.ts",
+        "sha256": "93d1f4a2ee45432b88ee23e160a8dc547a81ccb1fdde4d69f58b7c50ed0f06c8"
+      },
+      {
+        "path": "ts/packages/host-contracts/generated/host-ops.generated.ts",
+        "sha256": "661ce82fe3d2b989da087daee467e49a43770e46cc745f2572d80370afca3f1d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/action-receipts.ts",
+        "sha256": "0c3b385a2d849022b86a5a7850528fcf53ea22dfd8f2146eb8ae9815bc02b9c9"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/author.ts",
+        "sha256": "bf699fa2c0fcc08fa6a316660374c387dc3d347e5ba4497077ffe249ac9fc977"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/blob-ref.ts",
+        "sha256": "afdea2d9fa3ea3bf26c2e9a26ab33b946f05fd5fac9c9610a8d720d59288648f"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/caller.ts",
+        "sha256": "220516d56112e3099a571a3bcfd17f2c84e28a3f9bda3210909ca6e4eba80630"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/capability-act.ts",
+        "sha256": "49a12d142a20bec2ff340c2dcee65e0a59a8c9d5f214cf6bf3713881fb64cf3a"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/capability-needs.ts",
+        "sha256": "af0533b0e583c26495e1de631bf537537ef788e1288c57fd50b8079b35957a92"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/capability.ts",
+        "sha256": "20d2fedb9f9d3374c73401b6f756d3f3917ba8c1e8046945333242308fb8315a"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/capture.ts",
+        "sha256": "4f663aa95e11d9875b9e93a649c785be1d62b6460e9b79fe03a0dceb8a873814"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/catalog-work.ts",
+        "sha256": "e2eaea67baf1ab50828be5238c28061969891e1f932806da7a77917c963c6411"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/command-axes.ts",
+        "sha256": "6cd36cb3bf9d40a27b968bd782f3194a1c4b522fa35d66679f926c408a3ea6dc"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/command-handle.ts",
+        "sha256": "c9c01526cc272f8f3f53e4f60000f48a43c499935cc450bc169a9c796ba8f0f1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/command.ts",
+        "sha256": "221c0f717719c1d223ed62e24b30bf8b7565494124863b1b0519081d55cb9bb4"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/contribution.ts",
+        "sha256": "8c7c391d315544834320a45cb115eabacb2a4d52503fc0e3a7f1a328141d5e46"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/discovery-machine.ts",
+        "sha256": "431ca84d6e1e866c3e0def55d3b4b541353c2b2e36e9328c6fdd0ec1a71ed1c0"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/document-key.ts",
+        "sha256": "7be7b0aab2e97da54b0f5ccf7c390453940ab01aeafdd360d8d580d53219f867"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/draft.ts",
+        "sha256": "0943afd9b35d2607199bec8ed3f0161d06fd985d71589861de9169ba11444b56"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/families-progress.ts",
+        "sha256": "affe3f95da7a348a12f4047717536a5d125217e4c5dce07dd166f0a15d980727"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/families.ts",
+        "sha256": "f7922d35804d2864113f32c0803a0563e64ebdb5768a4e6d41aef135eab3e2bd"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/family-actions.ts",
+        "sha256": "208e23595cd66dd9562a532cb1ff37445ec68ef11bc99147d92a52eaf7283d6a"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/feed.ts",
+        "sha256": "f2477766376a16e101c68db764fc2e2d1f5901960f03e6b18743e8365b2e5684"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts",
+        "sha256": "5ad1f34fdcab4c6334c79d1bd080dc866f17bfa29586c936855447c18eb7e896"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/grounded-doc.ts",
+        "sha256": "77ff4a125519bf75e867f25e560fde61a30b6fbf8ee5d935212fb7a2798a60bd"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/guards.ts",
+        "sha256": "6c0b4b6a12962ff0bcc9a6dcbe9ac5e265dbf2e4eaff7a8fe7f22e610ba6bb76"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/history.ts",
+        "sha256": "2dbeec8a8c383da84d74ea3af03436fa25402c452e2c17e3daa934f8db332d5e"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/holdings-reading.ts",
+        "sha256": "229d79a70535100700a7be0dc32e5fb5758994199237b1317ec58aa4ea251955"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/index.ts",
+        "sha256": "55005dc38a44de25ce46c66d47be5d248b1770b0ea0e42732815cde293041f8d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/input-lane.ts",
+        "sha256": "8d66c0fa6cd36ab7392557d0f281335a849762c805cefc531918846967326c45"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/instances.ts",
+        "sha256": "8eb0edd98561edf3634dcb216d174e4bda0e19736c96ed1a9690b32e91096057"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/list-search.ts",
+        "sha256": "cbfac4e80ec7a7c389bd5399a4a6d23af4e46da270a157fcc964ce40b45e382d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/machine.ts",
+        "sha256": "815d9cc4f56f3f57befef50846330b26a02f082192a2487a6ba5a532fe5d9e9b"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/mention.ts",
+        "sha256": "0fd328fd99d91672e6357ad21955c11e6dc15f4171aae04bed88f28d4de72e60"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/native-output-read.ts",
+        "sha256": "7a25d10bf1009da76f3e86a54613727ca86835529f64868be8cc6cc41b7af55b"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/native-process.ts",
+        "sha256": "4d2b466c4edb4274da5af38de8240859ac6da53c308a23d61d889302c0cf98a0"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/navigation.ts",
+        "sha256": "0ad55395a2147931008cf764f0e9ef885bdf11b28ec045c0ef1ab28ab098e2c1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/notice-feed.ts",
+        "sha256": "869d2396787c8188ddf48683ff91342b0aa45cea21c47d3bd2857e12a7ed3eb3"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/page-keys.ts",
+        "sha256": "7fc831beb138d4acedbbc42f89e6783b5a4f99ad374e238faa8133c029ce05fb"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/parameter-links.ts",
+        "sha256": "206843f517d1f94aeaa33b8e865bb217d5d00325d92243c73130dbbc147f7d24"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/pea-session.ts",
+        "sha256": "470e0971fe52ab408570a111b8bdbb1624819ff1c2c300307bfe2db530d9da68"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/place-acts.ts",
+        "sha256": "781681000daa8b270d68ed9473bf5ea22a49750742da42843459f38e7826e588"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/places.ts",
+        "sha256": "1e2eb80d3c7410007aecab8b2b91ad314331b2005133db96ea00e3c5e3208b10"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/plugin.ts",
+        "sha256": "76db672d0fe3d5eebc39ca444fbbd77f2130b7e77757fc37a7ac6a9c98e56b37"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/pods-actions.ts",
+        "sha256": "3c2ad31aba794d056da475d134e2a9569000ac1bf2968105f47304bf0d040150"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/principal.ts",
+        "sha256": "24b4e4a0c92290bbb04ccd4ac6767d60b5236537028c00bdb0a6c916a2bda1e6"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/reading.ts",
+        "sha256": "7333ba307c61bf2ff21e704316729a1e02c18ef0682943388c2ea2a9f58d9af3"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/receipt-evidence.ts",
+        "sha256": "c7dabe93106971ffa611afbd50e6afcf02926ee120a17fa0a05fedc43accf97d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/receipt-work.ts",
+        "sha256": "7e43007d9fd1c2ada331bb849cf0b5ff22caa604028c1ef575fe90d0b21edc85"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/receipts.ts",
+        "sha256": "e223affe3d3df6998fd873525d8ca9d022927b7ae53d5548b05e9cbb60d12552"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-address.ts",
+        "sha256": "d017be31ed663facca63959a7266ba0888550cada96e97ca0e94cdc15beecfa1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-directory.ts",
+        "sha256": "0093b4251074dee73bec7a65131533292780043db3256c65340504cb63f2adf2"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-doc.ts",
+        "sha256": "3407cad867d4358c6abd6fe722f3fd4d5e9447a88d46c3a2c04ed58ec183426f"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-field.ts",
+        "sha256": "788ed73d10d83f0491d2bbcb940a663c844f831084647607c9008b5cdd5cd58f"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-manifest.ts",
+        "sha256": "4069880b0cfa676934b144f786283f8f2c0f8ff54b84e6751cb5784019b4afaf"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-query.ts",
+        "sha256": "9f8b714d30206a445680f4f1479b90dacde60e5b92a0213ff892e5ddef6b8260"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-state.ts",
+        "sha256": "27bc295d165509305705e7a06a2d45ab457fba25218dd0aa544ce0ed81f04e9e"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-types.ts",
+        "sha256": "9b5635fb604eec7eef8e5d94bb5176185a01309188ae344f4c32b3d28807b1c1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/route-view.ts",
+        "sha256": "6e342c82d77419c7d0cb630fa84f30ac03c5f6709a3ef8d5f050495c51cb12fd"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/routes/shared.ts",
+        "sha256": "7e70eb9935d537f4acc7d8a1a9862563550b6fdca2432299a92f3c2c3cc851b9"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/routes/space.ts",
+        "sha256": "f962c1f911a3c0daa36c27a8b36630c8114a125a7b2d433bd1b7533727c3635e"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/run-registry.ts",
+        "sha256": "e50dc850f02b6ec1b029895f066f53cc56346d3054db5d5e0f98d80d7dd4bb36"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/scene-view.ts",
+        "sha256": "841924fadbf5863fb3f337a0b8bb1d188390f521dbd54130be25a55bb89181e2"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/schedule-actions.ts",
+        "sha256": "209006777cebba4f9084b6d4a2341de603622a7b82d648184e946af82e569d15"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/schedule-grid-data.ts",
+        "sha256": "2d224d034d78a818ce3ade853aeb134edd571d2b9ff4520d32917944aebf1773"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/sdk-session.ts",
+        "sha256": "a739862651fd926190d446fcfd4af3e79b1c625f1ac9a61f8663319e1946e7d4"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/semantic-actions.ts",
+        "sha256": "a63f82d0b1bbb708fd7cafb03da8a46f7fbbd0d045eb7a4d98c85fff369279bd"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/setting-owners.ts",
+        "sha256": "7e25ac71dc04155d323ba952a644976e32b11f396a95911e5bf0f60dc4358f16"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/settings.ts",
+        "sha256": "3b26bb1d66cc4caf406a4edc9e73c0b18de9b5814fc7047d5277fd2bb7c18bfb"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/shell-state.ts",
+        "sha256": "81db414e3f53335bd700508ead9ad71bf405cdc58707e238532135eb2ed121b1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/shell-timeline.ts",
+        "sha256": "c81ed4cb29cfedeed280efeef5cdf86752dcf3f1727623a90ef542f60a27b371"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/slots/findings.ts",
+        "sha256": "9b6e6c84f0a2c1e43e22acb0f519ca2831d6a3b27af069e99dac38427011ad8a"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/slots/picture.ts",
+        "sha256": "27cc4e529528407096373a24b50029bf38401073ad24061e0b0edc51b5914564"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/slots/sheet-command.ts",
+        "sha256": "b5f5c93ba55fbc7f1d11470973ea8c6822da4eca607b881fa2e7a408315a9085"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/slots/sheet.ts",
+        "sha256": "6535fff59cd154aada054351990a8a37a3d08a2513adc78328257fc2a9011010"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/space-view.ts",
+        "sha256": "38629bf5ddf902f30e5b171d9c7b1767f3750f208ed39a8f13ab026ab2eb139d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/subject-ref.ts",
+        "sha256": "62352c96d473b19c86dae14cdd92dea1b6a742a607ada495caf0e76fe08d3822"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/target.ts",
+        "sha256": "b55beb4efcd83700ec7f631d5be759d944d3221c19840aac165fa15684aa6737"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/thread-work.ts",
+        "sha256": "6803565a11912a344a406084c29e1d090329bd18512add6c122033db320cc79b"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/tiered-setting.ts",
+        "sha256": "df20fc6dba7f4ba24e26d9ff26ef0ece2d834d1c2040e88cb802f7747f93d900"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/turn-element-names.ts",
+        "sha256": "a666958930266268aa92bb3b3273b9eb5a7a4dac5e145a480e9dd109b206152d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/value.ts",
+        "sha256": "d91736cf90c16a4821563a0cce91ab1b91ba9ace577153186cef12162f529045"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/work-journal-door.ts",
+        "sha256": "206cafe479c019974e2c7dc8af577ba0fbb0760c113180fbfcf64a46b8b51d17"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/work-timeline.ts",
+        "sha256": "bb0258c5889b7dafaac2992914cb4ec5a2ba4c2322caea8eb9c2ee14cae2bb2d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/work-value.ts",
+        "sha256": "0661ca7d39d7219b82f179e3fb9b8cef7c61a93a91888675fc6fff4caf071c6f"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/agent/write-intent.ts",
+        "sha256": "0b4591d74ca9f374c8653f88940b8e97a94818f95cd1811e683cecda94119359"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/contracts/index.ts",
+        "sha256": "414067b8320fb78fb35be68270039ba9e4a3bf5b833780400ca4062adf78fcd4"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/contracts/operation-vocabulary.ts",
+        "sha256": "20e0621c80578c0122a1d98c000601a63bd0836b8308cbd2ffad8d14ad8af1a1"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/contracts/product.ts",
+        "sha256": "7393e983ee06957ee214b423fb1b686928333722754783035f5611fcc15d317d"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/contracts/session-contracts.ts",
+        "sha256": "345e9c4f7a10ca31520a8f9f675406f4d998874e1e81cb4178903c084f2c9782"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/decoders.ts",
+        "sha256": "69b735a0ebeac53b99469cc8a2fd6d4cbdf10e0d852283a252dad94fbd222334"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/native-schemas.ts",
+        "sha256": "044b2428d5401102d5cb1641962f875d997c5d3376f3c225ea869c148b33f442"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/operation-types.ts",
+        "sha256": "a4ec9635aa02d3a3be91bfd7fa6a5bd85719616627b58c629eb315ad5d5315a7"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts",
+        "sha256": "bf63a033d99d201223287b916b526dc230dc161aea505b9acae2c4128499880b"
+      },
+      {
+        "path": "ts/packages/host-contracts/src/vendor/generated/product.g.ts",
+        "sha256": "cfd47a438b33398f9a05c42e771073e06bf87859b509d43014fba864c1590b14"
+      },
+      {
+        "path": "ts/products/ducts/contract/src/duct-catalog.ts",
+        "sha256": "5bd6478fb3384bb29a6987f3d144d3f47f50cbab476a99e07baa732f90d1a81c"
+      },
+      {
+        "path": "ts/products/ducts/contract/src/duct-inputs.ts",
+        "sha256": "2ef370863ff1d8be00daba9e6c2993e26c39c4c4b8735fa871551d6ec3926fce"
+      },
+      {
+        "path": "ts/products/ducts/contract/src/fans/fan-calc.ts",
+        "sha256": "92aeddccea73cbd563aed20612acbf99018a4f9845e880482ed9920ee616dcec"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/calc/coverage.ts",
+        "sha256": "b1dd9f548ddb88bbd755f93d8fab535918fd03f0bc6343881d205eec2e429e83"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/calc/inputs.ts",
+        "sha256": "6dc93914a38f0be7ffd2c182f9df84fe3781c3f994f1fc827f19cfb6bec1a093"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/catalog.ts",
+        "sha256": "7a0425b9bdb5066eab96c302e150e6c30029f08ce2ed9a1fc1e18acd4f7aee0c"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/element-label.ts",
+        "sha256": "310d33fca60105f1847cc95082e9d90ad1bd9b32aeb7ea3946064c56a2574aa0"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/encounter-ruling.ts",
+        "sha256": "82e2dcb607399d6f64d0d6f36e7a7c6a26c4606cd3ca92f316d411dbdf27c403"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/assumed-flow.ts",
+        "sha256": "88eae88cf4284c013606e4405016ff18c1cf0984d15ccf6d3d11a2c944b14c4b"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/build.ts",
+        "sha256": "f58ec4af8503ed68eeacd3f56e6f6d7bd5a3aaf3e015d64abdac44f78d405bbe"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/encounters.ts",
+        "sha256": "4d91b18414354256322c5a10a423f1fca3151bb613bfefba83bda3918073fb21"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/flow.ts",
+        "sha256": "9753531195be5d239990024240b921b910be7070b47a0233ea83f3c6d751d035"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/heal.ts",
+        "sha256": "3d971407c638937dc15273061d9eab90313757034b2afeaadf0b971ae892d37e"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/fans/calc/walk.ts",
+        "sha256": "4de79be14c2340cd8faa5d0d3eb1d8bb033f36eb6e4d600e34102ce3735cf274"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/geometry.ts",
+        "sha256": "ff5133a033d058c3d38a0de86f2311097bbb3437e20b2505d2010ab3a12e9de3"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/kernel/fitting-facts.ts",
+        "sha256": "8a24c4d9f152dba794e838ccc36714046c50bb9d1544cc603708d9250af5c510"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/kernel/inferred-joins.ts",
+        "sha256": "601e0f832ee106288f7ffe1ed44a8dda12170c1ec453306e2ef71d4205762d30"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/kernel/price-leg.ts",
+        "sha256": "81a81df1865a2984987dc8e29cd1ab2665b4823b0ae8e69745e126b29dafa4a3"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/kernel/terminal-flow.ts",
+        "sha256": "73252888fbf25a56e5e23541cdedac63f3ba114118c8b177cd512fd8003ce95b"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/loss-grid.ts",
+        "sha256": "838466737e86dbeb7f79e26b3f7d210f3f55af9dfb988321ac69cabce6ddb693"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/loss-physics.ts",
+        "sha256": "f596e586afcaad15e054d08cc2e932030903dd3eb4319fcdb9568881656df31c"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/loss-rules.ts",
+        "sha256": "d06675be58edfbddf466bba1488eb957bc92f03ba2ed33b8ff265ab883b060b7"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/roster.ts",
+        "sha256": "c5e7a28664f9a59b2a194b238ec51cf9d182dfab0e0394a2ffb1e57d0b6e8917"
+      },
+      {
+        "path": "ts/products/ducts/domain/src/work-subject.ts",
+        "sha256": "c6c4cea5d621b362f4276c5b88e52a0e57d38179c6e09d86df6237bc4f039e00"
+      }
+    ],
+    "thirdParty": [
+      "@pe/revit-client",
+      "effect",
+      "rolldown/runtime.js",
+      "zod"
+    ]
+  }
+}
