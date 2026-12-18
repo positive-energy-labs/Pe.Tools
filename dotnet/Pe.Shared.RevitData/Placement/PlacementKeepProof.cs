@@ -1,4 +1,83 @@
+using System.Security.Cryptography;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
+
 namespace Pe.Shared.RevitData.Placement;
+
+/// <summary>One target terminal connector bound into a Placement draft digest.</summary>
+public sealed record PlacementDraftTargetFingerprint(
+    string Key,
+    string? TerminalUniqueId,
+    int ConnectorId,
+    bool Connect,
+    bool Occupied
+);
+
+/// <summary>
+///     One recorded member bound into a Placement draft digest. Ducts (<see cref="IsDuct" /> = true) bind their
+///     placeholder flag, dimensions and explicit <c>RBS_DUCT_SYSTEM_TYPE_PARAM</c>. Fittings (<see cref="IsDuct" /> = false)
+///     do not bind <see cref="SystemTypeUniqueId" /> because Revit populates a fitting's read-only system type only after
+///     <c>Transaction.Commit()</c> (Stage A = null, post-commit = Supply Air); any duct system change or joint break is
+///     caught directly on the ducts and joint graph.
+/// </summary>
+public sealed record PlacementDraftMemberFingerprint(
+    string UniqueId,
+    long? CategoryId,
+    string? Mark,
+    bool IsDuct,
+    bool? IsPlaceholder,
+    string? Width,
+    string? Height,
+    string? Diameter,
+    string? SystemTypeUniqueId
+);
+
+/// <summary>Canonical identity binding hashed by <see cref="PlacementDraftDigest.Compute" />.</summary>
+public sealed record PlacementDraftBinding(
+    string DocumentKey,
+    Guid Generation,
+    string? LevelUniqueId,
+    string? SystemTypeUniqueId,
+    IReadOnlyList<PlacementDraftTargetFingerprint> Targets,
+    IReadOnlyList<PlacementDraftMemberFingerprint> Members
+);
+
+/// <summary>Single portable owner of Placement draft/increment identity hashing.</summary>
+public static class PlacementDraftDigest {
+    private static readonly JsonSerializerSettings Json = new() {
+        Formatting = Formatting.Indented,
+        ContractResolver = new CamelCasePropertyNamesContractResolver()
+    };
+
+    public static string Compute(PlacementDraftBinding binding) {
+        var payload = new {
+            Document = binding.DocumentKey,
+            binding.Generation,
+            Level = binding.LevelUniqueId,
+            System = binding.SystemTypeUniqueId,
+            Targets = binding.Targets.Select(p => new {
+                p.Key,
+                Terminal = p.TerminalUniqueId,
+                p.ConnectorId,
+                p.Connect,
+                p.Occupied
+            }),
+            Members = binding.Members.Select(m => new {
+                m.UniqueId,
+                Category = m.CategoryId,
+                m.Mark,
+                Placeholder = m.IsDuct ? m.IsPlaceholder : null,
+                m.Width,
+                m.Height,
+                m.Diameter,
+                System = m.IsDuct ? m.SystemTypeUniqueId : null
+            })
+        };
+        using var hash = SHA256.Create();
+        return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload, Json))));
+    }
+}
 
 /// <summary>One physical joint between two converted members, or a member and its terminal: an ordinally sorted pair
 /// of UniqueIds (<see cref="Of" />), so a joint read from either side is the same joint.</summary>

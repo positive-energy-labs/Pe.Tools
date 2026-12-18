@@ -57,4 +57,73 @@ public sealed class PlacementKeepProofTests {
         var proof = ((PlacementKeepDecision.Proven)proven).Proof;
         Assert.That((proof.JointsVerified, proof.ClearanceVerified), Is.EqualTo((true, true)));
     }
+
+    [Test]
+    public void DraftDigest_MatchesAcrossPostCommitFittingSystemPropagation_AndDetectsRealTamper() {
+        var generation = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var targets = new[] { new PlacementDraftTargetFingerprint("977364", "term-uid-1", 1, Connect: true, Occupied: false) };
+
+        static PlacementDraftMemberFingerprint Duct(string uid, string? mark, string? w, string? h, string? d, string? sys, bool placeholder = false) =>
+            new(uid, -2008000, mark, IsDuct: true, IsPlaceholder: placeholder, Width: w, Height: h, Diameter: d, SystemTypeUniqueId: sys);
+
+        static PlacementDraftMemberFingerprint Fitting(string uid, string? sys) =>
+            new(uid, -2008010, "", IsDuct: false, IsPlaceholder: null, Width: null, Height: null, Diameter: null, SystemTypeUniqueId: sys);
+
+        // Stage A (inside Convert tx right after ConvertDuctPlaceholders + Regenerate): ducts have Supply Air;
+        // converted tap/elbow fittings have no read-only system type yet (null).
+        var atConvert = new PlacementDraftBinding(
+            DocumentKey: "project:file:winner.rvt",
+            Generation: generation,
+            LevelUniqueId: "lvl-1",
+            SystemTypeUniqueId: "sys-supply",
+            Targets: targets,
+            Members: [
+                Duct("duct-trunk", "", "1.000000", "0.666667", null, "sys-supply"),
+                Duct("duct-branch-h", "", null, null, "0.666667", "sys-supply"),
+                Duct("duct-branch-v", "", null, null, "0.666667", "sys-supply"),
+                Fitting("fit-tap", sys: null),
+                Fitting("fit-elbow", sys: null)
+            ]);
+
+        // Post-commit (Keep tx): Revit's MEP updater has populated RBS_DUCT_SYSTEM_TYPE_PARAM on both fittings.
+        var atKeep = atConvert with {
+            Members = [
+                atConvert.Members[0],
+                atConvert.Members[1],
+                atConvert.Members[2],
+                Fitting("fit-tap", sys: "sys-supply"),
+                Fitting("fit-elbow", sys: "sys-supply")
+            ]
+        };
+
+        var convertDigest = PlacementDraftDigest.Compute(atConvert);
+        var keepDigest = PlacementDraftDigest.Compute(atKeep);
+        Assert.That(keepDigest, Is.EqualTo(convertDigest),
+            "post-commit propagation of a fitting's read-only system type must not invalidate Keep()");
+
+        // Real tamper must still break identity.
+        var resizedTrunk = atKeep with {
+            Members = [Duct("duct-trunk", "", "2.000000", "0.666667", null, "sys-supply"), ..atKeep.Members.Skip(1)]
+        };
+        var changedDuctSystem = atKeep with {
+            Members = [Duct("duct-trunk", "", "1.000000", "0.666667", null, "sys-return"), ..atKeep.Members.Skip(1)]
+        };
+        var savedAsCopy = atKeep with { DocumentKey = "project:file:winner-copy.rvt" };
+        var remarkEdited = atKeep with {
+            Members = [atKeep.Members[0] with { Mark = "edited" }, ..atKeep.Members.Skip(1)]
+        };
+        var deletedMember = atKeep with { Members = atKeep.Members.Take(4).ToArray() };
+        var switchedToPlaceholder = atKeep with {
+            Members = [Duct("duct-trunk", "", "1.000000", "0.666667", null, "sys-supply", placeholder: true), ..atKeep.Members.Skip(1)]
+        };
+
+        Assert.Multiple(() => {
+            Assert.That(PlacementDraftDigest.Compute(resizedTrunk), Is.Not.EqualTo(convertDigest), "duct resize must break digest");
+            Assert.That(PlacementDraftDigest.Compute(changedDuctSystem), Is.Not.EqualTo(convertDigest), "duct system change must break digest");
+            Assert.That(PlacementDraftDigest.Compute(savedAsCopy), Is.Not.EqualTo(convertDigest), "Save As re-key must break digest");
+            Assert.That(PlacementDraftDigest.Compute(remarkEdited), Is.Not.EqualTo(convertDigest), "mark edit must break digest");
+            Assert.That(PlacementDraftDigest.Compute(deletedMember), Is.Not.EqualTo(convertDigest), "member deletion must break digest");
+            Assert.That(PlacementDraftDigest.Compute(switchedToPlaceholder), Is.Not.EqualTo(convertDigest), "placeholder flag change must break digest");
+        });
+    }
 }

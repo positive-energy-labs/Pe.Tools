@@ -2,7 +2,6 @@ using Autodesk.Revit.DB.ExtensibleStorage;
 using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.RevitData.Placement;
-using System.Security.Cryptography;
 
 namespace Pe.Revit.Placement;
 
@@ -31,10 +30,11 @@ public sealed class PlacementRefusedException(
 ///     stamp no current record accounts for (another document, generation or no record) refuses every replacing
 ///     call instead of being guessed at.
 ///     Identity is (document key, solve generation, level, system, owned UniqueIds with each member's mark, live
-///     size and live system type, target connectors, connection intent). A drag changes geometry, not identity; a
-///     resize or a System Type change does, because Clearance sizes every run from the solve and the system refusal
-///     reads the solve's system. Save As re-keys the document and a copied placeholder is a draft piece outside the
-///     record, so both break it. Derived report text is not bound, so a draft restored by Revit Undo still validates.
+///     duct size and live duct system type, target connectors, connection intent). A drag changes geometry, not identity;
+///     a duct resize or System Type change does, because Clearance sizes every run from the solve and the system refusal
+///     reads the solve's system. Fitting system type is excluded because Revit populates it read-only after commit.
+///     Save As re-keys the document and a copied placeholder is a draft piece outside the record, so both break it.
+///     Derived report text is not bound, so a draft restored by Revit Undo still validates.
 /// </summary>
 internal static class DraftIdentity {
     // A new schema: the owned list joined the record (no shipped model holds the earlier one).
@@ -206,23 +206,28 @@ internal static class DraftIdentity {
 
     private static string Digest(Document doc, SolveDto s, Element[] members) {
         string? Identity(long id) => doc.GetElement(id.ToElementId())?.UniqueId;
-        var binding = new {
-            Document = PeDocumentIdentity.KeyOf(doc).Value, s.Generation, Level = Identity(s.LevelId),
-            System = Identity(s.SystemTypeId),
-            Targets = s.Paths.Where(p => p.TerminalId != 0)
-                .Select(p => new { p.Key, Terminal = Identity(p.TerminalId), p.ConnectorId, p.Connect, p.Occupied }),
-            Members = members.Select(e => new {
-                e.UniqueId, Category = e.Category?.Id.Value(), Mark = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
-                Placeholder = (e as Duct)?.IsPlaceholder,
-                Width = Length(e, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
-                Height = Length(e, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
-                Diameter = Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
-                System = e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
-                    ? Identity(system.Value()) : null
-            })
-        };
-        using var hash = SHA256.Create();
-        return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(binding, TK.Json))));
+        var binding = new PlacementDraftBinding(
+            DocumentKey: PeDocumentIdentity.KeyOf(doc).Value,
+            Generation: s.Generation,
+            LevelUniqueId: Identity(s.LevelId),
+            SystemTypeUniqueId: Identity(s.SystemTypeId),
+            Targets: s.Paths.Where(p => p.TerminalId != 0)
+                .Select(p => new PlacementDraftTargetFingerprint(p.Key, Identity(p.TerminalId), p.ConnectorId, p.Connect, p.Occupied))
+                .ToArray(),
+            Members: members.Select(e => new PlacementDraftMemberFingerprint(
+                UniqueId: e.UniqueId,
+                CategoryId: e.Category?.Id.Value(),
+                Mark: e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
+                IsDuct: e is Duct,
+                IsPlaceholder: (e as Duct)?.IsPlaceholder,
+                Width: Length(e, BuiltInParameter.RBS_CURVE_WIDTH_PARAM),
+                Height: Length(e, BuiltInParameter.RBS_CURVE_HEIGHT_PARAM),
+                Diameter: Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
+                SystemTypeUniqueId: e is Duct && e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
+                    ? Identity(system.Value())
+                    : null))
+                .ToArray());
+        return PlacementDraftDigest.Compute(binding);
     }
 
     // A size reads the same however the member is dragged; any resize changes its rounded text. Round ducts have no

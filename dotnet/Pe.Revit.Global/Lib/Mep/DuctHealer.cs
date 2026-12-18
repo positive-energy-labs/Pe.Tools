@@ -106,7 +106,7 @@ public static class DuctHealer {
             },
             readAfterCommit: (ctx, result) => {
                 ctx.ThrowIfCancellationRequested();
-                var systems = CollectSystems(doc, result, extraSystemIds);
+                var systems = CollectSystems(doc, ctx, result, extraSystemIds);
                 var region = captureRegion?.Invoke(ctx, result);
                 return new RehearsalReadings<DuctHealResult>(result, systems, region);
             });
@@ -144,18 +144,28 @@ public static class DuctHealer {
 
     private static IReadOnlyList<DuctSystem> CollectSystems(
         Document doc,
+        RehearsalStepContext ctx,
         DuctHealResult result,
         IReadOnlyList<long>? extraSystemIds
     ) {
         var byId = new Dictionary<long, DuctSystem>();
+        void Add(MechanicalSystem? m) {
+            if (m is not null && !byId.ContainsKey(m.Id.Value()))
+                byId[m.Id.Value()] = DuctSnapshots.RevitSystem(m);
+        }
         foreach (var sys in result.Groups.SelectMany(g => g.SystemsAfter))
             byId[sys.Id] = sys;
+        foreach (var id in ctx.CollectTouchedElementIds()) {
+            var element = doc.GetElement(id.ToElementId());
+            if (element is MechanicalSystem ms) { Add(ms); continue; }
+            if (element is null) continue;
+            if (element is MEPCurve curve) Add(Try(() => curve.MEPSystem as MechanicalSystem));
+            foreach (var connector in DuctSnapshots.HvacConnectors(element))
+                Add(SystemOf(connector));
+        }
         if (extraSystemIds is not null) {
-            foreach (var id in extraSystemIds) {
-                if (byId.ContainsKey(id)) continue;
-                if (doc.GetElement(id.ToElementId()) is MechanicalSystem m)
-                    byId[id] = DuctSnapshots.RevitSystem(m);
-            }
+            foreach (var id in extraSystemIds)
+                Add(doc.GetElement(id.ToElementId()) as MechanicalSystem);
         }
         return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
     }
@@ -189,8 +199,20 @@ public static class DuctHealer {
             var rolled = outcomes.Select(o => o.Outcome == "refused" ? o : o with { Outcome = "refused", Reason = reason, Created = [], Replaced = [] }).ToList();
             return new DuctHealGroupOutcome(group.Group, "refused", reason, rolled, before, before);
         }
+        var keyElements = keys
+            .Select(k => long.TryParse(k.Split(':')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? doc.GetElement(id.ToElementId()) : null)
+            .OfType<Element>();
+        var createdElements = outcomes.SelectMany(o => o.Created)
+            .Select(id => doc.GetElement(id.ToElementId()))
+            .OfType<Element>()
+            .ToList();
+        var partnerElements = createdElements
+            .SelectMany(DuctSnapshots.HvacConnectors)
+            .Select(Partner)
+            .OfType<Connector>()
+            .Select(c => c.Owner);
         var touched = keys.Select(k => Try(() => Find(doc, k)))
-            .Concat(outcomes.SelectMany(o => o.Created).Select(id => doc.GetElement(id.ToElementId())).OfType<Element>().SelectMany(DuctSnapshots.HvacConnectors))
+            .Concat(keyElements.Concat(createdElements).Concat(partnerElements).SelectMany(DuctSnapshots.HvacConnectors))
             .OfType<Connector>();
         return new DuctHealGroupOutcome(group.Group, preview ? "planned" : "healed", null, outcomes, before, Systems(touched));
     }
@@ -446,8 +468,12 @@ public static class DuctHealer {
 
     private static string SystemName(Connector c) => Try(() => c.MEPSystem?.Name) is { } n ? $"system {n}" : "no system";
 
+    private static MechanicalSystem? SystemOf(Connector c) =>
+        Try(() => c.MEPSystem as MechanicalSystem)
+        ?? Try(() => (c.Owner as MEPCurve)?.MEPSystem as MechanicalSystem);
+
     private static List<DuctSystem> Systems(IEnumerable<Connector> connectors) =>
-        connectors.Select(c => Try(() => c.MEPSystem as MechanicalSystem)).OfType<MechanicalSystem>()
+        connectors.Select(SystemOf).OfType<MechanicalSystem>()
             .GroupBy(m => m.Id.Value()).Select(g => g.First())
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .Select(DuctSnapshots.RevitSystem)

@@ -176,6 +176,8 @@ internal static class RehearsalBridgeOps {
                 continue;
             }
             if (element is null) continue;
+            if (element is MEPCurve curve && curve.MEPSystem is MechanicalSystem curveSys && !byId.ContainsKey(curveSys.Id.Value()))
+                byId[curveSys.Id.Value()] = DuctSnapshots.RevitSystem(curveSys);
             foreach (var connector in DuctSnapshots.HvacConnectors(element)) {
                 if (connector.MEPSystem is MechanicalSystem sys && !byId.ContainsKey(sys.Id.Value()))
                     byId[sys.Id.Value()] = DuctSnapshots.RevitSystem(sys);

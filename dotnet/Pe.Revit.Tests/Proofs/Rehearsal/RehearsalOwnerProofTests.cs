@@ -84,8 +84,8 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(outcome.Restoration.ChecksPerformed, Does.Contain("modified-element-geometry"));
                 Assert.That(outcome.Restoration.RevisionAfter, Is.GreaterThan(outcome.Restoration.RevisionBefore));
                 Assert.That(outcome.Restoration.Opaque, Is.True);
-                Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty);
-                Assert.That(outcome.Systems, Is.Not.Empty);
+                Assert.That(outcome.CreatedUniqueIds, Is.Not.Empty, "created unique ids must be recorded");
+                Assert.That(outcome.Systems, Is.Not.Empty, "touched mechanical systems must be captured");
                 Assert.That(outcome.Region, Is.Not.Null);
                 Assert.That(outcome.Region!.Snapshot, Is.Not.Null);
                 Assert.That(outcome.Epoch, Is.Not.Null);
@@ -117,8 +117,10 @@ public sealed class RehearsalOwnerProofTests {
                 system.Add(set);
                 systemId = system.Id.Value();
             });
-            _ = f.Solve(f.Intent(terminals: [terminal]));
+            // Save before Solve so DraftIdentity binds the saved file key (SaveAs intentionally re-keys and invalidates drafts).
             f.Doc.SaveAs(Path.Combine(root, "placement.rvt"));
+            _ = f.Solve(f.Intent(terminals: [terminal]));
+            f.Doc.Save();
             var beforeSnap = f.Snapshot();
             Assert.That(f.Placeholders.Length, Is.GreaterThan(0));
             Assert.That(f.Real.Length, Is.Zero);
@@ -175,6 +177,9 @@ public sealed class RehearsalOwnerProofTests {
                 ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
             doc = app.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(local), new OpenOptions());
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
+            // RelinquishOwnership marks the local dirty in R25; save local so the test starts clean before the refused call.
+            doc.Save();
+            Assert.That(doc.IsModified, Is.False, "relinquished local must start clean before refused rehearsal");
 
             var executed = false;
             var sha = DuctHealer.ComputeRecipeSha(new DuctHealRequest([]));

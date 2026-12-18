@@ -35,6 +35,9 @@ public sealed class DuctHealWorksharingProofTests {
         try {
             // The central keeps its creator's worksets editable; give everything back so the local starts owning nothing.
             WorksharingUtils.RelinquishOwnership(doc, new RelinquishOptions(true), new TransactWithCentralOptions());
+            // RelinquishOwnership marks the local dirty in R25; save local so the test starts clean before the refused preview.
+            doc.Save();
+            Assert.That(doc.IsModified, Is.False, "relinquished local must start clean before refused preview");
             var end = DuctHealPinnedProofTests.End(doc.GetElement(duct), new XYZ(10, 0, 10));
             var before = WorksharingUtils.GetCheckoutStatus(doc, duct);
             var request = new DuctHealRequest([
