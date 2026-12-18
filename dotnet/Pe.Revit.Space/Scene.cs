@@ -344,12 +344,31 @@ public static class Scene {
                         var element = read.Kept[idx];
                         budget.Check();
                         if (resolvedFocusIds.Contains((partition.Placement, element.Id.Value()))) continue;
-                        if (overview && budget.EvaluateSliceStop(prefix) is var overviewStop and not SceneSliceStopKind.Continue) {
-                            sliceStopped = true;
-                            limit ??= SceneSlicePolicy.LimitReason(overviewStop);
-                            deferred += read.Kept.Count - idx;
-                            for (var rem = idx; rem < read.Kept.Count; rem++) DeferCandidate(partition, read.Kept[rem]);
-                            break;
+                        if (overview) {
+                            if (budget.EvaluateSliceStop(prefix) is var overviewStop and not SceneSliceStopKind.Continue) {
+                                sliceStopped = true;
+                                limit ??= SceneSlicePolicy.LimitReason(overviewStop);
+                                for (var rem = idx; rem < read.Kept.Count; rem++) {
+                                    if (resolvedFocusIds.Contains((partition.Placement, read.Kept[rem].Id.Value()))) continue;
+                                    deferred++;
+                                    DeferCandidate(partition, read.Kept[rem]);
+                                }
+                                break;
+                            }
+                            var started = SceneBudget.Timestamp();
+                            if (!SpaceAcquisitionStore.TryCaptureOverview(partition, element, prefix,
+                                    () => Timed("runs", () => ReadRun(element, Transform.Identity)),
+                                    out var ovBox, out var ovRun, out var ovHit, out var ovCached)) {
+                                limit ??= "missing-bounds";
+                                Cut(partition);
+                                partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Failed, AcquisitionReason.Unsupported));
+                                continue;
+                            }
+                            reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
+                            RecordPrimitive(partition, element, ovBox, ovRun, null);
+                            if (ovHit) sessionHits++;
+                            else budget.RecordSliceMiss(started, ovCached);
+                            continue;
                         }
                         var box = Timed("bounds", () => partition.SceneBounds(element));
                         if (box is null) {
@@ -359,13 +378,6 @@ public static class Scene {
                             continue;
                         }
                         reads[partition] = reads[partition] with { Kept = reads[partition].Kept + 1 };
-                        if (overview) {
-                            var started = SceneBudget.Timestamp();
-                            RecordPrimitive(partition, element, box.Value, Timed("runs", () => ReadRun(element, partition.Transform)), null);
-                            prefix.Unsessioned();
-                            budget.RecordSliceMiss(started, cachedInSession: false);
-                            continue;
-                        }
                         candidates.Add((partition, element, box.Value));
                     }
                 }

@@ -428,6 +428,13 @@ public static partial class SceneProjector {
                 cancellation.ThrowIfCancellationRequested();
                 var c = candidates[i];
                 if (overview) {
+                    if (c.Ref.Outcome == AcquisitionOutcome.Deferred) {
+                        deferred++;
+                        limit ??= "acquisition-budget";
+                        AddOmission(c.Source.Placement, c.Ref.SubjectUniqueId, CoverageReason.Deferred);
+                        acquisitions.Add(new Acquisition(c.Source.Placement, c.Ref.SubjectUniqueId, c.Ref.Outcome, c.Ref.Reason));
+                        continue;
+                    }
                     EmitPrimitive(c.Source, c.Ref, c.Bounds, c.Ref.Run, c.Ref.OrientedBox, isFocus: false);
                     continue;
                 }

@@ -30,7 +30,7 @@ import { CheckpointHistory, RevitFleet, RevitRead, type FleetDocument } from "..
 import { sha256Hex } from "../sha256.ts";
 import { activeSet, capturesNow, liveModelState, type LiveModelState } from "./live-state.ts";
 import { SpaceObservations } from "./observations.ts";
-import { ingestSpaceStaging } from "./staging.ts";
+import { evidenceOf, ingestSpaceStaging } from "./staging.ts";
 import {
   gapResult,
   planSpaceWithoutEvidence,
@@ -97,10 +97,11 @@ function captureRequestFromGap(
   open: FleetDocument,
   gap: Record<string, unknown> | null | undefined,
 ): CaptureRequest | null {
-  if (!gap || gap.kind !== "outside-reach") return null;
+  if (!gap || (gap.kind !== "outside-reach" && gap.kind !== "broader-rules")) return null;
   const parsedBox = neededBoxSchema.safeParse(gap.neededBox);
   const parsedFocus = neededFocusSchema.safeParse(gap.neededFocus);
   const parsedDetail = neededDetailSchema.safeParse(gap.neededDetail);
+  if (parsedDetail.success && parsedDetail.data === "mesh-with-curves") return null;
   const bounds = parsedBox.success ? parsedBox.data : undefined;
 
   if (parsedFocus.success) {
@@ -136,7 +137,9 @@ function captureRequestFromGap(
 
 /**
  * Capture `request` in the open document with bounded slice limits, looping continuation on
- * resumable `slice-budget` stops until complete, cancelled, or terminal no-progress.
+ * resumable `slice-budget` stops until complete, cancelled, or terminal no-progress. Each
+ * continuation slice supersedes the previous intermediate slice of the same capture so partial
+ * slices never accumulate or poison the completed observation.
  */
 const acquire = Effect.fn("Space.acquire")(function* (
   open: FleetDocument,
@@ -145,6 +148,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
 ) {
   const read = yield* RevitRead;
   let prevDeferred: number | null = null;
+  let activeSupersedes = supersedes;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
     const answer = yield* read
       .native("revit.detail.space-scene", {
@@ -157,7 +161,8 @@ const acquire = Effect.fn("Space.acquire")(function* (
         target: { kind: "document", ...open.act, session: open.sessionId },
       })
       .pipe(Effect.provide(FeedDepsNoopLayer));
-    yield* ingestSpaceStaging(answer.body as unknown, supersedes);
+    const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
+    const ingestedId = evidenceOf(ingested)?.observationId ?? null;
 
     const parsed = sliceCompletenessSchema.safeParse(answer.body);
     const completeness = parsed.success ? parsed.data.scene?.completeness : null;
@@ -165,8 +170,38 @@ const acquire = Effect.fn("Space.acquire")(function* (
     const deferred = completeness.deferredCandidates ?? null;
     if (deferred !== null && prevDeferred !== null && deferred >= prevDeferred) break;
     prevDeferred = deferred;
+    activeSupersedes = typeof ingestedId === "string" && ingestedId.length > 0 ? [ingestedId] : [];
   }
 });
+
+/** True when a scene answer came from an incomplete capture (deferred elements), not projection triangle truncation. */
+const sceneAnswerDeferredSchema = z.looseObject({
+  artifact: z
+    .looseObject({
+      scene: z
+        .looseObject({
+          completeness: z
+            .looseObject({
+              complete: z.boolean().optional(),
+              limitReason: z.string().nullish(),
+            })
+            .optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  omissions: z.array(z.looseObject({ reason: z.string().optional() })).optional(),
+});
+
+function hasCaptureDeferredOmission(result: SpaceAnswer): boolean {
+  if (result.status !== "answered" || result.kind !== "scene" || !result.answer) return false;
+  const parsed = sceneAnswerDeferredSchema.safeParse(result.answer);
+  if (!parsed.success) return false;
+  const completeness = parsed.data.artifact?.scene?.completeness;
+  if (!completeness || completeness.complete !== false) return false;
+  if (completeness.limitReason === "output-budget") return false;
+  return (parsed.data.omissions ?? []).some((o) => o.reason === "deferred");
+}
 
 type SpaceAnswer = Effect.Success<ReturnType<typeof querySpace>>;
 
@@ -265,7 +300,8 @@ const askLive = Effect.fn("Space.askLive")(function* (
   const attempted = new Set<string>();
   let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
-    if (current.status === "answered") return current;
+    const deferredScene = hasCaptureDeferredOmission(current);
+    if (current.status === "answered" && !deferredScene) return current;
     // Only the engine can identify a digest conflict. Re-plan the question once from
     // scratch. Never pick a winner by age or retry malformed evidence.
     const conflict =
@@ -274,7 +310,8 @@ const askLive = Effect.fn("Space.askLive")(function* (
         : undefined;
     if (conflict && !conflict.every((id) => current.provenance?.observationIds.includes(id)))
       return current;
-    const plan = conflict ? yield* planSpaceWithoutEvidence(input, basis) : current;
+    const plan =
+      conflict || deferredScene ? yield* planSpaceWithoutEvidence(input, basis) : current;
     const capture = captureRequestFromGap(open, plan.gap);
     if (!capture) return current;
     const key = canonicalRouteInput(capture);
