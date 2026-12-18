@@ -12,6 +12,7 @@ import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
 import { peClient } from "#/host/pe-client";
 import { markLayer } from "./picture-parts";
+import { SyncImpactCheck } from "./sync-impact";
 import { useRead } from "./use-read";
 
 type DigestDiff = HostOpResponse<"document.sync.compare">;
@@ -77,10 +78,12 @@ export function DigestChanges({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [compared, setCompared] = useState<{ before: string; after: string } | null>(null);
   const pending = useRef<AbortController | null>(null);
+  const docKey = documentKey as DocumentKey;
   const timeline = useRead<ShellTimeline>(
     SHELL_TIMELINE_READ,
-    { document: documentKey as DocumentKey },
+    { document: docKey },
     { schema: shellTimelineSchema },
   );
   const syncs = (timeline.data?.events ?? []).filter((event) => event.kind === "document-sync");
@@ -105,7 +108,10 @@ export function DigestChanges({
     setError("");
     try {
       const result = await compareSyncs(ids, attempt.signal);
-      if (!attempt.signal.aborted) onChanges(result);
+      if (!attempt.signal.aborted) {
+        onChanges(result);
+        setCompared(ids);
+      }
     } catch (cause) {
       if (!attempt.signal.aborted) {
         onChanges(null);
@@ -180,6 +186,14 @@ export function DigestChanges({
                     ))
                   : `${changes.arrived.length} arrived · ${changes.departed.length} departed · ${changes.moved.length} moved · ${changes.changed.length} changed`))}
           </div>
+          {changes && compared && (
+            <SyncImpactCheck
+              key={`${compared.before}:${compared.after}`}
+              document={docKey}
+              before={compared.before}
+              after={compared.after}
+            />
+          )}
         </form>
       </PopoverContent>
     </Popover>

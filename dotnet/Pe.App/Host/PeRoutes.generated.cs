@@ -27,6 +27,16 @@ internal static class PeRoutes {
         }
     }
 
+    /// <summary>Compare: <c>/compare</c>.</summary>
+    internal static class Compare {
+        public const string Path = "/compare";
+        /// <summary>The URL keys a link may carry.</summary>
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+        }
+    }
+
     /// <summary>Crossing: <c>/crossing</c>.</summary>
     internal static class Crossing {
         public const string Path = "/crossing";

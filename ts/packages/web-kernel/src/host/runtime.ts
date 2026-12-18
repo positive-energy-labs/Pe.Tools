@@ -96,18 +96,23 @@ const readmit = () =>
     document.body.append(frame);
   }));
 
-export async function hostFetch(url: string, init?: RequestInit): Promise<Response> {
+/** A request the viewed History point (`?at=`) answers: reads come from it, writes are refused. */
+export const hostFetch = (url: string, init?: RequestInit) => sendToHost(url, init, true);
+
+/**
+ * A request that names its own selection in its body, so the viewed point never travels with it:
+ * `decision.compare` (each side one explicit selection) and forking an alternative from a named point.
+ * The rule that a viewed point never writes (`history.read-only`) still holds for every other request;
+ * here the point is the request's subject, not the screen's ambient side.
+ */
+export const explicitHostFetch = (url: string, init?: RequestInit) => sendToHost(url, init, false);
+
+async function sendToHost(url: string, init: RequestInit | undefined, viewed: boolean) {
   if (currentFixture() !== null) throw Error("Requests are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
-  if (browserHasWindow()) {
-    const search = browserAddress().searchParams;
-    const point = search.get("at");
-    if (point) {
-      headers.set("x-pe-history-point", headers.get("x-pe-history-point") || point);
-      if (search.get("compare") === "now") headers.set("x-pe-history-compare", "now");
-    }
-  }
+  const point = viewed && browserHasWindow() ? browserAddress().searchParams.get("at") : null;
+  if (point) headers.set("x-pe-history-point", headers.get("x-pe-history-point") || point);
   headers.set(HOST_RUNTIME_SERVICE_HEADER, serviceName);
   headers.set("x-pe-web-build", webBuildStamp.build);
   const write = (init?.method ?? "GET").toUpperCase() !== "GET";

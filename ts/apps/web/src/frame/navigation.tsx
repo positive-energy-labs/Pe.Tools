@@ -687,15 +687,14 @@ type Held<T> = T extends object ? { readonly [K in keyof T]: Held<T[K]> } : T;
 /**
  * The Place a route shows, as its declared page: every field its stored value or its default. The
  * route reads its fields here and changes them through `patch`; nothing else holds them. The
- * recorded point (`at`, `compare`) and the fixture are the window's, read from the address.
+ * recorded point (`at`) and the fixture are the window's, read from the address.
  */
 export function usePlace<R extends RouteKey>(route: R) {
   const nav = useShellNavigation();
   const router = useRouter();
-  const { fixture, compare, at, queryTarget } = useRouterState({
+  const { fixture, at, queryTarget } = useRouterState({
     select: ({ location: { search } }) => ({
       fixture: fixtureName(search),
-      compare: search.compare === "now",
       at: typeof search.at === "string" ? search.at : null,
       queryTarget: typeof search.target === "string" ? search.target : null,
     }),
@@ -762,7 +761,6 @@ export function usePlace<R extends RouteKey>(route: R) {
   );
   return {
     fixture,
-    compare,
     page,
     patch,
     selected,
