@@ -2,6 +2,7 @@ import {
   documentKeySchema,
   placementBuildInputSchema,
   placementIntentJsonSchema,
+  sameGeneration,
   type BuildReceipt,
   type DocumentActTarget,
   type DocumentKey,
@@ -106,7 +107,7 @@ const rehearsedDraft = (
       (r): r is Exclude<BuildReceipt, { state: "incident" }> =>
         r.state === "drafted" &&
         r.recordedMs >= rehearsal.recordedMs &&
-        r.generation !== draft.generation,
+        !sameGeneration(r.generation, draft.generation),
     );
     if (resolved)
       return yield* refuse(

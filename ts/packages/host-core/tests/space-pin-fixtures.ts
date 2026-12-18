@@ -26,12 +26,16 @@ export const BASIS = {
   fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
   revision: 3,
 };
-export const PLACED = {
+/** The host source read at `basis`, as Newtonsoft writes C# `SourceObservation` (null members omitted). */
+export const placedAt = (basis: typeof BASIS) => ({
   placement: { hostDocumentKey: KEY, linkUniqueId: null },
+  documentKey: KEY,
   availability: "loaded",
-  revision: { basis: BASIS },
+  revision: { kind: "observed", changeRevision: basis.revision, opening: basis.fence, basis },
   toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-};
+  openWorksets: "",
+});
+export const PLACED = placedAt(BASIS);
 const WALL = spaceElementKey({ hostDocumentKey: KEY, uniqueId: "wall" });
 
 /** PSC1 with a real header: "PSC1", u32 metadata length, metadata JSON, zero triangles. */

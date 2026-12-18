@@ -197,6 +197,20 @@ const wallMesh = bytes("wall-1 mesh triangles");
 const ductMesh = bytes("duct-9 mesh triangles, read once, placed twice");
 const scenePsc1 = bytes("PSC1 scene picture bytes");
 
+/** One source as Revit read it (C# `SourceObservation`, null members omitted). */
+const observedSource = (
+  basis: DocumentBasisRef,
+  linkUniqueId: string | null,
+  toHost: number[],
+) => ({
+  placement: { hostDocumentKey: hostKey, ...(linkUniqueId ? { linkUniqueId } : {}) },
+  documentKey: basis.key,
+  revision: { kind: "observed", changeRevision: basis.revision, opening: basis.fence, basis },
+  toHost,
+  availability: "loaded",
+  openWorksets: "",
+});
+
 const captureOf = (revision: number, observedAt: string, fence = opening) => {
   const host = hostBasis(revision, fence);
   const chunk = (data: Uint8Array, sourceDocumentKey: typeof hostKey, uniqueId: string) => ({
@@ -241,13 +255,12 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           hostDocumentKey: hostKey,
           fence,
           revision,
+          // C# `SourceObservation`s as Newtonsoft writes them: the rows `sources` reduces.
           sources: [
-            { placement: { hostDocumentKey: hostKey }, documentKey: hostKey },
-            ...["link-a", "link-b"].map((linkUniqueId, i) => ({
-              placement: { hostDocumentKey: hostKey, linkUniqueId },
-              documentKey: linkKey,
-              toHost: moved(10 * (i + 1)),
-            })),
+            observedSource(host, null, moved(0)),
+            ...["link-a", "link-b"].map((linkUniqueId, i) =>
+              observedSource(linkBasis, linkUniqueId, moved(10 * (i + 1))),
+            ),
           ],
         },
         searchedBoxes: [

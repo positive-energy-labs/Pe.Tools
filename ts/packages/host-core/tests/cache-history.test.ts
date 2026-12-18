@@ -712,7 +712,16 @@ describe("HeavyReadCache reclamation never reaches retained Space observation by
                 hostDocumentKey: host,
                 fence: basis.fence,
                 revision: 4,
-                sources: [{ placement: { hostDocumentKey: host }, documentKey: host }],
+                sources: [
+                  {
+                    placement: { hostDocumentKey: host },
+                    documentKey: host,
+                    revision: { kind: "observed", changeRevision: 4, opening: basis.fence, basis },
+                    toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                    availability: "loaded",
+                    openWorksets: "",
+                  },
+                ],
               },
               searchedBoxes: [],
               chunks: [],

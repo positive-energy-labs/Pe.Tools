@@ -107,9 +107,10 @@ public static class PlacementDraftRules {
     /// </summary>
     public static string? Pin(PlacementBuildRequest request, PlacementDraftIdentity? live, string? convertedFrom) {
         var reasons = new List<string>();
-        if (!string.IsNullOrWhiteSpace(request.ExpectedGeneration)
-            && !string.Equals(live?.Generation, request.ExpectedGeneration!.Trim(), StringComparison.OrdinalIgnoreCase))
-            reasons.Add($"Draft generation mismatch: expected '{request.ExpectedGeneration!.Trim()}', found '{live?.Generation ?? "none"}'.");
+        // Any present pin binds, blank included (ValidateGenerationPin refuses one first); only null is unpinned.
+        if (request.ExpectedGeneration is { } pinned
+            && (CanonicalGeneration(pinned) is not { } pinnedGeneration || CanonicalGeneration(live?.Generation) != pinnedGeneration))
+            reasons.Add($"Draft generation mismatch: expected '{pinned.Trim()}', found '{live?.Generation ?? "none"}'.");
         if (!string.IsNullOrWhiteSpace(request.ExpectedDraftDigest)) {
             var expected = request.ExpectedDraftDigest!.Trim();
             if (request.Action == PlacementBuildAction.Keep) {
@@ -125,6 +126,14 @@ public static class PlacementDraftRules {
         }
         return reasons.Count == 0 ? null : string.Join(" ", reasons);
     }
+
+    /// <summary>
+    ///     The one spelling of a draft generation, shared with the host's <c>canonicalGeneration</c>: trimmed and in
+    ///     Revit's lowercase <c>"D"</c> GUID form; null when it is no GUID. Two generations are one draft exactly when
+    ///     both canonicalize to the same value, so an uppercase or padded pin of the live draft matches it.
+    /// </summary>
+    public static string? CanonicalGeneration(string? generation) =>
+        Guid.TryParseExact(generation?.Trim(), "D", out var guid) ? guid.ToString("D") : null;
 
     private static IEnumerable<string> Changes(PlacementDraftMemberFingerprint was, PlacementDraftMemberFingerprint now) {
         if (was.Width != now.Width || was.Height != now.Height || was.Diameter != now.Diameter) yield return "resized";

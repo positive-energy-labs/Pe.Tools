@@ -4,7 +4,7 @@
  * the request it admitted. A reply it cannot is kept verbatim as an `incident`, never refused and
  * never dropped: the attempt happened, and what Revit claimed is evidence of that.
  */
-import type { BuildReceipt } from "@pe/host-contracts/agent";
+import { sameGeneration, type BuildReceipt } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 
 type Request = PlacementBuild.Req.Request;
@@ -53,11 +53,15 @@ function bindingReasons({ document, request, native }: BuildAttempt): string[] {
     const replacing =
       request.action === "solve" ||
       (request.action === "convert" && request.mode === "automatic" && request.intentJson != null);
-    if (native.checkedGeneration !== request.expectedGeneration)
+    if (!sameGeneration(native.checkedGeneration, request.expectedGeneration))
       reasons.push(
         `Revit checked draft generation ${native.checkedGeneration ?? "none"}, not the admitted ${request.expectedGeneration}.`,
       );
-    if (replacing ? native.generation == null : native.generation !== request.expectedGeneration)
+    if (
+      replacing
+        ? native.generation == null
+        : !sameGeneration(native.generation, request.expectedGeneration)
+    )
       reasons.push(
         replacing
           ? "Revit replaced the pinned draft without naming the generation it made."

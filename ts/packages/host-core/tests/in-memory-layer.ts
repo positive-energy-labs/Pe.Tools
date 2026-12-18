@@ -764,6 +764,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           },
           toHost,
           availability: "loaded",
+          openWorksets: "",
         });
         const host: DocumentBasisRef = {
           key: row.key,

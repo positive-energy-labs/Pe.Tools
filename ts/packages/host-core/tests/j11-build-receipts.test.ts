@@ -1,10 +1,11 @@
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { Effect, Layer, Option } from "effect";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import {
   BuildReceipts,
   hostCoreLayer,
+  judgeBuild,
   SpaceObservations,
   type BuildAttempt,
 } from "../src/index.ts";
@@ -238,3 +239,47 @@ effectTest(
       expect(yield* (yield* SpaceObservations).committedThrough).toBe(observed.commitSeq);
     }).pipe(Effect.provide(boot())),
 );
+
+test("preland-astra-01 #3: an uppercase or padded pin of the draft Revit checked earns its receipt on every path; a blank pin never does", () => {
+  const manual = converted(KEY);
+  const G1 = manual.checkedGeneration!;
+  const G2 = "0b9e7d6c-5a4f-4e3d-9c2b-1a0f9e8d7c6b";
+  const intentJson = JSON.stringify({ terminal: 55 });
+  const kept = { ...manual, state: "kept", kept: true, replaceable: false } as const;
+  // Revit reports canonical generations: replacing actions check G1 and make G2, the rest keep G1.
+  const paths: ReadonlyArray<[Partial<BuildAttempt["request"]>, PlacementBuild.Res.Response]> = [
+    [
+      { action: "solve", intentJson },
+      {
+        ...manual,
+        action: "solve",
+        state: "drafted",
+        generation: G2,
+        draftRetained: true,
+        replaceable: false,
+        jointsVerified: false,
+        placedElementIds: [],
+        placedUniqueIds: [],
+      },
+    ],
+    [
+      { mode: "automatic", intentJson },
+      { ...kept, mode: "automatic", generation: G2 },
+    ],
+    [{}, manual],
+    [{ mode: "automatic" }, { ...kept, mode: "automatic" }],
+    [{ action: "keep" }, { ...kept, action: "keep" }],
+  ];
+  const judged = (pin: string) =>
+    paths.map(([request, native]) => {
+      const bound = attempt(KEY, native);
+      return judgeBuild({
+        ...bound,
+        request: { ...bound.request, ...request, expectedGeneration: pin },
+      }).state;
+    });
+  expect(judged(G1)).toEqual(["drafted", "kept", "converted", "kept", "kept"]);
+  for (const pin of [G1.toUpperCase(), `  ${G1} `, `\t${G1.toUpperCase()}\n`])
+    expect(judged(pin), pin).toEqual(judged(G1));
+  for (const pin of ["", "   "]) expect(new Set(judged(pin)), pin).toEqual(new Set(["incident"]));
+});

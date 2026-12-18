@@ -26,7 +26,7 @@ import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
-import { sourceSchema } from "./sources.ts";
+import { sourceObservationSchema, sourceReadingOf, sourceSchema } from "./sources.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
@@ -76,14 +76,7 @@ const replaySnapshotSchema = z.looseObject({
     fence: openFenceSchema,
     revision: z.int().nonnegative(),
     /** C# `SourceObservation`s as read: the `EvidenceBasis` sources, compared whole. */
-    sources: z.array(
-      z.looseObject({
-        placement: z.looseObject({
-          hostDocumentKey: documentKeySchema,
-          linkUniqueId: z.string().min(1).nullish(),
-        }),
-      }),
-    ),
+    sources: z.array(sourceObservationSchema),
   }),
   searchedBoxes: z.array(searchedBoxSchema),
   chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
@@ -112,6 +105,9 @@ export const spaceObservationManifestSchema = z
   })
   .superRefine((m, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    // The reduced rows are the replay's own sources, so the two never name another model state.
+    if (!sameJson(m.sources, m.replay.basis.sources.map(sourceReadingOf)))
+      issue("the sources are the replay snapshot's sources as read");
     const placements = m.sources.map((s) => canonicalRouteInput(s.placement));
     if (new Set(placements).size !== placements.length) issue("each placement appears once");
     const hosts = m.sources.filter((s) => s.placement.linkUniqueId === null);
