@@ -452,6 +452,7 @@ let csCompile: Record<string, unknown> = { ran: false };
     const errors = Number(log.match(/(\d+) Error\(s\)/)?.[1] ?? (r.status === 0 ? 0 : -1));
     csCompile = { ran: true, exit: r.status, errors, ms: r1(performance.now() - t), sourceSha256: sha(readFileSync(join(POD, "scripts/ApplyHandoff.cs"))), track4SourceSha256: t4CsSha, scriptingDll: scripting };
     check("Track 4's ApplyHandoff.cs compiles on Linux against Pe.Revit.Scripting + Revit 2025 refs (0 errors)", r.status === 0 && errors === 0, csCompile);
+    for (const d of ["bin", "obj"]) rmSync(join(projDir, d), { recursive: true, force: true }); // 54 MB of copied reference assemblies
   } else {
     csCompile = { ran: false, why: "reference assemblies not found", scripting, revitApi, revitUi, newtonsoft };
     check("ApplyHandoff.cs compile references present", false, csCompile);
