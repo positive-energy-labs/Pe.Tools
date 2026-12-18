@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createConnection } from "node:net";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { gunzipSync } from "node:zlib";
 import { scanFiles } from "./scan.ts";
 import { Project } from "../src/store.ts";
 import { canonical, hashOf } from "../src/canonical.ts";
@@ -96,10 +97,12 @@ writeFileSync(privFile, JSON.stringify(privProposal, null, 2));
 pe(["commit", alice, "alice/explore-ahu", "--from", "main", "--private", "--as", "alice", "--act", "explore", "--proposal", privFile, "--note", `${CANARY} budget says no`, "--message", `${CANARY}: private AHU swap exploration`]);
 pe(["commit", alice, "alice/explore-ahu", "--as", "alice", "--act", "explore", "--note", `${CANARY} second thought`, "--message", `${CANARY}: refine`]);
 const scanPre = scanFiles([alice], CANARY);
+// Ground truth for the scanner's sensitivity: how many stored objects hold the canary, read through SQL.
+const truthPre = (() => { const d = new DatabaseSync(alice, { readOnly: true }); const rows = d.prepare("SELECT bytes FROM object").all() as { bytes: Uint8Array }[]; d.close(); return rows.filter((r) => gunzipSync(r.bytes).toString("utf8").includes(CANARY)).length; })();
 const leakyShare = join(dirs.controls, "alice-including-private.peshare");
 pe(["export", alice, leakyShare, "--as", "alice", "--include-private"]);
 const scanLeaky = scanFiles([leakyShare], CANARY);
-check("positive control: scanner finds the canary inside Alice's gzip objects before discard", scanPre.totalHits > 0, { hits: scanPre.totalHits });
+check("scanner sensitivity: raw-byte scan of Alice's file finds the canary in at least every object SQL says holds it", truthPre > 0 && scanPre.streamsWithHit >= truthPre, { objectsHoldingCanary: truthPre, streamsWithHit: scanPre.streamsWithHit, hits: scanPre.totalHits });
 check("positive control: scanner finds the canary through share gzip > base64 > gzip layers", scanLeaky.totalHits > 0, { hits: scanLeaky.totalHits });
 // Control: the same discard with secure_delete OFF, on a byte copy of Alice's store.
 const offCopy = join(dirs.controls, "alice-secure-delete-off.peproj.sqlite");
@@ -110,7 +113,7 @@ const scanOff = scanFiles([offCopy], CANARY);
 const discard = pe(["discard", alice, "alice/explore-ahu"]).json;
 const scanPost = scanFiles([alice], CANARY);
 check("after discard (secure_delete=ON + fold): 0 canary hits in Alice's store files", scanPost.totalHits === 0, scanPost);
-metrics.privacy = { canary: CANARY, aliceBeforeDiscard: scanPre.totalHits, privateInclusiveShareControl: scanLeaky.totalHits, discard, aliceAfterDiscard: scanPost.totalHits, secureDeleteOffControlAfterDiscard: scanOff.totalHits };
+metrics.privacy = { canary: CANARY, objectsHoldingCanaryBeforeDiscard: truthPre, aliceBeforeDiscard: { hits: scanPre.totalHits, streamsWithHit: scanPre.streamsWithHit }, privateInclusiveShareControl: scanLeaky.totalHits, discard, aliceAfterDiscard: scanPost.totalHits, secureDeleteOffControlAfterDiscard: { hits: scanOff.totalHits, streamsWithHit: scanOff.streamsWithHit } };
 
 const fork = pe(["commit", alice, "alice/fork-4in", "--from", "main", "--as", "alice", "--act", "fork", "--criteria", forkCriteria, "--adds", rec2.sighting.ref, "--message", "Fork: firm auto-join gap 4 in"]);
 const forkView = pe(["show", alice, "alice/fork-4in"]).json;
