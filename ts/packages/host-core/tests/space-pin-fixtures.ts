@@ -27,7 +27,7 @@ export const BASIS = {
   revision: 3,
 };
 /** The host source read at `basis`, as Newtonsoft writes C# `SourceObservation` (null members omitted). */
-export const placedAt = (basis: typeof BASIS) => ({
+const placedAt = (basis: typeof BASIS) => ({
   placement: { hostDocumentKey: KEY, linkUniqueId: null },
   documentKey: KEY,
   availability: "loaded",
@@ -83,33 +83,54 @@ export const boot = (
     ),
   );
 
-const snapshot = (coverage: unknown[] = []) => ({
+/** The rules a mesh capture runs with, as Newtonsoft writes C# `SpaceCaptureRules`. */
+const MESH_RULES = {
+  sources: ["Host"],
+  categories: [],
+  kinds: ["Solid", "Mesh"],
+  layers: [],
+  exclusions: [],
+  acquisitionRequested: true,
+};
+
+/** A producer-shaped C# `SpaceObservationSnapshot` of `wall` and `duct`, read at `basis` and `observedAt`. */
+export const snapshotAt = (basis: typeof BASIS, observedAt: string, coverage: unknown[] = []) => ({
   schemaVersion: 1,
-  observedAt: "2026-12-17T08:00:00Z",
+  observedAt,
   ruleVersion: "space-replay/1",
+  frame: "host-internal-ft",
   basis: {
     hostDocumentKey: KEY,
-    fence: BASIS.fence,
-    revision: 3,
-    sources: [PLACED],
+    fence: basis.fence,
+    revision: basis.revision,
+    sources: [placedAt(basis)],
   },
   searches: [
     {
       boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
       detail: "mesh",
-      rules: {},
+      rules: MESH_RULES,
       omissions: [],
     },
   ],
   sources: [
     {
+      sourceIndex: 0,
+      kind: "Host",
       placement: PLACED.placement,
-      elements: [{ subjectUniqueId: "wall" }, { subjectUniqueId: "duct" }],
+      documentKey: KEY,
+      elements: ["wall", "duct"].map((subjectUniqueId, i) => ({
+        elementId: 100 + i,
+        subjectUniqueId,
+        outcome: "empty",
+        reason: "none",
+      })),
     },
   ],
   coverage,
   chunks: [],
 });
+const snapshot = (coverage: unknown[] = []) => snapshotAt(BASIS, "2026-12-17T08:00:00Z", coverage);
 
 /** Publish one observation, with `scene` as its own retained picture when given. */
 export const observe = (options: { coverage?: unknown[]; scene?: Uint8Array } = {}) =>

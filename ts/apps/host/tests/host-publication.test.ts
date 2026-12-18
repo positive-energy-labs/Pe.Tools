@@ -251,6 +251,7 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
+        frame: "host-internal-ft",
         basis: {
           hostDocumentKey: hostKey,
           fence,
@@ -267,10 +268,24 @@ const captureOf = (revision: number, observedAt: string, fence = opening) => {
           {
             boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 30, maxY: 10, maxZ: 10 }],
             detail: "mesh",
-            rules: { categories: ["Ducts", "Walls"] },
+            rules: {
+              sources: ["Host", "RevitLink"],
+              categories: ["Ducts", "Walls"],
+              kinds: ["Solid", "Mesh"],
+              layers: [],
+              exclusions: [],
+            },
             omissions: [],
           },
         ],
+        coverage: [],
+        sources: [null, "link-a", "link-b"].map((linkUniqueId, sourceIndex) => ({
+          sourceIndex,
+          kind: linkUniqueId ? "RevitLink" : "Host",
+          placement: { hostDocumentKey: hostKey, linkUniqueId },
+          documentKey: linkUniqueId ? linkKey : hostKey,
+          elements: [],
+        })),
         chunks: [wallMesh, ductMesh].map((b) => ({
           sha256: sha256Hex(b),
           byteLength: b.byteLength,

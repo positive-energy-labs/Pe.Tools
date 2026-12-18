@@ -38,12 +38,15 @@ const sourceRevisionSchema = z.looseObject({
   basis: documentBasisSchema.nullish(),
 });
 
+/** C# `Placement` as Newtonsoft writes it: the host document and, for a link, its instance UniqueId. */
+export const wirePlacementSchema = z.looseObject({
+  hostDocumentKey: documentKeySchema,
+  linkUniqueId: z.string().min(1).nullish(),
+});
+
 /** C# `SourceObservation` as Newtonsoft writes it (null members omitted): a capture's or Revit's now. */
 export const sourceObservationSchema = z.looseObject({
-  placement: z.looseObject({
-    hostDocumentKey: documentKeySchema,
-    linkUniqueId: z.string().min(1).nullish(),
-  }),
+  placement: wirePlacementSchema,
   documentKey: documentKeySchema.nullish(),
   revision: sourceRevisionSchema,
   toHost: z.array(z.number()),

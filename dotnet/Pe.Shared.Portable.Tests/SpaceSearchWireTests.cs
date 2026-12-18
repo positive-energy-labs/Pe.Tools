@@ -241,6 +241,138 @@ public sealed class SpaceSearchWireTests {
         }
     }
 
+    /// <summary>
+    ///     The integrity hold's probe: a deferred duct at (4,4,4)..(6,6,6) inside a searched [0,20]³, recorded as a coverage
+    ///     gap, a matching omission and a placed element, under a 1 ft sweep from (3,5,5) to (7,5,5). Valid bounds and unknown
+    ///     extent leave it omitted. Inverted, coordinate-less (<c>{}</c>), NaN or infinite bounds on the omission, the placed
+    ///     element or both once read as "outside the ask" and certified it clear; each is now refused as invalid evidence,
+    ///     alone or composed. Through JSON, as the runner reads it.
+    /// </summary>
+    [Test]
+    public void MalformedOmissionOrPlacedBoundsNeverCertifyClearance() {
+        var settings = SpaceReplayProtocol.CreateJsonSettings();
+        var (snapshot, question) = DeferredDuctWorld();
+        var request = JObject.FromObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question),
+            JsonSerializer.Create(settings));
+        SpaceReplayResponse Run(string? omissionBox, string? placedBox, bool composed = false) {
+            var json = (JObject)request.DeepClone();
+            var snap = (JObject)json["snapshot"]!;
+            if (omissionBox is not null) snap["searches"]![0]!["omissions"]![0]!["box"] = JToken.Parse(omissionBox);
+            if (placedBox is not null) snap["sources"]![0]!["elements"]![0]!["hostBox"] = JToken.Parse(placedBox);
+            if (composed) {
+                var other = (JObject)snap.DeepClone();
+                other["observationId"] = "obs-deferred-again";
+                json["additionalSnapshots"] = new JArray(other);
+            }
+            return SpaceReplay.ExecuteJson(json.ToString(), new Dictionary<string, byte[]>());
+        }
+
+        foreach (var composed in new[] { false, true }) {
+            Assert.That(Run(null, null, composed).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), "valid bounds");
+            Assert.That(Run("null", null, composed).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), "unknown omission extent");
+            var malformed = new[] {
+                """{"minX":9,"minY":4,"minZ":4,"maxX":2,"maxY":6,"maxZ":6}""",
+                "{}",
+                """{"minX":4,"minY":4,"minZ":4,"maxX":6,"maxY":6}""",
+                """{"minX":"NaN","minY":4,"minZ":4,"maxX":6,"maxY":6,"maxZ":6}""",
+                """{"minX":4,"minY":4,"minZ":4,"maxX":"Infinity","maxY":6,"maxZ":6}"""
+            };
+            foreach (var box in malformed)
+            foreach (var (omission, placed, where) in new[] { (box, (string?)null, "omission"), (null, box, "placed"), (box, box, "both") }) {
+                var replay = Run(omission, placed, composed);
+                var context = $"{where} {box} composed={composed}";
+                Assert.That(replay.Status, Is.EqualTo(SpaceReplayStatus.Gap), context);
+                Assert.That(replay.Clearance, Is.Null, context);
+                Assert.That(replay.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), context);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     A single snapshot composes to itself only when replay and n-way composition would accept it: empty, inverted, NaN
+    ///     or infinite searched boxes, malformed omission or placed extents, incomplete rules, null entries, undefined enums
+    ///     and missing coverage, sources or frame are refused as invalid evidence, never a crash.
+    /// </summary>
+    [Test]
+    public void SingletonCompositionRefusesWhatReplayRefuses() {
+        var (good, question) = DeferredDuctWorld();
+        var search = good.Searches[0];
+        var rules = search.Rules;
+        var element = good.Sources[0].Elements[0];
+        SpaceObservationSnapshot WithSearch(SpaceSearch s) => good with { Searches = [s] };
+        SpaceObservationSnapshot WithElement(PlacedElementRef e) =>
+            good with { Sources = [good.Sources[0] with { Elements = [e] }] };
+        var cases = new (string Name, SpaceObservationSnapshot Snapshot)[] {
+            ("empty boxes", WithSearch(search with { Boxes = [] })),
+            ("inverted box", WithSearch(search with { Boxes = [new Aabb(9, 0, 0, 2, 20, 20)] })),
+            ("NaN box", WithSearch(search with { Boxes = [new Aabb(double.NaN, 0, 0, 20, 20, 20)] })),
+            ("infinite box", WithSearch(search with { Boxes = [new Aabb(0, 0, 0, double.PositiveInfinity, 20, 20)] })),
+            ("undefined detail", WithSearch(search with { Detail = (SpaceDetail)99 })),
+            ("null rules", WithSearch(search with { Rules = null! })),
+            ("null rule categories", WithSearch(search with { Rules = rules with { Categories = null! } })),
+            ("null rule category entry", WithSearch(search with { Rules = rules with { Categories = [null!] } })),
+            ("null rule kinds", WithSearch(search with { Rules = rules with { Kinds = null! } })),
+            ("undefined rule kind", WithSearch(search with { Rules = rules with { Kinds = [(PrimKind)42] } })),
+            ("null omission entry", WithSearch(search with { Omissions = [null!] })),
+            ("inverted omission", WithSearch(search with { Omissions = [search.Omissions[0] with { Box = new Aabb(9, 4, 4, 2, 6, 6) }] })),
+            ("NaN omission", WithSearch(search with { Omissions = [search.Omissions[0] with { Box = new Aabb(double.NaN, 4, 4, 6, 6, 6) }] })),
+            ("undefined omission reason", WithSearch(search with { Omissions = [search.Omissions[0] with { Reason = (CoverageReason)77 }] })),
+            ("inverted placed bounds", WithElement(element with { HostBox = new Aabb(9, 4, 4, 2, 6, 6) })),
+            ("infinite placed bounds", WithElement(element with { HostBox = new Aabb(4, 4, 4, 6, 6, double.NegativeInfinity) })),
+            ("null placed element", WithElement(null!)),
+            ("null searches", good with { Searches = null! }),
+            ("null search entry", good with { Searches = [null!] }),
+            ("null coverage", good with { Coverage = null! }),
+            ("null coverage entry", good with { Coverage = [null!] }),
+            ("null sources", good with { Sources = null! }),
+            ("other frame", good with { Frame = "model-ft" })
+        };
+
+        Assert.That(SpaceReplay.Compose([good]).Snapshot, Is.SameAs(good));
+        foreach (var (name, snapshot) in cases) {
+            var single = SpaceReplay.Compose([snapshot]);
+            Assert.That(single.Snapshot, Is.Null, name);
+            Assert.That(single.Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+            Assert.That(SpaceReplay.Compose([good, snapshot]).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+            Assert.That(SpaceReplay.Compose([snapshot, good]).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+            var replay = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question),
+                new Dictionary<string, byte[]>());
+            Assert.That(replay.Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+        }
+    }
+
+    /// <summary>A null rule category on the wire is refused as invalid evidence, not a runner crash.</summary>
+    [Test]
+    public void NullRuleCategoriesOnTheWireAreInvalidEvidence() {
+        var (snapshot, question) = DeferredDuctWorld();
+        var json = JObject.FromObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question),
+            JsonSerializer.Create(SpaceReplayProtocol.CreateJsonSettings()));
+        foreach (var categories in new[] { "null", "[null]" }) {
+            var copy = (JObject)json.DeepClone();
+            copy["snapshot"]!["searches"]![0]!["rules"]!["categories"] = JToken.Parse(categories);
+            Assert.That(SpaceReplay.ExecuteJson(copy.ToString(), new Dictionary<string, byte[]>()).Gap?.Kind,
+                Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), categories);
+        }
+    }
+
+    /// <summary>A host-only capture of [0,20]³ holding one budget-deferred duct at (4,4,4)..(6,6,6), and a 1 ft sweep through it.</summary>
+    private static (SpaceObservationSnapshot Snapshot, SpaceReplayQuestion Question) DeferredDuctWorld() {
+        var ductBox = new Aabb(4, 4, 4, 6, 6, 6);
+        var basis = new EvidenceBasis(Host, Fence, 1, [Basis().Sources[0]]);
+        var rules = new SpaceCaptureRules([SourceKind.Host], [], [PrimKind.Solid, PrimKind.Mesh], [], []);
+        var omission = new Omission(HostPlacement, "duct-deferred", CoverageReason.Deferred, ductBox);
+        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-deferred", T0,
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, basis,
+            [new SpaceSearch([new Aabb(0, 0, 0, 20, 20, 20)], SpaceDetail.Mesh, rules, [omission])],
+            [new CoverageGap(HostPlacement, "duct-deferred", CoverageReason.Deferred, 1)],
+            [new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, [
+                new PlacedElementRef(4001, "duct-deferred", null, AcquisitionOutcome.Deferred, AcquisitionReason.Budget, ductBox, "Ducts")
+            ])], []);
+        var question = new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance,
+            Clearance: new SweepClearanceRequest([[3, 5, 5], [7, 5, 5]], 1, 1, 0));
+        return (snapshot, question);
+    }
+
     private static string Describe(SearchedBox box) =>
         $"{box.Box}|{box.Detail}|{box.Rules.AcquisitionRequested}|{string.Join(";", box.Omissions)}";
 

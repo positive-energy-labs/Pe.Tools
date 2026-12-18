@@ -2354,8 +2354,23 @@ const SPACE_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 const LINK_AT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1];
 /** The links Revit reads loaded while `spaceCapture`'s link is at its default revision. */
 const LINK_LOADED: ReadonlyArray<LoadedLink> = [{ key: LINK_DOC, revision: 5 }];
-const SEEN_OMISSION = { subject: "duct-7", reason: "outside-reach" };
+/** A C# `Omission` of unknown extent in the link, as Newtonsoft writes it. */
+const SEEN_OMISSION = {
+  placement: { hostDocumentKey: DOC, linkUniqueId: "link-1" },
+  subjectUniqueId: "duct-7",
+  reason: "deferred",
+};
 const RECIPE = "c".repeat(64);
+
+/** C# `Aabb` from `[minX, minY, minZ, maxX, maxY, maxZ]`. */
+const box = ([minX, minY, minZ, maxX, maxY, maxZ]: ReadonlyArray<number>) => ({
+  minX,
+  minY,
+  minZ,
+  maxX,
+  maxY,
+  maxZ,
+});
 
 /**
  * One replayable capture of `DOC` at `SPACE_BASIS` with a host and one linked source. A capture's
@@ -2380,7 +2395,14 @@ const spaceCapture = (o: {
   const searched = {
     ...region,
     reach: o.reach,
-    rules: { kinds: ["Solid"] },
+    rules: {
+      sources: ["Host", "RevitLink"],
+      categories: [],
+      kinds: ["Solid"],
+      layers: [],
+      exclusions: [],
+      acquisitionRequested: true,
+    },
     omissions: o.omissions,
     // C# `SourceObservation`s: the model state (`basisId`) this capture read.
     sources: [
@@ -2437,6 +2459,7 @@ const spaceCapture = (o: {
         schemaVersion: 1,
         observedAt: o.observedAt,
         ruleVersion: "space-replay/1",
+        frame: "host-internal-ft",
         basis: {
           hostDocumentKey: DOC,
           fence: FENCE,
@@ -2445,12 +2468,20 @@ const spaceCapture = (o: {
         },
         searches: [
           {
-            boxes: [searched.reach],
+            boxes: [box(searched.reach)],
             detail: "mesh",
             rules: searched.rules,
             omissions: searched.omissions,
           },
         ],
+        coverage: [],
+        sources: searched.sources.map((source, sourceIndex) => ({
+          sourceIndex,
+          kind: sourceIndex === 0 ? "Host" : "RevitLink",
+          placement: source.placement,
+          documentKey: source.documentKey,
+          elements: [],
+        })),
         chunks: [],
       },
     },

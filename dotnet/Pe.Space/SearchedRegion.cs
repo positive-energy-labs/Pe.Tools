@@ -221,10 +221,28 @@ public static class SpaceCoverage {
     public static IReadOnlyList<SearchedBox> SearchedBoxes(this SpaceObservationSnapshot snapshot) =>
         snapshot.Searches.SelectMany(search => search.SearchedBoxes()).ToArray();
 
-    /// <summary>A recorded search Pe.Space can resolve: rules, omissions and at least one valid box.</summary>
+    /// <summary>A recorded search Pe.Space can resolve: a defined detail, complete rules, at least one valid box, and
+    /// omissions whose extent is either absent (unknown, withholding everything) or a valid box. A malformed extent is
+    /// refused, never scoped: non-overlap is read as proof of absence, so an inverted or non-finite box would clear.</summary>
     public static bool IsValid(SpaceSearch? search) =>
-        search is { Rules: not null, Omissions: not null, Boxes: { Count: > 0 } boxes }
-        && boxes.All(BoxCoverage.IsValid) && search.Omissions.All(o => o is not null);
+        search is { Rules: { } rules, Omissions: { } omissions, Boxes: { Count: > 0 } boxes }
+        && Enum.IsDefined(typeof(SpaceDetail), search.Detail) && IsValid(rules)
+        && boxes.All(BoxCoverage.IsValid) && omissions.All(IsValid);
+
+    /// <summary>Capture rules with every list present, no null entry, and only defined kinds.</summary>
+    public static bool IsValid(SpaceCaptureRules? rules) =>
+        rules is { Sources: { } sources, Categories: { } categories, Kinds: { } kinds, Layers: { } layers, Exclusions: { } exclusions }
+        && sources.All(s => Enum.IsDefined(typeof(SourceKind), s)) && kinds.All(k => Enum.IsDefined(typeof(PrimKind), k))
+        && categories.All(c => c is not null) && layers.All(l => l is not null)
+        && exclusions.All(e => e is { Placement: not null, DocumentKey: not null, SubjectUniqueId: not null });
+
+    /// <summary>An omission with a placement, a defined reason, and an extent that is absent (unknown) or a valid box.</summary>
+    public static bool IsValid(Omission? omission) =>
+        omission is { Placement: not null } && Enum.IsDefined(typeof(CoverageReason), omission.Reason)
+        && IsValidExtent(omission.Box);
+
+    /// <summary>An absent extent is unknown and stays valid; a supplied one needs six finite, ordered coordinates.</summary>
+    public static bool IsValidExtent(Aabb? extent) => extent is not { } box || BoxCoverage.IsValid(box);
 
     /// <summary>
     ///     The omissions one searched box must record: every global omission, every omission of unknown extent, and every

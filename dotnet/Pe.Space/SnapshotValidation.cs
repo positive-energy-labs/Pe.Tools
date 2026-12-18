@@ -1,0 +1,38 @@
+namespace Pe.Space;
+
+public static partial class SpaceReplay {
+    /// <summary>
+    ///     The one structural check a persisted snapshot passes before replay reads it and before composition returns it,
+    ///     singleton included: frame, basis, and every search, coverage gap, placed source and element, and focus reading
+    ///     present with defined enums. Every supplied extent (searched box, omission, placed element, focus reading) needs six
+    ///     finite, ordered coordinates; an absent extent stays unknown. Coverage reads non-overlap as proof of absence, so a
+    ///     malformed extent must be refused here rather than scoped. Null when the snapshot is sound, else the defect.
+    /// </summary>
+    public static string? SnapshotDefect(SpaceObservationSnapshot? snapshot) {
+        if (snapshot is null) return "Observation snapshot is missing.";
+        if (snapshot.Basis is not { Fence: not null, Sources: { } basisSources } basis
+            || string.IsNullOrWhiteSpace(basis.HostDocumentKey)
+            || basisSources.Any(s => s is not { Placement: not null, Revision: not null, ToHost: not null }))
+            return "Observation snapshot is missing its evidence basis, fence, or source observations.";
+        if (snapshot.Frame != SpatialEvidence.HostInternalFt)
+            return $"Observation snapshot frame '{snapshot.Frame}' is not '{SpatialEvidence.HostInternalFt}'.";
+        if (snapshot.Searches is not { } searches || !searches.All(SpaceCoverage.IsValid))
+            return "Observation snapshot contains an invalid search (detail, rules, boxes, or omission extent).";
+        if (snapshot.Coverage is not { } coverage
+            || !coverage.All(g => g is { Placement: not null } && Enum.IsDefined(typeof(CoverageReason), g.Reason)))
+            return "Observation snapshot is missing its coverage or contains an invalid coverage gap.";
+        if (snapshot.Sources is not { } sources || !sources.All(IsValidSource))
+            return "Observation snapshot is missing its placed sources or contains an invalid placed element or extent.";
+        if (snapshot.Chunks is not { } chunks || chunks.Any(c => c?.Key is null))
+            return "Observation snapshot is missing its chunk table or contains an invalid chunk reference.";
+        if (snapshot.FocusReadings?.All(f => f is { Subject: not null } && Enum.IsDefined(typeof(FocusReadingStatus), f.Status)
+                && SpaceCoverage.IsValidExtent(f.Bounds)) == false)
+            return "Observation snapshot contains an invalid focus reading or extent.";
+        return null;
+    }
+
+    private static bool IsValidSource(PlacedSourceSnapshot? source) =>
+        source is { Placement: not null, Elements: { } elements } && Enum.IsDefined(typeof(SourceKind), source.Kind)
+        && elements.All(e => e is not null && Enum.IsDefined(typeof(AcquisitionOutcome), e.Outcome)
+            && Enum.IsDefined(typeof(AcquisitionReason), e.Reason) && SpaceCoverage.IsValidExtent(e.HostBox));
+}

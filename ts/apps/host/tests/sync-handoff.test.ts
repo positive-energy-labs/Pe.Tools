@@ -321,6 +321,7 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
         schemaVersion: 1,
         observedAt,
         ruleVersion: "space-rules/1",
+        frame: "host-internal-ft",
         basis: {
           hostDocumentKey: host.key,
           fence: host.fence,
@@ -342,6 +343,16 @@ const spaceCapture = (host: DocumentBasisRef, observedAt: string) => {
           ],
         },
         searches: [],
+        coverage: [],
+        sources: [
+          {
+            sourceIndex: 0,
+            kind: "Host",
+            placement: { hostDocumentKey: host.key },
+            documentKey: host.key,
+            elements: [],
+          },
+        ],
         chunks: [{ sha256: sha256Hex(mesh), byteLength: mesh.byteLength }],
       },
     },
