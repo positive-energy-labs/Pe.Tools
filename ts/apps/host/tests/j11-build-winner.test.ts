@@ -35,6 +35,8 @@ const request = {
   expectedTerminalIds: [55],
 };
 const decode = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder().decode(bytes));
+/** The draft Revit recorded the rehearsal converted (owner-preland-3): builds citing it are pinned to it. */
+const REHEARSED = { generation: request.expectedGeneration!, digest: "rehearsed-content" };
 
 function seedSync(root: string) {
   const folder = join(root, "state", "cache", "sync-spool");
@@ -115,7 +117,12 @@ test("J11 live placement admission, verification, independent receipts, journal 
             createdElementIds: [901, 902],
             createdUniqueIds: ["trial-duct", "trial-elbow"],
           },
-          { region, placementReport: PLACEMENT_REPORT, state: confirmed ? "confirmed" : "refused" },
+          {
+            region,
+            placementReport: PLACEMENT_REPORT,
+            state: confirmed ? "confirmed" : "refused",
+            placementDraft: REHEARSED,
+          },
         );
       },
     });
@@ -257,6 +264,8 @@ test("J11 live placement admission, verification, independent receipts, journal 
 
     const receipts: BuildReceipt[] = [];
     // Solve can start without an alternative or rehearsal. Its generation pins the subsequent convert.
+    // The scripted draft keeps the rehearsed generation, so the rehearsal still names it; a solve that
+    // replaced it refuses every build citing the rehearsal (preland-placement-rehearsal-draft.test.ts).
     const solveId = crypto.randomUUID();
     const solve = {
       action: "solve",
@@ -288,11 +297,11 @@ test("J11 live placement admission, verification, independent receipts, journal 
     expect(issued.at(-1)).toEqual({ ...solve, mode: "manual", expectedDocumentKey: DOC });
     receipts.unshift(draft);
     const apply = async (reply: PlacementBuild.Res.Response, useDo = false) => {
-      // Citing the rehearsal builds its recipe (Level 1, convert the existing draft): no design of its own.
+      // Citing the rehearsal builds its recipe (Level 1, convert the existing draft) pinned to the draft
+      // it converted: no design and no draft of its own.
       const input = {
         mode: reply.mode,
         action: reply.action,
-        expectedGeneration: request.expectedGeneration,
         observationId: observedId,
         alternative,
         rehearsalRunId,
@@ -344,7 +353,9 @@ test("J11 live placement admission, verification, independent receipts, journal 
         action: reply.action,
         mode: reply.mode,
         level: request.level,
-        expectedGeneration: request.expectedGeneration,
+        expectedGeneration: REHEARSED.generation,
+        // Keep acts on the increment converted from the rehearsed draft: its generation, not its content.
+        ...(reply.action === "keep" ? {} : { expectedDraftDigest: REHEARSED.digest }),
         expectedDocumentKey: DOC,
       });
       if (!useDo) {

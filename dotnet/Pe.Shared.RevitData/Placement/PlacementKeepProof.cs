@@ -74,6 +74,24 @@ public static class PlacementDraftDigest {
                 System = m.IsDuct ? m.SystemTypeUniqueId : null
             })
         };
+        return Hash(payload);
+    }
+
+    /// <summary>
+    ///     The draft's content as it stands: its identity (<see cref="Compute" />) plus each present member's live
+    ///     geometry to 1e-6 ft. A drag changes this digest though not the identity digest (which deliberately lets a
+    ///     dragged placeholder convert), so a pin on it binds exactly the draft a rehearsal converted.
+    /// </summary>
+    public static string Content(PlacementDraftBinding binding, IReadOnlyDictionary<string, IReadOnlyList<double>> geometry) =>
+        Hash(new {
+            Identity = Compute(binding),
+            Geometry = geometry.OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new {
+                UniqueId = g.Key,
+                Points = g.Value.Select(v => v.ToString("F6", System.Globalization.CultureInfo.InvariantCulture))
+            })
+        });
+
+    private static string Hash(object payload) {
         using var hash = SHA256.Create();
         return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload, Json))));
     }

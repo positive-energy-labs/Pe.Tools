@@ -300,6 +300,94 @@ public sealed class PlacementBuildProofTests {
         Assert.That(f.Ducts(BuiltInCategory.OST_DuctCurves, KeptTag), Is.Empty, "nothing was retagged as kept");
     }
 
+    // owner-preland-1: a replacing call never deletes a converted, unkept increment the designer edited. It refuses
+    // draft-edited naming the member, deletes nothing and leaves the record; an unchanged increment stays replaceable.
+    [Test]
+    public void Re_solving_a_converted_increment_after_a_designer_move_refuses_and_keeps_the_move(UIApplication ui) =>
+        EditedIncrementSurvives(ui, PlacementBuildAction.Solve, PlacementBuildMode.Manual, (f, duct) => {
+            ElementTransformUtils.MoveElement(f.Doc, duct.Id, new XYZ(0, 1.5, 0));
+            return d => $"{LineOf(d).GetEndPoint(0)} -> {LineOf(d).GetEndPoint(1)}";
+        });
+
+    [Test]
+    public void Automatic_replacement_of_a_converted_increment_after_a_designer_resize_refuses_and_keeps_the_size(UIApplication ui) =>
+        EditedIncrementSurvives(ui, PlacementBuildAction.Convert, PlacementBuildMode.Automatic, (f, duct) => {
+            Assert.That(duct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).Set(18d / 12), Is.True);
+            return d => d.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).AsDouble().ToString("F6");
+        });
+
+    [Test]
+    public void Re_solving_an_unchanged_converted_increment_replaces_it(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var (docKey, levelKey, converted) = ConvertTrunk(f);
+        var replaced = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
+            IntentJson: f.Intent(y: 3), ExpectedDocumentKey: docKey, ExpectedGeneration: converted.Generation));
+        Assert.That(replaced.State, Is.EqualTo(PlacementBuildState.Drafted), replaced.Report);
+        Assert.That(converted.PlacedUniqueIds.Select(u => f.Doc.GetElement(u)), Is.All.Null, "the unchanged increment was replaced");
+        Assert.That(f.Real, Is.Empty);
+        Assert.That(f.Placeholders, Is.Not.Empty);
+    }
+
+    [Test]
+    public void A_solve_with_an_intent_still_binds_its_pinned_generation(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var levelKey = f.Level.Id.Value().ToString();
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        var before = f.Snapshot();
+        var pinned = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(y: 3),
+            ExpectedDocumentKey: docKey, ExpectedGeneration: Guid.NewGuid().ToString("D")));
+        Assert.That(pinned.State, Is.EqualTo(PlacementBuildState.Refused), pinned.Report);
+        Assert.That(pinned.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft), pinned.Reason);
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "a mis-pinned solve replaces nothing");
+        Assert.That(f.Record!.Generation.ToString("D"), Is.EqualTo(solved.Generation));
+    }
+
+    /// <summary>Solve and manually convert a lone trunk (one converted duct, no branch) through the build owner.</summary>
+    private static (string DocKey, string LevelKey, PlacementBuildOutcome Converted) ConvertTrunk(PlacementFixture f) {
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var levelKey = f.Level.Id.Value().ToString();
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        var converted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual,
+            ExpectedDocumentKey: docKey, ExpectedGeneration: solved.Generation));
+        Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
+        Assert.That(f.Real, Is.Not.Empty);
+        return (docKey, levelKey, converted);
+    }
+
+    /// <summary>Convert, let the designer edit one converted duct (the edit returns how to read it back), then run a
+    /// replacing call: it refuses draft-edited naming that duct, the model is untouched and the edit stands.</summary>
+    private static void EditedIncrementSurvives(UIApplication ui, PlacementBuildAction action, PlacementBuildMode mode,
+        Func<PlacementFixture, Duct, Func<Duct, string>> edit) {
+        using var f = new PlacementFixture(ui);
+        var (docKey, levelKey, converted) = ConvertTrunk(f);
+        var duct = f.Real.First();
+        var uid = duct.UniqueId;
+        Func<Duct, string>? read = null;
+        f.Edit(() => read = edit(f, duct));
+        var edited = read!((Duct)f.Doc.GetElement(uid));
+        var before = f.Snapshot();
+
+        var replaced = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            action, levelKey, mode, IntentJson: f.Intent(y: 3), ExpectedDocumentKey: docKey));
+
+        Assert.That(replaced.State, Is.EqualTo(PlacementBuildState.Refused), replaced.Report);
+        Assert.That(replaced.FailureKind, Is.EqualTo(PlacementFailureKind.DraftEdited), replaced.Reason);
+        Assert.That(replaced.Reason, Does.Contain(uid));
+        Assert.That((replaced.Kept, replaced.ResidueCount, replaced.PlacedElementIds.Count), Is.EqualTo((false, 0, 0)));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the refused replacement deleted nothing");
+        Assert.That(f.Doc.GetElement(uid) is Duct survivor ? read(survivor) : null, Is.EqualTo(edited), "the designer's edit stands");
+        Assert.That(f.Record?.Generation.ToString("D"), Is.EqualTo(converted.Generation), "the increment keeps its record");
+        Assert.That(f.Placeholders, Is.Empty, "no new draft was made");
+    }
+
     [Test]
     public void Automatic_conversion_keeps_clean_route_and_rolls_back_on_late_blocker_preserving_lookalike(UIApplication ui) {
         using var f = new PlacementFixture(ui);

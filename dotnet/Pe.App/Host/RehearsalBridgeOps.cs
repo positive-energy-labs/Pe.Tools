@@ -118,6 +118,11 @@ internal static class RehearsalBridgeOps {
                 if (request.Placement is null || string.IsNullOrWhiteSpace(request.Placement.Level))
                     throw BridgeOperationExceptions.BadRequest("placement-commit rehearsal requires placement.level.");
                 var placement = request.Placement;
+                // A recipe that converts the current draft records which draft it converted (generation and content,
+                // read before the group opens); a build citing this run is pinned to exactly that draft.
+                var rehearsedDraft = string.IsNullOrWhiteSpace(placement.IntentJson) && placement.ConvertDraft
+                    ? DuctPlacer.CurrentDraft(doc)
+                    : null;
                 var spec = new RehearsalRunSpec(
                     Name: "rehearsal.run:placement-commit",
                     RecipeKind: RehearsalRecipeKind.PlacementCommit,
@@ -155,7 +160,7 @@ internal static class RehearsalBridgeOps {
                             : CaptureRegionInsideGroup(doc, ctx, request.RegionCapture);
                         return new RehearsalReadings<string>(report, systems, region);
                     });
-                return exec.Outcome with { PlacementReport = exec.Value };
+                return exec.Outcome with { PlacementReport = exec.Value, PlacementDraft = rehearsedDraft };
             }
 
             default:

@@ -17,7 +17,9 @@ const alternative = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative
 
 /** The host supplies expectedDocumentKey from the selected opening. Evidence stays on the host.
  * A build that cites a rehearsal names no design of its own: it builds the rehearsal's recipe, so
- * `level`, `intentJson` and `expectedTerminalIds` come only from a build without one. */
+ * `level`, `intentJson`, `expectedTerminalIds` and `expectedGeneration` come only from a build
+ * without one; a build citing a convert-current-draft rehearsal is pinned to the draft Revit
+ * recorded on that run. No input names a draft content digest: only a rehearsal record supplies it. */
 export const placementBuildInputSchema = z.strictObject({
   action,
   mode: mode.optional(),

@@ -1,7 +1,9 @@
 import {
   documentKeySchema,
   placementBuildInputSchema,
+  type BuildReceipt,
   type DocumentActTarget,
+  type DocumentKey,
 } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
@@ -36,24 +38,33 @@ type Input = Omit<
   z.infer<typeof placementBuildInputSchema>,
   "alternative" | "rehearsalRunId" | "observationId"
 >;
-type Design = Pick<PlacementBuild.Req.Request, "level" | "intentJson" | "expectedTerminalIds">;
+type Design = Pick<
+  PlacementBuild.Req.Request,
+  "level" | "intentJson" | "expectedTerminalIds" | "expectedGeneration"
+>;
 
-/** A build without a rehearsal names its own design. */
-function ownDesign({ level, intentJson, expectedTerminalIds }: Input): Design | string {
+/** A build without a rehearsal names its own design, and may pin the draft it acts on. */
+function ownDesign({
+  level,
+  intentJson,
+  expectedTerminalIds,
+  expectedGeneration,
+}: Input): Design | string {
   if (!level) return "Name the level to build, or cite the rehearsal whose recipe to build.";
   return {
     level,
     ...(intentJson == null ? {} : { intentJson }),
     ...(expectedTerminalIds == null ? {} : { expectedTerminalIds }),
+    ...(expectedGeneration == null ? {} : { expectedGeneration }),
   };
 }
 
-/** A build citing a rehearsal builds exactly its recipe: the caller names no design of its own,
- * and the action must be one the recipe rehearsed. */
+/** A build citing a rehearsal builds exactly its recipe: the caller names no design and no draft of
+ * its own, and the action must be one the recipe rehearsed. */
 function fromRecipe(input: Input, recipe: RehearsedRecipe["placement"]): Design | string {
-  const own = (["level", "intentJson", "expectedTerminalIds"] as const).filter(
-    (k) => input[k] != null,
-  );
+  const own = (
+    ["level", "intentJson", "expectedTerminalIds", "expectedGeneration"] as const
+  ).filter((k) => input[k] != null);
   if (own.length)
     return `A build citing a rehearsal builds its recipe; drop ${own.join(", ")} or cite no rehearsal.`;
   const { level, intentJson, convertDraft } = recipe;
@@ -67,6 +78,43 @@ function fromRecipe(input: Input, recipe: RehearsedRecipe["placement"]): Design 
     return `The rehearsal ran ${intentJson === null ? "no solve" : "a solve"}${convertDraft ? " and a conversion" : ""}; it did not rehearse a ${mode} ${input.action}.`;
   return { level, ...(intentJson === null ? {} : { intentJson }) };
 }
+
+/**
+ * owner-preland-3: a build citing a rehearsal that converted the current draft acts on exactly the
+ * draft Revit recorded on the run, never one the caller names: its generation always, and to convert
+ * it, its content digest too (Keep acts on the increment converted from it, whose content is no
+ * longer the rehearsed placeholders). Revit refuses any other draft (`PlacementDraftRules.Pin`); the
+ * host refuses first when it already holds a solve, recorded since the run, that replaced the
+ * rehearsed generation.
+ */
+const rehearsedDraft = (
+  receipts: BuildReceipts["Service"],
+  document: DocumentKey,
+  rehearsal: RehearsalRun,
+  action: Input["action"],
+) =>
+  Effect.gen(function* () {
+    const draft = rehearsal.placementDraft;
+    if (!draft)
+      return yield* refuse(
+        "rehearsal.draft-unknown",
+        "The rehearsal recorded no draft it converted; rehearse the conversion again.",
+      );
+    const resolved = (yield* receipts.list(document)).find(
+      (r): r is Exclude<BuildReceipt, { state: "incident" }> =>
+        r.state === "drafted" &&
+        r.recordedMs >= rehearsal.recordedMs &&
+        r.generation !== draft.generation,
+    );
+    if (resolved)
+      return yield* refuse(
+        "rehearsal.draft-changed",
+        `Build ${resolved.receiptId} re-solved the draft to generation ${resolved.generation} after this rehearsal converted ${draft.generation}; rehearse the conversion again.`,
+      );
+    return action === "keep"
+      ? { expectedGeneration: draft.generation }
+      : { expectedGeneration: draft.generation, expectedDraftDigest: draft.digest };
+  });
 
 /** Only the alternative's latest revision may be built: a newer one supersedes what was reviewed. */
 const current = (
@@ -203,12 +251,15 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
               design,
               recipe ? 409 : 400,
             );
-          const { expectedGeneration } = input;
+          const pin =
+            rehearsal && recipe?.placement.intentJson === null && recipe.placement.convertDraft
+              ? yield* rehearsedDraft(receipts, act.key, rehearsal, input.action)
+              : {};
           const request: PlacementBuild.Req.Request = {
             action: input.action,
             mode: input.mode ?? "manual",
             ...design,
-            ...(expectedGeneration == null ? {} : { expectedGeneration }),
+            ...pin,
             expectedDocumentKey: act.key,
           };
           const derived = notReality([request]);

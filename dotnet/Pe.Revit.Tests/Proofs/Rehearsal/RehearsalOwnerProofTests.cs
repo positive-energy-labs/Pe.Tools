@@ -4,12 +4,14 @@ using Pe.App.Host;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Lib.Mep;
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Placement;
 using Pe.Revit.Rehearsal;
 using Pe.Revit.Space;
 using Pe.Revit.Tests.Proofs;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
+using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Space;
 
@@ -170,6 +172,64 @@ public sealed class RehearsalOwnerProofTests {
                 Assert.That(f.Real.Length, Is.Zero);
                 Assert.That(f.Doc.IsModified, Is.False);
             });
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    // owner-preland-3: a rehearsal of "convert the current draft" records the draft it converted (generation and
+    // content); a build pinned to it refuses a dragged draft under the same generation and a re-solved draft, and
+    // converts exactly the rehearsed one.
+    [Test]
+    public void Convert_current_draft_rehearsal_pins_the_build_to_the_rehearsed_draft(UIApplication ui) {
+        var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearsal-draft-pin");
+        try {
+            using var f = new PlacementFixture(ui, root);
+            var terminal = f.Terminal();
+            // Save before Solve so DraftIdentity binds the saved file key (SaveAs re-keys and invalidates drafts).
+            f.Doc.SaveAs(Path.Combine(root, "pin.rvt"));
+            var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+            var levelKey = f.Level.Id.Value().ToString();
+            PlacementDraftIdentity Rehearse() {
+                var outcome = RehearsalBridgeOps.Execute(f.Doc, new RehearsalRunRequest(
+                    Kind: RehearsalRecipeKind.PlacementCommit,
+                    Alternative: new RehearsalAlternativeRef("alt-pin", 1),
+                    Placement: new PlacementRehearsalRecipe(levelKey, IntentJson: null, ConvertDraft: true)));
+                Assert.That(outcome.State, Is.EqualTo(RehearsalState.Confirmed), outcome.Reason);
+                Assert.That(outcome.PlacementDraft, Is.Not.Null, "the run records the draft it converted");
+                Assert.That(outcome.PlacementDraft, Is.EqualTo(DuctPlacer.CurrentDraft(f.Doc)), "restored to exactly that draft");
+                Assert.That(outcome.PlacementDraft!.Generation, Is.EqualTo(f.Record!.Generation.ToString("D")));
+                return outcome.PlacementDraft;
+            }
+            PlacementBuildOutcome Build(PlacementDraftIdentity pin) => PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+                PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual, ExpectedDocumentKey: docKey,
+                ExpectedGeneration: pin.Generation, ExpectedDraftDigest: pin.Digest));
+            void Refused(PlacementDraftIdentity pin, string because) {
+                var before = f.Snapshot();
+                var outcome = Build(pin);
+                Assert.That(outcome.State, Is.EqualTo(PlacementBuildState.Refused), because + ": " + outcome.Report);
+                Assert.That(outcome.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft), outcome.Reason);
+                Assert.That((outcome.PlacedElementIds.Count, outcome.ResidueCount), Is.EqualTo((0, 0)));
+                Assert.That(f.Snapshot(), Is.EqualTo(before), because + ": nothing converted");
+                Assert.That(f.Real, Is.Empty);
+            }
+
+            f.Solve(f.Intent(terminals: [terminal]));
+            var g1 = Rehearse();
+            // The same generation, dragged after the rehearsal: new content.
+            f.Edit(() => ElementTransformUtils.MoveElement(f.Doc, f.Placeholders.First().Id, new XYZ(0, 0.5, 0)));
+            Assert.That(DuctPlacer.CurrentDraft(f.Doc)!.Generation, Is.EqualTo(g1.Generation));
+            Assert.That(DuctPlacer.CurrentDraft(f.Doc)!.Digest, Is.Not.EqualTo(g1.Digest));
+            Refused(g1, "dragged after the rehearsal");
+            // Re-solved after the rehearsal: a new generation.
+            f.Solve(f.Intent(terminals: [terminal]));
+            Assert.That(f.Record!.Generation.ToString("D"), Is.Not.EqualTo(g1.Generation));
+            Refused(g1, "re-solved after the rehearsal");
+            // The rehearsed draft itself converts.
+            var g2 = Rehearse();
+            var converted = Build(g2);
+            Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
+            Assert.That(converted.Generation, Is.EqualTo(g2.Generation));
         } finally {
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
