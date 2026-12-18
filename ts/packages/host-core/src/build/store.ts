@@ -1,6 +1,12 @@
-import { buildReceiptSchema, type BuildReceipt, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  buildReceiptSchema,
+  documentKeySchema,
+  type BuildReceipt,
+  type DocumentKey,
+} from "@pe/host-contracts/agent";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { Clock, Context, Effect, Layer, Option } from "effect";
+import { z } from "zod";
 import { padSeq } from "../history/answer-timeline.ts";
 import { historyKv } from "../history/schema.ts";
 import { sameJson } from "../journal/json.ts";
@@ -8,76 +14,41 @@ import { AuthorityDb, type CoreDb } from "../ports.ts";
 import { notReality } from "../rehearsal/trial.ts";
 import { Refused } from "../services.ts";
 import { readKv } from "../space/observations.ts";
+import { judgeBuild, type BuildAttempt } from "./receipt.ts";
 
 const RECORD = "build_receipt";
+const RECIPE = "build_rehearsed_recipe";
 const INDEX = "build_receipt_doc";
 const SEQUENCE = "build_receipt_seq";
 type Alternative = NonNullable<BuildReceipt["alternative"]>;
-export type BuildRecord = Omit<BuildReceipt, "seq" | "recordedMs">;
+
+/** The placement recipe a rehearsal ran, as the host sent it. Rehearsal rows keep only Revit's
+ * digest of it; a build that cites the run builds exactly this. */
+export const rehearsedRecipeSchema = z.strictObject({
+  run: z.uuid(),
+  document: documentKeySchema,
+  recipeSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  placement: z.strictObject({
+    level: z.string().trim().min(1),
+    intentJson: z.string().nullable(),
+    convertDraft: z.boolean(),
+  }),
+});
+export type RehearsedRecipe = z.infer<typeof rehearsedRecipeSchema>;
 
 export class BuildReceipts extends Context.Service<
   BuildReceipts,
   {
-    readonly record: (input: BuildRecord) => Effect.Effect<BuildReceipt, Refused>;
+    /** Judge one native attempt (`judgeBuild`) and keep what it earned: a receipt or an incident. */
+    readonly record: (attempt: BuildAttempt) => Effect.Effect<BuildReceipt, Refused>;
     readonly get: (id: string) => Effect.Effect<Option.Option<BuildReceipt>, Refused>;
     readonly list: (document: DocumentKey) => Effect.Effect<BuildReceipt[], Refused>;
     readonly ofAlternative: (alternative: Alternative) => Effect.Effect<BuildReceipt[], Refused>;
+    /** Keep the recipe a rehearsal ran; immutable per run. */
+    readonly rememberRecipe: (recipe: RehearsedRecipe) => Effect.Effect<void, Refused>;
+    readonly recipe: (run: string) => Effect.Effect<Option.Option<RehearsedRecipe>, Refused>;
   }
 >()("pe/BuildReceipts") {}
-
-// Verify native postconditions at the persistence boundary. Only Revit performs the checks
-// and rollback. A contradictory report cannot become evidence of either success or restoration.
-function violation(r: BuildRecord): string | null {
-  if ((r.rehearsalComparison?.rehearsalRunId ?? null) !== r.rehearsalRunId)
-    return "Comparison does not identify the selected rehearsal";
-  if (r.residueCount !== 0 || r.placedElementIds.length !== r.placedUniqueIds.length)
-    return "Build left residue or reported unpaired element identities";
-  if (r.state === "refused") {
-    if (
-      r.kept ||
-      r.replaceable ||
-      r.placedElementIds.length ||
-      r.failureKind === "none" ||
-      !r.reason?.trim()
-    )
-      return "Refusal must explain a clean rollback with no placement";
-    if (
-      r.mode === "manual" &&
-      r.action === "convert" &&
-      !r.draftRetained &&
-      ["collision", "unresolved-check", "joint-failure", "terminal-loop"].includes(r.failureKind)
-    )
-      return "Manual conversion lost the editable draft";
-    return null;
-  }
-  const check = r.targetRecheck;
-  if (
-    !check.passed ||
-    !check.documentMatched ||
-    check.documentKey !== r.document ||
-    r.failureKind !== "none"
-  )
-    return "Placement did not pass the live document recheck";
-  if (r.state === "drafted")
-    return r.action === "solve" &&
-      r.draftRetained &&
-      !r.kept &&
-      !r.replaceable &&
-      !r.placedElementIds.length
-      ? null
-      : "Solve must retain an unconverted draft";
-  if (!r.jointsVerified || !r.clearanceVerified || !r.placedElementIds.length || r.draftRetained)
-    return "Placement requires verified joints, clearance and converted members";
-  if (r.state === "converted")
-    return r.action === "convert" && r.mode === "manual" && !r.kept && r.replaceable
-      ? null
-      : "Manual conversion must stay replaceable until Keep";
-  return (r.action === "keep" || (r.action === "convert" && r.mode === "automatic")) &&
-    r.kept &&
-    !r.replaceable
-    ? null
-    : "Only Keep or automatic conversion may keep a placement";
-}
 
 const load = (db: CoreDb, id: string) => {
   const value = readKv(db, RECORD, id);
@@ -97,20 +68,18 @@ export const buildReceiptsLayer = Layer.effect(
   BuildReceipts,
   Effect.gen(function* () {
     const db = yield* AuthorityDb;
-    const record = Effect.fn("BuildReceipts.record")(function* (input: BuildRecord) {
+    const record = Effect.fn("BuildReceipts.record")(function* (attempt: BuildAttempt) {
       const fence = yield* db.fence.pipe(Effect.mapError(unavailable));
       if (!fence.open)
         return yield* new Refused({ problem: "build.fenced", status: 409, message: fence.reason });
-      const trial = notReality(input);
+      const trial = notReality(attempt);
       if (trial) return yield* trial;
       const parsed = buildReceiptSchema.safeParse({
-        ...input,
+        ...judgeBuild(attempt),
         seq: 1,
         recordedMs: yield* Clock.currentTimeMillis,
       });
       if (!parsed.success) return yield* invalid(parsed.error.message);
-      const issue = violation(parsed.data);
-      if (issue) return yield* invalid(issue);
       const { receiptId, document, alternative } = parsed.data;
       const stored = yield* db
         .tx("build.record", (tx) => {
@@ -179,7 +148,38 @@ export const buildReceiptsLayer = Layer.effect(
             }),
         )
         .pipe(Effect.mapError(unavailable));
+    const rememberRecipe = Effect.fn("BuildReceipts.rememberRecipe")(function* (
+      recipe: RehearsedRecipe,
+    ) {
+      const row = rehearsedRecipeSchema.parse(recipe);
+      const kept = yield* db
+        .tx("build.recipe", (tx) => {
+          const prior = readKv(tx, RECIPE, row.run);
+          if (prior !== undefined) return sameJson(JSON.parse(prior), row);
+          tx.insert(historyKv)
+            .values({ ns: RECIPE, key: row.run, value: JSON.stringify(row) })
+            .returning({ key: historyKv.key })
+            .all();
+          return true;
+        })
+        .pipe(Effect.mapError(unavailable));
+      if (!kept)
+        return yield* new Refused({
+          problem: "build.conflict",
+          status: 409,
+          message: `Rehearsal ${row.run} already ran another placement recipe.`,
+        });
+    });
     return BuildReceipts.of({
+      rememberRecipe,
+      recipe: (run) =>
+        db
+          .read((tx) =>
+            Option.fromUndefinedOr(readKv(tx, RECIPE, run)).pipe(
+              Option.map((value) => rehearsedRecipeSchema.parse(JSON.parse(value))),
+            ),
+          )
+          .pipe(Effect.mapError(unavailable)),
       record,
       get: (id) =>
         db.read((tx) => Option.fromUndefinedOr(load(tx, id))).pipe(Effect.mapError(unavailable)),

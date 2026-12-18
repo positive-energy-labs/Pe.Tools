@@ -375,7 +375,10 @@ test("own-cut-astra-build-match: a Level 3 automatic new-trunk build never match
       request: { action: "convert", mode: "automatic", level: "Level 1" },
     });
     expect(receipt).not.toHaveProperty("rehearsalComparison");
-    expect(JSON.stringify(receipt)).not.toMatch(/match/i);
+    // No field claims the build matched its rehearsal (the recheck's `documentMatched` is Revit's).
+    expect(JSON.stringify(receipt)).not.toMatch(
+      /rehearsalComparison|matches(Clearance|Joints)|differences/,
+    );
   });
 }, 120_000);
 
