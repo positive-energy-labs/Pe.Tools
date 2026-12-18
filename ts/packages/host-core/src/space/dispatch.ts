@@ -5,10 +5,10 @@
  * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
  *   uses only retained evidence, regardless of which documents are open.
  * - A live ask names only its document. With that document open, the host binds its model state
- *   now (`live-state.ts`: its exact opening and revision, and the links the roster attests loaded in
+ *   now (`live-state.ts`: its exact opening and revision, and the links Revit reads loaded in
  *   it), and asks the engine over the active captures of exactly that state, or with zero evidence
- *   when none stands for it. A capture taken before this ask stands only while the roster attests
- *   its links; one this ask acquired was read now. Captures of another state are never consulted,
+ *   when none stands for it. A capture taken before this ask stands only while Revit reads the
+ *   same links; one this ask acquired was read now. Captures of another state are never consulted,
  *   even at an unchanged host revision. When the engine
  *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
  *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
@@ -244,7 +244,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
 ) {
   const { open, host: basis } = state;
   const store = yield* SpaceObservations;
-  // What this ask acquires was read now, whatever the roster can attest of its links.
+  // What this ask acquires was read now, whatever Revit can report of its links.
   const since = yield* store.committedThrough;
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
     const fresh = (yield* store.getByBasis(basis)).filter((r) => r.commitSeq > since);

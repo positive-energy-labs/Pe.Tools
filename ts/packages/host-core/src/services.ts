@@ -89,9 +89,9 @@ export interface FleetDocument {
   readonly window?: "windowed" | "headless" | null;
   readonly isModified?: boolean;
   /**
-   * The documents that load this one (SDK `LiveDocument.Hosts`): empty on a session document, the
-   * host's key on a loaded link (each link is its own row, with its own opening and revision).
-   * Absent when the SDK did not report membership: the links loaded in a host are then unattested.
+   * The documents that load this one (SDK `LiveDocument.Hosts`). The SDK inventory stream publishes
+   * top-level documents only (`hosts: []`), never a loaded link's row, so this never says which links
+   * a host has loaded; Space reads that from Revit (`space/live-state.ts`).
    */
   readonly hosts?: ReadonlyArray<DocumentKey>;
 }

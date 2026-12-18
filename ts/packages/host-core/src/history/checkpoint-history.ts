@@ -69,9 +69,9 @@ export const MAX_KEEP_QUEUE = 512;
 const MAX_ASKED_SLOTS = 4096;
 
 /**
- * The open document's model state at seal (`live-state.ts`: its host basis and the links the roster
- * attests loaded in it), or null when it is not open. The host composition answers it from the Revit
- * roster; with no roster, or links it cannot attest, every point is sealed with no attested model
+ * The open document's opening at seal (`live-state.ts`), or null when it is not open; the seal then
+ * reads the links Revit has loaded in it (`linksNow`). The host composition answers it from the Revit
+ * roster; with no roster, or links Revit cannot report, every point is sealed with no attested model
  * state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
  */
 export const HistoryOpening = Context.Reference<
@@ -564,7 +564,7 @@ export const makeCheckpointHistory: Effect.Effect<
     );
     // The model state the point was sealed at: the capture Revit read last, among those committed at
     // or below the watermark of exactly the document's model state now (its opening, revision and
-    // attested links). None open, attested or captured attests none: no answer is sealed `saved`.
+    // the links Revit reads loaded in it). None open, attested or captured attests none: no answer is sealed `saved`.
     const opening = yield* openingOf(document);
     const atOpening =
       opening?.kind !== "open"

@@ -36,7 +36,12 @@ import {
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
 import { makeMovedFacts } from "./reads/reading-facts.ts";
-import { liveModelState, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
+import {
+  liveModelState,
+  liveSourcesLayer,
+  spaceObservationsLayer,
+  type SpaceObservations,
+} from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
 import {
@@ -244,7 +249,9 @@ export function hostCoreLayer(
   // One Work route registry: the journal checks puts against it and history reads stamps with it.
   // History seals the document's observed Space evidence as point membership; the one selection
   // resolver reads both, so every door resolves a side through the same owners.
-  // A point records its document's model state now, as the roster attests it (`live-state.ts`).
+  // A point records its document's model state now (`live-state.ts`): the roster's opening and the
+  // links Revit reads loaded in it. The same link read serves the live Space door and Compare.
+  const liveSources = liveSourcesLayer.pipe(Layer.provide(fleet));
   const historyOpening = Layer.effect(
     HistoryOpening,
     Effect.gen(function* () {
@@ -257,6 +264,7 @@ export function hostCoreLayer(
     options.history ? checkpointHistoryLayerWith(options.history) : checkpointHistoryLayer
   ).pipe(
     Layer.provide(historyOpening),
+    Layer.provideMerge(liveSources),
     Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
   );
   // History, rehearsal and pins move the same `clock` inside their own commits (`makeMovedFacts`).

@@ -1,3 +1,4 @@
+import type { DocumentBasisRef } from "@pe/host-contracts/agent";
 import { JournaledHomeWrite } from "../src/homes/index.ts";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { Deferred, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
@@ -162,6 +163,14 @@ interface FakeOpRecord {
   detail?: string;
 }
 
+/** One document row of an SDK inventory frame, as far as the fake reads it. */
+interface InventoryRow {
+  readonly key: DocumentBasisRef["key"];
+  readonly source: DocumentBasisRef["source"];
+  readonly fence: DocumentBasisRef["fence"];
+  readonly changeRevision: number;
+}
+
 type EventSignal = { readonly kind: "data"; readonly text: string } | { readonly kind: "end" };
 
 interface OpHold {
@@ -200,6 +209,16 @@ interface FakeRevitControls {
   readonly pushEvent: (sessionId: string, jsonText: string) => Effect.Effect<void>;
   /** End a session's SSE stream cleanly (must surface as `TransportLost`). */
   readonly endEvents: (sessionId: string) => Effect.Effect<void>;
+  /**
+   * The links loaded in `hostKey` as Revit reads them (`revit.detail.space-status`), each at its own
+   * basis; `null` is a Revit that cannot read them. Unset, the host loads none. The roster never
+   * carries these: the SDK inventory stream has top-level documents only.
+   */
+  readonly setLinks: (
+    sessionId: string,
+    hostKey: string,
+    links: ReadonlyArray<DocumentBasisRef> | null,
+  ) => void;
 }
 
 export interface InMemoryHostControls {
@@ -645,6 +664,9 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       const opHolds = new Map<string, OpHold>();
       const nextFaults = new Map<string, NextFault>();
       const eventPubSubs = new Map<string, PubSub.PubSub<EventSignal>>();
+      /** Each session's open documents, as its last pushed inventory frame names them. */
+      const sessionDocs = new Map<string, ReadonlyArray<InventoryRow>>();
+      const loadedLinks = new Map<string, ReadonlyArray<DocumentBasisRef> | null>();
 
       const getOrCreateEventPubSub = (
         sessionId: string,
@@ -696,6 +718,10 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           sessionExecCounts.get(sessionId)?.get(requestId) ?? 0,
         pushEvent: (sessionId, jsonText) =>
           Effect.gen(function* () {
+            const frame = JSON.parse(jsonText) as {
+              readonly documents?: ReadonlyArray<InventoryRow>;
+            };
+            if (Array.isArray(frame.documents)) sessionDocs.set(sessionId, frame.documents);
             const pubsub = yield* getOrCreateEventPubSub(sessionId);
             yield* PubSub.publish(pubsub, { kind: "data", text: jsonText });
           }),
@@ -704,6 +730,41 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             const pubsub = yield* getOrCreateEventPubSub(sessionId);
             yield* PubSub.publish(pubsub, { kind: "end" });
           }),
+        setLinks: (sessionId, hostKey, links) => {
+          loadedLinks.set(`${sessionId}\0${hostKey}`, links);
+        },
+      };
+
+      /** `SpaceView.Status` for the target document: its host source, then each loaded link. */
+      const spaceStatus = (sessionId: string, target: { readonly key?: string } | undefined) => {
+        const hostKey = target?.key ?? "";
+        const row = sessionDocs.get(sessionId)?.find((d) => d.key === hostKey);
+        const links = loadedLinks.get(`${sessionId}\0${hostKey}`) ?? [];
+        if (!row || links === null) return null;
+        const source = (basis: DocumentBasisRef, linkUniqueId: string | null) => ({
+          placement: { hostDocumentKey: hostKey, linkUniqueId },
+          documentKey: basis.key,
+          revision: {
+            kind: "observed",
+            changeRevision: basis.revision,
+            opening: basis.fence,
+            basis,
+          },
+          availability: "loaded",
+        });
+        const host: DocumentBasisRef = {
+          key: row.key,
+          source: row.source,
+          fence: row.fence,
+          revision: row.changeRevision,
+        };
+        return {
+          evidence: {
+            documentKey: hostKey,
+            revision: row.changeRevision,
+            sources: [source(host, null), ...links.map((l, i) => source(l, `link-${i}`))],
+          },
+        };
       };
 
       const roster: Stream.Stream<RevitRoster> = Stream.unwrap(
@@ -745,9 +806,23 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             readonly requestId?: string;
             readonly key?: string;
             readonly body?: unknown;
+            readonly target?: { readonly key?: string };
           };
           const requestId = parsed.requestId ?? "";
           const key = parsed.key ?? "";
+
+          // A metadata read Revit answers from its open model; never admitted as an op.
+          if (key === "revit.detail.space-status") {
+            const result = spaceStatus(sessionId, parsed.target);
+            return result
+              ? jsonWireResponse(200, { requestId, key, verdict: "ok", result })
+              : jsonWireResponse(500, {
+                  requestId,
+                  key,
+                  verdict: "failed",
+                  error: { code: "space.status", message: "Revit could not read its sources." },
+                });
+          }
 
           const existing = ops.get(requestId);
           if (existing) {
@@ -984,6 +1059,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         Effect.suspend(() => latestRevit?.pushEvent(sessionId, jsonText) ?? Effect.void),
       endEvents: (sessionId) =>
         Effect.suspend(() => latestRevit?.endEvents(sessionId) ?? Effect.void),
+      setLinks: (sessionId, hostKey, links) => latestRevit?.setLinks(sessionId, hostKey, links),
     },
     principal: {
       setVerifier: (fn) => {

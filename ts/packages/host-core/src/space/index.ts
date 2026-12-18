@@ -1,5 +1,10 @@
 export { answerSpace } from "./dispatch.ts";
-export { liveModelState, type LiveModelState } from "./live-state.ts";
+export {
+  LiveSources,
+  liveModelState,
+  liveSourcesLayer,
+  type LiveModelState,
+} from "./live-state.ts";
 export { listSpacePins, pinGaps, readSpacePin, saveSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
