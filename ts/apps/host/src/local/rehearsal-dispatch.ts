@@ -20,7 +20,7 @@
  * A rehearsal keeps durable evidence and may start a background Revit: read-only and non-local
  * callers (Pages included) are refused before Revit sees anything.
  */
-import type { ExecutionTarget } from "@pe/host-contracts/agent";
+import { placementIntentJsonSchema, type ExecutionTarget } from "@pe/host-contracts/agent";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { Refused, RequestIdentity, RevitFleet, RevitRead, resolveRoster } from "@pe/host-core";
@@ -121,7 +121,18 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
   const parsed = nativeRequestSchema(NATIVE_KEY).safeParse(request);
   if (!parsed.success)
     return yield* refused("read.invalid", 400, `rehearsal.run: ${z.prettifyError(parsed.error)}`);
-  const { alternative, run, recipeSha256 } = parsed.data;
+  const { alternative, run, recipeSha256, placement } = parsed.data;
+  // One absence rule for a placement intent (`placementIntentJsonSchema`, C# `ValidateIntentPresence`):
+  // a blank one is refused here, before Revit or the kept recipe can read it as "no solve".
+  if (
+    placement?.intentJson != null &&
+    !placementIntentJsonSchema.safeParse(placement.intentJson).success
+  )
+    return yield* refused(
+      "read.invalid",
+      400,
+      "rehearsal.run: placement.intentJson is blank; omit it for no solve, or pass intent JSON.",
+    );
   if (!alternative)
     return yield* refused(
       "rehearsal.unbound",

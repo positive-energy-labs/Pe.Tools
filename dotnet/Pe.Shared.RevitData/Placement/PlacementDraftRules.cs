@@ -50,7 +50,8 @@ public static class PlacementDraftRules {
     /// <summary>
     ///     May a replacing call delete the recorded draft? A placeholder draft, draggable by design, always; a converted,
     ///     unkept increment only exactly as conversion left it (Settled Decision #1: success stays replaceable until Keep).
-    ///     Any recorded member deleted, moved, resized, re-marked, changed system, disconnected or newly connected refuses
+    ///     Any recorded member deleted, moved, resized, re-marked, re-commented, re-typed, changed system, disconnected or
+    ///     newly connected refuses
     ///     <see cref="PlacementFailureKind.DraftEdited" /> naming it; an increment whose identity drifted elsewhere or that
     ///     recorded nothing to compare against cannot be proven unchanged and refuses <see cref="PlacementFailureKind.StaleDraft" />.
     /// </summary>
@@ -99,17 +100,29 @@ public static class PlacementDraftRules {
     ///     Null when <paramref name="live" /> is the draft <paramref name="request" /> pins, else why it is not. The pin
     ///     binds every action, with or without an intent: a request naming a generation never replaces or converts
     ///     another draft, and one naming a content digest (a build citing a rehearsal) never converts other content.
+    ///     Keep acts on the converted increment, whose content is no longer the placeholders a rehearsal recorded, so its
+    ///     content pin binds the lineage instead: <paramref name="convertedFrom" />, the placeholder content digest
+    ///     conversion recorded on the increment. An increment that recorded none cannot prove which draft it came from
+    ///     and refuses (preland-astra-01 #2: rehearse A, drag, convert uncited, Keep citing A).
     /// </summary>
-    public static string? Pin(PlacementBuildRequest request, PlacementDraftIdentity? live) {
+    public static string? Pin(PlacementBuildRequest request, PlacementDraftIdentity? live, string? convertedFrom) {
         var reasons = new List<string>();
         if (!string.IsNullOrWhiteSpace(request.ExpectedGeneration)
             && !string.Equals(live?.Generation, request.ExpectedGeneration!.Trim(), StringComparison.OrdinalIgnoreCase))
             reasons.Add($"Draft generation mismatch: expected '{request.ExpectedGeneration!.Trim()}', found '{live?.Generation ?? "none"}'.");
-        if (!string.IsNullOrWhiteSpace(request.ExpectedDraftDigest)
-            && !string.Equals(live?.Digest, request.ExpectedDraftDigest!.Trim(), StringComparison.Ordinal))
-            reasons.Add(live == null
-                ? "Draft content mismatch: no draft holds the pinned content."
-                : "Draft content changed since it was pinned (a member was dragged, resized, re-solved, converted or deleted).");
+        if (!string.IsNullOrWhiteSpace(request.ExpectedDraftDigest)) {
+            var expected = request.ExpectedDraftDigest!.Trim();
+            if (request.Action == PlacementBuildAction.Keep) {
+                if (convertedFrom is null)
+                    reasons.Add("Draft lineage unproven: the converted increment records no draft it was converted from.");
+                else if (!string.Equals(convertedFrom, expected, StringComparison.Ordinal))
+                    reasons.Add("Draft content mismatch: the increment was converted from other content than the pinned draft (a member was dragged, resized, re-solved or edited before conversion).");
+            } else if (!string.Equals(live?.Digest, expected, StringComparison.Ordinal)) {
+                reasons.Add(live == null
+                    ? "Draft content mismatch: no draft holds the pinned content."
+                    : "Draft content changed since it was pinned (a member was dragged, resized, re-solved, converted or deleted).");
+            }
+        }
         return reasons.Count == 0 ? null : string.Join(" ", reasons);
     }
 
@@ -117,6 +130,8 @@ public static class PlacementDraftRules {
         if (was.Width != now.Width || was.Height != now.Height || was.Diameter != now.Diameter) yield return "resized";
         if (was.SystemTypeUniqueId != now.SystemTypeUniqueId) yield return "changed system";
         if (was.Mark != now.Mark) yield return "re-marked";
+        if (was.Comments != now.Comments) yield return "re-commented";
+        if (was.TypeUniqueId != now.TypeUniqueId) yield return "changed type";
         if (was.CategoryId != now.CategoryId || was.IsDuct != now.IsDuct || was.IsPlaceholder != now.IsPlaceholder) yield return "changed kind";
     }
 

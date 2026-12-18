@@ -6,7 +6,7 @@
  *
  * Portable: no Node module.
  */
-import { documentBasisSchema, documentKeySchema } from "@pe/host-contracts/agent";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
 import { bytesCacheCodec } from "../cache/heavy-read-cache.ts";
@@ -14,6 +14,7 @@ import { SpaceStagingInbox, type SpaceStagingReceipt } from "../contributions.ts
 import { OBSERVED, type SelectionOrigin } from "../selection/schema.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import { SPACE_OBSERVATION_SCHEMA, SpaceObservations } from "./observations.ts";
+import { sourceObservationSchema, sourceReadingOf } from "./sources.ts";
 import { spaceSceneCacheKey } from "./recipes.ts";
 
 const refused = (problem: string, status: number, message: string) =>
@@ -34,21 +35,10 @@ export const stagingReceiptSchema = z.strictObject({
   scene: stagedFileSchema.nullish().transform((v) => v ?? null),
 });
 
-/** C# `SourceObservation` as Newtonsoft writes it (null members omitted). */
-const snapshotSourceSchema = z.looseObject({
-  placement: z.looseObject({
-    hostDocumentKey: documentKeySchema,
-    linkUniqueId: z.string().min(1).nullish(),
-  }),
-  revision: z.looseObject({ basis: documentBasisSchema.nullish() }).nullish(),
-  toHost: z.array(z.number()),
-  availability: z.enum(["loaded", "unloaded", "unavailable"]),
-  openWorksets: z.string().nullish(),
-});
 const snapshotSchema = z.looseObject({
   observedAt: z.string(),
   ruleVersion: z.string().min(1),
-  basis: z.looseObject({ sources: z.array(snapshotSourceSchema).min(1) }),
+  basis: z.looseObject({ sources: z.array(sourceObservationSchema).min(1) }),
   searchedBoxes: z.array(z.unknown()),
   chunks: z.array(
     z.looseObject({
@@ -75,16 +65,7 @@ export const manifestOfSnapshot = (
   origin: SelectionOrigin,
 ): unknown => {
   const snapshot = snapshotSchema.parse(raw);
-  const sources = snapshot.basis.sources.map((s) => ({
-    placement: {
-      hostDocumentKey: s.placement.hostDocumentKey,
-      linkUniqueId: s.placement.linkUniqueId ?? null,
-    },
-    basis: s.availability === "loaded" ? (s.revision?.basis ?? null) : null,
-    availability: s.availability,
-    toHost: s.toHost,
-    openWorksets: s.openWorksets ?? "",
-  }));
+  const sources = snapshot.basis.sources.map(sourceReadingOf);
   const host = sources.find((s) => s.placement.linkUniqueId === null)?.basis ?? null;
   return {
     schema: SPACE_OBSERVATION_SCHEMA,

@@ -9,12 +9,12 @@ import { mintContext } from "../src/page-identity.ts";
 import { IDENTITY, encodeSolidBoxChunk } from "./space-fixtures.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import {
-  LINKED,
   DOC,
   FENCE,
   LINK,
   beam,
   hostSource,
+  linkPlacement,
   linkSource,
   snapshotOf,
   stage,
@@ -96,8 +96,8 @@ async function boot(stateRoot: string) {
     doc: DOC,
     fence: FENCE,
     sessions: true,
-    // The link every capture here reads (`linkSource`) is loaded at revision 5: the roster says so.
-    roster: () => LINKED,
+    // The link every capture here reads (`linkSource`) is loaded at revision 5 as `inst-a`.
+    roster: () => ({ revision: 9, links: [linkPlacement("inst-a", IDENTITY)] }),
     reply: (key, request) => {
       if (key !== "revit.detail.space-scene") return null;
       if (!pending) requests.push(request);

@@ -3,7 +3,9 @@
  * Real desktop host, journal, pe.db, CAS and the Release runner; only the Revit producer is
  * scripted. Revit's own refusal of another draft (`PlacementDraftRules.Pin`) is proven by the
  * portable `PrelandPlacementDraftTests` and the R25 rehearsal proof; here the host must carry the
- * rehearsed pins it alone may set, and refuse early when it already holds a re-solve. */
+ * rehearsed pins it alone may set, and refuse early when it already holds a re-solve.
+ * preland-astra-01: a blank intent is refused at both doors before Revit sees it (#1), and a pinned
+ * replacement earns its receipt by the generation Revit checked, not the one it made (#3). */
 import { actionReceiptSchema, type ActionReceipt } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -141,6 +143,8 @@ async function open(
   };
   return {
     host,
+    human,
+    alternative,
     issued,
     rehearsalRunId,
     builds: async (): Promise<any[]> => {
@@ -238,8 +242,8 @@ test("owner-preland-3: a build citing the rehearsal is pinned to the rehearsed g
       expectedDocumentKey: DOC,
     });
     expect(refused).toMatchObject({ state: "refused", failureKind: "stale-draft", rehearsalRunId });
-    // The unchanged draft converts, and Keep of that increment is pinned to its generation (its content
-    // is no longer the rehearsed placeholder draft, so no digest).
+    // The unchanged draft converts, and Keep of that increment is pinned to its generation and to the
+    // rehearsed content, which Revit checks against the content the increment was converted from.
     const manual = await built(
       w,
       { action: "convert", mode: "manual", rehearsalRunId },
@@ -261,6 +265,7 @@ test("owner-preland-3: a build citing the rehearsal is pinned to the rehearsed g
       mode: "manual",
       level: "Level 1",
       expectedGeneration: G1,
+      expectedDraftDigest: REHEARSED.digest,
       expectedDocumentKey: DOC,
     });
   });
@@ -273,5 +278,89 @@ test("owner-preland-3: a convert-current-draft rehearsal that recorded no draft 
       { action: "convert", mode: "manual", rehearsalRunId: w.rehearsalRunId },
       "rehearsal.draft-unknown",
     );
+  });
+}, 120_000);
+
+test("preland-astra-01 #1: a blank intentJson is refused at the build and rehearsal doors before Revit sees it", async () => {
+  await world(REHEARSED, async (w) => {
+    for (const intentJson of ["", "  "]) {
+      const before = await w.builds();
+      const res = await w.submit(
+        { action: "convert", mode: "automatic", level: "Level 1", intentJson },
+        converted(DOC),
+      );
+      expect([res.status, res.code], res.text).toEqual([400, "build.input"]);
+      expect(res.sent()).toEqual([]);
+      expect(await w.builds()).toEqual(before);
+
+      const wire = w.host.wire.count();
+      const rehearsal = await w.host.http(
+        "/call",
+        {
+          key: "rehearsal.run",
+          request: {
+            kind: "placement-commit",
+            alternative: w.alternative,
+            placement: { level: "Level 1", intentJson, convertDraft: true },
+          },
+        },
+        w.human,
+        { document: DOC },
+      );
+      expect([rehearsal.status, rehearsal.json?.error?.code], rehearsal.text).toEqual([
+        400,
+        "read.invalid",
+      ]);
+      expect(w.host.wire.keys().slice(wire)).toEqual([]);
+    }
+  });
+}, 120_000);
+
+test("preland-astra-01 #3: a pinned replacement earns its receipt by the generation Revit checked, not the one it made", async () => {
+  await world(REHEARSED, async (w) => {
+    const design = { level: "Level 1", intentJson: JSON.stringify({ terminal: 55 }) };
+    // Solve pinned to G1 replaces it with G2: Revit checked G1 and made G2.
+    const solved = await built(
+      w,
+      { action: "solve", ...design, expectedGeneration: G1 },
+      { ...drafted(G2), checkedGeneration: G1 },
+    );
+    expect(solved).toMatchObject({ state: "drafted", generation: G2, checkedGeneration: G1 });
+    // Automatic conversion with an intent, pinned to G2, solves G3 and keeps it.
+    const G3 = "7d1e2f3a-4b5c-4d6e-8f70-819203a4b5c6";
+    const automatic = await built(
+      w,
+      { action: "convert", mode: "automatic", ...design, expectedGeneration: G2 },
+      {
+        ...converted(DOC),
+        mode: "automatic",
+        state: "kept",
+        kept: true,
+        replaceable: false,
+        generation: G3,
+        checkedGeneration: G2,
+      },
+    );
+    expect(automatic).toMatchObject({ state: "kept", generation: G3, checkedGeneration: G2 });
+    // Revit checked another draft than the pinned one: an incident, never a receipt.
+    const wrong = await built(
+      w,
+      { action: "solve", ...design, expectedGeneration: G1 },
+      { ...drafted(G2), checkedGeneration: G3 },
+    );
+    expect(wrong.state).toBe("incident");
+    expect(wrong.reasons).toEqual([
+      expect.stringMatching(/checked draft generation .* not the admitted/),
+    ]);
+    // A generation-preserving action still leaves exactly the pinned draft.
+    const manual = await built(
+      w,
+      { action: "convert", mode: "manual", level: "Level 1", expectedGeneration: G1 },
+      { ...converted(DOC), generation: G2, checkedGeneration: G1 },
+    );
+    expect(manual.state).toBe("incident");
+    expect(manual.reasons).toEqual([
+      expect.stringMatching(/reported draft generation .* not the admitted/),
+    ]);
   });
 }, 120_000);

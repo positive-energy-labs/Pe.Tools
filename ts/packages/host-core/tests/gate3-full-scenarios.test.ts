@@ -130,9 +130,11 @@ const SESSION = "sess-1";
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
 /** A loaded link has its own opening; Revit reports it from the host's sources, not the roster. */
 const LINK_FENCE = { incarnationId: "inc-1", openId: "open-link-1", keyEpoch: 1 };
+/** A link Revit reads loaded: `spaceCapture`'s one placement (`link-1`), at `LINK_AT` unless moved. */
 interface LoadedLink {
   readonly key: DocumentKey;
   readonly revision: number;
+  readonly toHost?: ReadonlyArray<number>;
 }
 const FAMILIES_WORK: WorkKey = bindWork("families", DOC);
 const ROOMS_WORK: WorkKey = bindWork("rooms", DOC);
@@ -338,7 +340,11 @@ const openDocument = (
     host.controls.revit.setLinks(
       SESSION,
       DOC,
-      links.map((l) => ({ key: l.key, source: l.key, fence: LINK_FENCE, revision: l.revision })),
+      links.map((l) => ({
+        linkUniqueId: "link-1",
+        basis: { key: l.key, source: l.key, fence: LINK_FENCE, revision: l.revision },
+        toHost: l.toHost ?? LINK_AT,
+      })),
     );
     yield* host.controls.revit.addSession(makeSession(SESSION, pid));
     yield* settle(

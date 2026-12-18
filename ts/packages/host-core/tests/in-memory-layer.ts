@@ -210,15 +210,23 @@ interface FakeRevitControls {
   /** End a session's SSE stream cleanly (must surface as `TransportLost`). */
   readonly endEvents: (sessionId: string) => Effect.Effect<void>;
   /**
-   * The links loaded in `hostKey` as Revit reads them (`revit.detail.space-status`), each at its own
-   * basis; `null` is a Revit that cannot read them. Unset, the host loads none. The roster never
-   * carries these: the SDK inventory stream has top-level documents only.
+   * The links loaded in `hostKey` as Revit reads them (`revit.detail.space-status`): each placement
+   * at its own basis and transform, the host at identity. `null` is a Revit that cannot read them.
+   * Unset, the host loads none. The roster never carries these: the SDK inventory stream has
+   * top-level documents only.
    */
   readonly setLinks: (
     sessionId: string,
     hostKey: string,
-    links: ReadonlyArray<DocumentBasisRef> | null,
+    links: ReadonlyArray<FakeLink> | null,
   ) => void;
+}
+
+/** One loaded link placement as the fake Revit reports it. */
+interface FakeLink {
+  readonly linkUniqueId: string;
+  readonly basis: DocumentBasisRef;
+  readonly toHost: ReadonlyArray<number>;
 }
 
 export interface InMemoryHostControls {
@@ -666,7 +674,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       const eventPubSubs = new Map<string, PubSub.PubSub<EventSignal>>();
       /** Each session's open documents, as its last pushed inventory frame names them. */
       const sessionDocs = new Map<string, ReadonlyArray<InventoryRow>>();
-      const loadedLinks = new Map<string, ReadonlyArray<DocumentBasisRef> | null>();
+      const loadedLinks = new Map<string, ReadonlyArray<FakeLink> | null>();
 
       const getOrCreateEventPubSub = (
         sessionId: string,
@@ -741,7 +749,11 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         const row = sessionDocs.get(sessionId)?.find((d) => d.key === hostKey);
         const links = loadedLinks.get(`${sessionId}\0${hostKey}`) ?? [];
         if (!row || links === null) return null;
-        const source = (basis: DocumentBasisRef, linkUniqueId: string | null) => ({
+        const source = (
+          basis: DocumentBasisRef,
+          linkUniqueId: string | null,
+          toHost: ReadonlyArray<number>,
+        ) => ({
           placement: { hostDocumentKey: hostKey, linkUniqueId },
           documentKey: basis.key,
           revision: {
@@ -750,6 +762,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
             opening: basis.fence,
             basis,
           },
+          toHost,
           availability: "loaded",
         });
         const host: DocumentBasisRef = {
@@ -762,7 +775,10 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           evidence: {
             documentKey: hostKey,
             revision: row.changeRevision,
-            sources: [source(host, null), ...links.map((l, i) => source(l, `link-${i}`))],
+            sources: [
+              source(host, null, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+              ...links.map((l) => source(l.basis, l.linkUniqueId, l.toHost)),
+            ],
           },
         };
       };

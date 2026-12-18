@@ -1,6 +1,7 @@
 import {
   buildReceiptSchema,
   documentKeySchema,
+  placementIntentJsonSchema,
   type BuildReceipt,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
@@ -30,7 +31,7 @@ export const rehearsedRecipeSchema = z.strictObject({
   recipeSha256: z.string().regex(/^[0-9a-f]{64}$/),
   placement: z.strictObject({
     level: z.string().trim().min(1),
-    intentJson: z.string().nullable(),
+    intentJson: placementIntentJsonSchema.nullable(),
     convertDraft: z.boolean(),
   }),
 });

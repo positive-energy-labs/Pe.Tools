@@ -15,11 +15,14 @@ public sealed record PlacementDraftTargetFingerprint(
 );
 
 /// <summary>
-///     One recorded member bound into a Placement draft digest. Ducts (<see cref="IsDuct" /> = true) bind their
-///     placeholder flag, dimensions and explicit <c>RBS_DUCT_SYSTEM_TYPE_PARAM</c>. Fittings (<see cref="IsDuct" /> = false)
-///     do not bind <see cref="SystemTypeUniqueId" /> because Revit populates a fitting's read-only system type only after
-///     <c>Transaction.Commit()</c> (Stage A = null, post-commit = Supply Air); any duct system change or joint break is
-///     caught directly on the ducts and joint graph.
+///     One recorded member bound into a Placement draft digest. Every member binds its designer metadata: Mark and
+///     Comments (<c>ALL_MODEL_INSTANCE_COMMENTS</c>, which Placement writes inside its own unit and Revit never rewrites).
+///     Ducts (<see cref="IsDuct" /> = true) also bind their placeholder flag, dimensions, explicit
+///     <c>RBS_DUCT_SYSTEM_TYPE_PARAM</c> and element type (<see cref="TypeUniqueId" />, so a same-size duct type swap is an
+///     edit). Fittings (<see cref="IsDuct" /> = false) bind neither <see cref="SystemTypeUniqueId" />, because Revit
+///     populates a fitting's read-only system type only after <c>Transaction.Commit()</c> (Stage A = null, post-commit =
+///     Supply Air; w5-r25-keep-digest-mismatch), nor their family symbol, which has no live proof yet of staying put
+///     across commit; any duct system or type change or joint break is caught directly on the ducts and joint graph.
 /// </summary>
 public sealed record PlacementDraftMemberFingerprint(
     string UniqueId,
@@ -30,7 +33,9 @@ public sealed record PlacementDraftMemberFingerprint(
     string? Width,
     string? Height,
     string? Diameter,
-    string? SystemTypeUniqueId
+    string? SystemTypeUniqueId,
+    string? Comments,
+    string? TypeUniqueId
 );
 
 /// <summary>Canonical identity binding hashed by <see cref="PlacementDraftDigest.Compute" />.</summary>
@@ -71,7 +76,9 @@ public static class PlacementDraftDigest {
                 m.Width,
                 m.Height,
                 m.Diameter,
-                System = m.IsDuct ? m.SystemTypeUniqueId : null
+                System = m.IsDuct ? m.SystemTypeUniqueId : null,
+                m.Comments,
+                Type = m.IsDuct ? m.TypeUniqueId : null
             })
         };
         return Hash(payload);
@@ -175,7 +182,7 @@ public static class PlacementKeepRules {
         if (missing.Count > 0)
             return Refuse(PlacementFailureKind.StaleDraft, $"KEEP refused: recorded members {string.Join(", ", missing)} are no longer in the model.");
         if (!evidence.IdentityIntact)
-            return Refuse(PlacementFailureKind.StaleDraft, "KEEP refused: a recorded member was resized or changed system since conversion.");
+            return Refuse(PlacementFailureKind.StaleDraft, "KEEP refused: a recorded member was resized, re-marked, re-commented, re-typed or changed system since conversion.");
         if (evidence.MovedMembers.Count > 0)
             return Refuse(PlacementFailureKind.StaleDraft, $"KEEP refused: converted members {string.Join(", ", evidence.MovedMembers)} moved since conversion.");
         if (evidence.RecordedJoints is not { } recorded)

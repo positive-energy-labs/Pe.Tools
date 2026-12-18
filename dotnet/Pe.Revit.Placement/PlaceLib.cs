@@ -221,6 +221,9 @@ public sealed class ConvertedDto
     public List<string[]> Joints { get; set; } = new List<string[]>();            // [uniqueIdA, uniqueIdB], ordinal-sorted pairs
     public List<MemberGeometryDto> Geometry { get; set; } = new List<MemberGeometryDto>();
     public List<LivePathDto> Live { get; set; } = new List<LivePathDto>();        // the centrelines the post-commit check cleared
+    // The placeholder draft's content digest (DraftIdentity.Identity) read just before conversion: the lineage Keep's
+    // content pin checks, so a Keep citing a rehearsal keeps only an increment converted from the rehearsed draft.
+    public string? From { get; set; }
 }
 
 // Fingerprint: what the record's digest bound for this member at conversion, so a replacing call names what changed.

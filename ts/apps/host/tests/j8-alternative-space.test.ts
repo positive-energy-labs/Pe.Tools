@@ -15,6 +15,7 @@ import { bootSpaceHost } from "./space-host.ts";
 import {
   DOC,
   FENCE,
+  J8_ROSTER,
   LINK,
   basis,
   cross,
@@ -29,7 +30,7 @@ import {
   snapshot,
 } from "./j8-world.ts";
 import { REPO_ROOT } from "./space-fixtures.ts";
-import { LINKED, ROUTE, sha, stage } from "./space-snapshot-fixtures.ts";
+import { ROUTE, sha, stage } from "./space-snapshot-fixtures.ts";
 
 const scene = {
   kind: "scene",
@@ -86,8 +87,8 @@ async function start(stateRoot: string, sessions: boolean) {
     fence: FENCE,
     sessions,
     reply: (key) => (key === "revit.detail.space-scene" ? pending : null),
-    // The link `linkSource` captures is loaded at revision 5: the roster says so.
-    roster: () => LINKED,
+    // The link the J8 world's capture reads is loaded at revision 5, placed east and west.
+    roster: () => J8_ROSTER,
   });
   const post = async (path: string, body: unknown, status = 200) => {
     const res = await host.http(path, body, human);

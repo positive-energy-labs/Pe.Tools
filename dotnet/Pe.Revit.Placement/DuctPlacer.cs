@@ -241,6 +241,9 @@ public sealed class DuctPlacer
         void W(string s) => sb.AppendLine(s);
 
         var (s, placeholders) = DraftIdentity.Require(_doc, _level);
+        // The exact placeholder content this conversion consumes, read before anything changes (Keep's lineage pin).
+        var from = DraftIdentity.Identity(_doc)?.Digest
+            ?? throw new PlacementRefusedException("stale draft: the draft's content could not be read before conversion.", failureKind: PlacementFailureKind.StaleDraft);
         W($"COMMIT '{s.IntentName}' (solved {s.SolvedAt}, source={s.Source}): {s.Paths.Count} paths");
 
         var live = Draft.Live(placeholders);   // the dragged draft as it stands, never the solved points
@@ -273,7 +276,7 @@ public sealed class DuctPlacer
         W(Report.Verdict(s, true));
         // What Keep re-verifies before it releases ownership: the joints just proven, each member's converted
         // geometry, and the live centrelines this check cleared (KeepProof).
-        s.Converted = KeepProof.Converted(_doc, mine, live);
+        s.Converted = KeepProof.Converted(_doc, mine, live, from);
         DraftIdentity.Record(_doc, s, mine);   // the converted increment keeps its record and owned members
 
         var byCat = mine.GroupBy(e => e.Category?.Name ?? "?").Select(g => $"{g.Key} {g.Count()}");

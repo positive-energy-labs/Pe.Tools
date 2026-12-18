@@ -9,15 +9,18 @@ public static class PlacementBuildRules {
     /// <summary>
     ///     Validates request shape before opening any Revit transaction.
     ///     Manual Convert operates strictly on an existing drafted increment (Solve first, then Convert pinned to the
-    ///     draft generation); only Solve and Automatic Convert accept <c>IntentJson</c>.
+    ///     draft generation); only Solve and Automatic Convert accept <c>IntentJson</c>. An intent is absent only when
+    ///     null (<see cref="ValidateIntentPresence" />): a blank one is refused, never read as "no solve".
     /// </summary>
     public static string? ValidateRequestShape(PlacementBuildRequest request) {
         if (request is null)
             return "Placement build request is required.";
         if (string.IsNullOrWhiteSpace(request.Level))
             return "Placement build requires level.";
+        if (ValidateIntentPresence(request.IntentJson) is { } blank)
+            return blank;
 
-        var hasIntent = !string.IsNullOrWhiteSpace(request.IntentJson);
+        var hasIntent = request.IntentJson is not null;
         if (request.Action == PlacementBuildAction.Solve && !hasIntent)
             return "Solve requires intentJson.";
         if (request.Action == PlacementBuildAction.Convert && request.Mode == PlacementBuildMode.Manual && hasIntent)
@@ -27,6 +30,17 @@ public static class PlacementBuildRules {
 
         return null;
     }
+
+    /// <summary>
+    ///     The one absence rule for a placement intent, shared by a build and a rehearsal recipe (and mirrored by the
+    ///     host's <c>placementIntentJsonSchema</c>): null means no intent; a present intent is non-blank intent JSON.
+    ///     A blank string would otherwise read as "no solve" here and as an intent elsewhere, skipping the draft pins a
+    ///     build citing a rehearsal of "convert the current draft" carries (preland-astra-01 #1).
+    /// </summary>
+    public static string? ValidateIntentPresence(string? intentJson) =>
+        intentJson is not null && string.IsNullOrWhiteSpace(intentJson)
+            ? "intentJson is blank: omit it (null) for no solve, or pass an intent JSON string."
+            : null;
 
     /// <summary>
     ///     Verifies that caller-supplied <paramref name="expectedTerminalIds" /> matches the actual target terminal set
@@ -209,6 +223,7 @@ public static class PlacementBuildRules {
         PlacementBuildMode mode,
         string documentKey,
         string? generation,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck,
         bool clearanceVerified,
         string report
@@ -218,6 +233,7 @@ public static class PlacementBuildRules {
         State: PlacementBuildState.Drafted,
         DocumentKey: documentKey,
         Generation: generation,
+        CheckedGeneration: checkedGeneration,
         Kept: false,
         Replaceable: false,
         DraftRetained: true,
@@ -236,6 +252,7 @@ public static class PlacementBuildRules {
     public static PlacementBuildOutcome ConvertedOutcome(
         string documentKey,
         string? generation,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck,
         IReadOnlyList<long> placedElementIds,
         IReadOnlyList<string> placedUniqueIds,
@@ -246,6 +263,7 @@ public static class PlacementBuildRules {
         State: PlacementBuildState.Converted,
         DocumentKey: documentKey,
         Generation: generation,
+        CheckedGeneration: checkedGeneration,
         Kept: false,
         Replaceable: true,
         DraftRetained: false,
@@ -269,6 +287,7 @@ public static class PlacementBuildRules {
         PlacementBuildMode mode,
         string documentKey,
         string? generation,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck,
         IReadOnlyList<long> placedElementIds,
         IReadOnlyList<string> placedUniqueIds,
@@ -280,6 +299,7 @@ public static class PlacementBuildRules {
         State: PlacementBuildState.Kept,
         DocumentKey: documentKey,
         Generation: generation,
+        CheckedGeneration: checkedGeneration,
         Kept: true,
         Replaceable: false,
         DraftRetained: false,
@@ -300,6 +320,7 @@ public static class PlacementBuildRules {
         PlacementBuildMode mode,
         string documentKey,
         string? generation,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck,
         PlacementFailureKind failureKind,
         string reason,
@@ -313,6 +334,7 @@ public static class PlacementBuildRules {
         State: PlacementBuildState.Refused,
         DocumentKey: documentKey,
         Generation: generation,
+        CheckedGeneration: checkedGeneration,
         Kept: false,
         Replaceable: false,
         DraftRetained: draftRetained,

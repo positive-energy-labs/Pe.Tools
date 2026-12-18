@@ -60,7 +60,7 @@ internal static class PlacementBuildExecutor {
             : generationMismatch is not null ? (PlacementFailureKind.StaleDraft, generationMismatch) : (PlacementFailureKind.None, null);
         return reason is null
             ? null
-            : PlacementBuildRules.RefusedOutcome(request.Action, request.Mode, docKey, FormatGeneration(activeDraft), recheck,
+            : PlacementBuildRules.RefusedOutcome(request.Action, request.Mode, docKey, FormatGeneration(activeDraft), FormatGeneration(activeDraft), recheck,
                 kind, reason, blocker: null, draftRetained: DraftIdentity.HasPlaceholderDraft(doc), residueCount: 0, report: reason);
     }
 
@@ -83,7 +83,7 @@ internal static class PlacementBuildExecutor {
         PlacementFailureKind kind,
         string reason
     ) => PlacementBuildRules.RefusedOutcome(
-        request.Action, request.Mode, docKey, FormatGeneration(SafeReadDraft(doc)),
+        request.Action, request.Mode, docKey, FormatGeneration(SafeReadDraft(doc)), checkedGeneration: null,
         NotPerformed(docKey, request, levelResolved, reason), kind, reason, blocker: null,
         draftRetained: DraftIdentity.HasPlaceholderDraft(doc), residueCount: 0, report: "REFUSED: " + reason);
 
@@ -170,11 +170,13 @@ internal static class PlacementBuildExecutor {
         if (Guard(doc, docKey, plan, level, out var recheck, out var activeDraft) is { } refusal) return refusal;
 
         var snapshot = CaptureResidueSnapshot(doc, plan);
+        // The draft the guard read and pinned (request.ExpectedGeneration): what a replacing action replaced.
+        var checkedGeneration = FormatGeneration(activeDraft);
         try {
             return request.Action switch {
-                PlacementBuildAction.Solve => ExecuteSolve(placer, docKey, plan, recheck),
-                PlacementBuildAction.Convert => ExecuteConvert(placer, doc, level, docKey, plan, recheck),
-                PlacementBuildAction.Keep => ExecuteKeep(placer, doc, docKey, request, activeDraft, recheck),
+                PlacementBuildAction.Solve => ExecuteSolve(placer, docKey, plan, checkedGeneration, recheck),
+                PlacementBuildAction.Convert => ExecuteConvert(placer, doc, level, docKey, plan, checkedGeneration, recheck),
+                PlacementBuildAction.Keep => ExecuteKeep(placer, doc, docKey, request, checkedGeneration, recheck),
                 _ => throw new PlacementRefusedException($"Unsupported placement build action '{request.Action}'.",
                     failureKind: PlacementFailureKind.TargetInvalid)
             };
@@ -184,13 +186,13 @@ internal static class PlacementBuildExecutor {
                 ? ex.FailureKind
                 : PlacementBuildRules.ClassifyFailure(ex.Message, ex.Blocker);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, liveGeneration, recheck,
+                request.Action, request.Mode, docKey, liveGeneration, checkedGeneration, recheck,
                 kind, ex.Message, ex.Blocker, draftRetained, residueCount, ex.Message);
         } catch (Exception ex) {
             var (draftRetained, residueCount, liveGeneration) = MeasurePostRollback(doc, snapshot);
             var kind = PlacementBuildRules.ClassifyFailure(ex.Message);
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, liveGeneration, recheck,
+                request.Action, request.Mode, docKey, liveGeneration, checkedGeneration, recheck,
                 kind, ex.Message, blocker: null, draftRetained, residueCount, ex.Message);
         }
     }
@@ -199,6 +201,7 @@ internal static class PlacementBuildExecutor {
         DuctPlacer placer,
         string docKey,
         PlacementBuildPlan plan,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck
     ) {
         // ValidateRequestShape refused a Solve without intent before the guard passed.
@@ -207,6 +210,7 @@ internal static class PlacementBuildExecutor {
             plan.Request.Mode,
             docKey,
             solved.Generation.ToString("D"),
+            checkedGeneration,
             recheck,
             clearanceVerified: solved.Incomplete == null,
             report: report);
@@ -218,6 +222,7 @@ internal static class PlacementBuildExecutor {
         Level level,
         string docKey,
         PlacementBuildPlan plan,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck
     ) {
         if (plan.Request.Mode == PlacementBuildMode.Automatic) {
@@ -251,6 +256,7 @@ internal static class PlacementBuildExecutor {
                 PlacementBuildMode.Automatic,
                 docKey,
                 solved.Generation.ToString("D"),
+                checkedGeneration,
                 recheck,
                 ids,
                 uids,
@@ -265,6 +271,7 @@ internal static class PlacementBuildExecutor {
         return PlacementBuildRules.ConvertedOutcome(
             docKey,
             solveDto.Generation.ToString("D"),
+            checkedGeneration,
             recheck,
             placedIds,
             placedUids,
@@ -276,7 +283,7 @@ internal static class PlacementBuildExecutor {
         Document doc,
         string docKey,
         PlacementBuildRequest request,
-        SolveDto? activeDraft,
+        string? checkedGeneration,
         PlacementTargetRecheck recheck
     ) {
         // Keep proves the increment (members, joints, geometry, clearance) before it releases ownership; a refusal
@@ -287,7 +294,8 @@ internal static class PlacementBuildExecutor {
             PlacementBuildAction.Keep,
             request.Mode,
             docKey,
-            FormatGeneration(activeDraft),
+            checkedGeneration,
+            checkedGeneration,
             recheck,
             ids,
             uids,
@@ -374,7 +382,7 @@ internal static class PlacementBuildExecutor {
             actualTargetTerminalIds: actualTargetTerminals,
             targetSourceLabel: targetSourceLabel);
 
-        return (recheck, PlacementDraftRules.Pin(request, SafeIdentity(doc)));
+        return (recheck, PlacementDraftRules.Pin(request, SafeIdentity(doc), SafeConvertedFrom(doc)));
     }
 
     private static List<long> CollectTargetTerminalIds(
@@ -415,6 +423,11 @@ internal static class PlacementBuildExecutor {
 
     private static PlacementDraftIdentity? SafeIdentity(Document doc) {
         try { return DraftIdentity.Identity(doc); }
+        catch (PlacementRefusedException) { return null; }
+    }
+
+    private static string? SafeConvertedFrom(Document doc) {
+        try { return DraftIdentity.ConvertedFrom(doc); }
         catch (PlacementRefusedException) { return null; }
     }
 

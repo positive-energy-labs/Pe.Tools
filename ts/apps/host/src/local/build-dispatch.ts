@@ -1,6 +1,7 @@
 import {
   documentKeySchema,
   placementBuildInputSchema,
+  placementIntentJsonSchema,
   type BuildReceipt,
   type DocumentActTarget,
   type DocumentKey,
@@ -81,17 +82,18 @@ function fromRecipe(input: Input, recipe: RehearsedRecipe["placement"]): Design 
 
 /**
  * owner-preland-3: a build citing a rehearsal that converted the current draft acts on exactly the
- * draft Revit recorded on the run, never one the caller names: its generation always, and to convert
- * it, its content digest too (Keep acts on the increment converted from it, whose content is no
- * longer the rehearsed placeholders). Revit refuses any other draft (`PlacementDraftRules.Pin`); the
- * host refuses first when it already holds a solve, recorded since the run, that replaced the
- * rehearsed generation.
+ * draft Revit recorded on the run, never one the caller names: its generation and its content
+ * digest, for every action. Convert binds the live placeholders' content; Keep acts on the increment
+ * converted from them, so Revit binds the digest to the placeholder content that increment records
+ * it was converted from, and refuses an increment converted from anything else or recording no
+ * lineage (preland-astra-01 #2). Revit refuses any other draft (`PlacementDraftRules.Pin`); the host
+ * refuses first when it already holds a solve, recorded since the run, that replaced the rehearsed
+ * generation.
  */
 const rehearsedDraft = (
   receipts: BuildReceipts["Service"],
   document: DocumentKey,
   rehearsal: RehearsalRun,
-  action: Input["action"],
 ) =>
   Effect.gen(function* () {
     const draft = rehearsal.placementDraft;
@@ -111,9 +113,7 @@ const rehearsedDraft = (
         "rehearsal.draft-changed",
         `Build ${resolved.receiptId} re-solved the draft to generation ${resolved.generation} after this rehearsal converted ${draft.generation}; rehearse the conversion again.`,
       );
-    return action === "keep"
-      ? { expectedGeneration: draft.generation }
-      : { expectedGeneration: draft.generation, expectedDraftDigest: draft.digest };
+    return { expectedGeneration: draft.generation, expectedDraftDigest: draft.digest };
   });
 
 /** Only the alternative's latest revision may be built: a newer one supersedes what was reviewed. */
@@ -253,7 +253,7 @@ export const dispatchPlacementBuild = Effect.gen(function* () {
             );
           const pin =
             rehearsal && recipe?.placement.intentJson === null && recipe.placement.convertDraft
-              ? yield* rehearsedDraft(receipts, act.key, rehearsal, input.action)
+              ? yield* rehearsedDraft(receipts, act.key, rehearsal)
               : {};
           const request: PlacementBuild.Req.Request = {
             action: input.action,
@@ -320,7 +320,7 @@ const placementRecipeOf = z.object({
   placement: z
     .object({
       level: z.string(),
-      intentJson: z.string().nullish(),
+      intentJson: placementIntentJsonSchema.nullish(),
       convertDraft: z.boolean().nullish(),
     })
     .nullish(),

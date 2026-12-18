@@ -52,10 +52,21 @@ const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
 /** One link loaded in the host document, at its own opening and revision. */
+/**
+ * One link placement as Revit reads it (C# `SourceObservation`): the document it places, at which
+ * opening and revision, under which instance and transform. A capture binds every field, so a test
+ * names the placements and transforms its captures read (`inst-a`, `inst-b`, ... and identity when
+ * omitted). `unloaded` is a placement Revit reads with no document; `basis: false` is a loaded row
+ * Revit reports without the basis a capture needs (an incomplete reading).
+ */
 interface RosterLink {
   readonly key: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
   readonly revision: number;
+  readonly placement?: string;
+  readonly toHost?: ReadonlyArray<number>;
+  readonly unloaded?: boolean;
+  readonly basis?: false;
 }
 export interface RosterState {
   readonly revision: number;
@@ -166,33 +177,39 @@ export async function bootSpaceHost(options: {
   const status = () => {
     const { revision, links } = rosterState();
     if (links === null) return null;
-    const observed = (
-      key: string,
-      fence: RosterLink["fence"],
-      rev: number,
-      link: string | null,
-    ) => ({
-      placement: { hostDocumentKey: options.doc, linkUniqueId: link },
-      documentKey: key,
-      revision: {
-        kind: "observed",
-        changeRevision: rev,
-        opening: fence,
-        basis: { key, source: key, fence, revision: rev },
-      },
-      toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-      availability: "loaded",
-      openWorksets: "",
-    });
+    const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const observed = (l: RosterLink, link: string | null) =>
+      l.unloaded
+        ? {
+            placement: { hostDocumentKey: options.doc, linkUniqueId: link },
+            documentKey: l.key,
+            revision: { kind: "unavailable", reason: "source-unread" },
+            toHost: l.toHost ?? IDENTITY,
+            availability: "unloaded",
+            openWorksets: "",
+          }
+        : {
+            placement: { hostDocumentKey: options.doc, linkUniqueId: link },
+            documentKey: l.key,
+            revision: {
+              kind: "observed",
+              changeRevision: l.revision,
+              opening: l.fence,
+              ...(l.basis === false
+                ? {}
+                : { basis: { key: l.key, source: l.key, fence: l.fence, revision: l.revision } }),
+            },
+            toHost: l.toHost ?? IDENTITY,
+            availability: "loaded",
+            openWorksets: "",
+          };
     return {
       evidence: {
         documentKey: options.doc,
         revision,
         sources: [
-          observed(options.doc, options.fence, revision, null),
-          ...links.map((l, i) =>
-            observed(l.key, l.fence, l.revision, `inst-${String.fromCharCode(97 + i)}`),
-          ),
+          observed({ key: options.doc, fence: options.fence, revision }, null),
+          ...links.map((l, i) => observed(l, l.placement ?? `inst-${String.fromCharCode(97 + i)}`)),
         ],
       },
     };

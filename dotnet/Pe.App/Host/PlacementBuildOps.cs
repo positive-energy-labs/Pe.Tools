@@ -68,7 +68,7 @@ internal static class PlacementBuildOps {
         if (transaction.Start() != TransactionStatus.Started) {
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: liveGeneration,
+                request.Action, request.Mode, docKey, generation: liveGeneration, checkedGeneration: null,
                 NotPerformed("the transaction could not start."),
                 PlacementFailureKind.TransactionFailed,
                 "Revit could not start the placement build transaction.",
@@ -90,7 +90,7 @@ internal static class PlacementBuildOps {
                 _ = transaction.RollBack();
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: liveGeneration,
+                request.Action, request.Mode, docKey, generation: liveGeneration, checkedGeneration: null,
                 NotPerformed("the build threw before an outcome was read."),
                 PlacementBuildRules.ClassifyFailure(ex.Message),
                 ex.Message, blocker: null, draftRetained, residueCount, ex.Message);
@@ -113,7 +113,7 @@ internal static class PlacementBuildOps {
                 ? $"Placement build transaction did not commit: {string.Join("; ", errors)}"
                 : $"Placement build transaction ended with status {commitStatus}.";
             return PlacementBuildRules.RefusedOutcome(
-                request.Action, request.Mode, docKey, generation: liveGeneration, outcome.TargetRecheck,
+                request.Action, request.Mode, docKey, generation: liveGeneration, outcome.CheckedGeneration, outcome.TargetRecheck,
                 PlacementFailureKind.TransactionFailed, reason, blocker: null, draftRetained, residueCount,
                 report: string.IsNullOrEmpty(outcome.Report) ? reason : outcome.Report + Environment.NewLine + reason);
         }

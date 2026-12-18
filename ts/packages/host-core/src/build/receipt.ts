@@ -46,11 +46,24 @@ function bindingReasons({ document, request, native }: BuildAttempt): string[] {
       `Revit reported ${native.placedElementIds.length} placed element ids and ${native.placedUniqueIds.length} unique ids: unpaired identities.`,
     );
   if (native.state === "refused") return reasons;
-  // A pinned generation is what Convert and Keep act on; a refusal may report the live one.
-  if (request.expectedGeneration != null && native.generation !== request.expectedGeneration)
-    reasons.push(
-      `Revit reported draft generation ${native.generation ?? "none"}, not the admitted ${request.expectedGeneration}.`,
-    );
+  // A pinned generation is the draft Revit's checks read before any change, for every action; a
+  // refusal may report the live one. Only a replacing action (a Solve, or an automatic conversion
+  // that solves an intent) leaves a new draft; every other action leaves the pinned one.
+  if (request.expectedGeneration != null) {
+    const replacing =
+      request.action === "solve" ||
+      (request.action === "convert" && request.mode === "automatic" && request.intentJson != null);
+    if (native.checkedGeneration !== request.expectedGeneration)
+      reasons.push(
+        `Revit checked draft generation ${native.checkedGeneration ?? "none"}, not the admitted ${request.expectedGeneration}.`,
+      );
+    if (replacing ? native.generation == null : native.generation !== request.expectedGeneration)
+      reasons.push(
+        replacing
+          ? "Revit replaced the pinned draft without naming the generation it made."
+          : `Revit reported draft generation ${native.generation ?? "none"}, not the admitted ${request.expectedGeneration}.`,
+      );
+  }
   if (!check.passed || !check.documentMatched)
     reasons.push("Placement did not pass the live document recheck.");
   if (!check.levelResolved) reasons.push("The recheck passed without resolving the level.");
@@ -122,6 +135,7 @@ export function judgeBuild(attempt: BuildAttempt): BuildBody {
     ...facts,
     residueCount: 0,
     generation: native.generation ?? null,
+    checkedGeneration: native.checkedGeneration ?? null,
     reason: native.reason ?? null,
     blocker: native.blocker ?? null,
     placed: placedElementIds.map((elementId, i) => ({ elementId, uniqueId: placedUniqueIds[i]! })),

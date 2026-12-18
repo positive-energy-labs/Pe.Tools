@@ -354,8 +354,9 @@ test("J11 live placement admission, verification, independent receipts, journal 
         mode: reply.mode,
         level: request.level,
         expectedGeneration: REHEARSED.generation,
-        // Keep acts on the increment converted from the rehearsed draft: its generation, not its content.
-        ...(reply.action === "keep" ? {} : { expectedDraftDigest: REHEARSED.digest }),
+        // Keep acts on the increment converted from the rehearsed draft: Revit binds the digest to the
+        // placeholder content that increment records it was converted from (preland-astra-01 #2).
+        expectedDraftDigest: REHEARSED.digest,
         expectedDocumentKey: DOC,
       });
       if (!useDo) {

@@ -70,8 +70,8 @@ const MAX_ASKED_SLOTS = 4096;
 
 /**
  * The open document's opening at seal (`live-state.ts`), or null when it is not open; the seal then
- * reads the links Revit has loaded in it (`linksNow`). The host composition answers it from the Revit
- * roster; with no roster, or links Revit cannot report, every point is sealed with no attested model
+ * reads the sources Revit reads in it now (`sourcesNow`). The host composition answers it from the Revit
+ * roster; with no roster, or sources Revit cannot report, every point is sealed with no attested model
  * state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
  */
 export const HistoryOpening = Context.Reference<
