@@ -189,6 +189,8 @@ try {
   }
 } finally {
   restore();
-  log("restored", [...originals.keys()].map((f) => f.replace(ROOT + "/", "")).join(", "));
+  // The C# sections leave Release binaries built from an edited Rules.cs; rebuild so the binary matches the restored source.
+  sh("dotnet", ["build", CSPROJ, "-c", "Release", "-nologo", "-v", "q"], CS);
+  log("restored and rebuilt", [...originals.keys()].map((f) => f.replace(ROOT + "/", "")).join(", "));
 }
 console.log(JSON.stringify(out, null, 1));
