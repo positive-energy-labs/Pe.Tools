@@ -28,8 +28,23 @@ export const LINK_FENCE = {
   openId: "open-sp-link",
   keyEpoch: 1,
 };
-/** The roster Revit reports while `linkSource` is loaded: host revision 9, the link at 5. */
-export const LINKED = { revision: 9, links: [{ key: LINK, fence: LINK_FENCE, revision: 5 }] };
+/** One placement of the link document at revision 5, as Revit's source read reports it. */
+export const linkPlacement = (placement: string, toHost: number[], revision = 5) => ({
+  key: LINK,
+  fence: LINK_FENCE,
+  revision,
+  placement,
+  toHost,
+});
+/** The roster Revit reports while `linkedSources` is read: host revision 9, the link at 5 placed
+ * twice (rotated and reflected), exactly as a capture records them. */
+export const LINKED = {
+  revision: 9,
+  links: [
+    linkPlacement("inst-rotated", ROTATED_LINK),
+    linkPlacement("inst-reflected", REFLECTED_LINK),
+  ],
+};
 export const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 export const hostSource = (revision: number) => ({

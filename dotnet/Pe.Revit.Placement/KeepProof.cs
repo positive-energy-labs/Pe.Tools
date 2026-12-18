@@ -11,7 +11,8 @@ namespace Pe.Revit.Placement;
 ///     between Convert and Keep refuses instead of being kept.
 /// </summary>
 internal static class KeepProof {
-    internal static ConvertedDto Converted(Document doc, IReadOnlyList<Element> members, IReadOnlyDictionary<string, double[][]> live) => new() {
+    internal static ConvertedDto Converted(Document doc, IReadOnlyList<Element> members, IReadOnlyDictionary<string, double[][]> live, string from) => new() {
+        From = from,
         Joints = Joints(members).Select(j => new[] { j.A, j.B }).ToList(),
         Geometry = members.Select(m => new MemberGeometryDto { UniqueId = m.UniqueId, Points = Geometry(m), Fingerprint = DraftIdentity.Fingerprint(doc, m) }).ToList(),
         Live = live.Select(path => new LivePathDto { Key = path.Key, Points = path.Value }).ToList()

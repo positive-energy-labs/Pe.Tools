@@ -29,10 +29,11 @@ public sealed class PlacementRefusedException(
 ///     new draft replaces. A placeholder with no stamp is never Placement's, whatever its Comments say; one whose
 ///     stamp no current record accounts for (another document, generation or no record) refuses every replacing
 ///     call instead of being guessed at.
-///     Identity is (document key, solve generation, level, system, owned UniqueIds with each member's mark, live
-///     duct size and live duct system type, target connectors, connection intent). A drag changes geometry, not identity;
-///     a duct resize or System Type change does, because Clearance sizes every run from the solve and the system refusal
-///     reads the solve's system. Fitting system type is excluded because Revit populates it read-only after commit.
+///     Identity is (document key, solve generation, level, system, owned UniqueIds with each member's mark and comments,
+///     live duct size, duct type and duct system type, target connectors, connection intent). A drag changes geometry,
+///     not identity; a duct resize, type or System Type change does, because Clearance sizes every run from the solve and
+///     the system refusal reads the solve's system, and a Comments or Mark edit is the designer's, which no replacing call
+///     may delete. Fitting system type is excluded because Revit populates it read-only after commit.
 ///     Save As re-keys the document and a copied placeholder is a draft piece outside the record, so both break it.
 ///     Derived report text is not bound, so a draft restored by Revit Undo still validates.
 /// </summary>
@@ -122,6 +123,10 @@ internal static class DraftIdentity {
         return Clear(doc);
     }
 
+    /// <summary>The placeholder content digest (<see cref="Identity" />) a converted increment was converted from, or null
+    /// for a placeholder draft, no record, or an increment that recorded none. Keep's content pin binds it.</summary>
+    internal static string? ConvertedFrom(Document doc) => Find(doc)?.Solve?.Converted?.From;
+
     /// <summary>The current draft's identity (generation and content digest) as it stands, or null without one.</summary>
     internal static PlacementDraftIdentity? Identity(Document doc) {
         var draft = Find(doc);
@@ -142,7 +147,12 @@ internal static class DraftIdentity {
         Diameter: Length(e, BuiltInParameter.RBS_CURVE_DIAMETER_PARAM),
         SystemTypeUniqueId: e is Duct && e.get_Parameter(BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() is { } system
             ? doc.GetElement(system)?.UniqueId
-            : null);
+            : null,
+        // Designer metadata and a duct's type are edits too (preland-astra-01 #4): Comments is the string Placement wrote
+        // in its own unit (TK.Tag), never rewritten by Revit; a duct's DuctType is fixed at creation. Fitting symbols stay
+        // out until a live drive proves them stable across commit (PlacementDraftMemberFingerprint).
+        Comments: e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString(),
+        TypeUniqueId: e is Duct ? doc.GetElement(e.GetTypeId())?.UniqueId : null);
 
     // What MayReplace decides on: the record as conversion left it beside the members as they stand now.
     private static PlacementDraftSnapshot Snapshot(Document doc) {

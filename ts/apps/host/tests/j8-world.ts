@@ -5,11 +5,25 @@
  * the aisle at x = 14, replace the duct with a run at x = 24 and add a pipe that crosses it.
  */
 import { encodeSolidBoxChunk, IDENTITY } from "./space-fixtures.ts";
-import { DOC, FENCE, LINK, hostSource, linkSource, snapshotOf } from "./space-snapshot-fixtures.ts";
+import {
+  DOC,
+  FENCE,
+  LINK,
+  hostSource,
+  linkPlacement,
+  linkSource,
+  snapshotOf,
+} from "./space-snapshot-fixtures.ts";
 
 export { DOC, FENCE, LINK };
 export const basis = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 export const shift = (dx: number) => [...IDENTITY.slice(0, 12), dx, 0, 0, 1];
+/** The roster Revit reports while the J8 world is read: host revision 9, the link at 5 placed east
+ * (identity) and west (30 ft), exactly as its capture records them. */
+export const J8_ROSTER = {
+  revision: 9,
+  links: [linkPlacement("east", IDENTITY), linkPlacement("west", shift(30))],
+};
 export const fan = encodeSolidBoxChunk({
   docKey: LINK,
   elementId: 101,

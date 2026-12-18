@@ -95,6 +95,9 @@ public sealed record PlacementTargetRecheck(
 
 /// <summary>
 ///     Authoritative wire outcome of one placement build action, enforcing Settled Decision #1 invariants.
+///     <see cref="Generation" /> is the draft the action left (a Solve or an automatic conversion with an intent makes a
+///     new one); <see cref="CheckedGeneration" /> is the draft its pre-mutation checks read and pinned (null when none
+///     stood, or no check ran). Generation-preserving actions leave the two equal; a replacing one may not.
 /// </summary>
 public sealed record PlacementBuildOutcome(
     PlacementBuildAction Action,
@@ -102,6 +105,7 @@ public sealed record PlacementBuildOutcome(
     PlacementBuildState State,
     string DocumentKey,
     string? Generation,
+    string? CheckedGeneration,
     bool Kept,
     bool Replaceable,
     bool DraftRetained,

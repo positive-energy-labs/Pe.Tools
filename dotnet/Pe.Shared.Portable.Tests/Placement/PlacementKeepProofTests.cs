@@ -64,10 +64,12 @@ public sealed class PlacementKeepProofTests {
         var targets = new[] { new PlacementDraftTargetFingerprint("977364", "term-uid-1", 1, Connect: true, Occupied: false) };
 
         static PlacementDraftMemberFingerprint Duct(string uid, string? mark, string? w, string? h, string? d, string? sys, bool placeholder = false) =>
-            new(uid, -2008000, mark, IsDuct: true, IsPlaceholder: placeholder, Width: w, Height: h, Diameter: d, SystemTypeUniqueId: sys);
+            new(uid, -2008000, mark, IsDuct: true, IsPlaceholder: placeholder, Width: w, Height: h, Diameter: d, SystemTypeUniqueId: sys,
+                Comments: "PEA-TK", TypeUniqueId: "duct-type-rect");
 
         static PlacementDraftMemberFingerprint Fitting(string uid, string? sys) =>
-            new(uid, -2008010, "", IsDuct: false, IsPlaceholder: null, Width: null, Height: null, Diameter: null, SystemTypeUniqueId: sys);
+            new(uid, -2008010, "", IsDuct: false, IsPlaceholder: null, Width: null, Height: null, Diameter: null, SystemTypeUniqueId: sys,
+                Comments: "PEA-TK", TypeUniqueId: null);
 
         // Stage A (inside Convert tx right after ConvertDuctPlaceholders + Regenerate): ducts have Supply Air;
         // converted tap/elbow fittings have no read-only system type yet (null).

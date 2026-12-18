@@ -11,14 +11,18 @@ namespace Pe.Shared.Portable.Tests.PlacementBuild;
 ///     increment stays replaceable (Settled Decision #1); and a pinned generation binds with or without an intent.
 ///     <c>owner-preland-3</c> — a build pinned to a rehearsed draft (generation and content digest) refuses any other
 ///     draft: a re-solve (new generation) or an edit under the same generation (new content).
+///     <c>preland-astra-01</c> — one absence rule for an intent (#1), Keep bound to the draft it was converted from (#2),
+///     a replacing action's checked generation apart from the one it made (#3), and Comments or a same-size duct type
+///     swap read as designer edits (#4).
 /// </summary>
 public sealed class PrelandPlacementDraftTests {
     private const string Duct = "duct-321", Elbow = "elbow-322", Branch = "duct-323";
     private const string G1 = "6f1a3e0c-1d2b-4c5e-8f90-a1b2c3d4e5f6", G2 = "0b9e7d6c-5a4f-4e3d-9c2b-1a0f9e8d7c6b";
 
-    private static PlacementDraftMemberFingerprint Fingerprint(string uid, bool duct = true, string? width = "1.000000") =>
+    private static PlacementDraftMemberFingerprint Fingerprint(string uid, bool duct = true, string? width = "1.000000",
+        string? comments = "PEA-TK", string? type = "duct-type-rect") =>
         new(uid, duct ? -2008000 : -2008010, $"Mark {uid}", duct, duct ? false : null, width, duct ? "0.666667" : null, null,
-            duct ? "system-type-supply" : null);
+            duct ? "system-type-supply" : null, comments, duct ? type : null);
 
     private static readonly PlacementMemberState[] Recorded = [
         new(Fingerprint(Duct), [0, 0, 9, 20, 0, 9]),
@@ -110,13 +114,13 @@ public sealed class PrelandPlacementDraftTests {
     [Test]
     public void owner_preland_1_a_pinned_generation_binds_even_when_an_intent_is_supplied() {
         var solve = new PlacementBuildRequest(PlacementBuildAction.Solve, "Level 1", IntentJson: "{\"name\":\"re-solve\"}", ExpectedGeneration: G1);
-        Mismatch(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G2, "content-g2")), "generation mismatch");
-        Mismatch(PlacementDraftRules.Pin(solve, null), "generation mismatch");
+        Mismatch(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G2, "content-g2"), null), "generation mismatch");
+        Mismatch(PlacementDraftRules.Pin(solve, null, null), "generation mismatch");
         var automatic = solve with { Action = PlacementBuildAction.Convert, Mode = PlacementBuildMode.Automatic };
-        Mismatch(PlacementDraftRules.Pin(automatic, new PlacementDraftIdentity(G2, "content-g2")), "generation mismatch");
-        Assert.That(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G1, "content-g1")), Is.Null);
+        Mismatch(PlacementDraftRules.Pin(automatic, new PlacementDraftIdentity(G2, "content-g2"), null), "generation mismatch");
+        Assert.That(PlacementDraftRules.Pin(solve, new PlacementDraftIdentity(G1, "content-g1"), null), Is.Null);
         // An unpinned request pins nothing.
-        Assert.That(PlacementDraftRules.Pin(solve with { ExpectedGeneration = null }, new PlacementDraftIdentity(G2, "content-g2")), Is.Null);
+        Assert.That(PlacementDraftRules.Pin(solve with { ExpectedGeneration = null }, new PlacementDraftIdentity(G2, "content-g2"), null), Is.Null);
     }
 
     [Test]
@@ -134,19 +138,19 @@ public sealed class PrelandPlacementDraftTests {
 
     [Test]
     public void owner_preland_3_a_build_pinned_to_a_rehearsed_draft_refuses_a_re_solved_draft() =>
-        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G2, "content-g2")), Is.Not.Null);
+        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G2, "content-g2"), null), Is.Not.Null);
 
     [Test]
     public void owner_preland_3_a_build_pinned_to_a_rehearsed_draft_refuses_the_same_generation_edited() {
-        Mismatch(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G1, "content-g1-dragged")), "content");
-        Assert.That(PlacementDraftRules.Pin(RehearsedConvert with { Mode = PlacementBuildMode.Automatic }, new PlacementDraftIdentity(G1, "content-g1-dragged")),
+        Mismatch(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G1, "content-g1-dragged"), null), "content");
+        Assert.That(PlacementDraftRules.Pin(RehearsedConvert with { Mode = PlacementBuildMode.Automatic }, new PlacementDraftIdentity(G1, "content-g1-dragged"), null),
             Is.Not.Null);
     }
 
     [Test]
     public void owner_preland_3_a_build_pinned_to_a_rehearsed_draft_converts_exactly_that_draft() {
-        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G1, "content-g1")), Is.Null);
-        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, null), Is.Not.Null, "no draft is never the rehearsed draft");
+        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, new PlacementDraftIdentity(G1, "content-g1"), null), Is.Null);
+        Assert.That(PlacementDraftRules.Pin(RehearsedConvert, null, null), Is.Not.Null, "no draft is never the rehearsed draft");
     }
 
     [Test]
@@ -165,5 +169,90 @@ public sealed class PrelandPlacementDraftTests {
             Is.Not.EqualTo(asSolved), "a resize is new content");
         Assert.That(PlacementDraftDigest.Content(binding with { Generation = Guid.Parse(G2) }, Geometry(0)),
             Is.Not.EqualTo(asSolved), "a re-solve is new content");
+    }
+    // ── preland-astra-01 ──────────────────────────────────────────────────────────────────────────────────────────
+
+    [TestCase("")]
+    [TestCase("  ")]
+    [TestCase("\t\n")]
+    public void preland_astra_1_a_blank_intent_is_refused_never_read_as_no_solve(string blank) {
+        foreach (var (action, mode) in new[] {
+                     (PlacementBuildAction.Convert, PlacementBuildMode.Automatic), (PlacementBuildAction.Convert, PlacementBuildMode.Manual),
+                     (PlacementBuildAction.Solve, PlacementBuildMode.Manual), (PlacementBuildAction.Keep, PlacementBuildMode.Manual)
+                 }) {
+            var shape = PlacementBuildRules.ValidateRequestShape(new PlacementBuildRequest(action, "Level 1", mode, IntentJson: blank));
+            Assert.That(shape, Does.Contain("intentJson is blank"), $"{mode} {action} admitted a blank intent");
+        }
+        Assert.That(PlacementBuildRules.ValidateIntentPresence(blank), Is.Not.Null, "a rehearsal recipe shares the rule");
+        Assert.That(PlacementBuildRules.ValidateIntentPresence(null), Is.Null, "null is the one spelling of no intent");
+        Assert.That(PlacementBuildRules.ValidateRequestShape(new PlacementBuildRequest(PlacementBuildAction.Convert, "Level 1", PlacementBuildMode.Automatic)), Is.Null);
+        Assert.Throws<PlacementIntentException>(() => PlacementBuildPlan.Of(new PlacementBuildRequest(PlacementBuildAction.Convert, "Level 1", IntentJson: blank)),
+            "the plan never decodes a blank intent as absent");
+    }
+
+    private static readonly PlacementBuildRequest RehearsedKeep = new(PlacementBuildAction.Keep, "Level 1",
+        ExpectedGeneration: G1, ExpectedDraftDigest: "content-g1");
+
+    /// <summary>The converted increment under generation G1: its own content is never the placeholders' content.</summary>
+    private static readonly PlacementDraftIdentity ConvertedG1 = new(G1, "converted-content-g1");
+
+    [Test]
+    public void preland_astra_2_keep_citing_a_rehearsal_keeps_only_an_increment_converted_from_the_rehearsed_draft() {
+        // Rehearse A, drag a placeholder (same generation), convert without citing the run, Keep citing A: refused.
+        Mismatch(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: "content-g1-dragged"), "converted from other content");
+        // An increment that recorded no lineage cannot prove which draft it came from.
+        Mismatch(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: null), "lineage unproven");
+        // Converted from exactly the rehearsed draft: admitted, though its own content is not the placeholders'.
+        Assert.That(PlacementDraftRules.Pin(RehearsedKeep, ConvertedG1, convertedFrom: "content-g1"), Is.Null);
+        // A re-solve is still refused by generation.
+        Mismatch(PlacementDraftRules.Pin(RehearsedKeep, new PlacementDraftIdentity(G2, "converted-content-g2"), "content-g1"), "generation mismatch");
+        // Keep citing no rehearsal pins no content.
+        Assert.That(PlacementDraftRules.Pin(RehearsedKeep with { ExpectedDraftDigest = null }, ConvertedG1, null), Is.Null);
+        // Convert still binds the live placeholders, not a lineage.
+        Mismatch(PlacementDraftRules.Pin(RehearsedConvert, ConvertedG1, convertedFrom: "content-g1"), "content");
+    }
+
+    [Test]
+    public void preland_astra_3_a_replacing_outcome_keeps_the_checked_generation_apart_from_the_one_it_made() {
+        var recheck = new PlacementTargetRecheck(true, "doc-key", true, true, true, []);
+        var solved = PlacementBuildRules.DraftedOutcome(PlacementBuildMode.Manual, "doc-key", G2, checkedGeneration: G1, recheck, true, "SOLVED");
+        Assert.That((solved.Generation, solved.CheckedGeneration), Is.EqualTo((G2, G1)));
+        var settings = new JsonSerializerSettings { ContractResolver = new CamelCasePropertyNamesContractResolver() };
+        Assert.That(JsonConvert.SerializeObject(solved, settings), Does.Contain($"\"checkedGeneration\":\"{G1}\""));
+    }
+
+    [Test]
+    public void preland_astra_4_a_comments_only_edit_refuses_replacement_naming_it() {
+        var edited = Refused(With(0, new(Fingerprint(Duct, comments: "designer: keep this run"), Recorded[0].Geometry)) with { IdentityIntact = false },
+            PlacementFailureKind.DraftEdited, Duct);
+        Assert.That(edited.Reason, Does.Contain("re-commented"));
+        // A fitting's Comments are the designer's too.
+        Assert.That(Refused(With(1, new(Fingerprint(Elbow, duct: false, comments: "hold"), Recorded[1].Geometry)) with { IdentityIntact = false },
+            PlacementFailureKind.DraftEdited, Elbow).Reason, Does.Contain("re-commented"));
+    }
+
+    [Test]
+    public void preland_astra_4_a_same_size_duct_type_swap_refuses_replacement_naming_it() {
+        var edited = Refused(With(2, new(Fingerprint(Branch, type: "duct-type-rect-smooth"), Recorded[2].Geometry)) with { IdentityIntact = false },
+            PlacementFailureKind.DraftEdited, Branch);
+        Assert.That(edited.Reason, Does.Contain("changed type"));
+    }
+
+    [Test]
+    public void preland_astra_4_comments_and_duct_type_move_the_identity_digest_so_keep_refuses_them_too() {
+        var binding = new PlacementDraftBinding("doc-key", Guid.Parse(G1), "level", "system",
+            [new PlacementDraftTargetFingerprint("55", "terminal-55", 1, true, false)],
+            [Fingerprint(Duct), Fingerprint(Elbow, duct: false), Fingerprint(Branch)]);
+        var asConverted = PlacementDraftDigest.Compute(binding);
+        PlacementDraftBinding Edit(int i, PlacementDraftMemberFingerprint now) =>
+            binding with { Members = binding.Members.Select((m, j) => j == i ? now : m).ToArray() };
+        Assert.That(PlacementDraftDigest.Compute(Edit(0, Fingerprint(Duct, comments: "designer note"))), Is.Not.EqualTo(asConverted), "duct Comments");
+        Assert.That(PlacementDraftDigest.Compute(Edit(1, Fingerprint(Elbow, duct: false, comments: "designer note"))), Is.Not.EqualTo(asConverted), "fitting Comments");
+        Assert.That(PlacementDraftDigest.Compute(Edit(2, Fingerprint(Branch, type: "duct-type-rect-smooth"))), Is.Not.EqualTo(asConverted), "duct type");
+        // Keep decides on the record digest: an edit it moves is refused, the increment left recorded and replaceable.
+        var keep = PlacementKeepRules.Decide(new PlacementKeepEvidence([Duct, Elbow, Branch], [Duct, Elbow, Branch], IdentityIntact: false, [], Joints, Joints,
+            [new PlacementClearanceReading("trunk", PlacementClearanceVerdict.Clear)]));
+        Assert.That(keep, Is.InstanceOf<PlacementKeepDecision.Refused>());
+        Assert.That(((PlacementKeepDecision.Refused)keep).Reason, Does.Contain("re-commented"));
     }
 }

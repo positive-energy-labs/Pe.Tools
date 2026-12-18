@@ -26,6 +26,7 @@ import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256 } from "../ports.ts";
 import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
+import { sourceSchema } from "./sources.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
@@ -47,18 +48,6 @@ const instantSchema = z
   .refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value, {
     message: "observedAt must be a canonical ISO-8601 UTC instant",
   });
-const placementSchema = z.strictObject({
-  hostDocumentKey: documentKeySchema,
-  linkUniqueId: z.string().min(1).nullable(),
-});
-const sourceSchema = z.strictObject({
-  placement: placementSchema,
-  /** Present exactly when the source was loaded and read; the full SDK basis it was read at. */
-  basis: documentBasisSchema.nullable(),
-  availability: z.enum(["loaded", "unloaded", "unavailable"]),
-  toHost: z.array(z.number().refine(Number.isFinite)).length(16),
-  openWorksets: z.string(),
-});
 const chunkSchema = blobRefSchema.extend({
   sourceDocumentKey: documentKeySchema,
   uniqueId: z.string().min(1),

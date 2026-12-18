@@ -48,10 +48,15 @@ const overlaps = (a: Aabb, b: Aabb) =>
 
 /** A host-only model: the roster reports no link loaded. */
 const HOST_ONLY = { roster: () => ({ revision: 9, links: [] }) };
-/** The roster Revit reports: host revision 9 and the link at `state.link`, or none loaded. */
+/** The sources Revit reports: host revision 9 and the link placement (`inst-a`) loaded at
+ * `state.link`, or still placed but unloaded (as a capture records it) when null. */
 const linkRoster = (state: { link: number | null }) => (): RosterState => ({
   revision: 9,
-  links: state.link === null ? [] : [{ key: LINK, fence: LINK_FENCE, revision: state.link }],
+  links: [
+    state.link === null
+      ? { key: LINK, fence: LINK_FENCE, revision: 5, unloaded: true }
+      : { key: LINK, fence: LINK_FENCE, revision: state.link },
+  ],
 });
 /** The one link placement, at a given link revision, loaded or left unloaded. */
 const linkAt = (revision: number, loaded = true) => ({
@@ -480,7 +485,7 @@ test("own-astra-history-standing / Fable C: a live gap withdraws the saved answe
       await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5)]));
       expect(outcome(await ask())).toEqual([200, "answered", "full-clear"]);
       const p1 = await h.point();
-      // The link is unloaded now (gone from the roster): the same live question can only name that gap.
+      // The link is unloaded now (still placed, no document read): the live question can only name that gap.
       state.link = null;
       await h.live.rosterChanged();
       await h.capture(capture(box(0, 40), [hostSource(9), linkAt(5, false)]));

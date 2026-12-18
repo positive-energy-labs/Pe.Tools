@@ -5,10 +5,11 @@
  * - A dated or proposed ask (exact observation, basis, History point or alternative revision)
  *   uses only retained evidence, regardless of which documents are open.
  * - A live ask names only its document. With that document open, the host binds its model state
- *   now (`live-state.ts`: its exact opening and revision, and the links Revit reads loaded in
- *   it), and asks the engine over the active captures of exactly that state, or with zero evidence
+ *   now (`live-state.ts`: its exact opening and revision, and every source Revit reads in it),
+ *   and asks the engine over the active captures of exactly that state, or with zero evidence
  *   when none stands for it. A capture taken before this ask stands only while Revit reads the
- *   same links; one this ask acquired was read now. Captures of another state are never consulted,
+ *   same sources; one this ask acquired (by its own observation ID) was read now. Captures of
+ *   another state are never consulted,
  *   even at an unchanged host revision. When the engine
  *   answers `outside-reach` with `neededBox` and/or `neededFocus`, the host fulfills that exact need
  *   through bounded `revit.detail.space-scene` slices (resuming on `slice-budget` until covered,
@@ -147,6 +148,8 @@ const acquire = Effect.fn("Space.acquire")(function* (
   supersedes: readonly string[],
 ) {
   const read = yield* RevitRead;
+  /** The captures this acquisition committed: the only ones it may vouch for as read now. */
+  const acquired: string[] = [];
   let prevDeferred: number | null = null;
   let activeSupersedes = supersedes;
   for (let slice = 0; slice < MAX_ACQUISITION_SLICES; slice++) {
@@ -163,6 +166,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
       .pipe(Effect.provide(FeedDepsNoopLayer));
     const ingested = yield* ingestSpaceStaging(answer.body as unknown, activeSupersedes);
     const ingestedId = evidenceOf(ingested)?.observationId ?? null;
+    if (typeof ingestedId === "string" && ingestedId.length > 0) acquired.push(ingestedId);
 
     const parsed = sliceCompletenessSchema.safeParse(answer.body);
     const completeness = parsed.success ? parsed.data.scene?.completeness : null;
@@ -172,6 +176,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
     prevDeferred = deferred;
     activeSupersedes = typeof ingestedId === "string" && ingestedId.length > 0 ? [ingestedId] : [];
   }
+  return acquired;
 });
 
 /** True when a scene answer came from an incomplete capture (deferred elements), not projection triangle truncation. */
@@ -279,10 +284,11 @@ const askLive = Effect.fn("Space.askLive")(function* (
 ) {
   const { open, host: basis } = state;
   const store = yield* SpaceObservations;
-  // What this ask acquires was read now, whatever Revit can report of its links.
-  const since = yield* store.committedThrough;
+  // What this ask acquired was read now, whatever Revit can report of its sources: exactly the
+  // observation IDs its own acquisitions returned, never another commit that landed meanwhile.
+  const acquired = new Set<string>();
   const ask = Effect.fn("Space.askAtBasis")(function* (allowZeroEvidencePlan: boolean) {
-    const fresh = (yield* store.getByBasis(basis)).filter((r) => r.commitSeq > since);
+    const fresh = (yield* store.getByBasis(basis)).filter((r) => acquired.has(r.observationId));
     const attested = yield* capturesNow(state);
     const now = activeSet([
       ...attested,
@@ -321,7 +327,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
     if (conflict) repaired = true;
-    yield* acquire(open, capture, conflict ?? []);
+    for (const id of yield* acquire(open, capture, conflict ?? [])) acquired.add(id);
     current = yield* ask(false);
   }
   return current;

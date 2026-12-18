@@ -316,6 +316,78 @@ public sealed class PlacementBuildProofTests {
             return d => d.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).AsDouble().ToString("F6");
         });
 
+    // preland-astra-01 #4: designer metadata and a same-size duct type swap are edits a replacing call never deletes.
+    [Test]
+    public void Re_solving_a_converted_increment_after_a_designer_comment_refuses_and_keeps_the_comment(UIApplication ui) =>
+        EditedIncrementSurvives(ui, PlacementBuildAction.Solve, PlacementBuildMode.Manual, (_, duct) => {
+            Assert.That(duct.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set("designer: hold this run"), Is.True);
+            return d => d.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).AsString();
+        });
+
+    [Test]
+    public void Re_solving_a_converted_increment_after_a_same_size_duct_type_swap_refuses_and_keeps_the_type(UIApplication ui) =>
+        EditedIncrementSurvives(ui, PlacementBuildAction.Solve, PlacementBuildMode.Manual, (_, duct) => {
+            var width = duct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).AsDouble();
+            var swap = duct.DuctType.Duplicate("Pe proof same-size swap");
+            duct.ChangeTypeId(swap.Id);
+            Assert.That(duct.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM).AsDouble(), Is.EqualTo(width).Within(1e-9), "same size");
+            return d => d.GetTypeId().Value().ToString();
+        });
+
+    [Test]
+    public void Keep_refuses_a_converted_increment_whose_comments_the_designer_edited(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var (docKey, levelKey, converted) = ConvertTrunk(f);
+        var uid = converted.PlacedUniqueIds.First(u => f.Doc.GetElement(u) is Duct);
+        f.Edit(() => Assert.That(f.Doc.GetElement(uid).get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Set("designer note"), Is.True));
+        var before = f.Snapshot();
+        var kept = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Keep, levelKey, ExpectedDocumentKey: docKey, ExpectedGeneration: converted.Generation));
+        Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Refused), kept.Report);
+        Assert.That(kept.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft), kept.Reason);
+        Assert.That(kept.Reason, Does.Contain("re-commented"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "a refused Keep changes nothing");
+        Assert.That(f.Doc.GetElement(uid).get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).AsString(), Is.EqualTo("designer note"),
+            "Keep never overwrites the designer's comment with its kept tag");
+    }
+
+    // preland-astra-01 #2: rehearse A, drag a placeholder (same generation), convert without citing the run, then Keep
+    // citing A refuses: the increment records the placeholder content it was converted from, and it is not A.
+    [Test]
+    public void Keep_citing_a_rehearsed_draft_keeps_only_an_increment_converted_from_that_draft(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var levelKey = f.Level.Id.Value().ToString();
+        var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
+        Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted), solved.Report);
+        var rehearsed = DuctPlacer.CurrentDraft(f.Doc)!;   // what a convert-the-current-draft rehearsal records
+        f.Edit(() => ElementTransformUtils.MoveElement(f.Doc, f.Placeholders.First().Id, new XYZ(0, 0.5, 0)));
+        var dragged = DuctPlacer.CurrentDraft(f.Doc)!;
+        Assert.That(dragged.Generation, Is.EqualTo(rehearsed.Generation), "a drag keeps the generation");
+        Assert.That(dragged.Digest, Is.Not.EqualTo(rehearsed.Digest), "a drag is new content");
+
+        var converted = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Convert, levelKey, PlacementBuildMode.Manual, ExpectedDocumentKey: docKey, ExpectedGeneration: solved.Generation));
+        Assert.That(converted.State, Is.EqualTo(PlacementBuildState.Converted), converted.Report);
+        var before = f.Snapshot();
+
+        var citing = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Keep, levelKey, ExpectedDocumentKey: docKey,
+            ExpectedGeneration: rehearsed.Generation, ExpectedDraftDigest: rehearsed.Digest));
+        Assert.That(citing.State, Is.EqualTo(PlacementBuildState.Refused), citing.Report);
+        Assert.That(citing.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft), citing.Reason);
+        Assert.That(citing.Reason, Does.Contain("converted from other content"));
+        Assert.That(f.Snapshot(), Is.EqualTo(before), "the refused Keep changes nothing");
+        Assert.That(f.Record, Is.Not.Null, "the increment stays recorded and replaceable");
+
+        // The lineage it does record (read across conversion and commit) is what Keep binds.
+        var lineage = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
+            PlacementBuildAction.Keep, levelKey, ExpectedDocumentKey: docKey,
+            ExpectedGeneration: dragged.Generation, ExpectedDraftDigest: dragged.Digest));
+        Assert.That(lineage.State, Is.EqualTo(PlacementBuildState.Kept), lineage.Reason ?? lineage.Report);
+    }
+
     [Test]
     public void Re_solving_an_unchanged_converted_increment_replaces_it(UIApplication ui) {
         using var f = new PlacementFixture(ui);
@@ -324,6 +396,9 @@ public sealed class PlacementBuildProofTests {
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
             IntentJson: f.Intent(y: 3), ExpectedDocumentKey: docKey, ExpectedGeneration: converted.Generation));
         Assert.That(replaced.State, Is.EqualTo(PlacementBuildState.Drafted), replaced.Report);
+        // preland-astra-01 #3: the pinned replacement names the draft it checked apart from the one it made.
+        Assert.That(replaced.CheckedGeneration, Is.EqualTo(converted.Generation));
+        Assert.That(replaced.Generation, Is.Not.EqualTo(converted.Generation));
         Assert.That(converted.PlacedUniqueIds.Select(u => f.Doc.GetElement(u)), Is.All.Null, "the unchanged increment was replaced");
         Assert.That(f.Real, Is.Empty);
         Assert.That(f.Placeholders, Is.Not.Empty);

@@ -12,7 +12,9 @@
  * `Pe.Space.Runner`) whose scripted roster speaks exactly as beta.248 does; the links loaded in the
  * host are what Revit answers to `revit.detail.space-status`. Host-only, RVT-linked and IFC-linked
  * models reuse, seal and compare; a link that moves while the host revision stands never lets the
- * older capture stand (`own-cut-astra-live-link`).
+ * older capture stand (`own-cut-astra-live-link`). Nor does a link placement translated, or a second
+ * placement of the same link document, while every revision stands; and a loaded row Revit reports
+ * without its basis attests nothing (`preland-astra-01` #5).
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -31,6 +33,9 @@ interface Link {
   readonly revision: number;
   readonly placement: string;
   readonly kind: "RevitLink" | "IfcLink";
+  readonly toHost?: number[];
+  /** `false`: Revit reports this loaded placement without the basis a capture needs. */
+  readonly basis?: false;
 }
 const linkFence = (openId: string) => ({ incarnationId: FENCE.incarnationId, openId, keyEpoch: 1 });
 /** Cleremont: six loaded RVT links (a site and five cabin types, two placed twice). */
@@ -60,9 +65,14 @@ const linkSource = (link: Link) => ({
     opening: link.fence,
     basis: { key: link.key, source: link.key, fence: link.fence, revision: link.revision },
   },
-  toHost: IDENTITY,
+  toHost: link.toHost ?? IDENTITY,
   availability: "loaded",
   openWorksets: "",
+});
+/** `link` translated by `dx` feet in the host: another placement transform, the same revisions. */
+const moved = (link: Link, dx: number): Link => ({
+  ...link,
+  toHost: [...IDENTITY.slice(0, 12), dx, 0, 0, 1],
 });
 
 let clock = 0;
@@ -253,6 +263,92 @@ test("own-cut-astra-live-link · IFC: the link moves while the host revision sta
     const gapped = await h.compareLive((await h.seal()).id);
     expect(gapped.left.side.basisId, "a point sealed blind attests no model state").toBeNull();
     expect(gapped.right.side.gaps).toEqual([
+      {
+        subject: "Space evidence",
+        reason: expect.stringMatching(/Revit could not report the links loaded/),
+      },
+    ]);
+  } finally {
+    await h.live.close();
+  }
+}, 120_000);
+
+/** A first ask captures; the same ask then reuses it while Revit reads the same sources. */
+async function capturedAndReused(h: Awaited<ReturnType<typeof linkedHost>>) {
+  const first = await h.ask({ documentKey: DOC, question: probe });
+  expect([...verdict(first), first.captures]).toEqual([200, "answered", "full-clear", 1]);
+  const again = await h.ask({ documentKey: DOC, question: probe });
+  expect([...verdict(again), again.captures]).toEqual([200, "answered", "full-clear", 0]);
+  const basisId = (await h.compareLive((await h.seal()).id)).left.side.basisId;
+  expect(basisId).toEqual(expect.stringMatching(/^[0-9a-f]{64}$/));
+  return { first, basisId };
+}
+
+test("preland-astra-01 #5 · a link translated while host and link revisions stand never lets the older capture stand", async () => {
+  const model = { links: [CHADDS_IFC] as Link[] | null };
+  const h = await linkedHost(model);
+  try {
+    const { first, basisId } = await capturedAndReused(h);
+    // Revit moves the IFC link 12 ft: no document revision changes, only its placement transform.
+    model.links = [moved(CHADDS_IFC, 12)];
+    const again = await h.ask({ documentKey: DOC, question: probe });
+    expect([...verdict(again), again.captures], "the moved link is re-read").toEqual([
+      200,
+      "answered",
+      "full-clear",
+      1,
+    ]);
+    expect(again.provenance.observationIds).not.toEqual(first.provenance.observationIds);
+    const cmp = await h.compareLive((await h.seal()).id);
+    expect(cmp.left.side.basisId, "the seal names the moved state").not.toBe(basisId);
+    expect(cmp.right.side.basisId).toBe(cmp.left.side.basisId);
+  } finally {
+    await h.live.close();
+  }
+}, 120_000);
+
+test("preland-astra-01 #5 · a second placement of the same link document never lets the one-placement capture stand", async () => {
+  const model = { links: [CHADDS_IFC] as Link[] | null };
+  const h = await linkedHost(model);
+  try {
+    const { first, basisId } = await capturedAndReused(h);
+    // The same IFC document is placed again (a new instance, same document, revision and opening).
+    model.links = [CHADDS_IFC, { ...moved(CHADDS_IFC, 40), placement: "a3643175-ifc-2" }];
+    const again = await h.ask({ documentKey: DOC, question: probe });
+    expect([...verdict(again), again.captures], "the second placement is read").toEqual([
+      200,
+      "answered",
+      "full-clear",
+      1,
+    ]);
+    expect(again.provenance.observationIds).not.toEqual(first.provenance.observationIds);
+    expect(
+      again.provenance.sources.filter((s: any) => s.placement.linkUniqueId).length,
+      "both placements are recorded",
+    ).toBe(2);
+    const cmp = await h.compareLive((await h.seal()).id);
+    expect(cmp.left.side.basisId).not.toBe(basisId);
+    expect(cmp.right.side.basisId).toBe(cmp.left.side.basisId);
+  } finally {
+    await h.live.close();
+  }
+}, 120_000);
+
+test("preland-astra-01 #5 · a loaded link Revit reports without its basis attests no capture", async () => {
+  const model = { links: [CHADDS_IFC] as Link[] | null };
+  const h = await linkedHost(model);
+  try {
+    await capturedAndReused(h);
+    // Revit reads the link loaded but cannot say at which basis: the reading is incomplete.
+    model.links = [{ ...CHADDS_IFC, basis: false }];
+    const blind = await h.ask({ documentKey: DOC, question: probe });
+    expect(blind.captures, "no older capture stands for an incomplete reading").toBeGreaterThan(0);
+    const cmp = await h.compareLive((await h.seal()).id);
+    expect(
+      cmp.left.side.basisId,
+      "a point sealed over an incomplete reading attests nothing",
+    ).toBeNull();
+    expect(cmp.right.side.gaps).toEqual([
       {
         subject: "Space evidence",
         reason: expect.stringMatching(/Revit could not report the links loaded/),

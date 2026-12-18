@@ -7,17 +7,19 @@
  * each loaded link with its own opening and revision). The SDK roster cannot say which links are
  * loaded: its inventory stream carries top-level documents only, each with `hosts: []`, and never a
  * row for a loaded RVT or IFC link (SDK `0.1.0-beta.248` `BridgeApplication.CaptureDocuments`; links
- * live only in the in-process identity snapshot). So link state is read from Revit once per bound
+ * live only in the in-process identity snapshot). So source state is read from Revit once per bound
  * state, and a capture stands for now only when it was read at that host basis with exactly those
- * loaded links. The host revision alone is not proof of link state: Revit re-admits a reloaded or
- * unloaded link on idle with a new opening and no host change (`ev/j2` link-change probe). A link
- * read that fails, or that reports another host basis than the roster, attests no capture at all.
+ * sources, compared whole as C# `SameSources` does: every placement with its basis, transform and
+ * open worksets. Revisions alone are not proof of link state: Revit re-admits a reloaded or
+ * unloaded link on idle with a new opening and no host change (`ev/j2` link-change probe), and a
+ * link moved or placed again changes no revision at all (preland-astra-01 #5). A source read that
+ * fails, reports another host basis than the roster, or carries a row a capture could not record
+ * attests no capture at all.
  *
  * Portable: no Node module.
  */
 import {
   canonicalRouteInput,
-  documentBasisSchema,
   type DocumentBasisRef,
   type DocumentKey,
   type HistoryPoint,
@@ -37,6 +39,7 @@ import {
   spaceObservationManifestSchema,
   type SpaceObservationRecord,
 } from "./observations.ts";
+import { completeSource, sourceObservationSchema, sourceReadingOf, sourcesKey } from "./sources.ts";
 
 /** The exact host basis of an open document, as the roster reports it. */
 const basisOfOpen = (open: FleetDocument): DocumentBasisRef => ({
@@ -103,14 +106,8 @@ export const liveModelState = (
   return { kind: "open", open, host: basisOfOpen(open) };
 };
 
-/** One source as Revit reads it now (C# `SourceObservation`, the part that binds a capture). */
-const sourceNowSchema = z.looseObject({
-  placement: z.looseObject({ linkUniqueId: z.string().min(1).nullish() }),
-  availability: z.string(),
-  revision: z.looseObject({ basis: documentBasisSchema.nullish() }).nullish(),
-});
 const statusSchema = z.looseObject({
-  evidence: z.looseObject({ sources: z.array(sourceNowSchema).min(1) }),
+  evidence: z.looseObject({ sources: z.array(sourceObservationSchema).min(1) }),
 });
 
 /**
@@ -149,36 +146,36 @@ export const liveSourcesLayer = Layer.effect(
 const sameBasis = (a: DocumentBasisRef, b: DocumentBasisRef) =>
   canonicalRouteInput(a) === canonicalRouteInput(b);
 
-/** One link read per bound state: every capture it weighs is weighed against the same reading. */
-const readLinks = new WeakMap<LiveModelState, ReadonlyArray<DocumentBasisRef> | null>();
+/** One source read per bound state: every capture it weighs is weighed against the same reading. */
+const readSources = new WeakMap<LiveModelState, string | null>();
 
 /**
- * Every link loaded in the open host as Revit reads it now, each at its own basis; null when Revit
- * cannot say, or says the host is at another basis than the roster (a change not yet delivered).
+ * Every source of the open host as Revit reads it now (`sourcesKey`: the host and each link
+ * placement, loaded or not, with its basis, transform and open worksets); null when Revit cannot
+ * say, reports another host basis than the roster (a change not yet delivered), or reports any row
+ * a capture could not record (a loaded source with no basis, a repeated placement, a placement in
+ * another host). An incomplete reading attests nothing: no row is ever dropped to make it match.
  */
-export const linksNow = Effect.fn("Space.linksNow")(function* (state: LiveModelState) {
-  const read = readLinks.get(state);
+export const sourcesNow = Effect.fn("Space.sourcesNow")(function* (state: LiveModelState) {
+  const read = readSources.get(state);
   if (read !== undefined) return read;
   const status = statusSchema.safeParse(yield* (yield* LiveSources)(state.open));
-  const sources = status.success ? status.data.evidence.sources : null;
-  const host = sources?.filter((s) => s.placement.linkUniqueId == null) ?? [];
-  const links =
-    sources &&
+  const rows = status.success ? status.data.evidence.sources.map(sourceReadingOf) : null;
+  const host = rows?.filter((s) => s.placement.linkUniqueId === null) ?? [];
+  const placements = new Set(rows?.map((s) => canonicalRouteInput(s.placement)));
+  const now =
+    rows &&
+    rows.every(completeSource) &&
+    placements.size === rows.length &&
+    rows.every((s) => s.placement.hostDocumentKey === state.host.key) &&
     host.length === 1 &&
-    host[0]!.revision?.basis &&
-    sameBasis(host[0]!.revision.basis, state.host)
-      ? sources.flatMap((s) =>
-          s.placement.linkUniqueId != null && s.availability === "loaded" && s.revision?.basis
-            ? [s.revision.basis]
-            : [],
-        )
+    host[0]!.basis &&
+    sameBasis(host[0]!.basis, state.host)
+      ? sourcesKey(rows)
       : null;
-  readLinks.set(state, links);
-  return links;
+  readSources.set(state, now);
+  return now;
 });
-
-const linkSet = (links: ReadonlyArray<DocumentBasisRef>) =>
-  canonicalRouteInput([...new Set(links.map((l) => canonicalRouteInput(l)))].sort());
 
 /**
  * Every capture of exactly this state (optionally committed at or below `through`), all model
@@ -193,11 +190,10 @@ export const capturesNow = Effect.fn("Space.capturesNow")(function* (
   const atHost = (yield* store.getByBasis(state.host)).filter(
     (r) => through === undefined || r.commitSeq <= through,
   );
-  // Nothing captured at this host basis needs no link read.
+  // Nothing captured at this host basis needs no source read.
   if (atHost.length === 0) return [];
-  const links = yield* linksNow(state);
-  if (links === null) return [];
-  const want = linkSet(links);
+  const want = yield* sourcesNow(state);
+  if (want === null) return [];
   const attested: SpaceObservationRecord[] = [];
   for (const basisId of new Set(atHost.map((r) => r.basisId))) {
     const first = atHost.find((r) => r.basisId === basisId)!;
@@ -210,11 +206,9 @@ export const capturesNow = Effect.fn("Space.capturesNow")(function* (
             ),
           ).data
         : undefined;
-    // Loaded links only: an unloaded placement has no basis, as Revit reads it now.
-    const read = manifest?.sources.flatMap((s) =>
-      s.placement.linkUniqueId !== null && s.basis ? [s.basis] : [],
-    );
-    if (read && linkSet(read) === want)
+    // Every placement compared whole (C# `SameSources`): a moved, repeated or re-admitted link is
+    // another model state even while every document revision stands.
+    if (manifest && sourcesKey(manifest.sources) === want)
       attested.push(...atHost.filter((r) => r.basisId === basisId));
   }
   return attested;
@@ -284,11 +278,11 @@ export const lastCaptured = Effect.fn("Space.lastCaptured")(function* (document:
 export const notCaptured = (
   state: LiveModelState,
   last: SpaceObservationRecord | null,
-  /** `linksNow(state)`: the links Revit reads loaded now, or null when it cannot say. */
-  links: ReadonlyArray<DocumentBasisRef> | null,
+  /** `sourcesNow(state)`: the sources Revit reads now, or null when it cannot say. */
+  sources: string | null,
 ) => {
   const open = `revision ${state.host.revision} (opening ${state.host.fence.openId})`;
-  if (links === null)
+  if (sources === null)
     return `Revit could not report the links loaded in the open model at ${open}; no capture stands for it.`;
   const since = last
     ? `the last capture is revision ${last.host.revision} of opening ${last.host.fence.openId}, read ${last.observedAt}${

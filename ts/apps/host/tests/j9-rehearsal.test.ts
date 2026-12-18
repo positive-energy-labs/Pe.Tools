@@ -144,7 +144,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
       doc: DOC,
       fence: FENCE,
       sessions: true,
-      // The link the J8 world's captures read is loaded at revision 5: the roster says so.
+      // The link `occupiedSnapshot` reads is loaded at revision 5, placed rotated and reflected.
       roster: () => LINKED,
       reply: (key, body) => {
         if (key.startsWith("revit.detail.space-")) return pendingScene;

@@ -8,6 +8,7 @@ export const converted = (documentKey: string): PlacementBuild.Res.Response => (
   mode: "manual",
   state: "converted",
   generation: "5fd7c190-a139-49c7-a1ba-b5b0d7b6e4a0",
+  checkedGeneration: "5fd7c190-a139-49c7-a1ba-b5b0d7b6e4a0",
   kept: false,
   replaceable: true,
   draftRetained: false,

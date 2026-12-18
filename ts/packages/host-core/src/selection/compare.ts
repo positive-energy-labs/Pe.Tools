@@ -50,7 +50,7 @@ import { sha256Hex } from "../sha256.ts";
 import {
   activeSet,
   capturesNow,
-  linksNow,
+  sourcesNow,
   lastCaptured,
   liveModelState,
   notCaptured,
@@ -351,7 +351,7 @@ const liveSide = Effect.fn("Compare.live")(function* (
     gaps.push({
       subject: "Space evidence",
       reason: state
-        ? notCaptured(state, last, yield* linksNow(state))
+        ? notCaptured(state, last, yield* sourcesNow(state))
         : `No capture of ${document} is stored.`,
     });
   const basisId = now[0]?.basisId ?? null;

@@ -15,6 +15,19 @@ const mode = definition<"mode">("PlacementBuildMode");
 const observationId = z.string().regex(/^[0-9a-f]{64}$/);
 const alternative = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() });
 
+/**
+ * The one absence rule for a placement intent, shared by a build, a rehearsal recipe and the recipe
+ * the host keeps (C# `PlacementBuildRules.ValidateIntentPresence`): absent is null or omitted; a
+ * present intent is non-blank. A blank string would read as "no solve" in Revit and as an intent
+ * here, skipping the draft pins of a build that cites a convert-current-draft rehearsal.
+ */
+export const placementIntentJsonSchema = z
+  .string()
+  .refine(
+    (s) => s.trim() !== "",
+    "intentJson is blank: omit it for no solve, or pass intent JSON.",
+  );
+
 /** The host supplies expectedDocumentKey from the selected opening. Evidence stays on the host.
  * A build that cites a rehearsal names no design of its own: it builds the rehearsal's recipe, so
  * `level`, `intentJson`, `expectedTerminalIds` and `expectedGeneration` come only from a build
@@ -24,7 +37,7 @@ export const placementBuildInputSchema = z.strictObject({
   action,
   mode: mode.optional(),
   level: z.string().trim().min(1).nullish(),
-  intentJson: z.string().nullish(),
+  intentJson: placementIntentJsonSchema.nullish(),
   expectedTerminalIds: z.array(z.int()).nullish(),
   expectedGeneration: z.string().nullish(),
   alternative: alternative.nullish(),
@@ -52,7 +65,10 @@ const outcomeReceipt = z.strictObject({
   mode,
   action,
   state: definition<"state">("PlacementBuildState"),
+  /** The draft the action left; a Solve or an automatic conversion with an intent makes a new one. */
   generation: z.string().nullable(),
+  /** The draft Revit's pre-mutation checks read and pinned: what a replacing action replaced. */
+  checkedGeneration: z.string().nullable(),
   kept: z.boolean(),
   replaceable: z.boolean(),
   draftRetained: z.boolean(),

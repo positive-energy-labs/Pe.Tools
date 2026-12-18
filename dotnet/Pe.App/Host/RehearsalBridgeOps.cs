@@ -6,6 +6,7 @@ using Pe.Revit.Rehearsal;
 using Pe.Revit.Space;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Ducts;
+using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Space;
 
@@ -118,9 +119,12 @@ internal static class RehearsalBridgeOps {
                 if (request.Placement is null || string.IsNullOrWhiteSpace(request.Placement.Level))
                     throw BridgeOperationExceptions.BadRequest("placement-commit rehearsal requires placement.level.");
                 var placement = request.Placement;
+                // One absence rule with the build (PlacementBuildRules.ValidateIntentPresence): null is no solve, blank refuses.
+                if (PlacementBuildRules.ValidateIntentPresence(placement.IntentJson) is { } blankIntent)
+                    throw BridgeOperationExceptions.BadRequest($"placement-commit rehearsal: {blankIntent}");
                 // A recipe that converts the current draft records which draft it converted (generation and content,
                 // read before the group opens); a build citing this run is pinned to exactly that draft.
-                var rehearsedDraft = string.IsNullOrWhiteSpace(placement.IntentJson) && placement.ConvertDraft
+                var rehearsedDraft = placement.IntentJson is null && placement.ConvertDraft
                     ? DuctPlacer.CurrentDraft(doc)
                     : null;
                 var spec = new RehearsalRunSpec(
@@ -142,8 +146,8 @@ internal static class RehearsalBridgeOps {
                         var parts = new List<string>();
                         // DraftUnit.Run requires an open inner transaction (doc.IsModifiable == true); CommitStep
                         // commits each step inside the Stage B TransactionGroup with RejectErrors + non-modal handling.
-                        if (!string.IsNullOrWhiteSpace(placement.IntentJson)) {
-                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(placement.IntentJson!)));
+                        if (placement.IntentJson is { } intentJson) {
+                            parts.Add(ctx.CommitStep("Pe Rehearsal Placement Solve", () => placer.Solve(intentJson)));
                             ctx.ThrowIfCancellationRequested();
                         }
                         if (placement.ConvertDraft) {

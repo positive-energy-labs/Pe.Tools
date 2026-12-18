@@ -47,7 +47,7 @@ public sealed record PlacementIntentSpec(
 public sealed record PlacementBuildPlan(PlacementBuildRequest Request, PlacementIntentSpec? Intent) {
     /// <summary>Decodes the request's intent, or refuses it (<see cref="PlacementIntentException" />).</summary>
     public static PlacementBuildPlan Of(PlacementBuildRequest request) =>
-        new(request, string.IsNullOrWhiteSpace(request.IntentJson) ? null : PlacementIntent.Decode(request.IntentJson!));
+        new(request, request.IntentJson is null ? null : PlacementIntent.Decode(request.IntentJson));
 }
 
 /// <summary>

@@ -27,6 +27,7 @@ public sealed class PlacementBuildPolicyTests {
         var outcome = PlacementBuildRules.ConvertedOutcome(
             DocKey,
             generation: Guid.NewGuid().ToString("D"),
+            checkedGeneration: null,
             CleanRecheck,
             placedElementIds: [201, 202, 203],
             placedUniqueIds: ["uid-201", "uid-202", "uid-203"],
@@ -54,6 +55,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Manual,
             DocKey,
             generation: Guid.NewGuid().ToString("D"),
+            checkedGeneration: null,
             CleanRecheck,
             kind,
             reason,
@@ -79,6 +81,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Manual,
             DocKey,
             generation: Guid.NewGuid().ToString("D"),
+            checkedGeneration: null,
             CleanRecheck,
             placedElementIds: [201, 202],
             placedUniqueIds: ["uid-201", "uid-202"],
@@ -94,6 +97,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Manual,
             DocKey,
             generation: Guid.NewGuid().ToString("D"),
+            checkedGeneration: null,
             CleanRecheck,
             PlacementFailureKind.StaleDraft,
             "KEEP refused: the draft is not converted. Commit() it first, then Keep().",
@@ -114,6 +118,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Automatic,
             DocKey,
             generation: Guid.NewGuid().ToString("D"),
+            checkedGeneration: null,
             CleanRecheck,
             placedElementIds: [301, 302, 303],
             placedUniqueIds: ["uid-301", "uid-302", "uid-303"],
@@ -133,6 +138,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Automatic,
             DocKey,
             generation: null,
+            checkedGeneration: null,
             CleanRecheck,
             PlacementFailureKind.Collision,
             "COMMIT REFUSED (trunk BLOCKED): conversion rolled back.",
@@ -238,6 +244,7 @@ public sealed class PlacementBuildPolicyTests {
             PlacementBuildMode.Automatic,
             DocKey,
             generation: null,
+            checkedGeneration: null,
             CleanRecheck,
             PlacementFailureKind.TerminalLoop,
             "terminal loop",
@@ -287,14 +294,14 @@ public sealed class PlacementBuildPolicyTests {
         // Post-rollback refusal with no surviving draft reports Generation = null and DraftRetained = false;
         // refusal with a surviving prior draft reports that prior generation and DraftRetained = true.
         var noDraftRefusal = PlacementBuildRules.RefusedOutcome(
-            PlacementBuildAction.Convert, PlacementBuildMode.Automatic, DocKey, generation: null, CleanRecheck,
+            PlacementBuildAction.Convert, PlacementBuildMode.Automatic, DocKey, generation: null, checkedGeneration: null, CleanRecheck,
             PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 1", draftRetained: false, residueCount: 0, "COMMIT REFUSED");
         Assert.That(noDraftRefusal.Generation, Is.Null);
         Assert.That(noDraftRefusal.DraftRetained, Is.False);
 
         var priorGen = Guid.NewGuid().ToString("D");
         var priorDraftRefusal = PlacementBuildRules.RefusedOutcome(
-            PlacementBuildAction.Convert, PlacementBuildMode.Manual, DocKey, generation: priorGen, CleanRecheck,
+            PlacementBuildAction.Convert, PlacementBuildMode.Manual, DocKey, generation: priorGen, checkedGeneration: priorGen, CleanRecheck,
             PlacementFailureKind.Collision, "COMMIT REFUSED (trunk BLOCKED)", "Pipe 1", draftRetained: true, residueCount: 0, "COMMIT REFUSED");
         Assert.That(priorDraftRefusal.Generation, Is.EqualTo(priorGen));
         Assert.That(priorDraftRefusal.DraftRetained, Is.True);
