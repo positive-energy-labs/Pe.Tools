@@ -12,7 +12,8 @@ namespace Pe.Shared.Portable.Tests;
 ///     lists (even scoped to the box) repeated each omission once per overlapping box: Walden EX 37 15×, Cleremont SA 19 12×,
 ///     SA 2 25×. Chadds SA 7's overview wrote 41.4 MB and Cleremont SA 19 + SA 2 on one basis 46.8 MB, past the runner's
 ///     32 MiB frame (HTTP 502). These proofs model both and hold the search records to the exact verdicts the per-box
-///     lists gave.
+///     lists gave. Chadds SA 7 detailed then wrote each slice-budget deferral as a row, an omission and a gap (39.46 MB);
+///     the deferral proofs hold one omission and one counted gap per placement to the per-element verdicts and counts.
 /// </summary>
 [TestFixture]
 public sealed class SpaceSearchWireTests {
@@ -371,6 +372,295 @@ public sealed class SpaceSearchWireTests {
         var question = new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance,
             Clearance: new SweepClearanceRequest([[3, 5, 5], [7, 5, 5]], 1, 1, 0));
         return (snapshot, question);
+    }
+
+    // ---- Chadds SA 7 detailed: a slice stop's deferrals, once per placement ----------------------------------------------
+
+    /// <summary>Chadds SA 7 detailed discovers 35,657 elements: 7,302 in the host and 28,355 in the Global IFC link.</summary>
+    private const int ChaddsDiscovered = 35_657;
+    private const int ChaddsHost = 7_302;
+    private const int SliceOneRead = 280;
+    private const int SliceThirtyTwoRead = 9_000;
+
+    /// <summary>The live overview snapshot after the omission dedup (window 7, seq=30): 5.44 MB.</summary>
+    private const long ChaddsOverviewBytes = 5_440_000;
+
+    /// <summary>One discovered element in SA 7's plenum: its placement, UniqueId and full-precision host box.</summary>
+    private sealed record Discovered(Placement Placement, string UniqueId, long ElementId, Aabb Box);
+
+    private static Discovered[] ChaddsElements() {
+        var random = new Random(35_657);
+        double At(double max) => random.NextDouble() * max;
+        return Enumerable.Range(0, ChaddsDiscovered).Select(i => {
+            var (x, y, z) = (At(270), At(105), 9 + At(3));
+            return new Discovered(i % 5 == 0 && i / 5 < ChaddsHost ? HostPlacement : LinkPlacement, Uid(7, i), 2_000_000 + i,
+                new Aabb(x, y, z, x + 0.5 + At(8), y + 0.5 + At(1.5), z + 0.5 + At(1)));
+        }).ToArray();
+    }
+
+    /// <summary>
+    ///     One SA 7 detailed slice as <c>Scene.Capture</c> records it: the first <paramref name="read" /> elements read (meshes
+    ///     with a chunk each, or <paramref name="readAs" />), the rest deferred by the slice budget with their bounds known.
+    ///     <paramref name="perElement" /> is the shape before this fix: one row, one omission and one coverage gap per deferred
+    ///     element. Either way a stopped read adds the host-wide unknown-remainder deferral when nothing else is unbounded.
+    /// </summary>
+    private static SpaceObservationSnapshot DetailedSlice(
+        string id, Aabb[] members, Discovered[] elements, int read, bool perElement,
+        AcquisitionOutcome readAs = AcquisitionOutcome.Acquired
+    ) {
+        var refs = new List<PlacedElementRef>();
+        var chunks = new List<GeometryChunkRef>();
+        var omissions = new List<Omission>();
+        var gaps = new List<CoverageGap>();
+        for (var i = 0; i < elements.Length; i++) {
+            var e = elements[i];
+            if (i < read) {
+                string? sha = null;
+                if (readAs == AcquisitionOutcome.Acquired) {
+                    sha = $"{i:x8}".PadLeft(64, 'c');
+                    chunks.Add(new GeometryChunkRef(sha, 4_096 + i % 997, new ObservationKey(e.Placement == HostPlacement ? Host : LinkKey,
+                        e.UniqueId, "6b2f0d1e-3c4a-4b5d-8e6f-7a8b9c0d1e2f", RepresentationKind.NativeMesh), "Duct Fittings",
+                        GeometryCoordinatePrecision.Float32, 1, 12 + i % 300));
+                }
+                refs.Add(new PlacedElementRef(e.ElementId, e.UniqueId, sha, readAs,
+                    readAs == AcquisitionOutcome.Approximate ? AcquisitionReason.Unsupported : AcquisitionReason.None, e.Box, "Duct Fittings", -2008010));
+                if (readAs == AcquisitionOutcome.Approximate) {
+                    omissions.Add(new Omission(e.Placement, e.UniqueId, CoverageReason.Approximate, e.Box));
+                    gaps.Add(new CoverageGap(e.Placement, e.UniqueId, CoverageReason.Approximate, 1));
+                }
+                continue;
+            }
+            if (perElement)
+                refs.Add(new PlacedElementRef(e.ElementId, e.UniqueId, null, AcquisitionOutcome.Deferred, AcquisitionReason.Budget,
+                    e.Box, "Duct Fittings", -2008010));
+            omissions.Add(new Omission(e.Placement, e.UniqueId, CoverageReason.Deferred, e.Box));
+            gaps.Add(new CoverageGap(e.Placement, e.UniqueId, CoverageReason.Deferred, 1, perElement ? null : e.Box));
+        }
+        IReadOnlyList<Omission> recorded = perElement ? omissions : SpaceCoverage.CollapseDeferrals(omissions);
+        if (read < elements.Length && !recorded.Any(o => o.Box is null)) {
+            var remainder = new Omission(HostPlacement, null, CoverageReason.Deferred);
+            recorded = perElement ? [.. recorded, remainder] : SpaceCoverage.CollapseDeferrals([.. recorded, remainder]);
+        }
+        var coverage = perElement ? gaps.Distinct().ToArray() : SpaceCoverage.CollapseDeferrals(gaps);
+        return new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, id, T0, SpaceReplayProtocol.DefaultRuleVersion,
+            SpatialEvidence.HostInternalFt, Basis(), [new SpaceSearch(members, SpaceDetail.Mesh, ChaddsMeshRules, recorded)], coverage,
+            [
+                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, refs.Where(r => elements[(int)(r.ElementId - 2_000_000)].Placement == HostPlacement).ToArray()),
+                new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, refs.Where(r => elements[(int)(r.ElementId - 2_000_000)].Placement == LinkPlacement).ToArray())
+            ], chunks);
+    }
+
+    private static readonly SpaceCaptureRules ChaddsMeshRules =
+        new([SourceKind.Host, SourceKind.RevitLink], [], [PrimKind.Solid, PrimKind.Mesh], [], [], AcquisitionRequested: true);
+    private static readonly SpaceCaptureRules ChaddsOverviewRules = ChaddsMeshRules with { AcquisitionRequested = false };
+
+    /// <summary>The overview the picture sends with every detailed ask: approximate boxes over the same members, at least as
+    ///     large as the live 5.44 MB snapshot.</summary>
+    private static SpaceObservationSnapshot ChaddsOverview(Aabb[] members, Discovered[] elements) {
+        var approximate = elements.Take(4_700).ToArray();
+        var snapshot = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-chadds-sa7-overview", T0,
+            SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, Basis(),
+            [new SpaceSearch(members, SpaceDetail.Outline, ChaddsOverviewRules,
+                approximate.Select(e => new Omission(e.Placement, e.UniqueId, CoverageReason.Approximate, e.Box)).ToArray())],
+            approximate.Select(e => new CoverageGap(e.Placement, e.UniqueId, CoverageReason.Approximate, 1)).ToArray(),
+            [
+                new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, Approximate(approximate.Where(e => e.Placement == HostPlacement))),
+                new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, Approximate(approximate.Where(e => e.Placement == LinkPlacement)))
+            ], []);
+        return snapshot;
+
+        static PlacedElementRef[] Approximate(IEnumerable<Discovered> read) => read.Select(e => new PlacedElementRef(e.ElementId,
+            e.UniqueId, null, AcquisitionOutcome.Approximate, AcquisitionReason.Unsupported, e.Box, "Duct Fittings", -2008010,
+            HeightRole.None, null, new SceneOrientedBox(
+                [(e.Box.MinX + e.Box.MaxX) / 2, (e.Box.MinY + e.Box.MaxY) / 2, (e.Box.MinZ + e.Box.MaxZ) / 2], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+                [(e.Box.MaxX - e.Box.MinX) / 2, (e.Box.MaxY - e.Box.MinY) / 2, (e.Box.MaxZ - e.Box.MinZ) / 2], SceneBoxFrame.Bounds))).ToArray();
+    }
+
+    /// <summary>
+    ///     Chadds SA 7 detailed (window 7, live R25): slice 1 read 280 of 35,657 elements and wrote each of the 35,377 it
+    ///     deferred three times, as an element row, a bounded omission and a coverage gap: 39.46 MB, and 44.84 MB with the
+    ///     overview in one replay frame, past the runner's 32 MiB. One deferral omission and one counted gap per placement
+    ///     carry the same withholding and the same count, so slice 1 and slice 32 (9,000 read) both travel with the overview.
+    /// </summary>
+    [Test]
+    public void ChaddsDetailedSlicesTravelWithTheOverviewInOneFrame() {
+        var (members, _, _) = Plenum(7, 501, 0, width: 270, depth: 105, reach: 20, seed: 7);
+        var elements = ChaddsElements();
+        var overview = ChaddsOverview(members, elements);
+        var overviewBytes = JsonBytes(overview);
+        TestContext.WriteLine($"overview: {overviewBytes / 1048576.0:F2} MiB");
+        Assert.That(overviewBytes, Is.GreaterThanOrEqualTo(ChaddsOverviewBytes), "The fixture's overview is at least the live one.");
+
+        var perElementSliceOne = DetailedSlice("obs-sa7-slice-1-before", members, elements, SliceOneRead, perElement: true);
+        var beforeSnapshot = JsonBytes(perElementSliceOne);
+        var beforeRequest = JsonBytes(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overview, SceneQuestion(),
+            AdditionalSnapshots: [perElementSliceOne]));
+        TestContext.WriteLine($"slice 1 per element: snapshot {beforeSnapshot / 1048576.0:F2} MiB, request {beforeRequest / 1048576.0:F2} MiB");
+        Assert.That(beforeSnapshot, Is.GreaterThan(SpaceReplayProtocol.MaxJsonBytes), "The fixture reproduces the 39.46 MB slice.");
+        Assert.That(beforeRequest, Is.GreaterThan(SpaceReplayProtocol.MaxJsonBytes), "The fixture reproduces the 502.");
+
+        foreach (var (read, snapshotCap, requestCap) in new[] { (SliceOneRead, 1L, 8L), (SliceThirtyTwoRead, 8L, 15L) }) {
+            var slice = DetailedSlice($"obs-sa7-read-{read}", members, elements, read, perElement: false);
+            var request = new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, overview, SceneQuestion(), AdditionalSnapshots: [slice]);
+            var (snapshotBytes, requestBytes) = (JsonBytes(slice), JsonBytes(request));
+            TestContext.WriteLine($"{read} read + {ChaddsDiscovered - read} deferred: snapshot {snapshotBytes / 1048576.0:F2} MiB, " +
+                $"sources {JsonBytes(slice.Sources) / 1048576.0:F2}, searches {JsonBytes(slice.Searches) / 1024.0:F1} KiB, " +
+                $"coverage {JsonBytes(slice.Coverage)} B; overview + slice request {requestBytes / 1048576.0:F2} MiB");
+            Assert.That(snapshotBytes, Is.LessThan(snapshotCap * 1024 * 1024), $"{read} read: snapshot");
+            Assert.That(requestBytes, Is.LessThan(requestCap * 1024 * 1024), $"{read} read: overview + slice");
+            Assert.That(JsonBytes(slice.Searches[0].Omissions), Is.LessThan(1024), "Deferrals are one omission per placement.");
+            Assert.That(JsonBytes(slice.Coverage), Is.LessThan(1024), "Deferrals are one counted gap per placement.");
+            Assert.That(slice.Sources.Sum(s => s.Elements.Count), Is.EqualTo(read), "Only what was read is an element row.");
+            Assert.That(slice.Coverage.Sum(g => g.Count), Is.EqualTo(ChaddsDiscovered - read), "Every deferral is counted once.");
+            Assert.That(SpaceReplay.SnapshotDefect(slice), Is.Null);
+            Assert.That(SpaceReplay.Compose([overview, slice]).Gap, Is.Null);
+        }
+    }
+
+    /// <summary>
+    ///     Zero false clear against the per-element shape it replaces: over random captures with bounded deferrals and the
+    ///     host-wide remainder, alone or composed with a complete capture of part of the region, strict sweeps through JSON
+    ///     never answer where the per-element records withheld, and never clear a sweep that meets an element nobody read.
+    /// </summary>
+    [Test]
+    public void CollapsedDeferralsNeverClearWhatPerElementDeferralsWithheld() {
+        var random = new Random(20261218);
+        double Next(double max) => Math.Round(random.NextDouble() * max, 2);
+        var settings = SpaceReplayProtocol.CreateJsonSettings();
+        SpaceReplayResponse Run(SpaceObservationSnapshot a, SpaceObservationSnapshot? b, SpaceReplayQuestion question) =>
+            SpaceReplay.ExecuteJson(JsonConvert.SerializeObject(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, a, question,
+                AdditionalSnapshots: b is null ? null : [b]), settings), new Dictionary<string, byte[]>());
+
+        int answered = 0, both = 0, coarser = 0;
+        for (var trial = 0; trial < 300; trial++) {
+            var members = Enumerable.Range(0, 1 + random.Next(4))
+                .Select(_ => { var (x, y) = (Next(40), Next(20)); return new Aabb(x, y, 0, x + 5 + Next(20), y + 5 + Next(10), 10); }).ToArray();
+            var elements = Enumerable.Range(0, 2 + random.Next(12)).Select(i => {
+                var (x, y, z) = (Next(60), Next(30), Next(8));
+                return new Discovered(i % 3 == 0 ? HostPlacement : LinkPlacement, Uid(trial, i), 2_000_000 + i,
+                    new Aabb(x, y, z, x + 0.3 + Next(3), y + 0.3 + Next(3), z + 0.3 + Next(2)));
+            }).ToArray();
+            var read = random.Next(elements.Length);
+            var before = DetailedSlice("obs-a", members, elements, read, perElement: true, AcquisitionOutcome.Empty);
+            var after = DetailedSlice("obs-a", members, elements, read, perElement: false, AcquisitionOutcome.Empty);
+
+            // A complete capture of part of the region: it read every element in its box, so it holds them all.
+            SpaceObservationSnapshot? complete = null;
+            Aabb? completeBox = null;
+            if (random.Next(3) != 0) {
+                var (x, y) = (Next(50), Next(25));
+                completeBox = new Aabb(x, y, 0, x + 2 + Next(25), y + 2 + Next(12), 10);
+                var inside = elements.Where(e => e.Box.Overlaps(completeBox.Value)).ToArray();
+                complete = new SpaceObservationSnapshot(SpaceReplayProtocol.SchemaVersion, "obs-b", T0.AddSeconds(1),
+                    SpaceReplayProtocol.DefaultRuleVersion, SpatialEvidence.HostInternalFt, Basis(),
+                    [new SpaceSearch([completeBox.Value], SpaceDetail.Mesh, ChaddsMeshRules, [])], [],
+                    [
+                        new PlacedSourceSnapshot(0, SourceKind.Host, HostPlacement, Host, Rows(inside.Where(e => e.Placement == HostPlacement))),
+                        new PlacedSourceSnapshot(1, SourceKind.RevitLink, LinkPlacement, LinkKey, Rows(inside.Where(e => e.Placement == LinkPlacement)))
+                    ], []);
+            }
+            var unread = elements.Skip(read).Where(e => completeBox is not { } cb || !e.Box.Overlaps(cb)).ToArray();
+
+            for (var ask = 0; ask < 12; ask++) {
+                // Half the sweeps start inside the complete capture, where an answer is possible at all.
+                var (x, y, z) = completeBox is { } within && ask % 2 == 0
+                    ? (within.MinX + Next(within.MaxX - within.MinX), within.MinY + Next(within.MaxY - within.MinY), 1 + Next(8))
+                    : (Next(60), Next(30), 1 + Next(8));
+                double[][] path = [[x, y, z], [x + 0.5 + Next(ask % 2 == 0 ? 4 : 12), y, z]];
+                var question = new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance,
+                    Clearance: new SweepClearanceRequest(path, 0.5, 0.5, 0));
+                var was = Run(before, complete, question);
+                var now = Run(after, complete, question);
+                var context = $"trial {trial} ask {ask} read {read}/{elements.Length} complete {completeBox}";
+                if (now.Status == SpaceReplayStatus.Answered) {
+                    answered++;
+                    Assert.That(was.Status, Is.EqualTo(SpaceReplayStatus.Answered), $"{context}: answered where per-element withheld ({was.Gap?.Reason})");
+                    Assert.That(now.Clearance!.Verdict, Is.EqualTo(was.Clearance!.Verdict), context);
+                    var swept = new Aabb(path[0][0], y, z, path[1][0], y, z);
+                    Assert.That(unread.Any(e => e.Box.Overlaps(swept)), Is.False, $"{context}: cleared through an unread element");
+                } else {
+                    Assert.That(now.Gap!.Kind, Is.Not.EqualTo(SpaceReplayGapKind.InvalidSnapshot), context);
+                    if (was.Status == SpaceReplayStatus.Answered) coarser++;
+                }
+                if (was.Status == SpaceReplayStatus.Answered && now.Status == SpaceReplayStatus.Answered) both++;
+            }
+        }
+        TestContext.WriteLine($"answered {answered}, both {both}, withheld only by the union {coarser}");
+        Assert.That(answered, Is.GreaterThan(100), "The property covered many answered strict asks, not only gaps.");
+
+        static PlacedElementRef[] Rows(IEnumerable<Discovered> read) => read.Select(e => new PlacedElementRef(e.ElementId, e.UniqueId,
+            null, AcquisitionOutcome.Empty, AcquisitionReason.None, e.Box, "Duct Fittings")).ToArray();
+    }
+
+    /// <summary>
+    ///     What the picture, Pea and the host's warm continuation read from a slice whose deferrals are one gap per placement:
+    ///     every deferral is still counted (35,377 on slice 1, 26,657 on slice 32), the picture is incomplete for an acquisition
+    ///     budget (the host continues it, never for an output budget), a strict ask through a deferred element is withheld,
+    ///     and the complete slice that supersedes it composes clean.
+    /// </summary>
+    [Test]
+    public void ChaddsDetailedSliceCountsEveryDeferralAndACompleteSliceSupersedesIt() {
+        // One searched box over the whole plenum, so one picture asks for all of it.
+        var bounds = new Aabb(-1, -1, 8, 280, 110, 14);
+        Aabb[] members = [bounds];
+        var elements = ChaddsElements();
+        var scene = new SpaceReplayQuestion(SpaceReplayQuestionKind.Scene,
+            Scene: new SceneReplayRequest([], 10, SceneContextRepresentation.Meshes, Bounds: bounds));
+
+        foreach (var read in new[] { SliceOneRead, SliceThirtyTwoRead }) {
+            var deferred = ChaddsDiscovered - read;
+            var slice = DetailedSlice($"obs-sa7-read-{read}", members, elements, read, perElement: false, AcquisitionOutcome.Approximate);
+            var drawn = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, slice, scene), new Dictionary<string, byte[]>());
+            Assert.That(drawn.Status, Is.EqualTo(SpaceReplayStatus.Answered), $"{drawn.Gap?.Kind} {drawn.Gap?.Reason}");
+            var completeness = drawn.Scene!.Artifact.Scene.Completeness;
+            Assert.That(completeness.Complete, Is.False);
+            Assert.That(completeness.LimitReason, Is.EqualTo("acquisition-budget"), "Not an output budget: the host continues it.");
+            Assert.That(completeness.DeferredCandidates, Is.EqualTo(deferred), "The picture says how many were deferred.");
+            Assert.That(drawn.Scene.Omissions.Where(o => o.Reason == CoverageReason.Deferred).Sum(o => o.Count), Is.EqualTo(deferred),
+                "Pea reads the same count in the answer's omissions.");
+            Assert.That(drawn.Scene.Omissions.Where(o => o.Reason == CoverageReason.Deferred).Select(o => o.Placement),
+                Is.EquivalentTo(new[] { HostPlacement, LinkPlacement }), "One counted gap per placement.");
+            Assert.That(drawn.Scene.Artifact.Evidence.Summary.Coverage.Deferred, Is.EqualTo(deferred), "The evidence summary counts them too.");
+
+            var through = elements[read + 1].Box;
+            var strict = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, slice,
+                new SpaceReplayQuestion(SpaceReplayQuestionKind.Clearance, Clearance: new SweepClearanceRequest(
+                    [[through.MinX - 1, (through.MinY + through.MaxY) / 2, (through.MinZ + through.MaxZ) / 2],
+                     [through.MaxX + 1, (through.MinY + through.MaxY) / 2, (through.MinZ + through.MaxZ) / 2]], 0.25, 0.25, 0))),
+                new Dictionary<string, byte[]>());
+            Assert.That(strict.Status, Is.EqualTo(SpaceReplayStatus.Gap));
+            Assert.That(strict.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), "A strict ask through a deferred element is withheld.");
+        }
+
+        var partial = DetailedSlice("obs-sa7-slice-1", members, elements, SliceOneRead, perElement: false, AcquisitionOutcome.Approximate);
+        var complete = DetailedSlice("obs-sa7-slice-33", members, elements, ChaddsDiscovered, perElement: false, AcquisitionOutcome.Approximate);
+        Assert.That(complete.Coverage.Any(g => g.Reason == CoverageReason.Deferred), Is.False);
+        var composed = SpaceReplay.Compose([partial, complete]);
+        Assert.That(composed.Gap, Is.Null);
+        Assert.That(composed.Snapshot!.Coverage.Any(g => g.Reason == CoverageReason.Deferred), Is.False,
+            "A complete slice over the same boxes supersedes the partial one's deferrals.");
+        var resumed = SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, composed.Snapshot, scene),
+            new Dictionary<string, byte[]>());
+        Assert.That(resumed.Scene!.Artifact.Scene.Completeness.DeferredCandidates, Is.EqualTo(0));
+        Assert.That(resumed.Scene.Omissions.Any(o => o.Reason == CoverageReason.Deferred), Is.False);
+    }
+
+    /// <summary>A deferral gap's extent and count are evidence: a malformed extent or an empty count is refused, alone or composed.</summary>
+    [Test]
+    public void MalformedDeferralGapsAreInvalidEvidence() {
+        var (good, question) = DeferredDuctWorld();
+        var gap = new CoverageGap(HostPlacement, null, CoverageReason.Deferred, 1, new Aabb(4, 4, 4, 6, 6, 6));
+        Assert.That(SpaceReplay.SnapshotDefect(good with { Coverage = [gap] }), Is.Null);
+        foreach (var (name, bad) in new[] {
+            ("inverted", gap with { Box = new Aabb(9, 4, 4, 2, 6, 6) }),
+            ("NaN", gap with { Box = new Aabb(double.NaN, 4, 4, 6, 6, 6) }),
+            ("zero count", gap with { Count = 0 })
+        }) {
+            var snapshot = good with { Coverage = [bad] };
+            Assert.That(SpaceReplay.Compose([snapshot]).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+            Assert.That(SpaceReplay.Execute(new SpaceReplayRequest(SpaceReplayProtocol.SchemaVersion, snapshot, question),
+                new Dictionary<string, byte[]>()).Gap?.Kind, Is.EqualTo(SpaceReplayGapKind.InvalidSnapshot), name);
+        }
     }
 
     private static string Describe(SearchedBox box) =>

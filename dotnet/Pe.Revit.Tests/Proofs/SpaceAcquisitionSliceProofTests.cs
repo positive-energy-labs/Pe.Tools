@@ -444,8 +444,9 @@ public sealed class SpaceAcquisitionSliceProofTests {
 
     /// <summary>
     ///     One search per capture with one box per focus member, staging each omission once and resolving each box to only
-    ///     the omissions that bear on it: the overview slice stop's unbounded deferrals as one placement-wide omission, and
-    ///     every bounded omission on the member box it lies in only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37
+    ///     the omissions that bear on it: each slice stop's deferrals as one placement-wide omission and one counted gap, never
+    ///     an element row (Chadds SA 7 detailed wrote 35,377 of each, 39.46 MB), and every bounded omission on the member box
+    ///     it lies in only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37
     ///     detailed once repeated the whole list on every box, then each overlapping-box omission once per box).
     /// </summary>
     [Test]
@@ -495,15 +496,24 @@ public sealed class SpaceAcquisitionSliceProofTests {
                 Assert.That(sb.Omissions.Where(o => o.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
                     new Omission(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred)
                 }), "The slice stop's 26 unbounded deferrals are one placement-wide omission on each box.");
-            Assert.That(overview.Coverage.Count(g => g.Reason == CoverageReason.Deferred && g.SubjectUniqueId is not null), Is.EqualTo(26),
-                "Each deferred element is still named once, in the capture's coverage.");
+            Assert.That(overview.Coverage.Where(g => g.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
+                new CoverageGap(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred, 26)
+            }), "The 26 deferrals are one counted, unbounded gap, never a gap each.");
+            Assert.That(overview.Sources.SelectMany(s => s.Elements).Any(e => e.Outcome == AcquisitionOutcome.Deferred), Is.False,
+                "A deferred context element is never an element row.");
 
             var detailed = Staged(new SceneRequest(focus, ContextPaddingFt: 20, MaxTriangles: 100000,
                 ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 10), out var detailedRead);
             Assert.That(detailedRead.Completeness.Complete, Is.False);
             EachBoundedOmissionOnExactlyItsBox(detailed);
-            Assert.That(detailed.SearchedBoxes().SelectMany(sb => sb.Omissions)
-                .Any(o => o is { Reason: CoverageReason.Deferred, Box: not null }), Is.True, "Detailed deferrals keep their bounds.");
+            var deferredGap = detailed.Coverage.Single(g => g.Reason == CoverageReason.Deferred);
+            Assert.That(deferredGap is { SubjectUniqueId: null, Box: not null }, Is.True,
+                "Detailed deferrals are one counted gap bounded by their union.");
+            Assert.That(deferredGap.Count, Is.GreaterThanOrEqualTo(detailedRead.Completeness.DeferredCandidates!.Value).And.GreaterThan(0),
+                "The gap counts every element the slice deferred.");
+            Assert.That(detailed.SearchedBoxes().SelectMany(sb => sb.Omissions).Where(o => o.Reason == CoverageReason.Deferred)
+                .All(o => o.SubjectUniqueId is null), Is.True, "Every deferral omission is placement-wide.");
+            Assert.That(detailed.Sources.SelectMany(s => s.Elements).Any(e => e.Outcome == AcquisitionOutcome.Deferred), Is.False);
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);

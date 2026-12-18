@@ -244,13 +244,18 @@ public static partial class SpaceReplay {
             .Where(sb => sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred))
             .All(deferredBox => SpaceCoverage.Cover(baseBasis, cleanBoxes,
                 new CoverageAsk(baseBasis, deferredBox.Box, deferredBox.Detail, deferredBox.Rules, AllowDisclosedOmissions: true)).IsCovered);
-        var mergedCoverage = coverageGaps
+        var standing = coverageGaps
             .Where(cg => !(cg.SubjectUniqueId is not null
                 && ((cg.Reason == CoverageReason.Approximate && acquiredSubjects.Contains((cg.Placement, cg.SubjectUniqueId)))
                     || (cg.Reason == CoverageReason.Deferred && resolvedDeferredSubjects.Contains((cg.Placement, cg.SubjectUniqueId))))))
             .Where(cg => !(cg.SubjectUniqueId is null && cg.Reason == CoverageReason.Deferred && allDeferredBoxesSuperseded))
             .Distinct()
             .ToArray();
+        // What still stands stays one counted deferral gap per placement: the captures' counts add (an upper bound, since
+        // two captures may defer one element) and their extents unite, so the picture never under-reports a deferral.
+        static bool PlacementDeferral(CoverageGap g) => g is { SubjectUniqueId: null, Reason: CoverageReason.Deferred };
+        var mergedCoverage = standing.Where(g => !PlacementDeferral(g))
+            .Concat(SpaceCoverage.CollapseDeferrals(standing.Where(PlacementDeferral))).ToArray();
 
         var idSeed = string.Join("|", snapshots.Select(s => s.ObservationId ?? string.Empty));
         var obsId = string.IsNullOrWhiteSpace(composedObservationId)

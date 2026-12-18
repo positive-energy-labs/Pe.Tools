@@ -17,7 +17,7 @@ public sealed record SceneProjectionResult(
 ///     The single portable PSC1 scene projector. Consumes proven <see cref="Coverage" /> from
 ///     <see cref="SpaceCoverage.Cover" />, emits clipped/budgeted geometry, records post-emission
 ///     <see cref="FocusOutcome" /> per requested focus subject, and constructs <see cref="SceneCompleteness" />
-///     ONLY in the finalizer from <c>(Coverage, FocusOutcome[])</c>.
+///     ONLY in its final step, from <c>(Coverage, FocusOutcome[])</c> after clipping and budgeting.
 /// </summary>
 public static partial class SceneProjector {
     public const string Format = "space-scene-v6";
@@ -86,10 +86,17 @@ public static partial class SceneProjector {
         var focusTriCount = 0;
 
         var omissions = new List<CoverageGap>();
-        var omissionKeys = new HashSet<(Placement Placement, string? Subject, CoverageReason Reason)>();
-        void AddOmission(Placement p, string? subject, CoverageReason reason, int count = 1) {
-            if (count >= 1 && omissionKeys.Add((p, subject, reason)))
-                omissions.Add(new CoverageGap(p, subject, reason, count));
+        var omissionAt = new Dictionary<(Placement Placement, string? Subject, CoverageReason Reason), int>();
+        // One gap per key. Two producers naming one key describe the same missing things, so the larger count stands: a
+        // disclosed placement-wide deferral (count 1) never hides the capture's counted gap for it.
+        void AddOmission(Placement p, string? subject, CoverageReason reason, int count = 1, Aabb? box = null) {
+            if (count < 1) return;
+            if (!omissionAt.TryGetValue((p, subject, reason), out var at)) {
+                omissionAt[(p, subject, reason)] = omissions.Count;
+                omissions.Add(new CoverageGap(p, subject, reason, count, box));
+            } else if (count > omissions[at].Count) {
+                omissions[at] = new CoverageGap(p, subject, reason, count, box);
+            }
         }
 
         foreach (var unread in SourceInventory.UnreadCoverageGaps(basis.Sources))
@@ -97,7 +104,7 @@ public static partial class SceneProjector {
         foreach (var o in coverage.DisclosedOmissions)
             AddOmission(o.Placement, o.SubjectUniqueId, o.Reason);
         foreach (var cg in snapshot.Coverage)
-            AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count);
+            AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count, cg.Box);
 
         PlacedGeometry PlaceElement(PlacedSourceSnapshot src, PlacedElementRef el) {
             if (el.ChunkSha256 is not { Length: > 0 } sha
@@ -252,6 +259,11 @@ public static partial class SceneProjector {
         var extractedElements = 0;
         var extractedTriangles = 0;
         var acquisitions = new List<Acquisition>();
+        // A capture's deferred context elements are one counted gap per placement, not rows: each is a deferred candidate,
+        // known before drawing, so a later output budget never hides that the capture itself stopped (the host continues it).
+        var placementDeferred = contextMode == SceneContextRepresentation.None ? 0
+            : snapshot.Coverage.Where(g => g is { Reason: CoverageReason.Deferred, SubjectUniqueId: null }).Sum(g => g.Count);
+        if (placementDeferred > 0) (deferred, limit) = (placementDeferred, "acquisition-budget");
 
         using var writer = new BinaryWriter(vertices, Encoding.UTF8, leaveOpen: true);
 
@@ -556,7 +568,8 @@ public static partial class SceneProjector {
         }).ToList();
 
         var work = new SceneWork(broadCandidates, extractedElements, extractedTriangles, 0);
-        var completeness = FinalizeCompleteness(coverage, focusOutcomes, evidence, deferred, limited, limit, contextMode);
+        var completeness = SceneCompleteness.From(evidence, deferred, limited, limit, focusOutcomes,
+            coverage.ExactDetail && contextMode != SceneContextRepresentation.Overview);
         var levels = snapshot.Levels ?? new SceneLevels([], [], new SceneLevelWork(0, 0, 0));
 
         var metadata = new SceneMetadata(
@@ -571,19 +584,6 @@ public static partial class SceneProjector {
             || completeness.LimitReason is "output-budget" or "acquisition-budget" or SceneSlicePolicy.ResumableLimitReason or SceneSlicePolicy.TerminalExhaustedReason;
 
         return new SceneProjectionResult(metadata, omissions, focusOutcomes, truncated, completeness.LimitReason);
-    }
-
-    private static SceneCompleteness FinalizeCompleteness(
-        Coverage coverage,
-        IReadOnlyList<FocusOutcome> focusOutcomes,
-        SpatialEvidence evidence,
-        int deferred,
-        int limited,
-        string? limit,
-        SceneContextRepresentation contextMode
-    ) {
-        var exactDetail = coverage.ExactDetail && contextMode != SceneContextRepresentation.Overview;
-        return SceneCompleteness.From(evidence, deferred, limited, limit, focusOutcomes, exactDetail);
     }
 
     private static bool BoxContains(Aabb outer, Aabb inner) {

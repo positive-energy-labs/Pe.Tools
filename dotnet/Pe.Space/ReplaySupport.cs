@@ -223,7 +223,10 @@ public static partial class SpaceReplay {
                 }
                 foreach (var cg in coverageGaps) {
                     var boundedOutside = false;
-                    if (cg.SubjectUniqueId is not null
+                    if (cg is { SubjectUniqueId: null, Reason: CoverageReason.Deferred }) {
+                        // A placement's deferrals, counted: only their own union extent can place every one outside the ask.
+                        boundedOutside = cg.Box is { } extent && !extent.Overlaps(askedReach);
+                    } else if (cg.SubjectUniqueId is not null
                         && cg.Reason is not (CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested)) {
                         var matching = omissionsBySubject[(cg.Placement, cg.SubjectUniqueId)].ToArray();
                         if (matching.Length > 0) {

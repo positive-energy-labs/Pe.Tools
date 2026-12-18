@@ -1,8 +1,8 @@
 /**
  * Staging (`manifestOfSnapshot`) and publication (`spaceObservationManifestSchema`) admit exactly the
  * snapshots Pe.Space's `SnapshotDefect` admits. Every supplied extent (searched box, omission,
- * placed element, focus reading) needs six finite, ordered coordinates; an absent one stays
- * unknown. Rules, entries, enums and the top-level coverage, sources and frame must be present.
+ * deferral gap, placed element, focus reading) needs six finite, ordered coordinates; an absent one
+ * stays unknown. Every coverage gap counts at least one element. Rules, entries, enums and the top-level coverage, sources and frame must be present.
  * A focus-only capture records `searches: []`; a search never records `boxes: []`.
  */
 import { describe, expect, it } from "vite-plus/test";
@@ -13,16 +13,14 @@ import { BASIS, KEY, PLACED, snapshotAt } from "./space-pin-fixtures.ts";
 type Snapshot = Record<string, any>;
 const DUCT = { minX: 4, minY: 4, minZ: 4, maxX: 6, maxY: 6, maxZ: 6 };
 
-/** A deferred duct inside a searched box: an omission, a coverage gap and a placed element, each bounded. */
+/** A deferred duct inside a searched box: an omission, the placement's counted deferral gap and a placed element, each bounded. */
 const deferredDuct = (): Snapshot => {
   const snapshot: Snapshot = structuredClone(snapshotAt(BASIS, "2026-12-17T08:00:00Z"));
   snapshot.searches[0].boxes = [{ minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 20 }];
   snapshot.searches[0].omissions = [
     { placement: PLACED.placement, subjectUniqueId: "duct", reason: "deferred", box: DUCT },
   ];
-  snapshot.coverage = [
-    { placement: PLACED.placement, subjectUniqueId: "duct", reason: "deferred", count: 1 },
-  ];
+  snapshot.coverage = [{ placement: PLACED.placement, reason: "deferred", count: 1, box: DUCT }];
   snapshot.sources[0].elements[1] = {
     elementId: 101,
     subjectUniqueId: "duct",
@@ -67,6 +65,7 @@ const MALFORMED_EXTENTS: ReadonlyArray<[string, unknown]> = [
 const EXTENT_SITES: ReadonlyArray<[string, (s: Snapshot, box: unknown) => void]> = [
   ["searched box", (s, box) => (s.searches[0].boxes = [box])],
   ["omission", (s, box) => (s.searches[0].omissions[0].box = box)],
+  ["deferral gap", (s, box) => (s.coverage[0].box = box)],
   ["placed element", (s, box) => (s.sources[0].elements[1].hostBox = box)],
   ["focus reading", (s, box) => (s.focusReadings[0].bounds = box)],
   [
@@ -95,6 +94,11 @@ describe("a Space snapshot on the host's two doors", () => {
       published: true,
     });
     expect(admitted((s) => delete s.focusReadings)).toEqual({ staged: true, published: true });
+    expect(admitted((s) => delete s.coverage[0].box)).toEqual({ staged: true, published: true });
+    expect(admitted((s) => (s.coverage[0].count = 35_377))).toEqual({
+      staged: true,
+      published: true,
+    });
   });
 
   for (const [site, place] of EXTENT_SITES)
@@ -116,6 +120,7 @@ describe("a Space snapshot on the host's two doors", () => {
     ["an undefined omission reason", (s) => (s.searches[0].omissions[0].reason = "gone")],
     ["missing omissions", (s) => delete s.searches[0].omissions],
     ["a null coverage entry", (s) => (s.coverage = [null])],
+    ["a coverage gap counting nothing", (s) => (s.coverage[0].count = 0)],
     ["missing coverage", (s) => delete s.coverage],
     ["missing placed sources", (s) => delete s.sources],
     ["a null placed element", (s) => (s.sources[0].elements = [null])],

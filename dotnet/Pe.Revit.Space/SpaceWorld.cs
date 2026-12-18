@@ -211,8 +211,8 @@ public sealed class World {
             this.AcquisitionRequested),
         [], this._observations);
 
-    /// <summary>What these partitions did not read, each unbounded deferral folded into one per placement
-    /// (<see cref="SpaceCoverage.CollapseUnboundedDeferrals" />): an overview slice stop defers thousands unbounded.</summary>
+    /// <summary>What these partitions did not read, every deferral folded into one per placement
+    /// (<see cref="SpaceCoverage.CollapseDeferrals(IEnumerable{Omission})" />): a slice stop defers tens of thousands.</summary>
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
@@ -221,7 +221,7 @@ public sealed class World {
                     list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
                         gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
-        return SpaceCoverage.CollapseUnboundedDeferrals(list);
+        return SpaceCoverage.CollapseDeferrals(list);
     }
 
     /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>
@@ -235,15 +235,17 @@ public sealed class World {
     internal SpatialEvidence EvidenceFor(IEnumerable<Partition> touched, Filter filter) {
         var seen = touched as IReadOnlyList<Partition> ?? touched.ToList();
         var sources = this._observations;
-        var outcomes = seen.SelectMany(p => p.Outcomes).Where(a => filter.Exclusions is null || !filter.Exclusions.Any(e =>
-            e.Placement == a.Placement && e.SubjectUniqueId == a.SubjectUniqueId
-            && sources.Any(s => s.Placement == a.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
-        var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes);
-        var gaps = SourceInventory.UnreadCoverageGaps(sources)
-            .Concat(outcomes.Select(a => (a, Reason: SpatialEvidenceRules.ToCoverageReason(a.Outcome)))
+        var outcomes = seen.SelectMany(p => p.Outcomes.Select(a => (Partition: p, Acquisition: a)))
+            .Where(x => filter.Exclusions is null || !filter.Exclusions.Any(e =>
+                e.Placement == x.Acquisition.Placement && e.SubjectUniqueId == x.Acquisition.SubjectUniqueId
+                && sources.Any(s => s.Placement == x.Acquisition.Placement && s.DocumentKey == e.DocumentKey))).ToArray();
+        var acquisition = SpatialEvidenceRules.DeduplicateAcquisitions(outcomes.Select(x => x.Acquisition));
+        // Deferrals fold into one counted, bounded gap per placement; each other gap names its one subject.
+        var gaps = SpaceCoverage.CollapseDeferrals(SourceInventory.UnreadCoverageGaps(sources)
+            .Concat(outcomes.Select(x => (x.Partition, x.Acquisition, Reason: SpatialEvidenceRules.ToCoverageReason(x.Acquisition.Outcome)))
                 .Where(x => x.Reason is not null)
-                .Select(x => new CoverageGap(x.a.Placement, x.a.SubjectUniqueId, x.Reason!.Value, 1)))
-            .Distinct().ToArray();
+                .Select(x => new CoverageGap(x.Acquisition.Placement, x.Acquisition.SubjectUniqueId, x.Reason!.Value, 1,
+                    x.Reason == CoverageReason.Deferred ? x.Partition.KnownBox(x.Acquisition.SubjectUniqueId) : null))));
         return new SpatialEvidence(this.HostDocumentKey, this.CurrentEpoch, this.BuiltUtc, SpatialEvidence.HostInternalFt,
             Resolve(seen, filter), sources, acquisition, gaps) {
             GeometryCost = this.GeometryCost,

@@ -143,25 +143,26 @@ public sealed class SpaceOmissionScopeTests {
     }
 
     [Test]
-    public void UnboundedDeferralsCollapseToOnePerPlacement() {
+    public void DeferralsCollapseToOnePerPlacement() {
         var hostDeferred = Enumerable.Range(0, 2000).Select(i => new Omission(HostPlacement, Uid(i), CoverageReason.Deferred)).ToArray();
-        var linkDeferred = Enumerable.Range(0, 300).Select(i => new Omission(LinkPlacement, Uid(i), CoverageReason.Deferred)).ToArray();
+        var linkDeferred = Enumerable.Range(0, 300)
+            .Select(i => new Omission(LinkPlacement, Uid(i), CoverageReason.Deferred, new Aabb(i, 0, 1, i + 1, 2, 3))).ToArray();
         var bounded = new Omission(HostPlacement, Uid(9001), CoverageReason.Deferred, new Aabb(1, 1, 1, 2, 2, 2));
         var partial = new Omission(HostPlacement, Uid(9002), CoverageReason.PartialGeometry);
         var noBounds = new Omission(HostPlacement, Uid(9003), CoverageReason.FailedGeometry);
 
-        var collapsed = SpaceCoverage.CollapseUnboundedDeferrals([.. hostDeferred, .. linkDeferred, bounded, partial, noBounds]);
+        var collapsed = SpaceCoverage.CollapseDeferrals([.. hostDeferred, .. linkDeferred, bounded, partial, noBounds]);
 
         Assert.That(collapsed, Is.EquivalentTo(new[] {
             new Omission(HostPlacement, null, CoverageReason.Deferred),
-            new Omission(LinkPlacement, null, CoverageReason.Deferred),
-            bounded, partial, noBounds
-        }), "One placement-wide deferral per source model; bounded deferrals and every other reason stay as they were.");
+            new Omission(LinkPlacement, null, CoverageReason.Deferred, new Aabb(0, 0, 1, 300, 2, 3)),
+            partial, noBounds
+        }), "One deferral per source model: unbounded when any extent is unknown, else the union; every other reason stays.");
 
         var members = Enumerable.Range(0, 501).Select(m => new Aabb(m * 3, 0, 0, m * 3 + 20, 20, 12)).ToArray();
         var snapshot = Snapshot([new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, collapsed)], []);
         var bytes = JsonBytes(snapshot);
-        TestContext.WriteLine($"501 members x 2,300 unbounded deferrals: {bytes} bytes ({bytes / 1048576.0:F2} MiB)");
+        TestContext.WriteLine($"501 members x 2,301 deferrals: {bytes} bytes ({bytes / 1048576.0:F2} MiB)");
         Assert.That(bytes, Is.LessThan(2L * 1024 * 1024), "Today's shape wrote about 280 MiB.");
     }
 
@@ -179,7 +180,7 @@ public sealed class SpaceOmissionScopeTests {
         var partialElements = new List<PlacedElementRef>();
         var completeElements = new List<PlacedElementRef>();
         var perElement = new List<Omission>();
-        var partialCoverage = new List<CoverageGap>();
+        var perElementCoverage = new List<CoverageGap>();
         for (var i = 0; i < total; i++) {
             var uid = Uid(i);
             var box = new Aabb(1 + i % 30, 1 + i / 30 * 3, 2, 1.5 + i % 30, 1.5 + i / 30 * 3, 3);
@@ -187,15 +188,17 @@ public sealed class SpaceOmissionScopeTests {
             completeElements.Add(approx);
             if (i < cutoff) {
                 partialElements.Add(approx);
-                partialCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Approximate, 1));
+                perElementCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Approximate, 1));
             } else {
-                // Scene.cs slice stop: deferred without reading bounds.
-                partialElements.Add(new PlacedElementRef(1000 + i, uid, null, AcquisitionOutcome.Deferred, AcquisitionReason.Budget, null, "Ducts"));
+                // Scene.cs slice stop: deferred without reading bounds, so no element row, one counted unbounded gap.
                 perElement.Add(new Omission(HostPlacement, uid, CoverageReason.Deferred));
-                partialCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Deferred, 1));
+                perElementCoverage.Add(new CoverageGap(HostPlacement, uid, CoverageReason.Deferred, 1));
             }
         }
-        var omissions = SpaceCoverage.CollapseUnboundedDeferrals(perElement);
+        var omissions = SpaceCoverage.CollapseDeferrals(perElement);
+        var partialCoverage = SpaceCoverage.CollapseDeferrals(perElementCoverage);
+        Assert.That(partialCoverage.Where(g => g.Reason == CoverageReason.Deferred),
+            Is.EqualTo(new[] { new CoverageGap(HostPlacement, null, CoverageReason.Deferred, total - cutoff) }));
         var partialSearch = new SpaceSearch(members, SpaceDetail.Outline, OverviewRules, omissions);
         var partialBoxes = partialSearch.SearchedBoxes();
         Assert.That(partialBoxes.All(sb => sb.Omissions.Count == 1), Is.True, "One deferral per placement on each box, not 56.");
@@ -210,8 +213,8 @@ public sealed class SpaceOmissionScopeTests {
         Assert.That(drawn.Status, Is.EqualTo(SpaceReplayStatus.Answered));
         Assert.That(drawn.Scene!.Artifact.Scene.Completeness.Complete, Is.False);
         Assert.That(drawn.Scene.Artifact.Scene.Completeness.DeferredCandidates, Is.EqualTo(total - cutoff));
-        Assert.That(drawn.Scene.Omissions.Any(o => o.Reason == CoverageReason.Deferred), Is.True,
-            "The host continues a slice whose incomplete picture discloses a deferral.");
+        Assert.That(drawn.Scene.Omissions.Where(o => o.Reason == CoverageReason.Deferred).Sum(o => o.Count), Is.EqualTo(total - cutoff),
+            "The host continues a slice whose incomplete picture discloses a deferral, counted.");
 
         var strict = SpaceCoverage.Cover(basis, partialBoxes, new CoverageAsk(basis, new Aabb(2, 2, 2, 3, 3, 3), SpaceDetail.Outline, OverviewRules));
         Assert.That(strict.Gap!.Kind, Is.EqualTo(SpaceReplayGapKind.Omitted), "An unbounded deferral withholds every box it is on.");
@@ -237,7 +240,7 @@ public sealed class SpaceOmissionScopeTests {
             .ToArray();
         var members = Enumerable.Range(0, 12).Select(m => new Aabb(m * 3, 0, 0, m * 3 + 20, 20, 12)).ToArray();
         var snapshot = Snapshot([new SpaceSearch(members, SpaceDetail.Mesh, MeshRules,
-            SpaceCoverage.CollapseUnboundedDeferrals(omissions))], omissions);
+            SpaceCoverage.CollapseDeferrals(omissions))], omissions);
         var settings = SpaceReplayProtocol.CreateJsonSettings();
 
         using var streamed = new MemoryStream();

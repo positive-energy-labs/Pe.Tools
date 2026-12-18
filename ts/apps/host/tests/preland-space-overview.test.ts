@@ -52,59 +52,41 @@ function elementBox(index: number): Aabb {
   return { minX: x, minY: y, minZ: 2, maxX: x + 0.5, maxY: y + 0.5, maxZ: 3 };
 }
 
+/**
+ * What `Scene.Capture` stages for an overview slice that read `capturedCount` elements: each read
+ * one approximately, and the slice stop's deferrals as one unbounded placement-wide omission and one
+ * gap counting them all, never an element row each (Chadds SA 7 detailed: 39.46 MB).
+ */
 function buildOverviewSnapshot(token: string, observedAt: string, capturedCount: number) {
   const elements = [];
   const omissions: unknown[] = [];
   const coverage: unknown[] = [];
-  const complete = capturedCount >= TOTAL_ELEMENTS;
-  if (!complete) {
+  const deferred = TOTAL_ELEMENTS - Math.min(capturedCount, TOTAL_ELEMENTS);
+  for (let i = 0; i < TOTAL_ELEMENTS - deferred; i++) {
+    const uid = i === 0 ? "blocker-beam" : `ctx-${String(i).padStart(3, "0")}`;
+    elements.push({
+      elementId: 1000 + i,
+      subjectUniqueId: uid,
+      outcome: "approximate",
+      reason: "unsupported",
+      hostBox: elementBox(i),
+      category: i === 0 ? "Structural Framing" : "Generic Models",
+    });
+    coverage.push({
+      placement: { hostDocumentKey: DOC },
+      subjectUniqueId: uid,
+      reason: "approximate",
+      count: 1,
+    });
+  }
+  if (deferred > 0) {
     omissions.push({
       placement: { hostDocumentKey: DOC },
       subjectUniqueId: null,
       reason: "deferred",
       box: null,
     });
-  }
-  for (let i = 0; i < TOTAL_ELEMENTS; i++) {
-    const uid = i === 0 ? "blocker-beam" : `ctx-${String(i).padStart(3, "0")}`;
-    const elementId = 1000 + i;
-    if (i < capturedCount) {
-      elements.push({
-        elementId,
-        subjectUniqueId: uid,
-        outcome: "approximate",
-        reason: "unsupported",
-        hostBox: elementBox(i),
-        category: i === 0 ? "Structural Framing" : "Generic Models",
-      });
-      coverage.push({
-        placement: { hostDocumentKey: DOC },
-        subjectUniqueId: uid,
-        reason: "approximate",
-        count: 1,
-      });
-    } else {
-      elements.push({
-        elementId,
-        subjectUniqueId: uid,
-        outcome: "deferred",
-        reason: "budget",
-        hostBox: null,
-        category: "Generic Models",
-      });
-      omissions.push({
-        placement: { hostDocumentKey: DOC },
-        subjectUniqueId: uid,
-        reason: "deferred",
-        box: null,
-      });
-      coverage.push({
-        placement: { hostDocumentKey: DOC },
-        subjectUniqueId: uid,
-        reason: "deferred",
-        count: 1,
-      });
-    }
+    coverage.push({ placement: { hostDocumentKey: DOC }, reason: "deferred", count: deferred });
   }
   const base = snapshotOf({
     token,
@@ -342,6 +324,13 @@ describe("owner-preland-5: cold Overview >64 elements, partial recovery, and det
       expect(datedPartial.json.status).toBe("answered");
       expect(datedPartial.json.answer.artifact.scene.completeness.complete).toBe(false);
       expect(datedPartial.json.answer.artifact.scene.elements).toBe(64);
+      // The one counted gap still tells the picture and Pea how many were deferred.
+      expect(datedPartial.json.answer.artifact.scene.completeness.deferredCandidates).toBe(56);
+      expect(
+        (datedPartial.json.answer.omissions as Array<{ reason: string; count: number }>)
+          .filter((o) => o.reason === "deferred")
+          .reduce((sum, o) => sum + o.count, 0),
+      ).toBe(56);
 
       // 2. Live Overview query MUST NOT reuse the stale partial as complete; it acquires the full 120 cleanly.
       const liveComplete = await call("space.query", {

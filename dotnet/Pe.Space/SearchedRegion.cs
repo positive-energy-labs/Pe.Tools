@@ -255,14 +255,43 @@ public static class SpaceCoverage {
         omissions.Where(o => IsGlobal(o) || o.Box is not { } extent || extent.Overlaps(box)).ToArray();
 
     /// <summary>
-    ///     One placement-wide <see cref="CoverageReason.Deferred" /> omission (subject null, box null) per placement in
-    ///     place of each deferral whose extent was never read (an overview slice stop defers what it has not bounded).
-    ///     Each already withholds every box it is on, whatever its subject; the subjects stay in the capture's coverage
-    ///     gaps and acquisitions, which the picture and continuation read. Bounded deferrals and other reasons are kept.
+    ///     One placement-wide <see cref="CoverageReason.Deferred" /> omission (subject null) per placement in place of every
+    ///     deferral in it: a slice stop defers what it has not read, tens of thousands at a time (Chadds SA 7 detailed:
+    ///     35,377 bounded deferrals were 16 MB of one snapshot). Its box is the union of theirs, or null when any one's extent
+    ///     was never read. Sound under <see cref="ScopeTo" /> and <see cref="Cover" />: a box that meets any deferred element
+    ///     meets the union, so it still withholds every box the deferrals did. The subjects are counted in the capture's
+    ///     placement-wide coverage gap (<see cref="CollapseDeferrals(IEnumerable{CoverageGap})" />). Other reasons are kept.
     /// </summary>
-    public static IReadOnlyList<Omission> CollapseUnboundedDeferrals(IEnumerable<Omission> omissions) =>
-        omissions.Select(o => o is { Reason: CoverageReason.Deferred, Box: null } ? o with { SubjectUniqueId = null } : o)
-            .Distinct().ToArray();
+    public static IReadOnlyList<Omission> CollapseDeferrals(IEnumerable<Omission> omissions) {
+        var kept = new List<Omission>();
+        var deferred = new Dictionary<Placement, Omission>();
+        var order = new List<Placement>();
+        foreach (var o in omissions) {
+            if (o.Reason != CoverageReason.Deferred) { kept.Add(o); continue; }
+            if (!deferred.TryGetValue(o.Placement, out var folded)) {
+                order.Add(o.Placement);
+                deferred[o.Placement] = o with { SubjectUniqueId = null };
+            } else if (folded.Box is { } box) {
+                deferred[o.Placement] = folded with { Box = o.Box is { } next ? box.Union(next) : null };
+            }
+        }
+        return kept.Distinct().Concat(order.Select(p => deferred[p])).ToArray();
+    }
+
+    /// <summary>
+    ///     One placement-wide <see cref="CoverageReason.Deferred" /> gap per placement counting every distinct deferred
+    ///     subject in it exactly once (placement-wide gaps add their counts), bounded by the union of their boxes, or
+    ///     unbounded when any one's extent is unknown: the count the picture and Pea disclose, without one row per element.
+    ///     Other gaps are kept, each once.
+    /// </summary>
+    public static IReadOnlyList<CoverageGap> CollapseDeferrals(IEnumerable<CoverageGap> gaps) {
+        var distinct = gaps.Distinct().ToArray();
+        var folded = distinct.Where(g => g.Reason == CoverageReason.Deferred)
+            .GroupBy(g => g.Placement)
+            .Select(group => new CoverageGap(group.Key, null, CoverageReason.Deferred, group.Sum(g => g.Count),
+                group.All(g => g.Box is not null) ? group.Select(g => g.Box!.Value).Aggregate((a, b) => a.Union(b)) : null));
+        return distinct.Where(g => g.Reason != CoverageReason.Deferred).Concat(folded).ToArray();
+    }
 
     private static bool IsGlobal(Omission o) =>
         o.Reason is CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested;
