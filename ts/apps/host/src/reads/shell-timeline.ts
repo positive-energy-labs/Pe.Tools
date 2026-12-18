@@ -286,7 +286,7 @@ function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimel
       detail:
         [
           routes.length ? `Work: ${routes.join(", ")}` : "No Work",
-          ...(point.basisId ? [] : ["no attested Space model state"]),
+          ...(point.basisId ? [] : [point.openingGap?.reason ?? "no attested Space model state"]),
           ...gaps.map((g) => `gap: ${g}`),
         ].join("; ") || null,
       target: { kind: "point", id: point.id, document: point.document },

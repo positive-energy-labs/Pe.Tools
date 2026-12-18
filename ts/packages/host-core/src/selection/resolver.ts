@@ -375,10 +375,13 @@ export const makeDesignSelectionResolver = Effect.gen(function* () {
       if (view) {
         // A point reads exactly the model state it was sealed at; with none attested, nothing.
         if (view.point.basisId === null)
-          return gap(null, {
-            kind: "point-without-basis",
-            reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
-          });
+          return gap(
+            null,
+            view.point.openingGap ?? {
+              kind: "point-without-basis",
+              reason: `History point '${view.point.id}' was sealed with no attested model state; name an observation.`,
+            },
+          );
         return resolveActive(yield* sealed(view, view.point.basisId));
       }
       if (ask.basis === undefined)

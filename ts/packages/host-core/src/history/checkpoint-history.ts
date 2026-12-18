@@ -1,5 +1,6 @@
 import {
   documentKeySchema,
+  openingGapSchema,
   parseWorkKey,
   statelessReadResponse,
   workKeySchema,
@@ -34,7 +35,7 @@ import {
 } from "../services.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { workContentBytes } from "../selection/inputs.ts";
-import { capturesNow, type LiveModelState } from "../space/live-state.ts";
+import { capturesNow, type LiveOpening } from "../space/live-state.ts";
 import { newestRead, SpaceObservations } from "../space/observations.ts";
 import { pinsCommittedThrough } from "../space/pin-seq.ts";
 import type { FactClock } from "../reads/fact-clock.ts";
@@ -74,7 +75,7 @@ const MAX_ASKED_SLOTS = 4096;
  * state (`HistoryPoint.basisId: null`), which only ever narrows what a point answers.
  */
 export const HistoryOpening = Context.Reference<
-  (document: DocumentKey) => Effect.Effect<LiveModelState | null>
+  (document: DocumentKey) => Effect.Effect<LiveOpening>
 >("pe/HistoryOpening", { defaultValue: () => () => Effect.succeed(null) });
 
 /** The share of `maxBytes` one document's kept-but-unsealed answers may hold (r-host-keep-unbounded). */
@@ -147,6 +148,7 @@ const storedPointSchema = z.object({
   /** Pin membership watermark: the last pin sequence committed before this point's own commit. */
   pinnedThrough: z.number().int().nonnegative(),
   basisId: z.string().nullable(),
+  openingGap: openingGapSchema.optional(),
 });
 
 const pendingSchema = z.union([
@@ -565,7 +567,7 @@ export const makeCheckpointHistory: Effect.Effect<
     // attested links). None open, attested or captured attests none: no answer is sealed `saved`.
     const opening = yield* openingOf(document);
     const atOpening =
-      opening === null
+      opening?.kind !== "open"
         ? []
         : yield* capturesNow(opening, observedThrough).pipe(
             Effect.provideService(SpaceObservations, observations),
@@ -753,6 +755,7 @@ export const makeCheckpointHistory: Effect.Effect<
           atMs,
           reason,
           basisId,
+          ...(opening?.kind === "gap" ? { openingGap: opening.gap } : {}),
         };
         // Read inside the seal's own transaction: exactly the pins committed before it.
         const pinnedThrough = pinsCommittedThrough(tx);
