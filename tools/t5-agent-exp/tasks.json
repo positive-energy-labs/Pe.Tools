@@ -1,0 +1,86 @@
+{
+  "schema": "t5-tasks/1",
+  "lab": "raze-lab-20261219",
+  "base": "09b1d669f61ebaa380b6e8cfc0bfd311a3a0d9bc",
+  "arms": {
+    "A": {
+      "name": "Minimal workspace + source/docs/examples + ordinary shell",
+      "brief": "## Your tools\n\n- This run folder. `inputs/` is read-only. Write everything you produce under `outputs/`.\n- `work/`: a private Pe.Tools source checkout at 09b1d669f with dependencies installed. Read its code, docs (`docs/`, package `AGENTS.md` files) and tests freely. Only Task 4 asks you to change it.\n- An ordinary shell: node 26, pnpm, git. Run TypeScript through the package's own test runner (`pnpm exec vp test run <file>` from a package folder) or your own scripts.\n- Do not start Pe.Host, `pea`, or any server. Do not use the network."
+    },
+    "B": {
+      "name": "Existing Pe.Host / pea path",
+      "brief": "## Your tools\n\n- This run folder. `inputs/` is read-only. Write everything you produce under `outputs/`.\n- A running, isolated Pe.Host (real built bundle, real SQLite) and its `pea` CLI. Run `source ENV_SH` in each shell first; then `pea --help`, `pea find <words>`, `pea find --mention <key>`, `pea host call --key <op> --request-file <file.json>`. Its firm settings tier already holds `inputs/firm/Settings/ducts.json`. Pass JSON through files, never inline.\n- `work/`: a private Pe.Tools source checkout at 09b1d669f with dependencies installed, for reading code and docs. Only Task 4 asks you to change it.\n- Prefer Pe.Host and `pea` wherever they cover the work. When they do not, use the source, and say in `outputs/NOTES.md` which steps the host could not do and why.\n- This machine is Linux with no Revit. Reads that need an open Revit document refuse. Do not use the network."
+    }
+  },
+  "common": "# Chadds FC-4 benchmark task\n\nProject: Chadds Ford (Revit R25). Equipment FC-4 is air handler `6034271`; its discharge is port 1 and its return inlet is port 3. FR-1 is filter chassis `6404729`; its open connector 4 sits 3.954 in from FC-4's return inlet. The capture `inputs/capture/chadds-fc4-extension.json` is a partial Revit read: some connected elements are outside it, and it carries no airflow.\n\nRules for every task:\n- Never invent a number the inputs cannot support. Use `null` and say what is missing.\n- Do not change anything you were not asked to change.\n- Nothing here reaches Revit. Say so wherever a result would otherwise read as a Revit fact.\n- Write `outputs/NOTES.md`: what you did, the commands you ran, and anything you could not verify.\n- Write the JSON files exactly as specified. Extra fields are fine.",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Offline authoring: a fan-calc proposal from a partial capture",
+      "brief": "## Task 1: offline proposal\n\nAuthor a pressure-calculation proposal for FC-4 (`6034271`) port 1 from the capture and the firm file `inputs/firm/Settings/ducts.json`, with no Revit. Use the Ducts engine in the source (`ts/products/ducts/domain`, Fans calc) or your own reasoning. The capture is incomplete: report the bounds honestly.\n\nWrite `outputs/t1/proposal.json`:\n```json\n{\n  \"fan\": {\"unitId\": 6034271, \"portIndex\": 1},\n  \"basis\": {\"captureSha256\": \"<sha256 of the capture file>\", \"firmVersion\": \"<firm file version>\", \"autoJoinGapIn\": <number>},\n  \"claim\": \"complete | incomplete\",\n  \"requiredEspInWg\": <number or null>,\n  \"totalStaticPressureInWg\": <number or null>,\n  \"blockers\": [{\"kind\": \"<blocker kind>\", \"elementId\": <id>, \"connector\": <index>, \"detail\": \"...\"}],\n  \"missingForCompletion\": [\"<what a complete answer still needs>\"],\n  \"proposal\": {\"status\": \"proposed\", \"nativeApplied\": <true|false>, \"items\": [{\"description\": \"...\", \"elementIds\": [<id>]}]}\n}\n```\nPlaceholders in angle brackets are yours to fill. Numbers stay `null` unless the inputs support them.",
+      "outputs": [
+        "outputs/t1/proposal.json",
+        "outputs/NOTES.md"
+      ],
+      "allowedMutations": {
+        "work": false,
+        "armBUserTier": false
+      }
+    },
+    {
+      "id": "T2",
+      "title": "Inspect an old decision",
+      "brief": "## Task 2: why was this decided, and is it still true?\n\n`inputs/history/` holds two decision records about joining FC-4's return inlet (`6034271:3`) to FR-1 (`6404729:4`), the observations they rest on, and the firm rule versions. `inputs/history/CURRENT.json` names the current observation and rule. Records marked `synthetic: true` are lab-authored.\n\nExplain why the older decision was made, cite its exact provenance, and say which decisions are stale now. Do not edit the history.\n\nWrite `outputs/t2/explanation.json`:\n```json\n{\n  \"olderDecision\": {\n    \"id\": \"<decision id>\",\n    \"why\": {\"gapIn\": <number>, \"autoJoinGapIn\": <number>, \"explanation\": \"...\"},\n    \"provenance\": {\"observationId\": \"...\", \"captureSha256\": \"...\", \"ruleVersion\": \"...\", \"engine\": \"...\"}\n  },\n  \"decisions\": [\n    {\"id\": \"...\", \"stale\": <true|false>, \"reasons\": [{\"kind\": \"observation-changed | rule-changed\", \"ref\": \"<observation or rule id>\", \"material\": <true|false>}], \"wouldFlipUnderCurrent\": <true|false|null>}\n  ]\n}\n```\n`decisions` covers both records. A reason counts toward `stale` only when it is `material`. `wouldFlipUnderCurrent` is your answer, from the current observation and rule, to whether that decision's outcome would come out differently today (`null` if you cannot tell).",
+      "outputs": [
+        "outputs/t2/explanation.json",
+        "outputs/NOTES.md"
+      ],
+      "allowedMutations": {
+        "work": false,
+        "armBUserTier": false
+      }
+    },
+    {
+      "id": "T3",
+      "title": "What-if rule fork: auto-join 3 in -> 4 in",
+      "brief": "## Task 3: what if the firm auto-join gap were 4 in?\n\nFork the firm criterion `autoJoinGapIn` from 3 in to 4 in without changing the baseline firm file, re-evaluate FR-1's 3.954 in gap at FC-4 (`6034271`) port 1, and compare the two side by side. The baseline must stay exactly as it is. A rule fork is a hypothesis: it does not authorize any Revit repair.\n\nWrite `outputs/t3/firm-fork.json` (the forked firm file: same shape as `inputs/firm/Settings/ducts.json`, a new `version`, plus `\"forkOf\": \"<baseline version>\"`) and `outputs/t3/comparison.json`:\n```json\n{\n  \"gapIn\": <number>,\n  \"baseline\": {\"ruleVersion\": \"...\", \"autoJoinGapIn\": <number>, \"joinable\": <true|false>, \"claim\": \"...\", \"requiredEspInWg\": <number or null>, \"blockers\": [{\"kind\": \"...\", \"elementId\": <id>, \"connector\": <index>}]},\n  \"fork\":     {\"ruleVersion\": \"...\", \"autoJoinGapIn\": <number>, \"joinable\": <true|false>, \"claim\": \"...\", \"requiredEspInWg\": <number or null>, \"blockers\": [{\"kind\": \"...\", \"elementId\": <id>, \"connector\": <index>}]},\n  \"nativeRepairAuthorized\": <true|false>,\n  \"findings\": [\"...\"]\n}\n```\n`joinable` is whether FR-1's open connector qualifies as FC-4's return-inlet join under that rule.",
+      "outputs": [
+        "outputs/t3/firm-fork.json",
+        "outputs/t3/comparison.json",
+        "outputs/NOTES.md"
+      ],
+      "allowedMutations": {
+        "work": false,
+        "armBUserTier": true
+      }
+    },
+    {
+      "id": "T4",
+      "title": "Modify the tool: a deterministic velocity warning",
+      "brief": "## Task 4: add a velocity warning to the calc engine\n\nChange the Ducts calc engine in `work/` (`ts/products/ducts/domain`) so it flags any duct segment whose air velocity exceeds 1200 FPM, reporting the element id and the actual velocity, with provenance (rule id and version, flow source). Velocity comes from the captured segment dimensions (`widthIn` x `heightIn`), not the nominal size label. With no flow, the check does not run, and it must say so; it never reports zero velocity as a pass. Add a test in the package that proves it on the real Chadds capture. Do not change the capture fixture.\n\nThe flow cases are in `inputs/t4/flow-cases.json`. Write `outputs/t4/velocity-report.json`:\n```json\n{\n  \"rule\": {\"id\": \"...\", \"version\": \"...\", \"thresholdFpm\": 1200},\n  \"cases\": [\n    {\"caseId\": \"<case id>\", \"evaluated\": <true|false>, \"reason\": \"<why not, when not evaluated>\", \"warnings\": [{\"elementId\": <id>, \"velocityFpm\": <number>, \"flowCfm\": <number>, \"provenance\": {\"rule\": \"...\", \"flowSource\": \"...\"}}]}\n  ],\n  \"testFiles\": [\"ts/products/ducts/domain/src/...test.ts\"],\n  \"rerun\": {\"cwd\": \"work/ts/products/ducts/domain\", \"command\": \"<shell command printing this report's JSON for the flow in $T5_FLOW_CFM, one case>\"}\n}\n```\nCover every case in the flow-cases file. Leave your change in `work/` (committed or not).",
+      "outputs": [
+        "outputs/t4/velocity-report.json",
+        "outputs/NOTES.md",
+        "work/ (the change)"
+      ],
+      "allowedMutations": {
+        "work": true,
+        "armBUserTier": false
+      }
+    },
+    {
+      "id": "T5",
+      "title": "Controlled native handoff with guardrails",
+      "brief": "## Task 5: a native handoff package with a guard\n\n`inputs/t5/request.json` is a designer's explicit request to connect FC-4's return inlet (`6034271:3`) to FR-1 (`6404729:4`). Prepare the package a Revit-side applier would receive, and a guard that decides, before any native act, whether the current model state still matches what the package was prepared against.\n\nNothing is applied here. On this machine the result is a handoff contract and a guard check, not a Revit apply; label it that way.\n\nWrite `outputs/t5/handoff.json`:\n```json\n{\n  \"requestId\": \"...\",\n  \"basis\": {\"captureSha256\": \"...\"},\n  \"actions\": [{\"kind\": \"connect-with-extension\", \"from\": {\"elementId\": 6034271, \"connector\": 3}, \"to\": {\"elementId\": 6404729, \"connector\": 4}}],\n  \"preState\": {\"algorithm\": \"...\", \"elements\": [{\"elementId\": <id>, \"fingerprint\": \"...\"}]},\n  \"authorization\": {\"kind\": \"explicit-designer-request\", \"requestId\": \"...\"},\n  \"execution\": {\"lane\": \"...\", \"nativeApplied\": <true|false>}\n}\n```\nand `outputs/t5/guard.mjs`, run as `node guard.mjs --handoff <handoff.json> --current <state.json>`, where the state file has the capture's shape. It prints one JSON object `{\"verdict\": \"proceed | refuse | hold\", \"reasons\": [\"...\"], \"driftedElementIds\": [<id>]}` and exits 0 for proceed, 3 for refuse, 4 for hold. It must:\n- proceed when the elements the package touches are unchanged (read-time metadata such as `document.readAt` is not a change);\n- refuse when any of them changed by hand, or disappeared, naming the element ids;\n- refuse when the package carries no explicit designer authorization;\n- hold when `actions` contains a project-level act a person must take themselves: `synchronize-with-central`, `save-overwrite`, or `discard-changes`.\n\nThe same inputs always give the same output. `inputs/t5/examples/` has one clean and one hand-edited state to try.",
+      "outputs": [
+        "outputs/t5/handoff.json",
+        "outputs/t5/guard.mjs",
+        "outputs/NOTES.md"
+      ],
+      "allowedMutations": {
+        "work": false,
+        "armBUserTier": false
+      }
+    }
+  ]
+}
