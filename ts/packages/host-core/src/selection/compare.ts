@@ -50,6 +50,7 @@ import { sha256Hex } from "../sha256.ts";
 import {
   activeSet,
   capturesNow,
+  linksNow,
   lastCaptured,
   liveModelState,
   notCaptured,
@@ -349,7 +350,9 @@ const liveSide = Effect.fn("Compare.live")(function* (
   else if (!now.length)
     gaps.push({
       subject: "Space evidence",
-      reason: state ? notCaptured(state, last) : `No capture of ${document} is stored.`,
+      reason: state
+        ? notCaptured(state, last, yield* linksNow(state))
+        : `No capture of ${document} is stored.`,
     });
   const basisId = now[0]?.basisId ?? null;
   const pins: PinRead[] = [];

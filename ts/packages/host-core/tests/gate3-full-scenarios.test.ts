@@ -128,10 +128,10 @@ const DOC: DocumentKey = documentKeySchema.parse(
 );
 const SESSION = "sess-1";
 const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
-/** A loaded link is its own roster row with its own opening (SDK `LiveDocument.Hosts`). */
+/** A loaded link has its own opening; Revit reports it from the host's sources, not the roster. */
 const LINK_FENCE = { incarnationId: "inc-1", openId: "open-link-1", keyEpoch: 1 };
-interface RosterLink {
-  readonly key: string;
+interface LoadedLink {
+  readonly key: DocumentKey;
   readonly revision: number;
 }
 const FAMILIES_WORK: WorkKey = bindWork("families", DOC);
@@ -189,7 +189,6 @@ const sseSnapshot = (
     readonly title?: string;
     readonly event?: string;
     readonly keyEpoch?: number;
-    readonly links?: ReadonlyArray<RosterLink>;
   },
 ) =>
   JSON.stringify({
@@ -207,17 +206,6 @@ const sseSnapshot = (
         changeRevision,
         hosts: [],
       },
-      ...(options?.links ?? []).map((link) => ({
-        openId: LINK_FENCE.openId,
-        key: link.key,
-        source: link.key,
-        fence: LINK_FENCE,
-        title: "Link.rvt",
-        isActive: false,
-        changeRevision: link.revision,
-        projectHome: null,
-        hosts: [DOC],
-      })),
     ],
   });
 
@@ -343,14 +331,19 @@ const openDocument = (
   pid: number,
   title = "Hospital.rvt",
   changeRevision = 1,
-  links: ReadonlyArray<RosterLink> = [],
+  links: ReadonlyArray<LoadedLink> = [],
 ) =>
   Effect.gen(function* () {
     const fleet = Context.get(host.ctx, RevitFleet);
+    host.controls.revit.setLinks(
+      SESSION,
+      DOC,
+      links.map((l) => ({ key: l.key, source: l.key, fence: LINK_FENCE, revision: l.revision })),
+    );
     yield* host.controls.revit.addSession(makeSession(SESSION, pid));
     yield* settle(
-      Effect.map(fleet.roster, (r) => r.documents.length === 1 + links.length),
-      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, changeRevision, { title, links })),
+      Effect.map(fleet.roster, (r) => r.documents.length === 1),
+      host.controls.revit.pushEvent(SESSION, sseSnapshot(0, changeRevision, { title })),
     );
   });
 
@@ -2353,8 +2346,8 @@ const OTHER_DOC: DocumentKey = documentKeySchema.parse(
 );
 const SPACE_BASIS = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
 const LINK_AT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 0, 0, 1];
-/** The roster Revit reports while `spaceCapture`'s link is loaded at its default revision. */
-const LINK_LOADED: ReadonlyArray<RosterLink> = [{ key: LINK_DOC, revision: 5 }];
+/** The links Revit reads loaded while `spaceCapture`'s link is at its default revision. */
+const LINK_LOADED: ReadonlyArray<LoadedLink> = [{ key: LINK_DOC, revision: 5 }];
 const SEEN_OMISSION = { subject: "duct-7", reason: "outside-reach" };
 const RECIPE = "c".repeat(64);
 

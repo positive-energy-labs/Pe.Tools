@@ -2,6 +2,10 @@
  * A real desktop host for Space tests: `desktopHostLayer` + `makePeAppLayer` on a loopback port, real
  * `pe.db`, cache and CAS under one state folder (reopened by the next boot), the real built
  * `Pe.Space.Runner`, and a scripted Revit transport that counts every exchange it is asked for.
+ *
+ * The scripted roster speaks as SDK `0.1.0-beta.248` does: top-level documents only, each with
+ * `hosts: []`, and never a row for a loaded link. The links loaded in the host are what Revit
+ * answers to `revit.detail.space-status` (its sources as a capture records them).
  */
 import { NodeHttpServer } from "@effect/platform-node";
 import {
@@ -47,7 +51,7 @@ const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
-/** One link loaded in the host document, as its own roster row. */
+/** One link loaded in the host document, at its own opening and revision. */
 interface RosterLink {
   readonly key: string;
   readonly fence: { incarnationId: string; openId: string; keyEpoch: number };
@@ -59,8 +63,11 @@ export interface RosterState {
 }
 
 export interface WireLog {
+  /** Every native exchange except the link read (`revit.detail.space-status`), counted apart. */
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
+  /** The link reads Space made: one per live state it weighed captures against. */
+  readonly linkReads: () => number;
 }
 
 const sessionRef = (): RevitSessionRef => ({
@@ -103,10 +110,10 @@ export async function bootSpaceHost(options: {
   /** The detached rehearsal worker's CLI; the real `pe-revit` CLI when absent. */
   readonly rehearsalWorkerCli?: Layer.Layer<RehearsalWorkerCli>;
   /**
-   * What the scripted roster reports, read at boot and on every `rosterChanged()`: the host
-   * document's change revision and the links loaded in it, each its own roster row naming the host
-   * in `hosts` (SDK `LiveDocument.Hosts`). `links: null` is a roster that reports no link membership
-   * at all. Default: revision 9 and no links.
+   * The model Revit reports: the host document's change revision (its roster row, read at boot and
+   * on every `rosterChanged()`) and the links loaded in it, which Revit reports whenever Space reads
+   * its sources (`revit.detail.space-status`). `links: null` is a Revit that cannot report them (the
+   * read fails). Default: revision 9 and no links.
    */
   readonly roster?: () => RosterState;
 }) {
@@ -130,10 +137,10 @@ export async function bootSpaceHost(options: {
   };
 
   const exchanged: string[] = [];
+  let linkReads = 0;
   const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
   const docFrame = (seq: number, fence = options.fence) => {
-    const { revision, links } = rosterState();
-    const hosts = (keys: string[]) => (links === null ? {} : { hosts: keys });
+    const { revision } = rosterState();
     return JSON.stringify({
       event: "snapshot",
       incarnationId: fence.incarnationId,
@@ -150,23 +157,45 @@ export async function bootSpaceHost(options: {
           isFamilyDocument: false,
           changeRevision: revision,
           projectHome: null,
-          ...hosts([]),
+          hosts: [],
         },
-        ...(links ?? []).map((link) => ({
-          openId: link.fence.openId,
-          key: link.key,
-          source: link.key,
-          fence: link.fence,
-          title: `${link.key}.rvt`,
-          path: `/models/${link.key}.rvt`,
-          isActive: false,
-          isFamilyDocument: false,
-          changeRevision: link.revision,
-          projectHome: null,
-          ...hosts([options.doc]),
-        })),
       ],
     });
+  };
+  /** Revit's sources now, as `SpaceView.Status` reports them: the host, then each loaded link. */
+  const status = () => {
+    const { revision, links } = rosterState();
+    if (links === null) return null;
+    const observed = (
+      key: string,
+      fence: RosterLink["fence"],
+      rev: number,
+      link: string | null,
+    ) => ({
+      placement: { hostDocumentKey: options.doc, linkUniqueId: link },
+      documentKey: key,
+      revision: {
+        kind: "observed",
+        changeRevision: rev,
+        opening: fence,
+        basis: { key, source: key, fence, revision: rev },
+      },
+      toHost: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      availability: "loaded",
+      openWorksets: "",
+    });
+    return {
+      evidence: {
+        documentKey: options.doc,
+        revision,
+        sources: [
+          observed(options.doc, options.fence, revision, null),
+          ...links.map((l, i) =>
+            observed(l.key, l.fence, l.revision, `inst-${String.fromCharCode(97 + i)}`),
+          ),
+        ],
+      },
+    };
   };
   let rosterSeq = 0;
   const sse = await settle(Queue.unbounded<string>());
@@ -190,8 +219,30 @@ export async function bootSpaceHost(options: {
   const exchange = (_sessionId: string, request: WireRequest) => {
     const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
     const key = String(body.key ?? "");
-    exchanged.push(key || request.path);
     const requestId = String(body.requestId ?? "");
+    if (key === "revit.detail.space-status") {
+      linkReads++;
+      const result = status();
+      return Effect.succeed(
+        result
+          ? {
+              status: 200,
+              body: encoder.encode(JSON.stringify({ requestId, key, verdict: "ok", result })),
+            }
+          : {
+              status: 500,
+              body: encoder.encode(
+                JSON.stringify({
+                  requestId,
+                  key,
+                  verdict: "failed",
+                  error: { code: "space.status", message: "Revit could not read its links" },
+                }),
+              ),
+            },
+      );
+    }
+    exchanged.push(key || request.path);
     const result =
       key === "host.ops.catalog"
         ? { hostContractVersion: HOST_CONTRACT_VERSION, keys: ["host.ops.catalog"] }
@@ -298,7 +349,11 @@ export async function bootSpaceHost(options: {
     dbPath,
     baseUrl,
     openings,
-    wire: { count: () => exchanged.length, keys: () => [...exchanged] } satisfies WireLog,
+    wire: {
+      count: () => exchanged.length,
+      keys: () => [...exchanged],
+      linkReads: () => linkReads,
+    } satisfies WireLog,
     http: async (
       path: string,
       body: unknown,
@@ -379,21 +434,16 @@ export async function bootSpaceHost(options: {
         },
       };
     },
-    /** Revit reports `roster()` anew (a snapshot frame); waits until the host's roster holds it. */
+    /**
+     * Revit reports `roster()` anew (a snapshot frame); waits until the host's roster holds its host
+     * revision. A link change alone moves no roster row: only the next link read sees it.
+     */
     rosterChanged: async () => {
-      const { revision, links } = rosterState();
+      const { revision } = rosterState();
       await settle(Queue.offer(sse, docFrame(++rosterSeq)));
-      const want = JSON.stringify([revision, (links ?? []).map((l) => [l.key, l.revision])]);
       await waitFor(async () => {
         const { documents } = await settle(fleet.roster);
-        const host = documents.find((d) => d.act.key === options.doc);
-        const loaded = documents.filter((d) => d.act.key !== options.doc);
-        return (
-          JSON.stringify([
-            host?.changeRevision,
-            loaded.map((d) => [d.act.key, d.changeRevision]),
-          ]) === want
-        );
+        return documents.find((d) => d.act.key === options.doc)?.changeRevision === revision;
       }, "the roster to report the new model state");
     },
     /** A Revit session with the document open joins the roster; waits until the wire is quiet. */
