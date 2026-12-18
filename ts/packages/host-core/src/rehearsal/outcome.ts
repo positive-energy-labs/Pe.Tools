@@ -12,14 +12,59 @@
  *
  * Portable: no Node module.
  */
-import { documentKeySchema, trialIdentitySchema } from "@pe/host-contracts/agent";
+import {
+  documentKeySchema,
+  openFenceSchema,
+  trialIdentitySchema,
+  type OpenFence,
+} from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { RehearsalNativeRun } from "@pe/host-contracts/generated";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
 import { workInputRefSchema } from "../selection/schema.ts";
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+export const rehearsalSha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+const sha256Schema = rehearsalSha256Schema;
+
+/**
+ * Immutable saved-file identity of the on-disk model a detached worker opened (ADR 0075, J9).
+ * Bound to path, Revit year, byte size, mtime (ms), and SHA-256 of file bytes — never path alone —
+ * so resaving or replacing a model at the same path recycles the warm worker and detached outcomes
+ * carry durable provenance of which saved file they ran on.
+ */
+export const savedFileIdentitySchema = z.strictObject({
+  path: z.string().min(1),
+  year: z.int().positive(),
+  sizeBytes: z.int().nonnegative(),
+  mtimeMs: z.number().finite().nonnegative(),
+  sha256: sha256Schema,
+});
+export type SavedFileIdentity = z.infer<typeof savedFileIdentitySchema>;
+
+export const sameSavedFile = (a: SavedFileIdentity, b: SavedFileIdentity): boolean =>
+  a.path === b.path &&
+  a.year === b.year &&
+  a.sizeBytes === b.sizeBytes &&
+  a.mtimeMs === b.mtimeMs &&
+  a.sha256 === b.sha256;
+
+const rehearsalBindingFieldSchema = z.enum([
+  "run",
+  "alternative",
+  "revision",
+  "document",
+  "opening",
+  "recipe",
+]);
+export type RehearsalBindingField = z.infer<typeof rehearsalBindingFieldSchema>;
+
+const rehearsalBindingMismatchSchema = z.strictObject({
+  field: rehearsalBindingFieldSchema,
+  expected: z.unknown(),
+  actual: z.unknown(),
+});
+export type RehearsalBindingMismatch = z.infer<typeof rehearsalBindingMismatchSchema>;
 
 /**
  * The native outcome exactly as the generated catalog types it (C# `RehearsalOutcome`): the
@@ -59,20 +104,26 @@ export type TrialElements = z.infer<typeof trialElementsSchema>;
 
 /**
  * One run as the host keeps it: the outcome as ingest spelled it (every created element in its
- * trial spelling), bound to its document, inputs and region, with the host's standing.
+ * trial spelling), bound to its document, inputs, saved-file basis (when detached) and region,
+ * with the host's standing.
  */
-export const rehearsalRunSchema = z.strictObject({
+export const rehearsalRunBaseSchema = z.strictObject({
   run: z.uuid(),
   document: documentKeySchema,
   alternative: alternativeRefSchema,
   /** Native's digest of the recipe it ran; one per alternative revision (the first run pins it). */
   recipeSha256: sha256Schema,
-  /** The alternative revision's Work, by exact content, as it stood when the run was kept. */
+  /** The alternative revision's materialized Work, by exact content, as it stood when admitted. */
   inputs: z.array(workInputRefSchema),
   /** Null when the gate refused before choosing a method. */
   method: z
     .enum(["in-place", "detached-worker"])
     .nullable() satisfies z.ZodType<RehearsalMethod | null>,
+  /**
+   * Immutable saved-file identity for detached worker runs (required when `method` is
+   * `"detached-worker"`); null for in-place session runs.
+   */
+  savedFile: savedFileIdentitySchema.nullable(),
   /** What the host stands behind: `confirmed` only with certain restoration. */
   state: rehearsalStateSchema,
   /** What Revit reported, kept even when the host demoted it to an incident. */
@@ -97,7 +148,61 @@ export const rehearsalRunSchema = z.strictObject({
   seq: z.int().positive(),
   recordedMs: z.int().nonnegative(),
 });
+
+export const checkSavedFileInvariant = (
+  row: { readonly method: RehearsalMethod | null; readonly savedFile: SavedFileIdentity | null },
+  ctx: z.RefinementCtx,
+) => {
+  if (row.method === "detached-worker" && row.savedFile === null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["savedFile"],
+      message: "Detached worker rehearsals must record an immutable savedFile identity.",
+    });
+  }
+  if (row.method === "in-place" && row.savedFile !== null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["savedFile"],
+      message: "In-place session rehearsals must not carry a detached savedFile identity.",
+    });
+  }
+};
+
+const rehearsalRunSchema = rehearsalRunBaseSchema.superRefine(checkSavedFileInvariant);
 export type RehearsalRun = z.infer<typeof rehearsalRunSchema>;
+
+/**
+ * Inspectable quarantine record persisted when a rehearsal reply contradicts its admitted binding
+ * (wrong run, alternative, revision, document, opening fence, or recipe). Recorded in
+ * `rehearsal_incident` without pinning or mutating any `rehearsal_run` / `rehearsal_pin` row; all
+ * reported free text is already trial-spelled so zero bare created ids are kept.
+ */
+export const rehearsalBindingIncidentSchema = z.strictObject({
+  run: z.uuid(),
+  document: documentKeySchema,
+  alternative: alternativeRefSchema,
+  ranIn: z.enum(["session", "worker"]),
+  openingFence: openFenceSchema.nullable() satisfies z.ZodType<OpenFence | null>,
+  savedFile: savedFileIdentitySchema.nullable(),
+  expectedRecipeSha256: sha256Schema.nullable(),
+  inputs: z.array(workInputRefSchema),
+  reported: z.strictObject({
+    run: z.string(),
+    alternative: alternativeRefSchema.nullable(),
+    documentKey: z.string(),
+    openingFence: asWritten<RehearsalAnswer["openingFence"]>(),
+    recipeSha256: z.string(),
+    state: rehearsalStateSchema,
+    method: z.enum(["in-place", "detached-worker"]).nullable(),
+    restorationConfirmed: z.boolean(),
+    reason: z.string().nullable(),
+  }),
+  mismatches: z.array(rehearsalBindingMismatchSchema).min(1),
+  reason: z.string().min(1),
+  recordedMs: z.int().nonnegative(),
+});
+export type RehearsalBindingIncident = z.infer<typeof rehearsalBindingIncidentSchema>;
 
 /**
  * The public answer a kept run serves: its spelled outcome and the host's standing, each member

@@ -17,7 +17,7 @@
  * Durable rows are read straight from pe.db, never through the doors under test.
  */
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -489,10 +489,13 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
 
 test("J9 through the host doors: a refusal a detached copy can lift runs in the worker", async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-j9-worker-"));
+  const modelPath = join(stateRoot, "Space.rvt");
+  writeFileSync(modelPath, "saved-rvt-v1");
   const cli = scriptedCli();
   const host = await bootSpaceHost({
     stateRoot,
     doc: DOC,
+    docPath: modelPath,
     fence: FENCE,
     sessions: true,
     rehearsalWorkerCli: cli.layer,
@@ -582,7 +585,8 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
       "doc open",
       "op run",
     ]);
-    expect(cli.calls[1]).toMatch(/^doc open \/models\/Space.rvt .*--detach/);
+    expect(cli.calls[1]).toContain(`doc open ${modelPath}`);
+    expect(cli.calls[1]).toContain("--detach");
     expect(cli.calls[2]).toContain("op run rehearsal.native-run");
     const row = JSON.parse(
       rehearsalRows(host.stateDir).find((r) => r.ns === "rehearsal_run" && r.key === run)!.value,
@@ -591,6 +595,11 @@ test("J9 through the host doors: a refusal a detached copy can lift runs in the 
       document: DOC,
       method: "detached-worker",
       state: "confirmed",
+      savedFile: expect.objectContaining({
+        path: modelPath,
+        year: 2026,
+        sizeBytes: Buffer.byteLength("saved-rvt-v1"),
+      }),
       createdUniqueIds: [trialIdentity(run, TRIAL_DUCT)],
     });
     expect(rehearsalRows(host.stateDir).filter((r) => r.ns === "rehearsal_region")).toEqual([]);
