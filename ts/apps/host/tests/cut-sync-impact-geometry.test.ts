@@ -92,6 +92,30 @@ test("own-cut-astra-sync-small: a same-GUID beam crosses the pipe by 0.003 ft", 
   });
 }, 60_000);
 
+test("own-cut-astra-sync-enclosed: an existing penetration cannot hide an arriving enclosure", async () => {
+  const other = { ...beam, uniqueId: "other", elementId: 304 };
+  const enclosing = { ...beam, box: { minX: 11, minY: 0, minZ: 0, maxX: 19, maxY: 20, maxZ: 14 } };
+  const rows = [...BEFORE, other];
+  const { original, result } = await impacts(rows, [...rows, enclosing]);
+  expect(original).toBe("full-blocked");
+  expect(result).toMatchObject({
+    arrived: [beamId],
+    affectedAlternatives: [
+      {
+        findings: [{ ...beamId, change: "arrived", effect: "now-blocks", edit: PIPE.id }],
+        checks: [
+          {
+            verdict: "full-blocked",
+            obstructions: expect.arrayContaining(["other", beam.uniqueId]),
+          },
+        ],
+        unknowns: [],
+      },
+    ],
+    otherAlternatives: [],
+  });
+}, 60_000);
+
 test.each(["Pipes", "Ducts"])(
   "own-cut-astra-sync-round: corner outside round %s clears",
   async (category) => {
