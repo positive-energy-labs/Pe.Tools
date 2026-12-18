@@ -153,16 +153,24 @@ public static class DuctHealer {
             if (m is not null && !byId.ContainsKey(m.Id.Value()))
                 byId[m.Id.Value()] = DuctSnapshots.RevitSystem(m);
         }
+        void AddElement(Element? element) {
+            if (element is null) return;
+            if (element is MechanicalSystem ms) { Add(ms); return; }
+            if (element is MEPCurve curve) Add(Try(() => curve.MEPSystem as MechanicalSystem));
+            foreach (var connector in DuctSnapshots.HvacConnectors(element)) {
+                Add(SystemOf(connector));
+                if (Partner(connector) is { } peer) Add(SystemOf(peer));
+            }
+        }
         foreach (var sys in result.Groups.SelectMany(g => g.SystemsAfter))
             byId[sys.Id] = sys;
-        foreach (var id in ctx.CollectTouchedElementIds()) {
-            var element = doc.GetElement(id.ToElementId());
-            if (element is MechanicalSystem ms) { Add(ms); continue; }
-            if (element is null) continue;
-            if (element is MEPCurve curve) Add(Try(() => curve.MEPSystem as MechanicalSystem));
-            foreach (var connector in DuctSnapshots.HvacConnectors(element))
-                Add(SystemOf(connector));
+        // Re-read any system present on the target ends before the heal if it still exists post-commit.
+        foreach (var sys in result.Groups.SelectMany(g => g.SystemsBefore)) {
+            if (!byId.ContainsKey(sys.Id))
+                Add(doc.GetElement(sys.Id.ToElementId()) as MechanicalSystem);
         }
+        foreach (var id in ctx.CollectTouchedElementIds())
+            AddElement(doc.GetElement(id.ToElementId()));
         if (extraSystemIds is not null) {
             foreach (var id in extraSystemIds)
                 Add(doc.GetElement(id.ToElementId()) as MechanicalSystem);
