@@ -58,7 +58,8 @@ public static partial class SpaceReplay {
 
         // Each constituent search keeps its own omissions: one capture's omission never withholds another capture's box.
         var searches = new List<SpaceSearch>();
-        var coverageGaps = new List<CoverageGap>();
+        var coverageGaps = new List<(CoverageGap Gap, int Snapshot)>();
+        var observations = new HashSet<string>(StringComparer.Ordinal);
         var focusReadings = new Dictionary<(Placement Placement, string UniqueId), FocusReading>();
         var chunksBySha = new Dictionary<string, GeometryChunkRef>(StringComparer.OrdinalIgnoreCase);
         var shaByKey = new Dictionary<ObservationKey, string>();
@@ -107,7 +108,9 @@ public static partial class SpaceReplay {
             mergedLevels ??= snap.Levels;
 
             searches.AddRange(snap.Searches);
-            coverageGaps.AddRange(snap.Coverage);
+            // A repeated observation is one capture: its gaps count once. Distinct captures always count their own.
+            if (string.IsNullOrEmpty(snap.ObservationId) || observations.Add(snap.ObservationId))
+                coverageGaps.AddRange(snap.Coverage.Select(g => (g, sIdx)));
 
             foreach (var fr in snap.FocusReadings ?? []) {
                 if (fr?.Subject is null || string.IsNullOrWhiteSpace(fr.Subject.SubjectUniqueId))
@@ -236,25 +239,36 @@ public static partial class SpaceReplay {
                 sdkSourceByPlacement.TryGetValue(placement, out var sdk) ? sdk : null));
         }
 
-        // Drop stale Approximate gaps once Acquired, and drop stale Deferred gaps once read (Acquired/Empty/Approximate)
-        // or once clean non-deferred searched boxes cover every deferred box with zero remaining deferred elements.
-        var searchedBoxes = searches.SelectMany(s => s.SearchedBoxes()).ToList();
-        var cleanBoxes = searchedBoxes.Where(sb => !sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred)).ToList();
-        var allDeferredBoxesSuperseded = !hasRemainingDeferred && searchedBoxes
-            .Where(sb => sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred))
-            .All(deferredBox => SpaceCoverage.Cover(baseBasis, cleanBoxes,
-                new CoverageAsk(baseBasis, deferredBox.Box, deferredBox.Detail, deferredBox.Rules, AllowDisclosedOmissions: true)).IsCovered);
+        // Drop stale Approximate gaps once Acquired, and drop stale Deferred subject gaps once read (Acquired/Empty/Approximate).
+        // A placement's deferral gap is dropped only with zero remaining deferred elements, when its own capture's searched
+        // boxes that defer on that placement exist and clean (non-deferring) boxes cover each of them and the gap's own
+        // extent. With no deferring box there is nothing to prove replaced: a gap is never its own proof, and a disjoint
+        // clean capture never clears it.
+        var cleanBoxes = searches.SelectMany(s => s.SearchedBoxes())
+            .Where(sb => !sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred)).ToList();
+        bool Covered(Aabb box, SearchedBox deferring) => SpaceCoverage.Cover(baseBasis, cleanBoxes,
+            new CoverageAsk(baseBasis, box, deferring.Detail, deferring.Rules, AllowDisclosedOmissions: true)).IsCovered;
+        bool Superseded(CoverageGap gap, int snapshot) {
+            if (hasRemainingDeferred) return false;
+            var deferring = snapshots[snapshot].Searches.SelectMany(s => s.SearchedBoxes())
+                .Where(sb => sb.Omissions.Any(o => o.Reason == CoverageReason.Deferred && o.Placement == gap.Placement)).ToList();
+            return deferring.Count > 0
+                && deferring.All(d => Covered(d.Box, d) && (gap.Box is not { } extent || Covered(extent, d)));
+        }
+        static bool PlacementDeferral(CoverageGap g) => g is { SubjectUniqueId: null, Reason: CoverageReason.Deferred };
         var standing = coverageGaps
-            .Where(cg => !(cg.SubjectUniqueId is not null
-                && ((cg.Reason == CoverageReason.Approximate && acquiredSubjects.Contains((cg.Placement, cg.SubjectUniqueId)))
-                    || (cg.Reason == CoverageReason.Deferred && resolvedDeferredSubjects.Contains((cg.Placement, cg.SubjectUniqueId))))))
-            .Where(cg => !(cg.SubjectUniqueId is null && cg.Reason == CoverageReason.Deferred && allDeferredBoxesSuperseded))
-            .Distinct()
+            .Where(x => !(x.Gap.SubjectUniqueId is not null
+                && ((x.Gap.Reason == CoverageReason.Approximate && acquiredSubjects.Contains((x.Gap.Placement, x.Gap.SubjectUniqueId)))
+                    || (x.Gap.Reason == CoverageReason.Deferred && resolvedDeferredSubjects.Contains((x.Gap.Placement, x.Gap.SubjectUniqueId))))))
+            .Where(x => !(PlacementDeferral(x.Gap) && Superseded(x.Gap, x.Snapshot)))
+            .Select(x => x.Gap)
             .ToArray();
         // What still stands stays one counted deferral gap per placement: the captures' counts add (an upper bound, since
         // two captures may defer one element) and their extents unite, so the picture never under-reports a deferral.
-        static bool PlacementDeferral(CoverageGap g) => g is { SubjectUniqueId: null, Reason: CoverageReason.Deferred };
-        var mergedCoverage = standing.Where(g => !PlacementDeferral(g))
+        if (SpaceCoverage.DeferredCount(standing) > int.MaxValue)
+            return Fail(SpaceReplayGapKind.InvalidSnapshot,
+                $"The composed captures defer more elements than a coverage count can carry ({int.MaxValue}).");
+        var mergedCoverage = standing.Where(g => !PlacementDeferral(g)).Distinct()
             .Concat(SpaceCoverage.CollapseDeferrals(standing.Where(PlacementDeferral))).ToArray();
 
         var idSeed = string.Join("|", snapshots.Select(s => s.ObservationId ?? string.Empty));

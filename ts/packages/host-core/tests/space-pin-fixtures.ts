@@ -93,6 +93,19 @@ const MESH_RULES = {
   acquisitionRequested: true,
 };
 
+type Gap = { placement: unknown; subjectUniqueId?: string | null; reason: string };
+/**
+ * What the producer's search omits for `coverage`: one unbounded deferral per placement that defers.
+ * A placement's deferral gap always rides with one (Pe.Space `SnapshotDefect`).
+ */
+const deferralOmissions = (coverage: unknown[]) => {
+  const placements = new Map<string, unknown>();
+  for (const gap of coverage as Gap[])
+    if (gap.reason === "deferred" && !gap.subjectUniqueId)
+      placements.set(JSON.stringify(gap.placement), gap.placement);
+  return [...placements.values()].map((placement) => ({ placement, reason: "deferred" }));
+};
+
 /** A producer-shaped C# `SpaceObservationSnapshot` of `wall` and `duct`, read at `basis` and `observedAt`. */
 export const snapshotAt = (basis: typeof BASIS, observedAt: string, coverage: unknown[] = []) => ({
   schemaVersion: 1,
@@ -110,7 +123,7 @@ export const snapshotAt = (basis: typeof BASIS, observedAt: string, coverage: un
       boxes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }],
       detail: "mesh",
       rules: MESH_RULES,
-      omissions: [],
+      omissions: deferralOmissions(coverage),
     },
   ],
   sources: [

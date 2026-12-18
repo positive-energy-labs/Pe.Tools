@@ -7,11 +7,19 @@ import { spaceElementKeySchema } from "./routes/space.ts";
 import { sceneSectionSchema } from "./scene-view.ts";
 import { spaceSceneSchema } from "./space-view.ts";
 
+/**
+ * C# `CoverageGap` as generated: its count is a positive Int32 (`[Range]` on the DTO). JSON Schema
+ * cannot order a box's corners, so a supplied box is checked here as Pe.Space checks it: an
+ * inverted box would read as "outside the ask". An absent box stays unknown.
+ */
 const coverageGapSchema =
   nativeResponseDefinitionSchema<RevitDetailSpaceScene.Artifact.CoverageGap>(
     "revit.detail.space-scene",
     "CoverageGap",
     "artifact",
+  ).refine(
+    ({ box }) => !box || (box.minX <= box.maxX && box.minY <= box.maxY && box.minZ <= box.maxZ),
+    "A gap's box needs ordered minimum and maximum coordinates",
   );
 
 /** The scene arm of space.query. Reuse the native receipt and per-placement coverage contract. */

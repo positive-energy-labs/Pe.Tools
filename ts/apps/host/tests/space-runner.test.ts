@@ -1046,6 +1046,140 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     }
   });
 
+  test("a malformed count or deferral is a typed invalid-snapshot for its own --serve frame; the runner reads on", async () => {
+    // The integrity hold's probe: a mesh search over [0,20]³ deferring a duct at [4,6]³, under a 1 ft
+    // sweep from (3,5,5) to (7,5,5). `count: 1.5` or `2147483648` once ended the runner with exit 4
+    // and lost the next frame; 2147483647 + 7 composed ended it with exit 1 (an overflow).
+    const duct = { minX: 4, minY: 4, minZ: 4, maxX: 6, maxY: 6, maxZ: 6 };
+    const capture = (observationId: string, deferred: number | string | null, paired = true) => ({
+      schemaVersion: 1,
+      observationId,
+      observedAt: OBSERVED_AT,
+      ruleVersion: "space-replay/1",
+      frame: "host-internal-ft",
+      basis: {
+        hostDocumentKey: "host-doc",
+        fence: OPEN_FENCE,
+        revision: 9,
+        sources: [hostSourceObs()],
+      },
+      searches: [
+        {
+          ...search({ minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 20 }),
+          omissions:
+            deferred !== null && paired
+              ? [{ placement: HOST_PLACEMENT, reason: "deferred", box: duct }]
+              : [],
+        },
+      ],
+      coverage:
+        deferred === null
+          ? []
+          : [{ placement: HOST_PLACEMENT, reason: "deferred", count: deferred, box: duct }],
+      sources: [
+        {
+          sourceIndex: 0,
+          kind: "Host",
+          placement: HOST_PLACEMENT,
+          documentKey: "host-doc",
+          elements: [],
+        },
+      ],
+      chunks: [],
+    });
+    const ask = (snapshot: unknown, ...additionalSnapshots: unknown[]) => ({
+      schemaVersion: 1,
+      snapshot,
+      question: {
+        kind: "clearance",
+        clearance: {
+          polyline: [
+            [3, 5, 5],
+            [7, 5, 5],
+          ],
+          widthFt: 1,
+          heightFt: 1,
+          clearanceFt: 0,
+        },
+      },
+      ...(additionalSnapshots.length ? { additionalSnapshots } : {}),
+    });
+    const frames: ReadonlyArray<readonly [string, unknown, (r: Record<string, any>) => void]> = [
+      [
+        "clean",
+        ask(capture("obs-clean", null)),
+        (r) => expect(r.clearance?.verdict).toBe("full-clear"),
+      ],
+      ["deferred", ask(capture("obs-deferred", 1)), (r) => expect(r.gap?.kind).toBe("omitted")],
+      ...([1.5, "1", 2_147_483_648, 0] as const).map(
+        (count) =>
+          [`count ${JSON.stringify(count)}`, ask(capture("obs-deferred", count)), invalid] as const,
+      ),
+      [
+        "2147483647 + 7 composed",
+        ask(capture("obs-west", 2_147_483_647), capture("obs-east", 7)),
+        invalid,
+      ],
+      [
+        "an unpaired deferral beside a disjoint clean capture",
+        ask(capture("obs-deferred", 1, false), {
+          ...capture("obs-clean-east", null),
+          searches: [search({ minX: 10, minY: 0, minZ: 0, maxX: 20, maxY: 20, maxZ: 20 })],
+        }),
+        invalid,
+      ],
+      [
+        "clean again",
+        ask(capture("obs-clean", null)),
+        (r) => expect(r.clearance?.verdict).toBe("full-clear"),
+      ],
+    ];
+    function invalid(r: Record<string, any>) {
+      expect(r.status).toBe("gap");
+      expect(r.gap?.kind).toBe("invalid-snapshot");
+      expect(r.clearance).toBeUndefined();
+    }
+
+    const stdin = Buffer.concat(
+      await settle(Effect.forEach(frames, ([, request]) => encodeSpaceReplayFrame(request, []))),
+    );
+    const { code, stdout, stderr } = await new Promise<{
+      code: number | null;
+      stdout: Buffer;
+      stderr: string;
+    }>((resolveResult, reject) => {
+      const child = spawn(RUNNER_BINARY, ["--serve"], { stdio: ["pipe", "pipe", "pipe"] });
+      const out: Buffer[] = [];
+      let err = "";
+      child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+      child.once("error", reject);
+      child.once("close", (exit) =>
+        resolveResult({ code: exit, stdout: Buffer.concat(out), stderr: err }),
+      );
+      child.stdin.end(stdin);
+    });
+    expect(code, stderr).toBe(0);
+    const responses: Array<Record<string, any>> = [];
+    for (let at = 0; at < stdout.byteLength; ) {
+      expect(stdout.subarray(at, at + 4).toString("latin1")).toBe("PESR");
+      const length = stdout.readUInt32LE(at + 8);
+      responses.push(JSON.parse(stdout.subarray(at + 12, at + 12 + length).toString("utf8")));
+      expect(stdout.readUInt32LE(at + 12 + length)).toBe(0);
+      at += 16 + length;
+    }
+    expect(responses).toHaveLength(frames.length);
+    frames.forEach(([name, , check], i) => {
+      try {
+        check(responses[i]!);
+      } catch (error) {
+        throw new Error(`${name}: ${JSON.stringify(responses[i]?.gap ?? responses[i]?.status)}`, {
+          cause: error,
+        });
+      }
+    });
+  });
+
   test("Pe.Space.Runner --serve exits 0 on clean EOF and nonzero with stderr on malformed/truncated frames", async () => {
     const runRawServe = (stdinPayload: Uint8Array) =>
       new Promise<{ code: number | null; stderr: string }>((resolveResult, reject) => {

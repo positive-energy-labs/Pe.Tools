@@ -280,17 +280,34 @@ public static class SpaceCoverage {
 
     /// <summary>
     ///     One placement-wide <see cref="CoverageReason.Deferred" /> gap per placement counting every distinct deferred
-    ///     subject in it exactly once (placement-wide gaps add their counts), bounded by the union of their boxes, or
+    ///     subject in it exactly once and adding every placement-wide gap's count, bounded by the union of their boxes, or
     ///     unbounded when any one's extent is unknown: the count the picture and Pea disclose, without one row per element.
-    ///     Other gaps are kept, each once.
+    ///     Placement-wide gaps are never deduplicated by value: two captures each deferring seven are fourteen (an upper
+    ///     bound), since equal counts never prove the same subjects. A repeated observation is dropped by its identity
+    ///     before this. Callers check <see cref="DeferredCount" /> fits an <see cref="int" /> first. Other gaps are kept,
+    ///     each once.
     /// </summary>
     public static IReadOnlyList<CoverageGap> CollapseDeferrals(IEnumerable<CoverageGap> gaps) {
-        var distinct = gaps.Distinct().ToArray();
-        var folded = distinct.Where(g => g.Reason == CoverageReason.Deferred)
+        var all = gaps as IReadOnlyCollection<CoverageGap> ?? gaps.ToArray();
+        var folded = CountedDeferrals(all)
             .GroupBy(g => g.Placement)
-            .Select(group => new CoverageGap(group.Key, null, CoverageReason.Deferred, group.Sum(g => g.Count),
+            .Select(group => new CoverageGap(group.Key, null, CoverageReason.Deferred, checked((int)group.Sum(g => (long)g.Count)),
                 group.All(g => g.Box is not null) ? group.Select(g => g.Box!.Value).Aggregate((a, b) => a.Union(b)) : null));
-        return distinct.Where(g => g.Reason != CoverageReason.Deferred).Concat(folded).ToArray();
+        return all.Where(g => g.Reason != CoverageReason.Deferred).Distinct().Concat(folded).ToArray();
+    }
+
+    /// <summary>
+    ///     Every deferral <see cref="CollapseDeferrals(IEnumerable{CoverageGap})" /> would count, across all placements, in
+    ///     <see cref="long" />. Above <see cref="int.MaxValue" /> no <see cref="CoverageGap.Count" /> can carry it, so a
+    ///     snapshot or composition that reaches it is invalid evidence rather than an overflow.
+    /// </summary>
+    public static long DeferredCount(IEnumerable<CoverageGap> gaps) => CountedDeferrals(gaps).Sum(g => (long)g.Count);
+
+    // A subject gap names its one element, so the same subject twice is one deferral; each placement-wide gap counts its own.
+    private static IEnumerable<CoverageGap> CountedDeferrals(IEnumerable<CoverageGap> gaps) {
+        var deferrals = gaps.Where(g => g.Reason == CoverageReason.Deferred).ToArray();
+        return deferrals.Where(g => g.SubjectUniqueId is not null).Distinct()
+            .Concat(deferrals.Where(g => g.SubjectUniqueId is null));
     }
 
     private static bool IsGlobal(Omission o) =>

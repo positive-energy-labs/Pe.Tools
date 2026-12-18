@@ -13,6 +13,9 @@ import { documentKeySchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { wirePlacementSchema } from "./sources.ts";
 
+/** C# `int.MaxValue`: the largest count a coverage gap carries. */
+const INT32_MAX = 2_147_483_647;
+
 /** C# `Aabb` in host feet. `z.number()` already refuses NaN and ±Infinity. */
 const aabbSchema = z
   .strictObject({
@@ -81,9 +84,52 @@ export const coverageGapSchema = z.looseObject({
   placement: wirePlacementSchema,
   subjectUniqueId: z.string().min(1).nullish(),
   reason: coverageReasonSchema,
-  count: z.int().min(1),
+  /** C# `int Count`: a JSON integer in positive Int32 range, as Pe.Space reads it. */
+  count: z.int().min(1).max(INT32_MAX),
   box: extentSchema,
 });
+
+type WireSearch = z.output<typeof spaceSearchSchema>;
+type WireCoverageGap = z.output<typeof coverageGapSchema>;
+const placementKey = (p: z.output<typeof wirePlacementSchema>) =>
+  JSON.stringify([p.hostDocumentKey, p.linkUniqueId ?? null]);
+const isPlacementDeferral = (g: WireCoverageGap) =>
+  g.reason === "deferred" && (g.subjectUniqueId ?? null) === null;
+
+/**
+ * Pe.Space `SnapshotDefect`'s deferral rules, so neither door admits what replay refuses. The
+ * counted total (each subject gap once, every placement-wide gap its own count) fits a C# `int`.
+ * A capture that searched pairs each placement's deferral gap with a deferral omission on that
+ * placement: a gap without one claims the search covered what it deferred, and composition would
+ * have no deferring box to prove replaced. A focus-only capture (no search) needs no omission.
+ */
+export const deferralDefect = (snapshot: {
+  readonly searches: ReadonlyArray<WireSearch>;
+  readonly coverage: ReadonlyArray<WireCoverageGap>;
+}): string | null => {
+  const deferrals = snapshot.coverage.filter((g) => g.reason === "deferred");
+  // A subject gap is a C# record: the same placement, subject, count and box twice is one gap.
+  const subjects = new Map(
+    deferrals
+      .filter((g) => !isPlacementDeferral(g))
+      .map((g) => [
+        JSON.stringify([placementKey(g.placement), g.subjectUniqueId, g.count, g.box ?? null]),
+        g.count,
+      ]),
+  );
+  const placementWide = deferrals.filter(isPlacementDeferral).map((g) => g.count);
+  const total = [...subjects.values(), ...placementWide].reduce((sum, count) => sum + count, 0);
+  if (total > INT32_MAX) return "the snapshot defers more elements than a coverage count can carry";
+  if (snapshot.searches.length === 0) return null;
+  const omitted = new Set(
+    snapshot.searches.flatMap((s) =>
+      s.omissions.filter((o) => o.reason === "deferred").map((o) => placementKey(o.placement)),
+    ),
+  );
+  return deferrals.some((g) => isPlacementDeferral(g) && !omitted.has(placementKey(g.placement)))
+    ? "a placement's deferral gap needs a deferral omission on that placement in a search"
+    : null;
+};
 
 /** C# `PlacedSourceSnapshot` and its `PlacedElementRef`s, each with a valid or unknown extent. */
 export const placedSourceSchema = z.looseObject({

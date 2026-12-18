@@ -12,7 +12,9 @@ public static partial class SpaceReplay {
     private static readonly JsonSerializerSettings StrictJsonSettings = SpaceReplayProtocol.CreateJsonSettings();
 
     /// <summary>Strict versioned JSON entrance shared by <c>Pe.Space.Runner</c> and portable tests.
-    /// Enforces runner-wide <see cref="MissingMemberHandling.Error" />, returning typed gaps on unknown members.</summary>
+    /// Enforces runner-wide <see cref="MissingMemberHandling.Error" />. Any JSON it cannot read (an unknown member, a malformed
+    /// token, an out-of-range or fractional number) is a typed gap for this request, never an exception: a persistent
+    /// <c>--serve</c> runner answers the frame and reads the next.</summary>
     public static SpaceReplayResponse ExecuteJson(
         string requestJson, IReadOnlyDictionary<string, byte[]> chunks, SpaceReplayCache? cache = null,
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene = null,
@@ -21,11 +23,12 @@ public static partial class SpaceReplay {
         var clock = Stopwatch.StartNew();
         try {
             var parsed = JsonConvert.DeserializeObject<SpaceReplayRequest>(requestJson, StrictJsonSettings)
-                ?? throw new JsonReaderException("Deserialized SpaceReplayRequest was null.");
+                ?? throw new JsonSerializationException("Deserialized SpaceReplayRequest was null.");
             return Execute(parsed, chunks, cache, stageScene, cancellation);
-        } catch (JsonSerializationException ex) {
-            var isSnap = ex.Path is not null && (ex.Path.StartsWith("snapshot", StringComparison.OrdinalIgnoreCase)
-                || ex.Path.StartsWith("additionalSnapshots", StringComparison.OrdinalIgnoreCase));
+        } catch (JsonException ex) {
+            var path = ex switch { JsonSerializationException s => s.Path, JsonReaderException r => r.Path, _ => null };
+            var isSnap = path is not null && (path.StartsWith("snapshot", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("additionalSnapshots", StringComparison.OrdinalIgnoreCase));
             return MakeGap(ExtractFallbackProvenance(requestJson), clock,
                 isSnap ? SpaceReplayGapKind.InvalidSnapshot : SpaceReplayGapKind.UnsupportedQuestion, ex.Message);
         }

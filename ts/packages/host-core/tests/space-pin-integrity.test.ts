@@ -165,18 +165,36 @@ effectTest("CE5 a caller omission for another document or of count 0 refuses", (
     const scene = psc1({});
     const record = yield* observe({ scene });
     const body = pinBody(record.observationId, sha256Hex(scene));
+    const other = {
+      placement: { hostDocumentKey: "project:other", linkUniqueId: null },
+      reason: "deferred",
+      count: 1,
+    };
+    expect(
+      (yield* Effect.flip(pinned(spacePinInputSchema.parse({ ...body, omissions: [other] }))))
+        .status,
+    ).toBe(409);
+    // The decoder refuses what Pe.Space's coverage gap cannot be: a count outside positive Int32,
+    // a fractional or string count, an inverted box. Past it (a direct caller), save still refuses.
+    const gap = { placement: PLACED.placement, reason: "deferred", count: 1 };
     for (const omission of [
-      {
-        placement: { hostDocumentKey: "project:other", linkUniqueId: null },
-        reason: "deferred",
-        count: 1,
-      },
-      { placement: PLACED.placement, reason: "deferred", count: 0 },
+      { ...gap, count: 0 },
+      { ...gap, count: -1 },
+      { ...gap, count: 1.5 },
+      { ...gap, count: "1" },
+      { ...gap, count: 2_147_483_648 },
+      { ...gap, box: { minX: 9, minY: 4, minZ: 4, maxX: 2, maxY: 6, maxZ: 6 } },
     ])
-      expect(
-        (yield* Effect.flip(pinned(spacePinInputSchema.parse({ ...body, omissions: [omission] }))))
-          .status,
-      ).toBe(409);
+      expect(spacePinInputSchema.safeParse({ ...body, omissions: [omission] }).success).toBe(false);
+    expect(
+      spacePinInputSchema.safeParse({
+        ...body,
+        omissions: [{ ...gap, count: 2_147_483_647, box: null }],
+      }).success,
+    ).toBe(true);
+    expect(
+      (yield* Effect.flip(pinned({ ...body, omissions: [{ ...gap, count: 0 }] }))).status,
+    ).toBe(409);
   }).pipe(Effect.provide(boot())),
 );
 

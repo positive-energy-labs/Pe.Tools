@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -51,7 +52,28 @@ public sealed record Acquisition(Placement Placement, string SubjectUniqueId, Ac
 ///     in it, counted exactly once, with <see cref="Box" /> bounding them all, or null when any one's extent was never read.
 ///     A slice stop defers tens of thousands of elements, so they are never one gap each (Chadds SA 7 detailed: 35,377 gaps
 ///     were 11 MB of one 39 MB snapshot, past the runner's 32 MiB frame).</summary>
-public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, int Count, Aabb? Box = null);
+public sealed record CoverageGap(Placement Placement, string? SubjectUniqueId, CoverageReason Reason,
+    [property: Range(1, int.MaxValue)] [property: JsonConverter(typeof(StrictInt32Converter))] int Count, Aabb? Box = null);
+
+/// <summary>Reads only a JSON integer token in Int32 range, as TypeScript's <c>z.int().max(2147483647)</c> does. Newtonsoft
+///     would otherwise coerce <c>"1"</c> to 1 and throw a reader exception for <c>1.5</c> or <c>2147483648</c>, so C# and TS
+///     disagreed on the same count. A refused token is a <see cref="JsonSerializationException" /> at its path.</summary>
+internal sealed class StrictInt32Converter : JsonConverter<int> {
+    public override bool CanWrite => false;
+
+    public override void WriteJson(JsonWriter writer, int value, JsonSerializer serializer) =>
+        throw new NotSupportedException();
+
+    public override int ReadJson(JsonReader reader, Type objectType, int existingValue, bool hasExistingValue,
+        JsonSerializer serializer) {
+        if (reader is { TokenType: JsonToken.Integer, Value: long value } && value is >= int.MinValue and <= int.MaxValue)
+            return (int)value;
+        var line = reader as IJsonLineInfo;
+        throw new JsonSerializationException(
+            $"Expected a whole number in Int32 range at '{reader.Path}', got {reader.TokenType} '{reader.Value}'.",
+            reader.Path, line?.LineNumber ?? 0, line?.LinePosition ?? 0, null);
+    }
+}
 
 /// <summary>Ordered capture/query geometry detail: <c>Outline &lt; Mesh &lt; MeshWithCurves</c>.
 /// "No context" is zero <see cref="SearchedBox" />es, never a 4th level.</summary>

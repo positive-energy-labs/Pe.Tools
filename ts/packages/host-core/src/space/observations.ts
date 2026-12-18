@@ -28,6 +28,7 @@ import { Refused } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
   coverageGapSchema,
+  deferralDefect,
   focusReadingSchema,
   placedSourceSchema,
   SNAPSHOT_FRAME,
@@ -68,25 +69,30 @@ const chunkSchema = blobRefSchema.extend({
  * builds a manifest. Every member that decides what replay may prove is checked here exactly as
  * Pe.Space's `SnapshotDefect` checks it (`snapshot-wire.ts`); geometry and chunk bytes stay Pe.Space's.
  */
-export const replaySnapshotSchema = z.looseObject({
-  schemaVersion: z.literal(1),
-  observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
-  ruleVersion: z.string().min(1),
-  frame: z.literal(SNAPSHOT_FRAME),
-  basis: z.looseObject({
-    hostDocumentKey: documentKeySchema,
-    fence: openFenceSchema,
-    revision: z.int().nonnegative(),
-    /** C# `SourceObservation`s as read: the `EvidenceBasis` sources, compared whole. */
-    sources: z.array(sourceObservationSchema).min(1),
-  }),
-  /** Empty for a focus-only capture; each search has at least one box. */
-  searches: z.array(spaceSearchSchema),
-  coverage: z.array(coverageGapSchema),
-  sources: z.array(placedSourceSchema),
-  chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
-  focusReadings: z.array(focusReadingSchema).nullish(),
-});
+export const replaySnapshotSchema = z
+  .looseObject({
+    schemaVersion: z.literal(1),
+    observedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value))),
+    ruleVersion: z.string().min(1),
+    frame: z.literal(SNAPSHOT_FRAME),
+    basis: z.looseObject({
+      hostDocumentKey: documentKeySchema,
+      fence: openFenceSchema,
+      revision: z.int().nonnegative(),
+      /** C# `SourceObservation`s as read: the `EvidenceBasis` sources, compared whole. */
+      sources: z.array(sourceObservationSchema).min(1),
+    }),
+    /** Empty for a focus-only capture; each search has at least one box. */
+    searches: z.array(spaceSearchSchema),
+    coverage: z.array(coverageGapSchema),
+    sources: z.array(placedSourceSchema),
+    chunks: z.array(z.looseObject({ sha256: sha256Schema, byteLength: z.int().nonnegative() })),
+    focusReadings: z.array(focusReadingSchema).nullish(),
+  })
+  .superRefine((snapshot, ctx) => {
+    const defect = deferralDefect(snapshot);
+    if (defect) ctx.addIssue({ code: "custom", message: defect });
+  });
 
 const sameJson = (a: unknown, b: unknown) => canonicalRouteInput(a) === canonicalRouteInput(b);
 

@@ -44,11 +44,9 @@ export const stagingReceiptSchema = z.strictObject({
  * key, which the manifest's chunk rows are built from. One schema, so staging and publication never
  * disagree on what a capture must carry.
  */
-const snapshotSchema = replaySnapshotSchema.extend({
+const snapshotSchema = replaySnapshotSchema.safeExtend({
   chunks: z.array(
-    z.looseObject({
-      sha256: z.string(),
-      byteLength: z.int().nonnegative(),
+    replaySnapshotSchema.shape.chunks.element.extend({
       key: z.looseObject({
         sourceDocumentKey: documentKeySchema,
         uniqueId: z.string(),

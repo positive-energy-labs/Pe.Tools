@@ -2,7 +2,8 @@
  * Staging (`manifestOfSnapshot`) and publication (`spaceObservationManifestSchema`) admit exactly the
  * snapshots Pe.Space's `SnapshotDefect` admits. Every supplied extent (searched box, omission,
  * deferral gap, placed element, focus reading) needs six finite, ordered coordinates; an absent one
- * stays unknown. Every coverage gap counts at least one element. Rules, entries, enums and the top-level coverage, sources and frame must be present.
+ * stays unknown. Every coverage gap counts at least one element and at most Int32's maximum, the
+ * deferrals together fit one count, and a capture that searched omits each placement it defers. Rules, entries, enums and the top-level coverage, sources and frame must be present.
  * A focus-only capture records `searches: []`; a search never records `boxes: []`.
  */
 import { describe, expect, it } from "vite-plus/test";
@@ -99,6 +100,69 @@ describe("a Space snapshot on the host's two doors", () => {
       staged: true,
       published: true,
     });
+    expect(admitted((s) => (s.coverage[0].count = 2_147_483_647))).toEqual({
+      staged: true,
+      published: true,
+    });
+    // A focus-only capture's deferral has no search to omit it from.
+    expect(
+      admitted((s) => {
+        s.searches = [];
+        s.coverage[0].box = null;
+      }),
+    ).toEqual({ staged: true, published: true });
+  });
+
+  // Pe.Space reads `int Count`: a JSON integer in positive Int32 range, never coerced.
+  for (const [name, count] of [
+    ["2147483648 (past Int32)", 2_147_483_648],
+    ["1.5", 1.5],
+    ['the string "1"', "1"],
+    ["-1", -1],
+  ] as const)
+    it(`refuses a coverage count of ${name}`, () => {
+      expect(admitted((s) => (s.coverage[0].count = count))).toEqual({
+        staged: false,
+        published: false,
+      });
+    });
+
+  // The integrity hold's probe: a deferral gap with no deferral omission claims its search covered
+  // what it deferred, and a disjoint clean capture once composed it to full-clear.
+  const unpaired: ReadonlyArray<[string, (s: Snapshot) => void]> = [
+    ["with empty omissions", (s) => (s.searches[0].omissions = [])],
+    [
+      "of unknown extent with empty omissions",
+      (s) => {
+        s.searches[0].omissions = [];
+        delete s.coverage[0].box;
+      },
+    ],
+    [
+      "whose only omission is approximate",
+      (s) => (s.searches[0].omissions[0].reason = "approximate"),
+    ],
+    [
+      "whose omission is on another placement",
+      (s) =>
+        (s.searches[0].omissions[0].placement = {
+          ...s.searches[0].omissions[0].placement,
+          linkUniqueId: "7c3e9a1f-2b4d-4f6a-8e0c-1d5b7a9f3e21-000a1b2c",
+        }),
+    ],
+  ];
+  for (const [name, mutate] of unpaired)
+    it(`refuses a deferral gap ${name}`, () => {
+      expect(admitted(mutate)).toEqual({ staged: false, published: false });
+    });
+
+  it("refuses deferrals no coverage count can carry", () => {
+    expect(
+      admitted((s) => {
+        s.coverage[0].count = 2_147_483_647;
+        s.coverage.push({ ...s.coverage[0], count: 7 });
+      }),
+    ).toEqual({ staged: false, published: false });
   });
 
   for (const [site, place] of EXTENT_SITES)
