@@ -10,9 +10,13 @@ import {
   CircleHelp,
   CircleStop,
   Clock,
+  Crosshair,
   Diamond,
   FilePlus,
   FileX,
+  GitBranch,
+  GitMerge,
+  History,
   Minus,
   Pause,
   Pencil,
@@ -69,6 +73,14 @@ function timelineDestination(target: ShellTimelineTarget, document: DocumentKey)
     // A sync row has no page of its own yet: compare is chosen in the picture's Sync changes.
     case "sync":
       return null;
+    // A point opens per route through the History rail (it needs that route's pose), and an
+    // alternative through Compare: neither has a page of its own to link here yet.
+    case "point":
+    case "alternative":
+      return null;
+    // The Crossing page reopens a saved pin by its id (`routes/crossing.tsx`).
+    case "pin":
+      return `/crossing?${new URLSearchParams({ pin: target.id })}`;
     case "work": {
       const route = routeOf(target.work.route);
       const carry =
@@ -106,6 +118,10 @@ const glyphs = {
   "document-closed": [FileX, "Document closed"],
   "document-moved": [ArrowRightLeft, "Document moved"],
   "document-sync": [RefreshCw, "Synchronized"],
+  "history-point": [History, "History point"],
+  "alternative-fork": [GitBranch, "Alternative forked"],
+  "alternative-adopted": [GitMerge, "Alternative adopted"],
+  "crossing-pin": [Crosshair, "Crossing pinned"],
 } satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
 type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
 const peaGlyphs = {

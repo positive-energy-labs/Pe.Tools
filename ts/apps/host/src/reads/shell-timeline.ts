@@ -11,17 +11,29 @@ import {
   type DocumentKey,
   type ShellTimeline,
   type ShellTimelineEvent,
+  type ShellTimelineTarget,
   type WorkWriteAck,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
+import {
+  CheckpointHistory,
+  listSpacePins,
+  RequestIdentity,
+  type HistoryPoint,
+} from "@pe/host-core";
+import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
+import { RehearsalOutcomes } from "@pe/host-core/rehearsal";
+import { keptPins, obstructionIds } from "@pe/host-core/selection";
+import type { spacePinSchema } from "@pe/host-contracts/agent";
 import type { HostFactEntry } from "../host-facts.ts";
-import type { SyncOccurrence } from "../sync-handoff.ts";
+import { captureGapReason, type CaptureState, type SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { isActiveRun, type RunPhase } from "@pe/host-contracts/agent/pea-session";
 import { defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
+import { keepsLocalHistory } from "./history-routes.ts";
 import { readPromise } from "./read-promise.ts";
 
 import { receiptHold } from "../runs.ts";
@@ -33,7 +45,8 @@ type RunRef = z.infer<typeof callerRunRefSchema>;
  * Moves with this document's lifecycle and receipts, and with `shell`: the host publishes it for
  * every shell-log fact and Pea session change (`publishFeedSources`). A Work write moves it too,
  * and its fact names only that Work: the Timeline cannot name every Work at a document from its
- * args (Wave 2 owes that dep).
+ * args (Wave 2 owes that dep). Its design owners (History seal, alternatives, pins, rehearsals) and
+ * imported syncs publish `feedDep.document` for each document key it consults, moved keys included.
  */
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
@@ -46,9 +59,14 @@ export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
         feedDep.receipts(document),
         feedDep.document(document),
       ]);
-      return runtime.shellTimeline
-        ? yield* readPromise(() => runtime.shellTimeline!({ document }))
-        : projectShellTimeline(document, [], [], []);
+      if (!runtime.shellTimeline) return projectShellTimeline(document, [], [], []);
+      const { caller } = yield* RequestIdentity;
+      const access = { localHistory: keepsLocalHistory(caller) };
+      const { view, documents } = yield* readPromise(() =>
+        runtime.shellTimeline!({ document }, access),
+      );
+      yield* recordFeedDeps(documents.map((key) => feedDep.document(key)));
+      return view;
     }),
   });
 
@@ -113,29 +131,35 @@ type PeaSession = {
 
 const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
 
-/** One imported sync with the Space observations taken at exactly its `After` basis. */
+/**
+ * One imported sync with the Space observations taken at exactly its `After` basis, and whether its
+ * capture can be served now (the same answer `document.sync.compare` gives).
+ */
 export interface TimelineSync {
   readonly occurrence: SyncOccurrence;
   readonly observations: ReadonlyArray<string>;
+  readonly capture: CaptureState;
 }
 
-const retained = (o: SyncOccurrence) => o.capture.blob !== null;
-
-/** Outcome, synchronizer and content against the previous retained capture, or the gap. */
-function syncLabel(o: SyncOccurrence, previous: SyncOccurrence | undefined) {
-  const content = !retained(o)
-    ? `gap · capture ${o.capture.outcome}`
-    : !previous
-      ? "first retained capture"
-      : previous.capture.contentId === o.capture.contentId
-        ? "same content as the previous capture"
-        : "content changed since the previous capture";
+/** Outcome, synchronizer and content against the previous servable capture, or the gap. */
+function syncLabel({ occurrence: o, capture }: TimelineSync, previous: SyncOccurrence | undefined) {
+  const content =
+    capture === "none"
+      ? `gap · capture ${o.capture.outcome}`
+      : capture !== "retained"
+        ? `gap · retained capture ${capture}`
+        : !previous
+          ? "first retained capture"
+          : previous.capture.contentId === o.capture.contentId
+            ? "same content as the previous capture"
+            : "content changed since the previous capture";
   return `Sync ${o.status} · ${content}${o.synchronizer ? ` · by ${o.synchronizer}` : ""}`;
 }
 
-function syncDetail(o: SyncOccurrence) {
+function syncDetail({ occurrence: o, capture }: TimelineSync) {
   const parts = [
     ...(o.capture.reason ? [o.capture.reason] : []),
+    ...(capture === "missing" || capture === "corrupt" ? [captureGapReason(o, capture)] : []),
     ...o.gaps.map(
       (g) =>
         `Gap ${g.reason}: revisions ${g.fromRevision ?? "opening"}–${g.toRevision}` +
@@ -145,19 +169,196 @@ function syncDetail(o: SyncOccurrence) {
   return parts.length ? parts.join("; ") : null;
 }
 
+type Pin = z.output<typeof spacePinSchema>;
+type Revision = Extract<ShellTimelineTarget, { kind: "alternative" }>;
+/** The document's design record, read from durable History, alternatives, pins and rehearsals. */
+export interface TimelineDesign {
+  readonly points: ReadonlyArray<{
+    readonly point: HistoryPoint;
+    readonly routes: ReadonlyArray<string>;
+    readonly gaps: ReadonlyArray<string>;
+  }>;
+  readonly alternatives: ReadonlyArray<{
+    readonly summary: AlternativeSummary;
+    /** Each event's own revision (the fork's 0 and every adopted one): its pins and evidence. */
+    readonly revisions: ReadonlyMap<number, Pick<Revision, "pins" | "evidence">>;
+  }>;
+  readonly pins: ReadonlyArray<Pin>;
+}
+const NO_DESIGN: TimelineDesign = { points: [], alternatives: [], pins: [] };
+
+const verdictOf = (pin: Pin) =>
+  pin.measurement.by === "host"
+    ? `${pin.measurement.verdict}${
+        obstructionIds(pin.measurement.obstructions).length
+          ? ` by ${obstructionIds(pin.measurement.obstructions).join(", ")}`
+          : ""
+      }`
+    : `${pin.measurement.verdict} (sampled by the caller, ${pin.measurement.valueFt} ft)`;
+
+/**
+ * Every History point, alternative and crossing pin of these documents, from their owners in pe.db
+ * and durable blobs: never Revit, never the disposable cache. Each alternative event carries what
+ * its own revision kept: a crossing it observed blocked, an input that cannot be read, its standing
+ * rehearsal. None of that is a rejection, and a later revision never rewrites an earlier event.
+ */
+export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
+  documents: ReadonlyArray<DocumentKey>,
+) {
+  const history = yield* CheckpointHistory;
+  const store = yield* DesignAlternatives;
+  const rehearsals = yield* RehearsalOutcomes;
+  const points: Array<TimelineDesign["points"][number]> = [];
+  const alternatives: Array<TimelineDesign["alternatives"][number]> = [];
+  const pins: Pin[] = [];
+  const revisionOf = Effect.fn("Shell.timelineRevision")(function* (id: string, revision: number) {
+    const evidence: Array<Revision["evidence"][number]> = [];
+    const unreadable = (subject: string, text: string) =>
+      evidence.push({ kind: "unreadable-input", subject, state: null, text });
+    const view = yield* Effect.option(store.get(id, revision));
+    if (Option.isNone(view)) {
+      unreadable(`revision ${revision}`, `Revision ${revision} cannot be read.`);
+      return { pins: [], evidence };
+    }
+    const kept = yield* keptPins(view.value.evidence);
+    for (const pin of kept.pins.filter((p) => p.measurement.verdict === "full-blocked"))
+      evidence.push({
+        kind: "blocked-crossing",
+        subject: pin.id,
+        state: null,
+        text: `Pinned crossing ${pin.id} observed ${verdictOf(pin)}`,
+      });
+    for (const gap of kept.gaps) unreadable(gap.subject, `${gap.subject} is ${gap.reason}`);
+    for (const gap of view.value.gaps)
+      unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
+    const outcomes = yield* rehearsals.ofRevision({ id, revision });
+    const standing = outcomes.rehearsal ?? outcomes.runs[0];
+    if (standing)
+      evidence.push({
+        kind: "rehearsal",
+        subject: standing.run,
+        state: standing.state,
+        text: `Rehearsal ${standing.run} ${standing.state}${standing.reason ? `: ${standing.reason}` : ""}`,
+      });
+    const pinIds = view.value.evidence.filter((e) => e.kind === "space-pin").map((e) => e.id);
+    return { pins: pinIds, evidence };
+  });
+  for (const document of documents) {
+    for (const point of yield* history.list(document)) {
+      const view = yield* history.at(point.id);
+      points.push({
+        point,
+        routes: Option.isSome(view) ? view.value.work.map((w) => w.key.route) : [],
+        gaps: Option.isSome(view)
+          ? view.value.gaps.map((g) => `${g.role} ${g.subject} ${g.reason}`)
+          : ["the point can no longer be read"],
+      });
+    }
+    for (const summary of yield* store.list(document)) {
+      const revisions = new Map<number, Pick<Revision, "pins" | "evidence">>();
+      for (const revision of new Set([0, ...summary.adoptions.map((a) => a.revision)]))
+        revisions.set(revision, yield* revisionOf(summary.alternativeId, revision));
+      alternatives.push({ summary, revisions });
+    }
+    pins.push(...(yield* listSpacePins(document)));
+  }
+  return { points, alternatives, pins } satisfies TimelineDesign;
+});
+
+const pointLabel = {
+  captured: "History point captured",
+  write: "History point after a write",
+  restore: "History point after a restore",
+};
+
+function designEvents(document: DocumentKey, design: TimelineDesign): ShellTimelineEvent[] {
+  const scope = { document };
+  const events: ShellTimelineEvent[] = [];
+  for (const { point, routes, gaps } of design.points)
+    events.push({
+      kind: "history-point",
+      lane: point.reason.kind === "write" ? "machine" : "work",
+      scope,
+      source: { owner: "history", id: point.id, revision: point.seq },
+      at: point.atMs,
+      actor: null,
+      label: pointLabel[point.reason.kind],
+      detail:
+        [
+          routes.length ? `Work: ${routes.join(", ")}` : "No Work",
+          ...(point.basisId ? [] : ["no attested Space model state"]),
+          ...gaps.map((g) => `gap: ${g}`),
+        ].join("; ") || null,
+      target: { kind: "point", id: point.id, document: point.document },
+    });
+  for (const { summary, revisions } of design.alternatives) {
+    const target = (revision: number): Revision => ({
+      kind: "alternative",
+      id: summary.alternativeId,
+      revision,
+      basePointId: summary.basePointId,
+      pins: [...(revisions.get(revision)?.pins ?? [])],
+      evidence: [...(revisions.get(revision)?.evidence ?? [])],
+    });
+    const noted = (revision: number) => target(revision).evidence.map((e) => e.text);
+    events.push({
+      kind: "alternative-fork",
+      lane: "work",
+      scope,
+      source: { owner: "design", id: summary.alternativeId, revision: 0 },
+      at: summary.createdAtMs,
+      actor: null,
+      label: `Alternative ${summary.name}`,
+      detail: [`Forked from History point ${summary.basePointId}`, ...noted(0)].join("; "),
+      target: target(0),
+    });
+    for (const adoption of summary.adoptions)
+      events.push({
+        kind: "alternative-adopted",
+        lane: "work",
+        scope,
+        source: { owner: "design", id: summary.alternativeId, revision: adoption.revision },
+        at: adoption.atMs,
+        actor: null,
+        label: `Adopted ${summary.name} r${adoption.revision}`,
+        detail:
+          [
+            ...adoption.published.map((p) => `${p.key.route} r${p.revision}`),
+            ...noted(adoption.revision),
+          ].join("; ") || null,
+        target: target(adoption.revision),
+      });
+  }
+  for (const pin of design.pins)
+    events.push({
+      kind: "crossing-pin",
+      lane: "work",
+      scope,
+      source: { owner: "design", id: pin.id, revision: 0 },
+      at: pin.pinnedAtMs,
+      actor: null,
+      label: `Crossing pinned · ${verdictOf(pin)}`,
+      detail: pin.omissions.length
+        ? `${pin.omissions.length} omission(s): ${pin.omissions.map((o) => o.reason).join(", ")}`
+        : null,
+      target: { kind: "pin", id: pin.id, verdict: pin.measurement.verdict, subject: pin.subject },
+    });
+  return events;
+}
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostFactEntry[],
   sessions: readonly PeaSession[] = [],
   syncs: readonly TimelineSync[] = [],
+  design: TimelineDesign = NO_DESIGN,
 ): ShellTimeline {
   const scope = { document };
-  const events: ShellTimelineEvent[] = [];
+  const events: ShellTimelineEvent[] = designEvents(document, design);
   let previous: SyncOccurrence | undefined;
-  for (const { occurrence, observations } of [...syncs].sort((a, b) =>
-    a.occurrence.at.localeCompare(b.occurrence.at),
-  )) {
+  for (const sync of [...syncs].sort((a, b) => a.occurrence.at.localeCompare(b.occurrence.at))) {
+    const { occurrence, observations } = sync;
     events.push({
       kind: "document-sync",
       lane: "machine",
@@ -165,8 +366,8 @@ export function projectShellTimeline(
       source: { owner: "machine", id: occurrence.id, revision: occurrence.after.revision },
       at: Date.parse(occurrence.at),
       actor: null,
-      label: syncLabel(occurrence, previous),
-      detail: syncDetail(occurrence),
+      label: syncLabel(sync, previous),
+      detail: syncDetail(sync),
       target: {
         kind: "sync",
         id: occurrence.id,
@@ -174,7 +375,8 @@ export function projectShellTimeline(
         observations: [...observations],
       },
     });
-    if (retained(occurrence)) previous = occurrence;
+    // Only a capture that can be served is a baseline: a lost one never decides "same content".
+    if (sync.capture === "retained") previous = occurrence;
   }
   /** Runs a receipt on this document names. Joined by id, never by time. */
   const receiptRuns = new Set<string>();

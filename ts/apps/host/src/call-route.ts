@@ -56,10 +56,17 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
-import { historyHeaders, historyReadOnly, requireLive, sideOf } from "@pe/host-core/selection";
+import {
+  compareDecisions,
+  historyHeaders,
+  historyReadOnly,
+  requireLive,
+  sideOf,
+} from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { localHistory } from "./reads/history-routes.ts";
-import { compareSyncOccurrences } from "./sync-handoff.ts";
+import { syncImpact } from "./sync-impact.ts";
+import { compareSyncOccurrences } from "./sync-store.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
@@ -233,6 +240,12 @@ const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>
   ).pipe(Effect.mapError((error) => invalid(key, error.message)))) as TsOnlyRequest<K>;
 });
 
+/** Local operations whose request body selects History points or alternatives. */
+const LOCAL_HISTORY_BODY_KEYS: ReadonlySet<string> = new Set([
+  "decision.compare",
+  "document.sync.impact",
+] satisfies ReadonlyArray<keyof typeof localReadEntries>);
+
 type LocalCall = {
   readonly request: unknown;
   /** The History point this side views (the request's own header); absent reads live. */
@@ -366,6 +379,12 @@ const localReadEntries = {
             },
       ),
     ),
+  // J10: which alternatives a sync reaches and why, from host storage and offline Pe.Space only.
+  "document.sync.impact": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact),
+  // J10: one selection owner resolves both sides, for the web Compare view and Pea alike.
+  "decision.compare": (call: LocalCall) =>
+    Effect.flatMap(decodeRequest("decision.compare", call.request), compareDecisions),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pod.list", call.request);
@@ -1144,12 +1163,14 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       return yield* refuse("native.host-owned", 404, hostOwnedNativeMessage(key));
     // A viewed point admits only its declared point reads; live native reads and every write stay
     // closed. The point travels on, never stripped; Compare `now` makes this side read live.
-    if (held.point !== null) {
-      if (!Object.hasOwn(pointReadEntries, key)) return yield* historyReadOnly();
+    if (held.point !== null && !Object.hasOwn(pointReadEntries, key))
+      return yield* historyReadOnly();
+    // History's caller rule (`/pe/history`, `/pe/alternatives`) for every door onto design
+    // history: a held point, or points and alternatives named in the body.
+    if (held.point !== null || LOCAL_HISTORY_BODY_KEYS.has(key))
       yield* localHistory(identity.caller).pipe(
         Effect.mapError((e) => refuse(e.problem, e.status, e.message)),
       );
-    }
     const point = sideOf(held) ?? undefined;
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};

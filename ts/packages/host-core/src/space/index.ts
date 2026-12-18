@@ -1,5 +1,5 @@
 export { answerSpace, basisOfOpen } from "./dispatch.ts";
-export { saveSpacePin, readSpacePin } from "./pins.ts";
+export { listSpacePins, pinGaps, readSpacePin, saveSpacePin } from "./pins.ts";
 export {
   SPACE_OBSERVATION_SCHEMA,
   SpaceObservations,

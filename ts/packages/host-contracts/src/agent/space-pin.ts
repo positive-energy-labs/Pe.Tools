@@ -108,7 +108,12 @@ export const spacePinInputSchema = pinFields
   .refine(onPath, "Station must lie on the path");
 
 export const spacePinSchema = pinFields
-  .extend({ measurement: spacePinMeasurementSchema, id: z.uuid() })
+  .extend({
+    measurement: spacePinMeasurementSchema,
+    id: z.uuid(),
+    /** When the host kept it (its clock); the Timeline dates the pin by it, never its evidence. */
+    pinnedAtMs: z.int().nonnegative(),
+  })
   .refine(onPath, "Station must lie on the path")
   .refine(
     (p) => p.measurement.verdict !== "full-clear" || !p.omissions.length,

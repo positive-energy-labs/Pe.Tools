@@ -6,13 +6,17 @@ import {
   spaceSceneAnswerSchema,
   subjectOf,
 } from "@pe/host-contracts/agent";
-import { Effect, Option } from "effect";
+import { eq } from "drizzle-orm";
+import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
 import { historyKv } from "../history/schema.ts";
 import { AuthorityDb, BlobStore, type Sha256 } from "../ports.ts";
 import { DesignSelectionResolver, OBSERVED } from "../selection/index.ts";
 import { Refused } from "../services.ts";
 import { readKv, SpaceObservations } from "./observations.ts";
+import { commitPinSeq, pinSeqOf } from "./pin-seq.ts";
+import { makeMovedFacts } from "../reads/reading-facts.ts";
+import { feedDep } from "@pe/host-contracts/agent/feed";
 import { materializePicture, recipesOf } from "./recipes.ts";
 import { drawsFocus, readPsc1Header } from "./psc1.ts";
 import { querySpace, redraw } from "./replay.ts";
@@ -197,6 +201,7 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
     measurement,
     omissions: [...merged.values()],
     id: crypto.randomUUID(),
+    pinnedAtMs: yield* Clock.currentTimeMillis,
   });
   if (!parsed.success) return yield* refuse(parsed.error.message);
   const pin = parsed.data;
@@ -207,12 +212,16 @@ export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   const after = yield* db.fence.pipe(Effect.mapError(unavailable));
   if (!after.open || after.discardedAt !== before.discardedAt)
     return yield* refuse("Authority changed during pinning");
+  const moved = yield* makeMovedFacts;
   yield* db
     .tx("space.pin", (tx) => {
       tx.insert(historyKv)
         .values({ ns, key: pin.id, value: JSON.stringify(pin) })
         .returning({ key: historyKv.key })
         .all();
+      commitPinSeq(tx, pin.id);
+      // The pin's document Timeline moved.
+      moved(tx, [feedDep.document(pin.selection.basis.key)], pin.pinnedAtMs);
     })
     .pipe(Effect.mapError(unavailable));
   return pin;
@@ -228,6 +237,12 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
     try: () => spacePinSchema.parse(JSON.parse(row)),
     catch: () => refuse("Corrupt pin", 500),
   });
+  return { pin, gaps: yield* pinGaps(pin) };
+});
+
+type Pin = z.output<typeof spacePinSchema>;
+/** Each pinned input that can no longer be served: the pin itself stays readable. */
+export const pinGaps = Effect.fn("Space.pinGaps")(function* (pin: Pin) {
   const store = yield* SpaceObservations;
   const gaps: z.output<typeof spacePinReadSchema>["gaps"] = [];
   for (const observationId of pin.selection.observationIds) {
@@ -239,5 +254,43 @@ export const readSpacePin = Effect.fn("Space.readPin")(function* (id: string) {
   const scene = yield* store.readVerifiedBlob(pin.scene as Sha256);
   if (scene.kind !== "verified")
     gaps.push({ role: "scene", sha256: pin.scene, reason: scene.kind });
-  return { pin, gaps };
+  return gaps;
 });
+
+/**
+ * Every readable pin kept of one document's model, in commit order; a row that does not decode
+ * names no document. With `through`, only pins committed at or below that sealed sequence.
+ */
+export const listSpacePins = Effect.fn("Space.listPins")(function* (
+  document: string,
+  through?: number,
+) {
+  const rows = yield* (yield* AuthorityDb)
+    .read((db) =>
+      db
+        .select({ value: historyKv.value })
+        .from(historyKv)
+        .where(eq(historyKv.ns, ns))
+        .all()
+        .flatMap(({ value }) => {
+          const pin = decodePin(value);
+          const seq = pin ? pinSeqOf(db, pin.id) : undefined;
+          return pin && seq !== undefined && pin.selection.basis.key === document
+            ? [{ pin, seq }]
+            : [];
+        }),
+    )
+    .pipe(Effect.mapError(unavailable));
+  return rows
+    .filter(({ seq }) => through === undefined || seq <= through)
+    .sort((a, b) => a.seq - b.seq)
+    .map(({ pin }) => pin);
+});
+const decodePin = (value: string): Pin | null => {
+  try {
+    const pin = spacePinSchema.safeParse(JSON.parse(value));
+    return pin.success ? pin.data : null;
+  } catch {
+    return null;
+  }
+};

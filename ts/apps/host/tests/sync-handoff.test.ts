@@ -32,12 +32,8 @@ import { settle } from "./effect-test.ts";
 import { desktopCacheDbLayer } from "../src/local/cache-db.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { contentIdOf } from "../src/sync-digest.ts";
-import {
-  compareSyncOccurrences,
-  importSyncSpool,
-  listSyncOccurrences,
-  timelineSyncs,
-} from "../src/sync-handoff.ts";
+import { importSyncSpool } from "../src/sync-handoff.ts";
+import { compareSyncOccurrences, listSyncOccurrences, timelineSyncs } from "../src/sync-store.ts";
 import {
   basis,
   digestOf,

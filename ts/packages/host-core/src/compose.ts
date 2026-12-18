@@ -31,11 +31,11 @@ import {
   homeReadLayer,
   homesServiceLayer,
   contentDeps,
-  insertReadingFacts,
   spelled,
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
+import { makeMovedFacts } from "./reads/reading-facts.ts";
 import { basisOfOpen, spaceObservationsLayer, type SpaceObservations } from "./space/index.ts";
 import { designSelectionResolverLayer, type DesignSelectionResolver } from "./selection/index.ts";
 import { rehearsalOutcomesLayer, type RehearsalOutcomes } from "./rehearsal/index.ts";
@@ -137,24 +137,19 @@ const openStamp = ({ act: { fence } }: FleetDocument) =>
  */
 const factFeedLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const clock = yield* FactClock;
-    const db = yield* AuthorityDb;
     const fleet = yield* RevitFleet;
     const content = yield* ContentStore;
-    const commit = (deps: Iterable<FeedDep>) =>
-      Effect.gen(function* () {
-        const list = [...deps];
-        if (!list.length) return;
-        const nowMs = yield* Clock.currentTimeMillis;
-        // Persist reading facts in `host_fact` so `ReadDoor.seq` and `/feed` share one monotonic
-        // sequence space (P-064) and every subsequent `/feed` fact has `fact.seq > held.seq`.
-        const committed = yield* db
-          .tx("fact-feed.commit", (tx) => insertReadingFacts(tx, list, nowMs))
-          .pipe(Effect.orElseSucceed(() => list.map((dep) => ({ dep, seq: undefined }))));
-        for (const entry of committed) {
-          yield* clock.commit(entry.dep, entry.seq);
-        }
-      });
+    const db = yield* AuthorityDb;
+    const clock = yield* FactClock;
+    const moved = yield* makeMovedFacts;
+    /** A failed fact write still moves the clock: in-flight reads retry; the feed re-reads later. */
+    const commit = (deps: ReadonlyArray<FeedDep>) =>
+      deps.length === 0
+        ? Effect.void
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((nowMs) => db.tx("reading-facts.moved", (tx) => moved(tx, deps, nowMs))),
+            Effect.catch(() => Effect.sync(() => deps.forEach((dep) => clock.commitSync(dep)))),
+          );
 
     // `${sessionId}\0${documentKey}` → that row in the last roster this build saw. A session
     // ending is always followed by a roster without it, so the roster diff covers it.
@@ -267,11 +262,12 @@ export function hostCoreLayer(
     Layer.provide(historyOpening),
     Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
   );
+  // History, rehearsal and pins move the same `clock` inside their own commits (`makeMovedFacts`).
   const cacheAndHistory = Layer.mergeAll(
     heavyReadCacheLayer,
     buildReceiptsLayer,
     designSelectionResolverLayer.pipe(Layer.provideMerge(historyAndSpace)),
-  ).pipe(Layer.provideMerge(workRoutesLayer));
+  ).pipe(Layer.provideMerge(workRoutesLayer), Layer.provideMerge(clock));
   const journal = journalLayer().pipe(
     Layer.provideMerge(Layer.mergeAll(fleet, clock, cacheAndHistory)),
   );

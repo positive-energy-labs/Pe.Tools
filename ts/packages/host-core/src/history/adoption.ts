@@ -11,6 +11,7 @@
  */
 import {
   canonicalTargetSchema,
+  jsonValue,
   PARAMETER_VALUES_ROUTE,
   type adoptionConflictsSchema,
   type alternativeAdoptRequestSchema,
@@ -49,13 +50,14 @@ export type Merge =
     }
   | { readonly kind: "conflicts"; readonly conflicts: ReadonlyArray<MergedConflict> };
 
-// Work documents are route-checked JSON, so any value read out of one is a JSON value.
+// Work documents are route-checked JSON: a value read out of one decodes as JSON, never asserted.
 const slot = (value: unknown): AdoptionSlot =>
-  value === undefined ? { kind: "absent" } : { kind: "value", value: value as never };
+  value === undefined ? { kind: "absent" } : { kind: "value", value: jsonValue.parse(value) };
 const unslot = (value: AdoptionSlot): unknown =>
   value.kind === "absent" ? undefined : value.value;
 /** Absent and `null` stay distinct: only a present value equals a present value. */
-const same = (a: unknown, b: unknown) => canonicalJson(slot(a)) === canonicalJson(slot(b));
+const same = (a: unknown, b: unknown) =>
+  (a === undefined) === (b === undefined) && canonicalJson(a) === canonicalJson(b);
 
 const targetsOf = (doc: unknown): Record<string, unknown> => {
   const targets = valueAt(doc, ["targets"]);

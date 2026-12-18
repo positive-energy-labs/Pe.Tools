@@ -238,6 +238,257 @@ const spaceQueryResultSchema = Schema.Union([
   }),
 ]);
 
+// --- J10: Decision Compare and sync impact (host storage and offline Pe.Space only) ------------
+
+const uuid = Schema.String.check(Schema.isUUID());
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+/** `agent/route-state.ts` `WorkKey`: a Work bound to a document or a home file. */
+const workKeyShape = Schema.Union([
+  Schema.Struct({
+    binding: Schema.Literal("document"),
+    route: Schema.String,
+    target: Schema.String,
+  }),
+  Schema.Struct({
+    binding: Schema.Literal("file"),
+    route: Schema.String,
+    file: Schema.Struct({ home: Schema.String, path: Schema.String }),
+  }),
+]);
+const workPath = Schema.Array(Schema.Union([Schema.String, Schema.Number]));
+const sideGapSchema = Schema.Struct({ subject: Schema.String, reason: Schema.String });
+
+/**
+ * `decision.compare`: each side is ONE J2 selection, resolved by the one selection owner
+ * (`compareDecisions`, `@pe/host-core/selection`) that the web Compare view and Pea both call.
+ */
+const compareSideSchema = Schema.Union([
+  /** An immutable History point (`?at=`): its captured Work, its sealed evidence and pins. */
+  Schema.Struct({ kind: Schema.Literal("point"), pointId: Schema.NonEmptyString }),
+  /** A named alternative at one exact revision (the latest when omitted). */
+  Schema.Struct({
+    kind: Schema.Literal("alternative"),
+    alternativeId: uuid,
+    revision: Schema.optional(count),
+  }),
+  /** Today: live Work at its current revisions and the newest observed Space state. */
+  Schema.Struct({ kind: Schema.Literal("live"), document: Schema.optional(Schema.String) }),
+]);
+const decisionCompareRequestSchema = Schema.Struct({
+  /** The document both sides belong to; a point or alternative of another refuses (409). */
+  document: Schema.String,
+  left: compareSideSchema,
+  right: compareSideSchema,
+  /** A `space.query` question, answered offline on each side. */
+  question: Schema.optional(spaceQueryRequestSchema.fields.question),
+});
+const rehearsalStateSchema = Schema.Literals(["confirmed", "cancelled", "refused", "incident"]);
+const compareViewSchema = Schema.Struct({
+  side: Schema.Struct({
+    selection: compareSideSchema,
+    /** "History point …", "Alternative B r2", "Live". */
+    label: Schema.String,
+    /**
+     * What the side's Work and spatial answer stand on: `observed` captures (a point, live) or an
+     * alternative's `proposed` edits over its base point. Revit's rehearsal is `rehearsalStanding`.
+     */
+    origin: Schema.Literals(["observed", "proposed"]),
+    /** An alternative revision's standing rehearsal (its confirmed run, else its newest); null if none. */
+    rehearsalStanding: Schema.NullOr(rehearsalStateSchema),
+    document: Schema.String,
+    pointId: Schema.NullOr(Schema.String),
+    alternative: Schema.NullOr(
+      Schema.Struct({
+        id: uuid,
+        name: Schema.String,
+        revision: count,
+        latest: count,
+        basePointId: Schema.String,
+      }),
+    ),
+    /** The Space model state the side's evidence belongs to; null when none is attested. */
+    basisId: Schema.NullOr(Schema.String),
+    /** When the side was sealed, revised or (live) read. */
+    atMs: count,
+    gaps: Schema.Array(sideGapSchema),
+  }),
+  /** Each Work document exactly as the side holds it; revision null for an alternative's own. */
+  work: Schema.Array(
+    Schema.Struct({
+      key: workKeyShape,
+      revision: Schema.NullOr(count),
+      sha256: Schema.String,
+      doc: Schema.Unknown,
+    }),
+  ),
+  /** Kept crossing pins (`space.pin-read`): the host-derived measurement and unreadable evidence. */
+  pins: Schema.Array(Schema.Struct({ pin: Schema.Unknown, gaps: Schema.Array(Schema.Unknown) })),
+  /** The schedule readings an alternative revision keeps as evidence, each verified or its gap. */
+  scheduleReadings: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      state: Schema.Literals(["verified", "missing", "corrupt"]),
+    }),
+  ),
+  /** An alternative side's kept rehearsals, newest first; empty for any other side. */
+  rehearsals: Schema.Array(
+    Schema.Struct({
+      run: uuid,
+      state: rehearsalStateSchema,
+      claimed: rehearsalStateSchema,
+      reason: Schema.NullOr(Schema.String),
+      method: Schema.NullOr(Schema.Literals(["in-place", "detached-worker"])),
+      recipeSha256: Schema.String,
+      systems: Schema.Array(Schema.Unknown),
+      restorationConfirmed: Schema.Boolean,
+      observationId: Schema.NullOr(Schema.String),
+      recordedMs: count,
+      /** This run is the revision's answer (its newest confirmed run). */
+      answering: Schema.Boolean,
+    }),
+  ),
+  /** `space.query`'s own result on this side; null when no question was asked. */
+  spatialAnswer: Schema.NullOr(spaceQueryResultSchema),
+});
+const decisionCompareResultSchema = Schema.Struct({
+  document: Schema.String,
+  left: compareViewSchema,
+  right: compareViewSchema,
+  diff: Schema.Struct({
+    /** Leaf paths per Work, joined by Work address, with both actual values. */
+    workChanges: Schema.Array(
+      Schema.Struct({
+        key: workKeyShape,
+        presence: Schema.Literals(["both", "left", "right"]),
+        added: Schema.Array(Schema.Struct({ path: workPath, right: Schema.Unknown })),
+        removed: Schema.Array(Schema.Struct({ path: workPath, left: Schema.Unknown })),
+        changed: Schema.Array(
+          Schema.Struct({ path: workPath, left: Schema.Unknown, right: Schema.Unknown }),
+        ),
+      }),
+    ),
+    /**
+     * A pin's verdict, a rehearsal's standing or the spatial answer, each side as measured. A
+     * spatial side is `{ status, gap, answer }`: the whole answer of the question's kind with its
+     * timings removed, so any substantive difference (a section's elements, a probe's hit) changes.
+     */
+    measurementChanges: Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["pin", "rehearsal", "spatial"]),
+        /** The pin id, `rehearsal`, or the question kind. */
+        subject: Schema.String,
+        left: Schema.Unknown,
+        right: Schema.Unknown,
+        changed: Schema.Boolean,
+      }),
+    ),
+  }),
+});
+
+/**
+ * `document.sync.impact`: what two syncs changed, joined by element `uniqueId` only, and which
+ * alternatives of one document that change reaches, swept again offline over the capture at the
+ * later sync's own basis. A missed capture or a missing post-sync picture is named, never clear.
+ */
+const syncImpactRequestSchema = Schema.Struct({
+  /** Sync occurrence IDs (the Timeline's sync rows); they may come from two locals of one central. */
+  before: uuid,
+  after: uuid,
+  /** The document whose alternatives are checked (each at its latest revision). */
+  document: Schema.String,
+  /** The post-sync Space capture to sweep; by default the captures at the later sync's own basis. */
+  observationId: Schema.optional(Schema.String),
+});
+const sweepVerdictSchema = Schema.Literals([
+  "full-clear",
+  "full-blocked",
+  "sampled-gap",
+  "unknown",
+]);
+/** A clearance sweep of one kept pin's path, or one proposed run, over the post-sync capture. */
+const sweepCheckSchema = Schema.Struct({
+  kind: Schema.Literals(["pin", "edit"]),
+  /** The pin id or the proposal edit id. */
+  id: Schema.String,
+  status: Schema.Literals(["answered", "gap"]),
+  verdict: Schema.NullOr(sweepVerdictSchema),
+  minClearanceFt: Schema.NullOr(Schema.Number),
+  /** Every blocking host element's unique id, nearest first. */
+  obstructions: Schema.Array(Schema.String),
+  gap: Schema.NullOr(Schema.String),
+});
+const impactAlternativeSchema = Schema.Struct({
+  id: uuid,
+  name: Schema.String,
+  revision: count,
+  basePointId: Schema.String,
+});
+/** One reason an alternative is affected, naming the synced element and what it reaches. */
+const impactFindingSchema = Schema.Struct({
+  uniqueId: Schema.String,
+  elementId: Schema.Number,
+  change: Schema.Literals(["arrived", "departed", "moved", "changed"]),
+  /**
+   * `edit-subject`: a proposal edits the element; `pin-subject` / `pin-obstruction`: a kept pin's
+   * subject or recorded obstruction is it; `now-blocks`: the post-sync sweep is blocked by it;
+   * `now-clears`: it blocked the pin when pinned and the post-sync sweep no longer names it.
+   */
+  effect: Schema.Literals([
+    "edit-subject",
+    "pin-subject",
+    "pin-obstruction",
+    "now-blocks",
+    "now-clears",
+  ]),
+  edit: Schema.NullOr(Schema.String),
+  pin: Schema.NullOr(Schema.String),
+  verdict: Schema.NullOr(sweepVerdictSchema),
+  minClearanceFt: Schema.NullOr(Schema.Number),
+  reason: Schema.String,
+});
+const syncImpactResultSchema = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("gap"), gaps: syncCompareResultSchema.fields.gaps }),
+  Schema.Struct({
+    status: Schema.Literal("compared"),
+    /**
+     * What the sweeps prove: each kept pin path and proposed round run alone, over the observed
+     * post-sync capture. Other proposed edits are not applied there; each is listed in `unknowns`.
+     */
+    evaluationScope: Schema.Literal("observed-post-sync-path"),
+    afterBasis: spaceBasisSchema,
+    arrived: syncCompareResultSchema.fields.arrived,
+    departed: syncCompareResultSchema.fields.departed,
+    moved: syncCompareResultSchema.fields.moved,
+    changed: syncCompareResultSchema.fields.changed,
+    unchanged: count,
+    /** The post-sync captures every sweep used; null when none could be selected. */
+    observation: Schema.NullOr(
+      Schema.Struct({ observationIds: Schema.Array(Schema.String), observedAt: Schema.String }),
+    ),
+    /** Why nothing was swept again: no capture at the later sync's basis, or its gap. */
+    observationGap: Schema.NullOr(Schema.String),
+    affectedAlternatives: Schema.Array(
+      Schema.Struct({
+        alternative: impactAlternativeSchema,
+        findings: Schema.NonEmptyArray(impactFindingSchema),
+        checks: Schema.Array(sweepCheckSchema),
+        /** What stays unresolved beside the findings: unreadable inputs, unchecked edits, sweeps. */
+        unknowns: Schema.Array(Schema.String),
+      }),
+    ),
+    /** The rest: `unaffected` only when nothing stays unknown; otherwise `unknown`, with why. */
+    otherAlternatives: Schema.Array(
+      Schema.Struct({
+        alternative: impactAlternativeSchema,
+        status: Schema.Literals(["unaffected", "unknown"]),
+        reason: Schema.NullOr(Schema.String),
+        checks: Schema.Array(sweepCheckSchema),
+        unknowns: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
+]);
+
 // Preserve the long-standing operation-types import surface while the transport constant itself
 // lives below the generated-contract boundary (host-typegen must not import its own output).
 export {
@@ -1140,6 +1391,29 @@ export const builtinLocalSchemas = {
       "moved",
       "element-digest",
     ],
+  },
+  "document.sync.impact": {
+    request: syncImpactRequestSchema,
+    response: syncImpactResultSchema,
+    displayName: "Which Designs a Sync Reaches",
+    description:
+      "Given two sync occurrence IDs (before, after: the Timeline's sync rows, possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the observed Space capture at the later sync's own whole basis (or an observationId of exactly that basis; a capture of another revision or document is observationGap, a rehearsal refuses), that the element now blocks or, only on a conclusive full-clear, no longer blocks. evaluationScope observed-post-sync-path: each pin path and proposed round run is swept alone; moves, removals, replacements, boxes and rectangular runs are not applied and are listed in unknowns. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. The document must be the later sync's or a local of the same central (selection.document-mismatch, 409). A sync with no retained capture is a dated gap; unreadable proposals or pins, incomplete sweeps (sampled-gap, unknown, a capped witness list) and caller-measured pins are unknowns, and no alternative is called unaffected while any remains. Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "SyncImpactRequest",
+    responseTypeName: "SyncImpactResult",
+    searchTerms: ["sync", "impact", "obstacle", "alternative", "proposal", "blocked", "route"],
+  },
+  // J10. One owner (`compareDecisions`, `@pe/host-core/selection`) answers web and Pea alike.
+  "decision.compare": {
+    request: decisionCompareRequestSchema,
+    response: decisionCompareResultSchema,
+    displayName: "Compare Two Design Sides",
+    description:
+      "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, method, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the state Revit read last in the opening the host heard from last (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never asks Revit.",
+    costTier: "Bounded",
+    requestTypeName: "DecisionCompareRequest",
+    responseTypeName: "DecisionCompareResult",
+    searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
   },
   // The host's own operation (`local/rehearsal-dispatch.ts`) over native `rehearsal.native-run`: it
   // binds, keeps and re-spells the run, so its public answer is `RehearsalAnswer`, not the native
