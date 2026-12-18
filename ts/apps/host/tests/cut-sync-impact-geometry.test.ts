@@ -12,14 +12,14 @@ const beamId = { uniqueId: beam.uniqueId, elementId: beam.elementId };
 
 // Keep the digest and the observed geometry in lockstep across both captures. Repeat the
 // comparison with Revit closed, using only the restarted desktop host's database and blobs.
-async function impacts(beforeRows: Row[], afterRows: Row[], edit = PIPE) {
+async function impacts(beforeRows: Row[], afterRows: Row[], edit = PIPE, digestOnly: Row[] = []) {
   const root = mkdtempSync(join(tmpdir(), "pe-impact-"));
   const state = join(root, "state");
   const sync = (revision: number, rows: Row[]) =>
     spool(spoolOf(state), {
       at: at(revision),
       after: basis(revision, document),
-      digest: digestOf(rows, revision, document),
+      digest: digestOf([...rows, ...digestOnly], revision, document),
     });
   let host: Host | undefined;
   let pending: unknown;
@@ -51,7 +51,16 @@ async function impacts(beforeRows: Row[], afterRows: Row[], edit = PIPE) {
       work: [{ key: bindWork(SPACE_PROPOSALS_ROUTE, document), doc: { edits: [edit] } }],
     });
     const afterId = await observe(host, 10, afterRows);
+    const diff = await call(host, "document.sync.compare", {
+      before: request.before,
+      after: request.after,
+    });
     const first = await call(host, "document.sync.impact", request);
+    expect(first).toMatchObject({
+      moved: diff.moved,
+      changed: diff.changed,
+      unchanged: diff.unchanged,
+    });
     expect(first.observation.observationIds).toEqual([afterId]);
     await host.close();
     host = await boot(root, document, false);
@@ -64,6 +73,16 @@ async function impacts(beforeRows: Row[], afterRows: Row[], edit = PIPE) {
     rmSync(root, { force: true, recursive: true });
   }
 }
+
+test("own-cut-astra-sync-small: equal GUIDs without bounds cannot establish unchanged geometry", async () => {
+  const { result } = await impacts(BEFORE, BEFORE, PIPE, [{ ...beam, box: null }]);
+  expect(result.otherAlternatives).toMatchObject([
+    {
+      status: "unknown",
+      unknowns: [expect.stringMatching(/no bounds/)],
+    },
+  ]);
+}, 60_000);
 
 test("own-cut-astra-sync-small: a same-GUID beam crosses the pipe by 0.003 ft", async () => {
   const rows = (minY: number) => [

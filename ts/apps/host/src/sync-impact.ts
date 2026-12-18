@@ -305,6 +305,8 @@ export const syncImpact = Effect.fn("SyncHandoff.impact")(function* (request: Sy
       }
     }
     if (sweepable && !observationIds && observationGap) unknowns.unshift(observationGap);
+    if (sweepable && diff.unlocated)
+      unknowns.push(`${diff.unlocated} matching sync rows have no bounds to verify movement.`);
 
     const [first, ...rest] = findings;
     if (first) {
