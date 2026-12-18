@@ -41,6 +41,7 @@ public sealed class DuctHealPinnedProofTests {
             });
 
             Pin(doc, right, false);
+            before = State(doc);
             var previewed = DuctHealer.Heal(doc, request, true).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(previewed.Outcome, Is.EqualTo("planned"), previewed.Reason);

@@ -12,10 +12,10 @@ public sealed class SceneCaptureResult {
         SceneArtifact artifact, SpaceSnapshot.Export export, SceneReplayRequest replayRequest,
         IReadOnlyDictionary<Placement, SceneSourceRead> sourceReads, SceneWork work, SceneCompleteness completeness,
         IReadOnlyList<long> requestedElementIds, IReadOnlyList<SceneUnavailableElement> extraUnavailable,
-        GeometryCost? geometryCost, bool reused
+        GeometryCost? geometryCost, bool reused, SearchedRegion? searchedRegion
     ) => (this.Artifact, this.Export, this.ReplayRequest, this.SourceReads, this.Work, this.Completeness,
-            this.RequestedElementIds, this.ExtraUnavailable, this.GeometryCost, this.Reused) =
-        (artifact, export, replayRequest, sourceReads, work, completeness, requestedElementIds, extraUnavailable, geometryCost, reused);
+            this.RequestedElementIds, this.ExtraUnavailable, this.GeometryCost, this.Reused, this.SearchedRegion) =
+        (artifact, export, replayRequest, sourceReads, work, completeness, requestedElementIds, extraUnavailable, geometryCost, reused, searchedRegion);
 
     public SceneArtifact Artifact { get; }
     internal SpaceSnapshot.Export Export { get; }
@@ -27,6 +27,7 @@ public sealed class SceneCaptureResult {
     internal IReadOnlyList<SceneUnavailableElement> ExtraUnavailable { get; }
     internal GeometryCost? GeometryCost { get; }
     internal bool Reused { get; }
+    internal SearchedRegion? SearchedRegion { get; }
 }
 
 /// <summary>Bounded native evidence capture for <c>revit.detail.space-scene</c>.
@@ -489,7 +490,7 @@ public static class Scene {
             var artifact = new SceneArtifact(receipt, sceneEvidence);
             var replayRequest = new SceneReplayRequest(focusSubjects, requestedPadding, context, request.MaxTriangles, request.Bounds);
             return new SceneCaptureResult(artifact, export, replayRequest, sourceReads, work, completeness,
-                ids.Concat(resolvedFocusElements.Where(e => e.Source == host).Select(e => e.Element.Id.Value())).Distinct().ToList(), extraUnavailable, evidence.GeometryCost, evidence.Reused);
+                ids.Concat(resolvedFocusElements.Where(e => e.Source == host).Select(e => e.Element.Id.Value())).Distinct().ToList(), extraUnavailable, evidence.GeometryCost, evidence.Reused, evidence.SearchedRegion);
         } finally {
             apiHold.Dispose();
             oriented.Meshes.Entries.Clear();
@@ -540,7 +541,7 @@ public static class Scene {
             GeometryCost = capture.GeometryCost,
             Reused = capture.Reused,
             SearchedRegion = request.Bounds is not null && !request.FocusOnly && request.ContextRepresentation == SceneContextRepresentation.Meshes
-                ? m.Evidence.SearchedRegion
+                ? capture.SearchedRegion
                 : null
         };
         return m with {
