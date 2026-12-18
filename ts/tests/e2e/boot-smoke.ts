@@ -406,7 +406,7 @@ writeKvJson(
           settingsPlaceId,
           runtimeService,
         });
-        // Invariant 6: Live History ?at= read-only + compare-now + Restore + Live return.
+        // Invariant 6: Live History ?at= read-only + /compare point-vs-live + Restore + Live return.
         await verifyLiveHistoryCompareAndRestore({
           browser,
           origin,
