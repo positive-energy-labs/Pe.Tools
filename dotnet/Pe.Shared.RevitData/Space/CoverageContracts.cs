@@ -127,7 +127,8 @@ public static class SourceObservations {
 public sealed record ObservationKey(string SourceDocumentKey, string UniqueId, string VersionGuid, RepresentationKind Representation);
 
 /// <summary>Something inside a searched reach that was not read. Box null means its extent is unknown,
-/// so it withholds the whole region. Subject null means the whole placement (an unread source).</summary>
+/// so it withholds the whole region. Subject null means the whole placement: an unread source, or with
+/// <see cref="CoverageReason.Deferred" /> every deferral in it whose extent was never read.</summary>
 public sealed record Omission(Placement Placement, string? SubjectUniqueId, CoverageReason Reason, Aabb? Box = null);
 
 /// <summary>Why a searched region cannot answer a question. Every one leaves the question UNKNOWN.</summary>

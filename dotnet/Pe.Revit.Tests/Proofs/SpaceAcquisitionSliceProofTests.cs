@@ -442,6 +442,73 @@ public sealed class SpaceAcquisitionSliceProofTests {
         }
     }
 
+    /// <summary>
+    ///     One searched box per focus member, each staging only the omissions that bear on it: the overview slice stop's
+    ///     unbounded deferrals as one placement-wide omission, and every bounded omission on the member box it lies in
+    ///     only (Chadds SA 7 overview, Cleremont SA 19 and Walden EX 37 detailed repeated the whole list on every box).
+    /// </summary>
+    [Test]
+    public void ManyMemberSlicesStageEachBoxWithOnlyTheOmissionsThatBearOnIt(UIApplication uiApplication) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        var stagingRoot = Path.Combine(Path.GetTempPath(), "pe-scope-omissions-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingRoot);
+        SpaceStaging.RootOverride = stagingRoot;
+        try {
+            var focus = new List<long>();
+            using (var tx = new Transaction(doc, "Create three far-apart member clusters")) {
+                tx.Start();
+                for (var cluster = 0; cluster < 3; cluster++) {
+                    var x0 = 90000 + cluster * 1000;
+                    focus.Add(Box(doc, x0, 0, 0, 1, 1, 1).Id.Value());
+                    for (var i = 0; i < 30; i++) Box(doc, x0 + 2 + i % 10 * 1.5, i / 10 * 2, 0, 1, 1, 1);
+                }
+                tx.Commit();
+            }
+
+            SpaceObservationSnapshot Staged(SceneRequest request, out SceneMetadata metadata) {
+                using var bytes = new MemoryStream();
+                using var staging = SpaceStaging.Begin();
+                metadata = Scene.Write(doc, request, bytes, staging: staging);
+                Assert.That(staging.Complete()?.Snapshot, Is.Not.Null);
+                return JsonConvert.DeserializeObject<SpaceObservationSnapshot>(
+                    File.ReadAllText(Path.Combine(staging.Folder, "snapshot.json")), SpaceReplayProtocol.CreateJsonSettings())!;
+            }
+            void EachBoundedOmissionOnExactlyItsBox(SpaceObservationSnapshot snapshot) {
+                Assert.That(snapshot.SearchedBoxes, Has.Count.EqualTo(3));
+                foreach (var sb in snapshot.SearchedBoxes)
+                    Assert.That(sb.Omissions.Where(o => o.Box is not null).All(o => o.Box!.Value.Overlaps(sb.Box)), Is.True);
+                var bounded = snapshot.SearchedBoxes.SelectMany(sb => sb.Omissions.Where(o => o.Box is not null)).ToList();
+                Assert.That(bounded, Has.Count.EqualTo(bounded.Distinct().Count()), "Disjoint member boxes share no bounded omission.");
+            }
+
+            var overview = Staged(new SceneRequest(focus, ContextPaddingFt: 20, MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Overview, SliceMaxElements: 64), out var overviewRead);
+            Assert.That(overviewRead.Completeness.Complete, Is.False);
+            Assert.That(overviewRead.Completeness.DeferredCandidates, Is.EqualTo(26));
+            EachBoundedOmissionOnExactlyItsBox(overview);
+            foreach (var sb in overview.SearchedBoxes)
+                Assert.That(sb.Omissions.Where(o => o.Reason == CoverageReason.Deferred), Is.EqualTo(new[] {
+                    new Omission(new Pe.Shared.RevitData.Space.Placement(overview.Basis.HostDocumentKey, null), null, CoverageReason.Deferred)
+                }), "The slice stop's 26 unbounded deferrals are one placement-wide omission on each box.");
+            Assert.That(overview.Coverage.Count(g => g.Reason == CoverageReason.Deferred && g.SubjectUniqueId is not null), Is.EqualTo(26),
+                "Each deferred element is still named once, in the capture's coverage.");
+
+            var detailed = Staged(new SceneRequest(focus, ContextPaddingFt: 20, MaxTriangles: 100000,
+                ContextRepresentation: SceneContextRepresentation.Meshes, SliceMaxElements: 10), out var detailedRead);
+            Assert.That(detailedRead.Completeness.Complete, Is.False);
+            EachBoundedOmissionOnExactlyItsBox(detailed);
+            Assert.That(detailed.SearchedBoxes.SelectMany(sb => sb.Omissions)
+                .Any(o => o is { Reason: CoverageReason.Deferred, Box: not null }), Is.True, "Detailed deferrals keep their bounds.");
+        } finally {
+            SpaceStaging.RootOverride = null;
+            if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
+            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            SpaceAcquisitionStore.Closed(docKey);
+            GeometryLedger.Closed(docKey);
+            doc.Close(false);
+        }
+    }
+
     private static DirectShape Box(Document doc, double x, double y, double z, double dx, double dy, double dz) {
         var points = new[] {
             new XYZ(x, y, z),

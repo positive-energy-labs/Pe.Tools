@@ -23,7 +23,7 @@ public static class Program {
     private const int ExitInvalidJson = 4;
 
     private const uint ProtocolVersion = SpaceReplayProtocol.SchemaVersion;
-    private const int MaxJsonBytes = 32 * 1024 * 1024;
+    private const int MaxJsonBytes = SpaceReplayProtocol.MaxJsonBytes;
     private const int MaxChunkCount = 100_000;
     private const int MaxSingleChunkBytes = 64 * 1024 * 1024;
     private const long MaxTotalPayloadBytes = 256L * 1024 * 1024;

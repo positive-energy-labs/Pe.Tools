@@ -211,6 +211,8 @@ public sealed class World {
             this.AcquisitionRequested),
         [], this._observations);
 
+    /// <summary>What these partitions did not read, each unbounded deferral folded into one per placement
+    /// (<see cref="SpaceCoverage.CollapseUnboundedDeferrals" />): an overview slice stop defers thousands unbounded.</summary>
     internal IReadOnlyList<Omission> OmissionsFor(IEnumerable<Partition> partitions) {
         var list = new List<Omission>(SourceInventory.UnreadOmissions(this._observations));
         foreach (var partition in partitions)
@@ -219,7 +221,7 @@ public sealed class World {
                     list.Add(new Omission(acq.Placement, acq.SubjectUniqueId, gapReason,
                         gapReason == CoverageReason.PartialGeometry ? null : partition.KnownBox(acq.SubjectUniqueId)));
             }
-        return list.Distinct().ToArray();
+        return SpaceCoverage.CollapseUnboundedDeferrals(list);
     }
 
     /// <summary>Refuses a question this world was not read for: geometry outside its scope was never loaded.</summary>

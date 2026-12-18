@@ -207,6 +207,34 @@ public static class SpaceCoverage {
                 need: unionAsk, needDetail: ask.Detail);
     }
 
+    /// <summary>The searched boxes one capture records: one per box it searched, each with the omissions that bear on it.</summary>
+    public static IReadOnlyList<SearchedBox> SearchedBoxes(
+        IEnumerable<Aabb> boxes, SpaceDetail detail, SpaceCaptureRules rules, IReadOnlyList<Omission> omissions
+    ) => boxes.Select(box => new SearchedBox(box, detail, rules, ScopeTo(box, omissions))).ToArray();
+
+    /// <summary>
+    ///     The omissions one searched box must record: every global omission, every omission of unknown extent, and every
+    ///     bounded one whose box overlaps it (closed, so a shared face still counts). Sound for any union of boxes: an
+    ///     omitted element lies inside its box, so any searched box that covers a point of it overlaps that box and
+    ///     keeps the omission, and <see cref="Cover" /> withholds it. A bounded omission wholly outside a box says nothing
+    ///     about what was read inside it, so it is not repeated there (members × omissions once outgrew the runner's frame).
+    /// </summary>
+    public static IReadOnlyList<Omission> ScopeTo(Aabb box, IReadOnlyList<Omission> omissions) =>
+        omissions.Where(o => IsGlobal(o) || o.Box is not { } extent || extent.Overlaps(box)).ToArray();
+
+    /// <summary>
+    ///     One placement-wide <see cref="CoverageReason.Deferred" /> omission (subject null, box null) per placement in
+    ///     place of each deferral whose extent was never read (an overview slice stop defers what it has not bounded).
+    ///     Each already withholds every box it is on, whatever its subject; the subjects stay in the capture's coverage
+    ///     gaps and acquisitions, which the picture and continuation read. Bounded deferrals and other reasons are kept.
+    /// </summary>
+    public static IReadOnlyList<Omission> CollapseUnboundedDeferrals(IEnumerable<Omission> omissions) =>
+        omissions.Select(o => o is { Reason: CoverageReason.Deferred, Box: null } ? o with { SubjectUniqueId = null } : o)
+            .Distinct().ToArray();
+
+    private static bool IsGlobal(Omission o) =>
+        o.Reason is CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested;
+
     internal static bool HasCompleteBasis(EvidenceBasis basis) =>
         HasSceneBasis(basis) && basis.Sources.All(s => s.Availability == SceneSourceState.Loaded);
 
@@ -226,7 +254,7 @@ public static class SpaceCoverage {
         if (omissions is not { Count: > 0 }) return null;
         Omission? boxLocal = null;
         foreach (var o in omissions) {
-            if (o.Reason is CoverageReason.PartialGeometry or CoverageReason.SourceUnread or CoverageReason.Nested) { isGlobal = true; return o; }
+            if (IsGlobal(o)) { isGlobal = true; return o; }
             if (o.Reason == CoverageReason.Approximate && askDetail == SpaceDetail.Outline) continue;
             if (o.Box is not { } box || box.Overlaps(askBox)) boxLocal ??= o;
         }

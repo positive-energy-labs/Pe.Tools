@@ -443,15 +443,16 @@ public static class Scene {
                     [],
                     [],
                     AcquisitionRequested: !overview);
+                // Each box carries only the omissions that bear on it (SpaceCoverage.ScopeTo): one box per focus
+                // member once repeated the whole list, members × omissions past the runner's frame and Revit's heap.
                 if (request.Bounds is { } explicitBox) {
-                    searchedBoxes.Add(new SearchedBox(explicitBox, detail, captureRules, omissions));
+                    searchedBoxes.AddRange(SpaceCoverage.SearchedBoxes([explicitBox], detail, captureRules, omissions));
                     if (!overview) {
                         var sr = world.AskedRegion(explicitBox, curves: false);
-                        if (sr.Rules.CoversBox(explicitBox)) world.SearchedRegion = sr with { Omissions = omissions };
+                        if (sr.Rules.CoversBox(explicitBox)) world.SearchedRegion = sr with { Omissions = searchedBoxes[0].Omissions };
                     }
                 } else {
-                    foreach (var m in plannedMembers)
-                        searchedBoxes.Add(new SearchedBox(m.SearchBox, detail, captureRules, omissions));
+                    searchedBoxes.AddRange(SpaceCoverage.SearchedBoxes(plannedMembers.Select(m => m.SearchBox), detail, captureRules, omissions));
                 }
             }
 
