@@ -678,12 +678,22 @@ function makeSession(params: {
         try {
           const p = await attachPage(t.id, createdTargets.has(t.id));
           try {
-            const state = await p.evaluate(() => ({
-              url: location.href,
-              title: document.title,
-              visibilityState: document.visibilityState,
-              hasFocus: document.hasFocus(),
-            }));
+            const evalRes = (await p.sendRaw(
+              "Runtime.evaluate",
+              {
+                expression:
+                  "JSON.stringify({ url: location.href, title: document.title, visibilityState: document.visibilityState, hasFocus: document.hasFocus() })",
+                returnByValue: true,
+              },
+              { timeoutMs: 1_500 },
+            )) as { result?: { value?: string } };
+            if (!evalRes.result?.value) continue;
+            const state = JSON.parse(evalRes.result.value) as {
+              url: string;
+              title: string;
+              visibilityState: string;
+              hasFocus: boolean;
+            };
             const entry: ActiveTabInfo = { targetId: t.id, ...state };
             if (state.hasFocus) return entry;
             if (!fallbackVisible && state.visibilityState === "visible") fallbackVisible = entry;
@@ -734,7 +744,21 @@ function makeSession(params: {
       });
       createdTargets.add(targetId);
       await syncReceipt();
-      return attachPage(targetId, true);
+      const createdPage = await attachPage(targetId, true);
+      if (options.url && options.url !== "about:blank") {
+        // Vivaldi's Target.createTarget creates an unnavigated tab (`url: ""`); explicitly
+        // navigate when the target hasn't already started loading the requested URL.
+        const current = (await targets()).find((t) => t.id === targetId);
+        if (!current?.url || current.url === "about:blank") {
+          try {
+            await createdPage.send("Page.navigate", { url: options.url });
+          } catch (error) {
+            await createdPage.release().catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+      return createdPage;
     },
     bringToFront: async (targetId: string) => {
       const p = await attachPage(targetId, createdTargets.has(targetId));
