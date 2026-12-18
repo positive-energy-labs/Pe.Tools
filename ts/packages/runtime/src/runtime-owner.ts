@@ -1,19 +1,73 @@
-import { HOST_CONTEXT_VARIABLE, hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/node/product-paths";
+import {
+  HOST_CONTEXT_VARIABLE,
+  hostProcessIdentity,
+  productIdentity,
+  productInstallLayout,
+} from "@pe/host-contracts/contracts";
+import {
+  homesConfigKind,
+  insideTestRoot,
+  useHomesConfig,
+} from "@pe/host-contracts/node/product-paths";
+import { normalizeSourceRoot } from "@pe/host-contracts/node/service-credentials";
 import {
   checkoutRootFrom,
   hostServiceName,
-  installedNodeApp,
   productRoot,
   runtimeOwnerRejection,
   stateTree,
 } from "@pe/host-contracts/node/service-identity";
+import { productPath } from "@pe/host-contracts/node/windows-path";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 /** Spawn plumbing: a supervisor tells the host it just spawned which checkout it serves. */
 const sourceRootVariable = "PE_TOOLS_SOURCE_ROOT";
+
+/** An installed app runs on the shared, manifest-declared Node image. */
+function installedNodeRoot(executablePath = process.execPath): string | null {
+  const path = productPath(executablePath);
+  const node = productInstallLayout["VersionedApp:runtime"];
+  const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
+  if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
+    return null;
+  const manifest = path.join(root, "product.payloads.json");
+  if (!existsSync(manifest)) throw Error(`Installed Node has no SDK install manifest: ${manifest}`);
+  const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+  if (
+    typeof decoded !== "object" ||
+    decoded === null ||
+    !("product" in decoded) ||
+    decoded.product !== productIdentity.productName ||
+    !("vendor" in decoded) ||
+    decoded.vendor !== productIdentity.vendorName
+  )
+    throw Error(`Installed Node manifest '${manifest}' names another product.`);
+  return insideTestRoot(root);
+}
+
+/** Both launchers use one Node image. The entry script selects the app and its adjacent assets. */
+function installedNodeApp() {
+  const root = installedNodeRoot();
+  if (!root) return null;
+  const path = productPath(root);
+  const host = path.dirname(path.join(root, productInstallLayout["VersionedApp:host"]));
+  const pea = path.dirname(path.join(root, productInstallLayout["VersionedApp:pea"]));
+  const t3 = path.join(root, productInstallLayout["VersionedApp:t3"]);
+  const script = normalizeSourceRoot(process.argv[1] ?? "");
+  const plugin = process.env.T3CODE_PLUGIN_ENTRY?.trim();
+  if (
+    plugin &&
+    normalizeSourceRoot(plugin) === normalizeSourceRoot(path.join(host, "pe-plugin.mjs")) &&
+    script === normalizeSourceRoot(t3)
+  )
+    return { root, app: "host" as const, directory: host };
+  if (script === normalizeSourceRoot(path.join(pea, "main.mjs")))
+    return { root, app: "pea" as const, directory: pea };
+  throw Error("Installed Node must execute an app from its SDK install.");
+}
 
 export type ResolveRuntimeOwnerOptions = {
   /** Require PE_LANE (or PE_HOST_LANE) to be explicitly configured ('dev' or 'installed') rather than defaulting. */

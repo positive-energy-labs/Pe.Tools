@@ -64,7 +64,7 @@ function jsonData(value: unknown, path = "$", ancestors = new Set<object>()): un
   }
 }
 
-/** Each adapter supplies its own transport, including the guardian's forwarded transport. */
+/** Wrap a CDP `sendRaw` transport with JSON-checked, self-contained callback evaluation. */
 export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"] {
   return (async (callback: (...args: unknown[]) => unknown, ...args: unknown[]) => {
     let source: string;

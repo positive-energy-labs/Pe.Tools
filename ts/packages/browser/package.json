@@ -12,9 +12,7 @@
       "import": "./src/index.ts"
     },
     "./cli": "./src/cli-runner.ts",
-    "./guide": "./src/guide.ts",
-    "./worker": "./src/worker.ts",
-    "./build": "./scripts/build-guardian.ts"
+    "./guide": "./src/guide.ts"
   },
   "scripts": {
     "check": "vp check",
@@ -26,7 +24,6 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/runtime": "workspace:*",
     "devtools-protocol": "0.0.1724436",
-    "effect": "catalog:",
     "playwright-core": "catalog:",
     "zod": "catalog:"
   },

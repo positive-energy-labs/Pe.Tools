@@ -967,6 +967,7 @@ def teardown_owned(run: str) -> None:
             custody_clear = launches_are_clear(run, journal)
             if not custody_clear:
                 sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
+        browser_pids, browser_ports = browser_targets(state)
         svc = service(state)
         if (svc and state["host"] and state["host"].get("owned", True)
                 and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
@@ -981,7 +982,9 @@ def teardown_owned(run: str) -> None:
         if custody_clear:
             try:
                 try:
-                    browser_pids, browser_ports = browser_targets(state)
+                    post_pids, post_ports = browser_targets(state)
+                    browser_pids |= post_pids
+                    browser_ports |= post_ports
                 finally:
                     try:
                         clean_home(state)
@@ -997,14 +1000,11 @@ def browser_targets(state: dict) -> tuple[set[int], set[int]]:
     pids, ports = {browser.get("pid")}, {browser.get("port")}
     if state.get("lane") != "installed":
         folder = Path(state["home"]) / ".local-state" / "state" / "browser"
-        for file in folder.glob("*/*.json"):
-            if file.name not in ("session.json", "terminal.json"):
-                continue
+        for file in folder.glob("*/session.json"):
             receipt = json.loads(file.read_bytes())
-            info = receipt["info"]
-            if info["custody"] == "owned":
-                pids.update(info.get(key) for key in ("pid", "guardianPid", "keeperPid"))
-                ports.update((receipt.get("controlPort"), urlsplit(info.get("endpoint") or "").port))
+            if receipt.get("custody") == "owned":
+                pids.add(receipt.get("pid"))
+                ports.update((receipt.get("port"), urlsplit(receipt.get("endpoint") or "").port))
     return pids - {None}, ports - {None, 0}
 
 

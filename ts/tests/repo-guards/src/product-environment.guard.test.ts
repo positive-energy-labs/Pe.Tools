@@ -43,18 +43,19 @@ const resolvers = new Set([
   "tools/product-paths.ps1",
 ]);
 const allowed: Record<string, { line: string; reason: string }[]> = {
-  "ts/packages/browser/src/platform.ts": [
+  "ts/packages/browser/src/discover.ts": [
     {
-      line: 'process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"),',
-      reason: "Locates Chrome-owned profile data; Pe.Tools browser sessions use productRoot.",
+      line: 'return process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");',
+      reason:
+        "Locates Chrome/Edge daily profile data and per-user executables; Pe.Tools browser state uses runtimeRoot.",
     },
     {
-      line: '? join(homedir(), "Library", "Application Support", "Google", "Chrome")',
-      reason: "Locates Chrome-owned macOS profile data, not product storage.",
+      line: 'const support = join(homedir(), "Library", "Application Support");',
+      reason: "Locates Chrome/Edge macOS profile data, not product storage.",
     },
     {
-      line: ': join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "google-chrome");',
-      reason: "Locates Chrome-owned Linux profile data, not product storage.",
+      line: 'const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");',
+      reason: "Locates Chrome/Edge Linux profile data, not product storage.",
     },
   ],
   "ts/apps/host/src/desktop-config.ts": [

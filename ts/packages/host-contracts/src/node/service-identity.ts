@@ -2,14 +2,9 @@ import type { HomeRoot, StateDirectory, StateRoot } from "../storage-types.ts";
 // Product service identity owns the product root and lane-to-name mapping.
 // The SDK owns the worktree hash shared with its C# client.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import {
-  hostProcessIdentity,
-  productIdentity,
-  productInstallLayout,
-  productPathNames,
-} from "../contracts/product.ts";
+import { hostProcessIdentity, productIdentity, productPathNames } from "../contracts/product.ts";
 import type { Home } from "../homes.ts";
 import type { HostLane, RuntimeOwner } from "../runtime-owner.ts";
 import { mintStatePath } from "../store-paths.ts";
@@ -198,53 +193,6 @@ export const productScratchPath = (root: string): string => productPath(root).jo
 /** The owner's terminal context token, written by the host at start and read by the `pea` CLI. */
 export const hostContextTokenPath = (root: string, serviceName: string): string =>
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
-
-/** An installed app runs on the shared, manifest-declared Node image. */
-function installedNodeRoot(executablePath = process.execPath): string | null {
-  const path = productPath(executablePath);
-  const node = productInstallLayout["VersionedApp:runtime"];
-  const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
-  if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
-    return null;
-  const manifest = path.join(root, "product.payloads.json");
-  if (!existsSync(manifest)) throw Error(`Installed Node has no SDK install manifest: ${manifest}`);
-  const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
-  if (
-    typeof decoded !== "object" ||
-    decoded === null ||
-    !("product" in decoded) ||
-    decoded.product !== productIdentity.productName ||
-    !("vendor" in decoded) ||
-    decoded.vendor !== productIdentity.vendorName
-  )
-    throw Error(`Installed Node manifest '${manifest}' names another product.`);
-  return insideTestRoot(root);
-}
-
-/** Both launchers use one Node image. The entry script selects the app and its adjacent assets. */
-export function installedNodeApp() {
-  const root = installedNodeRoot();
-  if (!root) return null;
-  const path = productPath(root);
-  const host = path.dirname(path.join(root, productInstallLayout["VersionedApp:host"]));
-  const pea = path.dirname(path.join(root, productInstallLayout["VersionedApp:pea"]));
-  const t3 = path.join(root, productInstallLayout["VersionedApp:t3"]);
-  const script = normalizeSourceRoot(process.argv[1] ?? "");
-  const plugin = process.env.T3CODE_PLUGIN_ENTRY?.trim();
-  if (
-    plugin &&
-    normalizeSourceRoot(plugin) === normalizeSourceRoot(path.join(host, "pe-plugin.mjs")) &&
-    [t3, path.join(host, "worker-entry.mjs")].some((entry) => script === normalizeSourceRoot(entry))
-  )
-    return { root, app: "host" as const, directory: host };
-  if (
-    ["main.mjs", "worker-entry.mjs"].some(
-      (name) => script === normalizeSourceRoot(path.join(pea, name)),
-    )
-  )
-    return { root, app: "pea" as const, directory: pea };
-  throw Error("Installed Node must execute an app from its SDK install.");
-}
 
 /** Worktree-scoped dev-host name for a checkout root (SDK hash — byte-stable across languages). */
 function sourceHostServiceName(sourceRoot: string): string {

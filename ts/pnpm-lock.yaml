@@ -412,9 +412,6 @@ importers:
       devtools-protocol:
         specifier: 0.0.1724436
         version: 0.0.1724436
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0
       playwright-core:
         specifier: 'catalog:'
         version: 1.65.2

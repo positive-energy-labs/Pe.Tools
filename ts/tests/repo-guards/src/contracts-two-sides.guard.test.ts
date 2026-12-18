@@ -16,6 +16,7 @@ const contractPackage = "packages/host-contracts/";
 const contracts = `${contractPackage}src/`;
 const tooling = new Set([
   "apps/host/scripts/run-t3-pe.ts",
+  "apps/host/scripts/stage-t3-runtime.mjs",
   "apps/web/vite.config.ts",
   "packages/host-contracts/scripts/native-adapter-schema.ts",
   "packages/host-contracts/scripts/route-links-cs.ts",

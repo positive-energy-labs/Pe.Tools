@@ -1,10 +1,11 @@
-// Trusted gestures: locate a control on every call, refuse what a person could not press, then
-// dispatch real Input and read the result back. Promoted from the e2e lane (tests/e2e/cdp.ts).
+// Trusted gestures: locate a control on every call (by @eN snapshot ref, accessible role/name, or
+// CSS selector), refuse what a person could not press, then dispatch real Input and read back.
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import type { CdpClient } from "./cdp.ts";
+import { isSnapshotRef, resolveRefObjectId } from "./snapshot.ts";
 
-/** A control by accessible role/name (optionally inside the first shown `within`, a CSS selector), or a CSS selector. */
+/** A control by `@eN` snapshot ref, accessible role/name (optionally inside `within`), or CSS selector. */
 export type GestureTarget = string | { role?: string; name: string | RegExp; within?: string };
 export interface GestureRect {
   x: number;
@@ -12,20 +13,12 @@ export interface GestureRect {
   width: number;
   height: number;
 }
-export type BlockedReason =
-  | "disabled"
-  | "covered"
-  | "absent"
-  | "offscreen"
-  | "focus"
-  | "credential";
+export type BlockedReason = "disabled" | "covered" | "absent" | "offscreen" | "focus";
 export type GestureResult =
   | { outcome: "done"; rect: GestureRect | null; url: string; file?: string }
   | { outcome: "blocked"; reason: BlockedReason; hit?: string; url: string }
   | { outcome: "mismatch"; wanted: string; got: string; url: string };
 export interface GestureOptions {
-  /** Refuse automated typing and value readback on browser-recognizable credential fields. */
-  protectCredentials?: boolean;
   /** Append one JSON line per gesture to this file. */
   trace?: string;
   /** With `trace`, also write a viewport PNG beside it after each gesture. */
@@ -53,25 +46,106 @@ interface Probe {
   point?: Point;
 }
 
-/** Runs in Chrome; self-contained. Re-locates the target every call and never presses. */
-async function probe(spec: Wire, mode: Mode, protectCredentials: boolean): Promise<Probe> {
+/** Shared DOM probe for any resolved HTMLElement (runs in Chrome via Runtime.callFunctionOn). */
+async function probeResolvedElement(this: Element | null, mode: Mode): Promise<Probe> {
   const url = location.href;
   const out = (
     reason: BlockedReason | null,
     rect: GestureRect | null = null,
     hit: string | null = null,
     value: string | null = null,
-  ) => ({ url, reason, hit, rect, value });
-  // An inert subtree takes no press even when it has a box (a retained hidden Place).
+  ): Probe => ({ url, reason, hit, rect, value });
   const shown = (e: Element) =>
     !e.closest("[inert]") &&
     e.getClientRects().length > 0 &&
     e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-  // The first shown region: a route keeps a hidden Place's DOM, whose panes share the shown one's names.
+  const deepActive = (): Element | null => {
+    let cur: Element | null = document.activeElement;
+    while (cur?.shadowRoot?.activeElement) cur = cur.shadowRoot.activeElement;
+    return cur;
+  };
+  const deepHit = ({ x, y }: Point): Element | null => {
+    let cur: Element | null = document.elementFromPoint(x, y);
+    while (cur?.shadowRoot) {
+      const inner = cur.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === cur) break;
+      cur = inner;
+    }
+    return cur;
+  };
+  const el = this instanceof HTMLElement ? this : null;
+  if (!el || !el.isConnected || !shown(el)) return out("absent");
+  const field = el.matches("input, textarea, select")
+    ? (el as HTMLInputElement)
+    : el.querySelector<HTMLInputElement>("input, textarea, select");
+  const read = () => (field ? field.value : el.innerText);
+  if (mode === "value") return out(null, null, null, read());
+  if (mode === "focus") {
+    const active = deepActive();
+    if (!active || !(active === el || el.contains(active)))
+      return out("focus", null, active ? active.tagName.toLowerCase() : null);
+    if (field && "setSelectionRange" in field && typeof field.value === "string")
+      try {
+        field.setSelectionRange(field.value.length, field.value.length);
+      } catch {
+        // Input types like email/number refuse selection; caret is already at the end.
+      }
+    return out(null, null, null, read());
+  }
+  const box = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
+  if (mode === "locate") return out(null, box(el.getBoundingClientRect()));
+  if (mode === "press" && (el.matches(":disabled") || el.closest('[aria-disabled="true"]')))
+    return out("disabled", box(el.getBoundingClientRect()));
+  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  let r = el.getBoundingClientRect();
+  if (document.visibilityState === "visible") {
+    for (let frame = 0; frame < 20; frame++) {
+      await new Promise((done) => {
+        const timer = setTimeout(done, 50);
+        requestAnimationFrame(() => {
+          clearTimeout(timer);
+          done(undefined);
+        });
+      });
+      const next = el.getBoundingClientRect();
+      const still = (["x", "y", "width", "height"] as const).every(
+        (k) => Math.abs(next[k] - r[k]) < 0.5,
+      );
+      r = next;
+      if (still) break;
+    }
+  }
+  if (!el.isConnected || !shown(el)) return out("absent");
+  const center = (rect: DOMRect): Point => ({
+    x: rect.x + rect.width / 2,
+    y: rect.y + rect.height / 2,
+  });
+  const point = center(r);
+  const reaches = (node: Element | null) => node !== null && (node === el || el.contains(node));
+  const top = deepHit(point);
+  if (reaches(top)) return { ...out(null, box(r)), point };
+  for (const fragment of el.getClientRects()) {
+    const candidate = center(fragment);
+    if (reaches(deepHit(candidate))) return { ...out(null, box(r)), point: candidate };
+  }
+  if (!top) return out("offscreen", box(r));
+  const id = top.id ? `#${top.id}` : "";
+  const label = (top.getAttribute("aria-label") ?? (top as HTMLElement).innerText ?? "")
+    .trim()
+    .slice(0, 80);
+  return out("covered", box(r), `${top.tagName.toLowerCase()}${id}${label ? ` "${label}"` : ""}`);
+}
+
+/** Locate a CSS or role+name target element in the top document (runs in Chrome). */
+function locateTargetElement(spec: Wire): HTMLElement | null {
+  const shown = (e: Element) =>
+    !e.closest("[inert]") &&
+    e.getClientRects().length > 0 &&
+    e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const root = spec.within
     ? ([...document.querySelectorAll(spec.within)].find(shown) ?? null)
     : document;
-  if (!root) return out("absent");
+  if (!root) return null;
   const implicit = (e: Element) => {
     const tag = e.tagName;
     if (tag === "BUTTON" || tag === "SUMMARY") return "button";
@@ -105,73 +179,7 @@ async function probe(spec: Wire, mode: Mode, protectCredentials: boolean): Promi
       ].filter(
         (e) => (!spec.role || (e.getAttribute("role") || implicit(e)) === spec.role) && named(e),
       );
-  const el = pool.find(shown);
-  if (!el) return out("absent");
-  const field = el.matches("input, textarea, select")
-    ? (el as HTMLInputElement)
-    : el.querySelector<HTMLInputElement>("input, textarea, select");
-  const isCredential = (candidate: Element | null) =>
-    candidate?.matches(
-      'input[type="password"], [autocomplete~="current-password"], [autocomplete~="new-password"], [autocomplete~="one-time-code"], [autocomplete~="webauthn"], [autocomplete~="cc-number"], [autocomplete~="cc-csc"]',
-    );
-  if (
-    protectCredentials &&
-    (mode === "focus" || mode === "value") &&
-    (isCredential(field) || isCredential(document.activeElement))
-  )
-    return out("credential");
-  const read = () => (field ? field.value : el.innerText);
-  if (mode === "value") return out(null, null, null, read());
-  if (mode === "focus") {
-    const active = document.activeElement;
-    if (!active || !(active === el || el.contains(active)))
-      return out("focus", null, active ? active.tagName.toLowerCase() : null);
-    // Typing appends: put the caret at the end so a click in the middle cannot split the value.
-    if (field && "setSelectionRange" in field && typeof field.value === "string")
-      try {
-        field.setSelectionRange(field.value.length, field.value.length);
-      } catch {
-        // Some input types (email, number) refuse selection; their caret is already at the end.
-      }
-    return out(null, null, null, read());
-  }
-  const box = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
-  if (mode === "locate") return out(null, box(el.getBoundingClientRect()));
-  if (mode === "press" && (el.matches(":disabled") || el.closest('[aria-disabled="true"]')))
-    return out("disabled", box(el.getBoundingClientRect()));
-  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-  // Re-read until the rect holds still for one frame (bounded), so the press point is current.
-  let r = el.getBoundingClientRect();
-  for (let frame = 0; frame < 20; frame++) {
-    await new Promise(requestAnimationFrame);
-    const next = el.getBoundingClientRect();
-    const still = (["x", "y", "width", "height"] as const).every(
-      (k) => Math.abs(next[k] - r[k]) < 0.5,
-    );
-    r = next;
-    if (still) break;
-  }
-  if (!el.isConnected || !shown(el)) return out("absent");
-  const center = (rect: DOMRect): Point => ({
-    x: rect.x + rect.width / 2,
-    y: rect.y + rect.height / 2,
-  });
-  const point = center(r);
-  const hit = ({ x, y }: Point) => document.elementFromPoint(x, y);
-  const reaches = (node: Element | null) => node !== null && (node === el || el.contains(node));
-  const top = hit(point);
-  if (reaches(top)) return { ...out(null, box(r)), point };
-  // The bounding box of a wrapped inline can contain whitespace between its line fragments.
-  for (const fragment of el.getClientRects()) {
-    const candidate = center(fragment);
-    if (reaches(hit(candidate))) return { ...out(null, box(r)), point: candidate };
-  }
-  if (!top) return out("offscreen", box(r));
-  const id = top.id ? `#${top.id}` : "";
-  const label = (top.getAttribute("aria-label") ?? (top as HTMLElement).innerText ?? "")
-    .trim()
-    .slice(0, 80);
-  return out("covered", box(r), `${top.tagName.toLowerCase()}${id}${label ? ` "${label}"` : ""}`);
+  return pool.find(shown) ?? null;
 }
 
 const wire = (target: GestureTarget): Wire =>
@@ -185,6 +193,7 @@ const wire = (target: GestureTarget): Wire =>
         flags: target.name instanceof RegExp ? target.name.flags : "",
         within: target.within ?? null,
       };
+
 export const describeTarget = (target: GestureTarget | null) =>
   target === null
     ? "(focus)"
@@ -212,14 +221,60 @@ const MODIFIERS: Record<string, number> = { Alt: 1, Ctrl: 2, Control: 2, Meta: 4
 
 export function gestures(page: GesturePage, opts: GestureOptions = {}) {
   let serial = 0;
-  const run = (target: GestureTarget, mode: Mode) =>
-    page.evaluate(probe, wire(target), mode, opts.protectCredentials ?? false);
+
+  const runOnObjectId = async (objectId: string, mode: Mode): Promise<Probe> => {
+    try {
+      const response = await page.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: probeResolvedElement.toString(),
+        arguments: [{ value: mode }],
+        returnByValue: true,
+        awaitPromise: true,
+      });
+      if (response.exceptionDetails) {
+        return {
+          url: await page.evaluate(() => location.href),
+          reason: "absent",
+          hit: null,
+          rect: null,
+          value: null,
+        };
+      }
+      return response.result.value as Probe;
+    } finally {
+      await page.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
+    }
+  };
+
+  const run = async (target: GestureTarget, mode: Mode): Promise<Probe> => {
+    if (typeof target === "string" && isSnapshotRef(target)) {
+      const objectId = await resolveRefObjectId(page, target);
+      return runOnObjectId(objectId, mode);
+    }
+    const located = await page.send("Runtime.evaluate", {
+      expression: `(${locateTargetElement.toString()})(${JSON.stringify(wire(target))})`,
+      returnByValue: false,
+    });
+    const objectId = located.result.objectId;
+    if (located.exceptionDetails || !objectId) {
+      return {
+        url: await page.evaluate(() => location.href),
+        reason: "absent",
+        hit: null,
+        rect: null,
+        value: null,
+      };
+    }
+    return runOnObjectId(objectId, mode);
+  };
+
   const blocked = (p: Probe): GestureResult => ({
     outcome: "blocked",
-    reason: p.reason!,
+    reason: p.reason ?? "absent",
     ...(p.hit ? { hit: p.hit } : {}),
     url: p.url,
   });
+
   const mouse = async (type: "mouseMoved" | "mousePressed" | "mouseReleased", point: Point) => {
     await page.send(
       "Input.dispatchMouseEvent",
@@ -228,8 +283,8 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
         : { type, ...point, button: "left", clickCount: 1 },
     );
   };
+
   const capture = async (file: string, clip: GestureRect | null) => {
-    // A screenshot clip is in document coordinates; the probe's rect is viewport-relative.
     const scroll = clip ? await page.evaluate(() => ({ x: scrollX, y: scrollY })) : null;
     const shot = await page.send("Page.captureScreenshot", {
       format: "png",
@@ -240,6 +295,7 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, Buffer.from(shot.data, "base64"));
   };
+
   const record = async (gesture: string, target: GestureTarget | null, result: GestureResult) => {
     if (!opts.trace) return result;
     const n = ++serial;
@@ -261,6 +317,7 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     await appendFile(opts.trace, JSON.stringify(line) + "\n");
     return result;
   };
+
   const point = async (
     gesture: "click" | "hover",
     target: GestureTarget,
@@ -274,30 +331,28 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     }
     return { outcome: "done", rect: p.rect, url: p.url };
   };
-  /** Click, then require that focus landed inside the target. */
+
   const focus = async (target: GestureTarget): Promise<GestureResult | Probe> => {
     const clicked = await point("click", target);
     if (clicked.outcome !== "done") return clicked;
     const p = await run(target, "focus");
     return p.reason ? blocked(p) : { ...p, rect: clicked.rect };
   };
+
   const key = async (spec: string, modifiers = 0) => {
     const [, chord, keyName] = /^((?:(?:Alt|Ctrl|Control|Meta|Shift)\+)*)(.+)$/.exec(spec) ?? [];
     if (!keyName) throw new Error(`Unknown key ${spec}`);
     for (const part of chord.split("+").filter(Boolean)) modifiers |= MODIFIERS[part];
     const named = NAMED[keyName];
-    // One key is one code point; a longer unnamed word is a typo, not text to type.
     if (!named && String.fromCodePoint(keyName.codePointAt(0)!) !== keyName)
       throw new Error(`Unknown key ${keyName}`);
     const upper = keyName.toUpperCase();
-    // Only letters and digits have a virtual key equal to their char code ("." would read as Delete).
     const [code, vk, text] = named ?? [
       /^[A-Z]$/.test(upper) ? `Key${upper}` : /^\d$/.test(keyName) ? `Digit${keyName}` : "",
       /^[A-Z0-9]$/.test(upper) ? upper.charCodeAt(0) : 0,
       keyName,
     ];
     const base = { key: keyName, code, windowsVirtualKeyCode: vk, modifiers };
-    // A chord (Ctrl/Alt/Meta) is a command, not text; Shift still types.
     const typed = text !== undefined && !(modifiers & 7) ? text : undefined;
     if (typed && !named) {
       await page.send("Input.dispatchKeyEvent", {
@@ -312,16 +367,13 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     }
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   };
+
   const url = () => page.evaluate(() => location.href);
 
   return {
-    /** Click a control. Blocked (disabled, covered, absent, offscreen) means nothing was pressed. */
     click: async (target: GestureTarget) => record("click", target, await point("click", target)),
-    /** Click the first visible element matching a CSS selector. */
     clickAt: async (selector: string) => record("click", selector, await point("click", selector)),
-    /** Move the pointer over a control (no disabled check). */
     hover: async (target: GestureTarget) => record("hover", target, await point("hover", target)),
-    /** Click the control, require focus inside it, insert `text`, then read the value back. */
     async type(target: GestureTarget, text: string): Promise<GestureResult> {
       const focused = await focus(target);
       if ("outcome" in focused) return record("type", target, focused);
@@ -339,10 +391,6 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
           : { outcome: "mismatch", wanted, got, url: after.url },
       );
     },
-    /**
-     * Press one key ("Enter", "a", "Ctrl+a", "Shift+Tab") into the focused element, or into
-     * `target` after clicking it and checking focus. A printable key without Ctrl/Alt/Meta types.
-     */
     async press(
       keySpec: string,
       options: { target?: GestureTarget; modifiers?: number } = {},
@@ -357,7 +405,6 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
       await key(keySpec, options.modifiers);
       return record("press", target, { outcome: "done", rect, url: await url() });
     },
-    /** Write a PNG of the viewport, or of `target` after scrolling it into view. */
     async shot(file: string, target?: GestureTarget): Promise<GestureResult> {
       let rect: GestureRect | null = null;
       if (target !== undefined) {
@@ -368,10 +415,10 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
       await capture(file, rect);
       return record("shot", target ?? null, { outcome: "done", rect, url: await url(), file });
     },
-    /** The target's rect if it is rendered and visible now; null otherwise. Never scrolls or presses. */
     async locate(target: GestureTarget): Promise<GestureRect | null> {
       return (await run(target, "locate")).rect;
     },
   };
 }
+
 export type Gestures = ReturnType<typeof gestures>;
