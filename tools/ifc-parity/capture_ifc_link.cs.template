@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using Autodesk.Revit.DB;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
+
+// Read-only R25 native IFC link capture probe for J3 parity verification.
+// Runs inside a controlled `pe-revit` dev session via `pea script execute --permission-mode NoTransaction`.
+// NEVER modifies the document, never writes central/originals, never leaves temp edits.
+// Input JSON (__REQ__):
+//   {
+//     "projectCode": "P06",
+//     "linkNameContains": "STR",         // or explicit "linkInstanceId": 12345
+//     "scopeHostBox": [minX,minY,minZ,maxX,maxY,maxZ], // optional; null = whole link (capped by maxElements)
+//     "maxElements": 500,
+//     "maxSampleVertsPerElement": 24,
+//     "externalIfcPath": "C:\\path\\to\\paired.ifc",    // optional override if ExternalFileReference points to .ifc.RVT
+//     "outJsonPath": "C:\\path\\to\\native-capture.json"
+//   }
+public sealed class CaptureIfcLink : PeScriptContainer {
+    private const string RequestPath = @"__REQ__";
+
+    private static string Sha256File(string path) {
+        using var sha = SHA256.Create();
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+        var hash = sha.ComputeHash(fs);
+        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static string? ReadIfcGuid(Element e) {
+        var p = e.get_Parameter(BuiltInParameter.IFC_GUID);
+        if (p is not null && p.StorageType == StorageType.String) {
+            var v = p.AsString();
+            if (!string.IsNullOrWhiteSpace(v)) return v.Trim();
+        }
+        foreach (Parameter pr in e.Parameters) {
+            var name = pr.Definition?.Name;
+            if (string.Equals(name, "IfcGUID", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "IFC_GUID", StringComparison.OrdinalIgnoreCase)) {
+                var v = pr.AsString();
+                if (!string.IsNullOrWhiteSpace(v)) return v.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static void CollectGeometry(GeometryElement geom, Transform toHost, List<XYZ> verts, ref int triCount) {
+        foreach (var obj in geom) {
+            switch (obj) {
+                case Solid s when s.Faces.Size > 0:
+                    foreach (Face f in s.Faces) {
+                        using var m = f.Triangulate(0.5);
+                        if (m is null) continue;
+                        triCount += m.NumTriangles;
+                        for (var i = 0; i < m.Vertices.Count; i++)
+                            verts.Add(toHost.OfPoint(m.Vertices[i]));
+                    }
+                    break;
+                case Mesh m:
+                    triCount += m.NumTriangles;
+                    for (var i = 0; i < m.Vertices.Count; i++)
+                        verts.Add(toHost.OfPoint(m.Vertices[i]));
+                    break;
+                case GeometryInstance gi:
+                    var instGeom = gi.GetInstanceGeometry();
+                    if (instGeom is not null) CollectGeometry(instGeom, toHost, verts, ref triCount);
+                    break;
+            }
+        }
+    }
+
+    public override void Execute() {
+        var wasModified = doc!.IsModified;
+        var proc = Process.GetCurrentProcess();
+        proc.Refresh();
+        var startPrivate = proc.PrivateMemorySize64;
+        var peakPrivate = startPrivate;
+        var swTotal = Stopwatch.StartNew();
+
+        var req = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(RequestPath));
+        var projectCode = (string?)req["projectCode"] ?? "PXX";
+        var linkNameContains = (string?)req["linkNameContains"];
+        var linkInstIdReq = (long?)req["linkInstanceId"];
+        var maxElements = (int?)req["maxElements"] ?? 500;
+        var maxVerts = (int?)req["maxSampleVertsPerElement"] ?? 24;
+        var externalIfcOverride = (string?)req["externalIfcPath"];
+        var outJsonPath = (string)req["outJsonPath"]!;
+        double[]? scopeArr = req["scopeHostBox"]?.ToObject<double[]>();
+
+        var links = new FilteredElementCollector(doc)
+            .OfClass(typeof(RevitLinkInstance))
+            .Cast<RevitLinkInstance>()
+            .ToList();
+
+        RevitLinkInstance? target = null;
+        if (linkInstIdReq is { } lid)
+            target = links.FirstOrDefault(l => l.Id.Value == lid);
+        if (target is null && !string.IsNullOrWhiteSpace(linkNameContains))
+            target = links.FirstOrDefault(l => l.Name.IndexOf(linkNameContains, StringComparison.OrdinalIgnoreCase) >= 0);
+        if (target is null) {
+            var inventory = links.Select(l => new { id = l.Id.Value, name = l.Name, loaded = l.GetLinkDocument() is not null }).ToArray();
+            throw new InvalidOperationException("Requested RevitLinkInstance not found. Available links: " + JsonConvert.SerializeObject(inventory));
+        }
+
+        var linkDoc = target.GetLinkDocument()
+            ?? throw new InvalidOperationException($"Link '{target.Name}' (id={target.Id.Value}) is not loaded.");
+        var toHost = target.GetTotalTransform();
+        var toHostMatrix = new[] {
+            toHost.BasisX.X, toHost.BasisX.Y, toHost.BasisX.Z, 0.0,
+            toHost.BasisY.X, toHost.BasisY.Y, toHost.BasisY.Z, 0.0,
+            toHost.BasisZ.X, toHost.BasisZ.Y, toHost.BasisZ.Z, 0.0,
+            toHost.Origin.X, toHost.Origin.Y, toHost.Origin.Z, 1.0
+        };
+
+        var linkVersion = "";
+        try {
+            var ver = Document.GetDocumentVersion(linkDoc);
+            linkVersion = $"{ver.VersionGUID}:{ver.NumberOfSaves}";
+        } catch { }
+
+        // Resolve raw .ifc file path (either explicit override or derived from ExternalFileReference stripping .RVT)
+        string? resolvedIfcPath = externalIfcOverride;
+        if (string.IsNullOrWhiteSpace(resolvedIfcPath)) {
+            var linkType = doc.GetElement(target.GetTypeId()) as RevitLinkType;
+            var efr = linkType?.GetExternalFileReference();
+            var mpath = efr is not null ? ModelPathUtils.ConvertModelPathToUserVisiblePath(efr.GetAbsolutePath()) : linkDoc.PathName;
+            if (!string.IsNullOrWhiteSpace(mpath)) {
+                if (mpath.EndsWith(".ifc.rvt", StringComparison.OrdinalIgnoreCase))
+                    resolvedIfcPath = mpath.Substring(0, mpath.Length - 4);
+                else if (mpath.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase))
+                    resolvedIfcPath = mpath;
+            }
+        }
+        var ifcSha = (!string.IsNullOrWhiteSpace(resolvedIfcPath) && File.Exists(resolvedIfcPath)) ? Sha256File(resolvedIfcPath!) : "";
+        var ifcBytes = (!string.IsNullOrWhiteSpace(resolvedIfcPath) && File.Exists(resolvedIfcPath)) ? new FileInfo(resolvedIfcPath!).Length : 0L;
+
+        var geomOpts = new Options {
+            ComputeReferences = false,
+            IncludeNonVisibleObjects = false,
+            DetailLevel = ViewDetailLevel.Fine
+        };
+
+        var samples = new List<object>();
+        var unmatchedNoGuid = 0;
+        var minX = double.PositiveInfinity; var minY = double.PositiveInfinity; var minZ = double.PositiveInfinity;
+        var maxX = double.NegativeInfinity; var maxY = double.NegativeInfinity; var maxZ = double.NegativeInfinity;
+
+        var collector = new FilteredElementCollector(linkDoc).WhereElementIsNotElementType();
+        foreach (var el in collector) {
+            if (samples.Count >= maxElements) break;
+            if (el.Category is null) continue;
+            var bb = el.get_BoundingBox(null);
+            if (bb is null) continue;
+
+            // Compute host AABB of native bounding box corners for fast scope pre-filter
+            var bMinX = double.PositiveInfinity; var bMinY = double.PositiveInfinity; var bMinZ = double.PositiveInfinity;
+            var bMaxX = double.NegativeInfinity; var bMaxY = double.NegativeInfinity; var bMaxZ = double.NegativeInfinity;
+            for (var cx = 0; cx < 2; cx++)
+                for (var cy = 0; cy < 2; cy++)
+                    for (var cz = 0; cz < 2; cz++) {
+                        var pt = toHost.OfPoint(new XYZ(cx == 0 ? bb.Min.X : bb.Max.X, cy == 0 ? bb.Min.Y : bb.Max.Y, cz == 0 ? bb.Min.Z : bb.Max.Z));
+                        if (pt.X < bMinX) bMinX = pt.X; if (pt.X > bMaxX) bMaxX = pt.X;
+                        if (pt.Y < bMinY) bMinY = pt.Y; if (pt.Y > bMaxY) bMaxY = pt.Y;
+                        if (pt.Z < bMinZ) bMinZ = pt.Z; if (pt.Z > bMaxZ) bMaxZ = pt.Z;
+                    }
+
+            if (scopeArr is { Length: 6 }) {
+                if (bMaxX < scopeArr[0] || bMinX > scopeArr[3]
+                    || bMaxY < scopeArr[1] || bMinY > scopeArr[4]
+                    || bMaxZ < scopeArr[2] || bMinZ > scopeArr[5])
+                    continue;
+            }
+
+            var geom = el.get_Geometry(geomOpts);
+            if (geom is null) continue;
+            var verts = new List<XYZ>();
+            var triCount = 0;
+            CollectGeometry(geom, toHost, verts, ref triCount);
+            if (verts.Count == 0 || triCount == 0) continue;
+
+            // Exact host AABB from tessellated vertices
+            double eMinX = double.PositiveInfinity, eMinY = double.PositiveInfinity, eMinZ = double.PositiveInfinity;
+            double eMaxX = double.NegativeInfinity, eMaxY = double.NegativeInfinity, eMaxZ = double.NegativeInfinity;
+            foreach (var v in verts) {
+                if (v.X < eMinX) eMinX = v.X; if (v.X > eMaxX) eMaxX = v.X;
+                if (v.Y < eMinY) eMinY = v.Y; if (v.Y > eMaxY) eMaxY = v.Y;
+                if (v.Z < eMinZ) eMinZ = v.Z; if (v.Z > eMaxZ) eMaxZ = v.Z;
+            }
+            if (eMinX < minX) minX = eMinX; if (eMaxX > maxX) maxX = eMaxX;
+            if (eMinY < minY) minY = eMinY; if (eMaxY > maxY) maxY = eMaxY;
+            if (eMinZ < minZ) minZ = eMinZ; if (eMaxZ > maxZ) maxZ = eMaxZ;
+
+            var gid = ReadIfcGuid(el);
+            if (string.IsNullOrWhiteSpace(gid)) {
+                unmatchedNoGuid++;
+                continue;
+            }
+
+            // Deterministic stride sample of host vertices for 3D surface-distance parity check
+            var step = Math.Max(1, verts.Count / Math.Max(1, maxVerts));
+            var sampled = new List<double>(Math.Min(verts.Count, maxVerts) * 3);
+            for (var i = 0; i < verts.Count && (sampled.Count / 3) < maxVerts; i += step) {
+                sampled.Add(Math.Round(verts[i].X, 6));
+                sampled.Add(Math.Round(verts[i].Y, 6));
+                sampled.Add(Math.Round(verts[i].Z, 6));
+            }
+
+            samples.Add(new {
+                elementId = el.Id.Value,
+                revitUniqueId = el.UniqueId,
+                ifcGlobalId = gid,
+                category = el.Category.Name,
+                hostBox = new[] { Math.Round(eMinX, 6), Math.Round(eMinY, 6), Math.Round(eMinZ, 6), Math.Round(eMaxX, 6), Math.Round(eMaxY, 6), Math.Round(eMaxZ, 6) },
+                triangleCount = triCount,
+                sampledHostVertices = sampled.ToArray()
+            });
+
+            if ((samples.Count & 31) == 0) {
+                proc.Refresh();
+                if (proc.PrivateMemorySize64 > peakPrivate) peakPrivate = proc.PrivateMemorySize64;
+            }
+        }
+
+        swTotal.Stop();
+        proc.Refresh();
+        var endPrivate = proc.PrivateMemorySize64;
+        if (endPrivate > peakPrivate) peakPrivate = endPrivate;
+
+        var finalScope = scopeArr is { Length: 6 }
+            ? scopeArr
+            : (double.IsFinite(minX) ? new[] { minX, minY, minZ, maxX, maxY, maxZ } : new[] { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 });
+
+        var payload = new {
+            projectCode,
+            linkUniqueId = target.UniqueId,
+            linkInstanceId = target.Id.Value,
+            linkName = target.Name,
+            linkRevitVersion = linkVersion,
+            externalFileSha256 = ifcSha,
+            externalFileBytes = ifcBytes,
+            toHostMatrix,
+            scopeHostBox = finalScope,
+            metrics = new {
+                startPrivateBytes = startPrivate,
+                peakPrivateBytes = peakPrivate,
+                endPrivateBytes = endPrivate,
+                longestApiHoldMs = Math.Round(swTotal.Elapsed.TotalMilliseconds, 2),
+                cumulativeApiHoldMs = Math.Round(swTotal.Elapsed.TotalMilliseconds, 2),
+                nativeAcquireWallMs = Math.Round(swTotal.Elapsed.TotalMilliseconds, 2)
+            },
+            elements = samples,
+            unmatchedNoGuidCount = unmatchedNoGuid,
+            documentModifiedAfterProbe = doc.IsModified && !wasModified
+        };
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outJsonPath))!);
+        File.WriteAllText(outJsonPath, JsonConvert.SerializeObject(payload, Formatting.Indented));
+        Console.WriteLine(JsonConvert.SerializeObject(new {
+            ok = true,
+            projectCode,
+            externalFileSha256Prefix = ifcSha.Length >= 16 ? ifcSha.Substring(0, 16) : ifcSha,
+            sampledElements = samples.Count,
+            unmatchedNoGuid,
+            wallMs = Math.Round(swTotal.Elapsed.TotalMilliseconds, 2),
+            peakPrivateMB = Math.Round(peakPrivate / 1e6, 1)
+        }));
+    }
+}

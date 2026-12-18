@@ -79,8 +79,12 @@ public sealed class IfcReadResult {
     public required long ConcaveNgonsEarClipped { get; init; }
     /// <summary>Non-simple or degenerate faces where ear-clipping failed and fell back to fan triangulation (approximate).</summary>
     public required long FallbackFanNgons { get; init; }
-    /// <summary>Faces with inner void loops read by their outer loop alone, so they over-cover the void (approximate).</summary>
+    /// <summary>Faces with inner void loops cleanly cut and ear-clipped in 2D projection.</summary>
+    public required long FacesWithVoidsTriangulated { get; init; }
+    /// <summary>Faces with inner void loops that fell back to their outer loop alone (approximate).</summary>
     public required long FacesWithVoidsOuterOnly { get; init; }
+    /// <summary>Physical products affected by <c>IFCRELVOIDSELEMENT</c> (directly or via <c>IFCRELAGGREGATES</c> parent), needing boolean subtraction.</summary>
+    public required long ProductsAffectedByVoids { get; init; }
     public required double IndexSeconds { get; init; }
     public required double ResolveSeconds { get; init; }
 
@@ -193,9 +197,10 @@ internal sealed unsafe class IfcSession {
 
     private enum Kind : byte {
         None, Product, ProductDefinitionShape, ShapeRepresentation, PolygonalFaceSet, TriangulatedFaceSet, FacetedBrep,
-        PointList3D, IndexedFace, IndexedFaceWithVoids, ClosedShell, Face, FaceOuterBound, FaceBound, PolyLoop,
+        ShellBasedSurfaceModel, FaceBasedSurfaceModel, MappedItem, RepresentationMap, CartesianTransform3D, CartesianTransform3DNonUniform,
+        PointList3D, IndexedFace, IndexedFaceWithVoids, ClosedShell, OpenShell, ConnectedFaceSet, Face, FaceOuterBound, FaceBound, PolyLoop,
         CartesianPoint, Direction, Axis2Placement3D, LocalPlacement, SiUnit, ConversionBasedUnit, MeasureWithUnit,
-        UnitAssignment, Unsupported
+        UnitAssignment, RelVoidsElement, RelAggregates, Unsupported
     }
 
     // Class-level IFC-to-Revit category + HeightRole table. Unverified against every Revit IFC mapping table:
@@ -211,6 +216,9 @@ internal sealed unsafe class IfcSession {
         ("IFCFASTENER", "Generic Models", HeightRole.ByGeometry), ("IFCMECHANICALFASTENER", "Generic Models", HeightRole.ByGeometry),
         ("IFCDISCRETEACCESSORY", "Generic Models", HeightRole.ByGeometry),
         ("IFCBUILDINGELEMENTPROXY", "Generic Models", HeightRole.ByGeometry), ("IFCBUILDINGELEMENTPART", "Parts", HeightRole.ByGeometry),
+        ("IFCPROXY", "Generic Models", HeightRole.ByGeometry), ("IFCBUILDINGELEMENT", "Generic Models", HeightRole.ByGeometry),
+        ("IFCCIVILELEMENT", "Generic Models", HeightRole.ByGeometry), ("IFCPROJECTIONELEMENT", "Generic Models", HeightRole.ByGeometry),
+        ("IFCEQUIPMENTELEMENT", "Mechanical Equipment", HeightRole.None), ("IFCELECTRICALELEMENT", "Electrical Equipment", HeightRole.None),
         ("IFCELEMENTASSEMBLY", "Generic Models", HeightRole.ByGeometry),
         ("IFCWALL", "Walls", HeightRole.ByGeometry), ("IFCWALLSTANDARDCASE", "Walls", HeightRole.ByGeometry),
         ("IFCWALLELEMENTEDCASE", "Walls", HeightRole.ByGeometry), ("IFCCURTAINWALL", "Walls", HeightRole.ByGeometry),
@@ -264,8 +272,8 @@ internal sealed unsafe class IfcSession {
         "IFCSWEPTDISKSOLIDPOLYGONAL", "IFCSECTIONEDSPINE", "IFCSECTIONEDSOLIDHORIZONTAL", "IFCBOOLEANRESULT",
         "IFCBOOLEANCLIPPINGRESULT", "IFCHALFSPACESOLID", "IFCPOLYGONALBOUNDEDHALFSPACE", "IFCBOXEDHALFSPACE", "IFCCSGSOLID",
         "IFCBLOCK", "IFCSPHERE", "IFCRIGHTCIRCULARCYLINDER", "IFCRIGHTCIRCULARCONE", "IFCRECTANGULARPYRAMID",
-        "IFCADVANCEDBREP", "IFCADVANCEDBREPWITHVOIDS", "IFCFACETEDBREPWITHVOIDS", "IFCFACEBASEDSURFACEMODEL",
-        "IFCSHELLBASEDSURFACEMODEL", "IFCMAPPEDITEM", "IFCTRIANGULATEDIRREGULARNETWORK", "IFCBSPLINESURFACEWITHKNOTS",
+        "IFCADVANCEDBREP", "IFCADVANCEDBREPWITHVOIDS", "IFCFACETEDBREPWITHVOIDS",
+        "IFCTRIANGULATEDIRREGULARNETWORK", "IFCBSPLINESURFACEWITHKNOTS",
         "IFCRATIONALBSPLINESURFACEWITHKNOTS", "IFCRELVOIDSELEMENT", "IFCRELPROJECTSELEMENT",
     ];
     private const string UnrecognisedItem = "(unrecognised representation item)";
@@ -285,10 +293,18 @@ internal sealed unsafe class IfcSession {
         Add("IFCPOLYGONALFACESET", Kind.PolygonalFaceSet);
         Add("IFCTRIANGULATEDFACESET", Kind.TriangulatedFaceSet);
         Add("IFCFACETEDBREP", Kind.FacetedBrep);
+        Add("IFCSHELLBASEDSURFACEMODEL", Kind.ShellBasedSurfaceModel);
+        Add("IFCFACEBASEDSURFACEMODEL", Kind.FaceBasedSurfaceModel);
+        Add("IFCMAPPEDITEM", Kind.MappedItem);
+        Add("IFCREPRESENTATIONMAP", Kind.RepresentationMap);
+        Add("IFCCARTESIANTRANSFORMATIONOPERATOR3D", Kind.CartesianTransform3D);
+        Add("IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM", Kind.CartesianTransform3DNonUniform);
         Add("IFCCARTESIANPOINTLIST3D", Kind.PointList3D);
         Add("IFCINDEXEDPOLYGONALFACE", Kind.IndexedFace);
         Add("IFCINDEXEDPOLYGONALFACEWITHVOIDS", Kind.IndexedFaceWithVoids);
         Add("IFCCLOSEDSHELL", Kind.ClosedShell);
+        Add("IFCOPENSHELL", Kind.OpenShell);
+        Add("IFCCONNECTEDFACESET", Kind.ConnectedFaceSet);
         Add("IFCFACE", Kind.Face);
         Add("IFCFACEOUTERBOUND", Kind.FaceOuterBound);
         Add("IFCFACEBOUND", Kind.FaceBound);
@@ -301,25 +317,47 @@ internal sealed unsafe class IfcSession {
         Add("IFCCONVERSIONBASEDUNIT", Kind.ConversionBasedUnit);
         Add("IFCMEASUREWITHUNIT", Kind.MeasureWithUnit);
         Add("IFCUNITASSIGNMENT", Kind.UnitAssignment);
+        Add("IFCRELAGGREGATES", Kind.RelAggregates);
         for (var i = 0; i < ProductClasses.Length; i++) Add(ProductClasses[i].Class, Kind.Product, i);
-        for (var i = 0; i < UnsupportedNames.Length; i++) Add(UnsupportedNames[i], Kind.Unsupported, i);
+        for (var i = 0; i < UnsupportedNames.Length; i++) {
+            if (UnsupportedNames[i] == "IFCRELVOIDSELEMENT")
+                Add(UnsupportedNames[i], Kind.RelVoidsElement, i);
+            else
+                Add(UnsupportedNames[i], Kind.Unsupported, i);
+        }
         return kinds;
+    }
+
+    /// <summary>General 3D affine placement (supports rigid LocalPlacement plus scaled/mirrored MappedItem transforms).</summary>
+    private readonly record struct Affine3(Vec3 Origin, Vec3 X, Vec3 Y, Vec3 Z, bool Reflected) {
+        public static readonly Affine3 Identity = new(default, Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ, false);
+        public bool IsIdentity => !this.Reflected && this.Origin == default && this.X == Vec3.UnitX && this.Y == Vec3.UnitY && this.Z == Vec3.UnitZ;
+        public static Affine3 FromFrame(Frame3 f) => new(f.Origin, f.X, f.Y, f.Z, f.Reflected);
+        public Vec3 Point(Vec3 p) => this.Origin + (this.X * p.X) + (this.Y * p.Y) + (this.Z * p.Z);
+        public Vec3 Vector(Vec3 v) => (this.X * v.X) + (this.Y * v.Y) + (this.Z * v.Z);
+        public Affine3 Compose(Affine3 child) {
+            var nx = this.Vector(child.X);
+            var ny = this.Vector(child.Y);
+            var nz = this.Vector(child.Z);
+            return new Affine3(this.Point(child.Origin), nx, ny, nz, nx.Cross(ny).Dot(nz) < 0);
+        }
     }
 
     private readonly record struct ProductRec(int Id, long Args, int Class);
 
     private sealed class Counters {
         public long NoRepresentation, NonPhysical, NoTriangles, UnresolvedPlacement, Malformed, NonBodyReps,
-            ConvexNgons, ConcaveNgons, FallbackFanNgons, FacesWithVoids, ClaimedShapes, UnrecognisedItems,
-            NonPolyLoopBounds, DegenerateTriangles;
+            ConvexNgons, ConcaveNgons, FallbackFanNgons, FacesWithVoidsTriangulated, FacesWithVoidsOuterOnly,
+            ClaimedShapes, UnrecognisedItems, NonPolyLoopBounds, DegenerateTriangles, VoidedProducts;
 
         public void Add(Counters o) {
             this.NoRepresentation += o.NoRepresentation; this.NonPhysical += o.NonPhysical; this.NoTriangles += o.NoTriangles;
             this.UnresolvedPlacement += o.UnresolvedPlacement; this.Malformed += o.Malformed; this.NonBodyReps += o.NonBodyReps;
             this.ConvexNgons += o.ConvexNgons; this.ConcaveNgons += o.ConcaveNgons; this.FallbackFanNgons += o.FallbackFanNgons;
-            this.FacesWithVoids += o.FacesWithVoids; this.ClaimedShapes += o.ClaimedShapes;
-            this.UnrecognisedItems += o.UnrecognisedItems; this.NonPolyLoopBounds += o.NonPolyLoopBounds;
-            this.DegenerateTriangles += o.DegenerateTriangles;
+            this.FacesWithVoidsTriangulated += o.FacesWithVoidsTriangulated; this.FacesWithVoidsOuterOnly += o.FacesWithVoidsOuterOnly;
+            this.ClaimedShapes += o.ClaimedShapes; this.UnrecognisedItems += o.UnrecognisedItems;
+            this.NonPolyLoopBounds += o.NonPolyLoopBounds; this.DegenerateTriangles += o.DegenerateTriangles;
+            this.VoidedProducts += o.VoidedProducts;
         }
     }
 
@@ -373,6 +411,8 @@ internal sealed unsafe class IfcSession {
         public int Count;
         public readonly List<ProductRec> Products = [];
         public readonly List<int> UnitAssignments = [];
+        public readonly List<long> RelVoids = [];
+        public readonly List<long> RelAggregates = [];
         public readonly long[] Unsupported = new long[UnsupportedNames.Length];
         public long Records, ShapeDefs, Malformed;
         public int MaxId;
@@ -394,6 +434,7 @@ internal sealed unsafe class IfcSession {
     private long[] _table = [];
     private double _feet = 1.0 / MetersPerFoot;
     private readonly ConcurrentDictionary<int, Frame3?> _placements = new();
+    private HashSet<int> _voidedProducts = [];
 
     public IfcSession(byte* p, long len, string fileSha256) {
         this._p = p;
@@ -425,6 +466,7 @@ internal sealed unsafe class IfcSession {
 
         var unit = this.ResolveLengthUnit(chunks.SelectMany(c => c.UnitAssignments));
         this._feet = unit.Feet;
+        this._voidedProducts = this.ResolveVoidedProducts(chunks);
         var indexSeconds = clock.Elapsed.TotalSeconds;
 
         // Pass 2: resolve each product into source-local feet triangles or an explicit skipped record.
@@ -496,10 +538,52 @@ internal sealed unsafe class IfcSession {
             ConvexNgonsTriangulated = total.ConvexNgons,
             ConcaveNgonsEarClipped = total.ConcaveNgons,
             FallbackFanNgons = total.FallbackFanNgons,
-            FacesWithVoidsOuterOnly = total.FacesWithVoids,
+            FacesWithVoidsTriangulated = total.FacesWithVoidsTriangulated,
+            FacesWithVoidsOuterOnly = total.FacesWithVoidsOuterOnly,
+            ProductsAffectedByVoids = total.VoidedProducts,
             IndexSeconds = indexSeconds,
             ResolveSeconds = clock.Elapsed.TotalSeconds - indexSeconds,
         };
+    }
+
+    /// <summary>Finds every product directly referenced by <c>IFCRELVOIDSELEMENT</c> plus all transitive
+    /// aggregated children via <c>IFCRELAGGREGATES</c> (e.g. <c>IfcBuildingElementPart</c> wall layers).</summary>
+    private HashSet<int> ResolveVoidedProducts(ChunkIndex[] chunks) {
+        var voided = new HashSet<int>();
+        foreach (var c in chunks) {
+            foreach (var args in c.RelVoids) {
+                // IfcRelVoidsElement(GlobalId, OwnerHistory, Name, Description, RelatingBuildingElement, RelatedOpeningElement)
+                var pos = args;
+                if (this.Next(ref pos) && this.Next(ref pos) && this.Next(ref pos) && this.Next(ref pos)
+                    && this.PeekRef(pos, out var hostId)) {
+                    voided.Add(hostId);
+                }
+            }
+        }
+        if (voided.Count == 0) return voided;
+
+        // Propagate parent openings down through IfcRelAggregates(GlobalId, OwnerHistory, Name, Description, RelatingObject, RelatedObjects).
+        var children = new Dictionary<int, List<int>>();
+        foreach (var c in chunks) {
+            foreach (var args in c.RelAggregates) {
+                var pos = args;
+                if (!this.Next(ref pos) || !this.Next(ref pos) || !this.Next(ref pos) || !this.Next(ref pos)
+                    || !this.PeekRef(pos, out var parentId) || !this.Next(ref pos) || !this.Open(ref pos))
+                    continue;
+                while (this.NextRef(ref pos, out var childId)) {
+                    if (!children.TryGetValue(parentId, out var list)) children[parentId] = list = [];
+                    list.Add(childId);
+                }
+            }
+        }
+        var queue = new Queue<int>(voided);
+        while (queue.Count > 0) {
+            var cur = queue.Dequeue();
+            if (!children.TryGetValue(cur, out var kids)) continue;
+            foreach (var kid in kids)
+                if (voided.Add(kid)) queue.Enqueue(kid);
+        }
+        return voided;
     }
 
     // ---- Pass 1: record index -------------------------------------------------------------------------------------
@@ -592,6 +676,13 @@ internal sealed unsafe class IfcSession {
                 case Kind.Unsupported:
                     index.Unsupported[sub]++;
                     index.Add((int)id, ((long)Kind.Unsupported << 56) | args);
+                    break;
+                case Kind.RelVoidsElement:
+                    index.Unsupported[sub]++;
+                    index.RelVoids.Add(args);
+                    break;
+                case Kind.RelAggregates:
+                    index.RelAggregates.Add(args);
                     break;
                 case Kind.ProductDefinitionShape:
                     index.ShapeDefs++;
@@ -927,11 +1018,17 @@ internal sealed unsafe class IfcSession {
         s.HitUnsupported = false;
         s.Approximated = false;
 
+        if (this._voidedProducts.Contains(rec.Id)) {
+            s.HitUnsupported = true;
+            s.C.VoidedProducts++;
+        }
+
         if (!this.Next(ref shape) || !this.Next(ref shape) || !this.Open(ref shape)) {
             s.C.Malformed++;
             skipped = new IfcSkippedElement(rec.Id, globalId, ifcClass, category, IfcSkipReason.Malformed);
             return null;
         }
+        var rootAffine = Affine3.FromFrame(frame);
         while (this.NextRef(ref shape, out var representationId)) {
             var rep = this.Find(representationId, Kind.ShapeRepresentation);
             if (rep < 0 || !this.Next(ref rep)) { s.C.UnrecognisedItems++; s.HitUnsupported = true; continue; }
@@ -941,15 +1038,7 @@ internal sealed unsafe class IfcSession {
                 continue;
             }
             if (!this.Next(ref rep) || !this.Next(ref rep) || !this.Open(ref rep)) { s.Bad = true; continue; }
-            while (this.NextRef(ref rep, out var itemId)) {
-                switch (this.KindOf(itemId, out var item)) {
-                    case Kind.PolygonalFaceSet: this.PolygonalFaceSet(item, frame, s); break;
-                    case Kind.TriangulatedFaceSet: this.TriangulatedFaceSet(item, frame, s); break;
-                    case Kind.FacetedBrep: this.FacetedBrep(item, frame, s); break;
-                    case Kind.Unsupported: s.HitUnsupported = true; break;
-                    default: s.C.UnrecognisedItems++; s.HitUnsupported = true; break;
-                }
-            }
+            this.ReadRepresentationItems(rep, rootAffine, s, 0);
         }
 
         if (s.Bad) {
@@ -974,8 +1063,99 @@ internal sealed unsafe class IfcSession {
         return new IfcElement(rec.Id, globalId!, ifcClass, category, heightRole, vertices, box, s.Approximated, s.HitUnsupported);
     }
 
+    private void ReadRepresentationItems(long repItemsPos, Affine3 placement, Scratch s, int mapDepth) {
+        while (this.NextRef(ref repItemsPos, out var itemId)) {
+            switch (this.KindOf(itemId, out var item)) {
+                case Kind.PolygonalFaceSet: this.PolygonalFaceSet(item, placement, s); break;
+                case Kind.TriangulatedFaceSet: this.TriangulatedFaceSet(item, placement, s); break;
+                case Kind.FacetedBrep: this.FacetedBrep(item, placement, s); break;
+                case Kind.ShellBasedSurfaceModel: this.ShellBasedSurfaceModel(item, placement, s); break;
+                case Kind.FaceBasedSurfaceModel: this.FaceBasedSurfaceModel(item, placement, s); break;
+                case Kind.MappedItem: this.MappedItem(item, placement, s, mapDepth); break;
+                case Kind.Unsupported: s.HitUnsupported = true; break;
+                default: s.C.UnrecognisedItems++; s.HitUnsupported = true; break;
+            }
+        }
+    }
+
+    private Affine3? CartesianTransform(int id) {
+        var kind = this.KindOf(id, out var pos);
+        if (kind is not (Kind.CartesianTransform3D or Kind.CartesianTransform3DNonUniform)) return null;
+        // IfcCartesianTransformationOperator3D(Axis1, Axis2, LocalOrigin, Scale, Axis3 [, Scale2, Scale3])
+        Vec3 u1 = Vec3.UnitX, u2 = Vec3.UnitY, u3 = Vec3.UnitZ, origin = default;
+        var hasA1 = this.PeekRef(pos, out var a1Id);
+        if (hasA1 && !this.Coords(a1Id, Kind.Direction, out u1)) return null;
+        if (!this.Next(ref pos)) return null;
+        var hasA2 = this.PeekRef(pos, out var a2Id);
+        if (hasA2 && !this.Coords(a2Id, Kind.Direction, out u2)) return null;
+        if (!this.Next(ref pos)) return null;
+        if (this.PeekRef(pos, out var origId) && !this.Coords(origId, Kind.CartesianPoint, out origin)) return null;
+        double sx = 1.0, sy = 1.0, sz = 1.0;
+        var hasA3 = false;
+        if (this.Next(ref pos)) {
+            if (this.Real(ref pos, out var s1)) { sx = s1; sy = s1; sz = s1; }
+            if (this.Next(ref pos)) {
+                hasA3 = this.PeekRef(pos, out var a3Id);
+                if (hasA3 && !this.Coords(a3Id, Kind.Direction, out u3)) return null;
+                if (kind == Kind.CartesianTransform3DNonUniform) {
+                    if (this.Next(ref pos) && this.Real(ref pos, out var s2)) sy = s2;
+                    if (this.Next(ref pos) && this.Real(ref pos, out var s3)) sz = s3;
+                }
+            }
+        }
+        if (Math.Abs(sx) <= 1e-12 || Math.Abs(sy) <= 1e-12 || Math.Abs(sz) <= 1e-12) return null;
+        // IFC Gram-Schmidt derivation per IFC2x3/IFC4 IfcBaseAxis(3, Axis1, Axis2, Axis3):
+        if (!hasA3) u3 = Vec3.UnitZ;
+        if (u3.Length <= 1e-12) return null;
+        u3 = u3.Normalized();
+        if (!hasA1) u1 = Math.Abs(u3.Dot(Vec3.UnitX)) < 0.999 ? Vec3.UnitX : Vec3.UnitY;
+        var x = u1 - (u3 * u1.Dot(u3));
+        if (x.Length <= 1e-12) return null;
+        x = x.Normalized();
+        var y = u3.Cross(x);
+        if (hasA2) {
+            var yProj = u2 - (u3 * u2.Dot(u3)) - (x * u2.Dot(x));
+            if (yProj.Length > 1e-12 && yProj.Dot(y) < 0) y = y * -1.0;
+        }
+        var vx = x * sx;
+        var vy = y * sy;
+        var vz = u3 * sz;
+        return new Affine3(origin, vx, vy, vz, vx.Cross(vy).Dot(vz) < 0);
+    }
+
+    private void MappedItem(long pos, Affine3 placement, Scratch s, int mapDepth) {
+        if (mapDepth >= 16) { s.HitUnsupported = true; return; }
+        // IfcMappedItem(MappingSource, MappingTarget)
+        if (!this.PeekRef(pos, out var mapId)) { s.Bad = true; return; }
+        var mapPos = this.Find(mapId, Kind.RepresentationMap);
+        if (mapPos < 0) { s.HitUnsupported = true; return; }
+
+        var target = Affine3.Identity;
+        if (this.Next(ref pos) && this.PeekRef(pos, out var targetId)) {
+            if (this.CartesianTransform(targetId) is not { } t) { s.HitUnsupported = true; return; }
+            target = t;
+        }
+
+        // IfcRepresentationMap(MappingOrigin, MappedRepresentation)
+        var mapOrigin = Affine3.Identity;
+        if (this.PeekRef(mapPos, out var originId)) {
+            if (this.Axis2Placement(originId) is not { } f) { s.HitUnsupported = true; return; }
+            mapOrigin = Affine3.FromFrame(f);
+        }
+        if (!this.Next(ref mapPos) || !this.PeekRef(mapPos, out var mappedRepId)) { s.Bad = true; return; }
+        var rep = this.Find(mappedRepId, Kind.ShapeRepresentation);
+        if (rep < 0 || !this.Next(ref rep) || !this.Next(ref rep) || !this.Next(ref rep) || !this.Open(ref rep)) {
+            s.HitUnsupported = true;
+            return;
+        }
+
+        // Mapped transform order per IFC spec: placement * MappingTarget * MappingOrigin
+        var combined = placement.Compose(target).Compose(mapOrigin);
+        this.ReadRepresentationItems(rep, combined, s, mapDepth + 1);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Vector3 ToLocalFeet(Frame3 placement, double x, double y, double z) {
+    private Vector3 ToLocalFeet(Affine3 placement, double x, double y, double z) {
         if (!placement.IsIdentity) {
             var p = placement.Point(new Vec3(x, y, z));
             x = p.X; y = p.Y; z = p.Z;
@@ -983,7 +1163,7 @@ internal sealed unsafe class IfcSession {
         return new Vector3((float)(x * this._feet), (float)(y * this._feet), (float)(z * this._feet));
     }
 
-    private bool PointList(int id, Frame3 placement, Scratch s) {
+    private bool PointList(int id, Affine3 placement, Scratch s) {
         var pos = this.Find(id, Kind.PointList3D);
         s.PointCount = 0;
         if (pos < 0 || !this.Open(ref pos)) return false;
@@ -1012,7 +1192,7 @@ internal sealed unsafe class IfcSession {
         return true;
     }
 
-    private void TriangulateIndexedFace(ref long pos, bool remap, Scratch s) {
+    private void TriangulateIndexedFace(ref long pos, bool remap, bool flipWinding, Scratch s) {
         var n = 0;
         Vector3 v0 = default, v1 = default, v2 = default;
         while (this.NextInt(ref pos, out var index)) {
@@ -1036,23 +1216,21 @@ internal sealed unsafe class IfcSession {
             n++;
         }
         if (n < 3) { s.Bad = true; return; }
-        if (n == 3) { s.Emit(v0, v1, v2); return; }
-        TriangulatePolygon(s, n);
+        if (n == 3) { EmitOriented(s, v0, v1, v2, flipWinding); return; }
+        TriangulatePolygon(s, n, flipWinding);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EmitOriented(Scratch s, Vector3 a, Vector3 b, Vector3 c, bool flipWinding) {
+        if (flipWinding) s.Emit(a, c, b);
+        else s.Emit(a, b, c);
     }
 
     /// <summary>Triangulates an n-gon (<paramref name="n" /> &gt; 3) in <c>s.Poly[0..n]</c>.
     /// Exact fan for convex polygons, 2D projected ear-clipping for simple concave polygons, and explicit
     /// approximate fallback fan only when a polygon is non-simple/self-intersecting.</summary>
-    private static void TriangulatePolygon(Scratch s, int n) {
-        // Compute Newell normal of the polygon loop.
-        var normal = Vector3.Zero;
-        for (var i = 0; i < n; i++) {
-            var curr = s.Poly[i];
-            var next = s.Poly[(i + 1) % n];
-            normal.X += (curr.Y - next.Y) * (curr.Z + next.Z);
-            normal.Y += (curr.Z - next.Z) * (curr.X + next.X);
-            normal.Z += (curr.X - next.X) * (curr.Y + next.Y);
-        }
+    private static void TriangulatePolygon(Scratch s, int n, bool flipWinding) {
+        var normal = ComputeNewellNormal(s.Poly, n);
         var normLenSq = normal.LengthSquared();
         if (normLenSq < 1e-20f) {
             s.C.DegenerateTriangles += n - 2;
@@ -1073,38 +1251,72 @@ internal sealed unsafe class IfcSession {
         }
         if (convex) {
             var first = s.Poly[0];
-            for (var i = 1; i < n - 1; i++) s.Emit(first, s.Poly[i], s.Poly[i + 1]);
+            for (var i = 1; i < n - 1; i++) EmitOriented(s, first, s.Poly[i], s.Poly[i + 1], flipWinding);
             s.C.ConvexNgons++;
             return;
         }
 
-        // Project onto the dominant 2D plane orthogonal to Newell normal (preserving positive signed area).
+        ProjectLoop2D(s.Poly, n, normal, s.PolyX, s.PolyY, s.PolyIdx);
+        if (EarClip2D(s, n, flipWinding)) {
+            s.C.ConcaveNgons++;
+            return;
+        }
+
+        // Non-simple / self-intersecting fallback: emit fan and flag as approximate.
+        var anchor = s.Poly[0];
+        for (var i = 1; i < n - 1; i++) EmitOriented(s, anchor, s.Poly[i], s.Poly[i + 1], flipWinding);
+        s.C.FallbackFanNgons++;
+        s.Approximated = true;
+    }
+
+    private static Vector3 ComputeNewellNormal(Vector3[] pts, int n) {
+        var normal = Vector3.Zero;
+        for (var i = 0; i < n; i++) {
+            var curr = pts[i];
+            var next = pts[(i + 1) % n];
+            normal.X += (curr.Y - next.Y) * (curr.Z + next.Z);
+            normal.Y += (curr.Z - next.Z) * (curr.X + next.X);
+            normal.Z += (curr.X - next.X) * (curr.Y + next.Y);
+        }
+        return normal;
+    }
+
+    private static void ProjectLoop2D(Vector3[] pts, int n, Vector3 normal, float[] xs, float[] ys, int[] idx) {
         var ax = Math.Abs(normal.X);
         var ay = Math.Abs(normal.Y);
         var az = Math.Abs(normal.Z);
         if (az >= ax && az >= ay) {
             var flip = normal.Z < 0;
-            for (var i = 0; i < n; i++) {
-                s.PolyX[i] = flip ? -s.Poly[i].X : s.Poly[i].X;
-                s.PolyY[i] = s.Poly[i].Y;
-                s.PolyIdx[i] = i;
-            }
+            for (var i = 0; i < n; i++) { xs[i] = flip ? -pts[i].X : pts[i].X; ys[i] = pts[i].Y; idx[i] = i; }
         } else if (ax >= ay) {
             var flip = normal.X < 0;
-            for (var i = 0; i < n; i++) {
-                s.PolyX[i] = flip ? -s.Poly[i].Y : s.Poly[i].Y;
-                s.PolyY[i] = s.Poly[i].Z;
-                s.PolyIdx[i] = i;
-            }
+            for (var i = 0; i < n; i++) { xs[i] = flip ? -pts[i].Y : pts[i].Y; ys[i] = pts[i].Z; idx[i] = i; }
         } else {
             var flip = normal.Y < 0;
-            for (var i = 0; i < n; i++) {
-                s.PolyX[i] = flip ? -s.Poly[i].Z : s.Poly[i].Z;
-                s.PolyY[i] = s.Poly[i].X;
-                s.PolyIdx[i] = i;
-            }
+            for (var i = 0; i < n; i++) { xs[i] = flip ? -pts[i].Z : pts[i].Z; ys[i] = pts[i].X; idx[i] = i; }
         }
+    }
 
+    private static (float X, float Y) ProjectPoint2D(Vector3 p, Vector3 normal) {
+        var ax = Math.Abs(normal.X);
+        var ay = Math.Abs(normal.Y);
+        var az = Math.Abs(normal.Z);
+        if (az >= ax && az >= ay) return (normal.Z < 0 ? -p.X : p.X, p.Y);
+        if (ax >= ay) return (normal.X < 0 ? -p.Y : p.Y, p.Z);
+        return (normal.Y < 0 ? -p.Z : p.Z, p.X);
+    }
+
+    private static double SignedArea2D(List<(Vector3 P3, float X, float Y)> ring) {
+        double area = 0;
+        for (var i = 0; i < ring.Count; i++) {
+            var a = ring[i];
+            var b = ring[(i + 1) % ring.Count];
+            area += ((double)a.X * b.Y) - ((double)b.X * a.Y);
+        }
+        return area * 0.5;
+    }
+
+    private static bool EarClip2D(Scratch s, int n, bool flipWinding) {
         var startOut = s.OutCount;
         var rem = n;
         var guard = rem * rem;
@@ -1125,6 +1337,11 @@ internal sealed unsafe class IfcSession {
                     var ip = s.PolyIdx[j];
                     if (ip == ia || ip == ib || ip == ic) continue;
                     var px = s.PolyX[ip]; var py = s.PolyY[ip];
+                    // Ignore duplicate bridge vertices sitting on the ear's own vertices.
+                    if ((Math.Abs(px - ax2) < 1e-7f && Math.Abs(py - ay2) < 1e-7f)
+                        || (Math.Abs(px - bx2) < 1e-7f && Math.Abs(py - by2) < 1e-7f)
+                        || (Math.Abs(px - cx2) < 1e-7f && Math.Abs(py - cy2) < 1e-7f))
+                        continue;
                     if (PointInTri2D(px, py, ax2, ay2, bx2, by2, cx2, cy2)) {
                         containsOther = true;
                         break;
@@ -1132,7 +1349,7 @@ internal sealed unsafe class IfcSession {
                 }
                 if (containsOther) continue;
 
-                s.Emit(s.Poly[ia], s.Poly[ib], s.Poly[ic]);
+                EmitOriented(s, s.Poly[ia], s.Poly[ib], s.Poly[ic], flipWinding);
                 for (var k = i; k < rem - 1; k++) s.PolyIdx[k] = s.PolyIdx[k + 1];
                 rem--;
                 earFound = true;
@@ -1142,17 +1359,161 @@ internal sealed unsafe class IfcSession {
         }
 
         if (rem == 3) {
-            s.Emit(s.Poly[s.PolyIdx[0]], s.Poly[s.PolyIdx[1]], s.Poly[s.PolyIdx[2]]);
-            s.C.ConcaveNgons++;
+            EmitOriented(s, s.Poly[s.PolyIdx[0]], s.Poly[s.PolyIdx[1]], s.Poly[s.PolyIdx[2]], flipWinding);
+            return true;
+        }
+        s.OutCount = startOut;
+        return false;
+    }
+
+    /// <summary>Triangulates a planar polygon with one or more inner void loops via Eberly +X bridge-cut stitching
+    /// followed by 2D ear-clipping. Falls back honestly to outer-only + <c>Approximated = true</c> on degenerate holes.</summary>
+    private static void TriangulatePolygonWithHoles(Vector3[] outerPts, List<Vector3[]> holeLoops, bool flipWinding, Scratch s) {
+        if (outerPts.Length < 3) { s.Bad = true; return; }
+        var normal = ComputeNewellNormal(outerPts, outerPts.Length);
+        if (normal.LengthSquared() < 1e-20f) {
+            s.C.DegenerateTriangles += outerPts.Length - 2;
             return;
         }
 
-        // Non-simple / self-intersecting fallback: revert partial ears, emit fan, and flag as approximate!
-        s.OutCount = startOut;
-        var anchor = s.Poly[0];
-        for (var i = 1; i < n - 1; i++) s.Emit(anchor, s.Poly[i], s.Poly[i + 1]);
-        s.C.FallbackFanNgons++;
+        var combined = new List<(Vector3 P3, float X, float Y)>(outerPts.Length + holeLoops.Sum(h => h.Length + 2));
+        foreach (var p in outerPts) {
+            var (x, y) = ProjectPoint2D(p, normal);
+            combined.Add((p, x, y));
+        }
+        var reversedOuter = false;
+        if (SignedArea2D(combined) < 0) {
+            combined.Reverse();
+            reversedOuter = true;
+        }
+
+        var holes = new List<(List<(Vector3 P3, float X, float Y)> Ring, int RightIdx, float MaxX)>(holeLoops.Count);
+        foreach (var hPts in holeLoops) {
+            if (hPts.Length < 3) continue;
+            var ring = new List<(Vector3 P3, float X, float Y)>(hPts.Length);
+            foreach (var p in hPts) {
+                var (x, y) = ProjectPoint2D(p, normal);
+                ring.Add((p, x, y));
+            }
+            // Holes must be CW (negative signed area) relative to CCW outer polygon.
+            if (SignedArea2D(ring) > 0) ring.Reverse();
+            var rightIdx = 0;
+            for (var i = 1; i < ring.Count; i++) {
+                if (ring[i].X > ring[rightIdx].X || (ring[i].X == ring[rightIdx].X && ring[i].Y > ring[rightIdx].Y))
+                    rightIdx = i;
+            }
+            holes.Add((ring, rightIdx, ring[rightIdx].X));
+        }
+
+        // Stitch rightmost hole first so bridges never cross unprocessed holes.
+        holes.Sort((a, b) => b.MaxX.CompareTo(a.MaxX));
+
+        var stitchedOk = true;
+        foreach (var (hole, rightIdx, _) in holes) {
+            var m = hole[rightIdx];
+            var bridgeIdx = FindBridgeVertex(combined, m.X, m.Y);
+            if (bridgeIdx < 0) { stitchedOk = false; break; }
+
+            var next = new List<(Vector3 P3, float X, float Y)>(combined.Count + hole.Count + 2);
+            for (var i = 0; i <= bridgeIdx; i++) next.Add(combined[i]);
+            for (var k = 0; k < hole.Count; k++) next.Add(hole[(rightIdx + k) % hole.Count]);
+            next.Add(m);
+            next.Add(combined[bridgeIdx]);
+            for (var i = bridgeIdx + 1; i < combined.Count; i++) next.Add(combined[i]);
+            combined = next;
+        }
+
+        if (stitchedOk && combined.Count >= 3) {
+            s.EnsurePolyCapacity(combined.Count);
+            for (var i = 0; i < combined.Count; i++) {
+                s.Poly[i] = combined[i].P3;
+                s.PolyX[i] = combined[i].X;
+                s.PolyY[i] = combined[i].Y;
+                s.PolyIdx[i] = i;
+            }
+            if (EarClip2D(s, combined.Count, flipWinding ^ reversedOuter)) {
+                s.C.FacesWithVoidsTriangulated++;
+                return;
+            }
+        }
+
+        // Honest fail-closed fallback: outer loop only, marked approximated.
+        s.C.FacesWithVoidsOuterOnly++;
         s.Approximated = true;
+        if (outerPts.Length == 3) {
+            EmitOriented(s, outerPts[0], outerPts[1], outerPts[2], flipWinding);
+        } else {
+            s.EnsurePolyCapacity(outerPts.Length);
+            Array.Copy(outerPts, s.Poly, outerPts.Length);
+            TriangulatePolygon(s, outerPts.Length, flipWinding);
+        }
+    }
+
+    private static int FindBridgeVertex(List<(Vector3 P3, float X, float Y)> poly, float mx, float my) {
+        var n = poly.Count;
+        var bestDist = float.PositiveInfinity;
+        var bestEdgeStart = -1;
+        var exactVertex = -1;
+
+        for (var i = 0; i < n; i++) {
+            var a = poly[i];
+            var b = poly[(i + 1) % n];
+            // Check exact vertex coincidence first.
+            if (Math.Abs(a.Y - my) <= 1e-6f && a.X >= mx - 1e-6f) {
+                var dx = a.X - mx;
+                if (dx < bestDist) { bestDist = dx; exactVertex = i; bestEdgeStart = i; }
+            }
+            if ((a.Y <= my && b.Y > my) || (b.Y <= my && a.Y > my)) {
+                var t = (my - a.Y) / (b.Y - a.Y);
+                var ix = a.X + (t * (b.X - a.X));
+                if (ix >= mx - 1e-6f) {
+                    var dx = ix - mx;
+                    if (dx < bestDist) { bestDist = dx; exactVertex = -1; bestEdgeStart = i; }
+                }
+            }
+        }
+        if (bestEdgeStart < 0) return -1;
+        if (exactVertex >= 0) return exactVertex;
+
+        var ixPt = mx + bestDist;
+        var uIdx = bestEdgeStart;
+        var vIdx = (bestEdgeStart + 1) % n;
+        var pIdx = poly[uIdx].X >= poly[vIdx].X ? uIdx : vIdx;
+        var p = poly[pIdx];
+
+        // If any reflex vertex lies inside triangle (M, I, P), pick the one closest in angle to +X ray.
+        var bestIdx = pIdx;
+        var bestTan = float.PositiveInfinity;
+        var bestDistSq = ((p.X - mx) * (p.X - mx)) + ((p.Y - my) * (p.Y - my));
+
+        for (var i = 0; i < n; i++) {
+            if (i == pIdx) continue;
+            var r = poly[i];
+            if (r.X < mx - 1e-7f) continue;
+            // Reflex check on CCW polygon: cross(curr - prev, next - curr) < 0.
+            var prev = poly[(i + n - 1) % n];
+            var next = poly[(i + 1) % n];
+            var turn = ((r.X - prev.X) * (next.Y - r.Y)) - ((r.Y - prev.Y) * (next.X - r.X));
+            if (turn >= 1e-9f) continue;
+
+            // Check triangle (M, I, P) in either orientation.
+            var triArea = ((ixPt - mx) * (p.Y - my)) - (0f * (p.X - mx));
+            var inside = triArea >= 0
+                ? PointInTri2D(r.X, r.Y, mx, my, ixPt, my, p.X, p.Y)
+                : PointInTri2D(r.X, r.Y, mx, my, p.X, p.Y, ixPt, my);
+            if (!inside) continue;
+
+            var dx = r.X - mx;
+            var dy = Math.Abs(r.Y - my);
+            var distSq = (dx * dx) + (dy * dy);
+            var tan = dx > 1e-9f ? dy / dx : float.PositiveInfinity;
+            if (tan < bestTan - 1e-6f || (Math.Abs(tan - bestTan) <= 1e-6f && distSq < bestDistSq)) {
+                bestTan = tan;
+                bestDistSq = distSq;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1163,7 +1524,20 @@ internal sealed unsafe class IfcSession {
         return c1 >= -1e-9f && c2 >= -1e-9f && c3 >= -1e-9f;
     }
 
-    private void PolygonalFaceSet(long pos, Frame3 placement, Scratch s) {
+    private Vector3[]? ReadIndexedLoopPoints(ref long pos, bool remap, Scratch s) {
+        var list = new List<Vector3>(8);
+        while (this.NextInt(ref pos, out var index)) {
+            if (remap) {
+                if ((uint)(index - 1) >= (uint)s.PnCount) { s.Bad = true; continue; }
+                index = s.Pn[index - 1];
+            }
+            if ((uint)(index - 1) >= (uint)s.PointCount) { s.Bad = true; continue; }
+            list.Add(s.Points[index - 1]);
+        }
+        return list.Count >= 3 ? list.ToArray() : null;
+    }
+
+    private void PolygonalFaceSet(long pos, Affine3 placement, Scratch s) {
         if (!this.PeekRef(pos, out var points) || !this.PointList(points, placement, s) || !this.Next(ref pos) || !this.Next(ref pos)) {
             s.Bad = true;
             return;
@@ -1173,16 +1547,40 @@ internal sealed unsafe class IfcSession {
         if (!this.Open(ref faces)) { s.Bad = true; return; }
         while (this.NextRef(ref faces, out var faceId)) {
             var kind = this.KindOf(faceId, out var face);
-            if (kind is not (Kind.IndexedFace or Kind.IndexedFaceWithVoids) || !this.Open(ref face)) { s.Bad = true; continue; }
-            if (kind == Kind.IndexedFaceWithVoids) {
-                s.C.FacesWithVoids++;
-                s.Approximated = true;
+            if (kind is not (Kind.IndexedFace or Kind.IndexedFaceWithVoids)) { s.Bad = true; continue; }
+            if (kind == Kind.IndexedFace) {
+                if (!this.Open(ref face)) { s.Bad = true; continue; }
+                this.TriangulateIndexedFace(ref face, remap, placement.Reflected, s);
+                continue;
             }
-            this.TriangulateIndexedFace(ref face, remap, s);
+            // IfcIndexedPolygonalFaceWithVoids(CoordIndex, InnerCoordIndices)
+            var innerArg = face;
+            if (!this.Open(ref face)) { s.Bad = true; continue; }
+            var outer = this.ReadIndexedLoopPoints(ref face, remap, s);
+            if (outer is null) { s.Bad = true; continue; }
+            var holes = new List<Vector3[]>();
+            if (this.Next(ref innerArg) && this.Open(ref innerArg)) {
+                while (innerArg < this._len) {
+                    var c = this._p[innerArg];
+                    if (c <= (byte)' ' || c == (byte)',') { innerArg++; continue; }
+                    if (c != (byte)'(') break;
+                    innerArg++;
+                    if (this.ReadIndexedLoopPoints(ref innerArg, remap, s) is { } h) holes.Add(h);
+                }
+            }
+            if (holes.Count > 0)
+                TriangulatePolygonWithHoles(outer, holes, placement.Reflected, s);
+            else if (outer.Length == 3)
+                EmitOriented(s, outer[0], outer[1], outer[2], placement.Reflected);
+            else {
+                s.EnsurePolyCapacity(outer.Length);
+                Array.Copy(outer, s.Poly, outer.Length);
+                TriangulatePolygon(s, outer.Length, placement.Reflected);
+            }
         }
     }
 
-    private void TriangulatedFaceSet(long pos, Frame3 placement, Scratch s) {
+    private void TriangulatedFaceSet(long pos, Affine3 placement, Scratch s) {
         if (!this.PeekRef(pos, out var points) || !this.PointList(points, placement, s) || !this.Next(ref pos) || !this.Next(ref pos)
             || !this.Next(ref pos)) {
             s.Bad = true;
@@ -1203,12 +1601,43 @@ internal sealed unsafe class IfcSession {
             if (c <= (byte)' ' || c == (byte)',') { triangles++; continue; }
             if (c != (byte)'(') break;
             triangles++;
-            this.TriangulateIndexedFace(ref triangles, remap, s);
+            this.TriangulateIndexedFace(ref triangles, remap, placement.Reflected, s);
         }
     }
 
-    private void FacetedBrep(long pos, Frame3 placement, Scratch s) {
-        if (!this.PeekRef(pos, out var shellId) || (pos = this.Find(shellId, Kind.ClosedShell)) < 0 || !this.Open(ref pos)) {
+    private void FacetedBrep(long pos, Affine3 placement, Scratch s) {
+        if (!this.PeekRef(pos, out var shellId)) { s.Bad = true; return; }
+        this.ReadFaceShell(shellId, placement, s);
+    }
+
+    private void ShellBasedSurfaceModel(long pos, Affine3 placement, Scratch s) {
+        // IfcShellBasedSurfaceModel(SbsmBoundary: SET OF IfcShell [IfcOpenShell | IfcClosedShell])
+        if (!this.Open(ref pos)) { s.Bad = true; return; }
+        while (this.NextRef(ref pos, out var shellId))
+            this.ReadFaceShell(shellId, placement, s);
+    }
+
+    private void FaceBasedSurfaceModel(long pos, Affine3 placement, Scratch s) {
+        // IfcFaceBasedSurfaceModel(FbsmFaces: SET OF IfcConnectedFaceSet)
+        if (!this.Open(ref pos)) { s.Bad = true; return; }
+        while (this.NextRef(ref pos, out var setId))
+            this.ReadFaceShell(setId, placement, s);
+    }
+
+    private Vector3[]? ReadPolyLoopPoints(int loopId, Affine3 placement, Scratch s) {
+        var loop = this.Find(loopId, Kind.PolyLoop);
+        if (loop < 0 || !this.Open(ref loop)) { s.C.NonPolyLoopBounds++; s.HitUnsupported = true; return null; }
+        var list = new List<Vector3>(8);
+        while (this.NextRef(ref loop, out var pointId)) {
+            if (!this.Coords(pointId, Kind.CartesianPoint, out var p)) { s.Bad = true; continue; }
+            list.Add(this.ToLocalFeet(placement, p.X, p.Y, p.Z));
+        }
+        return list.Count >= 3 ? list.ToArray() : null;
+    }
+
+    private void ReadFaceShell(int shellId, Affine3 placement, Scratch s) {
+        var shellKind = this.KindOf(shellId, out var pos);
+        if (shellKind is not (Kind.ClosedShell or Kind.OpenShell or Kind.ConnectedFaceSet) || !this.Open(ref pos)) {
             s.Bad = true;
             return;
         }
@@ -1216,44 +1645,61 @@ internal sealed unsafe class IfcSession {
             var face = this.Find(faceId, Kind.Face);
             if (face < 0 || !this.Open(ref face)) { s.Bad = true; continue; }
             long outer = -1, firstBound = -1;
-            var bounds = 0;
+            var boundPositions = new List<long>(4);
             while (this.NextRef(ref face, out var boundId)) {
                 var kind = this.KindOf(boundId, out var bound);
                 if (kind is not (Kind.FaceOuterBound or Kind.FaceBound)) { s.Bad = true; continue; }
-                bounds++;
+                boundPositions.Add(bound);
                 if (firstBound < 0) firstBound = bound;
                 if (kind == Kind.FaceOuterBound && outer < 0) outer = bound;
             }
             if (outer < 0) outer = firstBound;
-            if (outer < 0 || !this.PeekRef(outer, out var loopId)) { s.Bad = true; continue; }
-            if (bounds > 1) {
-                s.C.FacesWithVoids++;
-                s.Approximated = true;
-            }
-            var loop = this.Find(loopId, Kind.PolyLoop);
-            if (loop < 0 || !this.Open(ref loop)) { s.C.NonPolyLoopBounds++; s.HitUnsupported = true; continue; }
+            if (outer < 0 || !this.PeekRef(outer, out var outerLoopId)) { s.Bad = true; continue; }
 
-            var n = 0;
-            Vector3 v0 = default, v1 = default, v2 = default;
-            while (this.NextRef(ref loop, out var pointId)) {
-                if (!this.Coords(pointId, Kind.CartesianPoint, out var p)) { s.Bad = true; continue; }
-                var v = this.ToLocalFeet(placement, p.X, p.Y, p.Z);
-                if (n == 0) v0 = v;
-                else if (n == 1) v1 = v;
-                else if (n == 2) v2 = v;
-                else {
-                    if (n == 3) {
-                        s.EnsurePolyCapacity(4);
-                        s.Poly[0] = v0; s.Poly[1] = v1; s.Poly[2] = v2;
+            if (boundPositions.Count == 1) {
+                var loop = this.Find(outerLoopId, Kind.PolyLoop);
+                if (loop < 0 || !this.Open(ref loop)) { s.C.NonPolyLoopBounds++; s.HitUnsupported = true; continue; }
+                var n = 0;
+                Vector3 v0 = default, v1 = default, v2 = default;
+                while (this.NextRef(ref loop, out var pointId)) {
+                    if (!this.Coords(pointId, Kind.CartesianPoint, out var p)) { s.Bad = true; continue; }
+                    var v = this.ToLocalFeet(placement, p.X, p.Y, p.Z);
+                    if (n == 0) v0 = v;
+                    else if (n == 1) v1 = v;
+                    else if (n == 2) v2 = v;
+                    else {
+                        if (n == 3) {
+                            s.EnsurePolyCapacity(4);
+                            s.Poly[0] = v0; s.Poly[1] = v1; s.Poly[2] = v2;
+                        }
+                        s.EnsurePolyCapacity(n + 1);
+                        s.Poly[n] = v;
                     }
-                    s.EnsurePolyCapacity(n + 1);
-                    s.Poly[n] = v;
+                    n++;
                 }
-                n++;
+                if (n < 3) { s.Bad = true; continue; }
+                if (n == 3) { EmitOriented(s, v0, v1, v2, placement.Reflected); continue; }
+                TriangulatePolygon(s, n, placement.Reflected);
+                continue;
             }
-            if (n < 3) { s.Bad = true; continue; }
-            if (n == 3) { s.Emit(v0, v1, v2); continue; }
-            TriangulatePolygon(s, n);
+
+            var outerPts = this.ReadPolyLoopPoints(outerLoopId, placement, s);
+            if (outerPts is null) continue;
+            var holes = new List<Vector3[]>(boundPositions.Count - 1);
+            foreach (var bPos in boundPositions) {
+                if (bPos == outer) continue;
+                if (!this.PeekRef(bPos, out var holeLoopId)) { s.Bad = true; continue; }
+                if (this.ReadPolyLoopPoints(holeLoopId, placement, s) is { } hPts) holes.Add(hPts);
+            }
+            if (holes.Count > 0)
+                TriangulatePolygonWithHoles(outerPts, holes, placement.Reflected, s);
+            else if (outerPts.Length == 3)
+                EmitOriented(s, outerPts[0], outerPts[1], outerPts[2], placement.Reflected);
+            else {
+                s.EnsurePolyCapacity(outerPts.Length);
+                Array.Copy(outerPts, s.Poly, outerPts.Length);
+                TriangulatePolygon(s, outerPts.Length, placement.Reflected);
+            }
         }
     }
 
