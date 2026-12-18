@@ -35,7 +35,7 @@ const relay = {
     });
   },
 };
-const server = await createServer({ root: resolve(LAB, "ts/hmr"), configFile: false, logLevel: "warn", plugins: [relay],
+const server = await createServer({ root: resolve(LAB, "ts/hmr"), configFile: false, logLevel: "warn", plugins: [relay], cacheDir: resolve(ROOT, ".artifacts/lab-vite"),
   server: { host: "127.0.0.1", port: 0, strictPort: false, fs: { allow: [resolve(LAB, "ts")] } } });
 await server.listen();
 const url = server.resolvedUrls.local[0];
