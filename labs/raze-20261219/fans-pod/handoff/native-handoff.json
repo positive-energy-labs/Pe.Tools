@@ -1,0 +1,375 @@
+{
+  "schema": "pe.fans-pod.native-handoff/1",
+  "for": {
+    "documentTitle": "MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019",
+    "captureReadAt": "2026-10-27T14:36:28.828346-05:00",
+    "captureSha256": "942d309209d76407e95bd147ec96bf35a2e4a745108a6a3aaf0e99ebca2b9d96"
+  },
+  "basis": {
+    "proposal": "fc4-return-inlet",
+    "alternative": "move-return-run",
+    "inputs": {
+      "capture": "942d309209d76407e95bd147ec96bf35a2e4a745108a6a3aaf0e99ebca2b9d96",
+      "criteria": "0954619b6a1c999d27eaa5e81a40ab4d72c51ad9c0ac6eb0f44e900c024f517b",
+      "proposal": "b02b8d65df5686503b468bcf35b788fb1dc16017c251bed812d207202c896e12"
+    }
+  },
+  "tolerance": {
+    "pointFt": 0.001,
+    "sizeIn": 0.01
+  },
+  "targets": [
+    {
+      "elementId": 6034271,
+      "uniqueId": "30e1ec43-ea2c-4cb6-88a5-a404a5ba8387-005c135f",
+      "role": "partner (read only)",
+      "expected": {
+        "elementId": 6034271,
+        "uniqueId": "30e1ec43-ea2c-4cb6-88a5-a404a5ba8387-005c135f",
+        "category": "Mechanical Equipment",
+        "family": "SunTherm M Series Vertical Air Handler",
+        "type": "Mortex MSVT18",
+        "point": [
+          286.4006,
+          599.0566,
+          -9.4079
+        ],
+        "polyline": null,
+        "connectors": [
+          {
+            "index": 1,
+            "point": [
+              286.1649,
+              599.2923,
+              -5.8252
+            ],
+            "widthIn": 16,
+            "heightIn": 18,
+            "diameterIn": null,
+            "connectedTo": "12089578:1"
+          },
+          {
+            "index": 3,
+            "point": [
+              286.1649,
+              599.2923,
+              -9.375
+            ],
+            "widthIn": 17.5,
+            "heightIn": 21,
+            "diameterIn": null,
+            "connectedTo": null
+          }
+        ]
+      },
+      "fingerprint": "d83cbdf105f20cc4117bf5927c664019d8cc95adacab6863c8febfc4574ee818"
+    },
+    {
+      "elementId": 6404729,
+      "uniqueId": "d943f3f0-18f2-4782-9c34-3c82c6297b23-0061ba79",
+      "role": "moved",
+      "expected": {
+        "elementId": 6404729,
+        "uniqueId": "d943f3f0-18f2-4782-9c34-3c82c6297b23-0061ba79",
+        "category": "Mechanical Equipment",
+        "family": "Aprilaire 2000 Series MERV16 Filter Chassis",
+        "type": "20x25 - model 2216 - up to 1000 cfm",
+        "point": [
+          286.3167,
+          599.444,
+          -9.6875
+        ],
+        "polyline": null,
+        "connectors": [
+          {
+            "index": 4,
+            "point": [
+              286.3167,
+              599.444,
+              -9.125
+            ],
+            "widthIn": 21.188,
+            "heightIn": 19.75,
+            "diameterIn": null,
+            "connectedTo": null
+          },
+          {
+            "index": 5,
+            "point": [
+              286.3167,
+              599.444,
+              -9.6875
+            ],
+            "widthIn": 21.188,
+            "heightIn": 19.75,
+            "diameterIn": null,
+            "connectedTo": "6811131:1"
+          }
+        ]
+      },
+      "fingerprint": "ba4af7baa75eff0b474d9d0c1a4e80d26e509306c314b771102401b98ec124e7"
+    },
+    {
+      "elementId": 6811111,
+      "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-0067ede7",
+      "role": "moved",
+      "expected": {
+        "elementId": 6811111,
+        "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-0067ede7",
+        "category": null,
+        "family": null,
+        "type": "Mitered Elbows / Taps",
+        "point": null,
+        "polyline": [
+          [
+            286.3167,
+            599.444,
+            -9.7126
+          ],
+          [
+            286.3167,
+            599.444,
+            -12.0693
+          ]
+        ],
+        "connectors": [
+          {
+            "index": 0,
+            "point": [
+              286.3167,
+              599.444,
+              -9.7126
+            ],
+            "widthIn": 21.188,
+            "heightIn": 20,
+            "diameterIn": null,
+            "connectedTo": "6811131:2"
+          },
+          {
+            "index": 1,
+            "point": [
+              286.3167,
+              599.444,
+              -12.0693
+            ],
+            "widthIn": 21.188,
+            "heightIn": 20,
+            "diameterIn": null,
+            "connectedTo": "6815941:1"
+          }
+        ]
+      },
+      "fingerprint": "c4290c5fcbcfcedc3acc3be8dbace1ef955e7ec34046c30e97fb5043cbf228e5"
+    },
+    {
+      "elementId": 6811131,
+      "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-0067edfb",
+      "role": "moved",
+      "expected": {
+        "elementId": 6811131,
+        "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-0067edfb",
+        "category": "Duct Fittings",
+        "family": "Rectangular Transition - Angle",
+        "type": "45 Degree",
+        "point": [
+          286.3167,
+          599.444,
+          -9.6875
+        ],
+        "polyline": null,
+        "connectors": [
+          {
+            "index": 1,
+            "point": [
+              286.3167,
+              599.444,
+              -9.6875
+            ],
+            "widthIn": 21.188,
+            "heightIn": 19.75,
+            "diameterIn": null,
+            "connectedTo": "6404729:5"
+          },
+          {
+            "index": 2,
+            "point": [
+              286.3167,
+              599.444,
+              -9.7126
+            ],
+            "widthIn": 21.188,
+            "heightIn": 20,
+            "diameterIn": null,
+            "connectedTo": "6811111:0"
+          }
+        ]
+      },
+      "fingerprint": "483703cab8f8decb3f3cbdcd20cb5ed7b973f5ed8afe16b94e57e9fda85600aa"
+    },
+    {
+      "elementId": 6815941,
+      "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-006800c5",
+      "role": "moved",
+      "expected": {
+        "elementId": 6815941,
+        "uniqueId": "c3e4a173-1e66-446c-a6f7-716d658aab43-006800c5",
+        "category": "Duct Fittings",
+        "family": "Rectangular Endcap",
+        "type": "Standard",
+        "point": [
+          286.3167,
+          599.444,
+          -12.0693
+        ],
+        "polyline": null,
+        "connectors": [
+          {
+            "index": 1,
+            "point": [
+              286.3167,
+              599.444,
+              -12.0693
+            ],
+            "widthIn": 21.188,
+            "heightIn": 20,
+            "diameterIn": null,
+            "connectedTo": "6811111:1"
+          }
+        ]
+      },
+      "fingerprint": "9336dae27b1801f4eef54a332ef8cfd4b7f8dc06b4e2aabbef2044bad9911397"
+    }
+  ],
+  "steps": [
+    {
+      "id": "move-1",
+      "kind": "move",
+      "authority": "pod-script",
+      "elementIds": [
+        6404729,
+        6811131,
+        6811111,
+        6815941
+      ],
+      "deltaFt": [
+        -0.1518,
+        -0.1517,
+        -0.25
+      ],
+      "connectionsLeavingSet": [],
+      "expectAfter": [
+        {
+          "connector": "6404729:5",
+          "point": [
+            286.1649,
+            599.2923,
+            -9.9375
+          ]
+        },
+        {
+          "connector": "6404729:4",
+          "point": [
+            286.1649,
+            599.2923,
+            -9.375
+          ]
+        },
+        {
+          "connector": "6811131:2",
+          "point": [
+            286.1649,
+            599.2923,
+            -9.9626
+          ]
+        },
+        {
+          "connector": "6811131:1",
+          "point": [
+            286.1649,
+            599.2923,
+            -9.9375
+          ]
+        },
+        {
+          "connector": "6811111:1",
+          "point": [
+            286.1649,
+            599.2923,
+            -12.3193
+          ]
+        },
+        {
+          "connector": "6811111:0",
+          "point": [
+            286.1649,
+            599.2923,
+            -9.9626
+          ]
+        },
+        {
+          "connector": "6815941:1",
+          "point": [
+            286.1649,
+            599.2923,
+            -12.3193
+          ]
+        }
+      ]
+    },
+    {
+      "id": "connect-1",
+      "kind": "connect",
+      "authority": "person",
+      "end": "6034271:3",
+      "other": "6404729:4",
+      "nativeHealPrediction": {
+        "outcome": "refused",
+        "reason": "6034271 is equipment; a join there splits or merges systems and is a person's",
+        "gate": "not-equipment",
+        "reasonCertain": true
+      },
+      "why": "DuctHealer refuses this join (see prediction); joining equipment to equipment, or across a size change, is a person's act. The Pod never performs it."
+    }
+  ],
+  "executable": [
+    "move-1"
+  ],
+  "personOnly": [
+    "connect-1"
+  ],
+  "withheld": [
+    {
+      "parameter": "PE_M_Fan_ExternalStaticPressure",
+      "elementId": 6034271,
+      "why": "no full total static: blocker open-end:6034271:1; native-peer: coverage unread: the snapshot carries no walk and no reach; pricing: no return path"
+    }
+  ],
+  "probes": [
+    {
+      "id": "heal-preview-as-captured",
+      "op": "ducts.heal",
+      "preview": true,
+      "request": {
+        "groups": [
+          {
+            "group": "g6811111",
+            "items": [
+              {
+                "key": "fc4-fr1",
+                "kind": "join",
+                "end": "6034271:3",
+                "other": "6404729:4"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refused",
+        "reason": "6034271 is equipment; a join there splits or merges systems and is a person's",
+        "gate": "not-equipment",
+        "reasonCertain": true
+      }
+    }
+  ]
+}

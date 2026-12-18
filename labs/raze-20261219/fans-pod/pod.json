@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "id": "fans-chadds-fork",
+  "name": "Fans (Chadds FC-4, forked auto-join gap)",
+  "version": "0.1.0",
+  "description": "Headless fan static-pressure calc over a saved duct capture, run under a forked firm criterion, with an editable proposal and a guarded native handoff.",
+  "for": {
+    "title": "MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019",
+    "probes": [
+      { "elementId": 6034271, "uniqueId": "30e1ec43-ea2c-4cb6-88a5-a404a5ba8387-005c135f" },
+      { "elementId": 6404729, "uniqueId": "d943f3f0-18f2-4782-9c34-3c82c6297b23-0061ba79" }
+    ]
+  },
+  "entrypoints": [
+    {
+      "sourcePath": "scripts/ApplyHandoff.cs",
+      "name": "Apply the Fans handoff (disposable copy only)",
+      "mode": "WriteTransaction",
+      "description": "Changes the model: re-reads every target, refuses on any hand edit since the capture, then performs only the handoff's pod-script steps."
+    }
+  ]
+}

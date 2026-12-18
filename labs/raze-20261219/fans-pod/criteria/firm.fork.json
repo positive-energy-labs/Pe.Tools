@@ -1,0 +1,22 @@
+{
+  "schema": "pe.fans-pod.criteria/1",
+  "upstream": {
+    "ref": "@pe/ducts-contract DUCTS_DEFAULT_CRITERIA (ts/products/ducts/contract/src/duct-inputs.ts) at 09b1d669f",
+    "criteria": {
+      "velocityLimitFpm": { "supply": 900, "return": 700 },
+      "terminalDropInWg": 0.03,
+      "autoJoinGapIn": 3,
+      "healBoxIn": 36,
+      "splitPolicy": "even",
+      "allowanceInWg": { "supply": 0, "return": 0 }
+    }
+  },
+  "forks": {
+    "autoJoinGapIn": {
+      "value": 4,
+      "upstreamValue": 3,
+      "by": "raze-lab-20261219 t4 (lab default, owner to rule)",
+      "why": "Treat vacant opposed ports within 4 in as joined in the design calc, so FC-4's 3.954 in return inlet to FR-1 prices as connected. A design assumption only: it never widens what Revit's healer may do."
+    }
+  }
+}
