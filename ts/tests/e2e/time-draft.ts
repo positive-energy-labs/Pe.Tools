@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gestures, openBrowser, type BrowserPage } from "@pe/browser";
+import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { checkoutBrowserOrigin, exited, wait } from "./owned-runtime.ts";
 
 const log = (...parts: unknown[]) => console.log(...parts);
@@ -655,25 +656,29 @@ try {
     const base = (await dayState()).draft!;
     const raced = await read(
       page,
-      async (body: string) => {
+      async ({ body, header, service }: { body: string; header: string; service: string }) => {
         const save = () =>
           fetch("/pe/time/draft/save", {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", [header]: service },
             body,
           }).then((r) => r.headers.get("x-pe-refusal") ?? String(r.status));
         return (await Promise.all([save(), save()])).sort();
       },
-      JSON.stringify({
-        day,
-        zone,
-        baseDigest: base.digest,
-        contextIds: base.contextIds,
-        entries: base.entries.map(({ measured: _m, ...e }) => ({
-          ...e,
-          detail: e.key === twin ? "Concurrent" : e.detail,
-        })),
-      }),
+      {
+        header: HOST_RUNTIME_SERVICE_HEADER,
+        service: cfg.serviceName,
+        body: JSON.stringify({
+          day,
+          zone,
+          baseDigest: base.digest,
+          contextIds: base.contextIds,
+          entries: base.entries.map(({ measured: _m, ...e }) => ({
+            ...e,
+            detail: e.key === twin ? "Concurrent" : e.detail,
+          })),
+        }),
+      },
     );
     assert.deepEqual(raced, ["200", "time.draft-changed"]);
     verdict.concurrentSave = raced;
