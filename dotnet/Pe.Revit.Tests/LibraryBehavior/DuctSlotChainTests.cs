@@ -43,12 +43,12 @@ public sealed class DuctSlotChainTests {
 
             // The store's home is declared and the fitting's entity home is not.
             using var homes = Pe.Shared.Product.HomeDoor.Enter("x", ["ductLosses"]);
-            var preview = DuctApplier.Apply(document, request, true);
+            var preview = ObservedDuctWrites.Apply(document, request, true);
             Assert.That(preview.Writes.Where(w => w.Kind is "store" or "fitting").Select(w => $"{w.Kind} {w.Outcome} {w.Reason}".Trim()),
                 Is.EquivalentTo(new[] { "store planned", "fitting planned" }), "both writes must reach the stages");
             Assert.That(preview.Replacement, Is.Not.Null);
 
-            Assert.That(() => DuctApplier.Apply(document, request with { Replacement = preview.Replacement }, false),
+            Assert.That(() => ObservedDuctWrites.Apply(document, request with { Replacement = preview.Replacement }, false),
                 Throws.InvalidOperationException.With.Message.Contains("'x'").And.Message.Contains($"'entity:{DuctLossResult.Owner.Guid:D}'"));
             Assert.Multiple(() => {
                 Assert.That(Directory.GetFileSystemEntries(isolated.Root), Is.Empty, "no recovery file and no notice");
@@ -72,7 +72,7 @@ public sealed class DuctSlotChainTests {
             var slots = new DuctParameterSlotOverrides { FanFlow = "Stored Fan Flow" };
             var request = new DuctApplyRequest(slots, [], [], [], [], [], [],
                 new DuctLossStore { Version = DuctLossStore.CurrentVersion });
-            var applied = DuctApplier.Apply(document, request, false);
+            var applied = ObservedDuctWrites.Apply(document, request, false);
             Assert.That(applied.Writes.Any(w => w.Kind == "store" && w.Outcome == "written"), Is.True);
             Assert.That(DuctApplier.ReadStore(document).Store!.Slots!.FanFlow, Is.EqualTo("Stored Fan Flow"));
 
@@ -105,7 +105,7 @@ public sealed class DuctSlotChainTests {
             var slots = Decode("""{"fanFlow":"PE_M_Fan_AirFlow","terminalFlow":"revit:Flow"}""");
             var initial = new DuctApplyRequest(slots, [], [], [], [], [], [],
                 new DuctLossStore { Version = DuctLossStore.CurrentVersion });
-            var applied = DuctApplier.Apply(document, initial, false);
+            var applied = ObservedDuctWrites.Apply(document, initial, false);
             Assert.That(applied.Writes.Any(w => w.Kind == "store" && w.Outcome == "written"), Is.True);
 
             // The store is a receipt; omitted request slots use the C# defaults.
@@ -117,7 +117,7 @@ public sealed class DuctSlotChainTests {
                 Assert.That(inputs.Store.Slots.TerminalFlow, Is.EqualTo("revit:Flow"));
             });
             var next = initial with { Slots = Decode("{}"), Store = inputs.Store! };
-            var preview = DuctApplier.Apply(document, next, true);
+            var preview = ObservedDuctWrites.Apply(document, next, true);
             Assert.That(preview.Writes.Where(w => w.Kind == "slot").Select(w => w.Key),
                 Is.EquivalentTo(new[] { "fanFlow", "terminalFlow" }), "the receipt reports the names this request would write");
             var partial = DuctSnapshots.Snapshot(document, Decode("""{"componentDrop":"Damper Drop"}"""),

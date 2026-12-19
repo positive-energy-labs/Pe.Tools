@@ -433,6 +433,22 @@ async function bootLiveHost(options: {
   };
 }
 
+/**
+ * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
+ * terminals, no segments, and evidence that measured no element (its opening and store only).
+ */
+const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
+  ...walk,
+  nodes: walk.nodes.filter((node) => node.kind === "equipment" || node.kind === "terminal"),
+  segments: [],
+  evidence: walk.evidence && {
+    ...walk.evidence,
+    roots: { origins: [], seeds: [], systems: [], cohorts: [], walk: false, continue: false },
+    facts: [],
+    digest: "2".repeat(64),
+  },
+});
+
 describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
   test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
     const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
@@ -1474,6 +1490,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         fence?: { incarnationId?: string; openId?: string; keyEpoch?: number };
       } | null;
     }> = [];
+    const planExpects: unknown[] = [];
 
     const host = await bootLiveHost({
       exchange: (_sessionId, request) => {
@@ -1486,7 +1503,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            result: ductsSnapshot,
+            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
           });
         }
         if (opKey === "ducts.tables") {
@@ -1499,6 +1516,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         }
         if (opKey === "ducts.apply.plan") {
           planDispatches.push({ key: opKey, target: body.target ?? null });
+          planExpects.push((body.body ?? body.request)?.expect);
           // Strict guard mirroring real Revit 2026: refuse ducts.apply.plan if fence.openId is missing!
           if (!body.target?.fence?.openId) {
             return jsonReply(
@@ -1598,6 +1616,10 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
+      // The write carries the native evidence of every read its proposal decided from, verbatim (raze MAP R4). This
+      // store-only ruling decides from the slot roster and the roster snapshot, one native answer with one digest, so
+      // it is sent once. Native code, not the host, judges it; this witnesses forwarding only.
+      expect(planExpects).toEqual([{ reads: [rosterOf(ductsSnapshot).evidence] }]);
     } finally {
       retireContext(humanContext);
       await host.close();

@@ -58,14 +58,14 @@ public sealed class DuctTypeFootprintTests {
                 new(slots, [], [], [], writes, [], [], store);
 
             // Phase-3 fresh-rung falsifiers: an ESP-only write carries no flow; none never plans equipment.
-            var none = DuctApplier.Apply(project, Ask(new(RequiredEsp: ""), new DuctEquipmentWrite(one.Id.Value(), 0.8)), true);
+            var none = ObservedDuctWrites.Apply(project, Ask(new(RequiredEsp: ""), new DuctEquipmentWrite(one.Id.Value(), 0.8)), true);
             Assert.That(none.Writes.Where(w => w.Kind == "equipment"), Is.Empty);
-            Assert.Throws<ArgumentException>(() => DuctApplier.Apply(project,
+            Assert.Throws<ArgumentException>(() => ObservedDuctWrites.Apply(project,
                 Ask(new(RequiredEsp: TypeStatic, RatedEsp: TypeStatic.ToLowerInvariant()), new DuctEquipmentWrite(one.Id.Value(), 0.8)), true));
 
             var request = Ask(null, new DuctEquipmentWrite(one.Id.Value(), 2.6581));
             foreach (var preview in new[] { true, false }) {
-                var result = DuctApplier.Apply(project, request, preview);
+                var result = ObservedDuctWrites.Apply(project, request, preview);
                 var row = result.Writes.Single(w => w.Kind == "equipment");
                 Assert.Multiple(() => {
                     Assert.That(row.Outcome, Is.EqualTo("refused"), $"preview={preview}");
@@ -79,14 +79,14 @@ public sealed class DuctTypeFootprintTests {
             });
 
             // Every unit of the type with one value is a cohort the Work expresses; different values still refuse.
-            Assert.That(DuctApplier.Apply(project, Ask(null, new(one.Id.Value(), 2.6581), new(two.Id.Value(), 2.6581)), true)
+            Assert.That(ObservedDuctWrites.Apply(project, Ask(null, new(one.Id.Value(), 2.6581), new(two.Id.Value(), 2.6581)), true)
                 .Writes.Single(w => w.Kind == "equipment" && w.Id == one.Id.Value()).Outcome, Is.EqualTo("planned"));
-            Assert.That(DuctApplier.Apply(project, Ask(null, new(one.Id.Value(), 1), new(two.Id.Value(), 2)), true)
+            Assert.That(ObservedDuctWrites.Apply(project, Ask(null, new(one.Id.Value(), 1), new(two.Id.Value(), 2)), true)
                 .Writes.Where(w => w.Kind == "equipment").Select(w => w.Outcome), Is.All.EqualTo("refused"));
 
             // A refused member still belongs to the shared type's requested value cohort.
             foreach (var preview in new[] { true, false }) {
-                var refusedPeer = DuctApplier.Apply(project, Ask(null, new(one.Id.Value(), 1), new(two.Id.Value(), -1)), preview);
+                var refusedPeer = ObservedDuctWrites.Apply(project, Ask(null, new(one.Id.Value(), 1), new(two.Id.Value(), -1)), preview);
                 Assert.Multiple(() => {
                     Assert.That(refusedPeer.Writes.Where(w => w.Kind == "equipment").Select(w => w.Outcome), Is.All.EqualTo("refused"));
                     Assert.That(refusedPeer.Writes.Single(w => w.Kind == "equipment" && w.Id == one.Id.Value()).Reason,
@@ -100,7 +100,7 @@ public sealed class DuctTypeFootprintTests {
             var espOnly = Ask(new DuctParameterSlotOverrides(RequiredEsp: InstanceStatic), new DuctEquipmentWrite(one.Id.Value(), 0.8));
             Assert.That(espOnly.TerminalFlows, Is.Empty);
             Assert.That(espOnly.EquipmentFlows, Is.Empty);
-            var control = DuctApplier.Apply(project, espOnly, false);
+            var control = ObservedDuctWrites.Apply(project, espOnly, false);
             Assert.Multiple(() => {
                 Assert.That(control.Writes.Single(w => w.Kind == "equipment").Outcome, Is.EqualTo("written"));
                 Assert.That(one.LookupParameter(InstanceStatic).AsDouble(), Is.Not.EqualTo(0));
@@ -112,7 +112,7 @@ public sealed class DuctTypeFootprintTests {
             // Repeat the same intent at the new store revision, as the Fans plan does after Apply.
             var saved = DuctApplier.ReadStore(project).Store!;
             foreach (var preview in new[] { true, false }) {
-                var repeated = DuctApplier.Apply(project, espOnly with { Store = saved }, preview);
+                var repeated = ObservedDuctWrites.Apply(project, espOnly with { Store = saved }, preview);
                 Assert.Multiple(() => {
                     Assert.That(repeated.Writes.Select(w => w.Outcome), Is.All.EqualTo("unchanged"));
                     Assert.That(repeated.Writes.Single(w => w.Kind == "store").After, Is.EqualTo($"revision {saved.WorkRevision}"));

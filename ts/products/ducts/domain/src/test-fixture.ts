@@ -1,7 +1,16 @@
 import { VOCABULARY } from "./calc/scoped-snapshot.ts";
 /** Test support: the six-element slice and the saved synthetic snapshot, both typed with no cast. */
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
-import { connOf, ductOf, factOf, groupOf, nodeOf, snapshotOf, systemOf } from "./test-snapshot.ts";
+import {
+  connOf,
+  ductOf,
+  evidenceOf,
+  factOf,
+  groupOf,
+  nodeOf,
+  snapshotOf,
+  systemOf,
+} from "./test-snapshot.ts";
 import type { DuctSnapshot } from "./types.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
 
@@ -78,4 +87,13 @@ export const snapshot = snapshotOf({
     }),
   ),
   systems: [systemOf(900, { name: "SA", classification: "Supply Air" })],
+  // The native evidence a `from` read of the unit seals: one fact per element subject it measured.
+  evidence: evidenceOf({
+    roots: { origins: [100], seeds: [], systems: [], cohorts: [], walk: true, continue: true },
+    facts: [1, 2, 3, 4, 5, 6, 100].map((id) => ({
+      subject: `element:${id}`,
+      state: String(id).padStart(16, "0"),
+    })),
+    digest: "1".repeat(64),
+  }),
 });

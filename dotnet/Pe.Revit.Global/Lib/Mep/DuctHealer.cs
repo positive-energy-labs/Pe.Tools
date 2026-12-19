@@ -54,6 +54,7 @@ public static class DuctHealer {
         OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
         if (preview) {
             var execution = Rehearse(doc, request, new RehearsalRunSpec(
                 Name: "ducts.heal.preview",
@@ -135,7 +136,7 @@ public static class DuctHealer {
             items.Count(i => i.Outcome == "refused")));
     }
 
-    private static DuctHealResult RefusedPreviewResult(DuctHealRequest request, string reason) {
+    internal static DuctHealResult RefusedPreviewResult(DuctHealRequest request, string reason) {
         var groups = request.Groups.Select(g => new DuctHealGroupOutcome(
             g.Group,
             "refused",
@@ -339,12 +340,12 @@ public static class DuctHealer {
         const RoutingPreferenceRuleGroupType caps = RoutingPreferenceRuleGroupType.Caps;
         bool Has(DuctType? t) => t is not null && t.Shape == end.Shape && t.RoutingPreferenceManager.GetNumberOfRules(caps) > 0;
         var own = end.Owner is Duct d ? doc.GetElement(d.GetTypeId()) as DuctType : null;
-        // A fitting's end takes the cap of a duct it already joins, else the first duct type of its shape with one.
+        // A fitting's end takes the cap of a duct it already joins. No document-wide pick of an arbitrary duct type (root
+        // ruling, wave/R4/coordination.txt): with neither the end's own duct nor a joined duct carrying a rule, a person picks.
         var type = Has(own)
             ? own
-            : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has)
-              ?? new FilteredElementCollector(doc).OfClass(typeof(DuctType)).Cast<DuctType>().OrderBy(t => t.Id.Value()).FirstOrDefault(Has);
-        if (type is null) throw new Refused($"no {end.Shape} duct type carries a Caps routing rule", "cap");
+            : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has);
+        if (type is null) throw new Refused($"neither this end's duct nor a {end.Shape} duct it joins carries a Caps routing rule; a person picks the cap", "cap");
         return doc.GetElement(type.RoutingPreferenceManager.GetRule(caps, 0).MEPPartId) as FamilySymbol
                ?? throw new Refused($"duct type {type.Name}'s Caps rule names no family type", "cap");
     }
@@ -443,10 +444,19 @@ public static class DuctHealer {
     private static IEnumerable<Element> Neighbours(Element e) =>
         DuctSnapshots.HvacConnectors(e).Where(c => c.IsConnected).Select(Partner).OfType<Connector>().Select(c => c.Owner);
 
+    /// <summary>
+    ///     The one parse of an `elementId:connector` heal key, shared with the write guard (DuctWritePreflight.EndKey), so
+    ///     the connector a cap is placed on is the connector whose flow the guard measured.
+    /// </summary>
+    internal static DuctEnd? ParseEnd(string? key) {
+        var parts = (key ?? "").Split(':');
+        return parts.Length == 2 && long.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var index)
+            ? new DuctEnd(id, index)
+            : null;
+    }
+
     private static Connector Find(Document doc, string key) {
-        var parts = key.Split(':');
-        if (parts.Length != 2 || !long.TryParse(parts[0], out var id) || !int.TryParse(parts[1], out var index))
-            throw new Refused($"'{key}' is not an elementId:connector key");
+        var (id, index) = ParseEnd(key) is { } end ? (end.Element, end.Connector) : throw new Refused($"'{key}' is not an elementId:connector key");
         var e = doc.GetElement(id.ToElementId()) ?? throw new Refused($"element {id} is not in the document");
         return DuctSnapshots.HvacConnectors(e).FirstOrDefault(c => c.Id == index) ?? throw new Refused($"element {id} has no duct connector {index}");
     }

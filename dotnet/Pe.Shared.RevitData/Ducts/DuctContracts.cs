@@ -237,6 +237,8 @@ public sealed record DuctParameterSlots(
 ///     the blob is unreadable and StoreReplacement identifies the bytes a later apply would preserve.
 ///     AirflowCandidates are the air flow parameters the terminals carry, the picker for the TerminalFlow slot;
 ///     FanFlowCandidates the same over HVAC equipment, the picker for the FanFlow slot (coverage per group the unit roots).
+///     Evidence is the read's native evidence (<see cref="DuctEvidence" />): a duct write sends it back, unchanged, as
+///     part of its expectation.
 /// </summary>
 public sealed record DuctSnapshotData(
     DuctDocument Document,
@@ -259,7 +261,8 @@ public sealed record DuctSnapshotData(
     DuctHealthTolerances? Tolerances = null,
     DuctReach? Reach = null,
     IReadOnlyList<DuctFanParameterCohort>? ParameterCohorts = null,
-    OwnerBlobReplacement? StoreReplacement = null) {
+    OwnerBlobReplacement? StoreReplacement = null,
+    DuctEvidence? Evidence = null) {
     public DuctFanVocabulary Vocabulary => DuctFanVocabulary.All;
 }
 

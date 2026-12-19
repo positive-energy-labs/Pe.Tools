@@ -95,6 +95,17 @@ public static class DuctApplier {
         // Request slot overrides win over C# defaults; stored slots are write receipts only.
         var (blob, read, replacement) = ReadStoreState(doc, reportReplacement: preview);
         var stored = read.Value;
+        // The native preflight first, plan and apply alike (DuctWritePreflight): any difference from what the proposal's
+        // reads measured refuses every write and the store before anything is planned. The checks below still run.
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) {
+            var refused = new[] {
+                ("fitting", request.Fittings?.Select(w => w.Id)), ("component", request.Components?.Select(w => w.Id)),
+                ("terminal", request.Terminals?.Select(w => w.Id)), ("equipment", request.Equipment?.Select(w => w.Id)),
+                ("terminal-flow", request.TerminalFlows?.Select(w => w.Id)), ("equipment-flow", request.EquipmentFlows?.Select(w => w.Id))
+            }.SelectMany(t => (t.Item2 ?? []).Select(id => new Item(id, t.Item1, null).Refuse(guard))).ToList();
+            refused.Add(new Item(null, "store", stored is null ? "absent" : $"revision {stored.WorkRevision}").Refuse(guard));
+            return Result(preview, refused, null, stored?.WorkRevision ?? 0);
+        }
         var slots = (request.Slots ?? new DuctParameterSlotOverrides()).Resolve();
         var schemas = new Dictionary<Guid, Schema?> {
             [SpecificCoefficient] = Schema(SpecificCoefficient),
@@ -578,7 +589,7 @@ public static class DuctApplier {
     private static Item Equipment(Document doc, DuctEquipmentWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment", w.Id, w.ExternalStaticInWg, slots.RequiredEsp!, nameof(DuctParameterSlots.RequiredEsp), SpecTypeId.HvacPressure, InWg, "in-wg", "static");
 
-    private static Parameter? ResolveFanParameter(Element e, string name) =>
+    internal static Parameter? ResolveFanParameter(Element e, string name) =>
         e.LookupParameter(name) ?? (e as FamilyInstance)?.Symbol?.LookupParameter(name);
 
     /// <summary>The unit's design flow, written to the FanFlow slot: instance first, then type, the rules of the fan static.</summary>
