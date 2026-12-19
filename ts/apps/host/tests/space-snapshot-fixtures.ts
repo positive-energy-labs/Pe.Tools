@@ -251,3 +251,35 @@ export const direct = (snapshot: unknown, question: unknown) =>
       });
     }).pipe(Effect.provide(desktopSpaceRunnerLayer({ command: { executable: RUNNER_BINARY } }))),
   ) as Promise<Record<string, any>>;
+
+/** Created inside a rehearsal: Revit's UniqueId ends in its ElementId (900001 = 0xdbba1). */
+export const TRIAL_DUCT = "6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab-000dbba1";
+export const TRIAL_ELEMENT = 900001;
+
+/** A trial region as Revit read it inside the rolled-back group, as `stage` files: one new duct across the route. */
+export const trialRegion = ({
+  elementId = TRIAL_ELEMENT,
+  uniqueId = TRIAL_DUCT,
+  token = "trial",
+} = {}) => {
+  const duct = encodeSolidBoxChunk({
+    docKey: DOC,
+    elementId,
+    uniqueId,
+    category: "Ducts",
+    box: { minX: 14, minY: 9, minZ: 5, maxX: 16, maxY: 11, maxZ: 7 },
+  });
+  const element = { elementId, subjectUniqueId: uniqueId, chunkSha256: duct.ref.sha256 };
+  return {
+    snapshot: snapshotOf({
+      token,
+      revision: 12,
+      observedAt: "2026-12-17T09:00:00Z",
+      reach: OCCUPIED,
+      sources: [hostSource(12)],
+      placed: [{ sourceIndex: 0, elements: [{ ...element, outcome: "acquired", reason: "none" }] }],
+      chunks: [duct.ref],
+    }),
+    chunks: [duct.chunk.bytes],
+  };
+};

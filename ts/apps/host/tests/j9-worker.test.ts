@@ -4,7 +4,8 @@
  * (`fixtures/j1-worker/*.json`, SDK beta.247), decoded by the real SDK envelope decoder and
  * classified by the one classifier owner (`sdk-cli-step.ts`). Only the process spawn is replaced.
  */
-import { Cause, Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import {
   nextPhase,
   readSavedFileIdentity,
   RehearsalWorker,
-  type RehearsalWorkerCli,
+  RehearsalWorkerCli,
   rehearsalWorkerLayer,
   type WorkerJob,
   type WorkerPhase,
@@ -23,12 +24,14 @@ import {
   abandonedAsRecorded,
   abandonedDeclared,
   abandonedProcessDead,
+  LAUNCH,
   ok,
   opResultOk,
   opRunOk,
   queueUnresponsive,
   scriptedCli,
   stopRefused,
+  verbs,
 } from "./j9-worker-cli.ts";
 
 const JOB: WorkerJob = {
@@ -42,13 +45,13 @@ const JOB: WorkerJob = {
   key: "rehearsal.native-run",
   body: { kind: "duct-heal" },
 };
-/** The worker in the test's own scope: closing that scope is host shutdown. */
-const workerOn = (cli: Layer.Layer<RehearsalWorkerCli>) =>
-  Effect.map(Layer.build(rehearsalWorkerLayer.pipe(Layer.provide(cli))), (built) =>
+/** The worker in the test's own scope, or in `scope`: closing that scope is host shutdown. */
+const workerOn = (cli: Layer.Layer<RehearsalWorkerCli>, scope?: Scope.Scope) => {
+  const layer = rehearsalWorkerLayer.pipe(Layer.provide(cli));
+  return Effect.map(scope ? Layer.buildWithScope(layer, scope) : Layer.build(layer), (built) =>
     Context.get(built, RehearsalWorker),
   );
-const verbs = (calls: ReadonlyArray<string>) =>
-  calls.map((c) => c.split(" ").slice(0, 2).join(" "));
+};
 const problemOf = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? (Cause.squash(exit.cause) as { problem?: string }).problem : "succeeded";
 
@@ -272,11 +275,7 @@ effectTest("J9 worker: closing the layer (host shutdown) stops a warm worker's R
   Effect.gen(function* () {
     const cli = scriptedCli();
     const scope = yield* Scope.make();
-    const built = yield* Layer.buildWithScope(
-      rehearsalWorkerLayer.pipe(Layer.provide(cli.layer)),
-      scope,
-    );
-    const worker = Context.get(built, RehearsalWorker);
+    const worker = yield* workerOn(cli.layer, scope);
     cli.script("session start", ok());
     cli.script("doc open", ok());
     cli.script("op run", opRunOk({ run: "r1" }));
@@ -336,4 +335,98 @@ effectTest(
         rmSync(dir, { recursive: true, force: true });
       }
     }),
+);
+
+effectTest(
+  "J9 lift (L4): a warm worker whose Revit died while idle is cleared and starts cold",
+  () =>
+    Effect.gen(function* () {
+      const cli = scriptedCli();
+      const worker = yield* workerOn(cli.layer);
+      cli.script("session start", ok());
+      cli.script("doc open", ok());
+      cli.script("op run", opRunOk({ run: "r1" }));
+      expect(yield* worker.run(JOB)).toEqual({ run: "r1" });
+      expect(yield* worker.phase).toBe("warm");
+
+      // Its Revit died while idle: the SDK refuses the next op before dispatch, in the recorded frame.
+      const frame = JSON.parse(queueUnresponsive("placeholder")) as Record<string, unknown>;
+      const sessionGone = (requestId: string) =>
+        JSON.stringify({
+          ...frame,
+          exitCode: 3,
+          result: { state: "refused", requestId },
+          diagnostics: [
+            {
+              code: "op.admission-unavailable",
+              detail: "Session pe-rehearsal-worker is no longer running.",
+              fix: null,
+              data: null,
+            },
+          ],
+        });
+      cli.calls.length = 0;
+      cli.script("op run", sessionGone);
+      cli.script("session stop", ok());
+      const failed = yield* Effect.exit(worker.run(JOB));
+      expect(Exit.isFailure(failed) && Cause.squash(failed.cause)).toMatchObject({
+        problem: "rehearsal.worker-unavailable",
+      });
+      expect(yield* worker.phase).toBe("cold");
+      expect(verbs(cli.calls)).toEqual(["op run", "session stop"]);
+
+      // The next job warms a fresh worker rather than sending to the dead one.
+      cli.calls.length = 0;
+      cli.script("session start", ok());
+      cli.script("doc open", ok());
+      cli.script("op run", opRunOk({ run: "r2" }));
+      expect(yield* worker.run(JOB)).toEqual({ run: "r2" });
+      expect(verbs(cli.calls)).toEqual(["session start", "doc open", "op run"]);
+      expect(yield* worker.phase).toBe("warm");
+    }),
+);
+
+effectTest("J9 lift (L4): host shutdown while the worker is busy lands it at rest, no defect", () =>
+  Effect.gen(function* () {
+    const opStarted = yield* Deferred.make<void>();
+    const releaseOp = yield* Deferred.make<void>();
+    const sent: string[] = [];
+    const cliLayer = Layer.succeed(
+      RehearsalWorkerCli,
+      RehearsalWorkerCli.of({
+        envelope: (args) =>
+          Effect.gen(function* () {
+            const verb = `${args[0]} ${args[1]}`;
+            sent.push(verb);
+            const at = args.indexOf("--request-id");
+            const requestId = at >= 0 ? args[at + 1]! : args[2]!;
+            if (verb === "op run") {
+              yield* Deferred.succeed(opStarted, undefined);
+              yield* Deferred.await(releaseOp);
+              return parsePeRevitEnvelope(opRunOk({ run: "late" })(requestId), args, LAUNCH);
+            }
+            return parsePeRevitEnvelope(ok()(requestId), args, LAUNCH);
+          }),
+      }),
+    );
+    const scope = yield* Scope.make();
+    const worker = yield* workerOn(cliLayer, scope);
+    const running = yield* Effect.forkChild(worker.run(JOB));
+    yield* Deferred.await(opStarted);
+    expect(yield* worker.phase).toBe("busy");
+
+    yield* Scope.close(scope, Exit.void);
+    yield* Deferred.succeed(releaseOp, undefined);
+    const exit = yield* Fiber.await(running);
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) expect(Cause.hasDies(exit.cause)).toBe(false);
+    expect(yield* worker.phase).toBe("cold");
+    expect(sent).toEqual(["session start", "doc open", "op run", "session stop"]);
+    // Closed is closed: a job after shutdown starts no Revit.
+    const after = yield* Effect.exit(worker.run(JOB));
+    expect(Exit.isFailure(after) && Cause.squash(after.cause)).toMatchObject({
+      problem: "rehearsal.worker-closed",
+    });
+    expect(sent).toHaveLength(4);
+  }),
 );
