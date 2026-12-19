@@ -133,7 +133,10 @@ public sealed record FocusOutcome(SubjectExclusion Subject, FocusOutcomeKind Kin
 
 public enum RepresentationKind {
     [EnumMember(Value = "native-mesh")] NativeMesh,
-    [EnumMember(Value = "native-curves")] NativeCurves
+    [EnumMember(Value = "native-curves")] NativeCurves,
+    /// <summary>Source-local mesh reconciled from a private external IFC file behind Pe.Space.Runner.
+    /// Approximate picture representation only; never authorizes strict clearance or writes.</summary>
+    [EnumMember(Value = "ifc-direct-mesh")] IfcDirectMesh
 }
 
 public static class SourceObservations {
@@ -292,14 +295,15 @@ public sealed record SpatialEvidence(string DocumentKey, long? Revision, DateTim
         };
     }
 
-    /// <summary>Refuse absent or corrupt basis before it can authorize a retained native measurement.</summary>
+    /// <summary>Refuse absent, corrupt, or non-native (direct-IFC) basis before it can authorize a retained native measurement or write.</summary>
     public void RequireBasis(string documentKey, long revision, DocumentOpenFence opening) {
         if (this.DocumentKey != documentKey || this.Revision != revision || this.ObservedAt == default
             || this.Frame != HostInternalFt || !this.Resolved.AcquisitionRequested || this.Summary is not null
             || !SourceObservations.HasBasis(this.Sources, documentKey, revision, opening)
+            || !SceneCompleteness.HasCompleteNativeProvenance(this)
             || this.Acquisition.Any(a => string.IsNullOrEmpty(a.SubjectUniqueId) || !this.Sources.Any(s => s.Placement == a.Placement))
             || this.Coverage.Any(g => g.Count < 1 || !this.Sources.Any(s => s.Placement == g.Placement)))
-            throw new InvalidOperationException("Space evidence has no matching observed document basis.");
+            throw new InvalidOperationException("Space evidence has no matching observed native document basis.");
     }
 }
 
@@ -330,7 +334,8 @@ public sealed record SpatialEvidenceSummary(
         var complete = evidence.Resolved.AcquisitionRequested && sources is { Loaded: > 0, Unloaded: 0, Unavailable: 0 }
             && evidence.Coverage.Count == 0
             && (evidence.SearchedRegion is null || evidence.SearchedRegion.Omissions.Count == 0)
-            && acquisition is { Partial: 0, Failed: 0, Deferred: 0, Approximate: 0 };
+            && acquisition is { Partial: 0, Failed: 0, Deferred: 0, Approximate: 0 }
+            && SceneCompleteness.HasCompleteNativeProvenance(evidence);
         return new SpatialEvidenceSummary(complete, sources, acquisition,
             new SpatialCoverageSummary(evidence.Coverage.Count, Gap(CoverageReason.SourceUnread), Gap(CoverageReason.PartialGeometry),
                 Gap(CoverageReason.FailedGeometry), Gap(CoverageReason.Deferred), Gap(CoverageReason.Approximate), Gap(CoverageReason.Nested)),

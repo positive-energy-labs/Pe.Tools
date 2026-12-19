@@ -101,8 +101,16 @@ public static partial class SceneProjector {
 
         foreach (var unread in SourceInventory.UnreadCoverageGaps(basis.Sources))
             AddOmission(unread.Placement, unread.SubjectUniqueId, unread.Reason, unread.Count);
-        foreach (var o in coverage.DisclosedOmissions)
+        var approxPlacementsWithSubjects = new HashSet<Placement>(
+            snapshot.Coverage
+                .Where(cg => cg.Reason == CoverageReason.Approximate && cg.SubjectUniqueId is not null)
+                .Select(cg => cg.Placement));
+        foreach (var o in coverage.DisclosedOmissions) {
+            if (o.Reason == CoverageReason.Approximate && o.SubjectUniqueId is null
+                && approxPlacementsWithSubjects.Contains(o.Placement))
+                continue;
             AddOmission(o.Placement, o.SubjectUniqueId, o.Reason);
+        }
         foreach (var cg in snapshot.Coverage)
             AddOmission(cg.Placement, cg.SubjectUniqueId, cg.Reason, cg.Count, cg.Box);
 
@@ -115,8 +123,17 @@ public static partial class SceneProjector {
                 PlacementPrecision.PackedFloat32, includeCurves: false);
         }
 
+        var chunkRefBySha = new Dictionary<string, GeometryChunkRef>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cr in snapshot.Chunks) chunkRefBySha[cr.Sha256] = cr;
+        bool HasRenderableMesh(PlacedElementRef el) =>
+            el.ChunkSha256 is { Length: > 0 } sha
+            && (el.Outcome == AcquisitionOutcome.Acquired
+                || (el.Outcome == AcquisitionOutcome.Approximate
+                    && chunkRefBySha.TryGetValue(sha, out var cr)
+                    && cr.Key.Representation == RepresentationKind.IfcDirectMesh));
+
         Aabb? TryBoxFromChunk(PlacedSourceSnapshot src, PlacedElementRef el) {
-            if (el.Outcome != AcquisitionOutcome.Acquired || el.ChunkSha256 is not { Length: > 0 })
+            if (!HasRenderableMesh(el))
                 return null;
             var placed = PlaceElement(src, el);
             if (placed.Rows.Length == 0) return null;
@@ -191,7 +208,7 @@ public static partial class SceneProjector {
                 continue;
             }
 
-            if (el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is not null) {
+            if (HasRenderableMesh(el)) {
                 var placed = PlaceElement(src, el);
                 if (placed.Rows.Length > 0) {
                     if (focusTriCount + placed.Triangles.Length > request.MaxTriangles)
@@ -322,7 +339,14 @@ public static partial class SceneProjector {
             triangles += kept.Count;
             extractedElements++;
             extractedTriangles += kept.Count;
-            if (!added) acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
+            if (!added) {
+                var isDirectMesh = el.Outcome == AcquisitionOutcome.Approximate
+                    && el.ChunkSha256 is { Length: > 0 } sha
+                    && chunkRefBySha.TryGetValue(sha, out var cr)
+                    && cr.Key.Representation == RepresentationKind.IfcDirectMesh;
+                acquisitions.Add(new Acquisition(src.Placement, el.SubjectUniqueId,
+                    isDirectMesh ? AcquisitionOutcome.Approximate : AcquisitionOutcome.Acquired, AcquisitionReason.None));
+            }
 
             bool Take(Vector3 a, Vector3 b, Vector3 c) {
                 if (triangles + kept.Count >= request.MaxTriangles) {
@@ -390,7 +414,7 @@ public static partial class SceneProjector {
 
                     Aabb? elBox = el.HostBox;
                     PlacedGeometry? placed = null;
-                    if (!overview && el.Outcome == AcquisitionOutcome.Acquired && el.ChunkSha256 is not null) {
+                    if (!overview && HasRenderableMesh(el)) {
                         placed = PlaceElement(src, el);
                         if (elBox is null && placed.Value.Rows.Length > 0) {
                             var b = Aabb.Empty;
@@ -463,7 +487,7 @@ public static partial class SceneProjector {
                     }
                     break;
                 }
-                if (c.Ref.Outcome == AcquisitionOutcome.Acquired && c.Placed is { } placed) {
+                if (HasRenderableMesh(c.Ref) && c.Placed is { } placed) {
                     var offset = 0;
                     foreach (var row in placed.Rows) {
                         var slice = new Triangle3[row.Triangles];
@@ -568,8 +592,12 @@ public static partial class SceneProjector {
         }).ToList();
 
         var work = new SceneWork(broadCandidates, extractedElements, extractedTriangles, 0);
+        var directIfc = IsDirectIfcSnapshot(snapshot, evidence);
+        var nativeVerified = !directIfc && IsNativeVerifiedSnapshot(snapshot, evidence);
         var completeness = SceneCompleteness.From(evidence, deferred, limited, limit, focusOutcomes,
-            coverage.ExactDetail && contextMode != SceneContextRepresentation.Overview);
+            coverage.ExactDetail && contextMode != SceneContextRepresentation.Overview,
+            nativeVerified: nativeVerified,
+            isDirectIfc: directIfc);
         var levels = snapshot.Levels ?? new SceneLevels([], [], new SceneLevelWork(0, 0, 0));
 
         var metadata = new SceneMetadata(
@@ -585,6 +613,21 @@ public static partial class SceneProjector {
 
         return new SceneProjectionResult(metadata, omissions, focusOutcomes, truncated, completeness.LimitReason);
     }
+
+    private static bool IsDirectIfcSnapshot(SpaceObservationSnapshot snapshot, SpatialEvidence evidence) =>
+        (!string.IsNullOrEmpty(snapshot.RuleVersion)
+            && snapshot.RuleVersion.StartsWith("ifc-direct-unverified/", StringComparison.OrdinalIgnoreCase))
+        || SceneCompleteness.HasDirectIfcMarker(evidence)
+        || snapshot.Sources.Any(s => s.Elements.Any(e =>
+            e.SubjectUniqueId.StartsWith(SceneCompleteness.DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase)))
+        || snapshot.Chunks.Any(c =>
+            c.Key.Representation == RepresentationKind.IfcDirectMesh
+            || c.Key.UniqueId.StartsWith(SceneCompleteness.DirectIfcSubjectPrefix, StringComparison.OrdinalIgnoreCase)
+            || c.Key.VersionGuid.StartsWith("ifc-sha256:", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsNativeVerifiedSnapshot(SpaceObservationSnapshot snapshot, SpatialEvidence evidence) =>
+        string.Equals(snapshot.RuleVersion, SpaceReplayProtocol.DefaultRuleVersion, StringComparison.Ordinal)
+        && SceneCompleteness.HasCompleteNativeProvenance(evidence);
 
     private static bool BoxContains(Aabb outer, Aabb inner) {
         const double eps = 1e-4;

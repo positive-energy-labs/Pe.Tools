@@ -4,6 +4,7 @@ using System.Text;
 using Newtonsoft.Json;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
+using Pe.Space.Ifc;
 
 namespace Pe.Space.Runner;
 
@@ -34,13 +35,26 @@ public static class Program {
     private static readonly JsonSerializerSettings JsonSettings = SpaceReplayProtocol.CreateJsonSettings();
 
     public static int Main(string[] args) {
-        if (!TryParseArgs(args, out var serve, out var stagingRoot, out var argError)) {
+        if (!TryParseArgs(args, out var serve, out var stagingRoot, out var ifcHelper, out var ifcHelperScratchDir, out var argError)) {
             Console.Error.WriteLine($"space-runner: {argError}");
             return ExitProtocolError;
         }
 
         stagingRoot ??= ResolveStagingRootFromEnv();
+        var helperScratchRoot = !string.IsNullOrWhiteSpace(ifcHelperScratchDir)
+            ? ifcHelperScratchDir
+            : (!string.IsNullOrWhiteSpace(stagingRoot) ? Path.Combine(stagingRoot!, ".ifc-helper") : null);
         var cache = new SpaceReplayCache();
+        using var shutdownCts = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) => {
+            e.Cancel = true;
+            try { shutdownCts.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        EventHandler onProcessExit = (_, _) => {
+            try { shutdownCts.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        Console.CancelKeyPress += onCancel;
+        AppDomain.CurrentDomain.ProcessExit += onProcessExit;
 
         try {
             using var stdin = Console.OpenStandardInput();
@@ -53,14 +67,14 @@ public static class Program {
                 if (stdin.Read(trailing) != 0)
                     throw new ProtocolException(ExitProtocolError, "Unexpected trailing bytes after framed stdin payload.");
 
-                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot);
+                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot, ifcHelper, helperScratchRoot, shutdownCts.Token);
                 stdout.Write(jsonBytes, 0, jsonBytes.Length);
                 stdout.Flush();
                 return ExitOk;
             }
 
-            while (TryReadFramedRequest(stdin, out var requestJson, out var chunks)) {
-                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot);
+            while (!shutdownCts.IsCancellationRequested && TryReadFramedRequest(stdin, out var requestJson, out var chunks)) {
+                var jsonBytes = Dispatch(requestJson, chunks, cache, stagingRoot, ifcHelper, helperScratchRoot, shutdownCts.Token);
                 WriteFramedResponse(stdout, jsonBytes);
                 stdout.Flush();
             }
@@ -72,13 +86,27 @@ public static class Program {
         } catch (Exception ex) {
             Console.Error.WriteLine($"space-runner: unhandled error: {ex}");
             return ExitInternalError;
+        } finally {
+            Console.CancelKeyPress -= onCancel;
+            AppDomain.CurrentDomain.ProcessExit -= onProcessExit;
         }
     }
 
-    private static bool TryParseArgs(string[] args, out bool serve, out string? stagingRoot, out string? error) {
+    private static bool TryParseArgs(
+        string[] args,
+        out bool serve,
+        out string? stagingRoot,
+        out IfcHelperCommand? ifcHelper,
+        out string? ifcHelperScratchDir,
+        out string? error
+    ) {
         serve = false;
         stagingRoot = null;
+        ifcHelper = null;
+        ifcHelperScratchDir = null;
         error = null;
+        string? helperExe = null;
+        var helperArgs = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
             if (arg == "--serve") {
@@ -89,11 +117,45 @@ public static class Program {
                     return false;
                 }
                 stagingRoot = args[++i];
+            } else if (arg == "--ifc-helper-scratch-dir") {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1])) {
+                    error = "--ifc-helper-scratch-dir requires a non-empty directory path.";
+                    return false;
+                }
+                var scratch = args[++i];
+                if (!Path.IsPathRooted(scratch)) {
+                    error = "--ifc-helper-scratch-dir must be an absolute path.";
+                    return false;
+                }
+                ifcHelperScratchDir = scratch;
+            } else if (arg == "--ifc-helper") {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1])) {
+                    error = "--ifc-helper requires an absolute executable path.";
+                    return false;
+                }
+                var candidate = args[++i];
+                if (!Path.IsPathRooted(candidate)) {
+                    error = "--ifc-helper must be an absolute path.";
+                    return false;
+                }
+                helperExe = candidate;
+            } else if (arg == "--ifc-helper-arg") {
+                if (i + 1 >= args.Length) {
+                    error = "--ifc-helper-arg requires a value.";
+                    return false;
+                }
+                helperArgs.Add(args[++i]);
             } else {
-                error = $"Unknown CLI argument '{arg}'. Supported: [--serve] [--staging-root <dir>].";
+                error = $"Unknown CLI argument '{arg}'. Supported: [--serve] [--staging-root <dir>] [--ifc-helper-scratch-dir <abs-dir>] [--ifc-helper <abs-exe>] [--ifc-helper-arg <arg>].";
                 return false;
             }
         }
+        if (helperArgs.Count > 0 && helperExe is null) {
+            error = "--ifc-helper-arg requires --ifc-helper.";
+            return false;
+        }
+        if (helperExe is not null)
+            ifcHelper = new IfcHelperCommand(helperExe, helperArgs);
         return true;
     }
 
@@ -109,19 +171,68 @@ public static class Program {
         string requestJson,
         Dictionary<string, byte[]> chunks,
         SpaceReplayCache cache,
-        string? stagingRoot
+        string? stagingRoot,
+        IfcHelperCommand? ifcHelper,
+        string? helperScratchRoot,
+        CancellationToken cancellation
     ) {
         Func<Action<Stream>, (SpaceStagedFile File, SpaceStagingReceipt? Receipt)>? stageScene =
             string.IsNullOrWhiteSpace(stagingRoot) ? null : write => StageSceneFile(stagingRoot!, write);
+        Func<byte[], string, IReadOnlyList<Aabb>, int, double, CancellationToken, IfcHelperResult>? invokeHelper =
+            ifcHelper is null ? null : (bytes, sha, boxes, threads, timeout, ct) => IfcHelperClient.Run(ifcHelper, helperScratchRoot, bytes, sha, boxes, threads, timeout, ct);
 
         // A request whose JSON cannot be read is a typed gap for its own frame (SpaceReplay.ExecuteJson), so one bad frame
         // never ends a persistent runner; only a broken frame (framing, UTF-8) is fatal.
-        var response = SpaceReplay.ExecuteJson(requestJson, chunks, cache, stageScene);
+        var response = SpaceReplay.ExecuteJson(
+            requestJson, chunks, cache, stageScene, cancellation,
+            reconcileIfcDirect: (snap, nativeChunks, req, ct) => {
+                Func<SpaceObservationSnapshot, IReadOnlyDictionary<string, byte[]>, SpaceStagingReceipt>? stageIfcSnapshot =
+                    string.IsNullOrWhiteSpace(stagingRoot)
+                        ? null
+                        : (reconciledSnap, map) => StageIfcSnapshot(stagingRoot!, reconciledSnap, map, req.OutputStagingToken);
+                return IfcDirectReconciler.Execute(snap, nativeChunks, req, invokeHelper, stageIfcSnapshot, cancellation: ct);
+            });
         if (response.Status == SpaceReplayStatus.Gap && response.Gap is { } gap) {
             Console.Error.WriteLine($"space-runner: replay gap kind={gap.Kind} reason={gap.Reason}");
         }
 
         return Utf8Strict.GetBytes(JsonConvert.SerializeObject(response, JsonSettings));
+    }
+
+    private static SpaceStagingReceipt StageIfcSnapshot(
+        string stagingRoot,
+        SpaceObservationSnapshot snapshot,
+        IReadOnlyDictionary<string, byte[]> chunks,
+        string? requestedToken = null
+    ) {
+        if (requestedToken is not null && !IfcDirectReconciler.IsValidStagingToken(requestedToken))
+            throw new ArgumentException("OutputStagingToken must be 32 lowercase hex characters.", nameof(requestedToken));
+        var token = requestedToken ?? Guid.NewGuid().ToString("N");
+        var folder = Path.Combine(stagingRoot, token);
+        var chunksFolder = Path.Combine(folder, "chunks");
+        Directory.CreateDirectory(chunksFolder);
+        try {
+            var snapshotPath = Path.Combine(folder, "snapshot.json");
+            using (var output = File.Create(snapshotPath))
+                SpaceReplayProtocol.WriteJson(output, snapshot);
+            SpaceStagedFile stagedSnapshot;
+            using (var input = File.OpenRead(snapshotPath)) {
+                var sha = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+                stagedSnapshot = new SpaceStagedFile(sha, new FileInfo(snapshotPath).Length);
+            }
+
+            var stagedChunks = new List<SpaceStagedFile>(chunks.Count);
+            foreach (var pair in chunks.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) {
+                var sha = pair.Key.ToLowerInvariant();
+                var path = Path.Combine(chunksFolder, $"{sha}.pesg");
+                File.WriteAllBytes(path, pair.Value);
+                stagedChunks.Add(new SpaceStagedFile(sha, pair.Value.LongLength));
+            }
+            return new SpaceStagingReceipt(token, stagedSnapshot, stagedChunks, null);
+        } catch {
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch { }
+            throw;
+        }
     }
 
     private static (SpaceStagedFile File, SpaceStagingReceipt? Receipt) StageSceneFile(string stagingRoot, Action<Stream> write) {

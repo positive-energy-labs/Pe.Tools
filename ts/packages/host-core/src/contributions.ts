@@ -112,12 +112,14 @@ export interface SpaceStagingReceipt {
   readonly snapshot: SpaceStagedFile | null;
   readonly chunks: ReadonlyArray<SpaceStagedFile>;
   readonly scene: SpaceStagedFile | null;
+  readonly ifcDirect?: SpaceStagedFile | null;
 }
 /** Every receipt file read and verified (length and SHA-256), in receipt order. */
 export interface StagedSpaceCapture {
   readonly snapshot: Uint8Array | null;
   readonly chunks: ReadonlyArray<Uint8Array>;
   readonly scene: Uint8Array | null;
+  readonly ifcDirect?: Uint8Array | null;
 }
 export class SpaceStagingError extends Schema.TaggedError<SpaceStagingError>()(
   "SpaceStagingError",
@@ -134,6 +136,8 @@ export class SpaceStagingInbox extends Context.Service<
     readonly take: (
       receipt: SpaceStagingReceipt,
     ) => Effect.Effect<StagedSpaceCapture, SpaceStagingError>;
+    /** Removes ONLY the single owned 32-hex token folder (no-op if absent or invalid; zero collateral). */
+    readonly discardToken: (token: string) => Effect.Effect<void>;
   }
 >()("pe/SpaceStagingInbox") {
   /** Cloud and Gate 3: no Revit on this machine shares a staging folder with the host. */
@@ -145,5 +149,6 @@ export class SpaceStagingInbox extends Context.Service<
           message: "Space staging is shared only between Revit and the desktop host.",
         }),
       ),
+    discardToken: () => Effect.void,
   });
 }
