@@ -51,16 +51,6 @@ function Install-LocalMsi([string]$SourceMsi,[string]$LogName,[string]$CheckName
         if (Test-Path -LiteralPath $localLog) { Copy-Item -LiteralPath $localLog -Destination (Join-Path $run $LogName) -Force }
     }
 }
-function Disable-SandboxSmartAppControl {
-    # Windows 11 24H2+ Sandbox defaults VerifiedAndReputablePolicyState=2 without Defender, causing a 120s wintrust hang per MSI.
-    try {
-        $ci='HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'
-        if ((Get-ItemProperty $ci -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState -ne 0) {
-            Set-ItemProperty -Path $ci -Name 'VerifiedAndReputablePolicyState' -Value 0 -Type DWord -ErrorAction Stop
-            $null = (' ' | C:\Windows\System32\CiTool.exe -r 2>&1)
-        }
-    } catch {}
-}
 try {
     $config=Get-Content "$inputRoot\gate.json" -Raw | ConvertFrom-Json;Copy-Item "$inputRoot\source-spec.json" "$run\source-spec.json";Copy-Item "$inputRoot\gate.json" "$run\gate.json"
     Check 'Different exact versions' ($config.previousVersion -ne $config.candidateVersion) $config.candidateVersion
@@ -80,7 +70,6 @@ try {
     if($preamble -and $preamble.vcRuntimeSha256 -eq $GateVcRuntimeSha256 -and $preamble.vcExit -in 0,3010) {
         Check 'Mandatory VC++ x64 runtime (preamble)' $true $preamble
     } else {
-        Disable-SandboxSmartAppControl
         Install-GateVcRuntime $inputRoot $run
     }
     $gateMode=if($config.PSObject.Properties.Name -contains 'mode' -and $config.mode){[string]$config.mode}else{'auto-update'}

@@ -75,6 +75,12 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Expands a user-supplied image address, not product storage.",
     },
   ],
+  "dotnet/Pe.Host.Tray/WebViewRuntimeResolver.cs": [
+    {
+      line: "Environment.SpecialFolder.LocalApplicationData,",
+      reason: "Locates Microsoft's per-user EdgeWebView runtime for read-only version discovery.",
+    },
+  ],
   "dotnet/Pe.Host.Tray/PwaLauncher.cs": [
     {
       line: 'internal static string StandardProfileRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Edge", "User Data");',
@@ -136,6 +142,14 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     },
   ],
   "tools/release-sandbox/Guest.ps1": [
+    {
+      line: "$localMsi=Join-Path $env:TEMP ([IO.Path]::GetFileName($SourceMsi))",
+      reason: "Stages the verified MSI on the disposable guest disk for Windows Installer.",
+    },
+    {
+      line: "$localLog=Join-Path $env:TEMP $LogName",
+      reason: "Windows Installer writes its verbose log locally before the guest exports evidence.",
+    },
     {
       line: "$work=Join-Path $env:TEMP ('Pe.Revit.Sdk\\update\\'+$requestId);Copy-Item $work \"$run\\sdk-work\" -Recurse",
       reason: "Collects SDK-owned update work as release evidence.",

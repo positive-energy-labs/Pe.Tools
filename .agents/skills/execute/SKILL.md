@@ -84,7 +84,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 
 - Browser proof uses `pea browser` (`pea browser guide` is the manual). Synthetic `element.click()`, store calls, or direct endpoints never stand in for real UI interaction.
 - T3 preview tools are only for showing the user a page (they stall when hidden); drive automated lanes with headless `pea browser`. Computer Use is banned on this machine.
-- Inside Windows Sandbox, use `python tools/release-sandbox/sandbox.py` (never bare `wsb start --config` expecting `<LogonCommand>`, and never ask the user to manually click UI in Sandbox when `sandbox.py drive-ui` or `pea browser` over `wsb exec -r ExistingLogin` can drive it hands-free). `sandbox.py` clears the Windows 11 24H2+ Smart App Control 120s-per-MSI hang, installs pinned VC++ in ~3 s, enforces zero host console popups (`CREATE_NO_WINDOW`), and guarantees clean `wsb stop` + zero `WindowsSandboxRemoteSession.exe` stragglers.
+- Inside Windows Sandbox, use `python tools/release-sandbox/sandbox.py` (never bare `wsb start --config` expecting `<LogonCommand>`, and never ask the user to manually click UI in Sandbox when `sandbox.py drive-ui` or `pea browser` over `wsb exec -r ExistingLogin` can drive it hands-free). `sandbox.py` verifies and installs the pinned VC++ runtime, enforces zero host console popups (`CREATE_NO_WINDOW`), and guarantees clean `wsb stop` + zero `WindowsSandboxRemoteSession.exe` stragglers.
 - Repeatable journeys live under `ts/tests/e2e/` (`f1-fans.ts` is the pattern), run from `ts` via `node --import jiti/register tests/e2e/<journey>.ts --seed <n>` (or `--walk <n>`). Inspect console, network, and visible state.
 
 ## Worktrees

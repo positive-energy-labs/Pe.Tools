@@ -1,11 +1,8 @@
 """Unified, focus-safe Windows Sandbox host runner for Pe.Tools.
 
-Eliminates the Windows 11 24H2+ Smart App Control 120s-per-MSI hang via a fast
-System-context preamble (VerifiedAndReputablePolicyState=0 + CiTool.exe -r +
-pinned vc_redist.x64.exe in ~4s), avoids wsb-start LogonCommand traps by driving
-guest scripts over wsb exec, enforces a 90s login heartbeat fail-fast, guarantees
-clean teardown with zero stale WindowsSandboxRemoteSession processes, and spawns
-every host child with CREATE_NO_WINDOW so no PowerShell/Terminal windows pop up.
+Checks and installs the pinned VC++ runtime before interactive logon, drives
+guest scripts over wsb exec, enforces a 90s login heartbeat and checks for
+remaining Sandbox sessions on teardown. Host children use CREATE_NO_WINDOW.
 
 Usage:
     python tools/release-sandbox/sandbox.py status
@@ -198,7 +195,7 @@ def wsb_exec_ps(
     else:
         wrapped = script
     encoded = encode_ps(wrapped)
-    cmd = f"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {encoded}"
+    cmd = f"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     return wsb_exec(sandbox_id, cmd, run_as=run_as, timeout=timeout)
 
 
@@ -297,22 +294,12 @@ def start_sandbox(
         sandbox_id = active[-1]
 
     try:
-        # 1. Run fast System-context preamble while headless:
-        #    - Disable Windows 11 24H2+ Smart App Control eval mode (kills 120s-per-MSI hang)
-        #    - Install pinned VC++ x64 redistributable in ~3-4s instead of 244s
-        #    - Optionally repair Sandbox WebView2 registry pv skew
+        # 1. Prepare the guest before interactive logon.
         t_pre = time.monotonic()
         repair_flag = "$true" if repair_webview2 else "$false"
         preamble_ps = f"""
 $ErrorActionPreference = 'Stop'
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$ci = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy'
-$sacBefore = (Get-ItemProperty $ci -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
-Set-ItemProperty -Path $ci -Name 'VerifiedAndReputablePolicyState' -Value 0 -Type DWord
-$ciOut = (' ' | C:\\Windows\\System32\\CiTool.exe -r 2>&1) -join "`n"
-$ciExit = $LASTEXITCODE
-$sacAfter = (Get-ItemProperty $ci -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
-
 $wvRepaired = $false
 $wvBefore = $null
 $wvAfter = $null
@@ -348,10 +335,6 @@ if ($vcPath -and (Test-Path -LiteralPath $vcPath)) {{
 }}
 $sw.Stop()
 [ordered]@{{
-    sacBefore = $sacBefore
-    sacAfter = $sacAfter
-    ciToolExit = $ciExit
-    ciToolOut = $ciOut
     vcRuntimeSha256 = $vcSha
     vcExit = $vcExit
     vcMs = $vcMs
@@ -361,7 +344,7 @@ $sw.Stop()
     totalMs = [int]$sw.ElapsedMilliseconds
 }} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath 'C:\\GateEvidence\\preamble.json' -Encoding UTF8
 """
-        pre_res = wsb_exec_ps(sandbox_id, preamble_ps, run_as="System", timeout=180)
+        pre_res = wsb_exec_ps(sandbox_id, preamble_ps, run_as="System", timeout=600)
         if pre_res["exitCode"] != 0:
             raise RuntimeError(f"Guest preamble failed: {pre_res}")
         preamble_ms = int((time.monotonic() - t_pre) * 1000)
@@ -574,8 +557,6 @@ def run_gate(
                 "powershell.exe",
                 "-NoProfile",
                 "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
                 "-File",
                 str(SCRIPT_DIR / "Prepare.ps1"),
                 "-Spec",
@@ -603,7 +584,7 @@ def run_gate(
     try:
         guest_res = wsb_exec(
             sandbox_id,
-            r"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\GateInput\Guest.ps1",
+            r"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File C:\GateInput\Guest.ps1",
             run_as="ExistingLogin",
             timeout=900,
         )
@@ -642,7 +623,7 @@ def main(argv: list[str]) -> int:
 
     sub.add_parser("status", help="List running Sandboxes and remote session viewers")
 
-    p_start = sub.add_parser("start", help="Boot Sandbox with fast SAC/VC++ preamble and interactive logon")
+    p_start = sub.add_parser("start", help="Boot Sandbox with pinned VC++ setup and interactive logon")
     p_start.add_argument("--run-dir", required=True, type=Path)
     p_start.add_argument("--input-dir", type=Path)
     p_start.add_argument("--evidence-dir", type=Path)
