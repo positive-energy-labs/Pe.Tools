@@ -78,7 +78,7 @@ function localOwner(identity: RequestIdentityValue) {
 }
 /** Drafting, editing and acceptance are the person's own acts in their desktop browser. A local
  * terminal, an agent shell or Pea cannot accept on their behalf. */
-function localBrowser(identity: RequestIdentityValue) {
+export function localBrowser(identity: RequestIdentityValue) {
   const { caller } = identity;
   if (localOwner(identity) === undefined && caller.kind === "human" && caller.via === "local")
     return;
@@ -89,14 +89,14 @@ function localBrowser(identity: RequestIdentityValue) {
   );
 }
 
-function digestOf(draft: Omit<TimeDraft, "digest">) {
+export function digestOf(draft: Omit<TimeDraft, "digest">) {
   const { day, zone, revision, entries, contextIds } = draft;
   return sha256Hex(canonicalRouteInput({ day, zone, revision, entries, contextIds }));
 }
 
 /** The day as `zone` sees it. A draft built for another zone is returned as it is, for the view to
  * name; nothing edits, accepts or sends it until the person returns or rebuilds. */
-function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
+export function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
   const { fromMs, toMs } = calendarWindow(day, 1, zone);
   return {
     day,
@@ -109,7 +109,7 @@ function dayState(db: CoreDb, day: string, zone: string): TimeDayState {
   };
 }
 
-const windowChanged = () =>
+export const windowChanged = () =>
   refused(
     "time.window-changed",
     409,
@@ -349,6 +349,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
           entries: allocation.entries,
           contextIds,
           initial: allocation.entries,
+          assist: null,
         };
         writeDraft(db, { ...body, digest: digestOf(body) });
         return dayState(db, day, zone);

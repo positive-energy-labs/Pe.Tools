@@ -1122,6 +1122,7 @@ effectTest("caps evict the oldest drafts and an undecodable row stays unread", (
       entries: [],
       contextIds: [],
       initial: [],
+      assist: null,
     });
     const days = Array.from({ length: 70 }, (_, i) =>
       new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10),
