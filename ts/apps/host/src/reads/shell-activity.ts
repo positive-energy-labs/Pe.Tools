@@ -1,5 +1,5 @@
 import { activityLifetimeSchema, parseWorkKey, shellActivity } from "@pe/host-contracts/agent";
-import { Refused, RequestIdentity, type AuthorityDb, type CoreDb } from "@pe/host-core";
+import { Refused, type AuthorityDb, type CoreDb } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
 import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
@@ -184,9 +184,7 @@ function project(
     ...totals,
     activity: activityEvicted(db) ? "evicted" : "retained-only",
     hostFacts: missingFacts ? "gap" : "retained-only",
-    sync: "imported-only",
     skippedSyncs,
-    peaRuns: "unavailable",
   };
   return { rows, coverage, asOfMs };
 }
@@ -269,18 +267,6 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
     key: shellActivity.key,
     input: shellActivity.input,
     output: shellActivity.data,
-    admit: Effect.gen(function* () {
-      const identity = yield* RequestIdentity;
-      // T3's owner role includes remote administrative pairings. A local engine hop
-      // cannot attest where its turn was initiated, even with a verified run ID.
-      if (identity.localOwner !== true || identity.readOnly !== false)
-        return yield* new Refused({
-          problem: "activity.local-only",
-          status: 403,
-          message:
-            "Provider credentials and remote sessions do not grant activity access. Ask the person to use the local desktop or terminal. The Host trusts processes on this machine.",
-        });
-    }),
     run: Effect.fn("Shell.activity")(function* (args) {
       if (!runtime.shellActivity) return yield* unavailable();
       return yield* runtime.shellActivity(args);

@@ -26,6 +26,7 @@ const processIdentity = { pid: z.int().positive(), processStartMs: ms };
 const foreground = z.strictObject({
   kind: z.literal("foreground"),
   app: z.string().min(1).max(128),
+  title: z.string().max(512),
   ...processIdentity,
 });
 const exclusions = [
@@ -125,8 +126,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  mcpOutput: "activity-inline-only",
-  help: "For today's or yesterday's time entries across apps and documents use shell.activity (local desktop or terminal only, no Revit needed). Provider credentials alone do not grant access. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
@@ -142,9 +142,7 @@ export const shellActivity = {
       truncated: z.boolean(),
       activity: z.enum(["retained-only", "evicted"]),
       hostFacts: z.enum(["retained-only", "gap"]),
-      sync: z.literal("imported-only"),
       skippedSyncs: z.int().nonnegative(),
-      peaRuns: z.literal("unavailable"),
       foregroundMs: ms,
       excludedMs: ms,
       unknownMs: ms,

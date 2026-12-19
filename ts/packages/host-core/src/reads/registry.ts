@@ -4,14 +4,11 @@
  */
 import { Context, Effect, Layer } from "effect";
 import type { z } from "zod";
-import type { RequestIdentity } from "../ports.ts";
 import { NestedRead, Refused, type ReadR, type ReadSource } from "../services.ts";
 
 const readBody = Symbol("pe/readBody");
 export interface RegisteredRead<I = unknown, O = unknown> {
   readonly [readBody]: Run<I, O>;
-  /** Checked for each caller before selection, feed cursor access or joining another evaluation. */
-  readonly admit?: Effect.Effect<void, Refused, RequestIdentity>;
   readonly key: string;
   readonly input: z.ZodType<I>;
   readonly output?: z.ZodType<O>;
@@ -59,7 +56,6 @@ type ReadSpec<K, I, O> = {
   readonly input: z.ZodType<I>;
   readonly output?: z.ZodType<O>;
   readonly run: Run<I, O>;
-  readonly admit?: RegisteredRead["admit"];
 };
 type DefinedRead<K extends string, I, O> = RegisteredRead<I, O> & { readonly key: K };
 export function defineRead<const K extends string, I, O>(
@@ -80,7 +76,6 @@ export function defineRead<const K extends string, I, O>(
   return {
     key: spec.key,
     input: spec.input,
-    ...("admit" in spec && spec.admit ? { admit: spec.admit } : {}),
     ...(spec.output ? { output: spec.output } : {}),
     [readBody]: (raw: I) =>
       Effect.gen(function* () {

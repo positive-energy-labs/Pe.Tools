@@ -1,5 +1,5 @@
 import * as Agent from "@pe/host-contracts/agent";
-import { builtInReads, createPeClient, httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import { createPeClient, httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { documentRequestSchema } from "@pe/host-contracts/agent/target";
 import { timelineReads } from "@pe/product-catalog/contracts";
 import { createHash } from "node:crypto";
@@ -21,7 +21,7 @@ import {
   cliDo,
   readPlaceOpening,
 } from "../shared/scripting.ts";
-import { createTool, type McpTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
+import { createTool, type McpToolContext, type PeaToolHost } from "../shared/tool.ts";
 import { peSourceTree } from "./source-tree.ts";
 
 type DocumentRequest = z.infer<typeof documentRequestSchema>;
@@ -40,42 +40,30 @@ function capabilityMap(rows: readonly Agent.Capability[], perKind = 4) {
   return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
 }
 
-const namedReadOutput = (key: unknown) => builtInReads.find((read) => read.key === key)?.mcpOutput;
-
-/** Bind the actual route, unvalidated payload and its output policy together. Validation and
- * host I/O wait until after admission. Even a rejected call keeps the policy of its read. */
-function planCapability(input: { key?: string; input?: unknown }) {
-  const coerced = coerceJsonObject(input.input);
-  const payload =
-    coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
-  const { key } = input;
-  if (!key || linkedCatalog().entries.get(key)?.discovery?.key !== key)
-    return { coerced, payload, mcpOutput: undefined, call: undefined };
-  const row = httpRoutes[key.replace(/^route:/, "") as keyof Agent.Routes];
-  return {
-    coerced,
-    payload,
-    mcpOutput: row?.discovery?.namedReads ? namedReadOutput(payload.read) : undefined,
-    call: async (base: string) => {
-      if (!row?.discovery) throw Error(`No callable catalog route: ${key}`);
-      const url = new URL(row.path, base);
-      if (row.method === "GET") {
-        url.searchParams.set(
-          "query",
-          JSON.stringify(row.discovery.input ? row.discovery.input.parse(payload) : payload),
-        );
-        return fetch(url);
-      }
-      return fetch(url, {
-        method: row.method,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(row.body.parse(payload)),
-      });
-    },
-  };
+/** Dispatch a discoverable HTTP entry through its declared method and schema. */
+async function callCatalogRoute(
+  base: string,
+  key: string,
+  input: unknown,
+  transport: typeof fetch = fetch,
+): Promise<Response> {
+  const id = key.replace(/^route:/, "") as keyof Agent.Routes;
+  const row = httpRoutes[id];
+  if (!row?.discovery) throw Error(`No callable catalog route: ${key}`);
+  const url = new URL(row.path, base);
+  if (row.method === "GET") {
+    url.searchParams.set(
+      "query",
+      JSON.stringify(row.discovery.input ? row.discovery.input.parse(input) : input),
+    );
+    return transport(url);
+  }
+  return transport(url, {
+    method: row.method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(row.body.parse(input)),
+  });
 }
-
-type CapabilityPlan = ReturnType<typeof planCapability>;
 
 const pageAfterSchema = z.strictObject({ after: z.number().int().nonnegative().optional() });
 const requireDocumentKey = (needs: string, key: string | undefined) => {
@@ -226,22 +214,6 @@ const runInputSchema = z.object({
 });
 type RunInput = z.infer<typeof runInputSchema>;
 
-function createCapabilityTool<S extends z.ZodType<{ key?: string; input?: unknown }>>({
-  execute,
-  ...tool
-}: Omit<McpTool<S>, "prepare"> & {
-  execute: (input: z.infer<S>, context: McpToolContext, plan: CapabilityPlan) => Promise<unknown>;
-}): McpTool<S> {
-  const prepare = (input: z.infer<S>) => {
-    const plan = planCapability(input);
-    return {
-      mcpOutput: plan.mcpOutput,
-      run: (context: McpToolContext) => execute(input, context, plan),
-    };
-  };
-  return { ...tool, prepare };
-}
-
 // MCP tools require an object at the top level; the two strict arms still validate separately.
 const peDoInputSchema = z
   .strictObject({
@@ -263,25 +235,25 @@ const peDoInputSchema = z
         context.addIssue({ code: "custom", path: issue.path, message: issue.message });
   });
 
-export const peRead = createCapabilityTool({
+export const peRead = createTool({
   id: "pe_read",
   description:
     "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
   inputSchema: runInputSchema,
-  execute: (input, context, plan) =>
-    executeTool(input, context, plan, (row) =>
+  execute: (input, context) =>
+    executeTool(input, context, (row) =>
       row.effect === "command"
         ? `'${row.key}' mutates; run it with pe_do under the host's write admission.`
         : null,
     ),
 });
 
-export const peDo = createCapabilityTool({
+export const peDo = createTool({
   id: "pe_do",
   description:
     "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Commands run without asking the user. A result that says held means the act is the person's (synchronize with central, or save over or discard a project document's state): nothing was done and nobody declined, so say what is waiting on them and continue. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
-  execute: async (input, context, plan) => {
+  execute: async (input, context) => {
     if (input.kind === "page") {
       // A harness re-invocation has a new MCP request id, so it is a new action.
       // Only submitAction's transport retries retain that id and mark a re-send.
@@ -307,14 +279,14 @@ export const peDo = createCapabilityTool({
     if (Agent.parseContributionKey(key)?.kind === "member")
       return refuse(key, "Members are read/mention-only and cannot execute.");
     if (!Agent.doCapabilityKindOf(key))
-      return executeTool(parsed, context, plan, (row) => {
+      return executeTool(parsed, context, (row) => {
         if (row.effect === "command" && (row.kind === "route-doc" || row.key.endsWith(".set")))
           return null;
         return "Use pe_read for this key. Do runs operations, scripts, Pages, tools or Revit commands.";
       });
     try {
       const id = parsed.actionId ?? derivedDoId(context);
-      const wantInput = plan.coerced as Record<string, unknown> | undefined;
+      const wantInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
       const wantTarget = toDoTarget(target, documentKey, session);
       const build = async () => ({
         key,
@@ -378,7 +350,6 @@ export const pePageAppend = createTool({
 async function executeTool(
   input: RunInput,
   context: McpToolContext,
-  plan: CapabilityPlan,
   gate: (row: Agent.Capability) => string | null,
 ): Promise<Record<string, unknown>> {
   const { host } = context;
@@ -432,7 +403,11 @@ async function executeTool(
         ? "grant.context-cannot-hold: a paired MCP device calls operations and scripts only."
         : `'${row.key}' is human-only. Ask the user to press it in the ${row.title.split(":")[0]} workspace.`,
     );
-  if (row.kind === "page" && input.input && !pageAfterSchema.safeParse(plan.coerced).success)
+  if (
+    row.kind === "page" &&
+    input.input &&
+    !pageAfterSchema.safeParse(coerceJsonObject(input.input)).success
+  )
     return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
@@ -452,7 +427,6 @@ async function executeTool(
       host,
       row,
       input,
-      plan,
       caller?.kind === "pea" ? caller.thread : host.carriesContext ? "self" : undefined,
       catalog,
     );
@@ -501,13 +475,16 @@ async function dispatch(
   host: PeaToolHost,
   row: Agent.Capability,
   input: RunInput,
-  { payload, call }: CapabilityPlan,
   viewThread?: string,
   catalog?: Agent.CapabilityCatalog,
 ): Promise<Outcome> {
+  const coerced = coerceJsonObject(input.input);
+  const payload: Record<string, unknown> =
+    coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
   const scopeTarget: ResolvedTarget = { session: null };
-  if (call) {
-    const response = await call(host.baseUrl);
+  // Linked catalog, not row.kind, owns execution; `op:` keys returned earlier, so this is a Pe route.
+  if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
+    const response = await callCatalogRoute(host.baseUrl, row.key, payload, fetch);
     const result = await response.json();
     // A link the model may hand on names the host's real address, never the call's private origin.
     if (response.ok && result.artifact?.url)
@@ -866,8 +843,6 @@ function parseTarget(value: unknown): ResolvedTarget | null {
 
 /** One stateless evaluation of a registered host read (`reads.value`). */
 async function valueOnce(host: PeaToolHost, read: string, args: unknown) {
-  // These internal reads feed ordinary tool results and may include raw diagnostics.
-  if (namedReadOutput(read)) throw Error("Inline-only reads require direct named-read dispatch.");
   const res = await createPeClient(host.baseUrl, fetch).response("reads.value", {
     body: { read, args },
   });

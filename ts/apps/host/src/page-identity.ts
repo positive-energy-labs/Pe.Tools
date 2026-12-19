@@ -75,9 +75,7 @@ export type PageLoad = {
 };
 
 const pageLoads = new Map<Secret, PageLoad>();
-type CallerContext =
-  | { readonly caller: Caller; readonly localOwner?: never }
-  | { readonly caller: { readonly kind: "human"; readonly via: "cli" }; readonly localOwner: true };
+type CallerContext = { readonly caller: Caller };
 const contexts = new Map<Secret, CallerContext>();
 
 /** A caller alone carries no evidence of local access. */
@@ -103,7 +101,7 @@ export function writeTerminalContext(rootPath: string, serviceName: string) {
   // The host never calls itself under a context it inherited from the shell that started it.
   delete process.env[HOST_CONTEXT_VARIABLE];
   const token = mintHostCredential("context");
-  contexts.set(token, { caller: { kind: "human", via: "cli" }, localOwner: true });
+  contexts.set(token, { caller: { kind: "human", via: "cli" } });
   const path = hostContextTokenPath(rootPath, serviceName);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, reveal(token), { mode: 0o600 });

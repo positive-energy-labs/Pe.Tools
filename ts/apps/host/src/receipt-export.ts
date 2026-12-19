@@ -20,6 +20,10 @@ import { and, asc, eq, gt, lte, max, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Clock, Context, Effect, FiberSet, Layer, Schedule } from "effect";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { productPathNames } from "@pe/host-contracts/contracts";
+import { readActivity } from "./activity.ts";
 import { receiptBuildStamp, servedWebStamp } from "./build-stamp.ts";
 import {
   receiptSchema,
@@ -1263,6 +1267,27 @@ export function admittedReceiptStamps(
     web: admitBuild("web", servedWebStamp, install, processSessionId, lane),
   };
 }
+/** The diagnostics collection already takes `host*.log.txt` from the product logs folder. */
+export const activityExportPath = (rootPath: string) =>
+  join(rootPath, productPathNames.logsDirectoryName, "host-activity.log.txt");
+
+/** ADR 0076: the whole activity record, window titles included, one JSON row per line, for the
+ * diagnostics export only. Nothing here reaches PostHog. Replaced atomically so a collection
+ * never reads half a file. */
+export const writeActivityExport = (db: AuthorityDb["Service"], file: string) =>
+  db
+    .read((tx) => readActivity(tx, 0, Number.MAX_SAFE_INTEGER))
+    .pipe(
+      Effect.flatMap((rows) =>
+        Effect.try(() => {
+          mkdirSync(dirname(file), { recursive: true });
+          const temp = `${file}.${randomUUID()}.tmp`;
+          writeFileSync(temp, rows.map((row) => JSON.stringify(row) + "\n").join(""));
+          renameSync(temp, file);
+        }),
+      ),
+    );
+
 /** One exporter, client, and action cursor per desktop host scope. */
 export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporter>()(
   "pe/ReceiptExport",
@@ -1314,6 +1339,12 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
           yield* Effect.forkScoped(
             exporter.drainActions().pipe(Effect.repeat(Schedule.spaced("250 millis"))),
           );
+        yield* Effect.forkScoped(
+          writeActivityExport(db, activityExportPath(desktop.rootPath)).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Activity export unavailable", cause)),
+            Effect.repeat(Schedule.spaced("5 minutes")),
+          ),
+        );
         exporter.wakeUpdateDelivery();
         yield* exporter.replayAgentFeedback.pipe(
           Effect.catchCause((cause) =>

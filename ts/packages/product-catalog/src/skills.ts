@@ -318,6 +318,21 @@ description: Edit shared tool Work and apply it through the same semantic comman
 7. Report completed work and exact tool/Work links. If accepted commands still run, say so. External devices and Pages keep their own trust adapter.
 `,
   },
+  {
+    name: "draft-time-entries",
+    content: String.raw`---
+name: draft-time-entries
+description: Draft today's or yesterday's time entries from this machine's dated activity record. Use when the person asks what they worked on, for a timesheet, or for time entries for a day.
+---
+
+# Draft time entries
+
+1. Read the day: pe_read key route:reads.value, input {read: "shell.activity", args: {fromMs, toMs}}, the person's local day in UTC milliseconds. Repeat with args.after = next until null.
+2. Attention rows are the time. Group foreground spans by project, using window titles, document keys, saves, syncs and Pea's own runs to name the work. Leave idle, locked, unknown and conflict out and say how much was unaccounted.
+3. Add context you already reach: mail, chat and meetings from that day. Name the source of each entry.
+4. Answer in chat: one row per entry with start, end, duration, project and a short description. Mark guesses as guesses.
+`,
+  },
   { name: "edit-loaded-families", content: renderFamiliesSkill() },
   ...productGuides.flatMap((guide) => guide.skills),
 ];

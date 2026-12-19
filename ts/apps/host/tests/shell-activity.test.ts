@@ -15,6 +15,7 @@ import { contextFetch } from "@pe/runtime/context";
 import { Context, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -26,7 +27,11 @@ import { HostFacts } from "../src/host-facts.ts";
 import { mintContext, retireContext, writeTerminalContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { activityReader } from "../src/reads/shell-activity.ts";
-import { createReceiptExport } from "../src/receipt-export.ts";
+import {
+  activityExportPath,
+  createReceiptExport,
+  writeActivityExport,
+} from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
 import { importSyncSpool } from "../src/sync-handoff.ts";
 import { NS_RECORD } from "../src/sync-store.ts";
@@ -41,7 +46,6 @@ const owner: RequestIdentityValue = {
   caller: { kind: "human", via: "cli" },
   requestId: randomUUID(),
   readOnly: false,
-  localOwner: true,
 };
 const title = "private-" + randomUUID();
 const processId = { pid: 18, processStartMs: fromMs - 20000 };
@@ -87,9 +91,10 @@ test("the Host uses the live Tray cutoff and checks CLI issuance", async ({ onTe
       asOfMs: toMs,
       coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
     });
+    // Any context the Host minted reads the record (RULES rule 5: trust the local machine).
     const ordinary = await host.http(path, body, other);
-    expect(ordinary.status).toBe(403);
-    expect(ordinary.text).toContain("activity.local-only");
+    expect(ordinary.status).toBe(200);
+    expect(ordinary.text).toContain(title);
   } finally {
     terminal.retire();
     retireContext(other);
@@ -141,13 +146,7 @@ const open = Effect.fn("ActivityTest.open")(function* () {
       .value({ read: shellActivity.key, args })
       .pipe(Effect.provideService(RequestIdentity, identity));
   const page = (args: unknown = window) =>
-    read(args).pipe(
-      Effect.map((answer) => {
-        expect(JSON.stringify(answer)).not.toContain(title);
-        expect(JSON.stringify(answer)).not.toContain('"title"');
-        return shellActivity.data.parse(answer.value);
-      }),
-    );
+    read(args).pipe(Effect.map((answer) => shellActivity.data.parse(answer.value)));
   const connect = (history?: ActivityHistory) => {
     runtime.shellActivity = activityReader(authority, facts, history);
   };
@@ -168,7 +167,7 @@ const open = Effect.fn("ActivityTest.open")(function* () {
     );
     return run;
   });
-  return { db, facts, ctx, read, page, connect, recordPeaRead, rootPath };
+  return { db, facts, ctx, read, page, connect, recordPeaRead, rootPath, authority };
 });
 
 effectTest(
@@ -375,10 +374,11 @@ effectTest(
 );
 
 effectTest(
-  "a read-only, remote or unverified caller cannot join an owner's evaluation, even on a reused thread",
+  "every caller the Host admits, its own Pea included, reads the record with window titles",
   () =>
     Effect.gen(function* () {
-      const { read, connect, ctx } = yield* open();
+      yield* TestClock.setTime(fromMs + 20000);
+      const { read, connect, ctx, db, authority, rootPath } = yield* open();
       const agent = {
         kind: "agent",
         thread: "same",
@@ -386,42 +386,35 @@ effectTest(
         ancestors: [],
         stopRequested: false,
       } as const;
-      const ids = yield* Effect.all([
-        identify({ kind: "person", role: "owner" }, randomUUID(), "tailnet"),
-        identify({ kind: "person", role: "client" }, randomUUID(), "local"),
-        identify({ kind: "person", role: "owner", device: "pair" }, randomUUID(), "local"),
-        identify({ ...agent, initiator: "owner" }, randomUUID(), "local"),
-        identify({ ...agent, initiator: "client" }, randomUUID(), "local"),
-        identify({ kind: "absent" }, randomUUID(), "local"),
-      ]).pipe(Effect.provide(ctx));
-      const callers: RequestIdentityValue[] = [
-        ...ids,
-        { ...owner, readOnly: true },
-        { ...owner, localOwner: undefined },
-        {
-          caller: { kind: "page", page: "page:@demo/test" },
-          readOnly: false,
-          requestId: randomUUID(),
-        },
-        { caller: { kind: "service", service: "test" }, readOnly: false, requestId: randomUUID() },
-        {
-          caller: { kind: "external-mcp", label: "test", context: "test" },
-          readOnly: false,
-          requestId: randomUUID(),
-        },
-      ];
-      const refused = (identity: RequestIdentityValue) =>
-        Effect.flip(read(window, identity)).pipe(Effect.map((e) => e.status));
-      expect(yield* refused(owner)).toBe(503);
-      expect(yield* Effect.forEach(callers, refused)).toEqual(callers.map(() => 403));
-      connect();
-      for (const id of callers) {
-        const yes = read().pipe(Effect.as(200));
-        const no = refused(id);
-        expect(yield* Effect.all([yes, no, no, yes], { concurrency: "unbounded" })).toEqual([
-          200, 403, 403, 200,
-        ]);
+      const pea = yield* identify({ ...agent, initiator: "owner" }, randomUUID(), "local").pipe(
+        Effect.provide(ctx),
+      );
+      expect(pea.caller.kind).toBe("pea");
+      const callers: RequestIdentityValue[] = [pea, owner];
+      expect((yield* Effect.flip(read(window, owner))).status).toBe(503);
+      const history = new ActivityHistory(db);
+      const sample = tray(history);
+      sample(0);
+      sample(5000);
+      sample(10000, { kind: "stop" });
+      connect(history);
+      for (const identity of callers) {
+        const { value } = yield* read(window, identity);
+        const rows = shellActivity.data.parse(value).rows;
+        expect(rows.find((r) => r.source === "tray")).toMatchObject({
+          event: { app: "Revit", title },
+        });
       }
+      // The diagnostics export carries the same span whole, title included.
+      const file = activityExportPath(rootPath);
+      yield* writeActivityExport(authority, file);
+      const exported = readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(exported).toMatchObject([
+        { source: "tray", at: fromMs, through: fromMs + 5000, event: { app: "Revit", title } },
+      ]);
       for (const args of [
         { ...window, fromMs: window.toMs },
         { ...window, toMs: fromMs - 1 },

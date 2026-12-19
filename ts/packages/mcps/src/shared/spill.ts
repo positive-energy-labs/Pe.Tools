@@ -4,12 +4,12 @@ import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 
 /**
- * Oversize rule for spillable Pea tool results. Private activity never reaches the file writer.
+ * The one oversize rule for every Pea tool result (pe_find, pe_read, pe_do, the full action receipt).
  * Past the cap the model gets the path, size and a short head, and the whole result sits in the product
  * scratch folder as pretty JSON so Read and Grep work on it by line. Claude Code's own fallback is one
  * unreadable line (Grep prints "[Omitted long matching line]"); the cap keeps us under it.
  */
-export const RESULT_CAP_CHARS = 20_000;
+const RESULT_CAP_CHARS = 20_000;
 const HEAD_CHARS = 1_500;
 const KEEP_MS = 3 * 24 * 3_600_000;
 
