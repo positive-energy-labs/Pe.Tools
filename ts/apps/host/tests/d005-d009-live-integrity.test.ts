@@ -433,6 +433,19 @@ async function bootLiveHost(options: {
   };
 }
 
+/**
+ * What a real `ducts.snapshot.roster` answers for a walk-shaped snapshot (`DuctSnapshots` roster branch): units and
+ * terminals with no measured state, no segments, systems with no UniqueId or state, and the store fingerprint.
+ */
+const rosterOf = <T extends typeof ductSliceSnapshot>(walk: T) => ({
+  ...walk,
+  nodes: walk.nodes
+    .filter((node) => node.kind === "equipment" || node.kind === "terminal")
+    .map(({ state: _state, ...node }) => node),
+  segments: [],
+  systems: walk.systems.map(({ state: _state, uniqueId: _uniqueId, ...system }) => system),
+});
+
 describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
   test("D-005: Pea MCP pe_do routes capabilityAct purely in-process with zero loopback HTTP, records Pea receipt in pe.db, and refuses read-only client turns", async () => {
     const dispatchedOps: Array<{ key: string; requestId: string; body: unknown }> = [];
@@ -1487,7 +1500,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            result: ductsSnapshot,
+            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
           });
         }
         if (opKey === "ducts.tables") {
@@ -1600,15 +1613,14 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
           target: { key: DOC_KEY, fence: DOC_FENCE, changeRevision: 1, source: DOC_KEY },
         },
       ]);
-      // The write guard's evidence (raze MAP R4) is the read the plan derived from: its document,
-      // store fingerprint and every measured element and system state, verbatim.
+      // The write guard's evidence (raze MAP R4) for a store-only ruling: the opening the plan read (fence
+      // included) and the store fingerprint. Its decision reads are rosters, which measure no element, and it writes
+      // none, so it states no target. This witnesses the store-only door only, not the fan calculation's reads.
       expect(planExpects).toEqual([
         {
-          document: { key: DOC_KEY, source: DOC_KEY },
+          document: { key: DOC_KEY, source: DOC_KEY, fence: DOC_FENCE },
           store: "absent",
-          targets: [...ductsSnapshot.nodes, ...ductsSnapshot.segments, ...ductsSnapshot.systems]
-            .map(({ id, uniqueId, state }) => ({ id, uniqueId, state }))
-            .sort((a, b) => a.id - b.id),
+          targets: [],
         },
       ]);
     } finally {
@@ -1660,7 +1672,7 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            result: ductsSnapshot,
+            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
           });
         }
         if (opKey === "ducts.tables") {
@@ -2260,7 +2272,12 @@ describe("Wave 5 Live-Integrity Witnesses (D-005..D-013, zero mocks)", () => {
         const opKey = String(body.key ?? body.operationKey ?? "");
         const requestId = String(body.requestId ?? randomUUID());
         if (opKey === "ducts.snapshot.walk" || opKey === "ducts.snapshot.roster")
-          return jsonReply({ requestId, key: opKey, verdict: "ok", result: ductsSnapshot });
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: opKey === "ducts.snapshot.roster" ? rosterOf(ductsSnapshot) : ductsSnapshot,
+          });
         if (opKey === "ducts.tables")
           return jsonReply({
             requestId,

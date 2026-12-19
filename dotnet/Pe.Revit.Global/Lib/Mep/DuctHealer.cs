@@ -117,12 +117,19 @@ public static class DuctHealer {
         RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
 
     /// <summary>
-    ///     The write guard (<see cref="DuctWriteGuards" />) over every element an item names, before any group runs. A
-    ///     heal decides from those ends alone, so their neighbours are not required. <see cref="Rehearse" /> is not
-    ///     guarded: it always rolls back, and its recipe callers own their own evidence.
+    ///     The write guard (<see cref="DuctWriteGuards" />) before any group runs. <see cref="Rehearse" /> is not guarded:
+    ///     it always rolls back, and its recipe callers own their own evidence.
     /// </summary>
     internal static string? Guard(Document doc, DuctHealRequest request) =>
-        DuctWriteGuards.Refusal(doc, request.Expect, TargetElementIds(request), inputs: false);
+        DuctWriteGuards.Refusal(doc, request.Expect, Coverage(doc, request));
+
+    /// <summary>
+    ///     What a heal decides from: every element an item names and every element touching one. A cap reads the joined
+    ///     ducts' cap rules (<see cref="CapSymbol" />); a join reads both ends' sizes, classes and systems, which each
+    ///     element's measured connectors hold.
+    /// </summary>
+    internal static DuctWriteCoverage Coverage(Document doc, DuctHealRequest request) =>
+        DuctSnapshots.TouchCoverage(doc, TargetElementIds(request));
 
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
         request.Groups.SelectMany(g => g.Items)
@@ -344,12 +351,13 @@ public static class DuctHealer {
         const RoutingPreferenceRuleGroupType caps = RoutingPreferenceRuleGroupType.Caps;
         bool Has(DuctType? t) => t is not null && t.Shape == end.Shape && t.RoutingPreferenceManager.GetNumberOfRules(caps) > 0;
         var own = end.Owner is Duct d ? doc.GetElement(d.GetTypeId()) as DuctType : null;
-        // A fitting's end takes the cap of a duct it already joins, else the first duct type of its shape with one.
+        // A fitting's end takes the cap of a duct it already joins. The write guard measures exactly these ducts' cap rules
+        // (DuctSnapshots.TargetState `caps`, over the end and its neighbours), so a document-wide pick of any duct type
+        // would be a decision input no expectation covers (raze MAP R4): with no joined duct carrying one, a person picks.
         var type = Has(own)
             ? own
-            : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has)
-              ?? new FilteredElementCollector(doc).OfClass(typeof(DuctType)).Cast<DuctType>().OrderBy(t => t.Id.Value()).FirstOrDefault(Has);
-        if (type is null) throw new Refused($"no {end.Shape} duct type carries a Caps routing rule", "cap");
+            : Neighbours(end.Owner).OfType<Duct>().Select(x => doc.GetElement(x.GetTypeId()) as DuctType).FirstOrDefault(Has);
+        if (type is null) throw new Refused($"no {end.Shape} duct this end is or joins carries a Caps routing rule; a person picks the cap", "cap");
         return doc.GetElement(type.RoutingPreferenceManager.GetRule(caps, 0).MEPPartId) as FamilySymbol
                ?? throw new Refused($"duct type {type.Name}'s Caps rule names no family type", "cap");
     }

@@ -41,7 +41,7 @@ import { resolveFirm } from "@pe/host-internal/firm-file";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { rulingsRequest } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
-import { ductWriteExpect, unmeasured } from "@pe/ducts-domain/write-expect";
+import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
 export type DuctActionDependencies = Pick<HostOffers, "files" | "cache" | "documentMark">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
@@ -248,9 +248,17 @@ export function ductActionBody(
                 via: null,
               })
               .pipe(Effect.map((answer) => nativeResponseSchema(key).parse(answer.body)));
+          // Every snapshot this proposal decides from, in order: the slot roster, the action's snapshot and every read
+          // `derive` makes (continuations, shared-type peers). The write guard's expectation is built from all of them
+          // (raze MAP R4), so no decision read is dropped, and none is replaced by a later read.
+          const decisionReads: DuctSnapshot[] = [];
+          const recorded = (snapshot: DuctSnapshot) => {
+            decisionReads.push(snapshot);
+            return snapshot;
+          };
           const { flow } = yield* acquireSnapshotInputs(settings, (slots) =>
             freshWalk({ slots, selector: { kind: "roster" } }).pipe(
-              Effect.map((answer) => answer.body),
+              Effect.map((answer) => recorded(answer.body)),
             ),
           );
           const read: ReadSnapshot = (selector) => {
@@ -266,7 +274,7 @@ export function ductActionBody(
             return freshWalk({
               selector: scopedSelector,
               slots: flow.slots,
-            }).pipe(Effect.map((answer) => answer.body));
+            }).pipe(Effect.map((answer) => recorded(answer.body)));
           };
           const snapshot = yield* action.snapshot(intent, read);
           const p = yield* action.derive({
@@ -283,14 +291,14 @@ export function ductActionBody(
             deps,
             appliedAt,
           });
-          // The write guard's expectation (raze MAP R4): the states this read measured, plus any written
-          // element the read did not reach, read now. Revit compares them again before it writes anything.
-          const missing = unmeasured([snapshot], p.written ?? []);
-          const reads = missing.length
-            ? [snapshot, yield* read({ kind: "ids", ids: missing })]
-            : [snapshot];
+          // Revit measures these states again, derives on its own what the write depends on, and refuses before
+          // writing anything on a difference. A written element no decision read measured refuses here.
           const expect = yield* productTry("ducts.expect", () =>
-            ductWriteExpect(reads, { key: ctx.mark.key, source: ctx.mark.source }),
+            ductWriteExpect(
+              decisionReads,
+              { key: ctx.mark.key, source: ctx.mark.source, fence: ctx.mark.fence },
+              p.written ?? [],
+            ),
           );
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
           const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [

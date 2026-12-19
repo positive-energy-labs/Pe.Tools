@@ -73,13 +73,7 @@ public static class DuctSnapshots {
 
         // FOOTGUN (pdrop-w3, 2026-10-04): under network-based calculations Revit 2025's Connector.Flow getter can raise an
         // AccessViolationException on Project A (uncatchable in .NET 8; it killed Revit mid-snapshot). Read it only on the legacy engine.
-#if REVIT2023
-        // Duct network-based calculations were introduced in Revit 2024.
-        // https://help.autodesk.com/cloudhelp/2024/ENU/Revit-WhatsNew/files/GUID-DB2E2193-D0FE-46EC-B721-2CE6910DBE96.htm
-        const bool network = false;
-#else
-        var network = DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
-#endif
+        var network = NetworkCalculations(doc);
         var phases = doc.Phases.Cast<Phase>().ToList();
         var phaseNames = phases.ToDictionary(ph => ph.Id.Value(), ph => ph.Name);
         var schemas = LossSchemas();
@@ -97,7 +91,7 @@ public static class DuctSnapshots {
                 (rawNodes, rawSegments, walk) = Walk(reader, selector, peers);
                 // A damper dropped inside a walked duct touches nothing, so the connector walk never reaches it; it is on
                 // the path all the same (its drop is priced in series), so it joins the read as walked.
-                rawNodes.AddRange(InlineParts(reader, rawNodes, rawSegments, DuctWalkReason.Walked));
+                rawNodes.AddRange(InlineParts(reader, rawNodes.Select(n => n.Id).ToHashSet(), rawSegments, DuctWalkReason.Walked));
             }
             else if (selector.Kind == DuctSelectorKind.Roster) {
                 // The whole-document read exceeded the 16 MiB bridge frame on Chadds (2026-10-28); the roster needs units, base
@@ -150,7 +144,7 @@ public static class DuctSnapshots {
             segments = [];
             foreach (var e in members) Build(reader, e, null, nodes, segments);
             // As in the document read, an inline part in a member duct is in the read (its own group until the route splices it).
-            nodes.AddRange(InlineParts(reader, nodes, segments, null));
+            nodes.AddRange(InlineParts(reader, nodes.Select(n => n.Id).ToHashSet(), segments, null));
             terminalElements = members.Where(e => CategoryOf(e) == BuiltInCategory.OST_DuctTerminal).ToList();
             equipment = members.Where(e => CategoryOf(e) == BuiltInCategory.OST_MechanicalEquipment).ToList();
             systems = named.Select(m => RevitSystem(m) with { UniqueId = m.UniqueId, State = TargetState(m, schemas) }).ToList();
@@ -241,11 +235,10 @@ public static class DuctSnapshots {
 
     /// <summary>
     ///     The document's unconnected two-port accessories and fittings that <see cref="DuctHealth.Inline" /> finds inside one
-    ///     of <paramref name="segments" />, not already in the read. Every port of the category pass is checked unconnected
+    ///     of <paramref name="segments" />, not already in the read (<paramref name="have" />). Every port of the category pass is checked unconnected
     ///     before anything else is read, so only floating parts are built.
     /// </summary>
-    private static List<DuctNode> InlineParts(Reader r, IReadOnlyList<DuctNode> nodes, IReadOnlyList<DuctSegment> segments, string? reason) {
-        var have = nodes.Select(n => n.Id).ToHashSet();
+    private static List<DuctNode> InlineParts(Reader r, HashSet<long> have, IReadOnlyList<DuctSegment> segments, string? reason) {
         var floating = new List<DuctNode>();
         foreach (var e in new FilteredElementCollector(r.Doc)
                      .WherePasses(new ElementMulticategoryFilter([BuiltInCategory.OST_DuctAccessory, BuiltInCategory.OST_DuctFitting]))
@@ -381,13 +374,8 @@ public static class DuctSnapshots {
                     }
                     reached[id] = owner;
                     hops = Math.Max(hops, hop + 1);
-                    // Stop at an air terminal: it is an end, whatever else its ports touch.
-                    if (CategoryOf(owner) == BuiltInCategory.OST_DuctTerminal) continue;
                     var ownerPorts = HvacConnectors(owner).ToList();
-                    // Stop at multiport equipment: its air-stream pairing is unknown, and passing through all-to-all
-                    // leaked MUAS-1's walk into most of Chadds (W0-A, 1470 elements). Two-port inline gear passes.
-                    if (CategoryOf(owner) == BuiltInCategory.OST_MechanicalEquipment && ownerPorts.Count > 2) continue;
-                    queue.Enqueue((owner, ownerPorts, hop + 1));
+                    if (PassesThrough(owner, ownerPorts)) queue.Enqueue((owner, ownerPorts, hop + 1));
                 }
             }
         }
@@ -397,6 +385,75 @@ public static class DuctSnapshots {
         foreach (var e in reached.Values) Build(r, e, DuctWalkReason.Walked, nodes, segments);
         foreach (var e in candidates.Values.Where(c => !reached.ContainsKey(c.Id.Value()))) Build(r, e, DuctWalkReason.OpenEndCandidate, nodes, segments);
         return (nodes, segments, new DuctWalk(startId, hops, reached.Count, openEnds.Count, openEnds, truncated, clock.ElapsedMilliseconds, unreadPeers));
+    }
+
+    /// <summary>
+    ///     The `from` walk's one expansion rule, shared with the write guard's coverage (<see cref="WalkCoverage" />) so the
+    ///     two can never reach different elements. An air terminal is an end, whatever else its ports touch. Multiport
+    ///     equipment is reached, not expanded: its air-stream pairing is unknown, and passing through all-to-all leaked
+    ///     MUAS-1's walk into most of Chadds (W0-A, 1470 elements). Two-port inline gear passes.
+    /// </summary>
+    private static bool PassesThrough(Element owner, IReadOnlyCollection<Connector> ports) =>
+        CategoryOf(owner) switch {
+            BuiltInCategory.OST_DuctTerminal => false,
+            BuiltInCategory.OST_MechanicalEquipment => ports.Count <= 2,
+            _ => true
+        };
+
+    /// <summary>
+    ///     What a loss write depends on (raze MAP R4): every element the `from` walk reaches from each written element, by
+    ///     the walk's own rule (<see cref="PassesThrough" />, every port of a written element expanded, the same hop cap),
+    ///     plus the floating inline parts inside the reached ducts, exactly as the walk adds them. A fitting's price reads
+    ///     its legs' flows and an ESP reads every path of its walk, so the whole walk is a decision input. A port whose
+    ///     peers cannot be read, or a walk past the hop cap, leaves the coverage incomplete, which refuses the write.
+    ///     Accepted-join continuations are Work rulings Revit cannot see; the proposal's own reads carry them.
+    /// </summary>
+    internal static DuctWriteCoverage WalkCoverage(Document doc, IEnumerable<long> written) {
+        var reached = new Dictionary<long, Element>();
+        var queue = new Queue<(Element Element, int Hop)>();
+        var gaps = new SortedSet<string>(StringComparer.Ordinal);
+        // A written id that resolves to nothing stays required: the judge refuses it as missing or uncovered.
+        var required = new HashSet<long>(written);
+        foreach (var id in required)
+            if (doc.GetElement(id.ToElementId()) is { } start) {
+                reached[id] = start;
+                queue.Enqueue((start, 0));
+            }
+        while (queue.Count > 0) {
+            var (e, hop) = queue.Dequeue();
+            foreach (var port in HvacConnectors(e)) {
+                if (Try(() => Peers(port).ToList()) is not { } peers) {
+                    gaps.Add($"element {e.Id.Value()} port {port.Id} could not be read");
+                    continue;
+                }
+                foreach (var owner in peers.Select(peer => peer.Owner).Where(owner => Walkable(owner) && !reached.ContainsKey(owner.Id.Value()))) {
+                    if (hop + 1 > DefaultMaxHops) {
+                        gaps.Add($"the walk from the written elements passes {DefaultMaxHops} hops");
+                        continue;
+                    }
+                    reached[owner.Id.Value()] = owner;
+                    if (PassesThrough(owner, HvacConnectors(owner).ToList())) queue.Enqueue((owner, hop + 1));
+                }
+            }
+        }
+        var reader = new Reader(doc, new DuctParameterSlotOverrides().Resolve(), LossSchemas(), NetworkCalculations(doc), null,
+            doc.Phases.Cast<Phase>().ToDictionary(ph => ph.Id.Value(), ph => ph.Name));
+        var segments = reached.Values.OfType<MEPCurve>()
+            .Where(c => CategoryOf(c) is BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves)
+            .Select(c => Segment(doc, c, reader.Network)).ToList();
+        required.UnionWith(reached.Keys);
+        required.UnionWith(InlineParts(reader, reached.Keys.ToHashSet(), segments, null).Select(n => n.Id));
+        return new DuctWriteCoverage(required, gaps.Count > 0 ? string.Join("; ", gaps) : null);
+    }
+
+    private static bool NetworkCalculations(Document doc) {
+#if REVIT2023
+        // Duct network-based calculations were introduced in Revit 2024.
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Revit-WhatsNew/files/GUID-DB2E2193-D0FE-46EC-B721-2CE6910DBE96.htm
+        return false;
+#else
+        return DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations;
+#endif
     }
 
     /// <summary>The physical connectors this one touches on other elements (never the system's logical connector).</summary>
@@ -656,8 +713,12 @@ public static class DuctSnapshots {
     /// <summary>
     ///     The measured state a duct write's expectation names (<see cref="DuctWriteState" />): the snapshot stamps it on
     ///     every element of a bounded read, and the native guard (<see cref="DuctWriteGuards" />) measures it again here.
-    ///     Only what a person or a write sets: Revit's computed flows, velocities and pressure drops are read-only
-    ///     parameters or connector readings and stay out, so a recalculation elsewhere never stales a target.
+    ///     It holds every input a duct write door decides from: geometry and type, a duct type's cap rule (heal), each
+    ///     connector's peers and actual system membership (heal, fan assignment), every loss server entity the element
+    ///     holds whether or not its server is active (apply overwrites the destination entity), and every parameter value,
+    ///     editable and read-only. Revit's computed flows and drops are read-only parameters, so a recalculation stales
+    ///     the elements it changes; the host's seal (`write-evidence.ts`) already depends on the same values. Nothing here
+    ///     reads Connector.Flow (see the network-calculation footgun above).
     /// </summary>
     internal static string TargetState(Element e, Dictionary<Guid, Schema?> schemas) {
         var place = new StringBuilder($"type={e.GetTypeId().Value()};level={e.LevelId.Value()}");
@@ -678,6 +739,14 @@ public static class DuctSnapshots {
         if (e is FamilyInstance fi) place.Append($";flip={fi.HandFlipped}/{fi.FacingFlipped}/{fi.Mirrored}");
         if (e is MechanicalSystem system)
             place.Append($";base={Try(() => system.BaseEquipment?.Id.Value())}:{Try(() => system.BaseEquipmentConnector?.Id)}");
+        // A heal's cap is the first Caps rule of a duct type the end's element is or joins (DuctHealer.CapSymbol).
+        if (e is Duct && e.Document.GetElement(e.GetTypeId()) is DuctType ductType)
+            place.Append(";caps=").Append(Try(() => {
+                var rules = ductType.RoutingPreferenceManager;
+                return rules.GetNumberOfRules(RoutingPreferenceRuleGroupType.Caps) > 0
+                    ? rules.GetRule(RoutingPreferenceRuleGroupType.Caps, 0).MEPPartId.Value().ToString(CultureInfo.InvariantCulture)
+                    : "none";
+            }));
 
         var ports = new StringBuilder();
         foreach (var c in HvacConnectors(e).OrderBy(c => c.Id)) {
@@ -686,28 +755,35 @@ public static class DuctSnapshots {
                 .Append(c.Shape == ConnectorProfileType.Round ? Raw(R(c.Radius * 24, 4)) : $"{Raw(R(c.Width * 12, 4))}x{Raw(R(c.Height * 12, 4))}")
                 .Append('/').Append(frame is null ? "" : $"{Coords(V(frame.BasisZ))}>{Coords(V(frame.BasisX))}")
                 .Append('/').Append(Try(() => c.DuctSystemType.ToString()))
+                .Append("/sys=").Append(Try(() => c.MEPSystem?.Id.Value()))
                 .Append("/to=").Append(string.Join("|", Peers(c).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)))
                 .Append(';');
         }
 
         var loss = new StringBuilder();
-        if (e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM) is { } server) {
-            var read = Loss(e, schemas);
-            loss.Append($"server={server.AsString()};").Append(string.Join(";", read.Fields.Select(kv => $"{kv.Key}={kv.Value}")));
+        if (e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM) is { } server)
+            loss.Append($"server={server.AsString()}");
+        foreach (var (id, schema) in schemas.OrderBy(kv => kv.Key)) {
+            var entity = schema is null ? null : Try(() => schema.ReadAccessGranted() && e.GetEntity(schema) is { } found && found.IsValid() ? found : null);
+            if (entity is null) continue;
+            loss.Append($";{id:D}{{");
+            foreach (var field in schema!.ListFields().Where(f => f.ValueType == typeof(string)).OrderBy(f => f.FieldName, StringComparer.Ordinal))
+                loss.Append(field.FieldName).Append('=').Append(Try(() => entity.Get<string>(field)) ?? "").Append(';');
+            loss.Append('}');
         }
         if (CategoryOf(e) == BuiltInCategory.OST_DuctTerminal && HvacConnectors(e).FirstOrDefault() is { } port)
             loss.Append($";assigned={Raw(Try(() => (double?)port.AssignedPressureDrop))}/{Try(() => port.AssignedDuctLossMethod.ToString())}");
 
-        return DuctWriteState.Compose(place.ToString(), ports.ToString(), loss.ToString(), EditableValues(e));
+        return DuctWriteState.Compose(place.ToString(), ports.ToString(), loss.ToString(), Values(e, readOnly: false), Values(e, readOnly: true));
     }
 
-    /// <summary>Every editable parameter with a value, instance (`i`) and type (`t`), by id, raw storage value.</summary>
-    private static string EditableValues(Element e) {
+    /// <summary>Every parameter with a value of one kind (editable or read-only), instance (`i`) and type (`t`), by id, raw storage value.</summary>
+    private static string Values(Element e, bool readOnly) {
         var values = new SortedDictionary<string, string>(StringComparer.Ordinal);
         void Add(string scope, Element? owner) {
             if (owner is null) return;
             foreach (Parameter p in owner.Parameters) {
-                if (Try(() => (bool?)(p.IsReadOnly || !p.HasValue)) is not false) continue;
+                if (Try(() => (bool?)(p.HasValue && p.IsReadOnly == readOnly)) is not true) continue;
                 var value = Try(() => p.StorageType switch {
                     StorageType.Double => Raw(p.AsDouble()),
                     StorageType.Integer => p.AsInteger().ToString(CultureInfo.InvariantCulture),
@@ -723,11 +799,22 @@ public static class DuctSnapshots {
         return string.Join(";", values.Select(kv => $"{kv.Key}={kv.Value}"));
     }
 
-    /// <summary>The elements a connector of this one physically touches, in a walk category: a write's one-hop decision inputs.</summary>
-    internal static IEnumerable<long> Neighbours(Element e) =>
-        HvacConnectors(e).SelectMany(c => Try(() => Peers(c).ToList()) ?? [])
-            .Select(peer => peer.Owner).Where(Walkable).Select(owner => owner.Id.Value())
-            .Where(id => id != e.Id.Value()).Distinct();
+    /// <summary>
+    ///     The given elements and every walk-category element physically touching one of their HVAC ports that
+    ///     <paramref name="ports" /> selects (all when null): a heal's or a fan assignment's one-hop decision inputs. A port
+    ///     whose peers cannot be read leaves the coverage incomplete, which refuses the write.
+    /// </summary>
+    internal static DuctWriteCoverage TouchCoverage(Document doc, IEnumerable<long> ids, Func<Connector, bool>? ports = null) {
+        var required = new HashSet<long>(ids);
+        var gaps = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var e in required.ToList().Select(id => doc.GetElement(id.ToElementId())).OfType<Element>())
+            foreach (var port in HvacConnectors(e).Where(c => ports?.Invoke(c) ?? true)) {
+                if (Try(() => Peers(port).ToList()) is { } peers)
+                    required.UnionWith(peers.Select(peer => peer.Owner).Where(Walkable).Select(owner => owner.Id.Value()));
+                else gaps.Add($"element {e.Id.Value()} port {port.Id} could not be read");
+            }
+        return new DuctWriteCoverage(required, gaps.Count > 0 ? string.Join("; ", gaps) : null);
+    }
 
     private static string Coords(double[] xyz) => string.Join(",", xyz.Select(v => Raw(v)));
 

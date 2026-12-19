@@ -84,12 +84,23 @@ public static class DuctFanAssigner {
     }
 
     /// <summary>
-    ///     The write guard (<see cref="DuctWriteGuards" />) over the system and the unit, before any transaction. The
-    ///     assignment decides from their own state (base equipment, the unit's joined ports). <see cref="Rehearse" /> is
-    ///     not guarded: it always rolls back.
+    ///     The write guard (<see cref="DuctWriteGuards" />) before any transaction. <see cref="Rehearse" /> is not guarded:
+    ///     it always rolls back.
     /// </summary>
     internal static string? Guard(Document doc, DuctAssignFanRequest request) =>
-        DuctWriteGuards.Refusal(doc, request.Expect, [request.SystemId, request.UnitId], inputs: false);
+        DuctWriteGuards.Refusal(doc, request.Expect, Coverage(doc, request));
+
+    /// <summary>
+    ///     What an assignment decides from (<see cref="Port" />): the system (its base equipment), the unit, and every
+    ///     element joined to one of the unit's end ports of the system's classification, whose system membership picks
+    ///     the port. Membership is in each element's measured connectors.
+    /// </summary>
+    internal static DuctWriteCoverage Coverage(Document doc, DuctAssignFanRequest request) {
+        var kind = (doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem)?.SystemType;
+        var touched = DuctSnapshots.TouchCoverage(doc, [request.UnitId],
+            port => port.ConnectorType == ConnectorType.End && Try(() => (DuctSystemType?)port.DuctSystemType) == kind);
+        return touched with { Required = [.. touched.Required, request.SystemId] };
+    }
 
     internal static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, bool preview, string reason) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
