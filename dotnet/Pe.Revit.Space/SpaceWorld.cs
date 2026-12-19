@@ -134,7 +134,7 @@ public sealed class World {
             var loadedKey = linked is not null ? PeDocumentIdentity.KeyOf(linked).Value : null;
             if (isHost && !isNestedInHost && linked is not null) {
                 topLevelTransforms[link.UniqueId] = transform;
-                topLevelIfc[link.UniqueId] = IfcLinkDiscovery.ResolveLink(type);
+                topLevelIfc[link.UniqueId] = IfcLinkDiscovery.ResolveLink(type, linked);
             }
             nodes.Add(new LinkPlacementNode<Document>(
                 link.Id.Value(), link.UniqueId, type?.Name ?? link.Name, state, attachment,

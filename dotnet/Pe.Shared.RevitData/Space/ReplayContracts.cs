@@ -341,7 +341,8 @@ public sealed record IfcDirectSourceBinding(
     string PrivateIfcPath,
     long FileLength,
     long FileLastWriteUtcTicks,
-    IReadOnlyList<IfcDirectPendingElement> Elements
+    IReadOnlyList<IfcDirectPendingElement> Elements,
+    bool IfcToLinkIdentityAttested = false
 );
 
 /// <summary>Private ephemeral staging manifest written by Revit beside <c>snapshot.json</c> inside

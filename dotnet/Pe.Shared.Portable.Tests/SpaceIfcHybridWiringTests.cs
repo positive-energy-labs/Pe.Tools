@@ -100,7 +100,8 @@ public sealed class SpaceIfcHybridWiringTests {
         bool includeHostDuct = true,
         long? overrideFileLength = null,
         long? overrideLastWriteTicks = null,
-        IReadOnlyList<CoverageGap>? extraCoverage = null
+        IReadOnlyList<CoverageGap>? extraCoverage = null,
+        bool identityFrameAttested = true
     ) {
         var fi = new FileInfo(ifcFilePath);
         var chunks = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -162,7 +163,8 @@ public sealed class SpaceIfcHybridWiringTests {
                 toHost.ToMatrix(), ifcFilePath,
                 overrideFileLength ?? (fi.Exists ? fi.Length : 123),
                 overrideLastWriteTicks ?? (fi.Exists ? fi.LastWriteTimeUtc.Ticks : FixedTime.Ticks),
-                pendingList));
+                pendingList,
+                identityFrameAttested));
         }
 
         var rules = new SpaceCaptureRules(
@@ -451,28 +453,62 @@ public sealed class SpaceIfcHybridWiringTests {
             Assert.That(rDup.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
             Assert.That(rDup.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-duplicate-guid"));
 
-            // 3) Single-element non-zero shifted frame -> NEVER invents a shift from 1 element (ifc-frame-mismatch)
-            var shiftedBox = new Aabb(10, 0, 5, 14, 2, 7);
+            // 3) Unattested frame (IfcToLinkIdentityAttested = false) on a symmetric cube -> NEVER accepts identity from bounds alone!
+            var symCubeIfc = Path.Combine(tempDir, "sym-cube.ifc");
+            File.WriteAllText(symCubeIfc, StepEnvelope(FootUnit,
+                PolygonalBox(20, "IFCBEAM", "G1_SYM_CUBE_00000001", 0, 0, 0, 2, 2, 2)), new UTF8Encoding(false));
+            var (snapUnattested, chunksUnattested, manUnattested) = BuildRevitPendingCapture(symCubeIfc, scope,
+                [("G1_SYM_CUBE_00000001", 1, "rvt-sym-1", "Structural Framing", new Aabb(0, 0, 0, 2, 2, 2), false)],
+                [("link-1", Frame3.Identity)],
+                identityFrameAttested: false);
+            var rUnattested = IfcDirectReconciler.Execute(snapUnattested, chunksUnattested, new ReconcileIfcDirectRequest(manUnattested), null, null);
+            Assert.That(rUnattested.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
+            Assert.That(rUnattested.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-unattested"));
+
+            // 3b) Single element displaced by 0.001 ft (> float32 ULP bound ~1.9e-5 ft) -> NEVER invents a shift (ifc-frame-mismatch)!
+            var subMmShiftBox = new Aabb(0.001, 0, 5, 4.001, 2, 7);
             var (snapShift1, chunksShift1, manShift1) = BuildRevitPendingCapture(oneBeamIfc, scope,
-                [("G1_PRESENT_000000001", 1, "rvt-1", "Structural Framing", shiftedBox, false)],
+                [("G1_PRESENT_000000001", 1, "rvt-1", "Structural Framing", subMmShiftBox, false)],
                 [("link-1", Frame3.Identity)]);
             var rShift1 = IfcDirectReconciler.Execute(snapShift1, chunksShift1, new ReconcileIfcDirectRequest(manShift1), null, null);
             Assert.That(rShift1.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
             Assert.That(rShift1.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-mismatch"));
-            Assert.That(string.Join(" ", rShift1.ReconcileIfcDirect.Reasons), Does.Contain("single element"));
+            Assert.That(string.Join(" ", rShift1.ReconcileIfcDirect.Reasons), Does.Contain("without inventing a shift"));
 
-            // 4) Two elements with inconsistent shifts -> ifc-frame-mismatch
+            // 4) Two identical/symmetric boxes BOTH uniformly displaced by exact +10 ft in X ->
+            //    MUST fail closed (ifc-frame-mismatch) and NEVER infer or apply a median +10 ft translation!
             var twoBeamIfc = Path.Combine(tempDir, "two-beam.ifc");
             File.WriteAllText(twoBeamIfc, StepEnvelope(FootUnit,
                 PolygonalBox(20, "IFCBEAM", "G1_TWO_A_00000000001", 0, 0, 5, 4, 2, 7) +
                 PolygonalBox(50, "IFCBEAM", "G1_TWO_B_00000000002", 6, 0, 5, 10, 2, 7)), new UTF8Encoding(false));
-            var (snapMis, chunksMis, manMis) = BuildRevitPendingCapture(twoBeamIfc, scope,
+            var (snapUniformShift, chunksUniformShift, manUniformShift) = BuildRevitPendingCapture(twoBeamIfc, scope,
                 [("G1_TWO_A_00000000001", 1, "rvt-1", "Structural Framing", new Aabb(10, 0, 5, 14, 2, 7), false),
-                 ("G1_TWO_B_00000000002", 2, "rvt-2", "Structural Framing", new Aabb(6, 5, 5, 10, 7, 7), false)],
+                 ("G1_TWO_B_00000000002", 2, "rvt-2", "Structural Framing", new Aabb(16, 0, 5, 20, 2, 7), false)],
                 [("link-1", Frame3.Identity)]);
-            var rMis = IfcDirectReconciler.Execute(snapMis, chunksMis, new ReconcileIfcDirectRequest(manMis), null, null);
-            Assert.That(rMis.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
-            Assert.That(rMis.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-mismatch"));
+            var rUniformShift = IfcDirectReconciler.Execute(snapUniformShift, chunksUniformShift, new ReconcileIfcDirectRequest(manUniformShift), null, null);
+            Assert.That(rUniformShift.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
+            Assert.That(rUniformShift.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-frame-mismatch"));
+
+            // 4b) Reverse reconciliation: omitted ENTIRE pending IFC placement in manifest -> ifc-placement-omitted!
+            var (snapTwoPl, chunksTwoPl, manTwoPl) = BuildRevitPendingCapture(oneBeamIfc, scope,
+                [("G1_PRESENT_000000001", 1, "rvt-1", "Structural Framing", beamLocal, false)],
+                [("link-1", Frame3.Identity), ("link-2", Rotated90At10_4)]);
+            var manOmittedPlacement = manTwoPl with { Sources = [manTwoPl.Sources[0]] };
+            var rOmitPlacement = IfcDirectReconciler.Execute(snapTwoPl, chunksTwoPl, new ReconcileIfcDirectRequest(manOmittedPlacement), null, null);
+            Assert.That(rOmitPlacement.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
+            Assert.That(rOmitPlacement.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-placement-omitted"));
+
+            // 4c) Reverse reconciliation: omitted pending element ROW in manifest -> ifc-row-omitted!
+            var (snapTwoRow, chunksTwoRow, manTwoRow) = BuildRevitPendingCapture(twoBeamIfc, scope,
+                [("G1_TWO_A_00000000001", 1, "rvt-1", "Structural Framing", beamLocal, false),
+                 ("G1_TWO_B_00000000002", 2, "rvt-2", "Structural Framing", new Aabb(6, 0, 5, 10, 2, 7), false)],
+                [("link-1", Frame3.Identity)]);
+            var manOmittedRow = manTwoRow with {
+                Sources = [manTwoRow.Sources[0] with { Elements = [manTwoRow.Sources[0].Elements[0]] }]
+            };
+            var rOmitRow = IfcDirectReconciler.Execute(snapTwoRow, chunksTwoRow, new ReconcileIfcDirectRequest(manOmittedRow), null, null);
+            Assert.That(rOmitRow.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
+            Assert.That(rOmitRow.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-row-omitted"));
 
             // 5) File modified since Revit recorded (FileLength, FileLastWriteUtcTicks) -> ifc-file-changed
             var (snapChg, chunksChg, manChg) = BuildRevitPendingCapture(oneBeamIfc, scope,
@@ -535,6 +571,15 @@ public sealed class SpaceIfcHybridWiringTests {
                 stageSnapshot: null);
             Assert.That(rCorrupt.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
             Assert.That(rCorrupt.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-helper-corrupt-output"));
+
+            var rBadDeflection = IfcDirectReconciler.Execute(snapConstr, chunksConstr, new ReconcileIfcDirectRequest(manConstr),
+                invokeHelper: (_, _, _, _, _, _) => new IfcHelperResult(true, null, null,
+                    new IfcHelperOutput("pe-ifc-helper/1", "0.9.0", sha, constructiveBytes.LongLength, "IFC2X3",
+                        false, 1, 1, 100, 1, 1, 1, [], [], [], new Dictionary<string, byte[]>(),
+                        MesherLinearDeflectionFt: 1.0), 5),
+                stageSnapshot: null);
+            Assert.That(rBadDeflection.ReconcileIfcDirect!.Status, Is.EqualTo(ReconcileIfcDirectStatus.NativeFallback));
+            Assert.That(rBadDeflection.ReconcileIfcDirect.FallbackReason, Is.EqualTo("ifc-helper-corrupt-output"));
         } finally {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }

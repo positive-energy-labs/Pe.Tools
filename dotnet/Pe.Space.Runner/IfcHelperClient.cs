@@ -25,7 +25,7 @@ public static class IfcHelperClient {
 
     public static IfcHelperResult Run(
         IfcHelperCommand command,
-        string? stagingRoot,
+        string? helperScratchRoot,
         byte[] immutableIfcBytes,
         string expectedSha256,
         IReadOnlyList<Aabb> localScopeBoxes,
@@ -38,12 +38,12 @@ public static class IfcHelperClient {
             return new IfcHelperResult(false, "ifc-helper-unavailable",
                 "Configured IfcOpenShell helper executable does not exist.", null, clock.Elapsed.TotalMilliseconds);
         }
-        if (string.IsNullOrWhiteSpace(stagingRoot)) {
+        if (string.IsNullOrWhiteSpace(helperScratchRoot)) {
             return new IfcHelperResult(false, "ifc-helper-unavailable",
-                "Pe.Space.Runner requires --staging-root for separate IfcOpenShell helper scratch.", null, clock.Elapsed.TotalMilliseconds);
+                "Pe.Space.Runner requires --staging-root or --ifc-helper-scratch-dir for separate IfcOpenShell helper scratch.", null, clock.Elapsed.TotalMilliseconds);
         }
 
-        var tempDir = Path.Combine(stagingRoot, ".ifc-helper", Guid.NewGuid().ToString("N"));
+        var tempDir = Path.Combine(helperScratchRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try {
             // Write immutable copy of the exact hashed bytes into private scratch so helper parses identical bytes (zero TOCTOU).
@@ -218,7 +218,8 @@ public static class IfcHelperClient {
                 UnidentifiedProductCount: rawManifest.UnidentifiedProducts,
                 IteratorErrorCount: rawManifest.IteratorErrors,
                 MalformedRowCount: malformedRows,
-                MissingChunkCount: missingChunks);
+                MissingChunkCount: missingChunks,
+                MesherLinearDeflectionFt: rawManifest.MesherLinearDeflectionFt);
 
             return new IfcHelperResult(true, null, null, output, clock.Elapsed.TotalMilliseconds);
         } catch (OperationCanceledException) {
@@ -255,6 +256,7 @@ public static class IfcHelperClient {
         [JsonProperty("protocolVersion")] public int ProtocolVersion { get; set; }
         [JsonProperty("helperVersion")] public string? HelperVersion { get; set; }
         [JsonProperty("ifcOpenShellVersion")] public string? IfcOpenShellVersion { get; set; }
+        [JsonProperty("mesherLinearDeflectionFt")] public double MesherLinearDeflectionFt { get; set; }
         [JsonProperty("fileSha256")] public string? FileSha256 { get; set; }
         [JsonProperty("fileBytes")] public long FileBytes { get; set; }
         [JsonProperty("schema")] public string? Schema { get; set; }

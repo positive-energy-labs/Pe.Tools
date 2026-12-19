@@ -502,7 +502,8 @@ public static class Scene {
                         privPath,
                         p.DirectIfc.FileLength,
                         p.DirectIfc.FileLastWriteUtcTicks,
-                        p.PendingDirectIfc.ToArray()));
+                        p.PendingDirectIfc.ToArray(),
+                        p.DirectIfc.IdentityFrameAttested));
                 }
                 if (directSources.Count > 0) {
                     staging.IfcDirect(new IfcDirectStagingManifest(

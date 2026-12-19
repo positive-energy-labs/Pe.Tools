@@ -6,6 +6,7 @@ import {
 } from "@pe/host-core";
 import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { Effect, Layer } from "effect";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
@@ -429,6 +430,7 @@ type FrameOutcome =
   | { readonly ok: false; readonly error: SpaceRunnerError };
 
 interface ServeProcess {
+  readonly ownedHelperScratchDir: string | null;
   readonly isClosed: () => boolean;
   readonly sendRequest: (
     frame: Uint8Array,
@@ -445,12 +447,17 @@ function spawnServeProcess(
   onSpawn?: (pid: number) => void,
 ): ServeProcess {
   const baseArgs = command.args ?? [];
+  const ownedHelperScratchDir =
+    stagingRoot && ifcHelper && !baseArgs.includes("--ifc-helper-scratch-dir")
+      ? join(stagingRoot, ".ifc-helper", `runner-${randomUUID()}`)
+      : null;
   const helperCliArgs =
     ifcHelper && !baseArgs.includes("--ifc-helper")
       ? [
           "--ifc-helper",
           ifcHelper.executable,
           ...(ifcHelper.args ?? []).flatMap((a) => ["--ifc-helper-arg", a]),
+          ...(ownedHelperScratchDir ? ["--ifc-helper-scratch-dir", ownedHelperScratchDir] : []),
         ]
       : [];
   const args = [
@@ -588,6 +595,7 @@ function spawnServeProcess(
   });
 
   return {
+    ownedHelperScratchDir,
     isClosed: () => closed,
     sendRequest(frame, timeoutMs, signal) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -759,7 +767,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
             cancelCurrent = async () => {
               if (active === proc) active = null;
               await call.cancel();
-              cleanupHelperScratch(stagingRoot);
+              cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
             };
             const result = await call.promise;
             if (interrupted) return;
@@ -770,7 +778,7 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
               return;
             }
             if (active === proc) active = null;
-            cleanupHelperScratch(stagingRoot);
+            cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
             if (result.error.code === "failed" || result.error.code === "invalid") {
               consecutiveCrashes++;
             }
@@ -810,18 +818,21 @@ function createPersistentSpaceRunnerWorker(options: DesktopSpaceRunnerOptions) {
     closed = true;
     const proc = active;
     active = null;
-    if (proc) await proc.closeGracefully();
-    cleanupHelperScratch(stagingRoot);
+    if (proc) {
+      await proc.closeGracefully();
+      cleanupOwnedHelperScratch(proc.ownedHelperScratchDir);
+    }
   };
 
   return { replay, shutdown };
 }
 
-/** Remove any orphaned `.ifc-helper` scratch directories once the owning Runner process tree has exited. */
-function cleanupHelperScratch(stagingRoot: string | null): void {
-  if (!stagingRoot) return;
+/** Remove ONLY this Runner instance's owned `.ifc-helper/runner-<uuid>` scratch directory once it has exited.
+ *  Never touches sibling runs' scratch folders inside the shared `.ifc-helper` root. */
+function cleanupOwnedHelperScratch(ownedScratchDir: string | null): void {
+  if (!ownedScratchDir) return;
   try {
-    rmSync(join(stagingRoot, ".ifc-helper"), { recursive: true, force: true });
+    rmSync(ownedScratchDir, { recursive: true, force: true });
   } catch {
     // Best-effort cleanup; host sweeps stale staging folders on next boot.
   }

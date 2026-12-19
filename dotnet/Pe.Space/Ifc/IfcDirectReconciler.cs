@@ -47,7 +47,8 @@ public sealed record IfcHelperOutput(
     int UnidentifiedProductCount = 0,
     int IteratorErrorCount = 0,
     int MalformedRowCount = 0,
-    int MissingChunkCount = 0
+    int MissingChunkCount = 0,
+    double MesherLinearDeflectionFt = 0.0
 );
 
 /// <summary>Outcome of invoking the separate out-of-process <c>IfcOpenShell</c> helper.</summary>
@@ -79,9 +80,26 @@ public static class IfcDirectReconciler {
     public const int MaxThreads = 6;
     public const string SourceVersionPrefix = "ifc-sha256:";
 
-    private const double IdentityShiftToleranceFt = 1e-4;
-    private const double BoundsVerificationToleranceFt = 0.05;
-    private const double FrameConsistencyToleranceFt = 1e-2;
+    /// <summary>IEEE-754 binary32 machine epsilon (<c>2^-23</c>), matching <c>Vector3</c> and <c>PESG</c> v1 float32 vertices.</summary>
+    public const double Float32UnitRoundoff = 1.0 / (1 << 23);
+    /// <summary>Composed 3D transform + unit-conversion rounding factor in float32 ULPs.</summary>
+    public const double Float32TransformUlpFactor = 16.0;
+    /// <summary>Hard safety ceiling on declared OpenCASCADE helper mesher linear deflection (5 mm in feet).</summary>
+    public const double MaxDeclaredMesherDeflectionFt = 0.005 / 0.3048;
+
+    /// <summary>
+    ///     Representation-derived numerical precision bound (in feet) for comparing an external IFC element's
+    ///     float32 source-local AABB against Revit's attested link-local AABB at exact identity:
+    ///     <c>16 * max(|coord|, 1) * 2^-23</c> (IEEE-754 binary32 transform/unit rounding) plus the explicitly
+    ///     configured OpenCASCADE chordal deflection (0 for C# exact polygonal reads).
+    /// </summary>
+    public static double RepresentationBoundsToleranceFt(Aabb box, double mesherLinearDeflectionFt = 0.0) {
+        var maxCoord = Math.Max(1.0,
+            Math.Max(Math.Max(Math.Abs(box.MinX), Math.Abs(box.MaxX)),
+            Math.Max(Math.Max(Math.Abs(box.MinY), Math.Abs(box.MaxY)),
+                     Math.Max(Math.Abs(box.MinZ), Math.Abs(box.MaxZ)))));
+        return (Float32TransformUlpFactor * maxCoord * Float32UnitRoundoff) + Math.Max(0.0, mesherLinearDeflectionFt);
+    }
 
     public static string SourceVersionFor(string fileSha256) => SourceVersionPrefix + fileSha256.ToLowerInvariant();
 
@@ -156,7 +174,8 @@ public static class IfcDirectReconciler {
         IReadOnlyDictionary<string, ExtractedGeometry>? ElementsByGuid,
         double ParseMs,
         double HelperMs,
-        long HelperRssBytes
+        long HelperRssBytes,
+        double MesherLinearDeflectionFt = 0.0
     );
 
     /// <summary>
@@ -187,8 +206,8 @@ public static class IfcDirectReconciler {
         double RemainingSeconds() => deadlineSeconds - clock.Elapsed.TotalSeconds;
 
         var validationError = ValidateInputs(nativeSnapshot, request.PrivateManifest, out var sourceMap, out var framesByPlacement);
-        if (validationError is not null) {
-            return NativeFallbackResponse(provenance, clock, "ifc-manifest-invalid", [validationError], []);
+        if (validationError is { } err) {
+            return NativeFallbackResponse(provenance, clock, err.Code, [err.Message], []);
         }
 
         // Preserve all existing native chunks and verify none are missing before modifying anything.
@@ -291,11 +310,12 @@ public static class IfcDirectReconciler {
                 continue;
             }
 
-            // 2. Verify IFC-to-link frame consistency across all matched elements (no guessed rotation/scale or single-element offset).
-            if (!TryVerifyIfcToLinkFrame(matched, out var verifiedShift, out var frameError)) {
+            // 2. Verify every matched element against Revit's independently attested identity IFC-to-link frame
+            //    using representation-derived numerical precision ONLY (zero guessed shift, rotation, or scale).
+            if (!TryVerifyIdentityFrame(matched, fileExt.MesherLinearDeflectionFt, out var frameError)) {
                 var reasonCode = "ifc-frame-mismatch";
                 firstFailureReason ??= reasonCode;
-                failureReasons.Add(frameError ?? "External IFC geometry frame did not match native Revit link bounds; falling back to native Revit.");
+                failureReasons.Add(frameError ?? "External IFC geometry frame did not match native Revit link bounds at identity; falling back to native Revit.");
                 receipts.Add(new ReconcileIfcSourceReceipt(
                     binding.Placement, binding.LinkDocumentKey, IfcIngestRoute.NativeFallback,
                     fileExt.FileSha256, fileExt.FileBytes, fileExt.Schema, fileExt.HelperVersion,
@@ -306,9 +326,6 @@ public static class IfcDirectReconciler {
 
             // 3. Encode source-local PESG v1 chunks preserving Revit's real ElementId, UniqueId, Category, HeightRole.
             var versionGuid = SourceVersionFor(fileExt.FileSha256);
-            var hasShift = Math.Abs(verifiedShift.X) > IdentityShiftToleranceFt
-                || Math.Abs(verifiedShift.Y) > IdentityShiftToleranceFt
-                || Math.Abs(verifiedShift.Z) > IdentityShiftToleranceFt;
 
             foreach (var (pending, geom) in matched) {
                 var key = new ObservationKey(
@@ -318,12 +335,10 @@ public static class IfcDirectReconciler {
                     RepresentationKind.IfcDirectMesh);
 
                 if (!chunkMemo.TryGetValue(key, out var encoded)) {
-                    var tris = hasShift ? ShiftTriangles(geom.Triangles, verifiedShift) : geom.Triangles;
-                    var localBox = hasShift ? ShiftBox(geom.LocalBox, verifiedShift) : geom.LocalBox;
                     var cat = string.IsNullOrWhiteSpace(pending.Category) ? "Generic Models" : pending.Category!;
                     var hr = pending.HeightRole ?? HeightRole.None;
-                    var row = new PrimRow(0, pending.ElementId, pending.SubjectUniqueId, cat, PrimKind.Mesh, localBox, tris.Length, HeightRole: hr);
-                    encoded = SpaceGeometryChunkCodec.Encode(key, cat, [row], tris, GeometryCoordinatePrecision.Float32);
+                    var row = new PrimRow(0, pending.ElementId, pending.SubjectUniqueId, cat, PrimKind.Mesh, geom.LocalBox, geom.Triangles.Length, HeightRole: hr);
+                    encoded = SpaceGeometryChunkCodec.Encode(key, cat, [row], geom.Triangles, GeometryCoordinatePrecision.Float32);
                     chunkMemo[key] = encoded;
                 }
 
@@ -593,9 +608,11 @@ public static class IfcDirectReconciler {
                 "Requested IFC GlobalId appeared on multiple physical products in the external IFC file; falling back to native Revit.",
                 parseMs, helperMs, helperRss, helperVer);
         }
-        if (output.MalformedRowCount > 0 || output.MissingChunkCount > 0 || output.EmittedElements != output.Elements.Count) {
+        if (output.MalformedRowCount > 0 || output.MissingChunkCount > 0 || output.EmittedElements != output.Elements.Count
+            || double.IsNaN(output.MesherLinearDeflectionFt) || double.IsInfinity(output.MesherLinearDeflectionFt)
+            || output.MesherLinearDeflectionFt < 0.0 || output.MesherLinearDeflectionFt > MaxDeclaredMesherDeflectionFt) {
             return FailedExtraction(fileSha, rawBytes.LongLength, output.Schema, "ifc-helper-corrupt-output",
-                "Packaged IfcOpenShell helper manifest had malformed, missing, or truncated rows; falling back to native Revit.",
+                "Packaged IfcOpenShell helper manifest had malformed, missing, truncated, or invalid deflection metadata; falling back to native Revit.",
                 parseMs, helperMs, helperRss, helperVer);
         }
         if (output.AcquiredElements == 0) {
@@ -635,67 +652,39 @@ public static class IfcDirectReconciler {
 
         return new FileExtractionResult(
             true, IfcIngestRoute.IfcOpenShellHelper, fileSha, rawBytes.LongLength, output.Schema, helperVer,
-            null, null, extractedMap, parseMs, helperMs, helperRss);
+            null, null, extractedMap, parseMs, helperMs, helperRss, output.MesherLinearDeflectionFt);
     }
 
-    private static bool TryVerifyIfcToLinkFrame(
+    private static bool TryVerifyIdentityFrame(
         IReadOnlyList<(IfcDirectPendingElement Pending, ExtractedGeometry Geom)> matched,
-        out Vec3 shift,
+        double mesherLinearDeflectionFt,
         out string? error
     ) {
-        shift = default;
         error = null;
         if (matched.Count == 0) {
-            error = "No elements matched for IFC-to-link frame verification.";
+            error = "No elements matched for IFC-to-link identity frame verification.";
             return false;
         }
 
-        var dxs = new double[matched.Count];
-        var dys = new double[matched.Count];
-        var dzs = new double[matched.Count];
+        // Strict identity IFC-to-link verification ONLY: never infer or apply a shift/rotation from boxes.
         for (var i = 0; i < matched.Count; i++) {
             var nb = matched[i].Pending.LocalBounds;
             var ib = matched[i].Geom.LocalBox;
-            dxs[i] = 0.5 * ((nb.MinX + nb.MaxX) - (ib.MinX + ib.MaxX));
-            dys[i] = 0.5 * ((nb.MinY + nb.MaxY) - (ib.MinY + ib.MaxY));
-            dzs[i] = 0.5 * ((nb.MinZ + nb.MaxZ) - (ib.MinZ + ib.MaxZ));
-        }
-        Array.Sort(dxs);
-        Array.Sort(dys);
-        Array.Sort(dzs);
-        var med = new Vec3(dxs[dxs.Length / 2], dys[dys.Length / 2], dzs[dzs.Length / 2]);
-        var hasNonZeroShift = Math.Abs(med.X) > IdentityShiftToleranceFt
-            || Math.Abs(med.Y) > IdentityShiftToleranceFt
-            || Math.Abs(med.Z) > IdentityShiftToleranceFt;
-
-        // Never invent a non-zero translation offset from a single element; require >=2 agreeing elements.
-        if (hasNonZeroShift && matched.Count < 2) {
-            error = "Non-zero IFC-to-link origin offset cannot be verified from a single element; falling back to native Revit.";
-            return false;
-        }
-
-        for (var i = 0; i < matched.Count; i++) {
-            var nb = matched[i].Pending.LocalBounds;
-            var ib = hasNonZeroShift ? ShiftBox(matched[i].Geom.LocalBox, med) : matched[i].Geom.LocalBox;
-            var errMinX = Math.Abs(nb.MinX - ib.MinX);
-            var errMinY = Math.Abs(nb.MinY - ib.MinY);
-            var errMinZ = Math.Abs(nb.MinZ - ib.MinZ);
-            var errMaxX = Math.Abs(nb.MaxX - ib.MaxX);
-            var errMaxY = Math.Abs(nb.MaxY - ib.MaxY);
-            var errMaxZ = Math.Abs(nb.MaxZ - ib.MaxZ);
-            var maxFaceErr = Math.Max(Math.Max(Math.Max(errMinX, errMaxX), Math.Max(errMinY, errMaxY)), Math.Max(errMinZ, errMaxZ));
-            var tol = hasNonZeroShift ? FrameConsistencyToleranceFt : BoundsVerificationToleranceFt;
+            var maxFaceErr = Math.Max(
+                Math.Max(Math.Max(Math.Abs(nb.MinX - ib.MinX), Math.Abs(nb.MaxX - ib.MaxX)),
+                         Math.Max(Math.Abs(nb.MinY - ib.MinY), Math.Abs(nb.MaxY - ib.MaxY))),
+                Math.Max(Math.Abs(nb.MinZ - ib.MinZ), Math.Abs(nb.MaxZ - ib.MaxZ)));
+            var tol = RepresentationBoundsToleranceFt(nb, mesherLinearDeflectionFt);
             if (maxFaceErr > tol) {
-                error = $"External IFC local bounds differed from Revit link bounds by {maxFaceErr:F4} ft (exceeds {tol:F4} ft verification limit); falling back to native Revit.";
+                error = $"External IFC local bounds differed from Revit link bounds at identity by {maxFaceErr:G4} ft (exceeds representation precision bound {tol:G4} ft); falling back to native Revit without inventing a shift.";
                 return false;
             }
         }
 
-        shift = hasNonZeroShift ? med : default;
         return true;
     }
 
-    private static string? ValidateInputs(
+    private static (string Code, string Message)? ValidateInputs(
         SpaceObservationSnapshot snapshot,
         IfcDirectStagingManifest? manifest,
         out Dictionary<Placement, PlacedSourceSnapshot> sourceMap,
@@ -705,15 +694,15 @@ public static class IfcDirectReconciler {
         framesByPlacement = new Dictionary<Placement, Frame3>();
 
         if (SpaceReplay.SnapshotDefect(snapshot) is { } snapDefect)
-            return $"Base native snapshot is invalid: {snapDefect}";
+            return ("ifc-manifest-invalid", $"Base native snapshot is invalid: {snapDefect}");
         if (manifest is null || manifest.SchemaVersion != SpaceReplayProtocol.SchemaVersion)
-            return "Private direct-IFC staging manifest is missing or has an unsupported schema version.";
+            return ("ifc-manifest-invalid", "Private direct-IFC staging manifest is missing or has an unsupported schema version.");
         if (manifest.HostDocumentKey != snapshot.Basis.HostDocumentKey
             || manifest.HostFence != snapshot.Basis.Fence
             || manifest.HostRevision != snapshot.Basis.Revision)
-            return "Private direct-IFC staging manifest does not match the native snapshot's host basis.";
+            return ("ifc-manifest-invalid", "Private direct-IFC staging manifest does not match the native snapshot's host basis.");
         if (manifest.Sources is not { Count: > 0 })
-            return "Private direct-IFC staging manifest has no IFC sources to reconcile.";
+            return ("ifc-manifest-invalid", "Private direct-IFC staging manifest has no IFC sources to reconcile.");
 
         var basisByPlacement = snapshot.Basis.Sources.ToDictionary(s => s.Placement);
         foreach (var src in snapshot.Sources) sourceMap[src.Placement] = src;
@@ -721,43 +710,70 @@ public static class IfcDirectReconciler {
         var seenPlacements = new HashSet<Placement>();
         foreach (var binding in manifest.Sources) {
             if (binding is null || binding.Placement is null || string.IsNullOrWhiteSpace(binding.Placement.LinkUniqueId))
-                return "Direct-IFC source binding is missing a valid link placement.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding is missing a valid link placement.");
             if (!seenPlacements.Add(binding.Placement))
-                return "Direct-IFC staging manifest lists a duplicate placement.";
+                return ("ifc-manifest-invalid", "Direct-IFC staging manifest lists a duplicate placement.");
             if (!basisByPlacement.TryGetValue(binding.Placement, out var obs) || obs.Availability != SceneSourceState.Loaded)
-                return "Direct-IFC source binding does not match a loaded source in the native EvidenceBasis.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding does not match a loaded source in the native EvidenceBasis.");
             if (!sourceMap.TryGetValue(binding.Placement, out var placedSrc))
-                return "Direct-IFC source binding has no matching PlacedSourceSnapshot.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding has no matching PlacedSourceSnapshot.");
             if (obs.DocumentKey != binding.LinkDocumentKey
                 || obs.Revision.Kind != RevisionKind.Observed
                 || obs.Revision.ChangeRevision != binding.LinkChangeRevision
                 || obs.Revision.Opening != binding.LinkFence)
-                return "Direct-IFC source binding does not match the native EvidenceBasis opening or revision.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding does not match the native EvidenceBasis opening or revision.");
             if (binding.ToHost is not { Count: 16 } || !Frame3.TryFromMatrix(binding.ToHost, out var frame) || !frame.IsRigid)
-                return "Direct-IFC source binding transform is not a valid rigid 4x4 matrix.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding transform is not a valid rigid 4x4 matrix.");
             if (obs.ToHost is not { Count: 16 } || !MatricesEqual(obs.ToHost, binding.ToHost))
-                return "Direct-IFC source binding transform disagrees with the native EvidenceBasis transform.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding transform disagrees with the native EvidenceBasis transform.");
             framesByPlacement[binding.Placement] = frame;
 
+            if (!binding.IfcToLinkIdentityAttested)
+                return ("ifc-frame-unattested", "Direct-IFC source binding lacks independent Revit attestation of identity IFC-to-link coordinate frame.");
             if (binding.Elements is not { Count: > 0 })
-                return "Direct-IFC source binding has zero pending elements.";
+                return ("ifc-manifest-invalid", "Direct-IFC source binding has zero pending elements.");
 
             var nativeEls = placedSrc.Elements.ToDictionary(e => e.SubjectUniqueId, StringComparer.Ordinal);
             var seenUids = new HashSet<string>(StringComparer.Ordinal);
             var seenGids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var el in binding.Elements) {
                 if (el is null || string.IsNullOrWhiteSpace(el.SubjectUniqueId) || string.IsNullOrWhiteSpace(el.IfcGlobalId))
-                    return "Direct-IFC pending element is missing Revit UniqueId or IFC GlobalId.";
+                    return ("ifc-manifest-invalid", "Direct-IFC pending element is missing Revit UniqueId or IFC GlobalId.");
                 if (!seenUids.Add(el.SubjectUniqueId))
-                    return "Direct-IFC source binding contains duplicate Revit UniqueIds.";
+                    return ("ifc-manifest-invalid", "Direct-IFC source binding contains duplicate Revit UniqueIds.");
                 if (!seenGids.Add(el.IfcGlobalId))
-                    return "Direct-IFC source binding contains duplicate IFC GlobalIds.";
+                    return ("ifc-manifest-invalid", "Direct-IFC source binding contains duplicate IFC GlobalIds.");
                 if (!BoxCoverage.IsValid(el.LocalBounds) || !BoxCoverage.IsValid(el.HostBounds))
-                    return "Direct-IFC pending element has invalid native bounds.";
+                    return ("ifc-manifest-invalid", "Direct-IFC pending element has invalid native bounds.");
                 if (!nativeEls.TryGetValue(el.SubjectUniqueId, out var nativeEl) || nativeEl.ElementId != el.ElementId)
-                    return "Direct-IFC pending element does not match the native snapshot's element inventory.";
+                    return ("ifc-manifest-invalid", "Direct-IFC pending element does not match the native snapshot's element inventory.");
+                if (nativeEl.Outcome != AcquisitionOutcome.Approximate || !string.IsNullOrEmpty(nativeEl.ChunkSha256))
+                    return ("ifc-manifest-invalid", "Direct-IFC pending element does not correspond to a pending approximate element in the native snapshot.");
             }
         }
+
+        // Reverse reconciliation from Revit's native pending inventory: EVERY pending IfcLink placement
+        // and EVERY pending IfcLink element row in the native snapshot MUST be explicitly present in the manifest.
+        var manifestUidsByPlacement = manifest.Sources.ToDictionary(
+            b => b.Placement,
+            b => new HashSet<string>(b.Elements.Select(e => e.SubjectUniqueId), StringComparer.Ordinal));
+        foreach (var src in snapshot.Sources) {
+            if (src.Kind != SourceKind.IfcLink) continue;
+            var pendingInNative = src.Elements
+                .Where(e => e.Outcome == AcquisitionOutcome.Approximate
+                    && string.IsNullOrEmpty(e.ChunkSha256)
+                    && e.Run is null
+                    && e.OrientedBox is null)
+                .ToArray();
+            if (pendingInNative.Length == 0) continue;
+            if (!manifestUidsByPlacement.TryGetValue(src.Placement, out var manifestUids))
+                return ("ifc-placement-omitted", "Native snapshot has a pending IFC link placement omitted from the private direct-IFC manifest.");
+            foreach (var pendingEl in pendingInNative) {
+                if (!manifestUids.Contains(pendingEl.SubjectUniqueId))
+                    return ("ifc-row-omitted", "Native snapshot has a pending IFC link element row omitted from the private direct-IFC manifest.");
+            }
+        }
+
         return null;
     }
 
@@ -766,9 +782,8 @@ public static class IfcDirectReconciler {
         foreach (var b in group)
             foreach (var el in b.Elements)
                 box = box.Union(el.LocalBounds);
-        // Generous margin on helper pre-filter so a small IFC-to-link origin translation never clips a valid element;
-        // exact per-element reconciliation and frame verification still run afterwards.
-        return box.MinX <= box.MaxX ? [box.Expand(1000.0)] : [];
+        // Expand ONLY by the representation precision bound (identity frame only; never a guessed shift margin).
+        return box.MinX <= box.MaxX ? [box.Expand(RepresentationBoundsToleranceFt(box, 0.001 / 0.3048))] : [];
     }
 
     private static bool MatricesEqual(IReadOnlyList<double> a, IReadOnlyList<double> b) {
@@ -776,18 +791,6 @@ public static class IfcDirectReconciler {
             if (Math.Abs(a[i] - b[i]) > 1e-6) return false;
         return true;
     }
-
-    private static Triangle3[] ShiftTriangles(Triangle3[] src, Vec3 d) {
-        var dst = new Triangle3[src.Length];
-        for (var i = 0; i < src.Length; i++) {
-            var t = src[i];
-            dst[i] = new Triangle3(t.A + d, t.B + d, t.C + d);
-        }
-        return dst;
-    }
-
-    private static Aabb ShiftBox(Aabb b, Vec3 d) =>
-        new(b.MinX + d.X, b.MinY + d.Y, b.MinZ + d.Z, b.MaxX + d.X, b.MaxY + d.Y, b.MaxZ + d.Z);
 
     private static FileExtractionResult FailedExtraction(
         string? sha, long bytes, string? schema, string fallbackReason, string detail,

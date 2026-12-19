@@ -20,6 +20,7 @@ from pathlib import Path
 PROTOCOL_VERSION = 1
 HELPER_VERSION = "pe-ifc-helper/1"
 METERS_PER_FOOT = 0.3048
+MESHER_LINEAR_DEFLECTION_M = 0.001
 MAX_THREADS = 6
 MAX_TIMEOUT_SECONDS = 120.0
 
@@ -257,6 +258,7 @@ def main(argv: list[str]) -> int:
     settings = ifcopenshell.geom.settings()
     settings.set("use-world-coords", True)
     settings.set("disable-opening-subtractions", False)
+    settings.set("mesher-linear-deflection", MESHER_LINEAR_DEFLECTION_M)
 
     t1 = time.perf_counter()
     try:
@@ -363,6 +365,7 @@ def main(argv: list[str]) -> int:
         "protocolVersion": PROTOCOL_VERSION,
         "helperVersion": HELPER_VERSION,
         "ifcOpenShellVersion": getattr(ifcopenshell, "version", "unknown"),
+        "mesherLinearDeflectionFt": MESHER_LINEAR_DEFLECTION_M / METERS_PER_FOOT,
         "fileSha256": file_sha,
         "fileBytes": file_bytes,
         "schema": str(getattr(model, "schema", "UNKNOWN")),

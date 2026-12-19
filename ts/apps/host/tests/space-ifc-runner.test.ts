@@ -356,6 +356,7 @@ function stageRevitCapture(opts: {
           privateIfcPath: opts.pendingIfc.privateIfcPath,
           fileLength: length,
           fileLastWriteUtcTicks: 0,
+          ifcToLinkIdentityAttested: true,
           elements: opts.pendingIfc.elements.map((el) => ({
             elementId: el.elementId,
             subjectUniqueId: el.subjectUniqueId,
@@ -955,7 +956,9 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
         expect(dirContainsString(booted.stateDir, "p05-f05.ifc")).toBe(false);
         const helperScratch = join(booted.stateDir, "cache", "space-staging", ".ifc-helper");
         if (existsSync(helperScratch)) {
-          expect(readdirSync(helperScratch)).toEqual([]);
+          for (const runnerDir of readdirSync(helperScratch)) {
+            expect(readdirSync(join(helperScratch, runnerDir))).toEqual([]);
+          }
         }
       }
 
@@ -1143,9 +1146,16 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
       expect(committedAfterStale).toBe(0);
 
       // 2) Real IN-FLIGHT mid-extraction cancellation on real constructive IFC (p07-f25.ifc, ~8-10s helper run):
+      //    Plant a sibling run's scratch sentinel inside `<stagingRoot>/.ifc-helper/other-run-sentinel/keep.txt`.
       //    AbortController fires at 400 ms while pe_ifc_helper.py is actively extracting ->
-      //    MUST fail promptly with Refused("space.cancelled", 499), kill helper tree, leave .ifc-helper/ empty,
-      //    and commit ZERO rows to SQLite!
+      //    MUST fail promptly with Refused("space.cancelled", 499), kill helper tree, remove ONLY this Runner's
+      //    owned `runner-*` scratch dir while preserving `other-run-sentinel/keep.txt` intact, and commit ZERO rows!
+      const helperScratch = join(booted.stateDir, "cache", "space-staging", ".ifc-helper");
+      const siblingRunDir = join(helperScratch, "other-run-sentinel");
+      const siblingSentinel = join(siblingRunDir, "keep.txt");
+      mkdirSync(siblingRunDir, { recursive: true });
+      writeFileSync(siblingSentinel, "sibling-run-alive", "utf8");
+
       if (hasStagedHelper && existsSync(REAL_IFC2X3_SLOW)) {
         stateRef.linkRevision = 9;
         const slowCapture = stageRevitCapture({
@@ -1200,10 +1210,9 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
           }
           expect(elapsedMs).toBeLessThan(6_000);
           expect(existsSync(slowCapture.dir)).toBe(false);
-          const helperScratch = join(booted.stateDir, "cache", "space-staging", ".ifc-helper");
-          if (existsSync(helperScratch)) {
-            expect(readdirSync(helperScratch)).toEqual([]);
-          }
+          // Owned `runner-*` scratch MUST be removed, while sibling run's scratch MUST survive intact!
+          expect(readdirSync(helperScratch)).toEqual(["other-run-sentinel"]);
+          expect(readFileSync(siblingSentinel, "utf8")).toBe("sibling-run-alive");
           const committedAfterCancel = await runInHost(
             Effect.gen(function* () {
               return yield* (yield* SpaceObservations).committedThrough;
@@ -1216,6 +1225,17 @@ describe("single-world direct-IFC product path (ordinary answerSpace, zero fabri
       }
     } finally {
       await booted.cleanup();
+      // Even after full Runner shutdown, the sibling run's scratch files MUST still survive!
+      const siblingAfterShutdown = join(
+        booted.stateDir,
+        "cache",
+        "space-staging",
+        ".ifc-helper",
+        "other-run-sentinel",
+        "keep.txt",
+      );
+      expect(existsSync(siblingAfterShutdown)).toBe(true);
+      expect(readFileSync(siblingAfterShutdown, "utf8")).toBe("sibling-run-alive");
       rmSync(dir, { recursive: true, force: true });
     }
   }, 45_000);
