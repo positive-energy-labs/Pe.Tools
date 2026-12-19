@@ -83,6 +83,7 @@ import {
   timeProposeInspectSchema,
   timeProposeResultSchema,
   timeProposeSchema,
+  timeProposeStatusSchema,
 } from "./time-entries.ts";
 
 const familyRecordSchema =
@@ -326,6 +327,14 @@ export const httpRoutes = {
     "/pe/time/propose",
     timeProposeSchema,
     timeProposeResultSchema,
+    metadataWrite,
+    { principal: "human" },
+  ),
+  "time.propose.status": pe(
+    "POST",
+    "/pe/time/propose/status",
+    timeProposeStatusSchema,
+    timeDayStateSchema,
     metadataWrite,
     { principal: "human" },
   ),

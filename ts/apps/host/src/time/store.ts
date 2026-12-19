@@ -10,6 +10,7 @@ import {
   type TimeDraft,
   type TimeOutboxRow,
   type TimeOutcome,
+  type TimeReceipt,
 } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core/sha256";
 import type { CoreDb } from "@pe/host-core";
@@ -238,6 +239,7 @@ export function reserveOutbox(
     proposalId: null,
     reservedAt: now,
     finishedAt: null,
+    receipt: null,
   };
   tx.insert(kv)
     .values({
@@ -292,4 +294,27 @@ export function finishOutbox(
     .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
     .run();
   return "finished";
+}
+
+/** Records what a read-only lookup by the same key found. It never changes the send outcome and
+ * never makes a row sendable again. A receipt's proposal must match one already recorded. */
+export function recordReceipt(
+  tx: CoreDb,
+  key: string,
+  receipt: TimeReceipt,
+): "recorded" | "missing" | "mismatch" {
+  const row = tx
+    .select({ value: kv.value })
+    .from(kv)
+    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
+    .get();
+  const current = row && decode(timeOutboxRowSchema, row.value);
+  if (!current) return "missing";
+  if (receipt.found && current.proposalId !== null && current.proposalId !== receipt.proposalId)
+    return "mismatch";
+  tx.update(kv)
+    .set({ value: JSON.stringify(timeOutboxRowSchema.parse({ ...current, receipt })) })
+    .where(and(eq(kv.ns, timeNamespaces.outbox), eq(kv.key, key)))
+    .run();
+  return "recorded";
 }

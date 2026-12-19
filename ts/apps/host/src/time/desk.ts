@@ -38,9 +38,11 @@ import {
   finishOutbox,
   latestAcceptance,
   payloadDigestOf,
+  readAcceptance,
   readContext,
   readDraft,
   readOutbox,
+  recordReceipt,
   reserveOutbox,
   writeDraft,
   type Confirmation,
@@ -161,6 +163,16 @@ export interface TimeDelivery {
       readonly finish: (key: string, outcome: TimeOutcome) => void;
     },
   ) => Promise<TimeOutcome>;
+  /** Read-only lookup by the reservation's own key, scoped to the same verified person. Never
+   * sends. `found: false` does not prove a lost request never arrived. */
+  readonly checkProposal: (
+    gateway: string,
+    accepted: Accepted,
+    reservation: { key: string; index: number; person: string; week: string },
+  ) => Promise<
+    | { found: false }
+    | { found: true; proposalId: string; decision: "open" | "approved" | "rejected" }
+  >;
 }
 type Accepted = {
   acceptanceId: string;
@@ -443,6 +455,37 @@ export function timeDesk({ authority, readActivity, gateway, delivery }: TimeDes
       );
       const state = yield* read((db) => dayState(db, acceptance.day, acceptance.zone));
       return { outcome, state };
+    }),
+
+    /** Asks The Current what it holds under one reservation's key. Never re-sends. */
+    status: Effect.fn("Time.status")(function* (
+      identity: RequestIdentityValue,
+      { acceptanceId, index }: { acceptanceId: string; index: number },
+    ) {
+      yield* admit(localBrowser(identity));
+      const { origin, port } = yield* deliveryPorts();
+      const { acceptance, row } = yield* read((db) => {
+        const found = readAcceptance(db, acceptanceId);
+        const reservation = readOutbox(db, acceptanceId).find((r) => r.index === index);
+        return found && reservation
+          ? { acceptance: found, row: reservation }
+          : refused("time.no-reservation", 404, "Nothing was proposed for this entry.");
+      });
+      const { key, person, week } = row;
+      const answer = yield* fromDelivery(() =>
+        port.checkProposal(origin, accepted(acceptance), { key, index, person, week }),
+      );
+      const now = yield* Clock.currentTimeMillis;
+      return yield* tx("time.status", (db) => {
+        const result = recordReceipt(db, key, { ...answer, checkedAt: now });
+        if (result !== "recorded")
+          return refused(
+            `time.receipt-${result}`,
+            409,
+            "The Current answered with a different proposal than this entry recorded.",
+          );
+        return dayState(db, acceptance.day, acceptance.zone);
+      });
     }),
 
     /** Write-only for Pea. The answer is a constant shape that reveals nothing private. */

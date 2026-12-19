@@ -160,6 +160,17 @@ export const timeOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ambiguous") }),
   z.strictObject({ state: z.literal("refused") }),
 ]);
+/** A read-only lookup by the same key. Found is a confirmed receipt; only an approved decision
+ * means The Current posted the hours. Missing never proves the request did not arrive. */
+export const timeReceiptSchema = z.discriminatedUnion("found", [
+  z.strictObject({ found: z.literal(false), checkedAt: ms }),
+  z.strictObject({
+    found: z.literal(true),
+    checkedAt: ms,
+    proposalId: z.string().min(1).max(256),
+    decision: z.enum(["open", "approved", "rejected"]),
+  }),
+]);
 /** One reservation per accepted entry, written before any external call and never re-sent. */
 export const timeOutboxRowSchema = z.strictObject({
   key: z.string().min(1).max(256),
@@ -172,6 +183,7 @@ export const timeOutboxRowSchema = z.strictObject({
   proposalId: z.string().min(1).max(256).nullable(),
   reservedAt: ms,
   finishedAt: ms.nullable(),
+  receipt: timeReceiptSchema.nullable(),
 });
 
 export const timeDayRequestSchema = z.strictObject({ day, zone });
@@ -210,6 +222,10 @@ export const timeProposeSchema = z.strictObject({
   payloadDigest: digest,
   index: z.int().nonnegative().max(63),
   ...timeDestinationSchema.shape,
+});
+export const timeProposeStatusSchema = z.strictObject({
+  acceptanceId: z.uuid(),
+  index: z.int().nonnegative().max(63),
 });
 export const timeProposeResultSchema = z.strictObject({
   outcome: timeOutcomeSchema,
@@ -253,3 +269,4 @@ export type TimeDayState = z.output<typeof timeDayStateSchema>;
 export type TimeDestination = z.output<typeof timeDestinationSchema>;
 export type TimeOutcome = z.output<typeof timeOutcomeSchema>;
 export type TimeOutboxRow = z.output<typeof timeOutboxRowSchema>;
+export type TimeReceipt = z.output<typeof timeReceiptSchema>;

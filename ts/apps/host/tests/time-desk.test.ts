@@ -32,6 +32,7 @@ import {
   finishOutbox,
   readAcceptance,
   readOutbox,
+  recordReceipt,
   reserveOutbox,
   timeNamespaces,
   writeDraft,
@@ -378,7 +379,35 @@ effectTest(
         "reserved-already",
         "missing",
       ]);
+      // A status check records a receipt and never changes the send outcome or re-opens a send.
+      expect(
+        yield* failure(
+          desk.status(people.browser, { acceptanceId: acceptance.acceptanceId, index: 1 }),
+        ),
+      ).toEqual([503, "time.delivery-unavailable"]);
+      const receipts = yield* authority.tx("test.receipt", (tx) => [
+        recordReceipt(tx, key(0), {
+          found: true,
+          checkedAt: 11,
+          proposalId: "other",
+          decision: "open",
+        }),
+        recordReceipt(tx, key(1), { found: false, checkedAt: 12 }),
+        recordReceipt(tx, key(0), {
+          found: true,
+          checkedAt: 13,
+          proposalId: "proposal-9",
+          decision: "approved",
+        }),
+        recordReceipt(tx, "missing", { found: false, checkedAt: 14 }),
+        reserveOutbox(tx, { ...confirm, index: 1 }, key(1) + "-after-check", 15),
+      ]);
+      expect(receipts).toEqual(["mismatch", "recorded", "recorded", "missing", "reserved-already"]);
       const outbox = (yield* desk.day(people.browser, { day, zone })).outbox;
+      expect(outbox.map((row) => row.receipt)).toEqual([
+        { found: true, checkedAt: 13, proposalId: "proposal-9", decision: "approved" },
+        { found: false, checkedAt: 12 },
+      ]);
       expect(outbox.map((row) => [row.index, row.state, row.proposalId])).toEqual([
         [0, "proposed", "proposal-9"],
         [1, "ambiguous", null],

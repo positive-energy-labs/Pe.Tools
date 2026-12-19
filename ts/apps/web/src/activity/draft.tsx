@@ -58,7 +58,8 @@ type TimeRoute =
   | "time.draft.save"
   | "time.accept"
   | "time.propose.inspect"
-  | "time.propose";
+  | "time.propose"
+  | "time.propose.status";
 
 /** One door for every time route. A refusal keeps its code and fixed words; nothing else. */
 async function send<T>(
@@ -729,6 +730,26 @@ function Accepted(p: {
               </span>
               <span className="min-w-0 wrap-anywhere">{entry.detail}</span>
               <Delivery row={row} />
+              {row && (
+                <Button
+                  kind="quiet"
+                  label={`Check status of entry ${index + 1}`}
+                  hint="Looks the proposal up in The Current by its own key. Never sends it again."
+                  busy={busy === `status-${index}`}
+                  onPress={() =>
+                    void run(
+                      `status-${index}`,
+                      () =>
+                        send(
+                          "time.propose.status",
+                          { acceptanceId: acceptance.acceptanceId, index },
+                          timeDayStateSchema,
+                        ),
+                      p.adopt,
+                    )
+                  }
+                />
+              )}
               {destination && !row && p.current && (
                 <Button
                   kind="framed"
@@ -795,17 +816,35 @@ function Accepted(p: {
 
 function Delivery({ row }: { row: TimeOutboxRow | undefined }): ReactNode {
   if (!row) return null;
-  const words: Record<TimeOutboxRow["state"], string> = {
-    proposing:
-      "Sending, or uncertain if the Host stopped. Check The Current; it will not be sent again.",
-    proposed: "Proposed. Waiting for your yes in The Current. Not posted.",
-    ambiguous: "Uncertain. Check The Current before anything else; it will not be sent again.",
+  const sent: Record<TimeOutboxRow["state"], string> = {
+    proposing: "Sending, or uncertain if the Host stopped. It will not be sent again.",
+    proposed: "Proposed. The Current replied with this proposal.",
+    ambiguous: "Uncertain whether The Current received it. It will not be sent again.",
     refused: "The Current refused this proposal. Nothing was posted.",
   };
+  const receipt = row.receipt;
+  const checked = !receipt
+    ? row.state === "proposed"
+      ? "Waiting for your yes in The Current. Not posted."
+      : "Check status to look it up by its key."
+    : !receipt.found
+      ? "Not found by its key. That does not prove it never arrived."
+      : receipt.decision === "approved"
+        ? "Approved in The Current: the hours are posted."
+        : receipt.decision === "rejected"
+          ? "Rejected in The Current. Nothing was posted."
+          : "The Current holds it, waiting for your yes. Not posted.";
+  const posted = receipt?.found && receipt.decision === "approved";
   return (
-    <span data-time-outbox={row.state} data-tone={row.state === "proposed" ? undefined : "caution"}>
-      {words[row.state]}
-      {row.proposalId && <span className="font-mono"> {row.proposalId}</span>}
+    <span
+      data-time-outbox={row.state}
+      data-time-receipt={receipt ? (receipt.found ? receipt.decision : "missing") : "unchecked"}
+      data-tone={posted || (row.state === "proposed" && !receipt) ? undefined : "caution"}
+    >
+      {sent[row.state]} {checked}
+      {(receipt?.found ? receipt.proposalId : row.proposalId) && (
+        <span className="font-mono"> {receipt?.found ? receipt.proposalId : row.proposalId}</span>
+      )}
     </span>
   );
 }
