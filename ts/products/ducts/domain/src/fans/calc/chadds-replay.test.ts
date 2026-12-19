@@ -1041,7 +1041,8 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
     const firm = {
       ...FIRM_SEED,
       version: `replay-${gapIn}`,
-      criteria: { ...FIRM_SEED.criteria, autoJoinGapIn: gapIn },
+      // FC-4's partner sits 2.575 in off-axis; this replay varies only the gap, so it admits that offset.
+      criteria: { ...FIRM_SEED.criteria, autoJoinGapIn: gapIn, maxLateralOffsetIn: 3 },
     };
     const inputs = resolveInputs({
       snapshot: cap,
@@ -1067,7 +1068,7 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
       (n) =>
         n.kind === "auto-join" &&
         n.text.includes(
-          "across 3.954 in (axial -3.000 in overlap, lateral 2.575 in), default ≤4 in",
+          "across 3.954 in (axial -3.000 in overlap, lateral 2.575 in), default ≤4 in, lateral ≤3 in",
         ),
     ),
   ).toBe(true);
@@ -1111,7 +1112,10 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   // Outside-read eligible partner report preserved at both 4 in and 3 in.
   const g = graphOf(fc4Only);
   const unit = g.byId.get(6034271)!;
-  const walkAt4 = walkFrom(g, unit, 3, { roster: [], criteria: { autoJoinGapIn: 4 } });
+  const walkAt4 = walkFrom(g, unit, 3, {
+    roster: [],
+    criteria: { autoJoinGapIn: 4, maxLateralOffsetIn: 3 },
+  });
   expect(walkAt4.autoJoins).toEqual([]);
   expect([...walkAt4.blockers.values()][0]!.detail).toContain("6404729:4");
   expect([...walkAt4.blockers.values()][0]!.detail).toContain("unavailable outside this read");
