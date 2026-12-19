@@ -77,11 +77,15 @@ export function staticSpaLayer(
             asset &&
             (representation.status === 200 || representation.status === 206) &&
             !representation.headers["content-type"]?.startsWith("text/html");
-          return HttpServerResponse.setHeader(
+          const cached = HttpServerResponse.setHeader(
             response,
             "cache-control",
             immutable ? "public, max-age=31536000, immutable" : "no-cache",
           );
+          const policy = appRouteByPath(
+            new URL(request.url, "http://host").pathname,
+          )?.referrerPolicy;
+          return policy ? HttpServerResponse.setHeader(cached, "referrer-policy", policy) : cached;
         });
       if (!refused) return HttpRouter.add("GET", "/*", serveWeb);
       // One fallback dispatcher: API/control requests never compete with the SPA wildcard.

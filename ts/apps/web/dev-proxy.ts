@@ -1,5 +1,5 @@
 import { resourceReadingSchema } from "@pe/product-catalog/contracts";
-import { FEED_PATH } from "@pe/host-contracts/agent";
+import { appRouteByPath, FEED_PATH } from "@pe/host-contracts/agent";
 import { request, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
@@ -284,6 +284,11 @@ async function checkoutMiddleware(
   const target = process.env[hostProcessIdentity.hostBaseUrlVariable];
   const readOnly = readHostCheckout() !== undefined;
   const navigation = isAppNavigation(req);
+  // Vite and TanStack keep headers set before them, so the Activity document leaves with its policy.
+  const referrerPolicy =
+    navigation &&
+    appRouteByPath(new URL(req.url ?? "/", "http://checkout").pathname)?.referrerPolicy;
+  if (referrerPolicy) res.setHeader("referrer-policy", referrerPolicy);
   // This middleware owns every host door in borrowed mode, before Vite's general proxy.
   if (readOnly && !navigation && BORROWED_HOST_DOOR_RE.test(req.url ?? "")) {
     try {
