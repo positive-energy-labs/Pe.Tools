@@ -128,11 +128,13 @@ internal sealed class DuctEvidenceModel(Document doc) : IDuctEvidenceModel {
             .Append("/to=").Append(string.Join("|", DuctSnapshots.Peers(c).Select(o => $"{o.Owner.Id.Value()}:{o.Id}").OrderBy(k => k, StringComparer.Ordinal)));
         // A unit's port that is in no system is picked by the system of each connector joined to it (DuctFanAssigner.Port).
         // Peer ids and the system's member set cannot say which connector of a multiport partner is in the system, so
-        // each partner connector's own system is read here through the assigner's own Partners and SystemOf, so the
-        // evidence is the input the decision uses (a system Revit fails to report reads as none, for both).
+        // each partner connector (the assigner's own Partners) is read here with its own system. A partner in no system
+        // reads as an empty system; a system Revit fails to report throws, so the whole port reading is unreadable (Read)
+        // and refuses wherever a door needs it, never matching "none" (decision.md §2). The assigner refuses the same
+        // failure itself (DuctFanAssigner.SystemOf).
         if (DuctSnapshots.CategoryOf(c.Owner) == BuiltInCategory.OST_MechanicalEquipment)
             text.Append("/partners=").Append(string.Join("|", DuctFanAssigner.Partners(c)
-                .Select(p => $"{p.Owner.Id.Value()}:{p.Id}@{DuctFanAssigner.SystemOf(p)}").OrderBy(k => k, StringComparer.Ordinal)));
+                .Select(p => $"{p.Owner.Id.Value()}:{p.Id}@{p.MEPSystem?.Id.Value()}").OrderBy(k => k, StringComparer.Ordinal)));
         if (DuctSnapshots.CategoryOf(c.Owner) == BuiltInCategory.OST_DuctTerminal)
             text.Append("/assigned=").Append(c.AssignedDuctLossMethod).Append(':').Append(Raw(c.AssignedPressureDrop));
         return text.ToString();

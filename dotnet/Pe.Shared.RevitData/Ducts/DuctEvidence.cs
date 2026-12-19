@@ -272,7 +272,8 @@ public static class DuctEvidenceScope {
                 Fact($"port:{id}:{p.Index}", p.Reading);
                 Fact($"flow:{id}:{p.Index}", p.Flow);
                 if (p.System is { } system) systems.Add(system);
-                if (p.Peers is null) omissions.Add($"port:{id}:{p.Index}: its connected elements could not be read");
+                // A walk omission, not a reading's: the read's reach is unknown, so it refuses whatever the door needs.
+                if (p.Peers is null) omissions.Add($"walk: the elements connected to port:{id}:{p.Index} could not be read");
             }
             return e;
         }
@@ -444,7 +445,12 @@ public static class DuctEvidenceJudge {
                 Add(DuctGuardCodes.EvidenceAltered, at, "the evidence does not match its digest; it was truncated or changed after the read");
                 continue;
             }
-            foreach (var omission in r.Omissions) Add(DuctGuardCodes.EvidenceIncomplete, at, omission);
+            // A reading the read could not take is judged where the door needs it (evidence-unusable below); an
+            // unreadable reading of a subject this write does not depend on, such as a port of another class on an
+            // assignment's unit, cannot block it. Every other omission (truncation, an unread walk) refuses.
+            var unreadable = r.Facts.Where(f => f?.State == DuctEvidence.Unreadable).Select(f => f.Subject + ": ").ToList();
+            foreach (var omission in r.Omissions.Where(o => !unreadable.Any(u => o.StartsWith(u, StringComparison.Ordinal))))
+                Add(DuctGuardCodes.EvidenceIncomplete, at, omission);
             if (r.Opening is null) Add(DuctGuardCodes.DocumentUnavailable, at, "the read could not identify its document");
             if (r.Bounds != DuctEvidence.Authoritative)
                 Add(DuctGuardCodes.BoundsMismatch, at,

@@ -160,7 +160,7 @@ public static class DuctFanAssigner {
             throw new Refused($"{Label(unit)} is {unit.Category?.Name ?? "no category"}, not mechanical equipment");
         var ports = DuctSnapshots.HvacConnectors(unit).Where(c => c.ConnectorType == ConnectorType.End).ToList();
         if (ports.Count == 0) throw new Refused($"{Label(unit)} has no duct connector");
-        var sameClass = ports.Where(c => Try(() => (DuctSystemType?)c.DuctSystemType) == system.SystemType).ToList();
+        var sameClass = ports.Where(c => ClassOf(c) == system.SystemType).ToList();
         if (sameClass.Count == 0)
             throw new Refused($"{Label(unit)} has no {Word(system.SystemType)} port (its ports are {string.Join(", ", ports.Select(c => Word(c.DuctSystemType)).Distinct())}); {system.Name} is {Word(system.SystemType)}");
         var members = sameClass.Where(c => SystemOf(c) == system.Id.Value()).ToList();
@@ -203,7 +203,26 @@ public static class DuctFanAssigner {
     internal static IEnumerable<Connector> Partners(Connector c) =>
         c.IsConnected ? c.AllRefs.Cast<Connector>().Where(r => r.Owner.Id != c.Owner.Id) : [];
 
-    internal static long? SystemOf(Connector c) => Try(() => c.MEPSystem?.Id.Value());
+    /// <summary>
+    ///     The system <paramref name="c" /> is in, or null when it is in none. Revit failing to say is not "none": the
+    ///     port could then be neither picked nor proven unrelated, so the assignment refuses (raze MAP R4, decision.md §3).
+    /// </summary>
+    internal static long? SystemOf(Connector c) {
+        try {
+            return c.MEPSystem?.Id.Value();
+        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+            throw new Refused($"Revit could not say which system connector {c.Owner.Id.Value()}:{c.Id} is in ({ex.Message}), so the port can be neither picked nor proven unrelated; read the model again or pick the base in Revit");
+        }
+    }
+
+    /// <summary>The port's air classification; a classification Revit fails to give refuses, never reads as another class.</summary>
+    private static DuctSystemType ClassOf(Connector c) {
+        try {
+            return c.DuctSystemType;
+        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+            throw new Refused($"Revit could not give connector {c.Owner.Id.Value()}:{c.Id}'s air classification ({ex.Message}), so it cannot be proven unrelated; read the model again or pick the base in Revit");
+        }
+    }
 
     /// <summary>The firm tag (PE_G___TagInstance), else Mark, else the type name, with the id.</summary>
     private static string Label(Element e) {

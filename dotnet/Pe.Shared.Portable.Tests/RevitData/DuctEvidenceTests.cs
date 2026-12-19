@@ -136,6 +136,31 @@ public sealed class DuctEvidenceTests {
     }
 
     [Test]
+    public void A_failed_partner_lookup_is_unreadable_not_none_and_refuses_only_where_the_door_needs_it() {
+        // Unit 100: port 0 is the assignment's class (a subject), port 1 another class (not one). A partner in no system
+        // reads as "none", a value; Revit failing to say reads as unreadable.
+        var systemsRead = new DuctEvidenceRoots([], [1, 2, 3], [50], [], Walk: true, Continue: false);
+        string[] assign = ["system:50", "port:100:0"];
+        IReadOnlyList<DuctGuardFinding> Assign(Graph proposal, Graph live) =>
+            DuctEvidenceJudge.Judge(new DuctWriteExpect([Read(proposal, systemsRead)]), Opening, Store, DuctEvidenceScope.Subjects(live, assign));
+        var none = Model().PartnerSystem(100, 0, null);
+        var failed = Model().PartnerSystem(100, 0, null, failing: true);
+        Assert.That(Assign(none, none), Is.Empty, "control: a partner in no system, read the same both times");
+        Assert.That(Codes(Assign(none, Model().PartnerSystem(100, 0, 50))), Is.EqualTo($"{DuctGuardCodes.EvidenceStale}@port:100:0"),
+            "none and a system differ");
+        Assert.That(Codes(Assign(none, failed)), Does.Contain($"{DuctGuardCodes.ScopeIncomplete}@scope"), "a failing live lookup never matches none");
+        Assert.That(Codes(Assign(failed, none)), Is.EqualTo($"{DuctGuardCodes.EvidenceUnusable}@port:100:0"),
+            "a proposal that could not read the required port cannot support the decision");
+
+        // The unrelated port failing, in the proposal and now, does not block the assignment...
+        var unrelated = none.PartnerSystem(100, 1, null, failing: true);
+        Assert.That(Assign(unrelated, unrelated), Is.Empty);
+        // ...but a fan static on the unit walks every port of it, so there the same failure refuses.
+        var fan = Codes(Judge(unrelated, NearFanStatic, FromRead(unrelated)));
+        Assert.That(fan, Does.Contain($"{DuctGuardCodes.EvidenceUnusable}@port:100:1").And.Contain($"{DuctGuardCodes.ScopeIncomplete}@scope"));
+    }
+
+    [Test]
     public void The_products_systems_read_covers_a_heal_of_its_own_ends() {
         // The product heals only ends of its `systems` read (heal.ts takes ends from the read's nodes and segments), and
         // that read is sealed from the system's members (DuctSnapshots.Evidence). DuctWritePreflight.Roots(heal) walks
@@ -162,7 +187,8 @@ public sealed class DuctEvidenceTests {
         var unreadableRead = Read(broken, heal);
         Assert.That(unreadableRead.Omissions, Has.Some.StartsWith("element:2:"));
         var refused = Judge(Model(), heal, unreadableRead);
-        Assert.That(refused.Select(f => f.Code), Does.Contain(DuctGuardCodes.EvidenceIncomplete).And.Contain(DuctGuardCodes.EvidenceUnusable), Codes(refused));
+        // The required element the read could not take refuses once, where the door needs it.
+        Assert.That(Codes(refused), Is.EqualTo($"{DuctGuardCodes.EvidenceUnusable}@element:2"));
         var liveBroken = Judge(broken, heal, Read(Model(), heal));
         Assert.That(liveBroken.Select(f => f.Code), Does.Contain(DuctGuardCodes.ScopeIncomplete), Codes(liveBroken));
     }
@@ -238,7 +264,7 @@ public sealed class DuctEvidenceTests {
     ///     the way Revit's bounding-box collector and vacant-connector check answer them.
     /// </summary>
     private sealed class Graph : IDuctEvidenceModel {
-        private sealed record Port(int Index, (double X, double Y, double Z) At, long[] Peers, long? System, string? Flow);
+        private sealed record Port(int Index, (double X, double Y, double Z) At, long[] Peers, long? System, string? Flow, string Partners = "", bool Broken = false);
         private sealed record Node(long Id, bool Passes, long? Type, long? Cohort, string Text, List<Port> Ports, bool Broken = false);
         private readonly Dictionary<long, Node> nodes = new();
         private readonly Dictionary<long, string> systems = new();
@@ -276,13 +302,21 @@ public sealed class DuctEvidenceTests {
             return this;
         }
 
+        /// <summary>The system of the connector joined to a port, as the Revit reading binds it: null is a partner in no system; failing is Revit refusing to say.</summary>
+        public Graph PartnerSystem(long id, int index, long? system, bool failing = false) {
+            var n = this.nodes[id];
+            this.nodes[id] = n with { Ports = n.Ports.Select(p => p.Index == index ? p with { Partners = $"@{system}", Broken = failing } : p).ToList() };
+            return this;
+        }
+
         public DuctEvidenceElement? Element(long id) =>
             !this.nodes.TryGetValue(id, out var n)
                 ? null
                 : new DuctEvidenceElement(id, n.Passes, n.Type, n.Cohort,
                     n.Broken ? DuctReading.Failed("Revit refused the read") : DuctReading.Value(n.Text),
                     n.Ports.Select(p => new DuctEvidencePort(p.Index,
-                        DuctReading.Value($"{p.At}/{string.Join("|", p.Peers)}/{p.System}"),
+                        p.Broken ? DuctReading.Failed("Revit could not say which system a partner connector is in")
+                            : DuctReading.Value($"{p.At}/{string.Join("|", p.Peers)}/{p.System}/partners={p.Partners}"),
                         p.Flow is null ? DuctReading.Withhold("network-based calculations") : DuctReading.Value(p.Flow),
                         p.Peers, p.System)).ToList());
 
