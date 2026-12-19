@@ -93,6 +93,7 @@ export * from "./places.ts";
 export * from "./shell-state.ts";
 export * from "./shell-timeline.ts";
 export * from "./shell-activity.ts";
+export * from "./time-entries.ts";
 
 export { receiptStates, retainedAttempt } from "./action-receipts.ts";
 export { type CallPolicy } from "./call-policy.ts";

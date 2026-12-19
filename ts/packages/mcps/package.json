@@ -22,6 +22,7 @@
       "import": "./src/index.ts"
     },
     "./server": "./src/server.ts",
+    "./aperture": "./src/aperture.ts",
     "./build": "./scripts/stage-liteparse.ts",
     "./llama-parse": "./src/shared/llama-parse.ts",
     "./llama-key": "./src/shared/llama-key.ts",
