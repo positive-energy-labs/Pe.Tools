@@ -392,6 +392,26 @@ try {
     ],
   );
   assert.deepEqual(saved.contextIds, [built.context[0].id]);
+  // review-2 S1: typed hours are the person's, not the Host's floor. 0.25 h on Mail claims more
+  // than was measured, and the view says by how much instead of claiming none does.
+  const excess = 25 * 36_000 - second.measured!.ms;
+  assert.equal(
+    await read(page, () =>
+      Number(document.querySelector("[data-time-excess]")?.getAttribute("data-time-excess")),
+    ),
+    excess,
+  );
+  assert.match(await text(page), /more than was measured, on 1 entry/);
+  // review-2 L2: a category is never billed. Its unbilled reason cannot be chosen, and nothing
+  // calls the absence of one "billed".
+  assert.equal(
+    await read(
+      page,
+      (s: string) => (document.querySelector(s) as HTMLSelectElement).disabled,
+      field(first.key, "Unbilled"),
+    ),
+    true,
+  );
 
   // The second tab still shows revision 1: its save refuses and it stops offering save and accept.
   await two.front();
@@ -457,31 +477,39 @@ try {
   const acceptance = (await dayState()).acceptance!;
   assert.equal(acceptance.revision, 3);
   assert.equal(acceptance.draftDigest, current.digest);
-  assert.deepEqual(acceptance.payload, [
-    {
-      day,
-      hours: first.hours,
-      activity: "m-design",
-      category: "training",
-      detail: "Ductwork layout " + acceptedMarker,
-    },
-    {
-      day,
-      hours: 0.25,
-      activity: "general",
-      category: "internal-meetings",
-      detail: "Coordination with structure",
-    },
-  ]);
+  assert.doesNotMatch(await text(page), /\(billed\)/);
+  assert.deepEqual(
+    acceptance.entries.map((e) => e.args),
+    [
+      {
+        day,
+        hours: first.hours,
+        activity: "m-design",
+        category: "training",
+        detail: "Ductwork layout " + acceptedMarker,
+      },
+      {
+        day,
+        hours: 0.25,
+        activity: "general",
+        category: "internal-meetings",
+        detail: "Coordination with structure",
+      },
+    ],
+  );
+  assert.deepEqual(
+    acceptance.entries.map((e) => e.measured),
+    [first.measured, second.measured],
+  );
   assert.deepEqual(acceptance.corrections, { added: 0, removed: 0, changed: 2 });
   verdict.acceptance = {
     acceptanceId: acceptance.acceptanceId,
     revision: acceptance.revision,
-    payload: acceptance.payload,
+    entries: acceptance.entries,
     payloadDigest: acceptance.payloadDigest,
     corrections: acceptance.corrections,
   };
-  log("accepted revision", acceptance.revision, "entries", acceptance.payload.length);
+  log("accepted revision", acceptance.revision, "entries", acceptance.entries.length);
   await shot(page, "6-accepted.png", "[data-time-acceptance]");
 
   await one.press({ role: "button", name: "Check where proposals would go" });
@@ -516,7 +544,23 @@ try {
       );
     const offered = (tab: BrowserPage, name: string) =>
       read(tab, () => document.body.innerHTML).then((html) => html.includes(`aria-label="${name}`));
-    const [k1, k2] = acceptance.keys;
+    const [k1, k2] = acceptance.entries.map((e) => e.key);
+    // review-2 L3: a row with unsaved changes is never proposed as stored. Discarding the edit
+    // offers it again.
+    await one.fill(field(k1, "Detail"), "typed before proposing");
+    const proposable = (tab: BrowserPage, n: number) =>
+      read(
+        tab,
+        (label: string) =>
+          document.querySelector(`[aria-label^="${label}"]`)?.getAttribute("aria-disabled") !==
+          "true",
+        `Propose entry ${n} to`,
+      );
+    assert.equal(await proposable(page, 1), false);
+    assert.equal(await proposable(page, 2), true);
+    await shot(page, "6b-dirty-propose.png", "[data-time-acceptance]");
+    await one.press({ role: "button", name: "Discard edits" });
+    assert.equal(await proposable(page, 1), true);
     await one.press({ role: "button", name: /^Propose entry 1 to / });
     await until("entry 1 received", async () => (await sends(page)).length === 1);
     assert.deepEqual(
@@ -557,7 +601,7 @@ try {
       return state.acceptance?.revision === 4 ? state : undefined;
     });
     assert.equal(second.acceptance!.payloadDigest, acceptance.payloadDigest);
-    assert.deepEqual(second.acceptance!.keys, acceptance.keys);
+    assert.deepEqual(second.acceptance!.entries, acceptance.entries);
     await until("second acceptance on screen", () =>
       read(
         page,
@@ -602,8 +646,11 @@ try {
       const state = await dayState();
       return state.acceptance?.revision === 5 ? state.acceptance : undefined;
     });
-    assert.deepEqual(third.keys, [twin, k1, k2]);
-    assert.deepEqual(third.payload[0], third.payload[2]);
+    assert.deepEqual(
+      third.entries.map((e) => e.key),
+      [twin, k1, k2],
+    );
+    assert.deepEqual(third.entries[0].args, third.entries[2].args);
     await until("third acceptance on screen", () =>
       read(
         page,
@@ -634,6 +681,10 @@ try {
       );
     assert.equal(await typed(page), "typed, not saved");
     assert.equal(await read(page, () => !!document.querySelector("[data-time-outdated]")), false);
+    // review-2 L3: that row now has an unsaved change, so it is not offered as stored.
+    assert.equal(await proposable(page, 1), false);
+    await one.press({ role: "button", name: "Discard edits" });
+    assert.equal(await proposable(page, 1), true);
 
     // Another tab reloads the day, sees every send, and changes the unsent sibling.
     const other2 = await open();
@@ -650,11 +701,10 @@ try {
     await shot(other2, "11-other-tab.png", "[data-time-entries]");
 
     // review-1 L1: the first tab still shows revision 5's acceptance. Its proposal refuses
-    // before anything leaves, and the typed detail stays.
+    // before anything leaves.
     await one.front();
     await one.press({ role: "button", name: /^Propose entry 1 to / });
     assert.equal(await until("stale proposal refused", () => refusal(page)), "time.draft-changed");
-    assert.equal(await typed(page), "typed, not saved");
     assert.equal((await sends(page)).length, 2);
     await shot(page, "12-stale-propose.png", "[data-time-refusal]");
 

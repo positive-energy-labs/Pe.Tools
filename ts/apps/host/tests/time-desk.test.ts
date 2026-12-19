@@ -30,6 +30,8 @@ import {
   finishDelivery,
   nextAttempt,
   readAcceptance,
+  readDelivery,
+  trimRefusals,
   reconcileDelivery,
   reserveDelivery,
   timeNamespaces,
@@ -135,36 +137,89 @@ test("compaction keeps only additive attention, merges neighbours and never refu
   ]);
   // Hours round down: 50 s is 0.01 h; 20 s of Mail is under 0.01 h and cannot be an entry. Both
   // stay in the allocation, so the 14 s and the 20 s left out are visible.
-  const { entries, apps, otherAppsMs } = localDraftEntries(compact);
+  const { entries, apps, otherAppsMs } = localDraftEntries(compact, [0, 100_000]);
   expect(entries.map((e) => [e.measured?.app, e.measured?.ms, e.hours, e.activity])).toEqual([
     ["Revit", 50_000, 0.01, null],
   ]);
-  expect(entries[0].basis).toEqual(["attention:0", "attention:70000"]);
+  expect(entries[0].measured).toMatchObject({
+    spans: [[0, 100_000]],
+    intervals: 2,
+    marks: ["attention:0", "attention:70000"],
+  });
   expect(entries[0].key).toMatch(/^e[0-9a-z]{16}$/);
   expect([apps, otherAppsMs]).toEqual([
     [
-      { app: "Revit", ms: 50_000, drafted: 36_000 },
-      { app: "Mail", ms: 20_000, drafted: 0 },
+      { app: "Revit", ms: 50_000, held: 0, drafted: 36_000, review: false },
+      { app: "Mail", ms: 20_000, held: 0, drafted: 0, review: false },
     ],
     0,
   ]);
-  // An entry already sent is kept as it is and its measured time is not drafted again.
-  const sent = { ...entries[0], hours: 0.01, activity: "pm" as const, line: "l-1" };
-  const again = localDraftEntries(
-    compactActivity({
-      ...answer,
-      rows: [
-        ...answer.rows,
-        { source: "attention", at: 100_000, through: 172_000, event: fg("Revit") },
-      ],
-    }),
-    [sent],
-  );
+  // An entry already sent keeps its own spans. Only Revit time outside them is new, by instant,
+  // whatever the person typed for the sent entry's hours.
+  const sent = { ...entries[0], hours: 0.25, activity: "pm" as const, line: "l-1" };
+  const longer = compactActivity({
+    ...answer,
+    rows: [
+      ...answer.rows,
+      { source: "attention", at: 100_000, through: 172_000, event: fg("Revit") },
+    ],
+  });
+  const again = localDraftEntries(longer, [0, 172_000], [sent]);
   expect(again.entries.map((e) => [e.key === sent.key, e.measured?.ms, e.hours])).toEqual([
-    [true, 50_000, 0.01],
+    [true, 50_000, 0.25],
     [false, 72_000, 0.02],
   ]);
-  expect(again.apps[0]).toEqual({ app: "Revit", ms: 122_000, drafted: 108_000 });
+  expect(again.entries[1].measured).toMatchObject({
+    spans: [[100_000, 172_000]],
+    // The new time continues the last Revit interval, so it links that interval by its start.
+    marks: ["attention:70000"],
+  });
+  expect(again.apps[0]).toEqual({
+    app: "Revit",
+    ms: 122_000,
+    held: 50_000,
+    drafted: 72_000,
+    review: false,
+  });
+  // An interval that ran on past the sent entry's horizon: only the part after it is new.
+  const extended = compactActivity({
+    ...answer,
+    rows: [{ source: "attention", at: 0, through: 90_000, event: fg("Revit") }],
+  });
+  const early = localDraftEntries(extended, [0, 40_000]).entries[0];
+  const later = localDraftEntries(extended, [0, 90_000], [early]);
+  expect(later.entries.map((e) => [e.measured?.ms, e.measured?.spans])).toEqual([
+    [40_000, [[0, 40_000]]],
+    [50_000, [[40_000, 90_000]]],
+  ]);
+  // A claim from another day's send, inside this window, is held the same way.
+  const neighbour = localDraftEntries(
+    extended,
+    [0, 90_000],
+    [],
+    [{ app: "Revit", spans: [[0, 30_000]] }],
+  );
+  expect(neighbour.entries.map((e) => [e.measured?.ms, e.measured?.spans])).toEqual([
+    [60_000, [[30_000, 90_000]]],
+  ]);
+  // When overlap cannot be determined the application is left for review, never drafted.
+  const unknown = localDraftEntries(longer, [0, 172_000], [sent], [], true);
+  expect([unknown.entries.length, unknown.apps[0].review, unknown.apps[0].drafted]).toEqual([
+    1,
+    true,
+    0,
+  ]);
+  const shattered = localDraftEntries(
+    longer,
+    [0, 172_000],
+    [],
+    Array.from({ length: 70 }, (_, i) => ({
+      app: "Revit",
+      spans: [[i * 2000, i * 2000 + 1000] as const],
+    })),
+  );
+  expect(shattered.apps.find((a) => a.app === "Revit")?.review).toBe(true);
+  expect(shattered.entries.some((e) => e.measured?.app === "Revit")).toBe(false);
   const dense: ActivityAnswer = {
     ...answer,
     rows: Array.from({ length: 2000 }, (_, i) => ({
@@ -174,13 +229,24 @@ test("compaction keeps only additive attention, merges neighbours and never refu
       event: i % 2 ? fg("Revit") : { kind: "unknown" as const },
     })),
   };
-  const busy = localDraftEntries(compactActivity(dense));
+  const busy = localDraftEntries(compactActivity(dense), [0, 20_000_000]);
   // 2,000 alternating ten-second intervals: far past the old 24 KiB refusal, drafted in full.
+  // Links are bounded after allocation: the first 200 of the 1,000 intervals this entry claims.
   expect(
-    busy.entries.map((e) => [e.measured?.app, e.measured?.ms, e.hours, e.basis.length]),
-  ).toEqual([["Revit", 10_000_000, 2.77, 200]]);
-  expect(busy.apps).toEqual([{ app: "Revit", ms: 10_000_000, drafted: 9_972_000 }]);
-  const keys = new Set(Array.from({ length: 50 }, () => localDraftEntries(compact).entries[0].key));
+    busy.entries.map((e) => [
+      e.measured?.app,
+      e.measured?.ms,
+      e.hours,
+      e.measured?.marks.length,
+      e.measured?.intervals,
+    ]),
+  ).toEqual([["Revit", 10_000_000, 2.77, 200, 1000]]);
+  expect(busy.apps).toEqual([
+    { app: "Revit", ms: 10_000_000, held: 0, drafted: 9_972_000, review: false },
+  ]);
+  const keys = new Set(
+    Array.from({ length: 50 }, () => localDraftEntries(compact, [0, 100_000]).entries[0].key),
+  );
   expect(keys.size).toBe(50);
 });
 
@@ -277,7 +343,7 @@ effectTest(
         expect(entry.hours).toBe(Math.floor(entry.measured!.ms / 36_000) / 100);
         expect(entry.activity).toBeNull();
         const marks = new Set(rows.map(activityMarkId));
-        expect(entry.basis.every((mark) => marks.has(mark))).toBe(true);
+        expect(entry.measured!.marks.every((mark) => marks.has(mark))).toBe(true);
       }
       // Asking again returns the same draft. Rebuilding needs the digest the person sees.
       expect((yield* desk.draft(people.browser, { day, zone })).draft!.digest).toBe(draft.digest);
@@ -307,9 +373,22 @@ effectTest(
       ).toEqual([422, "time.entry-incomplete"]);
       const [revit, mail] = draft.entries;
       expect(new Set(draft.entries.map((e) => e.key)).size).toBe(2);
+      const drafted = (hours: number) => Math.round(hours * 100) * 36_000;
       expect(draft.evidence.apps).toEqual([
-        { app: "Revit", ms: revit.measured!.ms, drafted: Math.round(revit.hours * 100) * 36_000 },
-        { app: "Mail", ms: mail.measured!.ms, drafted: Math.round(mail.hours * 100) * 36_000 },
+        {
+          app: "Revit",
+          ms: revit.measured!.ms,
+          held: 0,
+          drafted: drafted(revit.hours),
+          review: false,
+        },
+        {
+          app: "Mail",
+          ms: mail.measured!.ms,
+          held: 0,
+          drafted: drafted(mail.hours),
+          review: false,
+        },
       ]);
       type Edit = Omit<typeof revit, "measured">;
       const strip = ({ measured: _m, ...entry }: Partial<typeof revit>) => entry as Edit;
@@ -325,7 +404,7 @@ effectTest(
             activity: "m-design" as const,
             line: "line-7",
             detail: "Ductwork layout",
-            basis: [...revit.basis, contextId],
+            notes: [contextId],
           },
           {
             ...mail,
@@ -341,23 +420,23 @@ effectTest(
             category: null,
             detail: "Call",
             unbilledReason: null,
-            basis: [contextId],
+            notes: [contextId],
           },
         ].map(strip),
       };
       expect(timeDraftSaveSchema.safeParse(edits).success).toBe(true);
       const hoursOff = { ...edits, entries: [{ ...edits.entries[0], hours: 1e-9 }] };
       expect(timeDraftSaveSchema.safeParse(hoursOff).success).toBe(false);
-      // Each entry cites only its own recorded evidence and context included now.
-      for (const basis of [["tray:99999"], [...mail.basis], [contextId]]) {
+      // An entry cites only notes included now; recorded evidence is the Host's, never cited.
+      for (const notes of [["attention:1"], [randomUUID()], [contextId]]) {
         const forged = {
           ...edits,
-          contextIds: basis[0] === contextId ? [] : edits.contextIds,
-          entries: [{ ...edits.entries[0], basis }],
+          contextIds: notes[0] === contextId ? [] : edits.contextIds,
+          entries: [{ ...edits.entries[0], notes }],
         };
         expect(yield* failure(desk.save(people.browser, forged))).toEqual([
           422,
-          "time.basis-unknown",
+          "time.note-unknown",
         ]);
       }
       expect(
@@ -394,6 +473,55 @@ effectTest(
       );
       const saved = (yield* desk.day(people.browser, { day, zone })).draft!;
       expect(saved.revision).toBe(3);
+      // R2-L1: a saved citation does not outlive its note's selection.
+      expect(
+        yield* failure(
+          desk.save(people.browser, { ...edits, baseDigest: saved.digest, contextIds: [] }),
+        ),
+      ).toEqual([422, "time.note-unknown"]);
+      // R2-L2: The Current files a category as non-billable and refuses a reason on it, and an
+      // Other reason needs words. Neither can be accepted.
+      for (const [entry, message] of [
+        [
+          { ...edits.entries[1], unbilledReason: "contract" as const },
+          "A category is never billed",
+        ],
+        [
+          { ...edits.entries[2], unbilledReason: "other" as const, detail: " " },
+          "Describe the work",
+        ],
+      ] as const) {
+        const entries = edits.entries.map((e) => (e.key === entry.key ? entry : e));
+        const bad = (yield* desk.save(people.browser, {
+          ...edits,
+          baseDigest: saved.digest,
+          entries,
+        })).draft!;
+        const refusal = yield* desk
+          .accept(people.browser, { day, zone, digest: bad.digest })
+          .pipe(Effect.flip);
+        expect([refusal.problem, refusal.message.startsWith(message)]).toEqual([
+          "time.entry-incomplete",
+          true,
+        ]);
+        // Back to the reviewed revision, by the person's own save.
+        const back = (yield* desk.save(people.browser, {
+          ...edits,
+          baseDigest: bad.digest,
+        })).draft!;
+        saved.digest = back.digest;
+        saved.revision = back.revision;
+      }
+      expect(
+        timeLogEntrySchema.safeParse({
+          day,
+          hours: 1,
+          activity: "general",
+          line: "line-1",
+          unbilledReason: "other",
+          detail: "Warranty visit",
+        }).success,
+      ).toBe(true);
       expect(saved.entries[2].measured).toBeNull();
       expect(saved.entries[0].measured).toEqual(revit.measured);
       expect(
@@ -421,7 +549,7 @@ effectTest(
         digest: saved.digest,
       });
       expect(state.acceptance?.acceptanceId).toBe(acceptance.acceptanceId);
-      expect(acceptance.payload).toEqual([
+      expect(acceptance.entries.map((e) => e.args)).toEqual([
         {
           day,
           hours: revit.hours,
@@ -432,8 +560,13 @@ effectTest(
         { day, hours: 0.25, activity: "general", category: "internal-meetings" },
         { day, hours: 0.5, activity: "pm", line: "line-8", detail: "Call" },
       ]);
-      expect(acceptance.keys).toEqual([revit.key, mail.key, added]);
-      for (const entry of acceptance.payload) timeLogEntrySchema.parse(entry);
+      expect(acceptance.entries.map((e) => e.key)).toEqual([revit.key, mail.key, added]);
+      expect(acceptance.entries.map((e) => e.measured)).toEqual([
+        revit.measured,
+        mail.measured,
+        null,
+      ]);
+      for (const entry of acceptance.entries) timeLogEntrySchema.parse(entry.args);
       expect(acceptance.corrections).toEqual({ added: 1, removed: 0, changed: 2 });
       expect(acceptance.replaces).toBeNull();
       const again = yield* desk.accept(people.browser, { day, zone, digest: saved.digest });
@@ -472,7 +605,7 @@ effectTest(
 
       // Delivery ledger: one row per send of one logical entry, committed before the call, only
       // for the current exact acceptance of the stored draft in its own zone.
-      const [args0, args1, args2] = acceptance.payload;
+      const [args0, args1, args2] = acceptance.entries.map((e) => e.args);
       const base: Reservation = { ...confirm, attempt: 1 };
       const key = (entry: string, attempt: number) => `pe:time:${day}:${entry}#${attempt}@test`;
       const ask = (over: Partial<Reservation>, args = args0, k = key(revit.key, 1), now = 1) =>
@@ -569,6 +702,10 @@ effectTest(
         [added, 2, "ambiguous", null],
       ];
       expect(yield* sends()).toEqual(ledger);
+      // Each send keeps the accepted measurement as its own provenance.
+      expect(yield* authority.read((db) => readDelivery(db, key(revit.key, 1))?.measured)).toEqual(
+        revit.measured,
+      );
 
       // S1: untick the context, save and accept again. No sent argument changed. Every send stays
       // visible and checkable, and none of the three entries can be proposed again.
@@ -578,7 +715,7 @@ effectTest(
         contextIds: [],
         entries: edits.entries.map((e) => ({
           ...e,
-          basis: e.basis.filter((b) => b !== contextId),
+          notes: e.notes.filter((b) => b !== contextId),
         })),
       })).draft!;
       const second = yield* desk.accept(people.browser, { day, zone, digest: unticked.digest });
@@ -622,14 +759,19 @@ effectTest(
           409,
           "time.entry-held",
         ]);
-      const twin = { ...current[1], key: newTimeEntryKey(), basis: [] };
+      const twin = { ...current[1], key: newTimeEntryKey(), notes: [] };
       const reordered = (yield* desk.save(people.browser, {
         ...sentEdits,
         entries: [current[2], twin, current[1], current[0]],
       })).draft!;
       const third = yield* desk.accept(people.browser, { day, zone, digest: reordered.digest });
-      expect(third.acceptance.keys).toEqual([added, twin.key, mail.key, revit.key]);
-      expect(third.acceptance.payload[1]).toEqual(third.acceptance.payload[2]);
+      expect(third.acceptance.entries.map((e) => e.key)).toEqual([
+        added,
+        twin.key,
+        mail.key,
+        revit.key,
+      ]);
+      expect(third.acceptance.entries[1].args).toEqual(third.acceptance.entries[2].args);
       const confirm3 = {
         ...confirm,
         acceptanceId: third.acceptance.acceptanceId,
@@ -695,8 +837,8 @@ effectTest(
       expect(rebuilt.entries.map(fields)).toEqual(reticked.entries.map(fields));
       expect(yield* sends()).toEqual([...ledger, [twin.key, 1, "refused", null]]);
       expect(
-        yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId)?.payload),
-      ).toEqual(acceptance.payload);
+        yield* authority.read((db) => readAcceptance(db, acceptance.acceptanceId)?.entries),
+      ).toEqual(acceptance.entries);
 
       // A date the zone skipped is refused before any read.
       expect(
@@ -754,8 +896,203 @@ effectTest("a busy day through the real recorder drafts in full (review-1 L5)", 
   }),
 );
 
+/** Fills every unsent entry, accepts, and records one received send per unsent entry, through
+ * the real reservation. Returns the stored draft as sent. */
+const holdAll = Effect.fn("TimeTest.holdAll")(function* (
+  t: Effect.Success<ReturnType<typeof open>>,
+  d: string,
+  z: string,
+) {
+  const { desk, authority } = t;
+  const before = (yield* desk.day(people.browser, { day: d, zone: z })).draft!;
+  const sent = new Set(
+    (yield* desk.day(people.browser, { day: d, zone: z })).deliveries.map((r) => r.entry),
+  );
+  const saved = (yield* desk.save(people.browser, {
+    day: d,
+    zone: z,
+    baseDigest: before.digest,
+    contextIds: before.contextIds,
+    entries: before.entries.map(({ measured: _m, ...e }) =>
+      sent.has(e.key) ? e : { ...e, activity: "m-design" as const, line: "line-1" },
+    ),
+  })).draft!;
+  const { acceptance } = yield* desk.accept(people.browser, {
+    day: d,
+    zone: z,
+    digest: saved.digest,
+  });
+  yield* authority.tx("test.hold", (tx) => {
+    for (const { key: entry, args } of acceptance.entries) {
+      if (sent.has(entry)) continue;
+      const k = `pe:time:${d}:${entry}#1@test`;
+      const reservation: Reservation = {
+        acceptanceId: acceptance.acceptanceId,
+        day: d,
+        zone: z,
+        payloadDigest: acceptance.payloadDigest,
+        entry,
+        attempt: 1,
+        person: "person-1",
+        label: "Disposable Person",
+        week: "2027-W11",
+      };
+      expect(reserveDelivery(tx, reservation, args, k, 1)).toBe("reserved");
+      expect(finishDelivery(tx, k, { state: "proposed", proposalId: "p-" + entry }, 2)).toBe(
+        "finished",
+      );
+    }
+  });
+  return saved;
+});
+const rebuild = Effect.fn("TimeTest.rebuild")(function* (
+  t: Effect.Success<ReturnType<typeof open>>,
+  d: string,
+  z: string,
+) {
+  const current = (yield* t.desk.day(people.browser, { day: d, zone: z })).draft;
+  return (yield* t.desk.draft(people.browser, {
+    day: d,
+    zone: z,
+    ...(current ? { replace: current.digest } : {}),
+  })).draft!;
+});
+const markAt = (mark: string) => Number(mark.slice(mark.indexOf(":") + 1));
+
+effectTest(
+  "a rebuild drafts only recorded time no sent entry claims (review-2 S1, real recorder)",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(at(75) + 1000);
+      const t = yield* open();
+      const sample = record(t.history);
+      // 450 alternating ten-second segments: 225 Revit intervals, past the 200 links an entry
+      // shows. The Tray is live: its cutoff is the last line.
+      for (let i = 0; i < 450; i++)
+        sample(i / 6, (i + 1) / 6, "foreground", i % 2 ? "Mail" : "Revit");
+      const first = yield* rebuild(t, day, zone);
+      const revit = first.entries.find((e) => e.measured?.app === "Revit")!;
+      expect([revit.measured!.intervals, revit.measured!.marks.length]).toEqual([225, 200]);
+      const sent = yield* holdAll(t, day, zone);
+      // New work later the same day, then a rebuild.
+      const later = record(t.history);
+      later(90, 100, "foreground");
+      yield* TestClock.setTime(at(100) + 1000);
+      const next = yield* rebuild(t, day, zone);
+      const kept = next.entries.slice(0, 2);
+      expect(kept.map((e) => [e.key, e.hours, e.measured])).toEqual(
+        sent.entries.map((e) => [e.key, e.hours, e.measured]),
+      );
+      const fresh = next.entries.slice(2);
+      expect(fresh.map((e) => [e.measured?.app, e.measured?.ms])).toEqual([["Revit", 595_000]]);
+      // Every link of the new row is the new work; none is the sent row's.
+      const links = fresh[0].measured!.marks;
+      expect(links.length).toBe(1);
+      expect(links.every((m) => markAt(m) >= at(90))).toBe(true);
+      expect(links.some((m) => revit.measured!.marks.includes(m))).toBe(false);
+      const app = next.evidence.apps.find((a) => a.app === "Revit")!;
+      expect([app.held, app.drafted, app.review]).toEqual([
+        revit.measured!.ms,
+        Math.floor(595_000 / 36_000) * 36_000,
+        false,
+      ]);
+    }),
+);
+
+effectTest("another zone and a neighbouring day draft only their own sessions (review-2 S1)", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(at(30 * 60));
+    const t = yield* open();
+    const kiritimati = "Pacific/Kiritimati";
+    const sample = record(t.history);
+    // A: inside Kiritimati's 2027-03-15 only. B: inside UTC's 2027-03-15 only. C: inside
+    // Kiritimati's 2027-03-16 and UTC's 2027-03-16. Each 20 minutes of Revit.
+    sample(-13 * 60, -13 * 60 + 20, "foreground");
+    sample(3 * 60, 3 * 60 + 20, "foreground");
+    sample(17 * 60, 17 * 60 + 20, "foreground");
+    const utc = yield* rebuild(t, day, zone);
+    expect(utc.entries.map((e) => [e.measured?.app, e.measured?.ms])).toEqual([
+      ["Revit", 1_195_000],
+    ]);
+    const sentB = (yield* holdAll(t, day, zone)).entries[0];
+    // The same date rebuilt in Kiritimati keeps the sent entry and drafts session A only.
+    const k = yield* rebuild(t, day, kiritimati);
+    expect(k.zone).toBe(kiritimati);
+    expect(k.entries.map((e) => [e.key, e.measured?.ms])).toEqual([
+      [sentB.key, 1_195_000],
+      [k.entries[1].key, 1_195_000],
+    ]);
+    const a = k.entries[1].measured!;
+    expect(a.marks.every((m) => markAt(m) >= at(-13 * 60) && markAt(m) < at(-12 * 60))).toBe(true);
+    expect(a.spans.every(([from, to]) => from >= k.evidence.fromMs && to <= k.evidence.toMs)).toBe(
+      true,
+    );
+    expect(k.evidence.apps).toEqual([
+      { app: "Revit", ms: 1_195_000, held: 0, drafted: 33 * 36_000, review: false },
+    ]);
+    // The next day in Kiritimati overlaps UTC's sent day: session B stays held, C is new.
+    const next = "2027-03-16";
+    const k2 = yield* rebuild(t, next, kiritimati);
+    expect(k2.entries.map((e) => [e.measured?.ms, e.measured?.marks.map(markAt)])).toEqual([
+      [1_195_000, [at(17 * 60)]],
+    ]);
+    expect(k2.evidence.apps).toEqual([
+      {
+        app: "Revit",
+        ms: 2 * 1_195_000,
+        held: 1_195_000,
+        drafted: 33 * 36_000,
+        review: false,
+      },
+    ]);
+  }),
+);
+
+effectTest("an interval that runs on after a send yields only its new part (review-2 S1)", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(at(30));
+    const t = yield* open();
+    const sample = record(t.history);
+    sample(0, 30, "foreground");
+    const first = yield* rebuild(t, day, zone);
+    const sent = (yield* holdAll(t, day, zone)).entries[0];
+    expect(first.entries[0].measured!.ms).toBe(sent.measured!.ms);
+    // The same Tray session carries on: one interval, extended.
+    sample(30, 60, "foreground");
+    yield* TestClock.setTime(at(60));
+    const next = yield* rebuild(t, day, zone);
+    const fresh = next.entries[1].measured!;
+    const horizon = sent.measured!.spans.at(-1)![1];
+    expect(fresh.spans[0][0]).toBe(horizon);
+    expect(sent.measured!.ms + fresh.ms).toBe(
+      next.evidence.apps.find((x) => x.app === "Revit")!.ms,
+    );
+    expect(fresh.ms).toBe(30 * 60_000);
+    // A sent record that no longer decodes makes overlap unknowable: nothing is drafted for it.
+    const { kv } = peDbSchema;
+    yield* t.authority.tx("test.unreadable", (tx) =>
+      tx
+        .insert(kv)
+        .values({
+          ns: timeNamespaces.delivery,
+          key: "pe:time:unreadable",
+          value: JSON.stringify({ day: "2027-03-16", entry: newTimeEntryKey(), state: "proposed" }),
+        })
+        .run(),
+    );
+    sample(60, 70, "foreground");
+    yield* TestClock.setTime(at(70));
+    const blind = yield* rebuild(t, day, zone);
+    expect(blind.entries.map((e) => e.key)).toEqual([sent.key]);
+    expect(blind.evidence.apps.map((x) => [x.app, x.review, x.drafted])).toEqual([
+      ["Revit", true, 0],
+    ]);
+  }),
+);
+
 effectTest("caps evict the oldest drafts and an undecodable row stays unread", () =>
   Effect.gen(function* () {
+    yield* TestClock.setTime(Date.UTC(2027, 3, 1));
     const { authority, desk } = yield* open();
     const { kv } = peDbSchema;
     const template = (d: string) => ({
@@ -796,6 +1133,64 @@ effectTest("caps evict the oldest drafts and an undecodable row stays unread", (
       db.select({ key: kv.key }).from(kv).where(eqNs(timeNamespaces.draft)).all(),
     );
     expect(kept.map((row) => row.key)).toEqual(days.slice(6));
+    // R2-L5: drafting an older day keeps its own draft; the oldest other day goes instead.
+    const older = (yield* desk.draft(people.browser, { day: days[0], zone })).draft;
+    expect(older?.day).toBe(days[0]);
+    expect((yield* desk.day(people.browser, { day: days[0], zone })).draft?.day).toBe(days[0]);
+    const after = yield* authority.read((db) =>
+      db.select({ key: kv.key }).from(kv).where(eqNs(timeNamespaces.draft)).all(),
+    );
+    expect(after.map((row) => row.key)).toEqual([days[0], ...days.slice(7)]);
+    // Refusals are trimmed only past their cap, oldest first; below it nothing goes.
+    const refusal = (n: number) => ({
+      key: `pe:time:${days[0]}:e000000000000000${n % 10}#${n}@x`,
+      day: days[0],
+      entry: "e000000000000000" + (n % 10),
+      attempt: n,
+      args: { day: days[0], hours: 1, activity: "pm", line: "l" },
+      measured: null,
+      acceptanceId: randomUUID(),
+      person: "p",
+      label: "P",
+      week: "2027-W01",
+      state: "refused",
+      proposalId: null,
+      reservedAt: n,
+      finishedAt: n,
+    });
+    const count = () =>
+      authority.read(
+        (db) =>
+          db.select({ key: kv.key }).from(kv).where(eqNs(timeNamespaces.delivery)).all().length,
+      );
+    yield* authority.tx("test.refusals", (tx) => {
+      for (let n = 1; n <= 2049; n++)
+        tx.insert(kv)
+          .values({
+            ns: timeNamespaces.delivery,
+            key: refusal(n).key,
+            value: JSON.stringify(refusal(n)),
+          })
+          .run();
+      trimRefusals(tx);
+    });
+    expect(yield* count()).toBe(2049);
+    yield* authority.tx("test.refusals-over", (tx) => {
+      for (let n = 2050; n <= 4100; n++)
+        tx.insert(kv)
+          .values({
+            ns: timeNamespaces.delivery,
+            key: refusal(n).key,
+            value: JSON.stringify(refusal(n)),
+          })
+          .run();
+      trimRefusals(tx);
+    });
+    expect(yield* count()).toBe(4096);
+    expect(yield* authority.read((db) => readDelivery(db, refusal(4).key)?.state ?? "gone")).toBe(
+      "gone",
+    );
+    expect(yield* authority.read((db) => readDelivery(db, refusal(5).key)?.state)).toBe("refused");
     yield* authority.tx("test.corrupt", (tx) =>
       tx.update(kv).set({ value: "{not json" }).where(eqKey(timeNamespaces.draft, days[69])).run(),
     );

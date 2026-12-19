@@ -24,13 +24,20 @@ import { Clock, Effect } from "effect";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { activityReader } from "../reads/shell-activity.ts";
-import { compactActivity, evidenceOf, localDraftEntries, type ActivityAnswer } from "./compact.ts";
+import {
+  compactActivity,
+  evidenceOf,
+  localDraftEntries,
+  observedOf,
+  type ActivityAnswer,
+} from "./compact.ts";
 import { inspectDelivery, proposeEntry, reconcileEntry } from "./deliver.ts";
 import {
   appendAcceptance,
   appendContext,
   currentAcceptance,
   finishDelivery,
+  heldClaims,
   heldEntries,
   latestAcceptance,
   nextAttempt,
@@ -134,8 +141,8 @@ function carriedEntries(db: CoreDb, day: string, current: TimeDraft | undefined)
         category: category ?? null,
         detail: detail ?? "",
         unbilledReason: unbilledReason ?? null,
-        basis: [],
-        measured: null,
+        notes: [],
+        measured: send.measured,
       },
     ];
   });
@@ -168,13 +175,17 @@ const replaced = () =>
   refused("time.acceptance-replaced", 409, "A newer acceptance replaced this one. Reload the day.");
 const changedAcceptance = () =>
   refused("time.acceptance-changed", 409, "The accepted entries differ from what was confirmed.");
-const accepted = ({ acceptanceId, day, payload, payloadDigest, keys }: TimeAcceptance) => ({
+const accepted = ({ acceptanceId, day, entries, payloadDigest }: TimeAcceptance) => ({
   acceptanceId,
   day,
-  payload,
+  entries,
   payloadDigest,
-  keys,
 });
+
+/** Days whose local window, in any zone, can overlap `day`'s: a send for one of them may already
+ * claim time inside this window. */
+const nearbyDays = (day: string) =>
+  [-2, -1, 0, 1, 2].map((by) => Temporal.PlainDate.from(day).add({ days: by }).toString());
 
 /** Inspect and propose act only on the newest acceptance of the stored draft as it is now, in the
  * zone it was built for. Another tab's save or a zone change refuses here and again at
@@ -188,10 +199,10 @@ function currentFor(db: CoreDb, acceptanceId: string, zone: string) {
   return acceptance;
 }
 
-/** The Current's exact arguments, or nothing while the entry lacks an activity or a filing. */
+/** The Current's exact arguments, or the contract's first reason they cannot be filed. */
 function logEntry(day: string, entry: TimeDraftEntry) {
-  if (entry.activity === null) return;
-  return timeLogEntrySchema.safeParse({
+  if (entry.activity === null) return "Every entry needs an activity.";
+  const parsed = timeLogEntrySchema.safeParse({
     day,
     hours: entry.hours,
     activity: entry.activity,
@@ -199,7 +210,8 @@ function logEntry(day: string, entry: TimeDraftEntry) {
     ...(entry.category === null ? {} : { category: entry.category }),
     ...(entry.detail === "" ? {} : { detail: entry.detail }),
     ...(entry.unbilledReason === null ? {} : { unbilledReason: entry.unbilledReason }),
-  }).data;
+  });
+  return parsed.success ? parsed.data : (parsed.error.issues[0]?.message ?? "Check this entry.");
 }
 
 export interface TimeDeskPorts {
@@ -312,8 +324,21 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
       return yield* tx("time.draft", (db) => {
         const current = readDraft(db, day);
         if (current?.digest !== replace) return changed();
-        const allocation = localDraftEntries(compact, carriedEntries(db, day, current));
         const staged = new Set(readContext(db, day).map((item) => item.id));
+        const contextIds = (current?.contextIds ?? []).filter((id) => staged.has(id));
+        const kept = new Set(contextIds);
+        const carried = carriedEntries(db, day, current).map((entry) => ({
+          ...entry,
+          notes: entry.notes.filter((id) => kept.has(id)),
+        }));
+        const { claims, unknowable } = heldClaims(db, nearbyDays(day));
+        const allocation = localDraftEntries(
+          compact,
+          observedOf(answer),
+          carried,
+          claims,
+          unknowable,
+        );
         const body = {
           day,
           zone,
@@ -322,7 +347,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
           updatedAt: now,
           evidence: evidenceOf(answer, compact, allocation),
           entries: allocation.entries,
-          contextIds: (current?.contextIds ?? []).filter((id) => staged.has(id)),
+          contextIds,
           initial: allocation.entries,
         };
         writeDraft(db, { ...body, digest: digestOf(body) });
@@ -353,20 +378,14 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
         const context = new Set(readContext(db, input.day).map((item) => item.id));
         if (!input.contextIds.every((id) => context.has(id)))
           return refused("time.context-unknown", 422, "Only staged context can be included.");
-        // Each entry cites its own recorded evidence, and context the person includes now.
-        const marks = new Map<string, Set<string>>();
-        for (const entry of [...current.initial, ...current.entries])
-          marks.set(entry.key, new Set([...(marks.get(entry.key) ?? []), ...entry.basis]));
+        // An entry cites only notes the person includes now. Recorded evidence is the Host's
+        // measurement, which no save can name or change.
         const included = new Set(input.contextIds);
-        if (
-          !input.entries.every((entry) =>
-            entry.basis.every((id) => included.has(id) || marks.get(entry.key)?.has(id)),
-          )
-        )
+        if (!input.entries.every((entry) => entry.notes.every((id) => included.has(id))))
           return refused(
-            "time.basis-unknown",
+            "time.note-unknown",
             422,
-            "An entry cites evidence it was not built from, or context that is not included.",
+            "An entry cites a note that is not included. Tick the note, or remove the citation.",
           );
         const measured = new Map(
           [...current.initial, ...current.entries].map((entry) => [entry.key, entry.measured]),
@@ -402,22 +421,19 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
           return { state: dayState(db, day, draft.zone), acceptance: prior };
         if (!draft.entries.length)
           return refused("time.nothing-to-accept", 422, "Add at least one entry before accepting.");
-        const payload = draft.entries.map((entry) => logEntry(day, entry));
-        if (payload.some((entry) => entry === undefined))
-          return refused(
-            "time.entry-incomplete",
-            422,
-            "Every entry needs an activity and either a line or a category.",
-          );
-        const entries = payload.filter((entry) => entry !== undefined);
+        const filed = draft.entries.map((entry) => ({ entry, args: logEntry(day, entry) }));
+        const problem = filed.find(({ args }) => typeof args === "string")?.args;
+        if (typeof problem === "string") return refused("time.entry-incomplete", 422, problem);
+        const entries = filed.flatMap(({ entry, args }) =>
+          typeof args === "string" ? [] : [{ key: entry.key, args, measured: entry.measured }],
+        );
         const acceptance: TimeAcceptance = {
           acceptanceId: randomUUID(),
           day,
           zone: draft.zone,
           revision: draft.revision,
           draftDigest: draft.digest,
-          payload: entries,
-          keys: draft.entries.map((entry) => entry.key),
+          entries,
           payloadDigest: payloadDigestOf(entries),
           acceptedAt: now,
           corrections: corrections(draft.initial, draft.entries),
@@ -455,7 +471,7 @@ export function timeDesk({ authority, readActivity, gateway }: TimeDeskPorts) {
         if (
           current.day !== day ||
           current.payloadDigest !== confirmation.payloadDigest ||
-          !current.keys.includes(entry)
+          !current.entries.some((item) => item.key === entry)
         )
           return changedAcceptance();
         const next = nextAttempt(db, day, entry);

@@ -1,5 +1,6 @@
 import {
   canonicalRouteInput,
+  timeAcceptedDigestInput,
   timeAcceptanceSchema,
   timeContextItemSchema,
   timeDraftSchema,
@@ -14,7 +15,7 @@ import {
 import { sha256Hex } from "@pe/host-core/sha256";
 import type { CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 
@@ -39,8 +40,9 @@ function decode<T>(schema: z.ZodType<T>, value: string): T | undefined {
   }
 }
 
-/** Keys sort chronologically: a day for drafts, a padded sequence for the others. */
-function evict(tx: CoreDb, kind: Kind) {
+/** Keys sort chronologically: a day for drafts, a padded sequence for the others. The row just
+ * written (`keep`) is never the one evicted, so a request for an old day keeps its own draft. */
+function evict(tx: CoreDb, kind: Kind, keep?: string) {
   const ns = timeNamespaces[kind];
   const count = tx
     .select({ n: sql<number>`count(*)` })
@@ -52,7 +54,7 @@ function evict(tx: CoreDb, kind: Kind) {
   const oldest = tx
     .select({ key: kv.key })
     .from(kv)
-    .where(eq(kv.ns, ns))
+    .where(keep === undefined ? eq(kv.ns, ns) : and(eq(kv.ns, ns), ne(kv.key, keep)))
     .orderBy(asc(kv.key))
     .limit(over)
     .all();
@@ -93,7 +95,7 @@ export function writeDraft(tx: CoreDb, draft: TimeDraft) {
     .values({ ns: timeNamespaces.draft, key: draft.day, value })
     .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
     .run();
-  evict(tx, "draft");
+  evict(tx, "draft", draft.day);
 }
 
 const byDay = (kind: keyof typeof timeNamespaces, day: string) =>
@@ -160,8 +162,8 @@ export function currentAcceptance(db: CoreDb, acceptanceId: string) {
     : undefined;
 }
 
-export const payloadDigestOf = (payload: TimeAcceptance["payload"]) =>
-  sha256Hex(canonicalRouteInput(payload));
+export const payloadDigestOf = (entries: TimeAcceptance["entries"]) =>
+  sha256Hex(canonicalRouteInput(timeAcceptedDigestInput(entries)));
 
 /** Rows that block another send of one entry. Matched on the raw JSON so a row that no longer
  * decodes still blocks: an unreadable send is not permission to send again. Only an explicit
@@ -201,6 +203,32 @@ export function heldEntries(db: CoreDb, day: string): Set<string> {
         }
       }),
   );
+}
+
+/** What sends that still stand claim on `days`: each one's application and spans. `unknowable`
+ * when a send that is not a refusal no longer decodes, since what it claimed cannot be read. */
+export function heldClaims(db: CoreDb, days: readonly string[]) {
+  const claims: { app: string; spans: readonly (readonly [number, number])[] }[] = [];
+  let unknowable = false;
+  for (const day of days)
+    for (const { value } of db
+      .select({ value: kv.value })
+      .from(kv)
+      .where(byDay("delivery", day))
+      .all()) {
+      let state: unknown;
+      try {
+        state = (JSON.parse(value) as { state?: unknown }).state;
+      } catch {
+        unknowable = true;
+        continue;
+      }
+      if (state === "refused") continue;
+      const row = decode(timeDeliverySchema, value);
+      if (!row) unknowable = true;
+      else if (row.measured) claims.push({ app: row.measured.app, spans: row.measured.spans });
+    }
+  return { claims, unknowable };
 }
 
 /** The next attempt number for one entry, or "held" while a send blocks it. */
@@ -248,14 +276,14 @@ export function reserveDelivery(
   if (
     acceptance.day !== reservation.day ||
     acceptance.payloadDigest !== reservation.payloadDigest ||
-    payloadDigestOf(acceptance.payload) !== acceptance.payloadDigest ||
+    payloadDigestOf(acceptance.entries) !== acceptance.payloadDigest ||
     draft?.digest !== acceptance.draftDigest
   )
     return "changed";
   if (draft.zone !== reservation.zone || acceptance.zone !== reservation.zone)
     return "window-changed";
-  const index = acceptance.keys.indexOf(reservation.entry);
-  if (index < 0 || !isDeepStrictEqual(acceptance.payload[index], args)) return "entry";
+  const accepted = acceptance.entries.find((item) => item.key === reservation.entry);
+  if (!accepted || !isDeepStrictEqual(accepted.args, args)) return "entry";
   const attempt = nextAttempt(tx, reservation.day, reservation.entry);
   if (
     attempt !== reservation.attempt ||
@@ -273,6 +301,7 @@ export function reserveDelivery(
     entry,
     attempt,
     args,
+    measured: accepted.measured,
     acceptanceId,
     person,
     label,
@@ -289,8 +318,13 @@ export function reserveDelivery(
       value: JSON.stringify(timeDeliverySchema.parse(row)),
     })
     .run();
-  // Bounded by refusals only. Every other row is the guard against a second send of its entry,
-  // and each one took the person's own click.
+  trimRefusals(tx);
+  return "reserved";
+}
+
+/** Sends are bounded by refusals only, oldest first and only past the cap. Every other row is the
+ * guard against a second send of its entry, and each one took the person's own click. */
+export function trimRefusals(tx: CoreDb) {
   const refusedRows = tx
     .select({ key: kv.key, value: kv.value })
     .from(kv)
@@ -301,11 +335,11 @@ export function reserveDelivery(
       return decoded?.state === "refused" ? [{ rowKey, reservedAt: decoded.reservedAt }] : [];
     });
   const over = refusedRows.length - refusedCap;
+  if (over <= 0) return;
   for (const { rowKey } of refusedRows.sort((a, b) => a.reservedAt - b.reservedAt).slice(0, over))
     tx.delete(kv)
       .where(and(eq(kv.ns, timeNamespaces.delivery), eq(kv.key, rowKey)))
       .run();
-  return "reserved";
 }
 
 export function readDelivery(db: CoreDb, key: string) {
