@@ -4,7 +4,7 @@ import { defineRead } from "@pe/host-core/reads";
 import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
-import { activityEvicted, activityHorizon, readActivity } from "../activity.ts";
+import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
 import type { DesktopReadRuntime } from "./desktop-reads.ts";
@@ -122,26 +122,33 @@ function partition(rows: Row[], { fromMs, toMs }: Args) {
   return totals;
 }
 
-function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, now: number) {
-  // The request end is exclusive. A point at the frozen observation instant is evidence,
-  // but no duration can run past it. Reuse that instant for every source on every page.
-  const records = readActivity(db, fromMs, Math.min(toMs, (after?.asOfMs ?? now) + 1));
-  const asOfMs = after?.asOfMs ?? activityHorizon(records, now, toMs);
+type Recorder = Pick<ActivityHistory, "trayCutoff"> | undefined;
+
+function project(
+  db: CoreDb,
+  facts: HostFacts,
+  recorder: Recorder,
+  { fromMs, toMs, after }: Args,
+  now: number,
+) {
+  // Only Tray spans can extend behind the read during a pause. Keep later points
+  // visible and let the attention partition fill the unsettled tail with unknown.
+  const asOfMs = after?.asOfMs ?? Math.min(now, toMs);
+  const trayCutoffMs = after?.trayCutoffMs ?? Math.min(asOfMs, recorder?.trayCutoff(now) ?? now);
   const until = Math.min(toMs, asOfMs + 1);
   const rows: Row[] = [];
-  for (const record of records) {
-    if (record.at >= until || asOfMs < fromMs) continue;
+  for (const record of readActivity(db, fromMs, until)) {
     if (record.source === "revit") rows.push(record);
     else {
       // Unlike focus points, a Tray end or a backdated idle start at the cutoff
       // can be learned on the next sample. Only show transitions strictly before it.
-      if (record.at >= asOfMs) continue;
-      const through = Math.min(asOfMs, record.through);
+      if (record.at >= trayCutoffMs) continue;
+      const through = Math.min(trayCutoffMs, record.through);
       if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
       rows.push({
         ...record,
         through,
-        end: record.through >= asOfMs ? "unknown" : record.end,
+        end: record.through >= trayCutoffMs ? "unknown" : record.end,
         clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
       });
     }
@@ -171,6 +178,7 @@ function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, no
   // Stable ties retain the owner's insertion order (activity key, fact seq, sync UUID).
   rows.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
+    trayCutoffMs,
     totalRows: rows.length,
     truncated: asOfMs < toMs,
     ...totals,
@@ -198,14 +206,17 @@ function page(
 ): Page | Refused {
   const start = after?.offset ?? 0;
   const hash = createHash("sha256").update(JSON.stringify([fromMs, toMs, asOfMs, coverage]));
-  // Leave room for coverage, the stateless read and the tool envelope below MCP's spill limit.
-  let remaining = 16_000;
+  // MCP embeds the result as JSON text. Count each fragment after that second
+  // escaping, excluding its two string delimiters. Reserve 4k of the 20k limit
+  // for the cursor, read metadata and tool envelope. MCP still checks the final bytes.
+  const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
+  let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2; // rows array brackets
   let offset = start;
   for (const [index, row] of rows.entries()) {
     const json = JSON.stringify(row);
     hash.update(json);
     if (index !== offset || offset - start >= 100) continue;
-    remaining -= Buffer.byteLength(json) + 1;
+    remaining -= escapedBytes(json) + (index === start ? 0 : 1); // comma between rows
     if (remaining >= 0) offset++;
   }
   const version = hash.digest("hex");
@@ -216,7 +227,8 @@ function page(
       status: 413,
       message: "One observation exceeds the activity page limit.",
     });
-  const next = offset < rows.length ? { offset, version, asOfMs } : null;
+  const next =
+    offset < rows.length ? { offset, version, asOfMs, trayCutoffMs: coverage.trayCutoffMs } : null;
   return { fromMs, toMs, asOfMs, version, coverage, rows: rows.slice(start, offset), next };
 }
 
@@ -227,14 +239,18 @@ const unavailable = () =>
     message: "Local activity could not be read.",
   });
 
-export const activityReader = (authority: AuthorityDb["Service"], facts: HostFacts) =>
+export const activityReader = (
+  authority: AuthorityDb["Service"],
+  facts: HostFacts,
+  recorder: Recorder,
+) =>
   Effect.fn("Activity.read")(function* (args: Args) {
     const now = yield* Clock.currentTimeMillis;
     if (args.after && args.after.asOfMs > Math.min(now, args.toMs)) return yield* changed();
     return yield* authority
       .read((db) => {
         try {
-          return page(project(db, facts, args, now), args);
+          return page(project(db, facts, recorder, args, now), args);
         } catch {
           // No statement, parser error or private payload belongs in diagnostics.
           return unavailable();
@@ -262,7 +278,7 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
           problem: "activity.local-only",
           status: 403,
           message:
-            "Activity is unavailable in provider (p3) turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
+            "Provider credentials and remote sessions do not grant activity access. Ask the person to use the local desktop or terminal. The Host trusts processes on this machine.",
         });
     }),
     run: Effect.fn("Shell.activity")(function* (args) {

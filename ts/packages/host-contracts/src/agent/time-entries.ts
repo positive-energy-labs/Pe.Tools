@@ -89,6 +89,8 @@ export const timeEvidenceSchema = z.strictObject({
   fromMs: ms,
   toMs: ms,
   asOfMs: ms,
+  /** Tray time is settled only through here; later attention is unknown, never attributed. */
+  trayCutoffMs: ms,
   version: digest,
   truncated: z.boolean(),
   foregroundMs: ms,

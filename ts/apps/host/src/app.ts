@@ -15,6 +15,7 @@ import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
 import {
+  AuthorityDb,
   CacheDb,
   CheckpointHistory,
   identify,
@@ -78,10 +79,11 @@ import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
+import { activityReader } from "./reads/shell-activity.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import {
-  contextCallerOf,
+  contextOf,
   isAppPageFrame,
   loadOffItsPage,
   OPAQUE_ORIGIN,
@@ -322,24 +324,18 @@ export const coreRequestIdentityMiddleware = (
               403,
             );
           }
-          const ctxCaller = contextCallerOf(presentedContext);
-          if (!ctxCaller) {
+          const context = contextOf(presentedContext);
+          if (!context) {
             return identityRefusal(
               "context.unknown",
               "This host never minted that caller context.",
               403,
             );
           }
-          const localTerminal =
-            verified.kind === "absent" &&
-            ctxCaller.kind === "human" &&
-            ctxCaller.via === "cli" &&
-            ctxCaller.device === undefined &&
-            ctxCaller.login === undefined;
           const ctxId: RequestIdentityValue = {
             requestId: randomUUID(),
-            caller: ctxCaller,
-            ...(localTerminal ? { localOwner: true } : {}),
+            caller: context.caller,
+            ...(verified.kind === "absent" && context.localOwner ? { localOwner: true } : {}),
             readOnly: false,
           };
           return yield* Effect.provideService(handler, RequestIdentity, ctxId);
@@ -757,6 +753,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const AppRoutes = Layer.unwrap(
     Effect.gen(function* () {
       const facts = yield* openHostFacts((yield* ReceiptExport).actionCursor);
+      readRuntime.shellActivity = activityReader(yield* AuthorityDb, facts, options.activity);
       const observations = new RevitObservations(facts, options.activity);
       if (revit) yield* observeDocuments(observations);
       const history = yield* CheckpointHistory;

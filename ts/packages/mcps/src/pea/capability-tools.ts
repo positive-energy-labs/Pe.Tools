@@ -214,6 +214,23 @@ const runInputSchema = z.object({
 });
 type RunInput = z.infer<typeof runInputSchema>;
 
+/** Match the same named read and JSON coercion as dispatch, including rejected inputs.
+ * Both capability tools can receive this request, even when the tool gate refuses it. */
+export function isActivityCall(input: unknown): boolean {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("key" in input) ||
+    input.key !== peRoutes["reads.value"].catalog.key ||
+    !("input" in input)
+  )
+    return false;
+  const body = coerceJsonObject(input.input);
+  return (
+    !!body && typeof body === "object" && "read" in body && body.read === Agent.shellActivity.key
+  );
+}
+
 // MCP tools require an object at the top level; the two strict arms still validate separately.
 const peDoInputSchema = z
   .strictObject({

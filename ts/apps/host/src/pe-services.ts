@@ -82,7 +82,6 @@ import {
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
-import { activityReader } from "./reads/shell-activity.ts";
 import { configuredApertureGateway } from "./aperture-gateway.ts";
 import { timeDesk } from "./time/desk.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
@@ -484,8 +483,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     | BlobStore
     | SpaceObservations
   >();
-  // One activity reader serves the read door, Pea and the time desk. Never construct a second.
-  readRuntime.shellActivity = activityReader(authorityDb, facts);
+  // The composition root's one activity reader (with the Tray cutoff) serves the read door, Pea
+  // and the time desk. Never construct a second.
+  const readActivity = readRuntime.shellActivity;
+  if (!readActivity) throw new TypeError("The activity reader is set before the Pe routes.");
   const routes = createPeRoutes({
     shell,
     journal,
@@ -568,7 +569,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     homesServices,
     time: timeDesk({
       authority: authorityDb,
-      readActivity: readRuntime.shellActivity,
+      readActivity,
       gateway: configuredApertureGateway,
     }),
   });

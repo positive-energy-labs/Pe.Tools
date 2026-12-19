@@ -74,6 +74,7 @@ test("a local day is its own calendar day, so a DST day is 23 hours", () => {
 test("compaction keeps only additive attention, merges neighbours and refuses past its cap", () => {
   const base = { fromMs: 0, toMs: 100_000, asOfMs: 100_000, version: "a".repeat(64) };
   const coverage = {
+    trayCutoffMs: 100_000,
     totalRows: 0,
     truncated: false,
     activity: "retained-only",
@@ -141,10 +142,12 @@ const open = Effect.fn("TimeTest.open")(function* () {
   const facts = new HostFacts(() => db, Date.now);
   yield* Effect.addFinalizer(() => Effect.promise(() => facts.close()));
   const authority = Context.get(ctx, AuthorityDb);
-  const reader = activityReader(authority, facts);
+  // The recorder that takes the lines also answers the Tray cutoff, as in the Host.
+  const history = new ActivityHistory(db);
+  const reader = activityReader(authority, facts, history);
   const desk = timeDesk({ authority, readActivity: reader, gateway: () => "https://gateway.test" });
   const unset = timeDesk({ authority, readActivity: reader, gateway: () => null });
-  return { db, file, authority, reader, desk, unset };
+  return { db, file, authority, history, reader, desk, unset };
 });
 
 /** Real Tray lines every five seconds through the recorder's own parser. */
@@ -175,8 +178,8 @@ effectTest(
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(window.toMs + 3_600_000);
-      const { db, file, authority, reader, desk, unset } = yield* open();
-      const sample = record(new ActivityHistory(db));
+      const { file, authority, history, reader, desk, unset } = yield* open();
+      const sample = record(history);
       sample(0, 30, "foreground");
       sample(30, 45, "foreground", "Mail");
       sample(45, 50, "idle");
@@ -497,6 +500,7 @@ effectTest("caps evict the oldest drafts and an undecodable row stays unread", (
       evidence: {
         ...window,
         asOfMs: window.toMs,
+        trayCutoffMs: window.toMs,
         version: "b".repeat(64),
         truncated: false,
         foregroundMs: 0,

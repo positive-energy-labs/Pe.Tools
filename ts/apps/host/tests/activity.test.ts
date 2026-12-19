@@ -53,6 +53,68 @@ const line = (ms: number, event: Record<string, unknown> = foreground, lastInput
   });
 const dbPath = () => join(mkdtempSync(join(tmpdir(), "pe-attention-")), "pe.db");
 
+test("quiet samples hold the cutoff at the last input across window changes", () => {
+  const db = openPeDb(dbPath());
+  try {
+    const history = new ActivityHistory(db);
+    const rows = () => readActivity(db.db, start, Infinity);
+    const horizon = (ms: number) => history.trayCutoff(start + ms) - start;
+    history.line(line(0));
+    for (let ms = 5000; ms <= 25000; ms += 5000) history.line(line(ms, foreground, 4250));
+    expect(horizon(27000)).toBe(4250);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ at: start, through: start + 4250, end: "unknown" });
+    history.line(line(30000, foreground, 29500));
+    expect(horizon(31000)).toBe(29500);
+    for (let ms = 35000; ms <= 50000; ms += 5000) history.line(line(ms, foreground, 29500));
+    expect(horizon(52000)).toBe(29500);
+    history.line(line(55000, { ...foreground, title: "Another window" }, 29500));
+    expect(horizon(56000)).toBe(29500);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ at: start, through: start + 29500, end: "ended" });
+    history.line(line(60000, { kind: "locked" }));
+    expect(horizon(61000)).toBe(60000);
+    expect(rows()[1]).toMatchObject({ at: start + 60000, event: { kind: "locked" } });
+  } finally {
+    db.close();
+  }
+});
+
+test("stalls, disconnects and a Host restart release the horizon without bridging missing samples", () => {
+  const path = dbPath();
+  const db = openPeDb(path);
+  try {
+    const history = new ActivityHistory(db);
+    const horizon = (ms: number) => history.trayCutoff(start + ms) - start;
+    history.line(line(0));
+    history.line(line(5000, foreground, 4250));
+    expect(horizon(17000)).toBe(4250);
+    expect(horizon(17001)).toBe(17001);
+    history.line(line(18000));
+    expect(horizon(19000)).toBe(18000);
+    history.disconnect();
+    expect(horizon(19000)).toBe(19000);
+    history.line(line(20000));
+    expect(horizon(21000)).toBe(20000);
+  } finally {
+    db.close();
+  }
+  const reopened = openPeDb(path);
+  try {
+    const rows = readActivity(reopened.db, start, Infinity);
+    expect(new ActivityHistory(reopened).trayCutoff(start + 21000)).toBe(start + 21000);
+    expect(
+      rows.map((row) => row.source === "tray" && [row.at - start, row.through - start]),
+    ).toEqual([
+      [0, 4250],
+      [18000, 18000],
+      [20000, 20000],
+    ]);
+  } finally {
+    reopened.close();
+  }
+});
+
 test("the entire idle interval is excluded across foreground switches, including the unsettled tail", () => {
   const db = openPeDb(dbPath());
   try {

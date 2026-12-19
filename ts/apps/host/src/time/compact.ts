@@ -130,6 +130,7 @@ export function evidenceOf(answer: ActivityAnswer, compact: CompactActivity): Ti
     fromMs: answer.fromMs,
     toMs: answer.toMs,
     asOfMs: answer.asOfMs,
+    trayCutoffMs: coverage.trayCutoffMs,
     version: answer.version,
     truncated: coverage.truncated,
     foregroundMs: coverage.foregroundMs,

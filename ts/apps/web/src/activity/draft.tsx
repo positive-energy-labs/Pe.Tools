@@ -499,8 +499,16 @@ function Evidence(p: {
       <p>
         Revision <span className="font-mono">{p.draft.revision}</span> · built from the read
         observed to <span className="font-mono">{clock(evidence.asOfMs, p.zone)}</span>
-        {evidence.truncated && " (the day is not over)"} · version{" "}
-        <span className="font-mono">{short(evidence.version)}</span>
+        {evidence.truncated && " (the day is not over)"}
+        {evidence.trayCutoffMs < evidence.toMs && (
+          <>
+            {" "}
+            · Tray time settled through{" "}
+            <span className="font-mono">{clock(evidence.trayCutoffMs, p.zone)}</span>; later time is
+            unknown
+          </>
+        )}{" "}
+        · version <span className="font-mono">{short(evidence.version)}</span>
       </p>
       <p className="text-ink-2">
         Not in any entry: unknown <span className="font-mono">{lengthOf(evidence.unknownMs)}</span>{" "}
