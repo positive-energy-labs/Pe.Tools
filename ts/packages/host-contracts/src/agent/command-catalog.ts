@@ -69,6 +69,17 @@ import {
 } from "./turn-element-names.ts";
 import { statelessReadAnswer, statelessReadRequest } from "./value.ts";
 import { workStepRequestSchema } from "./work-timeline.ts";
+import {
+  timeAcceptRequestSchema,
+  timeAcceptResultSchema,
+  timeContextStagedSchema,
+  timeContextStageHelp,
+  timeContextStageSchema,
+  timeDayRequestSchema,
+  timeDayStateSchema,
+  timeDraftRequestSchema,
+  timeDraftSaveSchema,
+} from "./time-entries.ts";
 
 const familyRecordSchema =
   nativeResponseDefinitionSchema<RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord>(
@@ -267,6 +278,43 @@ export const httpRoutes = {
     object,
     z.unknown(),
     routedCommandAxes("schedules.readings"),
+  ),
+  // Private time drafting. The local person's browser drafts, edits and accepts; the handlers add
+  // the local-owner checks. Only staging is discoverable, and only an owner-initiated Pea turn stages.
+  "time.day": pe("POST", "/pe/time/day", timeDayRequestSchema, timeDayStateSchema, metadataRead, {
+    principal: "human",
+  }),
+  "time.draft": pe(
+    "POST",
+    "/pe/time/draft",
+    timeDraftRequestSchema,
+    timeDayStateSchema,
+    metadataWrite,
+    { principal: "human" },
+  ),
+  "time.draft.save": pe(
+    "PUT",
+    "/pe/time/draft",
+    timeDraftSaveSchema,
+    timeDayStateSchema,
+    metadataWrite,
+    { principal: "human" },
+  ),
+  "time.accept": pe(
+    "POST",
+    "/pe/time/accept",
+    timeAcceptRequestSchema,
+    timeAcceptResultSchema,
+    metadataWrite,
+    { principal: "human" },
+  ),
+  "time.context.stage": pe(
+    "POST",
+    "/pe/time/context",
+    timeContextStageSchema,
+    timeContextStagedSchema,
+    metadataWrite,
+    { principal: "human-or-pea", discovery: { description: timeContextStageHelp } },
   ),
   "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead),
   "notices.presence": pe(

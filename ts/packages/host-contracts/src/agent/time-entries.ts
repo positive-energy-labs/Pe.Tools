@@ -1,0 +1,209 @@
+import { z } from "zod";
+import type { shellActivity } from "./shell-activity.ts";
+
+/** The Current `time::log-entry` vocabularies (wave/T2/tc-contract.json, read through tc_find). */
+export const timeActivitySchema = z.enum([
+  "pm",
+  "m-design",
+  "m-loads",
+  "e-design",
+  "p-design",
+  "coordination",
+  "qaqc",
+  "ca",
+  "general",
+]);
+export const timeCategorySchema = z.enum([
+  "leave-admin",
+  "training",
+  "internal-meetings",
+  "team-social",
+  "admin",
+  "business-dev",
+]);
+export const timeUnbilledSchema = z.enum(["contract", "e-and-o", "pro-bono", "other"]);
+
+const day = z.iso.date();
+const zone = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((name) => {
+    try {
+      return (
+        new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone === name
+      );
+    } catch {
+      return false;
+    }
+  }, "Expected a canonical IANA time zone");
+// Hundredths of an hour, never finer: the draft keeps what was measured without inventing precision.
+const hours = z
+  .number()
+  .positive()
+  .max(24)
+  .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, "At most 0.01 h");
+const line = z.string().trim().min(1).max(128);
+const detail = z.string().max(500);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const ms = z.int().nonnegative().max(8_640_000_000_000_000);
+/** A band mark (`activityMarkId`) or a staged context id. */
+const basisId = z.string().min(1).max(128);
+
+/** Exactly the arguments The Current's `time::log-entry` receives. Delivery sends these bytes. */
+export const timeLogEntrySchema = z.strictObject({
+  day,
+  hours,
+  activity: timeActivitySchema,
+  line: line.optional(),
+  category: timeCategorySchema.optional(),
+  detail: detail.optional(),
+  unbilledReason: timeUnbilledSchema.optional(),
+});
+
+/** What the person edits. `measured` is Host provenance: a save cannot set or change it. */
+const editable = {
+  key: z.string().regex(/^e[0-9a-z]{1,24}$/),
+  hours,
+  activity: timeActivitySchema.nullable(),
+  line: line.nullable(),
+  category: timeCategorySchema.nullable(),
+  detail,
+  unbilledReason: timeUnbilledSchema.nullable(),
+  basis: z.array(basisId).max(200),
+};
+export const timeDraftEntryInputSchema = z.strictObject(editable);
+export const timeDraftEntrySchema = z.strictObject({
+  ...editable,
+  measured: z.strictObject({ ms, app: z.string().min(1).max(128) }).nullable(),
+});
+
+/** The activity read a draft was built from. Durations come only from its attention partition. */
+export const timeEvidenceSchema = z.strictObject({
+  fromMs: ms,
+  toMs: ms,
+  asOfMs: ms,
+  version: digest,
+  truncated: z.boolean(),
+  foregroundMs: ms,
+  excludedMs: ms,
+  unknownMs: ms,
+  conflictMs: ms,
+  syncs: z.int().nonnegative(),
+  activity: z.enum(["retained-only", "evicted"]),
+  hostFacts: z.enum(["retained-only", "gap"]),
+});
+
+export const timeDraftSchema = z.strictObject({
+  day,
+  zone,
+  revision: z.int().positive(),
+  digest,
+  createdAt: ms,
+  updatedAt: ms,
+  evidence: timeEvidenceSchema,
+  entries: z.array(timeDraftEntrySchema).max(64),
+  contextIds: z.array(z.uuid()).max(40),
+  /** The Host's first draft, kept so acceptance can count corrections without a diff store. */
+  initial: z.array(timeDraftEntrySchema).max(64),
+});
+
+export const timeContextSourceSchema = z.enum([
+  "mail",
+  "calendar",
+  "meeting",
+  "chat",
+  "drive",
+  "note",
+]);
+const contextItemInput = {
+  source: timeContextSourceSchema,
+  at: ms.optional(),
+  label: z.string().trim().min(1).max(120),
+  excerpt: z.string().max(1000),
+  ref: z.string().max(512).optional(),
+};
+export const timeContextItemSchema = z.strictObject({
+  id: z.uuid(),
+  day,
+  ...contextItemInput,
+  stagedAt: ms,
+  from: z.strictObject({ thread: z.string().min(1), turn: z.string().min(1) }),
+});
+
+export const timeAcceptanceSchema = z.strictObject({
+  acceptanceId: z.uuid(),
+  day,
+  zone,
+  revision: z.int().positive(),
+  draftDigest: digest,
+  payload: z.array(timeLogEntrySchema).min(1).max(64),
+  payloadDigest: digest,
+  acceptedAt: ms,
+  corrections: z.strictObject({
+    added: z.int().nonnegative(),
+    removed: z.int().nonnegative(),
+    changed: z.int().nonnegative(),
+  }),
+  replaces: z.uuid().nullable(),
+  delivery: z
+    .strictObject({ at: ms, refs: z.array(z.string().min(1).max(256)).max(64) })
+    .nullable(),
+});
+
+export const timeDayRequestSchema = z.strictObject({ day, zone });
+export const timeDraftRequestSchema = z.strictObject({ day, zone, replace: digest.optional() });
+export const timeDraftSaveSchema = z.strictObject({
+  day,
+  baseDigest: digest,
+  entries: z.array(timeDraftEntryInputSchema).max(64),
+  contextIds: z.array(z.uuid()).max(40),
+});
+export const timeAcceptRequestSchema = z.strictObject({ day, digest });
+export const timeDayStateSchema = z.strictObject({
+  day,
+  zone,
+  window: z.strictObject({ fromMs: ms, toMs: ms }),
+  draft: timeDraftSchema.nullable(),
+  context: z.array(timeContextItemSchema).max(512),
+  acceptance: timeAcceptanceSchema.nullable(),
+});
+export const timeAcceptResultSchema = z.strictObject({
+  state: timeDayStateSchema,
+  acceptance: timeAcceptanceSchema,
+});
+
+export const timeContextStageSchema = z.strictObject({
+  day,
+  items: z.array(z.strictObject(contextItemInput)).min(1).max(40),
+});
+/** The only answer staging ever gives. It reveals nothing about activity or drafts. */
+export const timeContextStagedSchema = z.strictObject({
+  staged: z.int().positive(),
+  open: z.string(),
+});
+export const timeContextStageHelp =
+  "Stage mail, calendar, meeting, chat or drive context for the person's private time draft on one local day (YYYY-MM-DD). Write-only: the answer never contains activity, drafts or entries. Ask the person to open the Activity view on their desktop to review it.";
+
+type ActivityRow = z.output<typeof shellActivity.data>["rows"][number];
+/** One vocabulary for band marks and draft basis ids. */
+export function activityMarkId(row: ActivityRow): string {
+  switch (row.source) {
+    case "tray":
+    case "revit":
+    case "sync":
+      return `${row.source}:${row.id}`;
+    case "attention":
+      return `attention:${row.at}`;
+    default:
+      return `${row.source}:${row.seq}`;
+  }
+}
+
+export type TimeLogEntry = z.output<typeof timeLogEntrySchema>;
+export type TimeDraftEntry = z.output<typeof timeDraftEntrySchema>;
+export type TimeDraft = z.output<typeof timeDraftSchema>;
+export type TimeEvidence = z.output<typeof timeEvidenceSchema>;
+export type TimeContextItem = z.output<typeof timeContextItemSchema>;
+export type TimeAcceptance = z.output<typeof timeAcceptanceSchema>;
+export type TimeDayState = z.output<typeof timeDayStateSchema>;
