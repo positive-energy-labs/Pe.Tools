@@ -76,11 +76,13 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
       process: { id: 321, startUtcUnixMs: 1234567890123, instanceId: "instance" },
       selector: { lane: "installed", serviceName: "host", installedRoot: null, sourceRoot: null },
     };
+    const expectWatch = (command: string) =>
+      Effect.promise(async () => {
+        await expect.poll(() => commands.readableLength).toBeGreaterThan(0);
+        expect(commands.read().toString()).toBe(command);
+      });
     yield* ports.controls.revit.addSession(session);
-    yield* Effect.promise(async () => {
-      await expect.poll(() => commands.readableLength).toBeGreaterThan(0);
-      expect(commands.read().toString()).toBe("revit 321 1234567890123\n");
-    });
+    yield* expectWatch("revit 321 1234567890123\n");
     const requestId = randomUUID();
     const connection = {
       processId: 321,
@@ -119,14 +121,34 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
     replies.write("revit 321 1234567890123 unobserved\n");
     yield* Effect.promise(async () => {
       await expect.poll(() => received.length).toBe(3);
-      await telemetry.close();
     });
+
+    yield* ports.controls.revit.addSession({
+      ...session,
+      sessionId: "unobserved",
+      process: { id: 322, startUtcUnixMs: 1234567890125, instanceId: "second" },
+    });
+    yield* expectWatch("revit 322 1234567890125\n");
+    replies.write("revit 322 1234567890125 unobserved\n");
+    yield* Effect.promise(async () => {
+      await expect.poll(() => received.length).toBe(4);
+    });
+
+    // The new watch proves the observer processed the roster that still lists 322.
+    yield* ports.controls.revit.addSession({
+      ...session,
+      sessionId: "next",
+      process: { id: 323, startUtcUnixMs: 1234567890126, instanceId: "third" },
+    });
+    yield* expectWatch("revit 323 1234567890126\n");
+    yield* Effect.promise(() => telemetry.close());
     expect(received.map((r) => r.event)).toEqual([
       "revit_document_open",
       "revit_document_open",
       "revit_process_exit",
+      "revit_watch_failed",
     ]);
-    const [start, end, exit] = received.map((r) => r.properties);
+    const [start, end, exit, failed] = received.map((r) => r.properties);
     expect(start).toMatchObject({
       phase: "started",
       open_document_count: 2,
@@ -144,6 +166,11 @@ effectTest("a native open and a Windows exit join across a lost Revit connection
       revit_process_session_id: start!.process_session_id,
       exit_code: -1073741819,
     });
-    expect(JSON.stringify(received)).not.toContain("1234567890123");
+    expect(failed).toMatchObject({
+      component: "host",
+      revit_process_session_id: yield* telemetry.opaqueId("process", "322:1234567890125"),
+    });
+    expect(failed).not.toHaveProperty("exit_code");
+    expect(JSON.stringify(received)).not.toMatch(/123456789012[356]/);
   }),
 );
