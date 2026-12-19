@@ -1,4 +1,4 @@
-import type { Capture } from "../../capture.ts";
+import { requireCapture, type Capture } from "../../capture.ts";
 import type { FanPort } from "../../roster.ts";
 import type { CalcSnapshot } from "./build.ts";
 import {
@@ -37,6 +37,7 @@ export function assumedFanFlows(
   cfmKey: string,
   options: Omit<WalkOptions, "roster" | "owners">,
 ): Map<string, AssumedFlow> {
+  requireCapture(snapshot);
   const key = JSON.stringify([
     cfmKey,
     roster.map((p) => [p.unitId, p.portIndex, p.inletPortIndex, p.kind]),

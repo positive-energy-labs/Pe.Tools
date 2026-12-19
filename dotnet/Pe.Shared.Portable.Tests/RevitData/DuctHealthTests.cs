@@ -436,4 +436,64 @@ public sealed class DuctHealthTests {
                     $"{path} groups drifted from DuctHealth; run with PE_WRITE_FIXTURES=1");
         }
     }
+
+    [Test]
+    public void DuctPeer_rejects_inconsistent_kind_and_target() {
+        var settings = new JsonSerializerSettings {
+            ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
+            Converters = [new StringEnumConverter(new CamelCaseNamingStrategy())]
+        };
+
+        Assert.Throws<ArgumentException>(() => new DuctPeer(DuctPeerKind.Element, null));
+        Assert.Throws<ArgumentException>(() => new DuctPeer(DuctPeerKind.Excluded, null));
+        Assert.Throws<ArgumentException>(() => new DuctPeer(DuctPeerKind.Vacant, new DuctRef(1, 0)));
+        Assert.Throws<ArgumentException>(() => new DuctPeer(DuctPeerKind.Unresolved, new DuctRef(1, 0)));
+
+        Assert.Throws<ArgumentException>(() => JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"element"}""", settings));
+        Assert.Throws<ArgumentException>(() => JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"element","target":null}""", settings));
+        Assert.Throws<ArgumentException>(() => JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"excluded"}""", settings));
+        Assert.Throws<ArgumentException>(() => JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"vacant","target":{"elementId":1,"connector":0}}""", settings));
+        Assert.Throws<ArgumentException>(() => JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"unresolved","target":{"elementId":1,"connector":0}}""", settings));
+
+        Assert.That(JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"vacant"}""", settings), Is.EqualTo(DuctPeer.Vacant));
+        Assert.That(JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"unresolved"}""", settings), Is.EqualTo(DuctPeer.Unresolved));
+        Assert.That(JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"element","target":{"elementId":1,"connector":2}}""", settings), Is.EqualTo(DuctPeer.Element(1, 2)));
+        Assert.That(JsonConvert.DeserializeObject<DuctPeer>("""{"kind":"excluded","target":{"elementId":9,"connector":0}}""", settings), Is.EqualTo(DuctPeer.Excluded(9, 0)));
+    }
+
+    /// <summary>
+    ///     Deterministic assumption control on the real Chadds FC-4 geometry: the 2026-10-27 capture
+    ///     pre-dated DuctPeer and lacked an independent IsConnected reading, so its saved JSON keeps
+    ///     6034271:3 and 6404729:4 as unresolved. Under an explicit assumed-vacant control, real C#
+    ///     DuctHealth.Assess measures the exact -3.000 in axial overlap, 2.575 in lateral offset,
+    ///     and 3.954 in center gap.
+    /// </summary>
+    [Test]
+    public void Chadds_fc4_assumed_vacant_control_measures_exact_overlap() {
+        var read = new JsonSerializerSettings {
+            ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
+            Converters = [new StringEnumConverter(new CamelCaseNamingStrategy())]
+        };
+        var serializer = JsonSerializer.Create(read);
+        var path = Path.Combine(DomainSrc(), "fans", "calc", "fixtures", "chadds-fc4-extension.json");
+        var root = JObject.Parse(File.ReadAllText(path));
+        var nodes = root["nodes"]!.ToObject<List<DuctNode>>(serializer)!
+            .Select(n => n with {
+                Connectors = n.Connectors.Select(c => c.Peer.Kind == DuctPeerKind.Unresolved ? c with { Peer = DuctPeer.Vacant } : c).ToList()
+            })
+            .ToList();
+        var segments = root["segments"]!.ToObject<List<DuctSegment>>(serializer)!
+            .Select(s => s with {
+                Connectors = s.Connectors.Select(c => c.Peer.Kind == DuctPeerKind.Unresolved ? c with { Peer = DuctPeer.Vacant } : c).ToList()
+            })
+            .ToList();
+        var issues = DuctHealth.Assess(nodes, segments, new DuctHealthTolerances(36));
+        var openEnd = issues.Single(i => i.Id == "open-end:6034271:3");
+        var fr1 = openEnd.Near!.Ports.Single(p => p.ElementId == 6404729 && p.Connector == 4);
+        Assert.That(fr1.GapIn, Is.EqualTo(3.953742874796216).Within(1e-6));
+        Assert.That(fr1.FacingDot, Is.EqualTo(-1.0).Within(1e-9));
+        Assert.That(fr1.AxialIn, Is.EqualTo(-3.0).Within(1e-6));
+        Assert.That(fr1.LateralIn, Is.EqualTo(2.575282960883327).Within(1e-6));
+        Assert.That(fr1.PartnerVacant, Is.True);
+    }
 }

@@ -70,7 +70,7 @@ import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/ducts-contract/fans/fans";
 import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
 import { resolveValue } from "@pe/host-contracts/agent";
-import { hashCanonical, type Capture } from "../../capture.ts";
+import { captureDigestOf, hashCanonical, requireCapture, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
 import { peerTarget } from "../../kernel/inferred-joins.ts";
 import { coverageOf } from "../../calc/coverage.ts";
@@ -1976,7 +1976,7 @@ function buildCalcPass(
     ),
   ];
   const paths = [...supplyPaths, ...returnPaths];
-  const captureDigest = input.snapshot.digest;
+  const captureDigest = captureDigestOf(input.snapshot);
   const basis = basisOf(captureDigest, [input.fan, inlet, input.inputs, input.assumeServedFlow]);
   const network = basisOf(captureDigest, [input.inputs, input.roster]);
   // ENCOUNTERS: every other fan this fan's air meets; a tie-in's static is the host's own calc (H5).
@@ -2205,6 +2205,7 @@ function issueOf(
 
 /** Reuse exactly the same flow/pricing rules for known and continued heal walks. */
 export function buildCalc(input: BuildCalcInput): Calc {
+  requireCapture(input.snapshot);
   // Share known host claims across both passes; cycle checks precede reuse, and caller maps stay read-only.
   const hosts = new Map(input.hosts);
   const known = buildCalcPass(input, false, hosts);
@@ -2238,6 +2239,7 @@ export function buildCalc(input: BuildCalcInput): Calc {
 
 /** One chain between an asserted start and end; priced at the typed flow; no ESP claim. */
 export function buildChain(input: BuildChainInput): Chain {
+  requireCapture(input.snapshot);
   const g = graphOf(input.snapshot);
   const pricer = new Pricer(input, g);
   const start = g.byId.get(input.start.elementId);
@@ -2312,7 +2314,7 @@ export function buildChain(input: BuildChainInput): Chain {
   for (const id of path?.legIds ?? []) legs[id] = pricer.legs[id]!;
   return {
     engineVersion: CALC_ENGINE_VERSION,
-    basis: basisOf(input.snapshot.digest, [
+    basis: basisOf(captureDigestOf(input.snapshot), [
       input.start,
       input.end,
       input.direction,

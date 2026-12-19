@@ -9,7 +9,7 @@
  * (`snapshot.issues`, ducts LEDGER 2026-10-29): the walk reads it and decides, never measures.
  */
 import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
-import type { Capture } from "../../capture.ts";
+import { requireCapture, type Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";
 import type { FanPort } from "../../roster.ts";
@@ -47,6 +47,7 @@ export interface Graph {
   name: (id: number) => string;
 }
 export const graphOf = (s: Capture<CalcSnapshot>): Graph => {
+  requireCapture(s);
   const near = nearOf(s.issues);
   const all = spliceInline([...s.nodes, ...s.segments], s.issues, near);
   return {
@@ -555,38 +556,16 @@ export function walkFrom(
     switch (c.peer.kind) {
       case "element": {
         const to = c.peer.target;
-        if (to) {
-          const target = g.byId.get(to.elementId);
-          if (target) return enter(target, to.connector, s, c.index, []);
-          const id = block(
-            {
-              kind: "open-end",
-              elementId: st.el.id,
-              connector: c.index,
-              effectInWg: null,
-              detail: `this end connects to element ${to.elementId}:${to.connector} outside this read`,
-              closer: { kind: "default", note: "re-read with the element in scope" },
-            },
-            st.causedBy,
-          );
-          return end(s, c.index, { kind: "open-end", elementId: st.el.id, connector: c.index }, [
-            id,
-          ]);
-        }
-        uncoveredPeers.push({
-          state: s,
-          elementId: st.el.id,
-          connector: c.index,
-          reason: "unresolved",
-        });
+        const target = g.byId.get(to.elementId);
+        if (target) return enter(target, to.connector, s, c.index, []);
         const id = block(
           {
             kind: "open-end",
             elementId: st.el.id,
             connector: c.index,
             effectInWg: null,
-            detail: `this end is connected in Revit to an unresolved peer (missing target reference)`,
-            closer: { kind: "default", note: "inspect this connection in Revit" },
+            detail: `this end connects to element ${to.elementId}:${to.connector} outside this read`,
+            closer: { kind: "default", note: "re-read with the element in scope" },
           },
           st.causedBy,
         );

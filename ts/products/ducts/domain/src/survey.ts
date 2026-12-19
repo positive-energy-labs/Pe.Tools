@@ -26,7 +26,7 @@ import {
 } from "./terminal-flows.ts";
 import { withStoredRulings } from "./rulings.ts";
 import { passiveOf, unitRoles, type UnitRole } from "./unit-roles.ts";
-import type { Capture } from "./capture.ts";
+import { requireCapture, type Capture } from "./capture.ts";
 import type { DuctSnapshot } from "./types.ts";
 import { elementLabeler } from "./element-label.ts";
 
@@ -107,6 +107,7 @@ const cache = new WeakMap<Capture<DuctSnapshot>, Map<string, ReturnType<typeof t
  * the `out-of-phase` findings first; cached per snapshot, verdict set and phase.
  */
 export function tolerated(snapshot: Capture<DuctSnapshot>, work: DuctsDesign | null) {
+  requireCapture(snapshot);
   const byVerdicts = cache.get(snapshot) ?? cache.set(snapshot, new Map()).get(snapshot)!;
   const key = verdictKey(work);
   const hit = byVerdicts.get(key);
@@ -127,6 +128,7 @@ export function survey(
   work: DuctsDesign | null,
   roomFlows?: RoomFlows,
 ): Survey {
+  requireCapture(snapshot);
   // The model's stored rulings are the base under Work's pending ones (`rulings.ts`).
   work = withStoredRulings(work, snapshot.store, snapshot);
   const hit = last.get(snapshot);

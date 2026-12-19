@@ -6,11 +6,19 @@ import { ductsFanCalcSchema } from "@pe/ducts-contract/fans/fan-calc-data";
 import { toCapture } from "../../capture.ts";
 import { noRunBranches } from "../../duct-systems/no-runs.ts";
 import { healPlan, HEAL_JOIN_GAP_IN } from "../../heal.ts";
+import { withHealth } from "../../health.fixture.ts";
 import { FIRM_SEED } from "../../input-layers.ts";
+import { phased } from "../../phases.ts";
 import { inferJoints } from "../../proximity.ts";
 import { suggestRoster, type FanPort } from "../../roster.ts";
+import { survey, tolerated } from "../../survey.ts";
 import { grids } from "../../tables.fixture.ts";
-import { inputsFor, TEST_SLOTS, TEST_WALK } from "../../test-inputs.ts";
+import {
+  inputsFor,
+  TEST_SLOTS,
+  TEST_WALK,
+  withAssumedVacantUnresolved,
+} from "../../test-inputs.ts";
 import { designOf } from "../../test-design.ts";
 import { uniqueIdOf } from "../../test-snapshot.ts";
 import type { DuctSnapshot } from "../../types.ts";
@@ -108,13 +116,17 @@ function permuteUnordered(raw: DuctSnapshot, seed: number): DuctSnapshot {
         ...c,
         candidateIds: shuffle(c.candidateIds, next),
       })),
-      uncoveredPeers: shuffle(clone.walk.uncoveredPeers ?? [], next),
+      ...(Array.isArray(clone.walk.uncoveredPeers)
+        ? { uncoveredPeers: shuffle(clone.walk.uncoveredPeers, next) }
+        : {}),
     };
   }
   if (clone.reach) {
     clone.reach = {
       ...clone.reach,
-      uncoveredPeers: shuffle(clone.reach.uncoveredPeers ?? [], next),
+      ...(Array.isArray(clone.reach.uncoveredPeers)
+        ? { uncoveredPeers: shuffle(clone.reach.uncoveredPeers, next) }
+        : {}),
     };
   }
   if (clone.parameterCohorts) {
@@ -151,8 +163,18 @@ function portSummary(calc: ReturnType<typeof buildCalc>) {
   };
 }
 
-it("publishes the friction evidence from FC-4's proposed return extension", () => {
-  const capture = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+/**
+ * Explicit deterministic control on the real Chadds FC-4 geometry: the 2026-10-27 capture
+ * pre-dated DuctPeer and lacks an independent IsConnected flag, so its saved JSON keeps
+ * 6034271:3 and 6404729:4 as `unresolved`. Tests that replay FC-4's open-end extension
+ * geometry state the vacancy assumption explicitly here and obtain real C# DuctHealth.Assess
+ * measurements via `withHealth(...)`.
+ */
+const fc4AssumedVacant = () =>
+  withHealth(withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(fc4)));
+
+it("publishes the friction evidence from FC-4's proposed return extension (explicit assumed-vacant control)", () => {
+  const capture = toCapture(fc4AssumedVacant());
   const { fans, suggestions } = suggestRoster(capture);
   const roster = [...fans, ...suggestions];
   const calc = ductsFanCalcSchema.parse(
@@ -630,7 +652,11 @@ it("F2: loops emit CoverageGap{kind:'loop'} + CalcNote{kind:'loop'}, hold requir
 });
 
 it("F3: capture.digest detects every meaningful model, geometry, omission, box-candidate, and cohort change while ignoring timing only", () => {
-  const baseRaw = structuredClone(muasLocal as unknown as DuctSnapshot);
+  // Use the explicit assumed-vacant + real C# DuctHealth control so near-port axialIn/partnerVacant
+  // measurements are present alongside all real MUAS-local geometry and walk candidates.
+  const baseRaw = structuredClone(
+    withHealth(withAssumedVacantUnresolved(muasLocal as unknown as DuctSnapshot)),
+  );
   baseRaw.phases = { order: ["Existing", "New Construction"], views: [] };
   baseRaw.parameterCohorts = [
     {
@@ -698,10 +724,10 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
   });
   // Uncovered peers
   mustChange("walk.uncoveredPeers change", (s) => {
-    s.walk!.uncoveredPeers.push({
-      ref: { elementId: 14577391, connector: 2 },
-      reason: "read-failed",
-    });
+    s.walk!.uncoveredPeers = [
+      ...(s.walk!.uncoveredPeers ?? []),
+      { ref: { elementId: 14577391, connector: 2 }, reason: "read-failed" },
+    ];
   });
   // Ordered geometry: reversed polyline, reversed point, reversed facing, reversed phases.order
   mustChange("reversed polyline", (s) => {
@@ -994,7 +1020,7 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
 });
 
 it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does not collide with open-end, and native 3 in repair limit is preserved", () => {
-  const capture = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+  const capture = toCapture(fc4AssumedVacant());
   const openEnd = capture.issues.find((i) => i.id === "open-end:6034271:3");
   const fr1Port = openEnd?.near?.ports.find((p) => p.elementId === 6404729 && p.connector === 4);
   expect(fr1Port).toBeDefined();
@@ -1051,11 +1077,10 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   expect(at4.basis).not.toBe(at3.basis);
 
   // Outside-read partner + 40 in search-bound omission in buildChain emit distinct non-colliding blocker IDs.
+  const fc4Control = fc4AssumedVacant();
   const fc4Only = toCapture({
-    ...nativeResponseSchema("ducts.snapshot.walk").parse(fc4),
-    nodes: nativeResponseSchema("ducts.snapshot.walk")
-      .parse(fc4)
-      .nodes.filter((n) => n.id === 6034271),
+    ...fc4Control,
+    nodes: fc4Control.nodes.filter((n) => n.id === 6034271),
     segments: [],
   });
   const chainInputs = resolveInputs({
@@ -1109,13 +1134,13 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   expect(healerSource).not.toContain("AutoJoinGapIn");
 });
 
-it("F7: PricingInput has no captureDigest override and Capture is deeply frozen against mutation", () => {
+it("F7 + review-3 S1: PricingInput has no captureDigest override, Capture is frozen, and unissued copies (spread, structuredClone, spoofed digest) are rejected at every public entry point", () => {
   // Compile-time guard: PricingInput must not expose a captureDigest override property.
   type HasCaptureDigest = "captureDigest" extends keyof PricingInput ? true : false;
   const hasCaptureDigest: HasCaptureDigest = false;
   expect(hasCaptureDigest).toBe(false);
 
-  const capture = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+  const capture = toCapture(fc4AssumedVacant());
   expect(Object.isFrozen(capture)).toBe(true);
   expect(Object.isFrozen(capture.nodes)).toBe(true);
   expect(Object.isFrozen(capture.segments[0]!.connectors[0]!.peer)).toBe(true);
@@ -1130,4 +1155,134 @@ it("F7: PricingInput has no captureDigest override and Capture is deeply frozen 
   expect(() => {
     (capture as unknown as { digest: string }).digest = "stale";
   }).toThrow(TypeError);
+
+  // Review-3 S1: object spread, spoofed digest, and structuredClone MUST throw at runtime before
+  // traversal, caching, or basis generation across every public domain entry point.
+  const { fans, suggestions } = suggestRoster(capture);
+  const roster = [...fans, ...suggestions];
+  const inputs = inputsFor(capture, { slot: "revit:Flow" });
+  const spreadCopy = { ...capture } as unknown as typeof capture;
+  const spoofedCopy = { ...capture, digest: capture.digest } as unknown as typeof capture;
+  const clonedCopy = structuredClone(capture) as unknown as typeof capture;
+
+  for (const bad of [spreadCopy, spoofedCopy, clonedCopy]) {
+    expect(() =>
+      buildCalc({
+        snapshot: bad,
+        grids: {},
+        inputs,
+        roster,
+        fan: { unitId: 6034271, portIndex: 1 },
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      buildChain({
+        snapshot: bad,
+        grids: {},
+        inputs,
+        roster,
+        start: { elementId: 6034271, connector: 3 },
+        end: { elementId: 6811111 },
+        direction: "return",
+        flowCfm: 100,
+      }),
+    ).toThrow(TypeError);
+    expect(() => graphOf(bad)).toThrow(TypeError);
+    expect(() => networkCalcs(bad, {}, {}, designOf({}), FIRM_SEED, 1)).toThrow(TypeError);
+    expect(() => healPlan(bad)).toThrow(TypeError);
+    expect(() => inferJoints(bad)).toThrow(TypeError);
+    expect(() => survey(bad, null)).toThrow(TypeError);
+    expect(() => phased(bad, null)).toThrow(TypeError);
+  }
+});
+
+it("review-3 S2: phase filtering preserves occupied peer as excluded and never invents vacancy or an unruled proximity join", () => {
+  // Exact review-3 S2 control: real FC-4 geometry with transition 6811131 on Future and working
+  // phase Existing. 6811111:0's native peer was 6811131:2; filtering out 6811131 must preserve
+  // that occupied peer as `excluded` rather than turning it `vacant` and inferring a proximity join.
+  const base = structuredClone(fc4AssumedVacant());
+  base.phases = { order: ["Existing", "New Construction", "Future"], views: [] };
+  for (const e of [...base.nodes, ...base.segments]) {
+    e.phaseCreated = e.id === 6811131 ? "Future" : "Existing";
+  }
+  base.groups = [
+    {
+      id: "g6811111",
+      rootIds: [6811111],
+      classifications: ["Return Air"],
+      systemNames: ["RA 35"],
+      terminalCount: 0,
+      elementCount: 3,
+      loops: 0,
+      issueIds: [],
+    },
+  ];
+  const cap = toCapture(base);
+  const work = designOf({
+    workingPhase: { edit: { by: "human", value: "Existing" } },
+  });
+
+  const filtered = phased(cap, work);
+  const seg6811111 = filtered.snapshot.segments.find((s) => s.id === 6811111)!;
+  const port0 = seg6811111.connectors.find((c) => c.index === 0)!;
+  expect(port0.peer).toEqual({
+    kind: "excluded",
+    target: { elementId: 6811131, connector: 2 },
+  });
+  expect(filtered.findings.some((f) => f.id === "out-of-phase:6811131")).toBe(true);
+
+  const tol = tolerated(cap, work);
+  expect(tol.joints.some((j) => j.a === "6811111:0" || j.b === "6811111:0")).toBe(false);
+  expect(tol.findings.some((f) => f.id === "proximity:6404729:5|6811111:0")).toBe(false);
+  expect(tol.findings.some((f) => f.id === "out-of-phase:6811131")).toBe(true);
+});
+
+it("review-3 L1: generated wire decoder and toCapture both reject inconsistent DuctPeer combinations", () => {
+  const schema = nativeResponseSchema("ducts.snapshot.walk");
+  const base = structuredClone(fc4);
+  const invalidPeers = [
+    { kind: "element" },
+    { kind: "element", target: null },
+    { kind: "excluded" },
+    { kind: "excluded", target: null },
+    { kind: "vacant", target: { elementId: 1, connector: 0 } },
+    { kind: "unresolved", target: { elementId: 1, connector: 0 } },
+  ];
+  for (const peer of invalidPeers) {
+    const raw = structuredClone(base) as unknown as DuctSnapshot;
+    (raw.segments[0]!.connectors[0] as unknown as { peer: unknown }).peer = peer;
+    expect(schema.safeParse(raw).success, `decoder rejects ${JSON.stringify(peer)}`).toBe(false);
+    expect(() => toCapture(raw), `toCapture rejects ${JSON.stringify(peer)}`).toThrow(TypeError);
+  }
+});
+
+it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and absent uncoveredPeers without invented certainty", () => {
+  // Raw FC-4 fixture has no independent IsConnected flag on 6034271:3 or 6404729:4, so both stay
+  // `unresolved` and produce zero auto-joins or heal proposals until an explicit assumption or live
+  // Revit 2025 classification is provided.
+  const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+  const fc4Port3 = rawFc4.nodes
+    .find((n) => n.id === 6034271)!
+    .connectors.find((c) => c.index === 3)!;
+  const fr1Port4 = rawFc4.nodes
+    .find((n) => n.id === 6404729)!
+    .connectors.find((c) => c.index === 4)!;
+  expect(fc4Port3.peer).toEqual({ kind: "unresolved" });
+  expect(fr1Port4.peer).toEqual({ kind: "unresolved" });
+  expect(rawFc4.issues.filter((i) => i.kind === "open-end")).toEqual([]);
+  const g = graphOf(rawFc4);
+  const w = walkFrom(g, g.byId.get(6034271)!, 3, {
+    roster: [],
+    autoJoinGapIn: 4,
+    assumeHeals: true,
+  });
+  expect(w.autoJoins).toEqual([]);
+  expect(w.heals).toEqual([]);
+  expect(w.uncoveredPeers).toContainEqual(
+    expect.objectContaining({ elementId: 6034271, connector: 3, reason: "unresolved" }),
+  );
+
+  // Raw MUAS-local and Manual D walks never recorded a peer census, so `uncoveredPeers` stays absent.
+  expect("uncoveredPeers" in (muasLocal as { walk: Record<string, unknown> }).walk).toBe(false);
+  expect("uncoveredPeers" in (manualD as { walk: Record<string, unknown> }).walk).toBe(false);
 });

@@ -402,9 +402,23 @@ public enum DuctPeerKind {
 
 /// <summary>
 ///     Single typed physical connection state for a connector. Only Kind == Vacant qualifies as an open end
-///     or auto-join partner. Target is set for Element and Excluded, null for Vacant and Unresolved.
+///     or auto-join partner. Target is required for Element and Excluded, and forbidden for Vacant and Unresolved.
 /// </summary>
-public sealed record DuctPeer(DuctPeerKind Kind, DuctRef? Target = null) {
+public sealed record DuctPeer {
+    public DuctPeerKind Kind { get; }
+    public DuctRef? Target { get; }
+
+    [JsonConstructor]
+    public DuctPeer(DuctPeerKind kind, DuctRef? target = null) {
+        var needsTarget = kind is DuctPeerKind.Element or DuctPeerKind.Excluded;
+        if (needsTarget && target is null)
+            throw new ArgumentException($"DuctPeer kind '{kind}' requires a non-null Target.", nameof(target));
+        if (!needsTarget && target is not null)
+            throw new ArgumentException($"DuctPeer kind '{kind}' must not carry a Target.", nameof(target));
+        Kind = kind;
+        Target = target;
+    }
+
     public static readonly DuctPeer Vacant = new(DuctPeerKind.Vacant);
     public static readonly DuctPeer Unresolved = new(DuctPeerKind.Unresolved);
     public static DuctPeer Element(long elementId, int connector) => new(DuctPeerKind.Element, new DuctRef(elementId, connector));

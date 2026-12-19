@@ -1,11 +1,15 @@
 import { expect, it } from "vite-plus/test";
 import raw from "./fixtures/muas-real.json" with { type: "json" };
 import { toCapture } from "../../capture.ts";
+import { withHealth } from "../../health.fixture.ts";
 import type { CalcSnapshot } from "./build.ts";
 import { buildCalc } from "./build.ts";
-import { inputsFor, withFamilyFlipped } from "../../test-inputs.ts";
+import { inputsFor, withAssumedVacantUnresolved, withFamilyFlipped } from "../../test-inputs.ts";
 import { suggestRoster } from "../../roster.ts";
-const snapshot = raw as unknown as CalcSnapshot;
+// Deterministic replay control: the historical capture pre-dated DuctPeer (no independent
+// IsConnected flag), so vacancy is stated explicitly here and assessed by real C# DuctHealth
+// via `withHealth` rather than baked into the saved JSON fixture.
+const snapshot = withHealth(withAssumedVacantUnresolved(raw as unknown as CalcSnapshot));
 // Retained Chadds topology: .artifacts/tmp/ducts-sheet/chadds-snapshot-health.json,
 // reduced to MUAS walked elements and its neighboring units. r52 values and the accepted
 // intake join come from .artifacts/tmp/muas900/f1-inputs.json (2026-10-30).

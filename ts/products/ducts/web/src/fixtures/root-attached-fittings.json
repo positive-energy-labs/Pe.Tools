@@ -388,7 +388,7 @@
               0
             ],
             "peer": {
-              "kind": "vacant"
+              "kind": "unresolved"
             }
           }
         ],

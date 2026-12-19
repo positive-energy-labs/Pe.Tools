@@ -199,15 +199,14 @@ export function mergeCoverage(parts: readonly Coverage[]): Coverage {
 }
 
 /**
- * Several `systems` reads as one snapshot, later parts winning. Elements, groups, flows, issues and
- * systems join by id, so a group two reads share (each answers it whole) counts once.
- * ponytail: layer coverage and an airflow candidate's document-wide have/of are sums, so a group
- * two reads share counts twice there; per-group coverage, which a chosen system reads, is exact.
+ * Merge multiple snapshots into one raw (uncaptured) snapshot, later parts winning.
+ * Callers that need to adjust `document` before canonicalizing (e.g. `mergeFar`) use this so
+ * `toCapture(...)` runs exactly once.
  */
-export function mergeSnapshots(parts: readonly DuctSnapshot[]): Capture<DuctSnapshot> | null {
+export function mergeSnapshotsRaw(parts: readonly DuctSnapshot[]): DuctSnapshot | null {
   const last = parts.at(-1);
   if (!last) return null;
-  if (parts.length === 1) return toCapture(last);
+  if (parts.length === 1) return last;
   const layers = new Map<string, DuctSnapshot["layers"][number]>();
   for (const layer of parts.flatMap((p) => p.layers)) {
     const prior = layers.get(layer.key);
@@ -225,7 +224,7 @@ export function mergeSnapshots(parts: readonly DuctSnapshot[]): Capture<DuctSnap
     );
   }
   const readAt = parts.map((p) => p.document.readAt).sort();
-  return toCapture({
+  return {
     ...last,
     ...mergeCoverage(parts),
     document: {
@@ -261,5 +260,13 @@ export function mergeSnapshots(parts: readonly DuctSnapshot[]): Capture<DuctSnap
     ).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     airflowCandidates: mergeCandidates(parts.map((p) => p.airflowCandidates)),
     fanFlowCandidates: mergeCandidates(parts.map((p) => p.fanFlowCandidates)),
-  });
+  };
+}
+
+/**
+ * Several `systems` reads as one canonical Capture, later parts winning.
+ */
+export function mergeSnapshots(parts: readonly DuctSnapshot[]): Capture<DuctSnapshot> | null {
+  const merged = mergeSnapshotsRaw(parts);
+  return merged ? toCapture(merged) : null;
 }

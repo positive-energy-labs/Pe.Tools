@@ -189,6 +189,30 @@ export const withPeersRead = <S extends CalcSnapshot>(snapshot: S): S =>
   snapshot.walk ? { ...snapshot, walk: { ...snapshot.walk, uncoveredPeers: [] } } : snapshot;
 
 /**
+ * Test-only deterministic control assumption: historical captures taken before `DuctPeer` existed
+ * (2026-10/11) serialized `connectedTo: null` for both vacant and connected-but-unresolved ports
+ * and recorded no independent `IsConnected` flag. Saved JSON fixtures keep those ports `unresolved`
+ * (unknown vacancy); deterministic geometry replays state their vacancy assumption explicitly here
+ * and pair it with `withHealth(...)` (real C# `DuctHealth.Assess`). Live Revit 2025 classification
+ * remains UNPROVEN until the Windows desk runs.
+ */
+export const withAssumedVacantUnresolved = <S extends CalcSnapshot>(snapshot: S): S => ({
+  ...snapshot,
+  nodes: snapshot.nodes.map((n) => ({
+    ...n,
+    connectors: n.connectors.map((c) =>
+      c.peer.kind === "unresolved" ? { ...c, peer: { kind: "vacant" as const } } : c,
+    ),
+  })),
+  segments: snapshot.segments.map((s) => ({
+    ...s,
+    connectors: s.connectors.map((c) =>
+      c.peer.kind === "unresolved" ? { ...c, peer: { kind: "vacant" as const } } : c,
+    ),
+  })),
+});
+
+/**
  * Test-only: the same capture with one unit's connector directions swapped, the family as the network
  * reads it. Q4 makes the family's direction the authority, so a capture whose family reads backwards
  * prices the wrong way round; tests that prove pricing on that capture's real geometry state the roles here.

@@ -12,7 +12,7 @@ import { subjectName } from "./words.ts";
 import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 
 import { depth, inferJoints, sidesOf, type ProximityFinding } from "./proximity.ts";
-import { toCapture, type Capture } from "./capture.ts";
+import { requireCapture, toCapture, type Capture } from "./capture.ts";
 import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";
 
@@ -42,6 +42,7 @@ export function phased(
   snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null,
 ): { snapshot: Capture<DuctSnapshot>; findings: ProximityFinding[] } {
+  requireCapture(snapshot);
   const phase = workingPhaseOf(work);
   const order = snapshot.phases?.order ?? [];
   const at = phase == null ? -1 : order.indexOf(phase);
@@ -112,11 +113,15 @@ export function phased(
       };
     });
 
+  // Preserve occupied peers whose neighbor was filtered out of the working phase as `excluded`
+  // carrying the real target ref — phase filtering must never invent positive vacancy.
   const kept = <T extends Element>(e: T): T => ({
     ...e,
     connectors: e.connectors.map((c) => {
       const to = peerTarget(c);
-      return to && out.has(to.elementId) ? { ...c, peer: { kind: "vacant" as const } } : c;
+      return to && out.has(to.elementId)
+        ? { ...c, peer: { kind: "excluded" as const, target: to } }
+        : c;
     }),
   });
   const issues = snapshot.issues.filter((i) => i.elementId == null || !out.has(i.elementId));

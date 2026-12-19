@@ -1,5 +1,5 @@
 import { toCapture, type Capture } from "../capture.ts";
-import { mergeSnapshots } from "../system-reads.ts";
+import { mergeSnapshotsRaw } from "../system-reads.ts";
 import type { DuctSnapshot } from "../types.ts";
 
 type Walked = { id: number; reason?: string | null };
@@ -17,7 +17,8 @@ export function mergeFar(near: DuctSnapshot, far: DuctSnapshot): Capture<DuctSna
   const held: DuctSnapshot = { ...near, nodes: keep(near.nodes), segments: keep(near.segments) };
   // Later parts win in the list merge, so the near read goes last. The write mint checks a cohort's
   // basis against `document.readAt`, so the near read's document stands with its cohorts.
-  return toCapture({ ...(mergeSnapshots([far, held]) ?? held), document: near.document });
+  const merged = mergeSnapshotsRaw([far, held]) ?? held;
+  return toCapture({ ...merged, document: near.document });
 }
 
 /**

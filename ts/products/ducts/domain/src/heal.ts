@@ -1,7 +1,7 @@
 /** Heal proposals only; the native op re-checks and post-checks. Model feet, limits inches. */
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import type { Capture } from "./capture.ts";
+import { requireCapture, type Capture } from "./capture.ts";
 import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
 import { tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
@@ -112,6 +112,7 @@ export function healPlan(
   snapshot: Capture<DuctSnapshot>,
   work: DuctsDesign | null = null,
 ): HealPlan {
+  requireCapture(snapshot);
   const key = topologyRulingsKey(withStoredRulings(work, snapshot.store, snapshot));
   const hit = plans.get(snapshot);
   if (hit?.key === key) return hit.plan;
