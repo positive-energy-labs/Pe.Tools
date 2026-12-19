@@ -133,12 +133,15 @@ function project(db: CoreDb, facts: HostFacts, { fromMs, toMs, after }: Args, no
     if (record.at >= until || asOfMs < fromMs) continue;
     if (record.source === "revit") rows.push(record);
     else {
+      // Unlike focus points, a Tray end or a backdated idle start at the cutoff
+      // can be learned on the next sample. Only show transitions strictly before it.
+      if (record.at >= asOfMs) continue;
       const through = Math.min(asOfMs, record.through);
       if (through < record.at || (through <= fromMs && record.at < fromMs)) continue;
       rows.push({
         ...record,
         through,
-        end: record.through > asOfMs ? "unknown" : record.end,
+        end: record.through >= asOfMs ? "unknown" : record.end,
         clip: { fromMs: Math.max(fromMs, record.at), toMs: through },
       });
     }
@@ -259,7 +262,7 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
           problem: "activity.local-only",
           status: 403,
           message:
-            "Activity is unavailable in agent turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
+            "Activity is unavailable in provider (p3) turns and remote sessions. Ask the person to open it on the local desktop or use their local terminal.",
         });
     }),
     run: Effect.fn("Shell.activity")(function* (args) {

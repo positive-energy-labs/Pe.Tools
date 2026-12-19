@@ -374,6 +374,50 @@ effectTest(
     }),
 );
 
+for (const [transition, event] of [
+  ["switch", { ...app, app: "Mail", pid: 19 }],
+  ["idle onset", { kind: "idle" }],
+  ["lock", { kind: "locked" }],
+  ["stop", { kind: "stop" }],
+] as const) {
+  effectTest(`a later ${transition} preserves the cutoff version and its Revit points`, () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(fromMs + 7500);
+      const { db, connect, page } = yield* open();
+      connect();
+      const history = new ActivityHistory(db);
+      const sample = tray(history);
+      sample(0);
+      sample(5000);
+      const cutoff = fromMs + 5000;
+      for (let i = 0; i < 101; i++)
+        history.observe({
+          source: "revit",
+          at: cutoff,
+          target,
+          event: { kind: "active" },
+          ...processId,
+        });
+      const first = yield* page();
+      expect(first.next?.asOfMs).toBe(cutoff);
+      expect(first.rows[0]).toMatchObject({ source: "tray", through: cutoff, end: "unknown" });
+      // The next sample ends the old span at its last input. Idle also starts there.
+      yield* TestClock.setTime(fromMs + 11000);
+      sample(10000, event, 5000);
+      const fresh = yield* page();
+      expect(fresh.rows[0]).toMatchObject({ source: "tray", through: cutoff, end: "ended" });
+      if (event.kind === "idle") expect(fresh.coverage.excludedMs).toBe(5000);
+      const second = yield* page({ ...window, after: first.next });
+      expect(second.version).toBe(first.version);
+      expect(second.next).toBeNull();
+      const points = [...first.rows, ...second.rows]
+        .filter((r) => r.source === "revit")
+        .filter((r) => r.at === cutoff);
+      expect(new Set(points.map((r) => r.id)).size).toBe(101);
+    }),
+  );
+}
+
 effectTest(
   "a live cursor survives continuing samples but refuses changed evidence, a new window and eviction",
   () =>
@@ -434,13 +478,12 @@ effectTest(
       const current = yield* page();
       expect(current.coverage.foregroundMs).toBe(t);
       sample(t + 1000, { kind: "stop" });
-      // Stop changes end evidence at the current boundary, but not inside the earlier one.
-      expect((yield* Effect.flip(read({ ...window, after: current.next }))).status).toBe(409);
+      expect((yield* page({ ...window, after: current.next })).version).toBe(current.version);
       expect((yield* page(resume)).version).toBe(first.version);
       yield* Effect.promise(() =>
         facts.appendAll(
           [{ kind: "document-saved", document: local2, fence: target.fence, saveAs: true }],
-          first.asOfMs,
+          first.asOfMs - 1,
         ),
       );
       expect((yield* Effect.flip(read(resume))).status).toBe(409);
