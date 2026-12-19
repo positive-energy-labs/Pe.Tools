@@ -337,73 +337,67 @@ test("J6 stage: a reading of one document never writes into another document's a
   }
 }, 120_000);
 
-for (const kind of ["nothing-to-adopt", "adopted", "adopted-with-skips"] as const) {
-  test(`owner-preland-6: HTTP and Timeline report ${kind}`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "pe-adopt-"));
-    const host = await boot(root);
-    try {
-      const document = documentKeySchema.parse(DOC);
-      const point = await post(host, "/pe/history", { kind: "captured", document });
-      const { alternativeId } = await post(host, "/pe/alternatives", {
-        document,
-        point: point.id,
-        name: kind,
-        pins: [],
-      });
-      const path = `/pe/alternatives/${alternativeId}`;
-      const work = kind !== "nothing-to-adopt";
-      const key = parameterValuesWork(document);
-      const target: CanonicalTarget = {
-        ownerKind: "element",
-        stableTargetId: "duct-1",
-        parameterId: -1002001,
-        scope: "instance",
-      };
-      const doc = {
-        targets: { [canonicalTargetKey(target)]: { target, name: "Comments", value: "Review" } },
-      };
-      const mixed = kind === "adopted-with-skips";
-      const skipped = kind === "adopted" ? [] : [{ id: PIPE.id, reason: "spatial-proposal" }];
-      await post(host, path + "/work", {
-        expectedRevision: 0,
-        work: [
-          ...(work ? [{ key, doc }] : []),
-          ...(skipped.length
-            ? [{ key: bindWork(SPACE_PROPOSALS_ROUTE, document), doc: { edits: [PIPE] } }]
-            : []),
-        ],
-      });
-      const before = host.wire.count();
-      const published = work ? [{ key, revision: 1 }] : [];
-      const result = await post(host, path + "/adopt", { expectedRevision: 1 });
-      expect(result).toEqual({
-        kind,
-        alternative: { alternativeId, revision: 1 },
-        published,
-        skipped,
-      });
-      expect(await post(host, path + "/adopt", { expectedRevision: 1 })).toMatchObject({
-        kind: "nothing-to-adopt",
-        published: [],
-        skipped,
-      });
-      expect(liveRows(host.stateDir).map((row) => JSON.parse(row.json))).toEqual(work ? [doc] : []);
-      expect((await get(host, path)).adoptions).toMatchObject(
-        work ? [{ kind, revision: 1, published, skipped }] : [],
-      );
-      const events = (await timeline(host, document)).filter(
-        (event) => event.kind === "alternative-adopted",
-      );
-      expect(events).toHaveLength(work ? 1 : 0);
-      if (work) {
-        expect(events[0]?.target.adoption).toMatchObject({ kind, revision: 1, published, skipped });
-        expect(events[0]?.detail).toContain("parameter-values r1");
-      }
-      if (mixed) expect(events[0]?.detail).toContain("Spatial proposals not applied: pipe-a");
-      expect(host.wire.count()).toBe(before);
-    } finally {
-      await host.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-}
+// Core `j6-alternatives.test.ts` holds every adoption kind; the mixed one holds the HTTP report.
+test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () => {
+  const kind = "adopted-with-skips";
+  const root = mkdtempSync(join(tmpdir(), "pe-adopt-"));
+  const host = await boot(root);
+  try {
+    const document = documentKeySchema.parse(DOC);
+    const point = await post(host, "/pe/history", { kind: "captured", document });
+    const { alternativeId } = await post(host, "/pe/alternatives", {
+      document,
+      point: point.id,
+      name: kind,
+      pins: [],
+    });
+    const path = `/pe/alternatives/${alternativeId}`;
+    const key = parameterValuesWork(document);
+    const target: CanonicalTarget = {
+      ownerKind: "element",
+      stableTargetId: "duct-1",
+      parameterId: -1002001,
+      scope: "instance",
+    };
+    const doc = {
+      targets: { [canonicalTargetKey(target)]: { target, name: "Comments", value: "Review" } },
+    };
+    const skipped = [{ id: PIPE.id, reason: "spatial-proposal" }];
+    await post(host, path + "/work", {
+      expectedRevision: 0,
+      work: [
+        { key, doc },
+        { key: bindWork(SPACE_PROPOSALS_ROUTE, document), doc: { edits: [PIPE] } },
+      ],
+    });
+    const before = host.wire.count();
+    const published = [{ key, revision: 1 }];
+    const result = await post(host, path + "/adopt", { expectedRevision: 1 });
+    expect(result).toEqual({
+      kind,
+      alternative: { alternativeId, revision: 1 },
+      published,
+      skipped,
+    });
+    expect(await post(host, path + "/adopt", { expectedRevision: 1 })).toMatchObject({
+      kind: "nothing-to-adopt",
+      published: [],
+      skipped,
+    });
+    expect(liveRows(host.stateDir).map((row) => JSON.parse(row.json))).toEqual([doc]);
+    expect((await get(host, path)).adoptions).toMatchObject([
+      { kind, revision: 1, published, skipped },
+    ]);
+    const events = (await timeline(host, document)).filter(
+      (event) => event.kind === "alternative-adopted",
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]?.target.adoption).toMatchObject({ kind, revision: 1, published, skipped });
+    expect(events[0]?.detail).toContain("parameter-values r1");
+    expect(events[0]?.detail).toContain("Spatial proposals not applied: pipe-a");
+    expect(host.wire.count()).toBe(before);
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
