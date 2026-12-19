@@ -13,29 +13,18 @@
  *   (`rehearsal.worker-basis-unresolved`) without touching the worker.
  */
 import { createHash } from "node:crypto";
-import {
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
-import { ok, opRunOk, scriptedCli } from "./j9-worker-cli.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { ok, opRunOk, scriptedCli, verbs } from "./j9-worker-cli.ts";
+import { bootSpaceHost, peDbGet } from "./space-host.ts";
 import { DOC, FENCE, sha } from "./space-snapshot-fixtures.ts";
 
 const human = mintContext({ kind: "human", via: "local" });
 const RECIPE_SHA = sha(new TextEncoder().encode("worker-saved-file-basis-recipe"));
-const verbs = (calls: ReadonlyArray<string>) =>
-  calls.map((c) => c.split(" ").slice(0, 2).join(" "));
 
 const fileIdentity = (path: string, year: number, bytes: Buffer) => {
   const st = statSync(path);
@@ -48,19 +37,13 @@ const fileIdentity = (path: string, year: number, bytes: Buffer) => {
   };
 };
 
-const runRow = (stateDir: string, runId: string) => {
-  const found = readdirSync(stateDir, { recursive: true, encoding: "utf8" }).filter(
-    (path) => path === "pe.db" || path.endsWith("/pe.db"),
+const runRow = (host: { dbPath: string }, runId: string) => {
+  const row = peDbGet<{ value: string }>(
+    host,
+    "SELECT value FROM kv WHERE ns = 'rehearsal_run' AND key = ?",
+    runId,
   );
-  const db = new DatabaseSync(join(stateDir, found[0]!), { readOnly: true });
-  try {
-    const row = db
-      .prepare("SELECT value FROM kv WHERE ns = 'rehearsal_run' AND key = ?")
-      .get(runId) as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as Record<string, unknown>) : null;
-  } finally {
-    db.close();
-  }
+  return row ? (JSON.parse(row.value) as Record<string, unknown>) : null;
 };
 
 test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps saved-file identity, and missing file refuses unresolved", async () => {
@@ -174,8 +157,8 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     expect(cli.calls[0]).toMatch(/--id pe-rehearsal-worker .*--force/);
     expect(cli.calls[2]).toContain(`doc open ${modelPath}`);
     expect(cli.calls[2]).toContain("--detach");
-    expect(runRow(host.stateDir, run1)?.savedFile).toEqual(v1);
-    expect(runRow(host.stateDir, run2)?.savedFile).toEqual(v2);
+    expect(runRow(host, run1)?.savedFile).toEqual(v1);
+    expect(runRow(host, run2)?.savedFile).toEqual(v2);
 
     // ── Run 3: overwrite same path with SAME size & SAME mtime, different bytes -> sha256 differs -> must recycle. ──
     const v3Bytes = Buffer.from("RVT-SAVE-V3-UPDATED-MODEL-WITH-DUCT", "utf8");
@@ -200,7 +183,7 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     );
     expect(res3.status, res3.text).toBe(200);
     expect(verbs(cli.calls)).toEqual(["session stop", "session start", "doc open", "op run"]);
-    expect(runRow(host.stateDir, run3)?.savedFile).toEqual(v3);
+    expect(runRow(host, run3)?.savedFile).toEqual(v3);
 
     // ── Run 4: unchanged file at same path -> warm worker IS reused (`op run` only). ──
     cli.calls.length = 0;
@@ -214,7 +197,7 @@ test("own-cut-astra-worker-basis: same-path resave recycles warm worker, stamps 
     );
     expect(res4.status, res4.text).toBe(200);
     expect(verbs(cli.calls)).toEqual(["op run"]);
-    expect(runRow(host.stateDir, run4)?.savedFile).toEqual(v3);
+    expect(runRow(host, run4)?.savedFile).toEqual(v3);
 
     // ── Run 5: file removed/unreadable -> refused cleanly before touching worker. ──
     unlinkSync(modelPath);

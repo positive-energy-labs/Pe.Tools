@@ -5,8 +5,7 @@
  *
  * Live Work is checked straight from pe.db (`subject` rows), never through the doors under test.
  */
-import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,7 +20,7 @@ import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { PIPE } from "./j10-world.ts";
 import { timeline } from "./j10-door.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, peDbAll } from "./space-host.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 import {
   equipmentView,
@@ -33,46 +32,23 @@ const human = mintContext({ kind: "human", via: "local" });
 const q = encodeURIComponent;
 const routeState = (route: string) => `/pe/route-state/${route}/apply?target=${q(DOC)}`;
 
-/** The host keeps `pe.db` in its service folder under the state root. */
-const peDb = (stateDir: string) => {
-  const found = readdirSync(stateDir, { recursive: true, encoding: "utf8" }).filter(
-    (path) => path.endsWith("pe.db") && (path === "pe.db" || path.endsWith("/pe.db")),
-  );
-  expect(found).toHaveLength(1);
-  return join(stateDir, found[0]!);
-};
-
 /** Every live Work row of the document, exactly as pe.db holds it. */
-const liveRows = (stateDir: string) => {
-  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
-  try {
-    return db
-      .prepare(
-        "SELECT kind, revision, doc_json AS json FROM subject WHERE scope_key LIKE ? ORDER BY kind",
-      )
-      .all(`%${DOC}`) as { kind: string; revision: number; json: string }[];
-  } finally {
-    db.close();
-  }
-};
+const liveRows = (host: { dbPath: string }) =>
+  peDbAll<{ kind: string; revision: number; json: string }>(
+    host,
+    "SELECT kind, revision, doc_json AS json FROM subject WHERE scope_key LIKE ? ORDER BY kind",
+    `%${DOC}`,
+  );
 /** Every alternative row and every live Work row: what a refused stage must leave byte-identical. */
-const durableRows = (stateDir: string) => {
-  const db = new DatabaseSync(peDb(stateDir), { readOnly: true });
-  try {
-    return {
-      kv: db
-        .prepare("SELECT ns, key, value FROM kv WHERE ns LIKE 'alternative%' ORDER BY ns, key")
-        .all(),
-      subject: db
-        .prepare("SELECT kind, scope_key, revision, doc_json FROM subject ORDER BY scope_key, kind")
-        .all(),
-    };
-  } finally {
-    db.close();
-  }
-};
-const liveDoc = (stateDir: string, kind: string) =>
-  JSON.parse(liveRows(stateDir).find((row) => row.kind === kind)!.json) as {
+const durableRows = (host: { dbPath: string }) => ({
+  kv: peDbAll(host, "SELECT ns, key, value FROM kv WHERE ns LIKE 'alternative%' ORDER BY ns, key"),
+  subject: peDbAll<{ scope_key: string }>(
+    host,
+    "SELECT kind, scope_key, revision, doc_json FROM subject ORDER BY scope_key, kind",
+  ),
+});
+const liveDoc = (host: { dbPath: string }, kind: string) =>
+  JSON.parse(liveRows(host).find((row) => row.kind === kind)!.json) as {
     targets: Record<string, { value: unknown }>;
   };
 
@@ -213,7 +189,7 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     // ── By hand through the second view (re-read): the same target, and an unrelated note. ──
     const equipmentAgain = await read(host, equipmentView.scheduleId);
     const live = async (row: number, column: number, value: string) => {
-      const rows = liveRows(host.stateDir).find((r) => r.kind === "parameter-values");
+      const rows = liveRows(host).find((r) => r.kind === "parameter-values");
       return post(host, "/pe/targets/stage", {
         document: DOC,
         cell: { reading: equipmentAgain, row, column },
@@ -226,7 +202,7 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     await live(5, 2, "check belt");
 
     // ── Adopt B: the exact conflict, no partial write, no Revit call. ──
-    const before = liveRows(host.stateDir);
+    const before = liveRows(host);
     const wire = host.wire.count();
     const adopt = (resolutions: unknown[], status: number) =>
       post(
@@ -252,7 +228,7 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     expect(new Set(conflict.occurrences.map((o: { reading: string }) => o.reading))).toEqual(
       new Set([grid, equipment]),
     );
-    expect(liveRows(host.stateDir)).toEqual(before);
+    expect(liveRows(host)).toEqual(before);
 
     // ── Resolve explicitly and retry. ──
     const adopted = await adopt(
@@ -267,12 +243,12 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       200,
     );
     expect(adopted.kind).toBe("adopted");
-    const values = liveDoc(host.stateDir, "parameter-values").targets;
+    const values = liveDoc(host, "parameter-values").targets;
     expect(values[canonicalTargetKey(target)]?.value).toBe("6.1 A");
     expect(Object.values(values).map((v) => v.value)).toContain("check belt");
     expect(host.wire.count()).toBe(wire);
     // Takeoffs keeps its restored value: adoption never touched Work B left alone.
-    const takeoffs = liveRows(host.stateDir).find((r) => r.kind === "takeoffs")!;
+    const takeoffs = liveRows(host).find((r) => r.kind === "takeoffs")!;
     expect(takeoffs).toEqual(before.find((r) => r.kind === "takeoffs"));
     expect(JSON.parse(takeoffs.json).edits["room-1:name"].edit).toMatchObject({
       value: "Mech 101",
@@ -305,7 +281,7 @@ test("J6 stage: a reading of one document never writes into another document's a
       point: point.id,
       name: "Other Y",
     });
-    const before = durableRows(host.stateDir);
+    const before = durableRows(host);
 
     const { error } = await post(
       host,
@@ -320,16 +296,14 @@ test("J6 stage: a reading of one document never writes into another document's a
     );
     expect(error.details).toMatchObject({ problem: "selection.document-mismatch", status: 409 });
     // Refused before any write: no revision, no evidence, no Work row moved.
-    expect(durableRows(host.stateDir)).toEqual(before);
+    expect(durableRows(host)).toEqual(before);
     const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
     expect(yAfter).toEqual(y);
     expect(yAfter.latest).toBe(0);
 
     // Adopting Y now carries nothing of DOC into the other document's live Work.
     await post(host, `/pe/alternatives/${y.alternativeId}/adopt`, { expectedRevision: 0 });
-    const otherRows = durableRows(host.stateDir).subject.filter((row) =>
-      String((row as { scope_key: string }).scope_key).includes(other),
-    );
+    const otherRows = durableRows(host).subject.filter((row) => row.scope_key.includes(other));
     expect(JSON.stringify(otherRows)).not.toContain("type-svz24");
   } finally {
     await host.close();
@@ -384,7 +358,7 @@ test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () =>
       published: [],
       skipped,
     });
-    expect(liveRows(host.stateDir).map((row) => JSON.parse(row.json))).toEqual([doc]);
+    expect(liveRows(host).map((row) => JSON.parse(row.json))).toEqual([doc]);
     expect((await get(host, path)).adoptions).toMatchObject([
       { kind, revision: 1, published, skipped },
     ]);
